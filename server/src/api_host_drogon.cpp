@@ -151,13 +151,33 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         struct Visit {
             DrogonTransport &s;
             ConnectionRecord &p;
-            bool accepted = false, published = false;
+            bool accepted = false, published = false, failed = false;
+            std::optional<api_negotiation::Reply> reply; // a composed handler's (API-004)
         } visit{s, p};
         const auto result = p.request->visit(&visit, [](void *data, bh::RequestView v) {
             auto &x = *static_cast<Visit *>(data);
             // #1338: routes after the four internal ones are public and never use ingress.
             if (v.route_index > 3) {
                 x.published = true;
+                const auto index = std::size_t(v.route_index - 4);
+                if (index >= x.s.public_routes_.size() || !x.s.public_routes_[index].handler)
+                    return; // no composed handler: the fixed 503
+                // API-004 (#284): the handler reads the admitted request while it is borrowed.
+                std::array<api_negotiation::Field, 64> fields{};
+                if (v.fields.size() > fields.size()) {
+                    x.failed = true;
+                    return;
+                }
+                const auto *arena = reinterpret_cast<const char *>(v.arena.data());
+                for (std::size_t i = 0; i < v.fields.size(); ++i)
+                    fields[i] = {{arena + v.fields[i].name, v.fields[i].name_size},
+                                 {arena + v.fields[i].value, v.fields[i].value_size}};
+                try {
+                    x.reply = x.s.public_routes_[index].handler(
+                        {v.method, v.escaped_target, {fields.data(), v.fields.size()}, v.body});
+                } catch (...) {
+                    x.failed = true;
+                }
                 return;
             }
             std::array<std::byte, 256> correlation{};
@@ -194,13 +214,66 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                                          static_cast<RouteId>(v.route_index), v.body));
         });
         p.request->release_raw();
-        if (ok(result) && visit.published)
+        if (ok(result) && visit.published && visit.reply)
+            s.respond(p, *visit.reply);
+        else if (ok(result) && visit.published && !visit.failed)
             s.unavailable(p);
         else if (!ok(result) || !visit.accepted)
             s.close(p);
     }
-    // Foundation correction 21 (§5 "Host public routes", #1338). No public handler is composed
-    // yet, so every admitted public request gets the fixed 503: close, no_store, json and
+    // API-004 (#284): one composed handler's Reply through the public profile (foundation §5,
+    // correction 21), keep-alive unless the request asked to close. Its headers must be lines
+    // of the closed table in the table's order; any other header, a status outside the set or
+    // a failed reservation, fill or commit closes without output.
+    void respond(ConnectionRecord &p, const api_negotiation::Reply &reply) {
+        bh::PublicHeaders flags{};
+        std::string_view correlation;
+        int rank = -1;
+        for (const auto &h : reply.headers) {
+            const auto line = [&](int r, std::string_view name, std::string_view value) {
+                return r > rank && h.name == name && h.value == value ? (rank = r, true) : false;
+            };
+            if (line(0, "Cache-Control", "no-store"))
+                flags.no_store = true;
+            else if (line(1, "Content-Type", "application/json"))
+                flags.json = true;
+            else if (line(1, "Content-Type", "text/html; charset=utf-8"))
+                flags.html = true;
+            else if (line(2, "X-Content-Type-Options", "nosniff"))
+                flags.nosniff = true;
+            else if (line(3, "X-Subathon-Upgrade", "compatible-client-or-server"))
+                flags.upgrade = true;
+            else if (rank < 4 && h.name == "X-Subathon-Correlation-Id" && !h.value.empty()) {
+                rank = 4;
+                correlation = h.value; // reserve_reply checks it (§5)
+            } else {
+                close(p);
+                return;
+            }
+        }
+        auto reserved =
+            p.request->reserve_reply({reply.status, reply.body.size(), false, flags, correlation});
+        auto *reserved_reply = std::get_if<bh::Reply>(&reserved);
+        if (!reserved_reply) {
+            close(p);
+            return;
+        }
+        struct Bytes {
+            std::string_view value;
+        } data{reply.body};
+        const auto filled =
+            reserved_reply->fill(&data, [](void *d, std::span<std::byte> into) -> bh::U64 {
+                const auto bytes = static_cast<Bytes *>(d)->value;
+                if (into.size() != bytes.size())
+                    return 0;
+                std::memcpy(into.data(), bytes.data(), bytes.size());
+                return bytes.size();
+            });
+        if (!ok(filled) || !ok(reserved_reply->commit()))
+            close(p);
+    }
+    // Foundation correction 21 (§5 "Host public routes", #1338). An admitted public request
+    // whose route has no composed handler gets the fixed 503: close, no_store, json and
     // nosniff, no correlation. If its reservation, fill or commit fails, the host closes
     // without output, as before.
     void unavailable(ConnectionRecord &p) {

@@ -442,11 +442,12 @@ endif()
 # writer work and the production TimerStartSource. The RCF1 codec is API-036's.
 if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_review)
     add_library(subathon_server_file_configuration STATIC EXCLUDE_FROM_ALL
-        src/server_file_configuration.cpp src/server_file_json.cpp)
+        src/server_file_configuration.cpp)
     target_include_directories(subathon_server_file_configuration PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_server_file_configuration PUBLIC
         subathon_timer_command_authority subathon_contribution_review
-        subathon_sqlite_retained_context subathon_rule_definition subathon_exact_numeric)
+        subathon_sqlite_retained_context subathon_rule_definition subathon_exact_numeric
+        PRIVATE subathon_server_file_json)
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
@@ -548,6 +549,20 @@ if(TARGET Drogon::Drogon AND TARGET Sodium::Sodium AND sbt_bounded_http_successo
     subathon_target_options(subathon_bounded_http_development)
 endif()
 
+# CONFIG's strict JSON reader (#1305), shared with API-004 (#284): one JSON reader (D8).
+# API-004: the pure api.v1 negotiation processor and the overlay page server; no event loop,
+# no SQL, no network. The host composes them as public routes.
+if(TARGET Qt6::Core)
+    add_library(subathon_server_file_json STATIC EXCLUDE_FROM_ALL src/server_file_json.cpp)
+    target_link_libraries(subathon_server_file_json PUBLIC Qt6::Core)
+    subathon_target_options(subathon_server_file_json)
+    add_library(subathon_api_negotiation STATIC EXCLUDE_FROM_ALL
+        src/api_negotiation.cpp src/overlay_assets.cpp)
+    target_include_directories(subathon_api_negotiation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_api_negotiation PRIVATE subathon_server_file_json)
+    subathon_target_options(subathon_api_negotiation)
+endif()
+
 # APITEST-001 contains explicit unimplemented production pieces. The Qt baseline
 # uses fake transport; the native child links the separate shipped Drogon adapter.
 if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
@@ -555,8 +570,8 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
         src/api_host.cpp src/api_host_signal_linux.cpp src/api_host_elapsed_linux.cpp)
     target_include_directories(subathon_api_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_api_host PUBLIC
-        subathon_sqlite_account_sessions subathon_native_websocket_profile Qt6::Core Threads::Threads
-        PRIVATE subathon_current_catalog)
+        subathon_sqlite_account_sessions subathon_native_websocket_profile subathon_api_negotiation
+        Qt6::Core Threads::Threads PRIVATE subathon_current_catalog)
     subathon_target_options(subathon_api_host)
     add_library(subathon_session_clock STATIC src/session_clock.cpp src/session_clock_host.cpp)
     target_link_libraries(subathon_session_clock PUBLIC subathon_api_host)
