@@ -262,7 +262,8 @@ inline void expect_refused(const ClockResult &r, Unavailable expected, const QSt
 inline void expect_cut(const ClockResult &r, const sd::LiveCut &expected, const QString &what) {
     const auto *c = std::get_if<sd::LiveCut>(&r);
     require(c != nullptr,
-            what + QString(": a cut, got unavailable %1").arg(int(std::get<Unavailable>(r))));
+            what + QString(": a cut, got unavailable %1")
+                       .arg(c ? QString() : QString::number(int(std::get<Unavailable>(r)))));
     require(c->head_token == expected.head_token && c->clock_lineage == expected.clock_lineage &&
                 c->observation_ref == expected.observation_ref && c->utc_ms == expected.utc_ms,
             what + ": the cut's head, lineage, observation and UTC");
