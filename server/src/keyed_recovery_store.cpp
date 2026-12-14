@@ -935,7 +935,8 @@ Cut read_cut(const SqliteWorkSession &s, Shared &st, const ApplicationOperationK
     head.timer = cut.o.timer;
     head.time_debt_ms = cut.o.debt;
     st.on_sql = KeyedStep::a1_cut;
-    const auto follow = ba::clock_follow_basis(access, head, op, head);
+    // #836 D4: C1 binds slot = head; the heartbeat form refuses here as a1_cut.
+    const auto follow = ba::clock_follow_basis(access, head, op, head, ba::ClockFollowForm::strict);
     st.on_sql = KeyedStep::none;
     if (!follow)
         refuse(st, KeyedStep::g3, w6);
