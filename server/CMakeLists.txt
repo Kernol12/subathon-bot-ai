@@ -496,6 +496,19 @@ if(TARGET subathon_live_clock_store AND TARGET subathon_rule_action_owner
     subathon_target_options(subathon_live_clock)
 endif()
 
+# #318 STORAGE-003 (G834-1): the Start checkpoint stage, the production caller of W1 inside
+# #1306's Start work. It derives W1's head, slot and root from the admitted Start and the live
+# clock's Start observation, and commits nothing.
+if(TARGET subathon_live_clock AND TARGET subathon_timer_command_authority)
+    add_library(subathon_clock_start_checkpoint STATIC EXCLUDE_FROM_ALL
+        src/clock_start_checkpoint.cpp)
+    target_include_directories(subathon_clock_start_checkpoint PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_clock_start_checkpoint PUBLIC subathon_live_clock
+        subathon_timer_command_authority)
+    subathon_target_options(subathon_clock_start_checkpoint)
+endif()
+
 if(TARGET Drogon::Drogon)
     set(sbt_native_source "${CMAKE_CURRENT_SOURCE_DIR}/src/native_websocket_profile.cpp")
     if(sbt_bounded_http_successor)

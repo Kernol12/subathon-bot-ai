@@ -845,11 +845,13 @@ if(SUBATHON_BUILD_STORAGE_041_TESTS)
     add_subdirectory(storage_041)
 endif()
 
-# STORAGE-003 (#836, default OFF; the CI qt job turns it on): the live clock store and its
-# runtime (#1328), the rows of tests/qt/storage_836/EXAMPLES.md.
+# STORAGE-003 (#836, default OFF; the CI qt job turns it on): the live clock store, its
+# runtime (#1328) and the Start checkpoint stage (#318), the rows of
+# tests/qt/storage_836/EXAMPLES.md.
 option(SUBATHON_BUILD_STORAGE_836_TESTS "Build the STORAGE-003 live clock store suite" OFF)
 if(SUBATHON_BUILD_STORAGE_836_TESTS)
-    if(NOT TARGET subathon_live_clock_store OR NOT TARGET subathon_live_clock)
+    if(NOT TARGET subathon_live_clock_store OR NOT TARGET subathon_live_clock
+       OR NOT TARGET subathon_clock_start_checkpoint)
         message(FATAL_ERROR "STORAGE-836 tests need the Qt SQL application libraries (for example sqlite-reference-capture-debug)")
     endif()
     add_subdirectory(storage_836)

@@ -3,8 +3,8 @@
 // SESSION-018 (#1297): command-service producers of an admitted timer Start and of the keyed
 // recovery review authority echo. Contract: this header plus the examples table of the #1297 PR.
 // Both run inside a caller-owned writer work, on its session; both only read and commit
-// nothing. The caller decides what its work writes (C1 G1: the #835 store stages the initial
-// checkpoint). No HTTP surface (#988, #975); core is unchanged.
+// nothing. The caller decides what its work writes (C1 G1: the #318 Start stage stages the
+// initial checkpoint). No HTTP surface (#988, #975); core is unchanged.
 
 #include <subathon/core/downtime_recovery_keyed.hpp>
 #include <subathon/core/timer_lifecycle.hpp>
