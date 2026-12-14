@@ -444,6 +444,15 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
+# RULES-008c (#1121): the production ActionOwner of the rule-chain host for the server file's
+# fixed deltas. It reads the application head inside the unit's work and writes nothing itself.
+if(TARGET subathon_rule_chain_state AND TARGET subathon_server_file_configuration)
+    add_library(subathon_rule_action_owner STATIC EXCLUDE_FROM_ALL src/rule_action_owner.cpp)
+    target_link_libraries(subathon_rule_action_owner PUBLIC subathon_rule_chain_state
+        subathon_server_file_configuration)
+    subathon_target_options(subathon_rule_action_owner)
+endif()
+
 # STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution
 # on the v22 slot), run as keyed-recovery works on the controlled writer.
 if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_application_service)

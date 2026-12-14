@@ -26,11 +26,12 @@ using subathon::server::rule_chain_state::testing::Corruption;
 // 1026.7: at exactly v22 it also stages W1's initial clock checkpoint and application head
 // through the shipped owner (stage_clock_checkpoint_initial, as storage_035's E12 store), so
 // every rule-chain unit operation can advance the head (route (a), 1026.3 Q2). The rebuild
-// keeps them; each unit stage then appends one clock evidence row.
-inline const QString &v23_base() {
+// keeps them; each unit stage then appends one clock evidence row. build_v23_base builds one such
+// base with `head` as W1's head; its token must be "A", which s3::seed_root echoes.
+inline void build_v23_base(const storage_003_fixture::DisposableFile &file,
+                           const ApplicationStateSnapshot &head) {
     namespace s3 = storage_003_fixture;
-    static const s3::DisposableFile file;
-    static const bool built = [] {
+    {
         file.create_blank();
         {
             const auto witness =
@@ -46,16 +47,12 @@ inline const QString &v23_base() {
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
                     "Open v22 for the clock checkpoint");
             std::optional<std::variant<SqliteBundleInitialDisposition, WorkError>> staged;
-            s3::expect_commit(writer.run_idle_owner_work([&staged](auto context) {
-                using namespace subathon::core;
+            s3::expect_commit(writer.run_idle_owner_work([&staged, &head](auto context) {
                 const auto session = context.begin();
-                const ApplicationStateSnapshot snapshot{
-                    "A", {"E", "active"},
-                    "W", {TimerLifecycle::Active, CountdownPhase::Main, 10000, 0, false},
-                    0,   {}};
                 staged = sqlite_detail::stage_clock_checkpoint_initial(
-                    session, {{RetainedKind::configuration, "W"}, "configuration", {}}, snapshot,
-                    {"I", "T", "L", {"S", "J"}, 1000, 0, s3::slot_document, s3::seed_root});
+                    session,
+                    {{RetainedKind::configuration, head.configuration_ref}, "configuration", {}},
+                    head, {"I", "T", "L", {"S", "J"}, 1000, 0, s3::slot_document, s3::seed_root});
                 session.commit();
                 return 1;
             }));
@@ -102,6 +99,36 @@ inline const QString &v23_base() {
                     "The v23 base keeps the clock checkpoint and head");
             s3::shutdown_writer(check);
         }
+    }
+}
+inline const QString &v23_base() {
+    static const storage_003_fixture::DisposableFile file;
+    static const bool built = [] {
+        using namespace subathon::core;
+        build_v23_base(file, {"A",
+                              {"E", "active"},
+                              "W",
+                              {TimerLifecycle::Active, CountdownPhase::Main, 10000, 0, false},
+                              0,
+                              {}});
+        return true;
+    }();
+    static_cast<void>(built);
+    static const QString path = file.path();
+    return path;
+}
+// #1121 rows B1-B4: the same base with head H of the #1121 examples table (configuration W,
+// which is the server file's R in those rows; main 3600000; the score balance of track-a).
+inline const QString &v23_credit_base() {
+    static const storage_003_fixture::DisposableFile file;
+    static const bool built = [] {
+        using namespace subathon::core;
+        build_v23_base(file, {"A",
+                              {"E", "active"},
+                              "W",
+                              {TimerLifecycle::Active, CountdownPhase::Main, 3600000, 0, false},
+                              0,
+                              {{ApplicationBalanceKind::score, "track-a", 0}}});
         return true;
     }();
     static_cast<void>(built);
@@ -187,13 +214,15 @@ class Scenario {
     FakeAuthority authority;
     // The authority port the host is made with ([69]); a row may set it to nullptr (no port).
     AuthorityPort *authority_port = &authority;
+    // The action owner the host is made with; #1121's rows B1-B4 set the production owner.
+    ActionOwner *action_port = &actions;
     ChainStoreLimits limits;
     std::unique_ptr<SqliteWriter> writer;
     std::unique_ptr<RuleChainHost> host;
 
-    explicit Scenario(ChainStoreLimits l = {}) : limits(l) {
+    explicit Scenario(ChainStoreLimits l = {}, const QString &base = v23_base()) : limits(l) {
         require(dir_.isValid(), "Disposable store directory");
-        require(QFile::copy(v23_base(), path()), "Copy the stopped v23 base");
+        require(QFile::copy(base, path()), "Copy the stopped v23 base");
         open();
         // Receipts need retained documents (FKs, sqlite_receipts.cpp:41-44). RCF1 and a
         // receipt-bound MCA1 do not exist before #944, so arrivals reference one opaque,
@@ -413,7 +442,7 @@ class Scenario {
     void make() {
         successor.reopen = [this] { reopen(); };
         host = std::make_unique<RuleChainHost>(
-            *writer, "I", HostPorts{arrivals, actions, milestones, authority_port}, limits);
+            *writer, "I", HostPorts{arrivals, *action_port, milestones, authority_port}, limits);
     }
     ChainRefusal unit_fault(faults::WorkControlFault f) {
         return subathon::server::rule_chain_state::testing::ChainStoreAccess::arm_unit_fault(*host,
