@@ -103,6 +103,10 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     if(SUBATHON_BUILD_API_040_STAGE1)
         add_subdirectory(api_040)
     endif()
+    # #1338: host public routes on the real Drogon transport (native host selection only).
+    if(SUBATHON_BUILD_API_HOST_NATIVE_TESTS)
+        add_subdirectory(api_host_public)
+    endif()
     if(SUBATHON_BUILD_API_013_STAGE1)
         add_subdirectory(api_013)
     endif()
@@ -434,7 +438,8 @@ if(SUBATHON_BUILD_RULES_AUTHORITY_TESTS)
 endif()
 
 # RULES-008c (#1121): the production rule-chain action owner on a real application bundle store.
-# Rows C, A and R of the #1121 examples table; rows B are in rules_007/chain_tests.cpp.
+# Rows C, A and R of the #1121 examples table and rows O of #1336's; rows B and H are in
+# rules_007/chain_tests.cpp.
 if(SUBATHON_BUILD_RULES_ACTION_OWNER_TESTS)
     if(NOT TARGET subathon_rule_action_owner)
         message(FATAL_ERROR "rules-action-owner needs the Qt SQL rule-chain and server-file libraries (for example sqlite-reference-capture-debug)")

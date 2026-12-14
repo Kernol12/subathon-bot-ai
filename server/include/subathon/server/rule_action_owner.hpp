@@ -55,6 +55,30 @@
 // requires_historical_valuation false, exact, requested, "fixed", reversal_behavior_ref
 // "rule-chain.no-reversal.v1"} and one ApplicationEffect with the same ordinal.
 // SqliteWorkFailure and std::bad_alloc propagate unchanged.
+//
+// UNIT EFFECTS (#1336). unit_effects() returns the unit's cut whenever the clock was asked:
+//   ledger started (some apply() asked the clock)     -> the cut, with any accepted requests
+//   not started: no file, no head, or
+//     head.configuration_ref != the file's R           -> {} (no cut; the clock is not asked)
+//   not started otherwise: the clock is asked once now -> the cut with no requests, or
+//                                                         {.hold = true} when it answers nullopt
+// A paused cut is not a hold here (advisor 1336.1): a unit without effects credits nothing, so
+// only a clock nullopt holds it; apply()'s pause hold is unchanged.
+// A cut is {base_token = the head's token, advanced_before = cut.advanced, the cut's
+// advance_explanation and transitions, the requests and effects, after}. advanced_before is
+// cut.advanced unchanged; the host owns both staged tokens (rule_chain_state.hpp).
+// AFTER-STATE (application-service-api-v1.md l.459-461). after = cut.advanced with every
+// accepted delta's timer, debt and balances. Its envelope:
+//   advanced_before's format_ref is not subathon.internal.application-state.v1
+//                                                     -> advanced_before's envelope, unchanged
+//   SAS1 that decodes (clock_head::decode_sas1)       -> the same SAS1 with basis = base_token and
+//     timer, debt and balances = after's; configuration, clock (lineage, observation, UTC,
+//     segments) and policy unchanged; encoded by clock_head::encode_sas1
+//   SAS1 that does not decode, or an encoding over state_document_max
+//                                                     -> {.hold = true}
+// So after's SAS1 repeats the cut's observation without advancing time, names the persisted
+// head as its basis and agrees with after's typed row (the follow's heartbeat form and the head
+// move's N1 check read exactly these fields).
 
 #include <memory>
 #include <optional>
@@ -66,8 +90,13 @@
 
 namespace subathon::server {
 
-// The unit's cut: the head advanced by the live clock (the production answer is #836's,
-// composed by #1306). nullopt: the clock cannot answer. Reads only; writes nothing.
+// The unit's cut: the head advanced by the live clock (the production answer is #836's
+// runtime, LiveRuleCreditClock of #1328, composed by #1306). nullopt: the clock cannot answer.
+// `advanced` keeps the head's configuration, debt and balances; its envelope is the clock's
+// SAS1 of the cut (basis the head, the cut's observation and segments). Its token is not used:
+// the host stages advanced_before under its own token (rule_chain_state.hpp). An empty
+// advance_explanation means the clock did not advance the head: then `advanced` must equal
+// the head exactly (the bundle stage's head relation). Reads only; writes nothing.
 struct RuleCreditCut {
     ApplicationStateSnapshot advanced; // The head, its timer advanced to the cut.
     std::string advance_explanation;
