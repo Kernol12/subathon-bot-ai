@@ -1,8 +1,9 @@
-# HTTP API — v1, revision 4
+# HTTP API — v1, revision 5
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A,
 contract stage. Revision 1 (#987): K1, K3. Revision 2 (#995): K2 (§4.1). Revision 3
-(#999): the K4 rows in §6 and §8 only. Decisions 158.1–158.3. Identity
+(#999): the K4 rows in §6 and §8 only. Revision 5 (#284, decision 284.1): §6 "Supported
+combinations", the §8 static web asset row and one §1 sentence. Decisions 158.1–158.3. Identity
 `subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -37,6 +38,9 @@ without an api.v1 handler returns 404/invalid_primitive with the closed envelope
 §4. An unsupported method on a defined path returns 405/invalid_primitive with an
 `Allow` header naming its methods. HEAD and OPTIONS are not implicit handlers, and
 no CORS permission or redirect is produced.
+Until [#1339](https://github.com/Kernol12/subathon-bot-ai/issues/1339), a path or method
+outside the host's route table is refused by the bounded listener with its fixed 400 and
+close.
 
 Endpoint families add routes in their own revisions (§8). A route is part of api.v1
 only when a reviewed revision lists it here or in the family's own table.
@@ -196,13 +200,17 @@ after that family's implementation is accepted and while it is enabled.
 
 Supported combinations:
 
-- Browser management, viewer and overlay assets are served by the server release
-  they belong to and are built against the api.v1 that release serves. Browser
-  management negotiates before its first other api.v1 request.
+- A server serves the browser pages that were built into its own release and no
+  other. In the MVP these are the two overlay pages `/overlay/timer` and
+  `/overlay/progress` (GET, `text/html; charset=utf-8`, `Cache-Control: no-store`,
+  `X-Content-Type-Options: nosniff`). A page not built into the release answers
+  503/unavailable. Browser management and viewer pages follow with #461 and #984.
+- Browser management negotiates before its first other api.v1 request.
 - A desktop client negotiates before its first other api.v1 request. On 409 or 422
   it shows the localized explanation and upgrade guidance and sends no operation.
-- The release documentation lists each desktop release with the protocol versions
-  and capabilities it requires. This contract defines the wire terms only.
+- `docs/compatibility.md` lists each desktop release with the protocol versions and
+  capabilities it requires, and the server releases it was checked against. This
+  contract defines the wire terms only.
 
 ## 7. Examples (acceptance oracles)
 
@@ -287,7 +295,7 @@ Required surfaces that are not api.v1 HTTP families:
 | Backup restoration | §16 | Server console, while the server is stopped (#989 records it) | No running HTTP server |
 | Inbound provider webhooks | §2, §14 | Each integration task | Provider-defined bodies; outside the client OpenAPI document |
 | Live state and resynchronization | §2 | CONTRACT-007 [#159](https://github.com/Kernol12/subathon-bot-ai/issues/159) | Separately versioned WebSocket schemas |
-| Static web asset delivery | §2 | Server release artifact (§6) | Not a JSON route |
+| Static web asset delivery | §2 | #284 (overlay pages); #461, #984 later | Not a JSON route; served under §6 Supported combinations |
 
 Gap C1 is recorded on #982 and #984: the specification does not say how overlay
 and viewer link credentials travel, and AUTH-12 keeps only account session tokens
@@ -297,4 +305,5 @@ out of URLs. It is decided when those tasks start.
 
 No running route, server support, client conformance, provider or platform result
 follows from this document or a passing schema check. Revision 4 (#980) adds only the
-milestone progress rows in §6 and §8. The full release scope remains required.
+milestone progress rows in §6 and §8. Revision 5 (#284) changes only §6 Supported
+combinations, the §8 static web asset row and one §1 sentence. The full release scope remains required.

@@ -15,7 +15,7 @@ set(subathon_acceptance_suites
     chat-commands scheduled-pause milestone-target-edit sqlite-milestone-target-edits downtime-recovery finished-timer rule-actions rule-chain rule-simulator
     rules-authority rules-action-owner
     frankfurter-rates exchange-rate-api open-exchange-rates api-031 api-029 api-030 api-034
-    api-006 app-access desktop-client scene-document twitch-002)
+    api-006 app-access desktop-client scene-document twitch-002 twitch-005 api-004)
 
 # Test guards stay private derived variables; callers select the
 # logical suites above instead of maintaining another set of cache switches.
