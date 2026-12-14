@@ -536,7 +536,7 @@ jobs:
       - name: Configure reviewed SQL suites
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
-          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006;app-access;desktop-client;rules-authority;rules-action-owner"
+          -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006;app-access;desktop-client;rules-authority;rules-action-owner;api-004"
           -DSUBATHON_BUILD_REFERENCE_INTAKE_BASELINE=ON
           -DSUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE=ON
           -DSUBATHON_BUILD_STORAGE_003_STAGE1=ON
@@ -911,6 +911,12 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^api-034$' --output-on-failure --no-tests=error
       - name: Run connector intake owner acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-006$' --output-on-failure --no-tests=error
+      - name: Run API-004 negotiation and overlay page acceptance (#284)
+        # Rows N01-N23 and S01-S03, one ctest entry per row, pure library only.
+        run: |
+          count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-004$' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 26 || { echo "Expected exactly 26 API-004 tests, found $count"; exit 1; }
+          ctest --preset sqlite-reference-capture-debug -L '^api-004$' --output-on-failure --no-tests=error
       - name: Run arrival-time rule configuration acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-036$' --output-on-failure --no-tests=error
       - name: Run and verify the ACCT-012 settlement suites outside the red lane
@@ -1835,6 +1841,18 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 3 || { echo "Expected exactly 3 public reply host tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success API-004 negotiate and overlay page host acceptance (#284)
+        # Rows H01, H04, S04 and S05, one process each, on the real Drogon transport over loopback.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-004-host$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 4 || { echo "Expected exactly 4 API-004 host tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-013 host auth continuation acceptance
         # -j4: the runner's four cores (#1273); still one process per case. Cases that rest on

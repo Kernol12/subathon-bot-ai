@@ -106,6 +106,8 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     # #1338: host public routes on the real Drogon transport (native host selection only).
     if(SUBATHON_BUILD_API_HOST_NATIVE_TESTS)
         add_subdirectory(api_host_public)
+        # API-004 (#284): negotiate and the overlay pages as composed public routes.
+        add_subdirectory(api_004/host)
     endif()
     if(SUBATHON_BUILD_API_013_STAGE1)
         add_subdirectory(api_013)
@@ -535,6 +537,11 @@ endif()
 
 if(SUBATHON_BUILD_API_006_TESTS)
     add_subdirectory(api_006)
+endif()
+
+# API-004 (#284): the pure negotiation processor and overlay page server rows.
+if(SUBATHON_BUILD_API_004_TESTS)
+    add_subdirectory(api_004)
 endif()
 
 if(SUBATHON_BUILD_STORAGE_027_STAGE1)
