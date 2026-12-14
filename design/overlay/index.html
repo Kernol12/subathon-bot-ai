@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-en="Overlay studies" data-de="Overlay-Entwürfe">Overlay studies</title>
+<style>
+* { box-sizing: border-box }
+:root { font: 16px "Noto Sans", system-ui, sans-serif; color: #1c2025; background: #f7f7f4; --accent: #e04b21 }
+body, h1, h2, p, figure { margin: 0 }
+body { max-width: 1780px; margin: auto; padding: 0 clamp(18px,4vw,80px) 38px }
+button, a { color: inherit; text-decoration: none; font: inherit; cursor: pointer; transition: background .16s, color .16s }
+button { border: 0; background: transparent; padding: 0 }
+button, .brand, header, nav, .line, .link, .lang, figcaption { display: flex; align-items: center; gap: 10px }
+header, .line { justify-content: space-between }
+header { height: 84px; border-bottom: 1px solid #d9d9d4 }
+.brand { font-size: 21px; font-weight: 800; letter-spacing: -.9px; gap: 12px }
+.brand svg { width: 35px; height: 35px }
+.lang { padding: 3px; border-radius: 12px; background: #e9e9e5; gap: 2px }
+.lang button { font-size: 14px; font-weight: 650; padding: 6px 13px; border-radius: 9px }
+.lang [aria-pressed="true"] { background: white; box-shadow: 0 1px 4px #0002 }
+h1 { font-size: clamp(35px,3.6vw,68px); font-weight: 650; line-height: 1.08; letter-spacing: -.058em; text-wrap: balance }
+.link, figcaption { font-size: 15px; font-weight: 600 }
+.link:hover, .lang button:hover { color: var(--accent) }
+.link svg, figcaption svg, nav svg, button svg { width: 20px; height: 20px; flex-shrink: 0 }
+:focus-visible { outline: 3px solid #2269de; outline-offset: 4px }
+@media (max-width: 680px) {
+  header { height: 68px }
+  h1 { font-size: 34px }
+  .brand { font-size: 19px }
+  .lang button { padding: 6px 10px }
+}
+.frame { position: relative; overflow: hidden; aspect-ratio: 16/9; border-radius: 16px; isolation: isolate;
+  --zenith: #7bcada; --sky: #ffe4bb; --haze: #fff7cf; --light: #fffde3; --cloud: #fffcde;
+  --far: #d6a29b; --snow: #fff2d9; --mid: #958999; --near: #587789; --bank: #224a56;
+  --ink: #0d313c; --lake: #82c4c4; --bay: #2d7085; --roof: #bf5738; --wall: #e38a58 }
+.night { --zenith: #081532; --sky: #35458a; --haze: #d688aa; --light: #fff6d3; --cloud: #535993;
+  --far: #555396; --snow: #a093c4; --mid: #343a75; --near: #1e2e59; --bank: #101939;
+  --ink: #070f25; --lake: #324a83; --bay: #151b41; --roof: #553865; --wall: #452f4a }
+.scene, iframe { width: 100%; height: 100%; position: absolute; inset: 0; border: 0; pointer-events: none }
+.scene { z-index: -1; width: 100.3%; height: 100.3%; left: -.15%; top: -.15% }
+main { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 36px 24px; margin-top: 40px }
+.intro { align-self: center; padding-right: 6% }
+.intro p { color: #606365; font-size: clamp(16px,1.25vw,22px); line-height: 1.55; max-width: 35ch; margin-top: 22px }
+h1 { max-width: 10ch; font-size: clamp(44px,4.4vw,78px) }
+h2 { font-size: clamp(18px,1.5vw,26px); font-weight: 650; letter-spacing: -.035em; display: flex; align-items: center; gap: 13px }
+.line { margin-top: 14px }
+.number { color: #777; font: 500 14px monospace; letter-spacing: 0 }
+.line svg { width: 22px; height: 22px }
+a:hover .line { color: var(--accent) }
+a:hover .frame { box-shadow: 0 6px 20px #191c2921 }
+@media (max-width: 1060px) {
+  main { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  h1 { font-size: 40px }
+}
+@media (max-width: 680px) {
+  main { margin-top: 26px; grid-template-columns: 1fr; gap: 28px }
+  h1 { font-size: 36px; max-width: none }
+  .intro p { margin-top: 12px }
+}
+</style>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 36 36" aria-hidden="true">
+      <path fill="#f25627" d="M18 0L36 9L18 18L0 9ZM0 14L18 23L36 14V21L18 30L0 21Z"/>
+      <path fill="#242327" d="M0 26L18 35L36 26L36 30L18 39L0 30Z" transform="translate(0 -3)"/>
+    </svg>Subathon
+  </div>
+  <div class="lang">
+    <button lang="en" data-lang="en">EN</button>
+    <button lang="de" data-lang="de">DE</button>
+  </div>
+</header>
+<main>
+  <div class="intro">
+    <h1 data-en="Overlay studies" data-de="Overlay-Entwürfe">Overlay studies</h1>
+    <p data-en="Choose a design to see the timer and milestone bar in five stream states." data-de="Wähle einen Entwurf, um Timer und Meilensteinbalken in fünf Situationen zu vergleichen.">Choose a design to see the timer and milestone bar in five stream states.</p>
+  </div>
+  <a data-page="01-minimal/gallery.html">
+    <div class="frame day" data-folder="01-minimal/">
+      <iframe tabindex="-1" data-kind="timer"></iframe>
+      <iframe tabindex="-1" data-kind="progress"></iframe>
+    </div>
+    <div class="line">
+      <h2><span class="number">01</span><span data-en="Minimal &amp; clean" data-de="Klar &amp; minimalistisch">Minimal &amp; clean</span></h2><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L19 5M6 5H19V18"/></svg>
+    </div>
+  </a>
+  <a data-page="02-broadcast/gallery.html">
+    <div class="frame night" data-folder="02-broadcast/">
+      <iframe tabindex="-1" data-kind="timer"></iframe>
+      <iframe tabindex="-1" data-kind="progress"></iframe>
+    </div>
+    <div class="line">
+      <h2><span class="number">02</span><span data-en="Bold broadcast" data-de="Markanter Sendestil">Bold broadcast</span></h2><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L19 5M6 5H19V18"/></svg>
+    </div>
+  </a>
+  <a data-page="03-pixel/gallery.html">
+    <div class="frame day" data-folder="03-pixel/">
+      <iframe tabindex="-1" data-kind="timer"></iframe>
+      <iframe tabindex="-1" data-kind="progress"></iframe>
+    </div>
+    <div class="line">
+      <h2><span class="number">03</span><span data-en="Retro pixel" data-de="Retro-Pixel">Retro pixel</span></h2><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L19 5M6 5H19V18"/></svg>
+    </div>
+  </a>
+  <a data-page="04-glass/gallery.html">
+    <div class="frame night" data-folder="04-glass/">
+      <iframe tabindex="-1" data-kind="timer"></iframe>
+      <iframe tabindex="-1" data-kind="progress"></iframe>
+    </div>
+    <div class="line">
+      <h2><span class="number">04</span><span data-en="Soft glass" data-de="Sanftes Glas">Soft glass</span></h2><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L19 5M6 5H19V18"/></svg>
+    </div>
+  </a>
+  <a data-page="05-playful/gallery.html">
+    <div class="frame day" data-folder="05-playful/">
+      <iframe tabindex="-1" data-kind="timer"></iframe>
+      <iframe tabindex="-1" data-kind="progress"></iframe>
+    </div>
+    <div class="line">
+      <h2><span class="number">05</span><span data-en="Playful" data-de="Verspielt">Playful</span></h2><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19L19 5M6 5H19V18"/></svg>
+    </div>
+  </a>
+</main>
+<template id="lake">
+<svg viewBox="0 0 960 540" aria-hidden="true" class="scene">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="var(--zenith)"/><stop offset=".62" stop-color="var(--sky)"/><stop offset="1" stop-color="var(--haze)"/>
+    </linearGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="var(--haze)"/><stop offset=".4" stop-color="var(--lake)"/><stop offset="1" stop-color="var(--bay)"/>
+    </linearGradient>
+    <path id="fir" d="M0 0L-4 25L-2 24L-9 42L-5 41L-15 60L-8 57L-19 78L-11 76L-22 93L-2 90V100H2V90L21 95L12 76L19 79L8 55L14 59L5 39L9 42L2 21L4 24Z"/>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H960V350H0Z"/>
+  <g class="stars" fill="#fff4cf"></g>
+  <g fill="var(--light)">
+    <circle cx="701" cy="194" r="112" opacity=".08"/><circle cx="701" cy="194" r="81" opacity=".15"/>
+    <circle cx="701" cy="194" r="53"/>
+  </g>
+  <g fill="var(--cloud)" opacity=".72">
+    <path d="M0 65L78 84L112 85L150 98L201 106L238 120L153 117L131 112L0 102ZM66 134L143 128L198 134L311 140L137 140Z"/>
+    <path d="M960 124L910 130L835 155L806 156L767 174L848 166L960 161ZM960 171L829 186L915 183L960 179Z"/>
+    <path d="M552 213L637 208L683 218L744 221L615 221ZM205 200L335 184L391 193L452 197Z"/>
+  </g>
+  <path fill="var(--far)" d="M0 176L123 204L202 182L239 194L279 176L341 221L392 215L467 249L505 228L531 233L604 199L625 219L646 227L686 261L768 214L960 196V347H0Z"/>
+  <path fill="var(--snow)" d="M208 184L239 194L279 176L341 221L298 201L303 210L270 191L251 205L255 195L232 201ZM542 228L604 199L625 219L646 227L665 245L624 226L631 236L602 209L586 224L585 216Z"/>
+  <path fill="var(--mid)" d="M0 126L79 163L118 199L147 207L171 229L244 253L293 242L357 271L421 282L452 292L519 296L594 273L649 279L712 244L750 237L776 209L801 204L896 130L960 163V342H0Z"/>
+  <path fill="var(--snow)" opacity=".36" d="M744 243L777 209L802 204L896 130L836 203L839 190L820 217L802 213L774 232L783 219ZM0 126L79 163L119 200L55 167L68 182L0 150Z"/>
+  <path fill="var(--near)" d="M0 204L138 254L194 267L265 276L319 298L357 300L425 322L518 333L627 305L685 300L744 280L826 273L960 203V355H0Z"/>
+  <g class="forest" fill="var(--near)"></g>
+  <path fill="url(#water)" d="M0 340H960V540H0Z"/>
+  <path fill="var(--near)" opacity=".34" d="M0 340H425L327 351L370 353L210 368L249 369L0 406ZM960 340H560L717 349L670 355L824 371L802 376L960 399Z"/>
+  <g class="ripples" fill="var(--light)"></g>
+  <g fill="var(--bank)">
+    <path d="M0 255L68 278L155 329L218 343L244 356L344 370L286 375L198 376L25 404L0 397ZM960 328L847 341L785 367L740 374L713 387L661 393L734 396L960 394Z"/>
+    <g class="pines"></g>
+    <path d="M717 383V339L744 312L788 315L810 344V383Z"/>
+    <path d="M706 345L741 307L790 309L816 340H770L742 315L715 345Z" fill="var(--roof)"/>
+    <path d="M722 342L742 321L762 342V379H722Z" fill="var(--wall)"/>
+    <path d="M765 316V294H774V316Z"/>
+    <path d="M732 345H742V358H732ZM773 349H781V359H773ZM786 349H795V359H786Z" fill="#ffd38c"/>
+    <path d="M747 352H757V374H747Z"/>
+  </g>
+  <g stroke="var(--bank)" fill="none" stroke-width="3.2" stroke-linecap="round">
+    <path d="M315 165Q323 162 330 170Q336 159 346 158M353 149Q359 148 364 153Q368 146 374 146M353 182Q358 182 362 186Q365 180 371 179"/>
+  </g>
+  <path fill="var(--ink)" d="M0 397L87 434L151 450L231 493L294 503L353 540H0ZM960 392L889 426L858 457L802 467L755 501L662 540H960Z"/>
+  <g class="edge" fill="var(--ink)"></g>
+</svg>
+</template>
+<script>
+// Keep the landscape fixed across studies so only the overlay changes.
+function landscape(frame, index) {
+  const prefix = 'view' + index;
+  const markup = document.getElementById('lake').innerHTML
+    .replaceAll('id="', 'id="' + prefix).replaceAll('url(#', 'url(#' + prefix);
+  frame.insertAdjacentHTML('afterbegin', markup);
+  let seed = 52;
+  function random() {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  }
+  const layer = name => frame.querySelector('.' + name);
+  function tree(name, x, y, h) {
+    layer(name).insertAdjacentHTML('beforeend',
+      '<use href="#' + prefix + 'fir" transform="translate(' + x + ' ' + (y-h) + ') scale(' + h/100 + ')"/>');
+  }
+  if (frame.classList.contains('night')) {
+    for (let i = 0; i < 115; i++) {
+      layer('stars').insertAdjacentHTML('beforeend',
+        '<circle cx="' + random()*960 + '" cy="' + random()*197 + '" r="' + (random()*1.6 + .35) + '"/>');
+    }
+  }
+  for (let i = 0; i < 90; i++) {
+    const y = 341 + random()*160;
+    const x = i % 2 ? 696 + (random()-.5)*(y-240) : 960*random();
+    layer('ripples').insertAdjacentHTML('beforeend',
+      '<rect x="' + x + '" y="' + y + '" opacity="' + (.1+random()*.42) + '" width="' + (4+random()*37) + '" height="' + (.5+random()*2.1) + '"/>');
+  }
+  for (let x = 0; x < 960; x += 5) {
+    const distance = Math.abs(x-499);
+    tree('forest', x, 340-distance*.144, 6 + random()*distance*.083);
+  }
+  for (let x = 0; x < 260; x += 10) {
+    tree('pines', x, 372 - (260-x)*.22, 35 + (260-x)*(.32+random()*.4));
+    if (x < 150) tree('pines', 960-x, 370-x*.02, 30 + (150-x)*(.33+random()*.59));
+  }
+  for (let x = 0; x < 260; x += 20) {
+    for (const side of [x,960-x])
+      tree('edge', side, 447 + x*.42, (280-x)*(.24+random()*.66));
+  }
+}
+const query = new URLSearchParams(location.search);
+let lang = query.get('lang') === 'de' ? 'de' : 'en';
+const states = ['running', 'paused', 'finished', 'reached', 'offline'];
+let state = states.includes(query.get('state')) ? query.get('state') : 'running';
+const previews = document.querySelectorAll('.frame');
+previews.forEach(landscape);
+const started = Date.now();
+function update() {
+  document.documentElement.lang = lang;
+  document.querySelectorAll('[data-en]').forEach(node => node.textContent = node.dataset[lang]);
+  document.querySelectorAll('[data-lang]').forEach(button =>
+    button.setAttribute('aria-pressed', button.dataset.lang === lang));
+  document.querySelectorAll('[data-state]').forEach(button =>
+    button.setAttribute('aria-pressed', button.dataset.state === state));
+  const options = '?lang=' + lang + '&state=' + state;
+  document.querySelectorAll('[data-page]').forEach(link => link.href = link.dataset.page + options);
+  for (const frame of previews) {
+    for (const source of frame.querySelectorAll('iframe')) {
+      source.src = frame.dataset.folder + source.dataset.kind + '.html' + options + '&start=' + started;
+      source.title = source.dataset.kind === 'timer' ?
+        (lang === 'de' ? 'Restzeit' : 'Countdown') : (lang === 'de' ? 'Meilenstein' : 'Milestone');
+    }
+  }
+}
+document.querySelectorAll('[data-lang]').forEach(button => {
+  button.onclick = () => { lang = button.dataset.lang; update(); };
+});
+document.querySelectorAll('[data-state]').forEach(button => {
+  button.onclick = () => { state = button.dataset.state; update(); };
+});
+update();
+</script>
+</html>

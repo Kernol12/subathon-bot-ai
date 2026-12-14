@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Milestone</title>
+<style>
+* { box-sizing: border-box }
+html, body { margin: 0; overflow: hidden; background: transparent }
+body { font-family: "Noto Sans", system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap }
+main { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; transform: translate(-50%, -50%) scale(var(--fit,1)) }
+section { position: absolute; left: 50%; translate: -50% 0; width: max-content; display: flex; align-items: center }
+svg { display: block; flex: none }
+.label { display: flex; align-items: center; gap: 16px; font-size: 36px; font-weight: 700 }
+.value { line-height: 1; display: block }
+.copy { display: flex; flex-direction: column }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 20px }
+.track { position: relative; overflow: hidden }
+.fill { height: 100%; width: 75% }
+[data-state="reached"] .fill { width: 100% }
+[data-state="offline"] .fill { width: 0 }
+[data-state="offline"] .track { background: repeating-linear-gradient(120deg,#8887 0 12px,#8882 12px 24px) }
+[data-state="offline"] .label { font-size: 31px; letter-spacing: 0 }
+[data-state="offline"] .value { opacity: .75 }
+[data-state="reached"] .track { animation: shine 1s ease-out }
+@keyframes shine { 40% { filter: brightness(1.3) } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+section { color: #321d35; font-weight: 900; background: #fff6d4; border: 10px solid; border-radius: 63px; box-shadow: 0 12px #321d35, 0 13px 0 6px #fff8e9, 0 0 0 6px #fff8e9, 0 23px 25px #30143944 }
+.label, .value, .percent { font-weight: 900; letter-spacing: -1px }
+.label { font-size: 40px; color: #863052 }
+[data-state="reached"] section { background: #fff2a1 }
+section { bottom: 96px; gap: 30px; padding: 22px 40px 30px; transform: rotate(1deg) }
+.copy { min-width: 760px; gap: 14px }
+.value { font-size: 43px; letter-spacing: -2px }
+.percent { font-size: 65px; letter-spacing: -4px; transform: rotate(-5deg); text-shadow: 0 5px #ffad50 }
+.track { height: 51px; background: white; border-radius: 40px; border: 8px solid }
+.fill { border-right: 7px solid; background: repeating-linear-gradient(115deg,#ff819e 0 31px,#ffb9ca 31px 50px) }
+[data-state="reached"] .fill { border: none; background: #58d9ae }
+</style>
+<main>
+  <section>
+    <svg width="121" height="116" viewBox="0 0 120 116" aria-hidden="true" fill="#ffad50" stroke="#321d35" stroke-width="7">
+      <g transform="rotate(-16 60 58)">
+        <path d="M26 78Q37 45 59 45T94 78Q105 116 66 103Q60 101 53 103Q15 113 26 78Z"/>
+        <ellipse cx="44" cy="22" rx="11" ry="16"/><ellipse cx="77" cy="22" rx="11" ry="16"/>
+        <ellipse cx="17" cy="47" rx="11" ry="15"/><ellipse cx="103" cy="47" rx="11" ry="15"/>
+      </g>
+    </svg>
+    <div class="copy"><div class="row"><div class="label"></div><strong class="value"></strong></div><div class="track"><div class="fill"></div></div></div><b class="percent"></b>
+  </section>
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+let de = params.get('lang') === 'de';
+const state = params.get('state') || 'running';
+const offline = state === 'offline';
+const reached = state === 'reached';
+const label = document.querySelector('.label');
+const value = document.querySelector('.value');
+document.body.dataset.state = state;
+function fit() {
+  document.documentElement.style.setProperty('--fit', Math.min(innerWidth / 1920, innerHeight / 1080));
+}
+fit();
+addEventListener('resize', fit);
+function translate() {
+  document.documentElement.lang = de ? 'de' : 'en';
+  const unavailable = de ? 'Server nicht erreichbar' : 'Server unavailable';
+  document.title = de ? 'Meilenstein' : 'Milestone';
+  label.textContent = offline ? unavailable
+    : reached ? (de ? 'Meilenstein erreicht!' : 'Milestone reached!')
+    : (de ? 'Nächster Meilenstein' : 'Next milestone');
+  const target = de ? '1.000' : '1,000';
+  value.textContent = offline ? '—' : (reached ? target : '750') + ' / ' + target;
+  document.querySelector('.percent').textContent = offline ? '—' : (reached ? '100' : '75') + (de ? ' %' : '%');
+}
+
+translate();
+addEventListener('keydown', event => {
+  if (event.key.toLowerCase() === 'l' && !event.repeat) {
+    de = !de;
+    translate();
+  }
+});
+</script>
+</html>

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Countdown</title>
+<style>
+* { box-sizing: border-box }
+html, body { margin: 0; overflow: hidden; background: transparent }
+body { font-family: "Noto Sans", system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap }
+main { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; transform: translate(-50%, -50%) scale(var(--fit,1)) }
+section { position: absolute; left: 50%; translate: -50% 0; width: max-content; display: flex; align-items: center }
+svg { display: block; flex: none }
+.label { display: flex; align-items: center; gap: 16px; font-size: 36px; font-weight: 700 }
+.value { line-height: 1; display: block }
+.copy { display: flex; flex-direction: column }
+[data-state="offline"] .label { font-size: 31px; letter-spacing: 0 }
+[data-state="offline"] .value { opacity: .75 }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+section { color: #fffaff; background: radial-gradient(ellipse at 6% 0,#b3b5ff75,transparent 49%), radial-gradient(ellipse at 90% 110%,#ed95ec70,transparent 53%), linear-gradient(125deg,#323059d9,#25223dbd); border: 3px solid #fff9; box-shadow: inset 0 4px 12px #fff6, inset 0 -8px 28px #bbb3fa55, 0 15px 32px #23184545; text-shadow: 0 3px 9px #19073472; border-radius: 150px }
+.label { font-weight: 500; letter-spacing: 1px; font-size: 37px }
+.value, .percent { font-family: Georgia, "Noto Serif", serif; font-weight: 400; letter-spacing: -2px }
+svg { filter: drop-shadow(0 0 11px #fff7ddba) }
+[data-state="paused"] .label, [data-state="offline"] .label { color: #ffe3b5 }
+section { top: 75px; gap: 30px; padding: 30px 72px 38px 45px }
+.copy { align-items: center; gap: 6px; min-width: 468px }
+.value { font-size: 103px }
+.orb { display: grid; place-items: center; height: 148px; width: 148px; border-radius: 50%; background: radial-gradient(circle at 70% 70%,#faadff69,transparent 70%), #797ed942; box-shadow: inset 5px 8px 12px #f8e6ffac, inset -2px -6px 8px #b4f4ff91, 0 8px 21px #24174333 }
+</style>
+<main>
+  <section>
+    <div class="orb"><svg width="112" height="112" viewBox="0 0 112 112" aria-hidden="true">
+      <path fill="#fff4dc" d="M49 11Q53 53 93 57Q54 60 49 104Q44 60 5 57Q44 52 49 11Z"/>
+      <path fill="#fbd7ff" d="M91 0Q92 19 111 21Q92 22 91 42Q89 23 71 21Q89 19 91 0Z"/>
+      <circle cx="15" cy="23" r="5" fill="#fff"/>
+    </svg></div><div class="copy"><div class="label"></div><strong class="value"></strong></div>
+  </section>
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+let de = params.get('lang') === 'de';
+const state = params.get('state') || 'running';
+const offline = state === 'offline';
+const finished = state === 'finished';
+const label = document.querySelector('.label');
+const value = document.querySelector('.value');
+document.body.dataset.state = state;
+function fit() {
+  document.documentElement.style.setProperty('--fit', Math.min(innerWidth / 1920, innerHeight / 1080));
+}
+fit();
+addEventListener('resize', fit);
+function translate() {
+  document.documentElement.lang = de ? 'de' : 'en';
+  const unavailable = de ? 'Server nicht erreichbar' : 'Server unavailable';
+  document.title = de ? 'Restzeit' : 'Countdown';
+  label.textContent = offline ? unavailable
+    : finished ? (de ? 'Beendet' : 'Finished')
+    : state === 'paused' ? (de ? 'Pausiert' : 'Paused')
+    : (de ? 'Verbleibende Zeit' : 'Time remaining');
+}
+
+const start = Number(params.get('start')) || Date.now();
+function tick() {
+  const elapsed = Math.max(0, Math.floor((Date.now() - start) / 1000));
+  const seconds = finished ? 0 : Math.max(0, 9808 - (state === 'paused' ? 0 : elapsed));
+  const display = offline ? '--:--:--' : [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(part => String(part).padStart(2, '0')).join(':');
+  if (display !== value.getAttribute('aria-label')) {
+    value.setAttribute('aria-label', display);
+    draw(display);
+  }
+}
+tick();
+if (!offline && !finished && state !== 'paused') setInterval(tick, 250);
+function draw(display) { value.textContent = display; }
+translate();
+addEventListener('keydown', event => {
+  if (event.key.toLowerCase() === 'l' && !event.repeat) {
+    de = !de;
+    translate();
+  }
+});
+</script>
+</html>

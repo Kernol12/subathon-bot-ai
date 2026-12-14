@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Countdown</title>
+<style>
+* { box-sizing: border-box }
+html, body { margin: 0; overflow: hidden; background: transparent }
+body { font-family: "Noto Sans", system-ui, sans-serif; font-variant-numeric: tabular-nums; white-space: nowrap }
+main { position: absolute; left: 50%; top: 50%; width: 1920px; height: 1080px; transform: translate(-50%, -50%) scale(var(--fit,1)) }
+section { position: absolute; left: 50%; translate: -50% 0; width: max-content; display: flex; align-items: center }
+svg { display: block; flex: none }
+.label { display: flex; align-items: center; gap: 16px; font-size: 36px; font-weight: 700 }
+.value { line-height: 1; display: block }
+.copy { display: flex; flex-direction: column }
+[data-state="offline"] .label { font-size: 31px; letter-spacing: 0 }
+[data-state="offline"] .value { opacity: .75 }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important } }
+section { color: #fff6d3; font-family: "Liberation Mono", Consolas, monospace; background: #282043; gap: 30px; border: 8px solid #9178dc; box-shadow: inset 0 8px #cfb7ff, inset 0 -9px #5d479c, 0 0 0 8px #160f2b, 0 12px 0 8px #160f2b; text-transform: uppercase }
+section::before, section::after { content: ""; position: absolute; width: 10px; height: 10px; background: #160f2b; top: -8px; box-shadow: 0 calc(var(--height) - 10px) #160f2b }
+section::before { left: -8px }
+section::after { right: -8px }
+.label { color: #7bffda; font-weight: bold; text-shadow: 0 4px #160f2b; line-height: 1 }
+[data-state="paused"] .label, [data-state="offline"] .label { color: #ffac90 }
+svg { shape-rendering: crispEdges }
+section { top: 88px; padding: 0 38px; --height: 228px; height: var(--height) }
+.copy { gap: 18px }
+.value { display: flex; gap: 12px; filter: drop-shadow(0 7px #b07077) }
+.value i { display: grid; grid-template-columns: repeat(5, 14px); grid-auto-rows: 14px }
+.value i.colon { grid-template-columns: 14px; color: #ff918a }
+.value b { background: currentColor }
+[data-state="offline"] .label { font-size: 30px }
+</style>
+<main>
+  <section>
+    <svg width="120" height="144" viewBox="0 0 20 24" aria-hidden="true">
+      <path fill="#120e29" d="M0 0H20V5H18V9H16V11H14V13H16V15H18V19H20V24H0V19H2V15H4V13H6V11H4V9H2V5H0Z"/>
+      <path fill="#93bcf6" d="M4 5H16V8H14V10H12V14H14V16H16V19H4V16H6V14H8V10H6V8H4Z"/>
+      <path fill="#ffb958" d="M1 1H19V4H1ZM1 20H19V23H1ZM6 7H14V9H11V14H9V9H6ZM9 15H11V16H13V17H15V19H5V17H7V16H9Z"/>
+      <path fill="#fff8c9" d="M2 1H9V2H2ZM2 20H9V21H2ZM4 5H6V7H4Z"/>
+    </svg>
+    <div class="copy"><div class="label"></div><strong class="value"></strong></div>
+  </section>
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+let de = params.get('lang') === 'de';
+const state = params.get('state') || 'running';
+const offline = state === 'offline';
+const finished = state === 'finished';
+const label = document.querySelector('.label');
+const value = document.querySelector('.value');
+document.body.dataset.state = state;
+function fit() {
+  document.documentElement.style.setProperty('--fit', Math.min(innerWidth / 1920, innerHeight / 1080));
+}
+fit();
+addEventListener('resize', fit);
+function translate() {
+  document.documentElement.lang = de ? 'de' : 'en';
+  const unavailable = de ? 'Server nicht erreichbar' : 'Server unavailable';
+  document.title = de ? 'Restzeit' : 'Countdown';
+  label.textContent = offline ? unavailable
+    : finished ? (de ? 'Beendet' : 'Finished')
+    : state === 'paused' ? (de ? 'Pausiert' : 'Paused')
+    : (de ? 'Verbleibende Zeit' : 'Time remaining');
+}
+
+const start = Number(params.get('start')) || Date.now();
+function tick() {
+  const elapsed = Math.max(0, Math.floor((Date.now() - start) / 1000));
+  const seconds = finished ? 0 : Math.max(0, 9808 - (state === 'paused' ? 0 : elapsed));
+  const display = offline ? '--:--:--' : [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map(part => String(part).padStart(2, '0')).join(':');
+  if (display !== value.getAttribute('aria-label')) {
+    value.setAttribute('aria-label', display);
+    draw(display);
+  }
+}
+tick();
+if (!offline && !finished && state !== 'paused') setInterval(tick, 250);
+// Five columns per digit, one bit per pixel from the top row down.
+function draw(display) {
+  const glyphs = [
+    [14,17,19,21,25,17,14], [4,12,4,4,4,4,14], [14,17,1,6,8,16,31],
+    [30,1,1,14,1,1,30], [2,6,10,18,31,2,2], [31,16,16,30,1,17,14],
+    [6,8,16,30,17,17,14], [31,1,2,4,8,8,8], [14,17,17,14,17,17,14],
+    [14,17,17,15,1,2,12]
+  ];
+  glyphs['-'] = [0,0,0,31,0,0,0];
+  glyphs[':'] = [0,1,0,0,0,1,0];
+  value.replaceChildren();
+  for (const char of display) {
+    const digit = document.createElement('i');
+    if (char === ':') digit.className = 'colon';
+    const width = char === ':' ? 1 : 5;
+    for (const row of glyphs[char]) {
+      for (let x = width - 1; x >= 0; --x)
+        digit.append(document.createElement(row & (1 << x) ? 'b' : 'span'));
+    }
+    value.append(digit);
+  }
+}
+translate();
+addEventListener('keydown', event => {
+  if (event.key.toLowerCase() === 'l' && !event.repeat) {
+    de = !de;
+    translate();
+  }
+});
+</script>
+</html>
