@@ -55,8 +55,8 @@ RetryAfter date_wait(std::string_view field, std::optional<Integer> receipt) {
     const int minute = match.capturedView(time_index + 1).toInt();
     const int second = match.capturedView(time_index + 2).toInt();
     const bool leap = hour == 23 && minute == 59 && second == 60;
-    const QTime time(hour, minute, leap ? 59 : second);
-    if (weekday > 7 || !time.isValid() ||
+    const QTime time(hour, minute, second);
+    if (weekday > 7 || (!leap && !time.isValid()) ||
         !QDate::isValid(short_year ? 2000 + year : year, month, day))
         return {};
     if (short_year) {
@@ -66,14 +66,23 @@ RetryAfter date_wait(std::string_view field, std::optional<Integer> receipt) {
         if (!pivot.isValid() || pivot.date().year() < 1 || pivot.date().year() > 10049)
             return unresolved;
         year += (pivot.date().year() / 100) * 100;
-        if (QDateTime(QDate(year, month, day), time, QTimeZone::UTC) > pivot)
+        const QDate candidate(year, month, day);
+        // A leap second follows every representable time on the pivot day.
+        if (candidate > pivot.date() ||
+            (candidate == pivot.date() && (leap || time > pivot.time())))
             year -= 100;
     }
     const QDate date(year, month, day);
     if (!date.isValid() || date.dayOfWeek() != weekday)
         return {};
-    if (!receipt || leap)
+    if (!receipt)
         return unresolved;
+    if (leap) {
+        // UTC midnight proves the preceding leap second has elapsed. Earlier
+        // receipts cannot establish its delay on a millisecond clock.
+        const auto received = QDateTime::fromMSecsSinceEpoch(*receipt, QTimeZone::UTC);
+        return received.isValid() && received.date() > date ? RetryAfter{0} : unresolved;
+    }
     const Integer target = QDateTime(date, time, QTimeZone::UTC).toMSecsSinceEpoch();
     if (target <= *receipt)
         return {0};
