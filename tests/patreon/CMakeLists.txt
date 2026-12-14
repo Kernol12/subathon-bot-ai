@@ -14,10 +14,13 @@ endif()
 set(BUILD_TESTING OFF)
 add_subdirectory("${repo}" project EXCLUDE_FROM_ALL)
 include("${repo}/cmake/AcceptanceRegistration.cmake")
-add_library(patreon_component STATIC "${repo}/server/src/patreon/pending.cpp")
+add_library(patreon_component STATIC
+    "${repo}/integrations/patreon/provider.cpp"
+    "${repo}/server/src/patreon/link.cpp"
+    "${repo}/server/src/patreon/routes.cpp")
 target_include_directories(patreon_component PUBLIC "${repo}/integrations")
 target_link_libraries(patreon_component PUBLIC subathon_credential_storage
-    subathon_sqlite_writer subathon_connector_lifecycle Qt6::Core)
+    subathon_sqlite_writer subathon_connector_lifecycle Qt6::Core PRIVATE Sodium::Sodium)
 subathon_target_options(patreon_component)
 
 subathon_add_qt_suite(patreon_tests NAME patreon-001 SOURCES tests.cpp

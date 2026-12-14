@@ -13,6 +13,9 @@ namespace subathon::server::patreon {
 // installation's public client ID, registered redirect, scopes and one-time
 // state travel through the browser. No project service participates.
 using Scopes = std::set<QByteArray>;
+[[nodiscard]] QUrl authorization_url(const QByteArray &client_id, const QUrl &redirect,
+                                     const Scopes &, const QByteArray &state);
+
 struct Source {
     QByteArray account;
     QByteArray campaign;
@@ -39,7 +42,9 @@ enum class ProviderFailure { denied, revoked, unavailable };
 using Verification = std::variant<Evidence, ProviderFailure>;
 struct Provider {
     virtual ~Provider() = default;
-    // Nonblocking. No provider I/O in a writer unit. Complete on the Qt owner.
+    // Nonblocking, bound to one installation and connector. No provider I/O
+    // in a writer unit. Own and erase the code after use. Complete on the Qt
+    // owner with owned evidence and relinquish the grant buffer to the caller.
     virtual void verify(Exchange, std::function<void(Verification)>) = 0;
 };
 

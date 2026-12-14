@@ -23,11 +23,12 @@ struct Policy {
     // Changes on revocation even if the same account is authorized again.
     quint64 authority_epoch;
     bool revoked;
+    bool operator==(const Policy &) const = default;
 };
 struct Authority {
     virtual ~Authority() = default;
     // Resolve the exact initiator, current permission and policy in this unit.
-    // Missing permission or unproved identity returns no policy.
+    // Return owned fields. Missing permission or unproved identity returns no policy.
     virtual std::optional<Policy> current(const SqliteWorkSession &, const Initiator &,
                                           Operation) = 0;
 };
@@ -56,6 +57,7 @@ struct Attempt {
     Initiator initiator;
     Policy policy;
     quint64 grant_revision;
+    bool operator==(const Attempt &) const = default;
 };
 struct Snapshot {
     Result result;
@@ -76,7 +78,16 @@ class GrantWriter final {
     [[nodiscard]] Snapshot read(const Initiator &, Operation);
     [[nodiscard]] Result install(const Attempt &, const Evidence &);
     [[nodiscard]] Result disconnect(const Attempt &);
+
+  private:
+    SqliteWriter &writer_;
+    const CredentialKey &key_;
+    Authority &authority_;
+    Result change(const Attempt &, const Evidence *);
 };
 
+// Check the provider response before entering the writer and again against
+// the current policy inside the unit. This by itself grants no authority.
+[[nodiscard]] Result verify_evidence(const Evidence &, const Policy &);
 [[nodiscard]] Result publication(const SqliteWorkResult &, Result provisional);
 } // namespace subathon::server::patreon
