@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// #836 STORAGE-003: the live checkpoint store, i.e. the writer works of the checkpoint adapter's
+// normal-entry live projection. The contract is this header plus the examples table
+// (tests/qt/storage_836/EXAMPLES.md). Sources: STORAGE-003 r3 (#318 comment 7062487409)
+// l.51-74 (cadence, generation, semantic revision), l.85-91 and l.109 (restore), l.183-198 (hot
+// slot); C1 = docs/contracts/storage-041-keyed-*-v1.md. D-n names a decision of the #836
+// report (build/evidence/836/contract-draft-857665fd/report.md) as accepted by advisor 836.1.
+// Every entry is one ordinary SqliteWriter work at the open() limits, run on the writer's owner
+// thread; nothing is published before COMMIT is acknowledged.
+//
+// Invariant I1: between two head moves the live time is
+// advance_timer(head, cfg, [last durable heartbeat step], {rest, utc, paused}).
+#include <subathon/core/downtime_recovery.hpp>
+#include <subathon/server/sqlite_application_bundle.hpp>
+#include <subathon/server/sqlite_writer.hpp>
+
+#include <cstdint>
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace subathon::server::detail {
+
+// One qualified observation of the live clock (D12, D17). `elapsed_ms` is monotonic time since
+// the observation of the expected head (its anchor), never a UTC difference.
+struct LiveObservation {
+    std::string observation_ref; // 1-4,096 bytes, fresh per observation
+    std::string clock_lineage;   // must equal the slot document's clock_lineage (anchor: new one)
+    std::int64_t utc_ms{0};
+    std::int64_t elapsed_ms{0}; // >= 0
+};
+// The timer configuration of the head's configuration_ref (D9). Main has no decoder of a
+// retained configuration to TimerConfig, so it is a caller input bound by reference.
+struct LiveConfig {
+    std::string configuration_ref;
+    core::TimerConfig config;
+};
+// The checked cut a caller expects: head token and semantic revision. A pure generation change
+// (a heartbeat) never stales a request (r3 l.72-73); a semantic revision does (REVIEW.md:69).
+struct LiveExpected {
+    std::string head_token;
+    qint64 revision{0};
+};
+
+enum class LiveRefusal : std::uint8_t {
+    none,
+    invalid_input,       // empty/oversize ref, negative elapsed; before any SQL
+    stale_head,          // head token differs from expected
+    stale_revision,      // slot revision differs from expected
+    stale_configuration, // head configuration_ref differs from LiveConfig's
+    stale_lineage,       // observation lineage differs from the slot document's (not anchor)
+    regressed,           // elapsed below the slot's durable heartbeat elapsed (S3)
+    review_pending,      // the slot has a pending pair: C1 owns the cut (C1a L4)
+    finished,            // lifecycle Finished: no live write changes it (U1F, D14)
+    unchanged,           // pause: Manual already in the requested state; no write
+    contradictory,       // durable projection is not advance(head, slot step) (D17)
+    policy_unavailable,  // anchor: a downtime policy other than Freeze (cut S5, D7)
+};
+
+enum class LiveWrite : std::uint8_t {
+    none,      // nothing written (refusal, paused, finished)
+    heartbeat, // generation-only slot CAS (D2): S(g, r) -> S(g+1, r); no evidence, no state
+    semantic,  // head move + kind-0 root + slot CAS: S(g, r) -> S(g+1, r+1)
+};
+
+struct LiveOutcome {
+    TransactionOutcome transaction{TransactionOutcome::not_started};
+    WorkError error{WorkError::none};
+    LiveRefusal refused{LiveRefusal::none};
+    LiveWrite write{LiveWrite::none};
+    bool paused{false};                           // checkpoint: a pause reason was active
+    std::optional<ApplicationStateSnapshot> head; // the committed head after the work
+    qint64 generation{0}, revision{0};            // the committed slot counters
+    std::vector<core::TimerTransition> transitions;
+};
+
+// Semantic writes (D5, D6, D16). From the cut (o, S(g, r)):
+// - P = o's timer, or, when g > the root's counters[2] (a durable heartbeat exists), o's timer
+//   with the slot's Main and Grace; P must equal advance_timer(o, cfg, {slot elapsed, slot utc,
+//   false}) and keep o's lifecycle, phase and awaiting flag, else `contradictory`.
+// - n's timer = advance_timer(P, cfg, {elapsed - slot elapsed, utc, paused}) (0 slot elapsed
+//   without a heartbeat). n's SAS1 = o's with basis o, the observation, and segments
+//   [{slot elapsed, slot utc, false} when a heartbeat exists, {rest, utc, paused}], so that
+//   applying them to o in order (application_service.cpp:989-993) reproduces n.
+// - operation key: scope "clock.live.v1", ref = hex SHA-256(lineage | be64 g | be64 r), with the
+//   observation's clock lineage; state token n = generated_ref(op, "clock-live-state")
+//   (keyed_recovery_store.cpp:739, :1303).
+// - C1b K4 N1-N3 and H1-H4 (the shared clock_head_move_p helper), root (r+1, 0) member_count 1
+//   with envelope (g, r, g+1, r+1), slot CAS WHERE base_token, generation, revision equal the
+//   cut's and pending_revision IS NULL, then the L7-style joined readback; changes() = 1 each.
+// - slot document: observation, clock_lineage, utc = the observation's, elapsed 0, qualified 1.
+
+namespace testing {
+class LiveClockStoreFixture;
+}
+
+class LiveClockStore final {
+  public:
+    using Done = std::function<void(LiveOutcome)>;
+
+    // W5 live cadence step. Refusal order: invalid_input, stale_head, stale_revision,
+    // stale_configuration, review_pending, finished, stale_lineage, regressed, contradictory.
+    // Then, with A = advance_timer(P, cfg, step):
+    // - a pause reason is active and A has no transition: none (paused = true);
+    // - A has no transition and keeps P's lifecycle/phase/awaiting: heartbeat. Slot Main/Grace
+    //   = A's; document observation, utc, elapsed = the request's (elapsed is since o's anchor);
+    // - otherwise: semantic, with A's transitions (MainExpired, GraceStarted, GraceExpired,
+    //   HardEndReached, Finished, as core proposes).
+    struct CheckpointRequest {
+        LiveExpected expected;
+        LiveConfig config;
+        LiveObservation observation;
+    };
+    static StorageError checkpoint(SqliteWriter &, CheckpointRequest, Done);
+
+    // Manual pause on/off (D8). Refusals as checkpoint, then unchanged. Always semantic:
+    // n = advance(P, step) with the pause in force before the change, then the slot pause =
+    // core::set_pause_reason(pause, Manual, on).
+    struct PauseRequest {
+        LiveExpected expected;
+        LiveConfig config;
+        LiveObservation observation;
+        bool manual{false};
+    };
+    static StorageError set_manual_pause(SqliteWriter &, PauseRequest, Done);
+
+    // Normal-entry restore anchor (D7), the first write of a new process. `observation` carries
+    // the new clock lineage and elapsed 0. Refusal order: invalid_input, stale_head,
+    // stale_revision, stale_configuration, policy_unavailable, review_pending, contradictory.
+    // A pending pair gives review_pending and the live clock does not start (836.1 D10: no C1
+    // reload route). Freeze through core::preview_downtime_recovery on P, the slot pause and
+    // checkpoint observation (slot document), the restart observation, gap Unknown and an empty
+    // schedule coverage (schedules cut, #1308); F = preview.freeze. Always semantic, even when
+    // F's timer is P (the head's SAS1 must name the new lineage). The segments are the
+    // heartbeat step when one exists, then {0, restart utc, paused} only when F proposes a
+    // transition, so that they reproduce n (D5). Slot pause = clear_pause_pending_at_restart(
+    // F.pause) (C1b M3). A Finished head stays Finished (U1F).
+    struct AnchorRequest {
+        LiveExpected expected;
+        LiveConfig config;
+        LiveObservation observation;
+        core::DowntimePolicy policy{core::DowntimePolicy::Freeze};
+    };
+    static StorageError anchor(SqliteWriter &, AnchorRequest, Done);
+
+    // Writer refusals (wrong_thread, busy, ...) are returned unchanged. An unknown outcome
+    // (lost COMMIT acknowledgement) is fail-closed by the writer; the caller reopens and
+    // compares the exact old or new closure (W6.2-W6.3) before any further write or publication.
+
+  private:
+    // Acceptance-only seam (the testing friend): a hook before the joined readback.
+    struct Seams {
+        std::function<void(const SqliteWorkSession &)> before_readback;
+    };
+    static StorageError checkpoint(SqliteWriter &, CheckpointRequest, Seams, Done);
+    static StorageError set_manual_pause(SqliteWriter &, PauseRequest, Seams, Done);
+    static StorageError anchor(SqliteWriter &, AnchorRequest, Seams, Done);
+    friend class testing::LiveClockStoreFixture;
+};
+
+} // namespace subathon::server::detail
+
+// D3 lives in sqlite_clock_follow.cpp (above clock_follow_basis): the follow accepts a slot
+// whose Main/Grace differ from the head only in the heartbeat form, and only for a successor
+// whose clock starts with the durable heartbeat step (836.1). The keyed store asks for the
+// strict form and refuses the heartbeat form as a1_cut (D4).
