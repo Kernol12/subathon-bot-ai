@@ -58,7 +58,8 @@ enum class KeyedStep : std::uint8_t {
     k4_limit,         // C1b K4 N3: the new document is above 262,144 bytes (result_limit)
     k5,               // C1b K5: the review snapshot is not bound (StaleReview)
     k6,               // C1b K6: hard-end form check
-    core              // a core keyed refusal
+    core,             // a core keyed refusal
+    c2_unavailable    // C1a §1 (835.16): the restore input needs a kind 3-6 row (#1308)
 };
 
 // C1a W6.6: the restore entry names the W6 rule that blocked it.
