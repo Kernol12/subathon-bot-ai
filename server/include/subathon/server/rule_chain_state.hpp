@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <subathon/core/rule_chain.hpp>
+#include <subathon/server/sqlite_application_bundle.hpp>
 #include <subathon/server/sqlite_migration_manifest.hpp>
 #include <subathon/server/sqlite_writer.hpp>
 #include <vector>
@@ -117,6 +118,23 @@ struct UndispatchedJob {
     std::string unit;
     std::string job_ref;
 };
+// #1121: the application effects of one unit's accepted actions. The host folds them into the
+// unit's own operation (§5 step 3: "with the operation, effects and jobs"): the plan's
+// requested_effects and the bundle's effects, transitions, advanced_before and after. Empty
+// `requests` means the unit's operation has no effect (the route (a) operation, unchanged).
+struct UnitEffects {
+    std::string base_token;                   // The head token the owner started from.
+    ApplicationStateSnapshot advanced_before; // That head, advanced to the unit's cut.
+    std::string advance_explanation;
+    std::vector<core::RequestedEffect> requests; // Plan positions 1..N, in accepted order.
+    std::vector<ApplicationEffect> effects;      // request_ordinal 1..N, same order.
+    std::vector<core::TimerTransition> transitions;
+    ApplicationStateSnapshot after; // Its token is set by the host.
+};
+// Host (rule_chain_host.cpp write_operation): when unit_effects() has requests, base_token must
+// equal the head it reads (else conflict); the plan revision carries the requests, and the bundle
+// carries advanced_before, advance_explanation, effects, transitions and after (token
+// "rule-chain.state:" + operation). Otherwise the operation is written as before #1121.
 class ActionOwner {
   public:
     virtual ~ActionOwner() = default;
@@ -151,6 +169,12 @@ class ActionOwner {
     [[nodiscard]] virtual core::RuleCapability capability(const core::RuleBoundAction &) {
         return core::RuleCapability::unavailable;
     }
+    // #1121: called by the host at the start of every unit's work, before any apply(). The owner
+    // drops whatever an earlier unit or attempt left; nothing carries across units.
+    virtual void begin_unit(const SqliteWorkSession &) {}
+    // #1121: called by the host in write_operation, in the same work, after the last apply().
+    // The default answers no effect.
+    [[nodiscard]] virtual UnitEffects unit_effects(const SqliteWorkSession &) { return {}; }
 };
 
 // Milestone owners (#867 groups, MILE-07 reset): groups a source unit staged and
