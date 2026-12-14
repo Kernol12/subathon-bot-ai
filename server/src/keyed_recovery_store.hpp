@@ -129,8 +129,9 @@ struct KeyedOutcome {
 
 // Caller facts of a restart (C1b §11-§13). The store builds the input basis (R3), the
 // checkpoint observation (slot UTC and observation ref), the pause (M1) and the delivery
-// frontier facts (P1, P3) from the slot cut and ignores those fields of `input`. Everything
-// else is the caller's.
+// frontier (P1) from the slot cut and ignores those fields of `input`; a slot coverage hold
+// sets declared_unavailable to UnresolvedFrontier (P3), otherwise the caller's #720 reason
+// stays. Everything else is the caller's.
 struct KeyedRestoreRequest {
     std::shared_ptr<const KeyedInputStorage> input;
     ApplicationOperationKey operation; // C1a A4: the work's operation key, never derived
