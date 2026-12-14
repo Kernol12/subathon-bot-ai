@@ -119,6 +119,8 @@ struct OpinionRound {
     std::vector<std::string> ids;
     std::optional<std::int64_t> last_known_utc_ms;
     std::string last_timed_id;
+    // Page two may continue only the same selected stream and profile.
+    PublicPollSelection first_request;
 };
 
 // Serialized by the caller for one fundraiser across both routes and both intents.
