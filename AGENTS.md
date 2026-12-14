@@ -70,6 +70,12 @@ The slot and module limits below apply to every pick under this priority, and a
 task already In progress is not interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
 
+**Design exploration (owner decision, 2026-12-14).** The section of that name in
+`docs/COORDINATION.md` allows two additional In progress slots reserved for design
+tasks. A design issue uses the `design` label and is exempt from the MVP label
+requirement and desktop-target pick order. The standing Ready, hold, prerequisite
+and Parked rules still apply.
+
 Keep at most three In progress in different modules, including work waiting for CI
 or merge, and at most one migration at a time. While the trial item "Codex authors and
 helpers" in `docs/COORDINATION.md` is in force, its paragraph "Fourth
