@@ -73,8 +73,9 @@ Tasks that were already In progress or Parked on that day may be finished.
 **Design exploration (owner decision, 2026-12-14).** The section of that name in
 `docs/COORDINATION.md` allows two additional In progress slots reserved for design
 tasks. A design issue uses the `design` label and is exempt from the MVP label
-requirement and desktop-target pick order. The standing Ready, hold, prerequisite
-and Parked rules still apply.
+requirement and desktop-target pick order. The standing Ready, hold and
+prerequisite rules still apply. A design task never takes a Parked place: when it
+must wait, it stays in its design slot with the reason recorded on its issue.
 
 Keep at most three In progress in different modules, including work waiting for CI
 or merge, and at most one migration at a time. While the trial item "Codex authors and

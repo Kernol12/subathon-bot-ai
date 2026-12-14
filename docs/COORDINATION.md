@@ -152,8 +152,9 @@ step below in every run.
    that its current stage is still eligible and that the issue records what
    accounts for the slot. For a task in a design slot, check that the issue
    records running work, pending delivery or cleanup, a pause on the existing
-   Codex allocation, a pause required for path work, or a Parked-limit hold.
-   Apply the standing Parked and Blocked rules when their conditions are met.
+   Codex allocation, a pause required for path work, or a recorded wait that
+   would park another task. A design task takes no Parked place. Apply the
+   standing Blocked rule when its conditions are met.
 5. Check the cleanup. Every advisor turn, compare the folder lists for finished
    tasks, newly finished sessions and every In progress, Parked and Blocked task
    with what is on disk. Apply "Temporary files" in
@@ -675,11 +676,16 @@ from its merge until the owner ends it.
   slot and reserves no product module. Select dependency-ready design issues
   from Ready under the standing selection and hold rules, with the MVP
   exceptions in [AGENTS.md](../AGENTS.md). The advisor orders eligible design
-  tasks after path work. Apply the standing Parked and Blocked rules, including
-  the cleanup exception for a refused cleanup command. If a task must park and
-  Parked is full, record the reason and hold it in its design slot. A task in
-  Parked or Blocked releases its design slot and may resume only in its
-  designated design slot. At each claim, hold, status change or release, record
+  tasks after path work. A design task never takes a Parked place (owner
+  decision, 2026-12-14: "Design tasks never take a Parked place. A design task
+  that must wait stays in its design slot with the reason recorded."). Where a
+  standing rule parks a task, or holds it In progress because the Parked limit
+  is reached, a design task instead stays In progress in its design slot, and
+  the coordinator records the reason on its issue. Everything else that rule
+  requires still applies: the stop, the labels, the preserved evidence and the
+  escalation. The cleanup exception for a refused cleanup command is unchanged.
+  Apply the standing Blocked rule. A task in Blocked releases its design slot
+  and may resume only in its designated design slot. At each claim, hold, status change or release, record
   the time, slot and reason on the issue and update the board.
 - **Who does the design work.** Assign a fresh Codex author on `gpt-6.3-astra`
   with high reasoning effort. Record the provider, model and effort on the issue
