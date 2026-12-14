@@ -785,22 +785,22 @@ documentation PR. It merges the PR only after the owner resumes the main track a
 the "Agent rules" checks pass. The owner starts the two Codex threads and may do so
 before the merge; until the merge the threads read this section from the PR's
 branch. Before main-track selection resumes, the process thread gives the main
-coordinator the current side-claim list and the pre-merge claim rule. While both
-tracks have open claims or assignments, each coordinator records its own claim
-before dispatch and then reads the current issue on GitHub to check for the other
-track's claim or active assignment. If both tracks have claimed or assigned the
-issue, hold any pending dispatch, pause any active assignment on that issue and
-refer the conflict to the owner. Each start file identifies its role, counterpart,
-repository, side branch and route for owner decisions. This section governs the
-track until the owner ends it.
+coordinator the current side-claim list and the pre-merge claim rule. Before
+dispatching an issue, each coordinator records its own claim and then reads the
+current issue on GitHub for an open claim or assignment from the other track,
+including one left open during a pause. If both tracks have an open claim or
+assignment on the issue, hold any pending dispatch, pause any active assignment on
+that issue and refer the conflict to the owner. Each start file identifies its role,
+counterpart, repository, side branch and route for owner decisions. This section
+governs the track until the owner ends it.
 
-- **One track at a time.** Either the side track runs or the main track runs, never
-  both at the same time. The side coordinator and the side advisor work only while
-  the main coordinator and the main advisor are paused on the owner's word. Before
-  the owner resumes the main track, the side track pauses on the owner's word: it
-  starts nothing new, lets no session run on and records its state. It resumes only
-  on the owner's word. The claim, path-ownership and cleanup rules of this section
-  also protect the work that the paused track has left open.
+- **One track at a time.** Either the side track runs or the main track runs. To
+  switch tracks, the owner directs the outgoing track to pause and authorizes the
+  incoming track to start or resume. The outgoing track stops starting work, pauses
+  its running sessions and records its state before the incoming track begins work.
+  Scheduled wakes and provider-limit retries remain subject to the track pause. The
+  claim, path-ownership and cleanup rules of this section also protect the work that
+  the paused track has left open.
 - **Separate roles.** The owner starts and identifies the Codex coordinator and
   Codex advisor. Each verifies the other's T3 thread and the repository before
   acting. Main-track threads leave side assignments and side questions to those
@@ -929,11 +929,12 @@ track until the owner ends it.
   Adoption is a main-track task under the workflow in force, with its own
   required reviews, CI and protected merge. A side-track receipt supplies
   provenance only.
-- **End.** On the owner's stop, stop new and active assignments, preserve pending
-  work and evidence, and record each issue's state, open stops and source
-  commits. Leave the published side branch in place. Publish pending work only on
-  the owner's instruction and within the applicable safeguards. Keep the adoption
-  rule in force for every unadopted change after the operating rules are retired.
+- **End.** When the owner ends the side track, stop new and active assignments,
+  preserve pending work and evidence, and record each issue's state, open stops and
+  source commits. Leave the published side branch in place. Publish pending work
+  only on the owner's instruction and within the applicable safeguards. Keep the
+  adoption rule in force for every unadopted change after the operating rules are
+  retired.
 
 ### Standing owner rules for this path
 
