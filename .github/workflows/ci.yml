@@ -1575,6 +1575,7 @@ jobs:
             -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
             -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS=ON \
+            -DSUBATHON_BUILD_SESSION_INGRESS_AUTH_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
           cmake --build --preset bounded-http-foundation-debug --parallel 4
       - name: Record consumer commands without loading either observer
@@ -1675,6 +1676,17 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 16 || { echo "Expected exactly 16 SESSION-010 Via tests, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-010 AUTH hook binding tests through the pinned edge (#1129)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^session-010-auth$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 21 || { echo "Expected exactly 21 SESSION-010 AUTH hook tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Show the DEPLOYMENT-007 work root ancestors (#593 CI-b, read-only)
         # The launcher refuses a PRIVATE with an ancestor that someone other than root or the
@@ -1810,7 +1822,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-013$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 17825 || { echo "Expected exactly 17825 API-013 tests, found $count"; exit 1; }
+          test "$count" = 35694 || { echo "Expected exactly 35694 API-013 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and

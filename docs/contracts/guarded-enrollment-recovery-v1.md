@@ -10,7 +10,7 @@ DOCUMENT ONLY: additive internal port obligations and independent examples. No e
 
 Import the COMPLETE [host lifecycle](api-host-lifecycle-v1.md) with its corrections ([1](api-host-lifecycle-v1-corrections.md), [2](api-host-lifecycle-v1-corrections-2.md)),
 [host boundary](api-host-lifecycle-boundary-v1.md),
-[host-auth continuations](host-auth-continuations-v1.md) with its Correction AK, its [rebase](host-auth-continuations-v1-rebase.md) and rebase corrections ([1](host-auth-continuations-v1-rebase-corrections.md), [2](host-auth-continuations-v1-rebase-corrections-2.md), [3](host-auth-continuations-v1-rebase-corrections-3.md)),
+[host-auth continuations](host-auth-continuations-v1.md) with its Correction AK, its [rebase](host-auth-continuations-v1-rebase.md) with its folded rebase corrections RC1–RC20 ([part 2](host-auth-continuations-v1-rebase-part-2.md), [part 3](host-auth-continuations-v1-rebase-part-3.md)),
 [account ingress R2](account-ingress-v1.md), [transport R2](session-transport-v1.md), [writer](sqlite-writer-v1.md), [writer work](writer-transactions-v1.md),
 [account store](sqlite-account-sessions-v1.md),
 [password logical](password-hashing-v1.md), [password API](password-hashing-api-v1.md),

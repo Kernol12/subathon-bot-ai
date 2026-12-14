@@ -7,6 +7,7 @@
 #include "../../acceptance/session_policy_candidate.hpp"
 #include "../support/api_host_fixture.hpp"
 #include "auth_access.hpp"
+#include "test_grammar.hpp"
 
 namespace api013 {
 using namespace api_host_fixture;
@@ -18,6 +19,20 @@ using auth::ReplyKind;
 using auth::StageKind;
 using AuthAccess = auth::testing::AuthAccess;
 constexpr std::uint64_t ms = 1000000; // elapsed nanoseconds per millisecond
+namespace tg = si::testing;
+
+// #1129 (route 1-A) twins (H3, 1129.11 (a)): while set, every AuthRig built admits Q on the
+// real path (the AUTH hook, the host's reservation port and TG on the peer's IO owner, then
+// try_begin_auth on Qt) instead of the simulated producer. Default off; only twins set it.
+inline bool real_mode = false;
+struct RealMode {
+    RealMode() { real_mode = true; }
+    ~RealMode() { real_mode = false; }
+    RealMode(const RealMode &) = delete;
+    RealMode &operator=(const RealMode &) = delete;
+};
+// Each real-path IO step of this process: whether its reservation succeeded (I44, E8b).
+inline std::vector<bool> io_reserved;
 
 template <class T> T ok(auth::AuthResult<T> r, const char *where) {
     if (std::holds_alternative<host::NotImplemented>(r))
@@ -104,6 +119,10 @@ struct AuthRig : Rig {
     bool producer = true, budget = true; // false: never registered (R4 interim, G4)
     std::string selection = "alice", password = "synthetic-pw";
     std::uint64_t sequence = 0;
+    // #1129 route 1-A: the real path, the test grammar and the host's port, counted.
+    bool real = real_mode;
+    std::shared_ptr<tg::TestGrammar> grammar = std::make_shared<tg::TestGrammar>();
+    std::shared_ptr<tg::CountingPort> port;
     explicit AuthRig(std::function<void(host::Options &)> configure = {})
         : Rig("current", std::move(configure)) {
         const sp::Facts f = session_policy_candidate::Facts{};
@@ -120,7 +139,8 @@ struct AuthRig : Rig {
         for (const auto purpose : registered)
             ports.dispatchers[purpose] = consumer;
         auth_host = std::make_unique<auth::AuthHost>(*instance, *policy, std::move(ports));
-        if (producer)
+        port = std::make_shared<tg::CountingPort>(auth_host->reservation_port());
+        if (producer && !real)
             AuthAccess::register_simulated_producer(*auth_host, [this](const auto &) {
                 return std::optional<auth::testing::SimulatedInput>{{selection, password}};
             });
@@ -136,6 +156,11 @@ struct AuthRig : Rig {
                 {pin, 1, 1, ++sequence, address, 40000, 0, 0}};
     }
     auth::AuthResult<auth::AuthRequestHandle> begin(const host::PeerLease &p) {
+        if (real) {
+            auto io = io_step(p);
+            return auth_host->try_begin_auth(std::move(io.token), io.handoff,
+                                             auth::AuthPurpose::sign_in);
+        }
         auto token = transport->on_io(
             [&] { return success(transport->ingress->auth_peer(p), "IO auth peer token"); });
         return auth_host->try_begin_auth(std::move(token), handoff(), auth::AuthPurpose::sign_in);
@@ -202,6 +227,125 @@ struct AuthRig : Rig {
         require(policy->publish(*attempt, {*candidate, 22, f.profile, f.listener, f.configuration,
                                            f.address}) != nullptr,
                 "Publish g2");
+    }
+    // #1129 route 1-A harness. The handoff of a request pinned to `pin` (null allowed).
+    si::Handoff handoff_for(sp::Pin pin) {
+        std::array<char, 46> address{'1', '2', '7', '.', '0', '.', '0', '.', '1'};
+        const auto ref = pin ? pin->reference : std::string("g0");
+        return {si::Outcome{AccountTransportResult{BrowserSignInGuard{ref}}},
+                {std::move(pin), 1, 1, ++sequence, address, 40000, 0, 0}};
+    }
+    struct Io {
+        host::AuthPeer token;
+        si::Handoff handoff;
+    };
+    // The IO step on the peer's IO owner in the binding's order: the AUTH hook over `body`
+    // (scope pin, binding's current pin), then the inert token (§R4; §R5 transport).
+    Io io_step(const host::PeerLease &p, std::string body, sp::Pin scope, sp::Pin current) {
+        const auto calls = port->calls.load(), refusals = port->refusals.load();
+        auto io = transport->on_io([&] {
+            auto h = handoff_for(scope);
+            h.job = si::AuthHook{grammar, port}.run(scope, current, tg::raw(body));
+            auto token = success(transport->ingress->auth_peer(p), "IO auth peer token");
+            return Io{std::move(token), std::move(h)};
+        });
+        io_reserved.push_back(port->calls.load() == calls + 1 && port->refusals.load() == refusals);
+        return io;
+    }
+    // The rig's selection and password through TG under the current pin.
+    Io io_step(const host::PeerLease &p) {
+        const auto pin = policy->acquire();
+        require(pin != nullptr, "Current pin");
+        return io_step(p, tg::tg_body(selection, password), pin, pin);
+    }
+    auth::AuthResult<auth::AuthRequestHandle> qt_step(Io &io) {
+        return auth_host->try_begin_auth(std::move(io.token), io.handoff,
+                                         auth::AuthPurpose::sign_in);
+    }
+    // Job releases the observer sees (watch_releases): the region size and whether all zero.
+    struct Region {
+        std::size_t size;
+        bool zero;
+    };
+    std::shared_ptr<std::mutex> regions_mutex = std::make_shared<std::mutex>();
+    std::shared_ptr<std::vector<Region>> regions = std::make_shared<std::vector<Region>>();
+    void watch_releases() {
+        AuthAccess::observe_job_release(
+            *auth_host, [m = regions_mutex, v = regions](std::span<const std::byte> b) {
+                bool zero = true;
+                for (const auto x : b)
+                    zero &= x == std::byte{0};
+                std::lock_guard lock(*m);
+                v->push_back({b.size(), zero});
+            });
+    }
+    std::vector<Region> released_regions() const {
+        std::lock_guard lock(*regions_mutex);
+        return *regions;
+    }
+    // Every inspect() leaf and the hook's counters, taken before an IO step.
+    struct Before {
+        auth::testing::AuthInspection a;
+        host::Inspection h;
+        unsigned calls = 0, refusals = 0, measured = 0, decoded = 0;
+        std::size_t regions = 0;
+    };
+    Before before() const {
+        return {inspect_auth(),           instance->inspect(),      port->calls.load(),
+                port->refusals.load(),    grammar->measured.load(), grammar->decoded.load(),
+                released_regions().size()};
+    }
+    // Every auth and host inspection leaf the reservation could touch equals `b`'s.
+    bool same_leaves(const Before &b) const {
+        const auto a = inspect_auth();
+        const auto h = instance->inspect();
+        return a.requests == b.a.requests && a.stage_records == b.a.stage_records &&
+               a.jobs == b.a.jobs && a.permit_acquisitions == b.a.permit_acquisitions &&
+               a.permit_releases == b.a.permit_releases &&
+               a.stage_copy_bytes == b.a.stage_copy_bytes && a.permit_held == b.a.permit_held &&
+               a.worker_floors == b.a.worker_floors && h.associations == b.h.associations &&
+               h.association_charge == b.h.association_charge &&
+               h.control_charge == b.h.control_charge && h.accepted_units == b.h.accepted_units &&
+               h.input.capacity == b.h.input.capacity && h.input.copies == b.h.input.copies &&
+               h.response.capacity == b.h.response.capacity &&
+               h.response.copies == b.h.response.copies &&
+               h.diagnostic_reserves == b.h.diagnostic_reserves &&
+               released_regions().size() == b.regions;
+    }
+    // "clean" (#1129 legend): the port was not called, pass 2 did not run, nothing changed.
+    void clean(const Before &b, const char *where) const {
+        require(port->calls.load() == b.calls && grammar->decoded.load() == b.decoded &&
+                    same_leaves(b),
+                where);
+    }
+    // "port-refused": the port was called once and refused; pass 2 did not run; every leaf
+    // equals its value before the IO step.
+    void port_refused(const Before &b, const char *where) const {
+        require(port->calls.load() == b.calls + 1 && port->refusals.load() == b.refusals + 1 &&
+                    grammar->decoded.load() == b.decoded && same_leaves(b),
+                where);
+    }
+    // R2 "reservation released" (advisor 1129.5 (a), 1129.7), against `b` taken before the IO
+    // step of a job of `length` password bytes; needs watch_releases().
+    void reservation_released(const Before &b, std::size_t length, const char *where) const {
+        const auto a = inspect_auth();
+        const auto h = instance->inspect();
+        const auto r = released_regions();
+        require(a.permit_acquisitions == b.a.permit_acquisitions + 1 &&
+                    a.permit_releases == b.a.permit_releases + 1 && !a.permit_held,
+                where);
+        require(a.requests == b.a.requests && a.stage_records == b.a.stage_records &&
+                    a.jobs == b.a.jobs,
+                where);
+        require(r.size() == b.regions + 1 && r.back().size == std::max<std::size_t>(length, 1) &&
+                    r.back().zero,
+                where);
+        require(h.control_charge == b.h.control_charge &&
+                    a.stage_copy_bytes == b.a.stage_copy_bytes &&
+                    h.associations == b.h.associations &&
+                    h.association_charge == b.h.association_charge &&
+                    h.response.capacity == b.h.response.capacity,
+                where);
     }
     // Nothing of an auth request is reserved (R:205-209).
     void nothing_reserved(const host::Inspection &before, const char *where) {
