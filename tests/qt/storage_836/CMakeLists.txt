@@ -16,3 +16,14 @@ subathon_add_qt_suite(server_storage_836_runtime
         subathon_sqlite_v23_rebuild_support subathon_original_application_service Qt6::Sql
     LABELS "storage-836;acceptance;qt;server" TIMEOUT 500)
 target_include_directories(server_storage_836_runtime PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+
+# #318 STORAGE-003 (G834-1): the Start checkpoint stage, one method per ST row of EXAMPLES.md, on
+# a fresh store at the routed head 25 (the production #1304 fresh-store entry) with the runtime
+# rows' fakes.
+subathon_add_qt_suite(server_storage_836_start
+    NAME storage-836-start SOURCES start_tests.cpp
+    LIBRARIES subathon_clock_start_checkpoint subathon_live_clock subathon_live_clock_store
+        subathon_keyed_recovery_store subathon_sqlite_successor_advance
+        subathon_sqlite_v23_rebuild_support subathon_original_application_service Qt6::Sql
+    LABELS "storage-836;acceptance;qt;server" TIMEOUT 500)
+target_include_directories(server_storage_836_start PRIVATE "${PROJECT_SOURCE_DIR}/server/src")

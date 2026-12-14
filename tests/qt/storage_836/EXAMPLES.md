@@ -93,3 +93,30 @@ A's timer, segments [], S(2,2), document lineage E1, u 0, elapsed 0); armed 1,00
 | RT18 | configuration | F0; the config port answers nullopt for K; enter() | `configuration`; no write; nothing armed |
 | RT19 | QtLiveScheduler | event loop; arm(50, a), arm(0, b); arm(0, c), cancel(); 100 ms of events | b ran once; a and c never ran |
 | RT20 | Start (N8) | empty v22 store; issue_start() at (0, 0); W1 staged with its ref, lineage and u 0 (F0 values); started(); wake at (1,000, 1,000) | start observation E2, lineage E1, u 0; after the read armed 1,000; heartbeat e 1,000, Main 9,000, S(2,1) |
+
+## #318 Start checkpoint stage
+
+Integer ms; UTC offsets, `m`/`u`, refs E1, E2, ..., S(g,r), "armed d" and "no write" as in the
+tables above. Each row has one test, `storage_836` `start_tests.cpp`, suite
+`storage-836-start`.
+
+Z0: an empty store at a routed head (23-25), made by the #1304 fresh-store path: no application
+head, no slot, no root, no retained configuration. Process P1 with the sampler at (m 0, u 0) and
+fake entropy; `issue_start()` gives observation E2, clock lineage E1, u 0. Start A0:
+installation I, timer T, timer lineage L, operation {S, J}, configuration_ref K, timer Active
+Main 10,000, Grace 3,000, not awaiting, observed UTC u 0. Configuration document
+{configuration, K} "configuration". Policy ref P. Balances [].
+
+| ID | Rule | Input | Expected |
+| --- | --- | --- | --- |
+| ST1 | staged (G834-1) | Z0; stage A0 in one work; commit | `staged`; head token "timer-start-" + SHA-256 hex of the operation document of {S, J}; SAS1 = K, no basis, E1, E2, u 0, no segments, P, Active Main 10,000 Grace 3,000, debt 0, no balances; slot S(1,1), base = that token, K, Main 10,000, Grace 3,000, cadence 1,000, ledger 0, document form 0 (I, T, L, P, E2, E1, "timer-start"; UTC 0, elapsed 0, qualified, no pause); root (1,0) envelope (0,0,1,1) with operation {S, J}; retained K |
+| ST2 | balance seed (#1121 F3) | ST1 with balances [{score, track R0, 0}] | `staged`; the head's balances are exactly [{score, track R0, 0}]; every other value as ST1 |
+| ST3 | the clock adopts the head | ST1; started(); wake at (1,000, 1,000) | one read, then armed 1,000; heartbeat e 1,000: S(2,1), Main 9,000; `unavailable()` empty (not `reanchor_required`) |
+| ST4 | survive a restart (spec l.198) | ST3; kill at m 1,600 (no write); P2 at (0, 60,000), enter() | P2 anchor: n Main 9,000 Grace 3,000, segments [{1,000, 1,000, 0}], S(3,2), a new lineage; the 600 ms after the heartbeat is returned; armed 1,000 |
+| ST5 | restart before the first heartbeat | ST1; started(); kill at m 400; P2 at (0, 60,000), enter() | P2 anchor: n Main 10,000 Grace 3,000, segments [], S(2,2); armed 1,000 |
+| ST6 | observation_mismatch (D3) | Z0; A0 with observed UTC u 0, observation u 1 | `observation_mismatch`; no write |
+| ST7 | invalid_input: configuration | Z0; configuration document key {configuration, K2} | `invalid_input`; no write |
+| ST8 | invalid_input: Ready head (R836-N3) | Z0; A0 with timer Ready, Main 10,000 | `invalid_input`; no write |
+| ST9 | invalid_input: policy ref | Z0; policy ref "" | `invalid_input`; no write |
+| ST10 | a second stage on the started store (318.2) | ST1 store; stage A0 again (same observation E2); then A0 with observation E3 at u 0 (A0's UTC; only the observation ref differs) | `store_refused` twice; store bytes unchanged |
+| ST11 | store_refused (STOP S1, route (c)) | Z0 plus one retained configuration row R (as `retain_server_file` leaves it) | `store_refused`; no write; store file seal unchanged |
