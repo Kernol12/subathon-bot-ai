@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RULES-008c (#1121): the server file's rule-delta owner. The contract is the header.
+// #1336: unit_effects() rebuilds the after-state's SAS1 with #836's codec (clock_head_move_p).
+#include "clock_head_move_p.hpp"
+
 #include <limits>
 #include <stdexcept>
 #include <subathon/core/exact_decimal.hpp>
@@ -10,6 +13,7 @@
 
 namespace subathon::server {
 namespace {
+namespace clock_head = detail::clock_head;
 using rule_chain_state::ActionRequest;
 using rule_chain_state::UnitEffects;
 
@@ -67,6 +71,27 @@ struct ServerFileRuleActions::Ledger {
     ApplicationStateSnapshot running; // The cut plus every accepted delta so far.
     std::vector<core::RequestedEffect> requests;
     std::vector<ApplicationEffect> effects;
+
+    // The unit's first step, shared by apply() and unit_effects(): read the head and ask the
+    // clock once. no_head: no head, or one under another configuration (the clock is not
+    // asked); no_cut: the clock answered nullopt. Once started, it does nothing.
+    enum class Start { started, no_head, no_cut };
+    Start start(const SqliteWorkSession &session, const ServerFileConfiguration &file,
+                RuleCreditClock &clock) {
+        if (started)
+            return Start::started;
+        const auto head = SqliteApplicationBundleStore(session).read_state();
+        if (!head || head->configuration_ref != file.configuration_ref)
+            return Start::no_head;
+        auto answered = clock.advance(session, *head);
+        if (!answered)
+            return Start::no_cut;
+        started = true;
+        base_token = head->token;
+        running = answered->advanced;
+        cut = std::move(*answered);
+        return Start::started;
+    }
 };
 
 ServerFileRuleActions::ServerFileRuleActions(const ServerFileResolution &resolution,
@@ -85,18 +110,8 @@ core::RuleOwnerResult ServerFileRuleActions::apply(const SqliteWorkSession &sess
     if (!file)
         return hold;
     auto &l = *ledger_;
-    if (!l.started) {
-        const auto head = SqliteApplicationBundleStore(session).read_state();
-        if (!head || head->configuration_ref != file->configuration_ref)
-            return hold;
-        auto cut = clock_.advance(session, *head);
-        if (!cut)
-            return hold;
-        l.started = true;
-        l.base_token = head->token;
-        l.running = cut->advanced;
-        l.cut = std::move(*cut);
-    }
+    if (l.start(session, *file, clock_) != Ledger::Start::started)
+        return hold;
     if (l.running.timer.lifecycle == core::TimerLifecycle::Finished)
         return core::RuleOwnerRefusal{finished_reason};
     if (l.cut.paused)
@@ -169,12 +184,40 @@ core::RuleOwnerResult ServerFileRuleActions::apply(const SqliteWorkSession &sess
     }
 }
 
-UnitEffects ServerFileRuleActions::unit_effects(const SqliteWorkSession &) {
-    const auto &l = *ledger_;
-    if (l.requests.empty())
+UnitEffects ServerFileRuleActions::unit_effects(const SqliteWorkSession &session) {
+    UnitEffects held;
+    held.hold = true;
+    const auto *file = std::get_if<ServerFileConfiguration>(&resolution_);
+    if (!file)
         return {};
-    return {l.base_token,      l.cut.advanced, l.cut.advance_explanation, l.requests, l.effects,
-            l.cut.transitions, l.running};
+    auto &l = *ledger_;
+    switch (l.start(session, *file, clock_)) {
+    case Ledger::Start::no_head:
+        return {};
+    case Ledger::Start::no_cut:
+        return held;
+    case Ledger::Start::started:
+        break;
+    }
+    // AFTER-STATE: a non-SAS1 envelope is carried; an SAS1 one is the cut's with basis, timer,
+    // debt and balances rebuilt from the typed after-state (#836's codec, unchanged).
+    auto after = l.running;
+    const auto &cut_envelope = l.cut.advanced.envelope;
+    if (cut_envelope.format_ref == clock_head::state_format) {
+        auto document = clock_head::decode_sas1(cut_envelope.document);
+        if (!document)
+            return held;
+        document->basis = l.base_token;
+        document->timer = after.timer;
+        document->debt = after.time_debt_ms;
+        document->balances = after.balances;
+        auto encoded = clock_head::encode_sas1(*document);
+        if (encoded.size() > clock_head::state_document_max)
+            return held;
+        after.envelope.document = std::move(encoded);
+    }
+    return {l.base_token, l.cut.advanced,    l.cut.advance_explanation, l.requests,
+            l.effects,    l.cut.transitions, std::move(after),          false};
 }
 
 std::vector<std::string> ServerFileRuleActions::modifiers(const SqliteWorkSession &) { return {}; }

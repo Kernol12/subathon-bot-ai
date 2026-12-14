@@ -121,7 +121,8 @@ struct UndispatchedJob {
 // #1121: the application effects of one unit's accepted actions. The host folds them into the
 // unit's own operation (§5 step 3: "with the operation, effects and jobs"): the plan's
 // requested_effects and the bundle's effects, transitions, advanced_before and after. Empty
-// `requests` means the unit's operation has no effect (the route (a) operation, unchanged).
+// `requests` means the unit's operation has no effect; it still carries the cut when
+// base_token is set (#1336).
 struct UnitEffects {
     std::string base_token;                   // The head token the owner started from.
     ApplicationStateSnapshot advanced_before; // That head, advanced to the unit's cut.
@@ -132,10 +133,17 @@ struct UnitEffects {
     ApplicationStateSnapshot after; // Its token is set by the host.
     bool hold = false;              // #1336: the owner cannot give this unit's cut.
 };
-// Host (rule_chain_host.cpp write_operation): when unit_effects() has requests, base_token must
-// equal the head it reads (else conflict); the plan revision carries the requests, and the bundle
-// carries advanced_before, advance_explanation, effects, transitions and after (token
-// "rule-chain.state:" + operation). Otherwise the operation is written as before #1121.
+// Host (rule_chain_host.cpp write_operation):
+// - hold: the unit rolls back as an owner numeric_hold does (advisor 1121.2): one automatic
+//   retry, then automatic_attempts_stopped (cause writer_rollback), released by Resume.
+// - base_token non-empty (a cut): base_token must equal the head it reads (else conflict); the
+//   plan revision carries the requests (possibly none); the bundle carries advanced_before,
+//   advance_explanation, effects, transitions and after. advanced_before keeps the head's
+//   token when advance_explanation is empty, and is staged as token
+//   "rule-chain.advanced:" + operation otherwise (application-service-api-v1.md l.575). after's
+//   token is "rule-chain.state:" + operation; its envelope is the owner's, unchanged.
+// - otherwise the operation is written as before #1121: advanced_before and after are the head,
+//   after with token "rule-chain.state:" + operation and the head's envelope.
 class ActionOwner {
   public:
     virtual ~ActionOwner() = default;
