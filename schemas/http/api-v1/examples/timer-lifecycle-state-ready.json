@@ -1,0 +1,9 @@
+{
+  "lifecycle": "ready",
+  "phase": null,
+  "main_ms": null,
+  "grace_ms": null,
+  "awaiting_confirmation": false,
+  "pause_reasons": [],
+  "observed_utc_ms": null
+}
