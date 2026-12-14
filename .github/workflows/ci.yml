@@ -791,7 +791,7 @@ jobs:
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
-      - name: Run and verify the STORAGE-003 live clock store acceptance
+      - name: Run and verify the STORAGE-003 live clock store and runtime acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-836$' \
             --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
@@ -800,8 +800,9 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #836: the suite exactly once, its 39 rows of EXAMPLES.md and both Qt hooks.
-          expected = {"storage-836-store.suite": "41"}
+          # #836 and #1328: each suite exactly once, its rows of EXAMPLES.md (store 42, runtime
+          # 20) and both Qt hooks.
+          expected = {"storage-836-store.suite": "44", "storage-836-runtime.suite": "22"}
           cases = ET.parse("build/sqlite-reference-capture-debug/storage-836-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):

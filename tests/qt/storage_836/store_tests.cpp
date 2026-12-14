@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #836 STORAGE-003 live clock store: one method per row of EXAMPLES.md (S, F, U1R and L rows).
+// #836 STORAGE-003 live clock store: one method per row of EXAMPLES.md (S, F, U1R and L rows;
+// #1328 adds the read rows R1-R3).
 #include "fixture.hpp"
+#include "live_fixture.hpp"
 
 namespace storage_836 {
 using L = core::TimerLifecycle;
@@ -544,6 +546,59 @@ class Storage836StoreTests final : public QObject {
                         o.error == WorkError::sql_failure && !o.head,
                     "L3: refused before COMMIT (sql_failure); got " + tuple(o));
             require(before == store.seal(), "L3: the old closure");
+        });
+    }
+
+    // ---- The read (#1328 N1) ----
+    void r1_read_f0() {
+        row([] {
+            s41::Store store(f0());
+            const auto before = store.seal();
+            const auto o = read(store.file().path());
+            require(o.transaction == TransactionOutcome::rolled_back &&
+                        o.error == WorkError::not_committed,
+                    "R1: the read rolls back (rolled_back, not_committed)");
+            sd::LiveStoredCut expected;
+            expected.head = s41::snapshot_of(f0().head);
+            expected.generation = 1;
+            expected.revision = 1;
+            expected.cadence_ms = 1'000;
+            expected.clock_lineage = "K1";
+            require(o.cut && same(*o.cut, expected),
+                    "R1: head A, S(1,1), cadence 1,000, lineage K1, no heartbeat, pause {}");
+            require(before == store.seal(), "R1: the store file is unchanged");
+        });
+    }
+    void r2_read_heartbeat() {
+        row([] {
+            s41::Store store(f0());
+            s2(store);
+            const auto before = store.seal();
+            const auto o = read(store.file().path());
+            require(o.transaction == TransactionOutcome::rolled_back &&
+                        o.error == WorkError::not_committed,
+                    "R2: the read rolls back (rolled_back, not_committed)");
+            sd::LiveStoredCut expected;
+            expected.head = s41::snapshot_of(f0().head);
+            expected.generation = 3;
+            expected.revision = 1;
+            expected.cadence_ms = 1'000;
+            expected.clock_lineage = "K1";
+            expected.heartbeat = step(2'250, 2'250);
+            require(o.cut && same(*o.cut, expected),
+                    "R2: head A, S(3,1), heartbeat {2,250, 2,250, 0}, cadence 1,000, lineage K1");
+            require(before == store.seal(), "R2: the store file is unchanged");
+        });
+    }
+    void r3_read_empty() {
+        row([] {
+            EmptyStore store;
+            const auto before = store.seal();
+            const auto o = read(store.path());
+            require(o.transaction == TransactionOutcome::rolled_back &&
+                        o.error == WorkError::not_committed && !o.cut,
+                    "R3: the read rolls back (rolled_back, not_committed) and the cut is absent");
+            require(before == store.seal(), "R3: no write");
         });
     }
 };

@@ -321,6 +321,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/storage_027/server_storage_027_stage1_readers": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/storage_041/server_storage_041_admission": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/storage_041/server_storage_041_resolution": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/storage_836/server_storage_836_runtime": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/storage_836/server_storage_836_store": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_callback": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_controls": "qt-test",

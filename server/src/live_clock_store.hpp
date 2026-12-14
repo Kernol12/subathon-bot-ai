@@ -92,6 +92,23 @@ struct LiveOutcome {
 //   cut's and pending_revision IS NULL, then the L7-style joined readback; changes() = 1 each.
 // - slot document: observation, clock_lineage, utc = the observation's, elapsed 0, qualified 1.
 
+// #1328 (N1, accepted by advisor 1328.1 as STOP A): the cut as stored, for the live clock
+// runtime's entry and resync. `heartbeat` is the slot document's {elapsed, utc, false} when the
+// slot generation is above the root's counters[2]; otherwise absent.
+struct LiveStoredCut {
+    ApplicationStateSnapshot head; // typed row and its SAS1 envelope
+    qint64 generation{0}, revision{0}, cadence_ms{0};
+    std::string clock_lineage; // the slot document's
+    std::optional<core::TimerClockStep> heartbeat;
+    core::PauseState pause;
+    bool pending{false};
+};
+struct LiveReadOutcome {
+    TransactionOutcome transaction{TransactionOutcome::not_started};
+    WorkError error{WorkError::none};
+    std::optional<LiveStoredCut> cut; // absent: no head and no slot (an empty store)
+};
+
 namespace testing {
 class LiveClockStoreFixture;
 }
@@ -144,6 +161,12 @@ class LiveClockStore final {
         core::DowntimePolicy policy{core::DowntimePolicy::Freeze};
     };
     static StorageError anchor(SqliteWriter &, AnchorRequest, Done);
+
+    // #1328 (N1): the current cut, read-only. One ordinary work that runs the checked cut's
+    // selects without the expected-cut checks, then rolls back; nothing is written and no SQL
+    // schema changes. Absent on an empty store; a head without a slot, or any stored data that
+    // the checked cut refuses, fails the unit as sql_failure.
+    static StorageError read(SqliteWriter &, std::function<void(LiveReadOutcome)>);
 
     // Writer refusals (wrong_thread, busy, ...) are returned unchanged. An unknown outcome
     // (lost COMMIT acknowledgement) is fail-closed by the writer; the caller reopens and

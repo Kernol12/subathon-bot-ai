@@ -55,3 +55,41 @@ has one test, `storage_836` `store_tests.cpp`.
 | L1 | lost COMMIT acknowledgement | F0 + S1 with `lose_next_commit_ack` | `outcome_unknown`; after reopening, exactly S(2,1) Main 9,000 or S(1,1) Main 10,000 |
 | L2 | known rollback | S10 with an abort before the readback | rolled_back; head A, S(3,1), no root 2 |
 | L3 | readback mismatch | S10 with a changed slot before the readback | refused before COMMIT (sql_failure); old closure |
+| R1 | read (#1328 N1) | F0 | cut: head A, S(1,1), cadence 1,000, lineage K1, no heartbeat, pause {} |
+| R2 | read (#1328 N1) | S2 | S(3,1), heartbeat {2,250, 2,250, 0}; store bytes unchanged |
+| R3 | read (#1328 N1) | empty v22 store | cut absent; no write |
+
+## #1328 live clock runtime
+
+Integer ms; F0, S-rows and the segment notation as in the store table above. `m` is the fake
+sampler's monotonic reading, `u` its UTC. The clock samples once at each wake and once at each
+arm. Fake entropy yields refs E1, E2, ... in read order; the lineage of an anchor is the first
+ref it reads. "Armed d" means the manual scheduler's last call is arm(d); "nothing armed"
+means cancel() or no arm since the last wake. "No write" as in the store table. Each row has
+one test, `storage_836` `runtime_tests.cpp`.
+
+R0: F0; process P1 with the sampler at (m 0, u 0); enter() commits the anchor (S22: head n0 =
+A's timer, segments [], S(2,2), document lineage E1, u 0, elapsed 0); armed 1,000.
+
+| ID | Rule | Input | Expected |
+| --- | --- | --- | --- |
+| RT1 | late service | R0; wake at (1,150, 1,150); arm sample m 1,170 | one heartbeat, e 1,150: S(3,2) Main 8,850; armed 980 (due 2,150) |
+| RT2 | no catch-up | R0; wake at (3,500, 3,500) after a stall | exactly one store work, a heartbeat e 3,500: S(3,2) Main 6,500; armed 1,000 |
+| RT3 | paused | R0; set_manual_pause(on) at (3,000, 3,000); then project(n1) at (4,000, 4,000); again with hard end 9,000 | semantic n1 Main 7,000, pause {Manual}, S(3,3); nothing armed; cut segments [{1,000, 4,000, 1}], Main 7,000, paused; with hard end: armed 6,000 |
+| RT4 | hard-end wake | R0 with hard end 1,500 (armed 1,000); wake at (1,000, 1,000); wake at (1,500, 1,500) | heartbeat Main 9,000, S(3,2), armed 500; then HardEndReached, Finished, Main 9,000 Grace 3,000, segments [{1,000, 1,000, 0}, {500, 1,500, 0}], S(4,3); nothing armed |
+| RT5 | review_pending (836.1 D10) | C1 X3 store (pending (r+1, 1)); enter(); project | `review_pending`; no write; nothing armed |
+| RT6 | unqualified | R0; wake at (1,000, 1,000); wake at (900, 2,000) | heartbeat S(3,2); then no store work; `unqualified`; nothing armed; project `unqualified` |
+| RT7 | entry after heartbeats | F0 + S1 store (S(2,1), Main 9,000); P1 at (5, 60,000); project before the anchor's ack | `entering`, nothing armed; then n Main 9,000 Grace 3,000, SAS1 lineage E1, u 60,000, segments [{1,000, 1,000, 0}], S(3,2), document E1, u 60,000, elapsed 0; armed 1,000 |
+| RT8 | entry, no head | empty v22 store; enter(); project | `not_started`; no write; nothing armed |
+| RT9 | journal hit | R0; project(n0) at (400, 400) issues E3; a #312 stage of +137 with E3 and its segments [{400, 400, 0}] commits n1; wake at (1,000, 1,000); wake at (1,400, 1,400) | stage: n1 Main 9,737, S(3,3); first wake: checkpoint `stale_head`, no write, one read, armed 400 (due 1,400); second: heartbeat e 1,000, Main 8,737, S(4,3) |
+| RT10 | survive a restart | R0; wake at (1,000, 1,000); kill at m 1,600 (no write); P2 at (0, 60,000), enter() | heartbeat Main 9,000, S(3,2); P2 anchor: n Main 9,000, segments [{1,000, 1,000, 0}], S(4,3); the 600 ms after the heartbeat is returned (spec l.198); armed 1,000 |
+| RT11 | Ready head (R836-N3) | W1 seed with a Ready head, Main 10,000; enter(); project | `not_started`; no write; nothing armed |
+| RT12 | Finished at entry (U1F) | S11 store (Finished, S(5,3)); P1 at (0, 60,000), enter(); project at (10, 60,010) | anchor: Finished unchanged, new lineage, S(6,4); nothing armed; cut segments [], timer unchanged, no transition |
+| RT13 | lost COMMIT acknowledgement | R0 with `lose_next_commit_ack`; wake at (1,000, 1,000); project | `stopped`; nothing armed; after reopening, exactly S(3,2) Main 9,000 or S(2,2) Main 10,000 |
+| RT14 | resume | RT3 without hard end; set_manual_pause(off) at (5,000, 8,000) | semantic n Main 7,000, pause {}, S(4,4); armed 1,000 |
+| RT15 | RuleCreditClock adapter | R0; wake at (1,000, 1,000); in a work at (1,250, 1,250) advance(n0); then advance(a head not in the journal) | Main 8,750; SAS1 basis n0, lineage E1, u 1,250, segments [{1,000, 1,000, 0}, {250, 1,250, 0}], n0's policy ref; explanation `clock-observation-v1`; no transition; not paused; then nullopt and `reanchor_required` |
+| RT16 | hard-end wake before the UTC | R0 with hard end 1,500; wake at (1,000, 1,000); wake at (1,500, 1,499); wake at (1,501, 1,500) | heartbeat, armed 500; no store work, armed 1; HardEndReached, Finished, Main 9,000, segments [{1,000, 1,000, 0}, {501, 1,500, 0}], S(4,3) |
+| RT17 | foreign head | R0; a #312 stage of +137 with an observation ref the clock did not issue commits n1; wake at (1,000, 1,000); project(n1) | `stale_head`, no write; one read; `reanchor_required`; nothing armed; project `reanchor_required` |
+| RT18 | configuration | F0; the config port answers nullopt for K; enter() | `configuration`; no write; nothing armed |
+| RT19 | QtLiveScheduler | event loop; arm(50, a), arm(0, b); arm(0, c), cancel(); 100 ms of events | b ran once; a and c never ran |
+| RT20 | Start (N8) | empty v22 store; issue_start() at (0, 0); W1 staged with its ref, lineage and u 0 (F0 values); started(); wake at (1,000, 1,000) | start observation E2, lineage E1, u 0; after the read armed 1,000; heartbeat e 1,000, Main 9,000, S(2,1) |
