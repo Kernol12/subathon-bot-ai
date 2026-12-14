@@ -282,7 +282,9 @@ std::vector<Effect> Session::receive(Link &link, std::string_view text, const No
         return {Deliver{link.id, std::string(text)}};
     }
     if (type == "session_reconnect") {
-        if (!link.welcomed || handoff_)
+        // Before all four are enabled a handoff would drop the old connection's create
+        // replies, so the session fails closed instead (341.2).
+        if (!link.welcomed || handoff_ || !std::ranges::all_of(enabled_, std::identity{}))
             return protocol_error();
         auto url = read_reconnect_url(frame->members);
         if (!url)

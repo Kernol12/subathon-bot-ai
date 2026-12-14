@@ -137,8 +137,9 @@ struct GapRecord {
 //   handoff connection: Close the old one, no Create (D14).
 // - notification after welcome: Deliver. session_keepalive and unknown types: nothing; an
 //   unknown type counts as contact only and is never mapped to a known type (D13).
-// - session_reconnect after welcome: Open{next, reconnect_url}; both connections deliver until
-//   the new welcome. A handoff connection that fails is closed and the old one stays.
+// - session_reconnect once all four are enabled: Open{next, reconnect_url}; both connections
+//   deliver until the new welcome. A handoff connection that fails is closed and the old one
+//   stays.
 // - All four enabled on the current session: connected; backoff resets to 1000 ms; an open
 //   gap closes; the first enable sets the baseline, and with resumed records a restart gap.
 // - Loss of the current session (Closed, a deadline, revocation, protocol error, a create
@@ -147,10 +148,11 @@ struct GapRecord {
 //   emits ReportRejected. no_token, TokenEnded and Stop go idle (wait for Start); the others
 //   retry with Open{next, default_url} after 1000 ms, doubling to 60000 ms (D12).
 // - Stop: Close all, idle, no gap (D18). Inputs for other connections or generations: none.
-// - Protocol errors (rows X1-X9): a frame that is not valid, a welcome with an id that is not a
+// - Protocol errors (rows X1-X10): a frame that is not valid, a welcome with an id that is not a
 //   non-empty string or a keepalive that is not an integer 10..600, a second welcome on a
 //   connection, a notification or session_reconnect before welcome, a reconnect_url without
-//   reconnect_prefix, and a session_reconnect during a handoff.
+//   reconnect_prefix, a session_reconnect during a handoff, and a session_reconnect on the
+//   current connection before all four types are enabled (no handoff Open; 341.2).
 // Close effects come in ascending connection id.
 class Session {
   public:
