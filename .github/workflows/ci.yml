@@ -912,10 +912,15 @@ jobs:
       - name: Run connector intake owner acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-006$' --output-on-failure --no-tests=error
       - name: Run API-004 negotiation and overlay page acceptance (#284)
-        # Rows N01-N23 and S01-S03, one ctest entry per row, pure library only.
+        # Rows N01-N23 and S01-S03 in two complete Qt runners, pure library only.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-004$' | sed -n 's/^Total Tests: //p')"
-          test "$count" = 26 || { echo "Expected exactly 26 API-004 tests, found $count"; exit 1; }
+          test "$count" = 2 || { echo "Expected exactly 2 API-004 tests, found $count"; exit 1; }
+          bin=build/sqlite-reference-capture-debug/tests/qt/api_004
+          methods="$("$bin/server_api_004_negotiation" -functions | grep -c .)"
+          test "$methods" = 23 || { echo "Expected 23 negotiation methods, found $methods"; exit 1; }
+          methods="$("$bin/server_api_004_overlay" -functions | grep -c .)"
+          test "$methods" = 3 || { echo "Expected 3 overlay methods, found $methods"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-004$' --output-on-failure --no-tests=error
       - name: Run arrival-time rule configuration acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-036$' --output-on-failure --no-tests=error
