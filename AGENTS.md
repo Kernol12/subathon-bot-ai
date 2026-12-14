@@ -78,11 +78,12 @@ prerequisite rules still apply. A design task never takes a Parked place: when i
 must wait, it stays in its design slot with the reason recorded on its issue.
 
 **Codex side track (owner decision, 2026-12-14).** The section of that name in
-`docs/COORDINATION.md` lets a separate Codex coordinator and Codex advisor work on
-selected `after-mvp` issues on the branch `side/codex-track`. That work uses no
-slot of the limits below, never merges into `main` and is no exception for the
-coordinator and advisor named in the checkpoint: they keep taking only `mvp` tasks
-and do not pick an issue labelled `codex-track`.
+`docs/COORDINATION.md` defines a separate Codex track for specified after-MVP work.
+Its exceptions apply only to the owner-started side-track threads and their
+authorized assignments. Main-track selection, including the MVP, desktop priority
+and design rules, continues under its existing rules. The side track uses its own
+branch and capacity. Admission of its work to `main` follows "Before anything
+reaches `main`" in that section.
 
 Keep at most three In progress in different modules, including work waiting for CI
 or merge, and at most one migration at a time. While the trial item "Codex authors and

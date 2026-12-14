@@ -771,79 +771,148 @@ The owner decided on 14 December 2026: "Codex side track: yes, with a Codex
 coordinator, a Codex advisor and Codex reviewers. After-MVP connectors, rate
 providers and German language on a side branch, Opus review later. Process thread:
 write the two start files and the documentation PR; merge the PR after resume."
-The owner starts the track; this section governs it until the owner ends it.
+The owner had asked the same day for a Codex astra coordinator and Codex sol
+reviewers. Later that day the owner answered "Yes to all your suggestions" to these
+five points of the process thread: at most three side tasks at a time; the side
+track may take Planned after-MVP tasks whose prerequisites are met; the side
+coordinator may remove its own worktrees and merged task branches without asking,
+never forced; the track may start before this documentation PR merges; authors work
+on `gpt-6.3-astra` with high reasoning effort.
 
-- **Separate from the main track.** The side track has its own coordinator thread
-  and its own advisor thread, both Codex and both started by the owner. They are
-  not the threads listed under "Current coordinator and advisor threads" in
-  `progress/coordinator-checkpoint.md` and hold none of the authorizations that
-  `AGENTS.md` and this page give to those threads. The main coordinator and the
-  main advisor do no side-track work and take no side-track questions. Every
-  author, reviewer and helper of the side track is a Codex session. No Claude
-  session takes over side-track work, also not after a refusal or at a usage
-  limit.
-- **Scope.** The side track takes only open issues labelled `after-mvp` in three
-  groups: the five later connectors (betterplace, Patreon, Streamlabs, Ko-fi and
-  TipeeeStream), the two further rate providers (ExchangeRate-API and Open
-  Exchange Rates), and German language. It takes no `mvp`, `end-phase`,
-  `hardening`, `owner-hold` or `security-blocked` issue, no task that needs a
-  live provider, an account, a credential or another machine, and no task whose
-  open prerequisite is neither closed nor finished on the side branch. It changes
-  no file under `.github/` or `tools/`, and none of `AGENTS.md`, `CLAUDE.md`,
-  `docs/AGENT_WORKFLOW.md`, `docs/COORDINATION.md` and `docs/specification.md`.
-  The scope of the release and the plan for the MVP are unchanged.
-- **Side branch.** All side-track work lands on the branch `side/codex-track`,
-  created once from `main`. A task uses its own branch from `side/codex-track`
-  and one pull request whose base is `side/codex-track`. The side track opens no
-  pull request against `main`, merges nothing into `main` and never pushes to
-  `main`. It brings `main` into `side/codex-track` by a merge commit when its
-  advisor says so, and never rebases or force-pushes a shared branch. CI runs
-  only for `main`, so every check of a side-track pull request is a local run
-  recorded in that pull request.
-- **Sequence and reviews.** "Test-first and review gates" in `AGENTS.md` and the
-  section "Until the first running version" in `docs/AGENT_WORKFLOW.md`, while it
-  is in force, apply with Codex in every role. The author works on
-  `gpt-6.3-astra`; the reviewer is a different Codex session on `gpt-6.2-sol`. A
-  side-track pull request merges into `side/codex-track` only with an approving
-  review receipt as a comment on it and its recorded local runs passing. An
-  author never approves their own work.
-- **Unknown provider behaviour.** The rule in `AGENTS.md` holds without
-  exception: what the checked documentation does not settle stays unknown. The
-  author records the open point on the issue, leaves the affected part out and
-  does not guess a value.
-- **Issues and board.** The side-track coordinator marks an issue it takes with
-  the label `codex-track`, which it creates when it first needs it, and records
-  on the issue the branch, the pull request and the merge commit on
-  `side/codex-track`. It closes no issue and moves no item on the project board:
-  the board and its limits count only work for `main`. The main coordinator does
-  not pick an issue that carries `codex-track`.
-- **Own limits.** The side track keeps at most three tasks in work at a time, in
-  different modules. These tasks use no slot and no Parked place of the main
-  track. A side-track task that needs a file that an In progress task of the
-  main track is changing waits for that task.
-- **Side-track advisor.** The Codex advisor decides for the side track what
-  "The advisor decides" on this page lists, with the same limits, and records
-  each decision on the issue. A question that only the owner can answer goes to
-  the owner's process thread; the task waits and the next one starts.
-- **Folders.** Each side-track thread and each of its sessions works in its own
-  worktree. `build/advisor`, `build/coordinator` and `build/evidence` in the
-  primary checkout, and every worktree of the main track, are read-only for the
-  side track. It removes only its own worktrees and its own merged task branches,
-  with `git worktree remove` and `git branch -d`, and never with force.
-- **Usage limit.** At a Codex usage limit the side track stops and waits; nothing
-  switches provider. When the main track needs Codex capacity for its reviews,
-  the owner or the main advisor tells the process thread, and the side track
-  pauses on the owner's word.
-- **Before anything reaches `main`.** Work on `side/codex-track` is not part of
-  the product. It reaches `main` only after a review by Claude Opus 5.5 that the
-  owner orders, and then through ordinary pull requests against `main` under the
-  workflow in force at that time, with all of their checks and reviews. A
-  side-track review receipt does not count for such a pull request. An issue is
-  closed only when its work has merged into `main`.
-- **End.** When the owner ends the side track, its coordinator starts nothing
-  new, pushes what is committed, records on each open issue the state reached
-  and leaves `side/codex-track` in place. The documentation PR removes this
-  section and the side-track paragraph in `AGENTS.md`.
+The process thread prepares the coordinator and advisor start files and this
+documentation PR. It merges the PR only after the owner resumes the main track and
+the "Agent rules" checks pass. The owner starts the two Codex threads and may do so
+before the merge; until the merge the threads read this section from the PR's
+branch. Each start file identifies its role, counterpart, repository, side branch
+and route for owner decisions. This section governs the track until the owner ends
+it.
+
+- **Separate roles.** The owner starts and identifies the Codex coordinator and
+  Codex advisor. Each verifies the other's T3 thread and the repository before
+  acting. Main-track threads leave side assignments and side questions to those
+  roles. Use Codex for authorized side authoring, review and assistance. The side
+  coordinator opens side PRs and posts run records under its own authorization. An
+  authorized reviewer posts its receipt, or the authorized side coordinator relays
+  it unchanged with attribution. Before publishing, verify the repository, PR base
+  and exact commit or stage to which the record belongs. Obtain separate owner
+  authorization for any thread or publication step that requires it. The
+  checkpoint-listed draft PR, receipt, helper-launch and cleanup grants remain
+  with the named main-track threads.
+- **Scope.** Select unclaimed `after-mvp` issues for the five later connectors
+  (betterplace public API, Patreon, Streamlabs, Ko-fi and TipeeeStream), the two
+  later rate providers (ExchangeRate-API and Open Exchange Rates), and German
+  language. The issue may be Ready or Planned on the board; ask the owner before
+  taking an issue in any other board state. An `after-mvp` issue outside these
+  groups is taken only on the owner's word, also when an issue in scope depends on
+  it. Apply the standing hold, security, end-phase, hardening and
+  restricted-material rules. Treat a prerequisite as met only when the issue
+  records a disposition that satisfies it on the current side base, or its
+  required work is present there in a verified side-track merge. Use synthetic or
+  redacted fixtures and record any outstanding live verification on the PR. Real
+  providers, accounts, credentials, chat and payments require the existing owner
+  approval. Apply the standing scope and approval rules to specification,
+  process, tooling and shared build changes.
+- **Side branch.** When the owner has started the track, its coordinator verifies
+  the repository and creates `side/codex-track` from the current tip of
+  `origin/main`. Record the starting SHA and verify the published tip. If the ref
+  already exists, verify its recorded origin and ownership before using it. Start
+  each task branch from the current published side tip and target
+  `side/codex-track` for every task PR. Use the PR count required by the workflow
+  in force. The side coordinator may bring `origin/main` into the side branch by a
+  merge that repository protections permit. Send a sync resolution that changes
+  reviewed side work through the applicable review and check gates. Preserve
+  shared branch history and keep side-track pushes and PRs within the side branch
+  family.
+- **Sequence and reviews.** Use the task sequence, classes, stages, review rounds
+  and independence rules in `docs/AGENT_WORKFLOW.md` that apply at the time. For
+  side work only, use Codex authors and substitute independent Codex sessions for
+  every reviewer role assigned to Claude. The main-track Codex authoring trial,
+  its fourth slot, and Design exploration apply to their own assignments. Authors
+  work on `gpt-6.3-astra` with high reasoning effort and reviewers on
+  `gpt-6.2-sol`; record the actual provider, model and session. Keep the required
+  distinct reviewers and verifiers. Each required receipt identifies the commit it
+  reviewed. Before merge, verify that all required approvals cover the current
+  work and obtain a re-review for any subsequent material change. The coordinator
+  and every session that authored or fixed the work are ineligible to approve it.
+- **Checks.** The CI workflow automatically runs for PRs against `main` and
+  pushes to `main`. For a PR into `side/codex-track`, run the applicable suites
+  locally against the exact merge candidate and record the base SHA, head SHA,
+  tested commit, commands and outcomes in the PR. Refresh the affected checks when
+  the candidate changes. These runs are local side-track evidence. Merge only when
+  the required reviews and local checks pass and GitHub permits the merge under
+  all applicable protections. Record any deferred CI enrolment on the side PR and
+  include it in the adoption PR against `main`, where the ordinary CI and
+  suite-enrolment requirements apply.
+- **Unknown provider behaviour.** Preserve unknown provider values as unknown.
+  Record what the documentation leaves unresolved and which acceptance criteria
+  it affects. Continue independent in-scope work. If meeting an acceptance
+  criterion requires a decision about the unresolved behaviour, hold that
+  criterion and escalate through the side advisor before changing the approved
+  scope.
+- **Issues and board.** Before editing, verify that the issue has no main-track
+  claim or active assignment. Record the side claim and apply `codex-track` before
+  dispatch; the side coordinator creates that label when it first needs it. The
+  main coordinator leaves a claimed issue alone and refers any conflict to the
+  owner. Record side status, stage, branch, PR, merge SHA and holds in issue
+  comments. Leave shared issue scope, prerequisites, assignment, other labels and
+  project-board fields to their existing owners. When the workflow requires a
+  follow-up issue, open and link the one required issue with its required labels,
+  leaving board placement to the main-track workflow. On withdrawal or handoff,
+  record the disposition and release `codex-track` on the owner's instruction. A
+  released claim leaves the Opus gate in force for the side work. Only the
+  ordinary main-track completion rule closes a product issue.
+- **Own limits.** Keep at most three side tasks at a time, in different modules.
+  Count each side task from claim through its pending checks, reviews, holds and
+  cleanup. A wait keeps its slot until the side coordinator records a release on
+  the issue. Resume or start a task only within this cap and the
+  different-module limit. Side work draws no ordinary, fourth, design or Parked
+  place from the main track. Preserve the standing migration limit and serialized
+  local test execution. Record owned paths before dispatch. If an active main or
+  side assignment owns a needed path, defer the side change until that ownership
+  is released.
+- **Side-track advisor.** The Codex advisor orders eligible side issues and
+  decides questions within the standing advisor remit that affect only side work.
+  Record each decision and reason on the issue. Escalate owner decisions and
+  questions affecting main scope, shared issue state or main capacity to the
+  owner's process thread. The side coordinator records the wait and proceeds with
+  eligible work within the side limit.
+- **Refusals and usage limits.** Apply "Refused steps" to side work, including
+  its separate cleanup provision. For a refused task step, record the exact step,
+  preserve the evidence, record the side hold and leave any review gate pending.
+  Escalate to the owner. Where the standing rule calls for a shared safeguard
+  label, request that disposition from the owner and keep the side stop in force.
+  A refusal authorizes neither a retry, rewording, workaround nor replacement
+  session. Resume only after an owner disposition permits the step and applicable
+  safeguards allow it. For a usage limit, use the notice, hourly same-allocation
+  resume and review-priority rules in "Provider usage limits". Continue eligible
+  work that needs no limited allocation. Follow any pause the owner directs.
+- **Folders.** Register each side worktree and its owner on the issue before use,
+  including the two standing side worktrees. Treat those paths and refs as
+  registered side-track resources in the main cleanup inventory. Keep the primary
+  checkout, its evidence and advisor folders, and all main-track worktrees
+  read-only for side work. Apply "Temporary files" to folder registration,
+  evidence verification, use checks, build cleanup, protected content and
+  refusals. Use a private evidence location named in the side start files in
+  place of the primary checkout's evidence folder. The owner authorizes in
+  advance that the side coordinator removes the side track's own registered task
+  worktrees with `git worktree remove`, and its own task branches, local and
+  remote, after checking each against its verified merge into the side base,
+  never forced. Any other side deletion needs the owner's own request. Keep and
+  record anything that cannot be safely saved, verified or removed.
+- **Before anything reaches `main`.** The owner separately authorizes each
+  adoption and commissions an independent Claude Opus review. The adoption PR
+  links an approving receipt that identifies the side commits and the exact
+  proposed changes against the target base. Obtain a fresh Opus approval for any
+  material change to those proposed changes. Apply this gate to every
+  side-derived change, including copies, cherry-picks and intermediary branches.
+  Adoption is a main-track task under the workflow in force, with its own
+  required reviews, CI and protected merge. A side-track receipt supplies
+  provenance only.
+- **End.** On the owner's stop, stop new and active assignments, preserve pending
+  work and evidence, and record each issue's state, open stops and source
+  commits. Leave the published side branch in place. Publish pending work only on
+  the owner's instruction and within the applicable safeguards. Keep the adoption
+  rule in force for every unadopted change after the operating rules are retired.
 
 ### Standing owner rules for this path
 
