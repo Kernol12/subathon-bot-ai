@@ -447,7 +447,8 @@ endif()
 # STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution
 # on the v22 slot), run as keyed-recovery works on the controlled writer.
 if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_application_service)
-    add_library(subathon_keyed_recovery_store STATIC EXCLUDE_FROM_ALL src/keyed_recovery_store.cpp)
+    add_library(subathon_keyed_recovery_store STATIC EXCLUDE_FROM_ALL src/keyed_recovery_store.cpp
+        src/clock_head_move_p.cpp)
     target_include_directories(subathon_keyed_recovery_store PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_keyed_recovery_store PUBLIC
         subathon_sqlite_writer subathon_sqlite_application_bundle subathon_downtime_recovery
