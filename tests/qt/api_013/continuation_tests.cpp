@@ -733,6 +733,84 @@ class Api013Tests final : public QObject {
             require(r.transport->handoffs == 0, "No lease for the barred success");
         });
     }
+    // I1 (T2b; #1129 twin, H3 real-admission mode): A05_queue_entry_deadline's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealA05QueueEntryDeadline_data() { A05_queue_entry_deadline_data(); }
+    void RealA05QueueEntryDeadline() {
+        RealMode real;
+        A05_queue_entry_deadline();
+    }
+    // I28 (T2c; #1129 twin, H3 real-admission mode): A20_reply_reservation's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealA20ReplyReservation_data() { A20_reply_reservation_data(); }
+    void RealA20ReplyReservation() {
+        RealMode real;
+        A20_reply_reservation();
+    }
+    // I29 (T2c; #1129 twin, H3 real-admission mode): A04_original_survives_stages's scenario and
+    // every assertion, unchanged, with Q admitted on the real path.
+    void RealA04OriginalSurvivesStages() {
+        RealMode real;
+        A04_original_survives_stages();
+    }
+    // I30 (T2c; #1129 twin, H3 real-admission mode): A06_pipeline_deadline's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealA06PipelineDeadline_data() { A06_pipeline_deadline_data(); }
+    void RealA06PipelineDeadline() {
+        RealMode real;
+        A06_pipeline_deadline();
+    }
+    // I31 (T2c; #1129 twin, H3 real-admission mode): A07_lease_deadline's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealA07LeaseDeadline_data() { A07_lease_deadline_data(); }
+    void RealA07LeaseDeadline() {
+        RealMode real;
+        A07_lease_deadline();
+    }
+    // I32 (T2c; #1129 twin, H3 real-admission mode): A08_budget_clip's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealA08BudgetClip_data() { A08_budget_clip_data(); }
+    void RealA08BudgetClip() {
+        RealMode real;
+        A08_budget_clip();
+    }
+    // I33 (T2c; #1129 twin, H3 real-admission mode): A11_stage_attempts's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealA11StageAttempts() {
+        RealMode real;
+        A11_stage_attempts();
+    }
+    // I34 (T2c; #1129 twin, H3 real-admission mode): A14_entry_versus_running's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealA14EntryVersusRunning_data() { A14_entry_versus_running_data(); }
+    void RealA14EntryVersusRunning() {
+        RealMode real;
+        A14_entry_versus_running();
+    }
+    // I35 (T2c; #1129 twin, H3 real-admission mode): A15_missing_then_change's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealA15MissingThenChange() {
+        RealMode real;
+        A15_missing_then_change();
+    }
+    // I36 (T2c; #1129 twin, H3 real-admission mode): A16_missing_stage_gate's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    // Tests-stage obligation C1129R5-3 (1129.15): A16 asserts `failed` but not
+    // `success_barred`. The contract gives no distinct outcome there: after a missing stage
+    // `success` refuses by the comparing-stage rule (rebase items 1-3, Final response),
+    // whatever the success bar, so the case table needs no further row.
+    void RealA16MissingStageGate_data() { A16_missing_stage_gate_data(); }
+    void RealA16MissingStageGate() {
+        RealMode real;
+        A16_missing_stage_gate();
+    }
+    // I37 (T2c; #1129 twin, H3 real-admission mode): A17_stale_unchanged's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealA17StaleUnchanged_data() { A17_stale_unchanged_data(); }
+    void RealA17StaleUnchanged() {
+        RealMode real;
+        A17_stale_unchanged();
+    }
 };
 QTEST_GUILESS_MAIN(Api013Tests)
 #include "continuation_tests.moc"

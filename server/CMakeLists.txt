@@ -34,6 +34,12 @@ if(TARGET subathon_exact_numeric)
     subathon_target_options(subathon_streamelements_astro)
 endif()
 
+# TWITCH-002 (#335): pure EventSub notification normalizer; no Qt, no network.
+add_library(subathon_twitch_eventsub STATIC EXCLUDE_FROM_ALL src/twitch/eventsub.cpp)
+target_include_directories(subathon_twitch_eventsub PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(subathon_twitch_eventsub PUBLIC subathon_core)
+subathon_target_options(subathon_twitch_eventsub)
+
 # The explicit acceptance suite requires dependencies that ordinary builds may omit.
 if(BUILD_TESTING AND SUBATHON_BUILD_FRANKFURTER_RATES_TESTS)
     if(NOT TARGET subathon_rate_overrides)

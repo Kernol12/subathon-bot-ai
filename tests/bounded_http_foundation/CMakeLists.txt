@@ -167,6 +167,22 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
             LABELS "session-010-via;server;loopback" TIMEOUT 40)
     endif()
 
+    # API-013-PWD (#1129) route 1-A: the AUTH hook inside the real capture lane (rows A2-A6,
+    # B1-B5, C3-C5, C7, G1, G2, G4-G6), under its own label so the S3 count stays 37.
+    if(SUBATHON_BUILD_SESSION_INGRESS_AUTH_TESTS)
+        add_executable(session_010_auth_hook "${PROJECT_SOURCE_DIR}/tests/session_010/auth_hook_tests.cpp")
+        target_include_directories(session_010_auth_hook PRIVATE "${sbt_account_private}"
+            "${PROJECT_SOURCE_DIR}/server/src")
+        target_link_libraries(session_010_auth_hook PRIVATE ${sbt_bounded_http_producer}
+            subathon_session_resolution subathon_native_websocket_profile Sodium::Sodium
+            Drogon::Drogon Threads::Threads GTest::gtest_main)
+        target_link_options(session_010_auth_hook PRIVATE "LINKER:--wrap=crypto_generichash")
+        subathon_target_options(session_010_auth_hook)
+        set_target_properties(session_010_auth_hook PROPERTIES BUILD_RPATH "${sbt_drogon_root}/lib")
+        subathon_discover_gtests(session_010_auth_hook
+            LABELS "session-010-auth;server;loopback" TIMEOUT 40)
+    endif()
+
     if(SUBATHON_BUILD_SESSION_012_STAGE1) # SESSION-012 (#606) T2, default OFF
         add_subdirectory("${PROJECT_SOURCE_DIR}/tests/session_012" session_012)
     endif()

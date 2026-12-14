@@ -738,8 +738,92 @@ AuthResult<std::uint64_t> Completion::try_stage(StageKind k, std::span<const std
     return post_stage(st.s, st.q, k, payload);
 }
 
+// Route 1-A (#1129; rebase part 2 §R4 step 3): one IO reservation of this host: the permit,
+// the request and first-stage records with their control charge, and the guarded job of
+// max(length, 1) bytes. Destroyed unadopted, on any thread, it gives all of them back and
+// wipes and frees the whole job (C:482, C:486); try_begin_auth's adoption takes the job.
+struct Reservation final : si::AuthReservation {
+    std::weak_ptr<State> state;
+    unsigned char *job = nullptr; // null once Q adopted it
+    std::size_t length = 0;
+    std::span<std::byte> password() noexcept override {
+        return {reinterpret_cast<std::byte *>(job), job ? length : 0};
+    }
+    ~Reservation() override {
+        if (!job)
+            return;
+        const auto s = state.lock();
+        const auto e = s ? s->engine.lock() : nullptr;
+        if (e) {
+            std::lock_guard lock(e->host_mutex());
+            --s->requests;
+            --s->stage_records;
+            e->release_control_locked(2 * s->limits.control_bytes);
+            s->permit = false;
+            ++s->permit_releases;
+            --s->jobs;
+        }
+        const std::vector<Freed> freed{{job, std::max<std::size_t>(length, 1), nullptr}};
+        if (s)
+            free_jobs(*s, freed);
+        else {
+            sodium_memzero(job, freed[0].capacity);
+            sodium_free(job);
+        }
+        if (e)
+            e->host_wake();
+    }
+};
+// The host's reservation port (§R4 step 3). reserve runs on the peer's IO owner: one step
+// under the host lock that checks in the order of the Qt step's list (rebase part 3 §R5
+// items 6, 11, 17-20) and refuses with nothing reserved, or reserves everything at once.
+struct ReservationPort final : si::AuthReservationPort {
+    std::weak_ptr<State> state;
+    si::AuthReserved reserve(std::size_t length) noexcept override {
+        using R = si::AuthReservationRefusal;
+        const auto s = state.lock();
+        const auto e = s ? s->engine.lock() : nullptr;
+        if (!e)
+            return R::stopping;
+        std::unique_ptr<Reservation> r;
+        try {
+            r = std::make_unique<Reservation>();
+        } catch (...) {
+            return R::allocation;
+        }
+        {
+            std::lock_guard lock(e->host_mutex());
+            if (s->closed || e->host_stopping())
+                return R::stopping;
+            if (length > s->limits.password_bytes)
+                return R::password_size; // C:486: before any job exists
+            if (s->requests >= s->limits.requests)
+                return R::requests; // C:73
+            if (s->permit)
+                return R::busy; // C:79, C:285: one permit, zero waiting jobs
+            if (s->stage_records >= s->limits.stage_records)
+                return R::stage_records; // the first-stage record (R:242)
+            r->job = static_cast<unsigned char *>(sodium_malloc(std::max<std::size_t>(length, 1)));
+            if (!r->job)
+                return R::allocation; // C:486: guarded, locked; after the permit
+            ++s->requests;
+            ++s->stage_records;
+            // C:78: the request record and its first-stage record (advisor 1129.5).
+            e->charge_control_locked(2 * s->limits.control_bytes);
+            s->permit = true;
+            ++s->permit_acquisitions;
+            ++s->jobs;
+        }
+        r->state = s;
+        r->length = length;
+        return std::unique_ptr<si::AuthReservation>(std::move(r));
+    }
+};
 // try_begin_auth's gates inside the latch section (R:237-243, RC15). check() and commit()
-// run under the host lock; everything they touch is prepared before the section.
+// run under the host lock; everything they touch is prepared before the section. With an IO
+// reservation (route 1-A) the port already took the requests, records, permit and job, so
+// their checks are not repeated; a refusal the port recorded is returned at its check's
+// place (rebase part 3 §R5 items 6, 17-20; item 11 is in `pre`).
 struct Admission final : api_host::detail::AuthAdmissionStep {
     State &s;
     Engine &e;
@@ -747,34 +831,47 @@ struct Admission final : api_host::detail::AuthAdmissionStep {
     std::optional<AuthFailure> pre, refusal;
     std::size_t job_bytes = 1;
     unsigned char *job = nullptr;
+    Reservation *reserved = nullptr;                    // this host's IO reservation
+    std::optional<si::AuthReservationRefusal> recorded; // the port's refusal
     Admission(State &state, Engine &engine, std::shared_ptr<Request> request)
         : s(state), e(engine), q(std::move(request)) {}
     bool check(bool stopping, bool storage_active, bool room) noexcept override {
-        if (stopping)
+        using R = si::AuthReservationRefusal;
+        const bool io = reserved || recorded; // the port's checks replace items 17-20
+        if (stopping || recorded == R::stopping)
             refusal = AuthFailure::stopping;
         else if (pre)
             refusal = pre;
         else if (!storage_active)
             refusal = AuthFailure::unavailable;
-        else if (!room || s.requests >= s.limits.requests || s.next_request == never)
+        else if (!room || s.next_request == never ||
+                 (io ? recorded == R::requests : s.requests >= s.limits.requests))
             refusal = AuthFailure::resource_limit; // C:73, HC42 within associations/per_peer
-        else if (s.permit)
+        else if (io ? recorded == R::busy : s.permit)
             refusal = AuthFailure::busy; // C:79: one permit, zero waiting jobs
-        else if (s.stage_records >= s.limits.stage_records)
+        else if (io ? recorded == R::stage_records : s.stage_records >= s.limits.stage_records)
             refusal = AuthFailure::resource_limit; // the first-stage record (R:242)
-        else if (!(job = static_cast<unsigned char *>(sodium_malloc(job_bytes))))
+        else if (io ? recorded.has_value()
+                    : !(job = static_cast<unsigned char *>(sodium_malloc(job_bytes))))
             refusal = AuthFailure::resource_limit; // C:486: guarded, locked; after the permit
         return !refusal;
     }
     void commit() noexcept override {
-        ++s.requests;
-        ++s.stage_records;
-        // E1 (C:78, R:242-243): the request record and its first-stage record, in this one
-        // locked commit; a refusal never reaches here (R:243 "Any refusal reserves nothing").
-        e.charge_control_locked(2 * s.limits.control_bytes);
-        s.permit = true;
-        ++s.permit_acquisitions;
-        ++s.jobs;
+        if (reserved) {
+            // The IO reservation becomes Q's: its permit acquisition and control charge were
+            // counted on IO, and adoption counts neither again (advisor 1129.5).
+            job = std::exchange(reserved->job, nullptr);
+        } else {
+            ++s.requests;
+            ++s.stage_records;
+            // E1 (C:78, R:242-243): the request record and its first-stage record, in this one
+            // locked commit; a refusal never reaches here (R:243 "Any refusal reserves
+            // nothing").
+            e.charge_control_locked(2 * s.limits.control_bytes);
+            s.permit = true;
+            ++s.permit_acquisitions;
+            ++s.jobs;
+        }
         q->id = ++s.next_request;
         q->permit = true;
         q->job = job;
@@ -863,10 +960,12 @@ AuthHost::~AuthHost() {
     const auto e = s->engine.lock();
     if (e) {
         std::lock_guard lock(e->host_mutex());
+        s->closed = true; // the reservation port refuses stopping from here on
         for (const auto &q : s->live)
             end_locked(*q, AuthFailure::unavailable);
     }
-    // Retained stages, borrows and leases keep the state; they drain through the sweep.
+    // Retained stages, borrows, leases and IO reservations keep the state; they drain through
+    // the sweep or give their reservation back when dropped.
     s->host = nullptr;
     s->policy = nullptr;
     s->turn();
@@ -877,7 +976,24 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
                                                        AuthPurpose purpose) {
     const auto s = impl_->state;
     if (!on(s->owner))
-        return AuthFailure::wrong_thread;
+        return AuthFailure::wrong_thread; // the handle is not touched (§R5 reading 2 scope)
+    // Route 1-A (#1129): the IO step's job or the port's refusal, taken once (§R4 step 5).
+    // `reserved` is declared before every other local, so on any return that did not adopt
+    // it, it is destroyed last and before the caller resumes: the job is wiped and freed and
+    // the reservation released (§R5 "Reserves nothing"). A job of another port is no
+    // reservation of this host; it is dropped (released by its own port) and counts as none.
+    auto taken = handoff.job.take();
+    std::unique_ptr<Reservation> reserved;
+    std::optional<si::AuthReservationRefusal> recorded;
+    if (taken && taken->job) {
+        auto *own = dynamic_cast<Reservation *>(taken->job.get());
+        if (own && own->state.lock() == s) {
+            (void)taken->job.release();
+            reserved.reset(own);
+        }
+    } else if (taken)
+        recorded = taken->refusal;
+    const bool hooked = taken.has_value();
     const auto e = s->engine.lock();
     if (!e || !s->host || !token.impl_ || !token.impl_->peer)
         return AuthFailure::unavailable;
@@ -897,11 +1013,12 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
     else if (registered == s->purposes.end() || !registered->second.dispatcher ||
              registered->second.revoked)
         step.pre = AuthFailure::unavailable; // C:154-155: missing registration
-    else if (!s->producer || !(input = s->producer(handoff)))
-        step.pre = AuthFailure::unavailable; // R4 interim: no password producer
+    else if (hooked ? !reserved && !recorded : !s->producer || !(input = s->producer(handoff)))
+        step.pre = AuthFailure::unavailable; // §R5 item 9: no reserved job (R4 interim)
     else if (!s->budget && !s->edge)
         step.pre = AuthFailure::unavailable; // G4: no transport budget registered
-    else if (input->password.size() > s->limits.password_bytes)
+    else if (recorded == si::AuthReservationRefusal::password_size ||
+             (input && input->password.size() > s->limits.password_bytes))
         step.pre = AuthFailure::resource_limit; // C:486: before any job copy
     if (!step.pre) {
         // The simulated budget (API-013 seam) or T = min(D, R, H) of the registered producer.
@@ -927,8 +1044,16 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
     }
     if (!step.pre) {
         q->pin = pin;
-        q->selection = input->selection;
-        step.job_bytes = std::max<std::size_t>(input->password.size(), 1);
+        if (input) {
+            q->selection = input->selection;
+            step.job_bytes = std::max<std::size_t>(input->password.size(), 1);
+        } else {
+            q->selection = std::move(taken->selection);
+            step.reserved = reserved.get();
+            step.recorded = recorded;
+            if (reserved)
+                q->job_length = reserved->length;
+        }
         auto c = std::make_shared<ElapsedControl>();
         c->state = s;
         c->request = q;
@@ -958,16 +1083,27 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
         wipe();
         return step.refusal.value_or(AuthFailure::unavailable);
     }
-    // Only after the reservation: the one job copy (C:289, C:486). The job is Q's alone.
-    q->job_length = input->password.size();
-    if (q->job_length)
-        std::memcpy(q->job, input->password.data(), q->job_length);
-    wipe();
+    // Only after the reservation: the one job copy (C:289, C:486). The job is Q's alone. An
+    // adopted IO job already holds pass 2's bytes and needs no copy.
+    if (input) {
+        q->job_length = input->password.size();
+        if (q->job_length)
+            std::memcpy(q->job, input->password.data(), q->job_length);
+        wipe();
+    }
     auto h = std::make_unique<AuthRequestHandle::Impl>();
     h->state = s;
     h->request = q;
     h->owner = s->owner;
     return AuthRequestHandle(std::move(h));
+}
+std::shared_ptr<si::AuthReservationPort> AuthHost::reservation_port() {
+    const auto s = impl_->state;
+    if (!on(s->owner))
+        return nullptr;
+    auto port = std::make_shared<ReservationPort>();
+    port->state = s;
+    return port;
 }
 AuthResult<BudgetRegistered> AuthHost::register_budget(EdgeIdentity id) {
     const auto s = impl_->state;
