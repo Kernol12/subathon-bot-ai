@@ -128,7 +128,8 @@ class TwitchStoreOutcome : public QObject {
             {"unnamed_writer_already_open", S::writer_already_open},
             {"unnamed_invalid_batch", S::invalid_batch},
             {"unnamed_sql_failure", S::sql_failure},
-            {"unnamed_result_limit", S::result_limit}};
+            {"unnamed_result_limit", S::result_limit},
+            {"unnamed_restart_required", S::restart_required}};
         for (const auto &[name, value] : unnamed)
             QTest::newRow(name) << int(value) << wt << terminal << true;
     }

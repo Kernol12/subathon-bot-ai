@@ -1,8 +1,9 @@
 # Bounded selected HTTP foundation — v1, correction R4
 
 Revision R4 comprises corrections 1–18, implemented in API-016 and reviewed in
-[PR #664](https://github.com/Kernol12/subathon-bot-ai/pull/664), and correction 19
-(API-024, #685). The #664 record covers
+[PR #664](https://github.com/Kernol12/subathon-bot-ai/pull/664), correction 19
+(API-024, #685), correction 20 (SESSION-012, #606) and correction 21 (#1338,
+public reply profile and route pool, §3 and §5). The #664 record covers
 the source/interface, allocation inventory, artifact/recipe/gate and selected Linux
 CI evidence. First-party declarations and the reviewed baseline remain unchanged.
 This evidence establishes no release, platform or security verification.
@@ -53,7 +54,7 @@ preserved. New filenames/ABI markers below are proposed, with no existing hashes
 | `trantor/net/inner/TcpConnectionImpl.{h,cc}` constructor/readCallback/connectEstablished/handleClose/connectDestroyed and `trantor/utils/MsgBuffer.{h,cc}` | Construct fixed receive storage directly, not a 2048-byte vector followed by replacement. Choose bounded pre-Upgrade read after native Session::read returns false. Add pre-read guard, fixed index/compaction/wipe methods and real channel suspension. Preserve established native reads. |
 | Drogon `lib/src/HttpRequestParser.{h,cc}::reset/processRequestLine/parseRequest`, `HttpServer::onMessage/onRequests` | Add bounded sink operations to this same parser. Scan/preflight before setPath/setQuery/addHeader/body reserve. Bounded onConnection bypasses stock HttpConnectionLimit and its per-IP map/fetch-add off-by-one; the private P registry is its sole SDK connection quota. Ordinary bounded requests construct no HttpRequestImpl/map/pool/batch/pipeline entry. Stop before constructing a second request. |
 | `HttpRequestImpl.{h,cc}`, `HttpControllersRouter.cc`, `HttpControllerBinder.cc`, `WebSocketConnectionImpl.{h,cc}` | Native only: construct the finite sanitized projection in §6 after validation. Reuse selected synchronous handshake, beginUpgrade/bind/initial and native framing. No generic filters, regex routing, JSON, sessions, async controller or retained projected request. |
-| `HttpResponseImpl.{h,cc}::renderToBuffer`, `HttpServer::sendResponse/sendResponses` and parser/refusal/error branches | Add a fixed-destination renderer for §5; no stock render/cache/merge/default/error/100 fallback. Reservation precedes any response construction/render. |
+| `HttpResponseImpl.{h,cc}::renderToBuffer`, `HttpServer::sendResponse/sendResponses` and parser/refusal/error branches | Add a fixed-destination renderer for the §5 plain 200 profile only (the §5 public profile's head is first-party, correction 21); no stock render/cache/merge/default/error/100 fallback. Reservation precedes any response construction/render. |
 | Trantor `TcpConnectionImpl::send*/sendInLoop/writeCallback`, `BufferNode` | Reference one charged wire slot with one fixed node. No append/list-node/string/copy/stream/file/async send; guard every bounded-connection send entry before copying. High-water advice remains post-append and is not enforcement. |
 | `HttpRequestParser` construction, `TcpConnectionImpl::name_`, `TcpServer::stop/handleCloseInLoop`, `EventLoop`, `EpollPoller` | Eliminate eager deque/send-buffer allocation on the bounded branch; fixed name formatting, deferred-removal records and owner mailbox replace allocating concatenation, connSet copy and queueInLoop closures. Fixed poller/event/active-channel storage and a fixed debug registry replace vector doubling/map insertion. |
 | First-party `server/src/native_websocket_profile.cpp::Context/ProfileFactory/Context::retire`, in a successor build copy only | Export immutable SDK-native limits and actual retained source identity/sample interface from the installed factory. At actual terminal+detach+zero leases+zero work retirement, latch the registered peer's retirement bit. Never signal retirement at disconnected advice alone. Original source/header remain unchanged; apply a separately reviewed pinned build-copy patch, compiled instead of the original, never alongside it. |
@@ -168,7 +169,7 @@ public:
     static bool stop_acceptors() noexcept; // R4: actual removal, polled on IO0
     static void poll() noexcept; // R4: fixed SDK cleanup/continuations on IO0
     static bool bind_wake(trantor::bounded_io::Producer&, int eventfd) noexcept;
-    static std::size_t render_reply(std::span<std::byte>, std::uint16_t, U64, bool) noexcept;
+    static std::size_t render_reply(std::span<std::byte>, std::uint16_t, U64, bool) noexcept; // §5 plain 200 profile only (correction 21)
     static const native_profile::NativeRegistration* native_registration() noexcept;
     // Private fixture instrumentation; absent from the NI target's dependencies.
     static bool arm_first_wire() noexcept;
@@ -298,7 +299,10 @@ struct RequestView { std::uint32_t route_index;
     std::string_view method, escaped_target;
     std::span<const Field> fields;
     std::span<const std::byte> arena, body; };
-struct ReplySize { std::uint16_t status; U64 bytes; bool close; };
+// Correction 21 (§5): closed public header table; false = line absent.
+struct PublicHeaders { bool no_store, json, html, nosniff, upgrade; };
+struct ReplySize { std::uint16_t status; U64 bytes; bool close;
+    PublicHeaders headers{}; std::string_view correlation{}; }; // empty = none
 class Peer; class Request; class Reply; class Wake;
 // Each is move-only, with private issued constructor and unique_ptr<State>.
 // Every State has class-specific operator new/delete using its reserved slot.
@@ -576,6 +580,51 @@ vector or log per read. Each latch is write-once; later samples only update boun
 counters, so splitting cannot overwrite it. Invalid/missing expected latches are
 fixture failures, not skips or product-red claims. No witness setter grants IO.
 
+Correction 20 (SESSION-012, [#606](https://github.com/Kernol12/subathon-bot-ai/issues/606);
+owner item CG): first-read observation. When a positive receive read starts an ordinary
+HTTP request sequence (§5, "Active HTTP request"), the foundation keeps the elapsed sample
+it takes at that read, which anchors that request's deadline, in one fixed record of the
+peer's slot, keyed by the peer's listener and connection and the request sequence. A
+buffered or pipelined successor, started without a positive read of its own, gets no
+record; no later read, sample or attribution writes or replaces one. `take_first_read`
+returns the record once, on IO0, during the request callback that issued the Request,
+with `request_deadline` copied from the request deadline the foundation already keeps,
+and clears it. The record is also cleared, unread, when that callback returns, and at the
+request's or the peer's earlier end. It is a nonsecret copy and grants no IO, admission,
+reply or deadline authority; the foundation keeps enforcing the request deadline
+unchanged. No new clock read, allocation, SDK function, SDK header or patch is added: the
+sample is the one the request deadline already uses. NI builds define the function
+returning NI (§8, "other declared functions"). Declaration, in the public header after
+`class Request`:
+
+```cpp
+// R4 correction 20 (SESSION-012, #606). Nonsecret; grants no authority.
+struct FirstRead {
+    U64 listener, connection, sequence; // the request's own key
+    Tick anchor;                        // the sample at the positive read
+    Tick request_deadline;              // anchor + Limits::request_ms, as enforced
+};
+// IO0, noexcept, nonallocating. Value at most once per request.
+Result<FirstRead> take_first_read(Request &) noexcept;
+```
+
+| Property | Rule |
+| --- | --- |
+| Key | `listener`, `connection`, `sequence` are the values the account capture reports for this request (`NativeConnectionFacts::listener`, `connection`, `request_sequence`) and SESSION-010 copies into `Provenance{listener, connection, sequence}`. The caller compares all three with the handoff's `Provenance` exactly; any mismatch means `A` unknown (auth-route-transport-budget-v1 l.122–124, TB08). The handle selects the record, so one slot's record can never be read through another request. |
+| `anchor` | `A`: the foundation's own elapsed sample at the positive read that started the sequence, from the same shared `native_ws::ElapsedSource` (auth-route-transport-budget-v1 K13, K14). Never re-sampled, never the release, callback or admission time. |
+| `request_deadline` | `R`: the request deadline the foundation enforces for this request, anchored at `anchor` (§5, "Active HTTP request"). Copied at the take from the request deadline the foundation already keeps, not stored in the record and not recomputed by the reader. |
+| Ownership | The foundation owns the record: one fixed record per peer slot, holding the anchor and its key, inside that peer's existing metadata allowance; no allocation per request. The caller receives a value copy. |
+| Thread | IO0 only. Off IO0: `wrong_thread`, nothing read or cleared. |
+| Lifetime | Written once, at the positive read that starts the sequence. Readable only inside the request callback that issued this `Request`, before or after `release_raw` (so before or after SESSION-010 `release`). Cleared by the first of: a successful take; return of that callback; the request's end (cancel, expiry, stop, disconnect, refused head); peer removal. Never persisted or restored. |
+| Absent | `unavailable`, with no `FirstRead` value: a buffered or pipelined successor; already taken; outside the issuing callback; a cleared record; a moved-from or stale handle. No fallback value exists: never the release, admission or a later sample. |
+| Sample failure | Unchanged: a failed, regressed or overflowing sample at that read ends the peer `elapsed_failed` (BH l.1010–1011, numbered before this correction), so no record and no request exist (TB04). A record therefore always has a representable `request_deadline`. |
+| NI | `NI` in the NI build. |
+
+What a reader gets when no observation exists: the `unavailable` error (or `wrong_thread`,
+or `NI`), never a `FirstRead`. #606's producer maps every non-value result to `A` unknown, so
+`D` is unknown and `try_begin_auth` refuses `unavailable` with nothing reserved
+(auth-route-transport-budget-v1 l.97–101, TB24).
+
 ### Cross-thread intents and real stop drain
 
 At startup reserve one fixed mailbox record per peer (128 bytes in its metadata),
@@ -650,12 +699,17 @@ callback cannot be preempted; supervisors retain their separate terminal policy.
 
 Freeze one listener profile with uniform input capacity B and output wire
 capacity W=E+128; there are no partitioned pools. Route.body_ceiling ≤ B is a
-semantic refusal threshold, not a separate storage partition. At most eight
-compiled ordinary routes (method token ≤ 16, target ≤ 2048) and one literal native
-target ≤ 128 are copied once into fixed startup storage. No regex/decoded alias,
-query repair or general router. Route index is the declaration's zero-based
+semantic refusal threshold, not a separate storage partition. At most 24
+compiled ordinary routes (method token ≤ 16, target ≤ 2048, all targets together
+≤ 4096 bytes in one shared target pool) and one literal native target ≤ 128 are
+copied once into fixed startup storage. More routes or a larger target sum is
+invalid_config at create, before registration. No regex/decoded alias,
+query repair or general router. Correction 21 changes storage only: route match
+stays the exact method and target comparison in declaration order, first match,
+at the same step of the head decision. Route index is the declaration's zero-based
 position and is exposed only on admitted RequestView. Current host composition
-uses its four exact POST paths; the generic fixture's separate routes are §7.
+uses its four exact internal POST paths, then its composed public routes (§5); the
+generic fixture's separate routes are §7.
 
 Ordinary peers reserve one I slot, even for body length zero, before head scanning
 or enabling a first read. If unavailable suspend under accept/idle deadline; a
@@ -795,7 +849,7 @@ Uniform capacities, including unused pool slots, are reserved before allocation.
 | --- | --- |
 | Every peer until actual removal AND last retained handle/post |65544 receive +32768 arena +2064 method/target +1024 records +1024 foundation control =102424 fixed mapped bytes; additional 8192 external native-projection character allowance, unused on HTTP. |
 | Per-peer metadata |16384 bytes, includes connection/channel/socket/parser/control blocks, fixed name, four 128-byte handle States, pending/executing 128-byte mailbox records, removal record, up to two SDK object/control-block owners with two 128-byte deletion records and their fence, one native wrapper/projection when applicable, counters/deadlines, and 128 bytes for its fixed poller record. Retained native strong/weak references pin this charge too. |
-| Global metadata |65536 bytes: two listener/acceptor bindings/idle FDs, fixed route table (eight targets ≤ 2048 and one native target ≤ 128), source/profile refs, mutex/eventfd/scan timer, free/role/cursor tables, global stop/drain record, and 24 fixed infrastructure poller records×128 (main 16 plus IO infrastructure 8). Peer membership itself is in per-peer metadata. |
+| Global metadata |65536 bytes: two listener/acceptor bindings/idle FDs, fixed route table (24 routes, their targets in one 4096-byte pool, each ≤ 2048, and one native target ≤ 128), source/profile refs, mutex/eventfd/scan timer, free/role/cursor tables, global stop/drain record, and 24 fixed infrastructure poller records×128 (main 16 plus IO infrastructure 8). Peer membership itself is in per-peer metadata. |
 | Input pool |I slots of B bytes and 128 metadata each, one per current ordinary request, including zero body; acquire before head scan/read. Move transfers the same slot; no input copy API. |
 | Output pool |O slots of W=E+128 bytes and 128 metadata each (fixed node/bookkeeping), one per peer. Reserve whole W+128 before fill/render; node retains W until wire_released after actual drain/teardown. |
 | Transient FD |One shared stack RAII token T=1 for both acceptors, no connection metadata/payload. Reserved before accept; always closed/transferred and released before another accept attempt. |
@@ -966,6 +1020,53 @@ be kept alive by a false reply flag. On local drain of a close response, close
 and discard/wipe pending successor bytes. No Content-Type/cookie/date/server/
 compression/CORS/default page. Header cap 128 exceeds the maximum U64 header 81.
 
+Correction 21 (#1338), public profile. A ReplySize with status 200, no header
+flag and an empty correlation is the plain profile above, rendered by the SDK
+hook exactly as before. Every other ReplySize is a public-profile reply. First-party
+code renders its head into the start of the same reserved W slot and does not call
+the SDK hook. The closed status set and status lines:
+200 `HTTP/1.1 200 OK`, 400 `HTTP/1.1 400 Bad Request`, 403 `HTTP/1.1 403 Forbidden`,
+406 `HTTP/1.1 406 Not Acceptable`, 409 `HTTP/1.1 409 Conflict`,
+413 `HTTP/1.1 413 Payload Too Large`, 415 `HTTP/1.1 415 Unsupported Media Type`,
+422 `HTTP/1.1 422 Unprocessable Content`,
+431 `HTTP/1.1 431 Request Header Fields Too Large`,
+503 `HTTP/1.1 503 Service Unavailable`. No other status (401, 404 and 405 included)
+is in the set; a later task adds a status together with any header it needs, as
+its own contract change.
+
+The head is the status line, `Content-Length: ` + canonical length,
+`Connection: keep-alive` or `close` (effective close as above), then the chosen
+lines of this closed table in this fixed order, each ending in CRLF, then CRLF:
+1. no_store: `Cache-Control: no-store`
+2. json: `Content-Type: application/json`; or html:
+   `Content-Type: text/html; charset=utf-8` (never both)
+3. nosniff: `X-Content-Type-Options: nosniff`
+4. upgrade: `X-Subathon-Upgrade: compatible-client-or-server`
+5. nonempty correlation: `X-Subathon-Correlation-Id: ` + the checked value
+Every value is a fixed literal except the correlation. The correlation is copied
+only after it passes the reference-http-v1 §1 check: even lowercase hex `0-9a-f`,
+2..512 characters. No other header exists: no Set-Cookie, Authorization or other
+credential-bearing header, WWW-Authenticate, X-Subathon-Reauthenticate, Allow,
+Location, Date, Server, ETag or CORS header.
+
+reserve_reply returns invalid_size for a status outside the set, json and html
+together, a correlation that fails the check (CR, LF, uppercase, other non-hex
+byte, odd or over-length), bytes > E, or head + bytes > W. These checks run before
+the reservation: nothing is reserved, rendered or written and the response right
+is not consumed. The head takes its room from the same W slot (head + bytes ≤ W);
+the largest head is 793 bytes. W=E+128, the slot counts, F11 and the SDK's
+resource record are unchanged. fill, commit, deadlines and wire release are those
+of the plain profile. A public 400, 413 or 431 is an ordinary reply to an admitted
+request; no head-decision refusal or control literal below changes.
+
+Host public routes. A host route after its four internal POST paths is public and
+never uses the internal ingress. A request admitted on a public route that the host
+cannot serve (no host ingress lease, not serving, or no handler composed for that
+route) gets one public reply: status 503, close, no_store, json and nosniff, body
+`{"code":"unavailable","correlation_id":null}` (44 bytes), no correlation. If that
+reservation or its fill or commit fails, the host closes without output, as before.
+The four internal routes keep their close.
+
 Only SUCCESSFUL reserve_reply consumes its response right. reserve_reply atomically reserves one W slot plus 128 node metadata and the
 once-only response right before rendering the header. Body fill borrows precisely
 the declared body subspan AFTER that header, directly in W. fill's returned count
@@ -1077,7 +1178,8 @@ Import, do not reopen, the parent numeric-address/data-endpoint observation,
 public enableReusePort(true) probe bypass plus pre-listen SO_REUSEPORT clear and
 readback 0/SO_REUSEADDR = 1, bounded private scratch parent/child/canaries, disabled
 static/default/upload/plugins/logging/decompression and one fixed shared stop.
-The bounded route table enforces the same four internal POST paths; stock sync
+The bounded route table enforces the four internal POST paths and the
+composed public routes (§3, §5); stock sync
 advice remains defense in depth elsewhere, not a pre-map guarantee. Source
 exit(1) is NOT kernel/teardown proof. APITEST-015 retains both plain occupied-port
 oracles plus CC-A1 SO_REUSEPORT occupier; exact exit 1 remains UNVERIFIED. CC-A4

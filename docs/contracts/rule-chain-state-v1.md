@@ -170,7 +170,9 @@ readers below are therefore routed by this step at vN; the fixture list and cont
 - **Notice-only ceilings [19, 27]:** held bytes and pending events, and closure rows, each have a ceiling. Each upward
   crossing writes one audited notice, again after usage falls below. They enforce nothing: no refusal, delay or drop,
   and new roots never consult them. Closure rows grow by one per automatic attempt: after a conflict at most one per
-  restart or operator action (776.7); a 153B retry only after the owner reports capacity.
+  restart or operator action (776.7); a 153B retry only after the owner reports capacity. An action owner's
+  `RulePassFailure::numeric_hold` is writer-rollback-class, not 153B: one automatic retry, then
+  `automatic_attempts_stopped` (cause `writer_rollback`) until Resume (advisor 1121.2).
 - **Tests-stage proposals [6]:** the pending_events, owned_bytes, active_roots, held and closure ceilings, F and the pass bound.
 - **Reads:** preflighted before allocation. An oversized chain gives `capacity_hold` and is never truncated.
 

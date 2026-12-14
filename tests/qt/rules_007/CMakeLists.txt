@@ -82,3 +82,16 @@ target_link_libraries(server_rules_007_chain PRIVATE subathon_sqlite_delivery_jo
     subathon_modifier_capture)
 target_link_libraries(server_rules_007_recovery PRIVATE subathon_sqlite_delivery_jobs
     subathon_modifier_capture)
+# #1121 B1-B4 run the production rule-delta owner in the host (chain: B1-B2, recovery: B3-B4).
+if(NOT TARGET subathon_rule_action_owner)
+    message(FATAL_ERROR "RULES-007 chain cases require subathon_rule_action_owner (#1121)")
+endif()
+target_link_libraries(server_rules_007_chain PRIVATE subathon_rule_action_owner)
+target_link_libraries(server_rules_007_recovery PRIVATE subathon_rule_action_owner)
+# #1336 H1-H5 write the heartbeat and the Manual pause through #836's live clock store (chain).
+# Both executables compile chain_tests.cpp, so both link it.
+if(NOT TARGET subathon_live_clock_store)
+    message(FATAL_ERROR "RULES-007 chain cases require subathon_live_clock_store (#1336)")
+endif()
+target_link_libraries(server_rules_007_chain PRIVATE subathon_live_clock_store)
+target_link_libraries(server_rules_007_recovery PRIVATE subathon_live_clock_store)

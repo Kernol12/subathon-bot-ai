@@ -149,6 +149,7 @@ struct GuardedAdvance {
 struct SuccessorGuard {
     std::function<void(detail::SuccessorMeterReading)> at_before_commit;
     std::function<void()> after_commit;
+    bool fresh{false}; // #1304 §8a: the fresh-store run, admitted at head 0 or N
 };
 
 struct RequestState {
@@ -272,27 +273,33 @@ class MigrationExecution final {
         if (const auto refused = CatalogWriterAccess::successor_precheck(writer);
             refused.error != StorageError::none)
             return refused;
+        const bool fresh = state->successor->fresh;
         const auto *compiled = compile();
-        if (!compiled)
+        // §8a FS6: a list without a sealed fresh allowance does not compile for the fresh run.
+        if (!compiled || (fresh && !compiled->fresh))
             return {StorageError::invalid_options, MigrationReason::invalid_manifest};
         const auto input = std::make_shared<const Input>(
             Input{{MigrationMode::advance, compiled->manifest, compiled->limits, std::move(cancel)},
                   compiled->hashes});
-        // §5: the sealed allowance replaces the open() StorageLimits; no bound values.
-        const auto &a = compiled->allowance;
-        const StorageLimits session{.pending_batches = 1,
-                                    .statements_per_batch = a.statements,
-                                    .statement_utf8_bytes = a.statement_utf8_bytes,
-                                    .bound_value_bytes = 0,
-                                    .result_rows = a.result_rows,
-                                    .result_value_bytes = a.result_value_bytes};
+        // §5: the sealed allowance replaces the open() StorageLimits; no bound values. The fresh
+        // run's head-0 meter is its own sealed allowance plus bootstrap's bound header row (FS6);
+        // at head N the fresh entry's verify-only session keeps §5's allowance.
+        const auto limits = [](const SuccessorAllowance &a, qsizetype bindings) {
+            return StorageLimits{.pending_batches = 1,
+                                 .statements_per_batch = a.statements,
+                                 .statement_utf8_bytes = a.statement_utf8_bytes,
+                                 .bound_value_bytes = bindings,
+                                 .result_rows = a.result_rows,
+                                 .result_value_bytes = a.result_value_bytes};
+        };
         return CatalogWriterAccess::enqueue_successor(
-            writer, session,
+            writer, limits(compiled->allowance, 0),
             [input, state](SqliteWorkContext context) {
                 return MigrationExecution(input->request, input->hashes, *state).run(context);
             },
             completion ? migration_completion(state, std::move(completion))
-                       : SqliteWriter::WorkCompletion{});
+                       : SqliteWriter::WorkCompletion{},
+            fresh ? std::optional{limits(*compiled->fresh, bootstrap_bindings())} : std::nullopt);
     }
 
     struct Input {
@@ -317,7 +324,10 @@ class MigrationExecution final {
                 throw MigrationFailure(MigrationReason::catalog_mismatch);
             qint32 final_version = old_version;
             qsizetype applied = 0;
-            if (request_.mode == MigrationMode::advance && !state_.inspect_current_only) {
+            if (state_.successor && state_.successor->fresh && old_version == 0) {
+                applied = fresh_store();
+                final_version = target;
+            } else if (request_.mode == MigrationMode::advance && !state_.inspect_current_only) {
                 const auto *compiled = state_.guard       ? &state_.guard->compiled_manifest
                                        : state_.successor ? &request_.manifest
                                                           : nullptr;
@@ -414,9 +424,28 @@ class MigrationExecution final {
         return version;
     }
 
+    // §8a FS5: bootstrap, every compiled statement of v1-vN in version order, then one literal
+    // history append per version. No schema read between steps: the final inspection binds the
+    // whole projection and every digest. Returns the number of versions applied.
+    qsizetype fresh_store() {
+        bootstrap();
+        const auto &steps = request_.manifest.steps;
+        for (const auto &step : steps)
+            for (qsizetype statement = 0; statement < step.sql.size(); ++statement) {
+                probe(MigrationCheckpoint::before_statement, step.version, statement + 1);
+                execute_migration_sql(step.sql[statement], step.sql[statement]);
+            }
+        for (const auto &step : steps) {
+            probe(MigrationCheckpoint::before_history, step.version, step.sql.size());
+            append_successor(step.version);
+        }
+        return steps.size();
+    }
+
     // A3: one head comparison, the first act after begin() and before any statement, schema
     // read, append or bootstrap. A different head, or a catalog-content refusal of this first
-    // inspection, sets the drift flag; a work error does not.
+    // inspection, sets the drift flag; a work error does not. For the fresh run (§8a FS4) an
+    // authenticated head 1 ... N-1 refuses feature_not_implemented.
     qint32 inspect_successor_head() {
         const auto admitted = CatalogWriterAccess::successor_head(session_);
         qint32 head = 0;
@@ -441,6 +470,8 @@ class MigrationExecution final {
         if (head != admitted) {
             CatalogWriterAccess::successor_drift(session_);
             const auto v23 = static_cast<qint32>(detail::sqlite_v22_catalog().steps.size()) + 1;
+            if (state_.successor->fresh && head > 0 && head < request_.manifest.steps.size())
+                throw MigrationFailure(MigrationReason::feature_not_implemented);
             throw MigrationFailure(head < v23 ? MigrationReason::unsupported_version
                                               : MigrationReason::catalog_mismatch);
         }
@@ -490,6 +521,8 @@ class MigrationExecution final {
         if (empty.isNull() || !integer_value(empty) || empty.toLongLong() != 1)
             throw MigrationFailure(MigrationReason::catalog_mismatch);
     }
+    // The header row binds {1, 1, store identity}: 8 + 8 + (8 + UTF-8 bytes) (consume_value).
+    static qsizetype bootstrap_bindings() { return 8 + 8 + 8 + utf8_size(store_identity); }
     void bootstrap() {
         execute_migration_sql(header_ddl, header_ddl);
         execute_migration_sql(history_ddl, history_ddl);
@@ -652,6 +685,19 @@ MigrationAdmission detail::SuccessorAdvanceExecution::enqueue(
     std::function<void()> after_commit) {
     auto state = std::make_shared<RequestState>();
     state->successor.emplace(SuccessorGuard{std::move(at_before_commit), std::move(after_commit)});
+    return MigrationExecution::enqueue_successor(writer, compiled, std::move(state),
+                                                 std::move(cancel), std::move(completion));
+}
+
+MigrationAdmission detail::SuccessorAdvanceExecution::enqueue_fresh(
+    SqliteWriter &writer, const CompiledSuccessorCatalog *(*compiled)(),
+    std::function<bool(const MigrationProgress &)> cancel,
+    std::function<void(MigrationResult)> completion,
+    std::function<void(SuccessorMeterReading)> at_before_commit,
+    std::function<void()> after_commit) {
+    auto state = std::make_shared<RequestState>();
+    state->successor.emplace(
+        SuccessorGuard{std::move(at_before_commit), std::move(after_commit), true});
     return MigrationExecution::enqueue_successor(writer, compiled, std::move(state),
                                                  std::move(cancel), std::move(completion));
 }

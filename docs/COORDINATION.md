@@ -179,12 +179,12 @@ after every fresh start of the coordinator.
 
 **Limits.**
 
-- **Soft limit: 150,000 tokens or more.** The session reached it at the time of the
+- **Soft limit: 250,000 tokens or more.** The session reached it at the time of the
   first step in its log with that size. Read that time from the log, not from the
   advisor's clock, and record it in the advisor's handoff file in the same run, so
   that it survives the advisor's own fresh starts. From this limit on the sequence
   below runs.
-- **Hard limit: 220,000 tokens or more, or two hours after the recorded time,
+- **Hard limit: 350,000 tokens or more, or two hours after the recorded time,
   whichever comes first.** The fresh start should have happened before. When a
   session reaches this limit without one, the advisor tells the owner in the next
   digest which delay caused it.
@@ -332,6 +332,10 @@ lists below put them.
   review and fresh intended red, provided the correction does not make a test
   easier to pass.
 - **Isolation changes** that keep the setup at least as strict.
+- While "Until the first running version" in [the workflow](AGENT_WORKFLOW.md)
+  is in force, the advisor decides unclear task classes and follows that
+  section's fix-round and escalation rules in place of the standing fix-round
+  rules.
 - **Fix rounds three to five.**
 - **Small rounds six to ten**, only under the conditions in
   [the workflow](AGENT_WORKFLOW.md), each recorded in the owner's next digest.
@@ -1009,7 +1013,9 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
       stages qualify" and was started with a Codex author under this item, with
       the assignment recorded on the issue before the start; "Record" below
       says what is recorded for the slot. A stage with a Claude
-      author never uses the fourth slot.
+      author may use the fourth slot only if the coordinator's suite
+      enrolment allowed under "When the slot is released" below is the only
+      part of the stage written by any Claude session.
     - **Counting.** Each In progress task counts in exactly one slot. At most
       three tasks hold ordinary slots and at most one holds the fourth slot.
       The different-module limit and the limit of one migration apply across
@@ -1041,7 +1047,16 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
         fix, a takeover under "Claude takeover after a filter-refused Codex
         author or helper" and a shared-file edit written by the coordinator.
         Integrating an existing edit, reviewing and read-only help follow
-        their existing role rules and do not by themselves release the slot;
+        their existing role rules and do not by themselves release the slot.
+        One shared-file edit is excepted (owner decision, 2026-12-12): the
+        suite enrolment that "Kinds of work" above assigns to the coordinator
+        does not release the slot. The coordinator records the exact CI job
+        and library-list lines in the assignment before writing them. Once
+        the Codex author's work for the stage has been committed and checked,
+        the coordinator adds only those lines in one separate final commit
+        for the stage. The stage's existing review sequence covers that
+        commit too. Any other edit to the stage by the coordinator releases
+        the slot before the edit is made;
       - when the task parks;
       - when the owner ends this item or the Claude trial, at that moment.
     - **Leaving the slot.** Apply the following in order whenever the task

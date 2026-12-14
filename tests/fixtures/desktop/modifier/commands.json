@@ -1,0 +1,32 @@
+{
+  "edit": {
+    "operation": " edit hours ", "revision": " v02 ", "proposed": "a3",
+    "preview": ["a2", "a3"], "changed": ["a4", "a5"]
+  },
+  "keep": {
+    "operation": " keep time ", "revision": " sample-41 ",
+    "selected": [[" run-a ", " 11 ", " mod-a ", " v02 "]], "duration": ["KeepRemaining"],
+    "preview": [["A"], ["keepA"], ["KeepRemaining"]],
+    "changed": [["newA"], ["newKeepA"], ["KeepRemaining"]]
+  },
+  "restart": {
+    "operation": " restart score ", "revision": " sample-41 ",
+    "selected": [[" run-b ", " 22 ", " mod-b ", " v07 "]], "duration": ["Restart"],
+    "preview": [["B"], ["restartB"], ["Restart"]],
+    "changed": [["newB"], ["newRestartB"], ["Restart"]]
+  },
+  "set": {
+    "operation": " set both ", "revision": " sample-41 ",
+    "selected": [[" run-b ", " 22 ", " mod-b ", " v07 "], [" run-a ", " 11 ", " mod-a ", " v02 "]],
+    "duration": ["SetRemaining", "+0075.000 "],
+    "preview": [["B", "A"], ["setB", "setA"], ["SetRemaining", "+0075.000 "]],
+    "changed": [["newB", "newA"], ["newSetB", "newSetA"], ["SetRemaining", "+0075.000 "]]
+  },
+  "results": {
+    "current": ["Current", null, " Current revision. "],
+    "rejected": ["Rejected", null, " Change rejected. "],
+    "forbidden": ["Rejected", 403, " Request refused. "],
+    "stale": ["Stale", 409, " Preview changed. ", " sample-48 "],
+    "staleEdit": ["Stale", 409, " Definition changed. ", " v04 "]
+  }
+}

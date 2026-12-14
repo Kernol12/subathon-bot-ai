@@ -6,6 +6,7 @@ refusal comes before mkdir. Expected lines and values are derived from the table
 sources, never from a run. The ancestor rule is 593.23 item 3 with 593.24 items 2 and 3:
 PRIVATE canonical, and every canonical ancestor up to / a directory owned by root or the euid,
 with no group or other write unless sticky; gid decides nothing."""
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -15,8 +16,9 @@ import sys
 import tempfile
 import unittest
 
-from edge_harness import ADDRESS, CONFIG, DECLARED, HOST, LAUNCHER, Edge, chain_refusal
-from edge_seams import Pin, admitted_tree, edge_line, shipped
+from edge_harness import ADDRESS, CONFIG, DECLARED, HOST, LAUNCHER, UPSTREAM_KEYS, Edge, chain_refusal
+from edge_seams import (BASE_LINE, BASE_SHA256, D1_LINE, D1_SHA256, Pin, admitted_tree, d1_tree, edge_line,
+                        handlers, server, shipped)
 
 READY = (0, b'')
 ALLOWED = ('PATH', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TMPDIR', 'HOME', 'XDG_DATA_HOME', 'XDG_CONFIG_HOME')
@@ -445,6 +447,79 @@ class Environment(Launcher):
         result = edge_line(edge)
         environ = self.environ(edge)
         self.assertEqual((result, {name: environ.get(name) for name in ALLOWED}), (READY, self.wanted(edge)))
+
+
+class UpstreamAdmission(Launcher):
+    """#1206 (bundled-edge-upstream-v1 §5; §6 E15-E17): D1 is the admitted template, the base
+    template no longer launches, and C12 on the shipped `_facts` (pure; U17: Caddy's own key
+    matching is not traced, so the near-miss keys are not loaded)."""
+
+    maxDiff = None
+
+    def test_e15_d1_ready(self):  # E15: `launch` with the D1 caddy.json, then `ready`
+        self.assertEqual((hashlib.sha256(CONFIG.read_bytes()).hexdigest(), shipped().TEMPLATE_SHA256,
+                          edge_line(self.edge())), (D1_SHA256, D1_SHA256, READY))
+
+    def test_e16_base_config(self):  # E16: the base caddy.json (D1's l.46 and l.48 edits undone) as CONFIG
+        work = self.work()
+        base, text = work / 'base.json', CONFIG.read_bytes()
+        for d1, original in zip(D1_LINE, BASE_LINE):
+            text = text.replace(d1, original)
+        base.write_bytes(text)
+        self.assertEqual((hashlib.sha256(base.read_bytes()).hexdigest(), self.launch(self.env(work), [caddy(), str(base)])),
+                         (BASE_SHA256, line('config-unadmitted')))
+
+    def test_e17_c12_keys(self):  # E17: one transport key set per row; the whole failed-check list
+        facts = shipped()._facts
+
+        def run(change):
+            tree = d1_tree()
+            change(handlers(tree, 'reverse_proxy')[0][1]['transport'], tree)
+            return facts(tree, '{env.SUBATHON_EDGE_PRIVATE}')  # unrendered, so C9's storage root is inside
+
+        def second(transport, tree, extra=(('read_timeout', '15s'),)):  # a second reverse_proxy
+            proxy = {'handler': 'reverse_proxy', 'upstreams': [{'dial': '127.0.0.1:9'}],
+                     'transport': {**transport, **dict(extra)}}
+            server(tree)['routes'].insert(-1, {'handle': [proxy], 'terminal': True})
+
+        rows = {'exact': (lambda p, t: None, [])}
+        for key in UPSTREAM_KEYS:  # each 9-key subset; a missing max_conns_per_host is C6's (§5)
+            rows['minus ' + key] = ((lambda k: lambda p, t: p.pop(k))(key), ['C6'] if key == 'max_conns_per_host' else [])
+        # §5 near-miss keys, then other keys: case and trailing-space variants of an admitted key
+        # (no folding or trimming on the allowlist side), a prefix of one (whole strings, l.152),
+        # one with a fullwidth U+FF57 (code points, no normalization) and a Caddy key outside it.
+        for key in ('Read_Timeout', 'READ_TIMEOUT', 'read_timeout ', 'read-timeout', 'readtimeout',
+                    'Write_Timeout', 'write_timeout ', 'write_time', '\uff57rite_timeout', 'dial_fallback_delay'):
+            rows['plus ' + repr(key)] = ((lambda k: lambda p, t: p.update({k: '15s'}))(key), ['C12'])
+        for name, value in (('15s', '15s'), ('0s', '0s'), ('number 0', 0)):
+            rows['read_timeout ' + name] = ((lambda v: lambda p, t: p.update(read_timeout=v))(value), ['C12'])
+        rows['keep_alive'] = (lambda p, t: p.update(keep_alive={'enabled': False}), ['C12'])
+        rows['keep_alive enabled'] = (lambda p, t: p.update(keep_alive={'enabled': True}), ['C12'])  # l.157-158
+        rows['keep_alive, no protocol'] = (lambda p, t: (p.pop('protocol'), p.update(keep_alive={'enabled': False})),
+                                           ['C12'])  # every proxy (l.151), whatever its `protocol`
+        # C12 reads keys only (l.151-153): an admitted key with another value, or alone, holds (l.155)
+        rows['write_timeout 5s'] = (lambda p, t: p.update(write_timeout='5s'), [])
+        rows['only max_conns_per_host'] = (lambda p, t: [p.pop(k) for k in list(p) if k != 'max_conns_per_host'], [])
+        rows['second proxy'] = (second, ['C12'])
+        rows['first proxy'] = (lambda p, t: (second(p, t, ()), p.update(read_timeout='15s')), ['C12'])
+        # every proxy (l.151): clean, dirty, clean in walk order; a proxy without transport has no
+        # keys (l.153) but leaves C6 failing (l.155-156), and C6 comes before C12 (l.161-162)
+        rows['middle of three'] = (lambda p, t: (second(p, t), second(p, t, ())), ['C12'])
+        rows['transportless first'] = (lambda p, t: (second(p, t), handlers(t, 'reverse_proxy')[0][1].pop('transport')),
+                                       ['C6', 'C12'])
+        rows['transportless second'] = (lambda p, t: (second(p, t, ()), p.update(read_timeout='15s'),
+                                                      handlers(t, 'reverse_proxy')[1][1].pop('transport')),
+                                        ['C6', 'C12'])
+        # only `reverse_proxy` handlers count (l.151): a `transport` on another handler is not read
+        rows['non-proxy transport'] = (lambda p, t: server(t)['routes'].insert(-1, {'handle': [
+            {'handler': 'static_response', 'transport': {'read_timeout': '15s'}}]}), [])
+        # §5 order: C12 directly after C7, so before `servers` (the proxy kept outside `servers`)
+        rows['order'] = (lambda p, t: (p.update(read_timeout='15s'), t.update(moved=t['apps']['http'].pop('servers')),
+                                       t['apps']['http'].update(servers={})), ['C12', 'servers'])
+        rows['no transport'] = (lambda p, t: handlers(t, 'reverse_proxy')[0][1].pop('transport'), ['C6'])
+        rows['empty transport'] = (lambda p, t: p.clear(), ['C6'])  # no keys (l.152-153); C6 (l.155-156)
+        self.assertEqual({name: run(change) for name, (change, _) in rows.items()},
+                         {name: wanted for name, (_, wanted) in rows.items()})
 
 
 if __name__ == '__main__':

@@ -131,6 +131,31 @@
       "path": "examples/timer-result-start-blocked.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/TimerEditorialResult"
+    },
+    {
+      "path": "examples/milestone-progress-before-first.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/MilestoneProgress"
+    },
+    {
+      "path": "examples/milestone-progress-between.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/MilestoneProgress"
+    },
+    {
+      "path": "examples/milestone-progress-all-completed.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/MilestoneProgress"
+    },
+    {
+      "path": "examples/milestone-progress-deficit.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/MilestoneProgress"
+    },
+    {
+      "path": "examples/milestone-progress-empty-track.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/MilestoneProgress"
     }
   ]
 }

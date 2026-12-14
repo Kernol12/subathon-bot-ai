@@ -124,6 +124,100 @@ std::optional<RootBody> decode_root(const QByteArray &root) {
     return body;
 }
 
+// #836 D3: the heartbeat step of a form-0 slot document, after its seven refs: the optional
+// UTC, then the optional elapsed since the anchor. Absent when either is absent.
+struct HeartbeatStep {
+    qint64 elapsed{0};
+    qint64 utc{0};
+};
+bool take_i64(QByteArrayView &document, qint64 &value) {
+    if (document.size() < 8)
+        return false;
+    value = qFromBigEndian<qint64>(document.data());
+    document = document.sliced(8);
+    return true;
+}
+bool take_present(QByteArrayView &document, qint64 &value) {
+    if (document.empty() || document.front() != 1)
+        return false;
+    document = document.sliced(1);
+    return take_i64(document, value);
+}
+std::optional<HeartbeatStep> slot_heartbeat(const QByteArray &slot) {
+    QByteArrayView document(slot);
+    if (document.empty() || document.front() != 0)
+        return std::nullopt;
+    document = document.sliced(1);
+    QByteArray ref;
+    for (int i = 0; i < 7; ++i)
+        if (!take_ref(document, ref))
+            return std::nullopt;
+    HeartbeatStep step;
+    if (!take_present(document, step.utc) || !take_present(document, step.elapsed) ||
+        step.elapsed < 0)
+        return std::nullopt;
+    return step;
+}
+
+// #836 836.1: the SAS1 after-state's basis and first clock segment (the application state
+// grammar, application_state_codec_internal.hpp): magic, configuration, present basis, clock
+// lineage, observation, observed UTC, then the segment count and the first segment.
+constexpr std::string_view state_format = "subathon.internal.application-state.v1";
+struct Sas1First {
+    QByteArray basis;
+    qint64 elapsed{0};
+    qint64 utc{0};
+    bool paused{false};
+};
+std::optional<Sas1First> sas1_first(const ApplicationEnvelope &envelope) {
+    if (envelope.format_ref != state_format)
+        return std::nullopt;
+    QByteArrayView document(envelope.document);
+    if (!document.startsWith("SAS1"))
+        return std::nullopt;
+    document = document.sliced(4);
+    Sas1First first;
+    QByteArray ref;
+    qint64 observed = 0;
+    if (!take_ref(document, ref) || document.empty() || document.front() != 1)
+        return std::nullopt;
+    document = document.sliced(1);
+    if (!take_ref(document, first.basis) || !take_ref(document, ref) || !take_ref(document, ref) ||
+        !take_i64(document, observed) || document.size() < 4)
+        return std::nullopt;
+    const auto count = qFromBigEndian<quint32>(document.data());
+    document = document.sliced(4);
+    if (count < 1 || !take_i64(document, first.elapsed) || !take_i64(document, first.utc) ||
+        document.empty() || quint8(document.front()) > 1)
+        return std::nullopt;
+    first.paused = document.front() == 1;
+    return first;
+}
+
+// #836 D3 with the 836.1 condition: the slot's projected Main/Grace are the head advanced by
+// the slot's own heartbeat step, and the after-state starts from that same step.
+bool heartbeat_form(const ApplicationStateSnapshot &head, const ApplicationStateSnapshot &next,
+                    qint64 generation, qint64 root_next_generation, qint64 slot_main_ms,
+                    qint64 slot_grace_ms, const QByteArray &slot_document) {
+    const auto &o = head.timer;
+    if (generation <= root_next_generation || o.lifecycle != core::TimerLifecycle::Active ||
+        o.awaiting_confirmation)
+        return false;
+    const auto step = slot_heartbeat(slot_document);
+    const auto first = sas1_first(next.envelope);
+    if (!step || !first || first->basis != bytes(head.token) || first->paused ||
+        first->elapsed != step->elapsed || first->utc != step->utc)
+        return false;
+    // Inside the phase the step counts the phase's remaining time down; reaching zero is a
+    // transition, which only a semantic write may record.
+    const auto e = step->elapsed;
+    if (o.phase == core::CountdownPhase::Main)
+        return slot_grace_ms == o.grace_remaining_ms && e < o.main_remaining_ms &&
+               slot_main_ms == o.main_remaining_ms - e;
+    return o.main_remaining_ms == 0 && slot_main_ms == 0 && e < o.grace_remaining_ms &&
+           slot_grace_ms == o.grace_remaining_ms - e;
+}
+
 // Contradictory selected stored data fails closed as WorkError::sql_failure
 // with whole-unit rollback (r5), through the writer's own failure path.
 [[noreturn]] void refuse_unit(const SqliteWorkSession &session) {
@@ -272,7 +366,8 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
 
 std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationStateSnapshot &head,
                                               const ApplicationOperationKey &operation,
-                                              const ApplicationStateSnapshot &next) {
+                                              const ApplicationStateSnapshot &next,
+                                              ClockFollowForm form) {
     if (!governed_checkpoint(access.session_))
         return std::nullopt;
     const auto join = read_join();
@@ -303,13 +398,20 @@ std::optional<ClockFollow> clock_follow_basis(Access &access, const ApplicationS
     const auto revision = row[slot_revision].toLongLong();
     QByteArray installation, timer, lineage;
     const auto root = decode_root(row[root_document].toByteArray());
+    // #836 D3: a slot Main/Grace other than the head's is accepted only in heartbeat form.
+    const auto slot_main_ms = row[slot_main].toLongLong();
+    const auto slot_grace_ms = row[slot_grace].toLongLong();
+    const bool slot_is_head = slot_main_ms == head.timer.main_remaining_ms &&
+                              slot_grace_ms == head.timer.grace_remaining_ms;
+    const bool projection =
+        slot_is_head || (form == ClockFollowForm::successor && root &&
+                         heartbeat_form(head, next, generation, root->counters[2], slot_main_ms,
+                                        slot_grace_ms, row[slot_document].toByteArray()));
     // The slot, its root and the head must be one coherent checked cut.
     if (row[head_token] != token || row[slot_base] != token ||
         row[slot_configuration] != configuration || row[slot_format].toLongLong() != 1 ||
         generation < 1 || revision < 1 || revision > generation ||
-        row[slot_root_ordinal].toLongLong() != 0 ||
-        row[slot_main].toLongLong() != head.timer.main_remaining_ms ||
-        row[slot_grace].toLongLong() != head.timer.grace_remaining_ms ||
+        row[slot_root_ordinal].toLongLong() != 0 || !projection ||
         row[slot_cadence].toLongLong() <= 0 || row[slot_ledger].toLongLong() < 0 ||
         !slot_identity(row[slot_document].toByteArray(), installation, timer, lineage) ||
         row[root_kind].toLongLong() != 0 || row[root_members].toLongLong() != 1 ||

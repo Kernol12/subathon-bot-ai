@@ -92,10 +92,18 @@ struct RequestView {
     std::span<const Field> fields;
     std::span<const std::byte> arena, body;
 };
+// Correction 21 (§5, #1338): closed public header table; false = line absent.
+struct PublicHeaders {
+    bool no_store, json, html, nosniff, upgrade;
+};
+// {200, n, close} with no header and no correlation is the plain profile; any other
+// value is a public-profile reply (§5).
 struct ReplySize {
     std::uint16_t status;
     U64 bytes;
     bool close;
+    PublicHeaders headers{};
+    std::string_view correlation{}; // empty = none
 };
 class Peer;
 class Request;
@@ -149,6 +157,16 @@ class Request {
     explicit Request(std::unique_ptr<State>) noexcept;
     friend struct Factory;
 };
+// R4 correction 20 (SESSION-012, #606). Nonsecret; grants no authority.
+struct FirstRead {
+    U64 listener, connection, sequence; // the request's own key
+    Tick anchor;                        // the sample at the positive read
+    Tick request_deadline;              // anchor + Limits::request_ms, as enforced
+};
+// IO0, noexcept, nonallocating. Value at most once per request, only inside the request
+// callback that issued it; unavailable otherwise, wrong_thread off IO0 (nothing read or
+// cleared). Never a fallback value.
+Result<FirstRead> take_first_read(Request &) noexcept;
 class Reply {
   public:
     Reply(const Reply &) = delete;

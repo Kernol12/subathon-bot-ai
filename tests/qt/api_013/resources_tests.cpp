@@ -4,6 +4,8 @@
 // Synthetic, non-random secret bytes only. Admitted-path rows are simulated (R4).
 #include "fixture.hpp"
 
+#include <QCoreApplication>
+#include <QProcess>
 #include <array>
 #include <condition_variable>
 #include <deque>
@@ -799,6 +801,560 @@ const char *const floor_stage_cases[] = {
     "fl_qmv1_stg_xobth",
     "fl_qmv1_xobth_stg",
 };
+} // namespace
+
+// #1129 stage T2b (route 1-A): E20 (RealAdmissionEqualsSimulated, with E20-S), E24, E25 and
+// E26's sample counts on the real path: the AUTH hook, the host's reservation port and the
+// test grammar on the IO owner, then try_begin_auth on Qt. Expected values come from the case
+// table, E20-S's step table and the contract (C:422-431, C:437-438; 600.24), never the host.
+namespace {
+using Read = auth::AuthResult<std::uint64_t>;
+std::uint64_t plus(std::uint64_t ns) { return 1000 * ms + ns; } // E20-S's "+n"
+std::string said(const Read &r) {
+    if (const auto *v = std::get_if<std::uint64_t>(&r))
+        return "v" + std::to_string(*v);
+    if (const auto *f = std::get_if<AuthFailure>(&r))
+        return "r" + std::to_string(int(*f));
+    return "n";
+}
+template <class T> std::string opt(const std::optional<T> &v) {
+    return v ? std::to_string(static_cast<std::uint64_t>(*v)) : "-";
+}
+std::vector<std::uint64_t> floors(const std::vector<std::optional<std::uint64_t>> &w) {
+    std::vector<std::uint64_t> out;
+    for (const auto &f : w)
+        out.push_back(f.value_or(0));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+std::vector<std::uint64_t> pluses(std::initializer_list<std::uint64_t> ns) {
+    std::vector<std::uint64_t> out;
+    for (const auto n : ns)
+        out.push_back(plus(n));
+    std::sort(out.begin(), out.end());
+    return out;
+}
+// One E20 path (real or simulated) on its own rig. Every observation E20 compares goes to
+// `trace`; each path also asserts the expected value of each step itself.
+struct E20Path {
+    AuthRig r;
+    bool real = false;
+    std::string password;
+    std::vector<std::string> trace;
+    std::optional<host::PeerLease> p;
+    E20Path(bool real_path, std::string pw, bool clip) : real(real_path), password(std::move(pw)) {
+        r.password = password;
+        if (clip)
+            r.edge = 3001 * ms; // A08's clipping budget: lease and pipeline clip to 1001 ms
+        r.real = real;
+        r.start_auth();
+        r.watch_releases();
+        p.emplace(r.peer());
+    }
+    // The admission of `peer` on this path. The elapsed reading advances 1000 ms between the
+    // IO step and the Qt step: the IO owner samples 0 there, the Qt owner `now`.
+    auth::AuthResult<auth::AuthRequestHandle> admit(const host::PeerLease &peer) {
+        r.elapsed->foreign_override = true;
+        r.elapsed->foreign_now = 0;
+        if (real) {
+            auto io = r.io_step(peer);
+            r.elapsed->foreign_now = r.elapsed->now.load();
+            return r.qt_step(io);
+        }
+        auto token = r.transport->on_io(
+            [&] { return success(r.transport->ingress->auth_peer(peer), "IO auth peer token"); });
+        r.elapsed->foreign_now = r.elapsed->now.load();
+        return r.auth_host->try_begin_auth(std::move(token), r.handoff(),
+                                           auth::AuthPurpose::sign_in);
+    }
+    auth::testing::RequestLeaves leaves(std::size_t i) {
+        const auto all = AuthAccess::requests(*r.auth_host);
+        require(i < all.size(), "The request is live");
+        return all[i];
+    }
+    // Checkpoint K: every inspect() leaf, request i's record and control leaves (H3), the
+    // host's Qt reader floor (read on the Qt thread) and the job-release observations.
+    void k(const char *tag, std::size_t i = 0) {
+        const auto a = r.inspect_auth();
+        const auto h = r.instance->inspect();
+        std::ostringstream o;
+        o << tag << " a:" << a.requests << ',' << a.stage_records << ',' << a.jobs << ','
+          << a.permit_acquisitions << ',' << a.permit_releases << ',' << a.stage_copy_bytes << ','
+          << a.permit_held << ',' << a.worker_floors << " h:" << int(h.state) << ','
+          << h.storage_active << ',' << h.writer_barrier << ',' << h.network_barrier << ','
+          << h.owner_cleanup << ',' << h.associations << ',' << h.association_charge << ','
+          << h.control_charge << ',' << h.stop_fences << ',' << h.queued_diagnostics << ','
+          << h.accepted_units;
+        for (const auto &u : {h.input, h.response})
+            o << ',' << u.capacity << ',' << u.copies << ',' << u.metadata << ',' << u.peak_charge;
+        o << ',' << opt(h.drain_deadline) << ',' << h.fatal_elapsed.has_value() << ','
+          << h.diagnostic_reserves;
+        const auto all = AuthAccess::requests(*r.auth_host);
+        if (i < all.size()) {
+            const auto &l = all[i];
+            const auto cause = [](const std::optional<AuthFailure> &c) {
+                return c ? std::to_string(int(*c)) : std::string("-");
+            };
+            o << " q:" << l.id << ',' << int(l.purpose) << ',' << l.peer_live << ','
+              << (l.io == l.peer_io) << ',' << (l.qt != 0 && l.qt != l.io) << ','
+              << (l.pin == r.policy->acquire()) << ',' << l.selection << ',' << int(l.state) << ','
+              << cause(l.cause) << ',' << l.lease_deadline << ',' << l.pipeline_deadline << ','
+              << l.pipeline_live << ',' << l.first_record << ',' << l.stage_open << ','
+              << l.attempts << ',' << l.live_stages << ',' << l.facts.has_value() << ','
+              << (l.entry ? l.entry->account_ref : "-") << ',' << l.success_barred << ','
+              << l.failed << ',' << l.job_allocated << ',' << l.job.size() << ':';
+            for (const auto b : l.job)
+                o << int(b) << '.';
+            o << ',' << l.borrows << ',' << l.work_ended << ',' << l.permit << ',' << l.released
+              << ',' << cause(l.revoke) << ',' << l.control << ',' << opt(l.last_qt) << ','
+              << opt(l.last_io) << ',';
+            for (const auto f : floors(l.workers))
+                o << f << '.';
+            o << ',' << l.retired;
+        }
+        o << " qtl:" << opt(AuthAccess::qt_last(*r.auth_host)) << " rel:";
+        for (const auto &g : r.released_regions())
+            o << g.size << (g.zero ? "z." : "n.");
+        trace.push_back(o.str());
+    }
+    // One read: its value or refusal kind, its sample-count change and the observer's calls.
+    Read note(const std::string &who, const std::function<Read()> &read) {
+        const auto n = r.elapsed->reads.load();
+        auto got = read();
+        trace.push_back(who + ' ' + said(got) + " s" + std::to_string(r.elapsed->reads.load() - n) +
+                        " f" + std::to_string(r.released_regions().size()));
+        return got;
+    }
+    void allowed(const std::string &who, std::uint64_t ns, const std::function<Read()> &read) {
+        require(ok(note(who, read), who.c_str()) == plus(ns), who.c_str());
+    }
+    // C:424, C:426-427: refused before forwarding, so the source is not sampled.
+    void unsampled(const std::string &who, const std::function<Read()> &read) {
+        const auto n = r.elapsed->reads.load();
+        refused(note(who, read), AuthFailure::elapsed_unavailable, who.c_str());
+        require(r.elapsed->reads.load() == n, "A refused read before forwarding samples nothing");
+    }
+    void qnow(std::uint64_t ns) { r.elapsed->now = plus(ns); }
+    void fnow(std::uint64_t ns) { r.elapsed->foreign_now = plus(ns); }
+    // K0 / K0' expectations (S0, SF1): owners are the Qt thread and the peer's IO thread, no
+    // owner or worker floor yet, not retired; the host's Qt floor is the admission's reading.
+    void fresh_control(std::size_t i, std::uint64_t qt_reading, const char *where) {
+        const auto l = leaves(i);
+        require(l.control && l.io == l.peer_io && l.io != 0 && l.qt != 0 && l.qt != l.io, where);
+        require(!l.last_qt && !l.last_io && l.workers.empty() && !l.retired, where);
+        require(AuthAccess::qt_last(*r.auth_host) == qt_reading, where);
+    }
+    // S0 (K0): E20's leaves right after admission at 1000 ms.
+    auth::AuthRequestHandle s0(bool clip) {
+        r.at(1000);
+        auto q = ok(admit(*p), "S0 admission");
+        k("K0");
+        const auto l = leaves(0);
+        const std::uint64_t lease = clip ? 1001 : 13000, pipeline = clip ? 1001 : 11000;
+        require(l.lease_deadline == lease * ms && l.pipeline_deadline == pipeline * ms,
+                "K0: lease admission+12000 and pipeline admission+10000, clipped by the budget");
+        require(l.selection == "alice" && l.pin == r.policy->acquire() &&
+                    l.state == auth::RequestState::live && !l.cause &&
+                    l.purpose == auth::AuthPurpose::sign_in,
+                "K0: selection, pin, state");
+        require(l.job_allocated && l.job.size() == password.size() &&
+                    std::equal(l.job.begin(), l.job.end(),
+                               reinterpret_cast<const std::byte *>(password.data())),
+                "K0: the job length and bytes are the password's");
+        const auto a = r.inspect_auth();
+        require(a.jobs == 1 && a.worker_floors == 0 && a.requests == 1 && a.permit_held,
+                "K0: jobs 1, worker_floors 0");
+        fresh_control(0, 1000 * ms, "K0: the elapsed control as admission leaves it");
+        return q;
+    }
+    // E20-S S1-S11, SF1 and SF2 after S0, the same on both paths (Lanes W, X, Z, T).
+    void sequence(auth::AuthRequestHandle &q) {
+        Lane w, x, t;
+        std::optional<Lane> z(std::in_place);
+        std::optional<auth::AuthJob> A, C, D, E, A2, onT, onW, G, onWg;
+        std::optional<auth::AuthElapsed> fa, fc, fz, fq, fa1, fb, ft, fa2, fg;
+        const auto on = [](Lane &lane, std::optional<auth::AuthElapsed> &f) {
+            return [&lane, &f] {
+                Read got{AuthFailure::unavailable};
+                lane.run([&] { got = f->read(); });
+                return got;
+            };
+        };
+        const auto copy_on = [](Lane &lane, std::optional<auth::AuthElapsed> &f) {
+            return [&lane, &f] {
+                Read got{AuthFailure::unavailable};
+                lane.run([&] {
+                    auto c = *f; // the copy is made on the reader's own thread
+                    got = c.read();
+                });
+                return got;
+            };
+        };
+        const auto io = [this](std::optional<auth::AuthElapsed> &f) {
+            return [this, &f] { return r.transport->on_io([&] { return f->read(); }); };
+        };
+        const auto qt = [](std::optional<auth::AuthElapsed> &f) {
+            return [&f] { return f->read(); };
+        };
+        const auto stray = [](std::optional<auth::AuthElapsed> &f) {
+            return [&f] {
+                Read got{AuthFailure::unavailable};
+                std::thread([&] { got = f->read(); }).join();
+                return got;
+            };
+        };
+        const auto expect = [this](const char *where, std::optional<std::uint64_t> l0,
+                                   std::optional<std::uint64_t> l1,
+                                   const std::vector<std::uint64_t> &workers) {
+            const auto l = leaves(0);
+            require(l.last_qt == l0 && l.last_io == l1 && floors(l.workers) == workers &&
+                        r.inspect_auth().worker_floors == workers.size(),
+                    where);
+        };
+        // S1: Qt takes A, C, D, E; W, X, Z obtain fa, fc, fz from A, C, D; Qt obtains fq.
+        for (auto *j : {&A, &C, &D, &E})
+            j->emplace(ok(q.job(), "S1: Qt takes a borrow"));
+        w.run([&] { obtain(*A, fa); });
+        x.run([&] { obtain(*C, fc); });
+        z->run([&] { obtain(*D, fz); });
+        obtain(*E, fq);
+        require(fa && fc && fz && fq, "S1: every obtain succeeds");
+        k("K1");
+        require(r.inspect_auth().worker_floors == 0, "K1: a worker floor comes at its first read");
+        // S2: each next reader reads lower.
+        fnow(60);
+        allowed("S2 W fa", 60, on(w, fa));
+        fnow(50);
+        allowed("S2 X fc", 50, on(x, fc));
+        fnow(40);
+        allowed("S2 IO fa", 40, io(fa));
+        qnow(30);
+        allowed("S2 Qt fa", 30, qt(fa));
+        fnow(45);
+        allowed("S2 Z fz", 45, on(*z, fz));
+        k("K2");
+        expect("K2", plus(30), plus(40), pluses({60, 50, 45}));
+        // S3: not the obtainer, not an owner: refused; one owner floor per job across facades.
+        unsampled("S3 X fa", on(x, fa));
+        unsampled("S3 W fc", on(w, fc));
+        unsampled("S3 stray fa", stray(fa));
+        unsampled("S3 W fq", on(w, fq));
+        qnow(31);
+        allowed("S3 Qt fc", 31, qt(fc));
+        fnow(41);
+        allowed("S3 IO fq", 41, io(fq));
+        k("K3");
+        expect("K3", plus(31), plus(41), pluses({60, 50, 45}));
+        // S4: a copy and a second facade share W's floor; Z's copy of fa is refused.
+        w.run([&] { fa1.emplace(*fa); });
+        fnow(61);
+        allowed("S4 W fa'", 61, on(w, fa1));
+        w.run([&] { obtain(*A, fb); });
+        require(fb.has_value(), "S4: W obtains fb from A");
+        fnow(62);
+        allowed("S4 W fb", 62, on(w, fb));
+        unsampled("S4 Z copy of fa", copy_on(*z, fa));
+        k("K4");
+        expect("K4", plus(31), plus(41), pluses({62, 50, 45}));
+        // S5: A moves to T: the moved borrow stays live for W; T is no reader of fa.
+        t.run([&] { onT.emplace(std::move(*A)); });
+        fnow(63);
+        allowed("S5 W fa", 63, on(w, fa));
+        unsampled("S5 T copy of fa", copy_on(t, fa));
+        t.run([&] { obtain(*onT, ft); });
+        require(ft.has_value(), "S5: T obtains ft from A");
+        fnow(55);
+        allowed("S5 T ft", 55, on(t, ft));
+        k("K5");
+        expect("K5", plus(31), plus(41), pluses({63, 50, 45, 55}));
+        // S6: A ends on T; W, T and stray are refused, source failing then available.
+        t.run([&] { onT.reset(); });
+        for (const bool failing : {true, false}) {
+            r.elapsed->available = !failing;
+            unsampled("S6 W fa", on(w, fa));
+            unsampled("S6 T ft", on(t, ft));
+            unsampled("S6 stray fa", stray(fa));
+        }
+        r.elapsed->available = true;
+        fnow(64);
+        allowed("S6 X fc", 64, on(x, fc));
+        qnow(32);
+        allowed("S6 Qt fa", 32, qt(fa));
+        fnow(65);
+        allowed("S6 IO fa", 65, io(fa));
+        k("K6");
+        expect("K6", plus(32), plus(65), pluses({63, 64, 45, 55}));
+        require(r.inspect_auth().jobs == 1 && r.inspect_auth().permit_held &&
+                    r.released_regions().empty(),
+                "K6: jobs 1, permit held, no observer call");
+        // S7: Qt takes A2 and moves it to W: fa stays refused, fa2 reads (one floor per worker).
+        A2.emplace(ok(q.job(), "S7: Qt takes A2"));
+        w.run([&] {
+            onW.emplace(std::move(*A2));
+            obtain(*onW, fa2);
+        });
+        require(fa2.has_value(), "S7: W obtains fa2");
+        unsampled("S7 W fa", on(w, fa));
+        fnow(66);
+        allowed("S7 W fa2", 66, on(w, fa2));
+        k("K7");
+        expect("K7", plus(32), plus(65), pluses({66, 64, 45, 55}));
+        // S8: Z's Lane ends (D stays live); a stray read of fz is refused; Z's floor unlinked.
+        z.reset();
+        unsampled("S8 stray fz", stray(fz));
+        k("K8");
+        expect("K8", plus(32), plus(65), pluses({66, 64, 55}));
+        // S9: the password work ends with A2, C, D, E out: every reader still reads.
+        q.end_password_work();
+        fnow(67);
+        allowed("S9 X fc", 67, on(x, fc));
+        qnow(33);
+        allowed("S9 Qt fq", 33, qt(fq));
+        fnow(68);
+        allowed("S9 IO fq", 68, io(fq));
+        fnow(69);
+        allowed("S9 W fa2", 69, on(w, fa2));
+        k("K9");
+        require(r.inspect_auth().jobs == 1 && r.inspect_auth().permit_held &&
+                    r.released_regions().empty() && leaves(0).work_ended,
+                "K9: jobs 1, permit held, no observer call, work ended");
+        // S10: the borrows return; the job is freed only after C, the last one, returns.
+        const auto releases = r.inspect_auth().permit_releases;
+        w.run([&] { onW.reset(); });
+        D.reset();
+        E.reset();
+        fnow(70);
+        allowed("S10 X fc", 70, on(x, fc));
+        require(r.released_regions().empty(), "S10: no free before the last borrow returns");
+        x.run([&] { C.reset(); });
+        r.wait([&] { return r.inspect_auth().jobs == 0 && !r.inspect_auth().permit_held; },
+               "S10: the host drains");
+        k("K10");
+        const auto g = r.released_regions();
+        const auto l = leaves(0);
+        require(g.size() == 1 && g[0].size == std::max<std::size_t>(password.size(), 1) &&
+                    g[0].zero,
+                "K10: freed once, the whole allocation zero");
+        require(r.inspect_auth().worker_floors == 0 && l.retired && l.workers.empty() &&
+                    r.inspect_auth().permit_releases == releases + 1,
+                "K10: worker floors 0, retired, the permit released once");
+        // S11: after the free every read is refused before forwarding; nothing is revoked.
+        for (const bool failing : {true, false}) {
+            r.elapsed->available = !failing;
+            unsampled("S11 Qt fa", qt(fa));
+            unsampled("S11 IO fa", io(fa));
+            unsampled("S11 X fc", on(x, fc));
+            unsampled("S11 W fa2", on(w, fa2));
+            unsampled("S11 stray fa", stray(fa));
+        }
+        r.elapsed->available = true;
+        require(q_live(q), "S11: Q live, no cause");
+        qnow(34);
+        stage_passes(r, q, "S11: an owner stage is accepted");
+        trace.push_back("S11 stage " + std::to_string(r.consumer->completions));
+        // SF1: Q2 on the same rig and peer: a fresh control.
+        qnow(100);
+        auto q2 = ok(admit(*p), "SF1: Q2 admitted");
+        k("K0'", 1);
+        fresh_control(1, plus(100), "K0': Q2's control is fresh");
+        // SF2: floors are per job; a same-reader regression ends Q2 only.
+        G.emplace(ok(q2.job(), "SF2: Qt takes G"));
+        w.run([&] {
+            onWg.emplace(std::move(*G));
+            obtain(*onWg, fg);
+        });
+        require(fg.has_value(), "SF2: W obtains fg");
+        fnow(10);
+        allowed("SF2 W fg", 10, on(w, fg));
+        qnow(10);
+        const auto qt_read = note("SF2 Qt fg", qt(fg));
+        qnow(100); // back at qt_last before any owner turn
+        require(ok(qt_read, "SF2 Qt fg") == plus(10), "SF2 Qt fg");
+        allowed("SF2 IO fg", 10, io(fg));
+        fnow(9);
+        const auto n = r.elapsed->reads.load();
+        refused(note("SF2 W copy of fg", copy_on(w, fg)), AuthFailure::elapsed_unavailable,
+                "SF2: the copy's read is below W's own floor");
+        require(r.elapsed->reads.load() == n + 1, "SF2: the copy's read samples once");
+        r.wait([&] { return q2.status().state == auth::RequestState::ended; }, "SF2: Q2 ends");
+        require(q2.status().cause == AuthFailure::elapsed_unavailable && q_live(q),
+                "SF2: Q2 ends elapsed_unavailable; Q1 stays live");
+        trace.push_back("SF2 q2 " + std::to_string(int(q2.status().state)));
+        w.run([&] { onWg.reset(); });
+    }
+    // S0r (M39): Q0 of a second peer admitted at +100, cancelled and drained; then Q's Qt step
+    // at 1000 ms reads below qt_last and refuses; qt_last stays +100.
+    void s0r() {
+        auto p0 = r.peer();
+        qnow(100);
+        auto q0 = ok(admit(p0), "S0r: Q0 admitted at +100");
+        q0.end_password_work();
+        q0.cancel();
+        r.wait([&] { return r.inspect_auth().requests == 0 && !r.inspect_auth().permit_held; },
+               "S0r: Q0 drained");
+        const auto b = r.before();
+        r.at(1000);
+        const auto n = r.elapsed->reads.load();
+        auto got = admit(*p);
+        trace.push_back(std::string("S0r ") + (std::holds_alternative<AuthFailure>(got)
+                                                   ? std::to_string(int(std::get<AuthFailure>(got)))
+                                                   : "admitted"));
+        refused(got, AuthFailure::elapsed_unavailable, "S0r: Q's Qt step regresses below qt_last");
+        require(r.elapsed->reads.load() > n, "S0r: the admission's Qt reading was sampled");
+        require(AuthAccess::qt_last(*r.auth_host) == plus(100), "S0r: qt_last stays +100");
+        k("K0r");
+        if (real)
+            r.reservation_released(b, password.size(), "S0r: R2 against Q's own IO step");
+    }
+};
+// E20 S0r (advisor 1129.20 (2)): at K0r the real path also shows R2 for Q's own IO step,
+// which the simulated path (no IO step) cannot. So the real K0r line equals the simulated
+// one except permit_acquisitions + 1, permit_releases + 1 and one more released region:
+// Q's whole allocation of `password` bytes, all zero. Any other line is expected unchanged.
+std::string expected_real(const std::string &simulated, std::size_t password) {
+    const std::string head = "K0r a:";
+    if (!simulated.starts_with(head))
+        return simulated;
+    std::vector<std::size_t> commas;
+    for (auto at = simulated.find(',', head.size()); at != std::string::npos && commas.size() < 5;
+         at = simulated.find(',', at + 1))
+        commas.push_back(at);
+    require(commas.size() == 5, "K0r: the a: leaves");
+    const auto bump = [&](std::size_t field) { // field 3 or 4 of a:, between two commas
+        const auto from = commas[field - 1] + 1;
+        return std::to_string(std::stoull(simulated.substr(from, commas[field] - from)) + 1);
+    };
+    return simulated.substr(0, commas[2] + 1) + bump(3) + ',' + bump(4) +
+           simulated.substr(commas[4]) + std::to_string(password) + "z.";
+}
+// E20: one path, run to the end in its own process.
+std::vector<std::string> e20_path(bool real, const std::string &password, int mode) {
+    E20Path e(real, password, mode == 1);
+    if (mode == 2) {
+        e.s0r();
+        return e.trace;
+    }
+    auto q = e.s0(mode == 1);
+    if (mode == 0)
+        e.sequence(q);
+    return e.trace;
+}
+// Runs this row of `slot` in a child process of the same test executable, with `var` set
+// in its environment: the native profile installs once per process, so a second host needs
+// its own process. Returns the child's lines marked E20TRACE; the child's failure fails here.
+std::vector<std::string> child_run(const char *slot, const char *var, const char *value) {
+    QProcess child;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert(var, value);
+    child.setProcessEnvironment(env);
+    child.setProcessChannelMode(QProcess::MergedChannels);
+    child.start(QCoreApplication::applicationFilePath(),
+                {QString(slot) + ':' + QTest::currentDataTag()});
+    const bool finished = child.waitForFinished(80000);
+    const auto out = QString::fromUtf8(child.readAll());
+    std::vector<std::string> trace;
+    for (const auto &line : out.split('\n'))
+        if (line.startsWith("E20TRACE "))
+            trace.push_back(line.mid(9).toStdString());
+    if (!finished || child.exitStatus() != QProcess::NormalExit || child.exitCode() != 0) {
+        qInfo().noquote() << out;
+        throw AssertionFailure(std::string(slot) + ": the child (" + value +
+                               ") failed its own steps");
+    }
+    return trace;
+}
+// E26 (V1129C-5): the shipped variant's event on the real path, then every refused read
+// through the facade leaves the source's sample count unchanged (C:423-426: the checks come
+// before forwarding); the sampled refusals of C15 take exactly one sample.
+void links_samples(int fn, int variant, int cause) {
+    scenario([fn, variant, cause] {
+        AuthRig r;
+        r.real = true;
+        r.start_auth();
+        auto p = r.peer();
+        auto q = r.admit(p, false);
+        std::optional<auth::AuthJob> a, c, j;
+        a.emplace(ok(q.job(), "Borrow A for W"));
+        c.emplace(ok(q.job(), "Borrow C for X"));
+        Lane w, x;
+        std::optional<auth::AuthElapsed> fa, fc, fq;
+        w.run([&] { obtain(*a, fa); });
+        x.run([&] { obtain(*c, fc); });
+        require(fa && fc, "W and X obtain their facades");
+        const auto on = [](Lane &lane, std::optional<auth::AuthElapsed> &f) {
+            Read got{AuthFailure::unavailable};
+            lane.run([&] { got = f->read(); });
+            return got;
+        };
+        const auto on_io = [&] { return r.transport->on_io([&] { return fa->read(); }); };
+        const auto counted = [&](std::uint64_t samples, const std::function<Read()> &read,
+                                 const char *where) {
+            const auto n = r.elapsed->reads.load();
+            refused(read(), AuthFailure::elapsed_unavailable, where);
+            require(r.elapsed->reads.load() == n + samples, "V1129C-5: the refusal's samples");
+        };
+        const auto qt_w_io = [&](const char *where) {
+            counted(0, [&] { return fa->read(); }, where);
+            counted(0, on_io, where);
+            counted(0, [&] { return on(w, fa); }, where);
+        };
+        if (fn == 5) { // C05 elapsed_revoked
+            j.emplace(ok(q.job(), "Borrow J on Qt"));
+            obtain(*j, fq);
+            require(fq.has_value(), "Qt obtains fq");
+            q.cancel();
+            return counted(0, [&] { return fq->read(); }, "C05: the Qt read after the cancel");
+        }
+        if (fn == 10) { // C10 revoked
+            const auto v1 = ok(on(w, fa), "W's first read");
+            require(ok(on(w, fa), "W's second read") >= v1, "Nondecreasing");
+            q.cancel();
+            return counted(0, [&] { return on(w, fa); }, "C10: W's third read after the cancel");
+        }
+        if (fn == 11) { // C11 cancelled, host_revoked, peer_closed
+            (void)ok(on(w, fa), "W's first read");
+            if (variant == 5)
+                q.cancel();
+            if (variant == 6) {
+                r.publish_g2();
+                refused(q.try_stage(StageKind::initial_read, payload("a")),
+                        AuthFailure::unavailable, "g2: the next stage refuses");
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+                require(q.status().cause == AuthFailure::unavailable, "Q ended unavailable");
+            }
+            if (variant == 7) {
+                r.disconnect(p);
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+                require(q.status().cause == AuthFailure::disconnected, "Q ended disconnected");
+            }
+            return qt_w_io("C11: Qt, IO and W reads after the event");
+        }
+        // C15 worker_regression (0), io_regression (1), source_failed (2).
+        r.elapsed->foreign_override = true;
+        r.elapsed->foreign_now = plus(100);
+        if (cause == 2) {
+            r.elapsed->available = false;
+            counted(1, [&] { return on(w, fa); }, "C15: W reads the failing source");
+            r.elapsed->available = true;
+        } else {
+            require(ok(cause == 0 ? on(w, fa) : on_io(), "First read") == plus(100), "+100");
+            r.elapsed->foreign_now = plus(99);
+            counted(1, [&] { return cause == 0 ? on(w, fa) : on_io(); }, "C15: +99 regresses");
+        }
+        require(q.status().state == auth::RequestState::live, "Revoked, still live");
+        r.elapsed->now = r.elapsed->foreign_now = plus(200);
+        const auto four = [&](const char *where) {
+            qt_w_io(where);
+            counted(0, [&] { return on(x, fc); }, where);
+        };
+        four("C15: the four reads before the owner turn");
+        require(q.status().state == auth::RequestState::live, "Still live: no owner turn ran");
+        r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+        require(q.status().cause == AuthFailure::elapsed_unavailable,
+                "Q ended elapsed_unavailable");
+        four("C15: the four reads after the owner turn");
+    });
+}
 } // namespace
 
 class Api013ResourcesTests final : public QObject {
@@ -3060,6 +3616,419 @@ class Api013ResourcesTests final : public QObject {
                         q.status().cause == cancelled->cause,
                     "No completion or reply; the cancelled status is not overwritten");
         });
+    }
+    // I4 (T2b; #1129 twin, H3 real-admission mode): C04_elapsed_rest's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC04QueuedStage_data() { C04_elapsed_rest_data(); }
+    void RealC04QueuedStage() {
+        RealMode real;
+        C04_elapsed_rest();
+    }
+    // I5 (T2b; #1129 twin, H3 real-admission mode): C30_retired_io's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC30RetiredIo_data() { C30_retired_io_data(); }
+    void RealC30RetiredIo() {
+        RealMode real;
+        C30_retired_io();
+    }
+    // I6 (T2b; #1129 twin, H3 real-admission mode): C32_thread_exit_read's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC32ThreadExitRead() {
+        RealMode real;
+        C32_thread_exit_read();
+    }
+    // I7 (T2b; #1129 twin, H3 real-admission mode): C04_elapsed_rest's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC04CrossThread_data() { C04_elapsed_rest_data(); }
+    void RealC04CrossThread() {
+        RealMode real;
+        C04_elapsed_rest();
+    }
+    // I8 (T2b; #1129 twin, H3 real-admission mode): C10_worker_elapsed's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC10WorkerElapsed_data() { C10_worker_elapsed_data(); }
+    void RealC10WorkerElapsed() {
+        RealMode real;
+        C10_worker_elapsed();
+    }
+    // I9 (T2b; #1129 twin, H3 real-admission mode): C11_reader_lifetime's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC11ReaderLifetime_data() { C11_reader_lifetime_data(); }
+    void RealC11ReaderLifetime() {
+        RealMode real;
+        C11_reader_lifetime();
+    }
+    // I10 (T2b; #1129 twin, H3 real-admission mode): C31_worker_floors's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC31WorkerFloors_data() { C31_worker_floors_data(); }
+    void RealC31WorkerFloors() {
+        RealMode real;
+        C31_worker_floors();
+    }
+    // I11 (T2b; #1129 twin, H3 real-admission mode): C12_other_borrow's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC12OtherBorrow_data() { C12_other_borrow_data(); }
+    void RealC12OtherBorrow() {
+        RealMode real;
+        C12_other_borrow();
+    }
+    // I12 (T2b; #1129 twin, H3 real-admission mode): C13_same_worker_borrow's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC13SameWorkerBorrow_data() { C13_same_worker_borrow_data(); }
+    void RealC13SameWorkerBorrow() {
+        RealMode real;
+        C13_same_worker_borrow();
+    }
+    // I13 (T2b; #1129 twin, H3 real-admission mode): C14_work_ended_other_borrow's scenario and
+    // every assertion, unchanged, with Q admitted on the real path.
+    void RealC14WorkEndedOtherBorrow_data() { C14_work_ended_other_borrow_data(); }
+    void RealC14WorkEndedOtherBorrow() {
+        RealMode real;
+        C14_work_ended_other_borrow();
+    }
+    // I14 (T2b; #1129 twin, H3 real-admission mode): C16_floor_pairs's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC16FloorPairs_data() { C16_floor_pairs_data(); }
+    void RealC16FloorPairs() {
+        RealMode real;
+        C16_floor_pairs();
+    }
+    // I15 (T2b; #1129 twin, H3 real-admission mode): C17_floor_scope's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC17FloorScope_data() { C17_floor_scope_data(); }
+    void RealC17FloorScope() {
+        RealMode real;
+        C17_floor_scope();
+    }
+    // I16 (T2b; #1129 twin, H3 real-admission mode): C18_moved_borrow's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC18MovedBorrow() {
+        RealMode real;
+        C18_moved_borrow();
+    }
+    // I17 (T2b; #1129 twin, H3 real-admission mode): C19_before_forwarding's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC19BeforeForwarding_data() { C19_before_forwarding_data(); }
+    void RealC19BeforeForwarding() {
+        RealMode real;
+        C19_before_forwarding();
+    }
+    // I18 (T2b; #1129 twin, H3 real-admission mode): C20_floor_order's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC20FloorOrder_data() { C20_floor_order_data(); }
+    void RealC20FloorOrder() {
+        RealMode real;
+        C20_floor_order();
+    }
+    // I19 (T2b; #1129 twin, H3 real-admission mode): C21_reader_cells's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC21ReaderCells_data() { C21_reader_cells_data(); }
+    void RealC21ReaderCells() {
+        RealMode real;
+        C21_reader_cells();
+    }
+    // I20 (T2b; #1129 twin, H3 real-admission mode): C22_floor_read_order's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC22FloorReadOrder_data() { C22_floor_read_order_data(); }
+    void RealC22FloorReadOrder() {
+        RealMode real;
+        C22_floor_read_order();
+    }
+    // I21 (T2b; #1129 twin, H3 real-admission mode): C23_floor_interleave's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC23FloorInterleave_data() { C23_floor_interleave_data(); }
+    void RealC23FloorInterleave() {
+        RealMode real;
+        C23_floor_interleave();
+    }
+    // I22 (T2b; #1129 twin, H3 real-admission mode): C24_floor_events's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC24FloorEvents_data() { C24_floor_events_data(); }
+    void RealC24FloorEvents() {
+        RealMode real;
+        C24_floor_events();
+    }
+    // I23 (T2b; #1129 twin, H3 real-admission mode): C25_floor_crowd's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC25FloorCrowd_data() { C25_floor_crowd_data(); }
+    void RealC25FloorCrowd() {
+        RealMode real;
+        C25_floor_crowd();
+    }
+    // I24 (T2b; #1129 twin, H3 real-admission mode): C26_floor_event_runs's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC26FloorEventRuns_data() { C26_floor_event_runs_data(); }
+    void RealC26FloorEventRuns() {
+        RealMode real;
+        C26_floor_event_runs();
+    }
+    // I25 (T2b; #1129 twin, H3 real-admission mode): C27_floor_cases's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC27FloorCases_data() { C27_floor_cases_data(); }
+    void RealC27FloorCases() {
+        RealMode real;
+        C27_floor_cases();
+    }
+    // I26 (T2b; #1129 twin, H3 real-admission mode): C28_floor_ops's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC28FloorOps_data() { C28_floor_ops_data(); }
+    void RealC28FloorOps() {
+        RealMode real;
+        C28_floor_ops();
+    }
+    // I27 (T2b; #1129 twin, H3 real-admission mode): C29_floor_stage's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC29FloorStage_data() { C29_floor_stage_data(); }
+    void RealC29FloorStage() {
+        RealMode real;
+        C29_floor_stage();
+    }
+    // I46 (T2c; #1129 twin, H3 real-admission mode): C01_writer_admission_refused's scenario and
+    // every assertion, unchanged, with Q admitted on the real path.
+    void RealC01WriterAdmissionRefused_data() { C01_writer_admission_refused_data(); }
+    void RealC01WriterAdmissionRefused() {
+        RealMode real;
+        C01_writer_admission_refused();
+    }
+    // I47 (T2c; #1129 twin, H3 real-admission mode): C05_scope_misuse's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    // Tests-stage obligation C1129R5-3 (1129.15): C05 asserts the pin, not the selection.
+    // HC17 (C:607) gives one outcome, unavailable before UTC/SQL, whatever the selection,
+    // so the case table needs no further row.
+    void RealC05ScopeMisuse_data() { C05_scope_misuse_data(); }
+    void RealC05ScopeMisuse() {
+        RealMode real;
+        C05_scope_misuse();
+    }
+    // I48 (T2c; #1129 twin, H3 real-admission mode): C06_cumulative_copies's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC06CumulativeCopies() {
+        RealMode real;
+        C06_cumulative_copies();
+    }
+    // I49 (T2c; #1129 twin, H3 real-admission mode): C08_stage_after_cancel's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealC08StageAfterCancel() {
+        RealMode real;
+        C08_stage_after_cancel();
+    }
+    // E20 (T2b; 1129.4 Q3, C1129R-6; §R4, §R5): real-path and simulated admission of the same
+    // password give equal values, leaf by leaf (K0), and the same E20-S sequence gives the
+    // same reads, sample counts, inspect() leaves, observer calls and K leaves, step by step.
+    // Each path runs on its own rig, one after the other, and asserts each step's expected
+    // value itself. Rows: three passwords (empty, 1 byte, AuthLimits::password_bytes), A08's
+    // clipping budget (K0 only) and S0r (M39; K0r's three R2 leaves: expected_real, 1129.20).
+    void RealAdmissionEqualsSimulated_data() {
+        QTest::addColumn<QByteArray>("password");
+        QTest::addColumn<int>("mode");
+        QTest::newRow("empty") << QByteArray() << 0;
+        QTest::newRow("one") << QByteArray("k") << 0;
+        QTest::newRow("max") << QByteArray(1024, 'm') << 0;
+        QTest::newRow("clip") << QByteArray("synthetic-pw") << 1;
+        QTest::newRow("s0r") << QByteArray("synthetic-pw") << 2;
+    }
+    void RealAdmissionEqualsSimulated() {
+        QFETCH(QByteArray, password);
+        QFETCH(int, mode);
+        const auto path = qEnvironmentVariable("API013_E20_PATH");
+        if (!path.isEmpty()) { // a child process: one path (one host per process)
+            scenario([&] {
+                for (const auto &line : e20_path(path == "real", password.toStdString(), mode))
+                    std::printf("E20TRACE %s\n", line.c_str());
+                std::fflush(stdout);
+            });
+            return;
+        }
+        scenario([&] {
+            const auto simulated =
+                child_run("RealAdmissionEqualsSimulated", "API013_E20_PATH", "simulated");
+            const auto real = child_run("RealAdmissionEqualsSimulated", "API013_E20_PATH", "real");
+            for (std::size_t i = 0; i < std::min(simulated.size(), real.size()); ++i)
+                if (expected_real(simulated[i], static_cast<std::size_t>(password.size())) !=
+                    real[i])
+                    throw AssertionFailure("E20 step " + std::to_string(i) +
+                                           " differs: simulated [" + simulated[i] + "] real [" +
+                                           real[i] + "]");
+            require(simulated.size() == real.size(), "E20: both paths ran the same steps");
+        });
+    }
+    // E24 (T2b; C:423-426, C:430; 600.22; real-path C11/C19 job_freed): the job freed, then
+    // every read of its AuthElapsed is refused before forwarding; nothing is revoked.
+    void RealJobFreedElapsedUnavailable() {
+        scenario([] {
+            AuthRig r;
+            r.real = true;
+            r.start_auth();
+            r.watch_releases();
+            auto p = r.peer();
+            auto q = r.admit(p, false);
+            std::optional<auth::AuthJob> a;
+            a.emplace(ok(q.job(), "W's borrow A"));
+            Lane w, x;
+            std::optional<auth::AuthElapsed> fa;
+            w.run([&] { obtain(*a, fa); });
+            require(fa.has_value(), "W obtains fa before the work ends");
+            const auto on = [&](Lane &lane) {
+                Read got{AuthFailure::unavailable};
+                lane.run([&] { got = fa->read(); });
+                return got;
+            };
+            const auto on_io = [&] { return r.transport->on_io([&] { return fa->read(); }); };
+            (void)ok(on(w), "Before the work ends: W reads");
+            (void)ok(fa->read(), "Before the work ends: the Qt owner reads");
+            (void)ok(on_io(), "Before the work ends: the IO owner reads");
+            q.end_password_work();
+            (void)ok(fa->read(), "Work ended, borrow out: the Qt owner reads");
+            (void)ok(on_io(), "Work ended, borrow out: the IO owner reads");
+            (void)ok(on(w), "Work ended, borrow out: W reads");
+            require(r.released_regions().empty() && r.inspect_auth().permit_held,
+                    "No free while the borrow is out; the permit held");
+            w.run([&] { a.reset(); }); // the last borrow returns
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "Drained: the permit is free");
+            const auto g = r.released_regions();
+            require(g.size() == 1 && g[0].size == r.password.size() && g[0].zero,
+                    "Freed once; the whole allocation zero");
+            for (const bool failing : {true, false}) {
+                r.elapsed->available = !failing;
+                const auto unsampled = [&](const std::function<Read()> &read, const char *where) {
+                    const auto n = r.elapsed->reads.load();
+                    refused(read(), AuthFailure::elapsed_unavailable, where);
+                    require(r.elapsed->reads.load() == n, "The refused read samples nothing");
+                };
+                unsampled([&] { return fa->read(); }, "After the free: the Qt read");
+                unsampled(on_io, "After the free: the IO read");
+                unsampled([&] { return on(w); }, "After the free: W's read");
+                unsampled([&] { return on(x); }, "After the free: stray X's read");
+            }
+            r.elapsed->available = true;
+            require(q_live(q), "Nothing revoked: Q live, no cause");
+            stage_passes(r, q, "A stage is then accepted and completes");
+            require(r.released_regions().size() == 1, "Freed exactly once");
+        });
+    }
+    // E25 (T2b; C:427-428, C:437-438; HC06; 600.44): the host's Qt reader floor on the real
+    // path. regression: admitted at +100, a stage at +99 refuses and ends Q. stage_sample: F
+    // (IO or W) reads +100; an owner stage at +200 (hi) or +50 (lo) is accepted, governed by
+    // the host Qt floor (1000 ms), and leaves F's floor: F at +150 (kept) reads, at +99 (drop)
+    // is refused with one sample and Q ends.
+    void RealQtReaderFloor_data() {
+        QTest::addColumn<int>("reader");
+        QTest::addColumn<bool>("hi");
+        QTest::addColumn<bool>("kept");
+        QTest::newRow("regression") << -1 << false << false;
+        for (const int reader : {0, 1})
+            for (const bool hi : {true, false})
+                for (const bool kept : {true, false})
+                    QTest::newRow((std::string(reader ? "w_" : "io_") + (hi ? "hi_" : "lo_") +
+                                   (kept ? "kept" : "drop"))
+                                      .c_str())
+                        << reader << hi << kept;
+    }
+    void RealQtReaderFloor() {
+        QFETCH(int, reader);
+        QFETCH(bool, hi);
+        QFETCH(bool, kept);
+        scenario([reader, hi, kept] {
+            AuthRig r;
+            r.real = true;
+            r.start_auth();
+            auto p = r.peer();
+            if (reader < 0) {
+                r.elapsed->now = plus(100);
+                auto q = r.admit(p);
+                r.elapsed->now = plus(99);
+                const auto n = r.elapsed->reads.load();
+                refused(q.try_stage(StageKind::initial_read, payload("a")),
+                        AuthFailure::elapsed_unavailable, "Same-owner regression refuses");
+                require(r.elapsed->reads.load() == n + 1, "The stage's Qt reading is sampled");
+                r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+                require(q.status().cause == AuthFailure::elapsed_unavailable,
+                        "Q ended elapsed_unavailable");
+                return;
+            }
+            auto q = r.admit(p, false); // the Qt step at 1000 ms
+            std::optional<auth::AuthJob> a;
+            a.emplace(ok(q.job(), "F's borrow"));
+            Lane w;
+            std::optional<auth::AuthElapsed> f;
+            if (reader == 1)
+                w.run([&] { obtain(*a, f); });
+            else
+                obtain(*a, f);
+            require(f.has_value(), "F's facade");
+            const auto read = [&] {
+                Read got{AuthFailure::unavailable};
+                if (reader == 1)
+                    w.run([&] { got = f->read(); });
+                else
+                    got = r.transport->on_io([&] { return f->read(); });
+                return got;
+            };
+            r.elapsed->foreign_override = true;
+            r.elapsed->foreign_now = plus(100);
+            require(ok(read(), "F's first read") == plus(100), "F's floor +100");
+            r.elapsed->now = hi ? plus(200) : plus(50);
+            stage_passes(r, q, "The owner stage is accepted and completes");
+            r.elapsed->foreign_now = kept ? plus(150) : plus(99);
+            if (kept) {
+                require(ok(read(), "F reads +150") == plus(150), "Allowed with +150");
+                require(q_live(q), "Q live");
+                return;
+            }
+            const auto n = r.elapsed->reads.load();
+            refused(read(), AuthFailure::elapsed_unavailable, "F at +99 is below its own floor");
+            require(r.elapsed->reads.load() == n + 1, "One sample");
+            r.wait([&] { return q.status().state == auth::RequestState::ended; }, "Q ends");
+            require(q.status().cause == AuthFailure::elapsed_unavailable,
+                    "Q ended elapsed_unavailable");
+        });
+    }
+    // E26 (T2b; C:423-426, C:430, C:437-438; 600.22, 600.24): one twin per shipped variant,
+    // kept distinct (C05 elapsed_revoked; C10 revoked; C11 cancelled, host_revoked,
+    // peer_closed; C15 worker_regression, io_regression, source_failed; C19 host_gone,
+    // cancelled, revoked_pending, host_destroyed_live): the shipped function's scenario and
+    // every assertion, unchanged, with Q admitted on the real path. V1129C-5: for C05, C10,
+    // C11 and C15, whose shipped functions do not count samples, the same event on the real
+    // path, in a child process with its own host, then shows that every refused read leaves
+    // the source's sample count unchanged (shipped C19 already asserts it).
+    void RealElapsedControlLinks_data() {
+        QTest::addColumn<int>("fn");
+        QTest::addColumn<int>("variant");
+        QTest::addColumn<int>("cause");
+        QTest::newRow("C05_elapsed_revoked") << 5 << 2 << 0;
+        QTest::newRow("C10_revoked") << 10 << 2 << 0;
+        QTest::newRow("C11_cancelled") << 11 << 5 << 0;
+        QTest::newRow("C11_host_revoked") << 11 << 6 << 0;
+        QTest::newRow("C11_peer_closed") << 11 << 7 << 0;
+        QTest::newRow("C15_worker_regression") << 15 << 0 << 0;
+        QTest::newRow("C15_io_regression") << 15 << 0 << 1;
+        QTest::newRow("C15_source_failed") << 15 << 0 << 2;
+        QTest::newRow("C19_host_gone") << 19 << 0 << 0;
+        QTest::newRow("C19_cancelled") << 19 << 4 << 0;
+        QTest::newRow("C19_revoked_pending") << 19 << 5 << 0;
+        QTest::newRow("C19_host_destroyed_live") << 19 << 6 << 0;
+    }
+    void RealElapsedControlLinks() {
+        QFETCH(int, fn);
+        QFETCH(int, variant);
+        QFETCH(int, cause);
+        if (!qEnvironmentVariable("API013_E26_SAMPLES").isEmpty())
+            return links_samples(fn, variant, cause); // the child: its own host process
+        {
+            RealMode real;
+            if (fn == 5)
+                C05_scope_misuse();
+            if (fn == 10)
+                C10_worker_elapsed();
+            if (fn == 11)
+                C11_reader_lifetime();
+            if (fn == 15)
+                C15_revoked_pending();
+            if (fn == 19)
+                C19_before_forwarding();
+        }
+        if (fn != 19 && !QTest::currentTestFailed())
+            scenario([] { child_run("RealElapsedControlLinks", "API013_E26_SAMPLES", "1"); });
     }
 };
 QTEST_GUILESS_MAIN(Api013ResourcesTests)

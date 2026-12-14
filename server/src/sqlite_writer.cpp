@@ -49,6 +49,11 @@ using detail::sql_error;
 
 std::mutex writer_lease_mutex;
 QSet<QString> writer_leases;
+// Canonical paths whose writer ended in a latching outcome (sqlite-writer-v1 corrections 2, 6
+// and 8): an uncertain work outcome, an old batch whose rollback is not established, or an
+// uncertain v23 rebuild. A latched lease is never released in this process, and open() of
+// that path returns restart_required. Only a process restart clears it.
+QSet<QString> latched_leases;
 
 // Existing files resolve symlinks; a new file resolves its existing parent first.
 QString canonical_file(const QString &path) {
@@ -97,19 +102,35 @@ bool sqlite_meets_floor() {
            std::tie(floor.major, floor.minor, floor.patch);
 }
 
-bool take_writer_lease(const QString &path) {
+// open()'s lease check: a latched path refuses before a held one.
+StorageError take_writer_lease(const QString &path) {
     const std::lock_guard lock(writer_lease_mutex);
+    if (latched_leases.contains(path))
+        return StorageError::restart_required;
     if (writer_leases.contains(path))
-        return false;
+        return StorageError::writer_already_open;
     writer_leases.insert(path);
-    return true;
+    return StorageError::none;
 }
 
+// Called before the close that ends a latching outcome; the lease stays held after it.
+// The recording must never leave the path unmarked (V1170I-5): noexcept turns any throw
+// from the lock or the insert into std::terminate, so the process cannot continue unlatched.
+// Allocation failure cannot be injected into QSet, so this is a code-review obligation.
+void latch_writer_lease(const QString &path) noexcept {
+    if (path.isEmpty())
+        return;
+    const std::lock_guard lock(writer_lease_mutex);
+    latched_leases.insert(path);
+}
+
+// Every close, shutdown and destruction goes through here; a latched lease is kept.
 void release_writer_lease(QString &path) {
     if (path.isEmpty())
         return;
     const std::lock_guard lock(writer_lease_mutex);
-    writer_leases.remove(path);
+    if (!latched_leases.contains(path))
+        writer_leases.remove(path);
     path.clear();
 }
 
@@ -1133,24 +1154,40 @@ SqlRows execute_compiled_migration_sql(const CompiledMigrationSqlKey &,
 
 // A4 (V872-1): the metered history append of a successor session. Version, ID and digest come
 // from the sealed leaf entry; the ordinal must be the next version above the admitted head.
+// A fresh-store session (#1304 §8a FS5, admitted head 0) appends 1 ... N: v1-v22 from
+// sqlite_v22_catalog(), v23 from sqlite_v23_step_data() and the entries from the leaf.
 // The ID is an SQLite string literal with every ' doubled; the text is concatenated, never
 // rescanned by chained arg() calls. Ordinary SQL policy is not consulted and stays unchanged.
 SqlRows append_successor_history(const CompiledMigrationSqlKey &,
                                  const std::weak_ptr<SqliteWorkState> &ticket, qint32 ordinal) {
     auto state = live_work_state(ticket);
     state->require_successor();
+    const auto &v22 = sqlite_v22_catalog().steps;
+    const auto &v23 = sqlite_v23_step_data();
     const auto entries = sqlite_successor_catalog().entries;
-    const qint32 first = sqlite_v23_step_data().version + 1;
+    const qint32 first = *state->successor_head_ == 0 ? 1 : v23.version + 1;
     if (ordinal != state->successor_next_ || ordinal < first ||
-        ordinal - first >= static_cast<qint32>(entries.size()))
+        ordinal - v23.version > static_cast<qint32>(entries.size()))
         state->fail(WorkError::protocol_error);
-    const auto &entry = entries[static_cast<std::size_t>(ordinal - first)];
-    auto id = catalog_text(entry.id);
+    std::string_view literal_id, literal_digest;
+    if (ordinal <= static_cast<qint32>(v22.size())) {
+        const auto &step = v22[static_cast<std::size_t>(ordinal - 1)];
+        literal_id = step.id;
+        literal_digest = step.content_sha256_hex;
+    } else if (ordinal == v23.version) {
+        literal_id = v23.id;
+        literal_digest = v23.step_sha256_hex;
+    } else {
+        const auto &entry = entries[static_cast<std::size_t>(ordinal - v23.version - 1)];
+        literal_id = entry.id;
+        literal_digest = entry.step_sha256_hex;
+    }
+    auto id = catalog_text(literal_id);
     id.replace(u'\'', QStringLiteral("''"));
     const QString sql = QStringLiteral("INSERT INTO main.subathon_migration_history"
                                        "(version,migration_id,content_sha256) VALUES (") +
                         QString::number(ordinal) + QStringLiteral(",'") + id +
-                        QStringLiteral("',X'") + catalog_text(entry.step_sha256_hex) +
+                        QStringLiteral("',X'") + catalog_text(literal_digest) +
                         QStringLiteral("')");
     auto rows = state->execute_metered({sql, {}}, nullptr, [] {});
     ++state->successor_next_;
@@ -1211,8 +1248,8 @@ class SqliteWriter::Impl {
         const QString canonical = canonical_file(path);
         if (canonical.isEmpty())
             return StorageError::open_failed;
-        if (!take_writer_lease(canonical))
-            return StorageError::writer_already_open;
+        if (const auto leased = take_writer_lease(canonical); leased != StorageError::none)
+            return leased;
         lease_ = canonical;
         if (!connection_.open(canonical, false) ||
             !pragma_equals(connection_, "PRAGMA journal_mode=WAL", QString("wal")) ||
@@ -1315,7 +1352,8 @@ class SqliteWriter::Impl {
             return StorageError::not_open;
         if (active_ || !queue_.empty() || control_fault_ ||
             (fault != testing::WorkControlFault::lose_next_commit_ack &&
-             fault != testing::WorkControlFault::lose_next_rollback_ack))
+             fault != testing::WorkControlFault::lose_next_rollback_ack &&
+             fault != testing::WorkControlFault::lose_next_batch_rollback_ack))
             return StorageError::invalid_options;
         control_fault_ = fault;
         return StorageError::none;
@@ -1440,10 +1478,20 @@ class SqliteWriter::Impl {
         if (error == StorageError::none)
             error = control(connection_, "COMMIT");
         if (error != StorageError::none) {
-            if (control(connection_, "ROLLBACK") != StorageError::none) {
+            auto rolled_back = control(connection_, "ROLLBACK");
+            // Test seam (sqlite_writer_work_faults.hpp): only an armed fault turns the
+            // real successful ROLLBACK into one that is not established.
+            if (rolled_back == StorageError::none && control_fault_ &&
+                *control_fault_ == testing::WorkControlFault::lose_next_batch_rollback_ack) {
+                control_fault_.reset();
+                rolled_back = StorageError::sql_failure;
+            }
+            if (rolled_back != StorageError::none) {
                 // Unknown transaction state cannot admit further writes. Already
                 // admitted batches still receive an error through normal dispatch.
+                // The path lease latches (sqlite-writer-v1 correction 3).
                 stopping_ = true;
+                latch_writer_lease(lease_);
                 close();
             }
             return {error, {}};
@@ -1479,8 +1527,11 @@ class SqliteWriter::Impl {
         auto state = std::make_shared<detail::SqliteWorkState>(
             connection_, successor ? successor->successor_limits : keyed_limits.value_or(limits_),
             [this](detail::WorkControl operation) { return work_control(operation); },
+            // fail_close_: only make_unknown() calls it, for ordinary, successor and keyed work
+            // alike, so every uncertain outcome latches the path lease (correction 6).
             [this] {
                 stopping_ = true;
+                latch_writer_lease(lease_);
                 close();
             },
             catalog_.head, successor ? std::optional{successor->successor_head} : std::nullopt);
@@ -1536,10 +1587,16 @@ class SqliteWriter::Impl {
                         state = pending.v23_job(port);
                     } catch (...) {
                     }
+                    // A latched retire does not start shutting down (correction 8): this
+                    // object's own later open() reaches the lease check.
                     if (state == detail::V23OwnerState::committed_v23)
                         catalog_ = {23, MigrationReason::none};
                     else if (state == detail::V23OwnerState::retire)
                         close();
+                    else if (state == detail::V23OwnerState::retire_latched) {
+                        latch_writer_lease(lease_);
+                        close();
+                    }
                 }
                 pending.v23_fence.reset();
                 active_ = false;
@@ -1700,21 +1757,31 @@ MigrationAdmission detail::CatalogWriterAccess::successor_precheck(SqliteWriter 
     return {};
 }
 
-MigrationAdmission
-detail::CatalogWriterAccess::enqueue_successor(SqliteWriter &writer, StorageLimits session,
-                                               SqliteWriter::Work work,
-                                               SqliteWriter::WorkCompletion done) {
+MigrationAdmission detail::CatalogWriterAccess::enqueue_successor(
+    SqliteWriter &writer, StorageLimits session, SqliteWriter::Work work,
+    SqliteWriter::WorkCompletion done, std::optional<StorageLimits> fresh) {
     if (const auto refused = successor_precheck(writer); refused.error != StorageError::none)
         return refused;
     auto &impl = *writer.impl_;
     if (impl.catalog_.refusal != MigrationReason::none)
         return {StorageError::invalid_options, impl.catalog_.refusal};
-    // L5: admitted heads are exactly {23} plus each entry version; v22 stays with #609's owner.
     const auto head = impl.catalog_.head;
     const auto entries = sqlite_successor_catalog().entries;
-    if (head != sqlite_v23_step_data().version &&
-        std::ranges::none_of(entries, [head](const auto &e) { return e.version == head; }))
+    const auto v23 = sqlite_v23_step_data().version;
+    if (fresh) {
+        // §8a FS2: head 0 runs the fresh store and the compiled head N verifies only. Every other
+        // recognized head is a non-empty store, whose update stays with #855.
+        const auto n = entries.empty() ? v23 : entries.back().version;
+        if (head != 0 && head != n)
+            return {StorageError::invalid_options, MigrationReason::feature_not_implemented};
+        // FS6: the fresh allowance meters only the head-0 run; head N keeps §5's `session`.
+        if (head == 0)
+            session = *fresh;
+    } else if (head != v23 &&
+               std::ranges::none_of(entries, [head](const auto &e) { return e.version == head; })) {
+        // L5: admitted heads are exactly {23} plus each entry version; v22 stays with #609's owner.
         return {StorageError::invalid_options, MigrationReason::unsupported_version};
+    }
     if (!work || !done)
         return {StorageError::invalid_work, MigrationReason::none};
     // Pushed directly onto the empty queue, not through enqueue_work (K12).

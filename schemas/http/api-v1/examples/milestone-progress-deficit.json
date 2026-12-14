@@ -1,0 +1,21 @@
+{
+  "track_ref": "74",
+  "score_micro_points": "800000000",
+  "milestones": [
+    {
+      "milestone_ref": "61",
+      "target_micro_points": "1000000000"
+    },
+    {
+      "milestone_ref": "62",
+      "target_micro_points": "2000000000"
+    }
+  ],
+  "completed_count": "1",
+  "deficit_micro_points": "200000000",
+  "remaining_micro_points": "1200000000",
+  "interval": {
+    "earned_micro_points": "0",
+    "span_micro_points": "1000000000"
+  }
+}

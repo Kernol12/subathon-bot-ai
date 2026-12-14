@@ -100,7 +100,7 @@ identity remains unavailable.
    enumerates; the one added field is `Via`, counted occurrence by occurrence (ST l.171–172).
    An added `Connection` occurrence would need an ST revision, new SESSION-010 counts and a new
    expected head in every `tests/deployment_007` forwarding row (`edge_harness.py` l.42–43,
-   l.586–589). That is a change to a merged contract, outside this task.
+   l.591–594). That is a change to a merged contract, outside this task.
 3. (b) also costs one upstream dial per request (`dial_timeout` configured to 3 s, HT:216–221)
    and one application accept per request, with no reuse (GT:1052–1054, GT:1148–1151).
 4. (a) costs the edge's per-read bound on the upstream response body (§4 rows 8–9). The
@@ -141,9 +141,9 @@ after Go enforces the server write deadline fails (U12, U20).
 
 **Template and pin.** D1 as stated. `launch` gains no code. Passing the base template as
 CONFIG now refuses `config-unadmitted` (its rendering differs from the admitted one,
-`edge_admission.py` l.302–305).
+`edge_admission.py` l.307–310).
 
-**New check C12 in `ready`** (`_facts`, `edge_admission.py` l.425–449). Admitted upstream
+**New check C12 in `ready`** (`_facts`, `edge_admission.py` l.430–450). Admitted upstream
 transport members, `UPSTREAM_KEYS`, exactly these ten JSON keys: `protocol`, `versions`,
 `compression`, `dial_timeout`, `response_header_timeout`, `read_buffer_size`,
 `write_buffer_size`, `max_conns_per_host`, `write_timeout`, `max_response_header_size`.
@@ -159,7 +159,7 @@ transport members, `UPSTREAM_KEYS`, exactly these ten JSON keys: `protocol`, `ve
   `READ_TIMEOUT`, `read_timeout ` (trailing space), `read-timeout`, `readtimeout`; any other
   key; and a second `reverse_proxy` whose transport has such a key while the first is clean.
 - Order: C12 is placed directly after `C7` in the `checks` dict, so the fixed failure line
-  order becomes `… C6, C7, C12, servers, C1-C5, C11, h1` (README l.98–99 updated with it).
+  order becomes `… C6, C7, C12, servers, C1-C5, C11, h1` (README l.122–123 updated with it).
 - Unchanged: C6, C7, C1–C5 (the server `read_timeout` 15 s stays), K1–K6, A1, V1, L1–L3.
 
 **Tests the next stage writes or revises** (rows in §6):
@@ -292,8 +292,8 @@ Totals: 2 contracted (U16, U18), 14 observed (U1–U14), 5 unknown (U15, U17, U1
   only with `GetBody` (U15, unknown) and a client-sent `Idempotency-Key` or
   `X-Idempotency-Key` header, so K9 stays unknown. M l.170–171 describe the base template;
   for the D1 template id, D3 replaces them.
-- No change under `tools/` or `.github/`. Tests and implementation are separate tier A stages
-  of #1206; the tests stage writes the case table from §5–§6. #606 may then register the
-  producer with the D1 identity, after #1206's implementation and new admission merge (D3),
-  and #585 keeps its own gates. Full release scope, all seven integrations, the
-  three rate providers and the alternative proxy (#1068) stay required.
+- No change under `tools/`; under `.github/` only the routine enrolment of the new test module in its existing
+  CI job, and any change the owner decides. Tests and implementation are separate tier A stages of #1206; the
+  tests stage writes the case table from §5–§6. #606 may then register the producer with the D1 identity,
+  after #1206's implementation and new admission merge (D3), and #585 keeps its own gates. Full release scope,
+  all seven integrations, the three rate providers and the alternative proxy (#1068) stay required.

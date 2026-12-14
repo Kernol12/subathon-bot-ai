@@ -46,6 +46,32 @@ disposable work tree for each canary as a raw or percent-decoded whole token, an
 the alignment-stable inner base64 part at all three alignments. The app-side
 generation rows (AI I14/I17) stay with SESSION-010 and API-001.
 
+## #1206 bundled-edge upstream rows
+
+The rows of `docs/contracts/bundled-edge-upstream-v1.md` (§5 C12 and §6 E01–E17, D1 oracles
+only) are ordinary rows of the modules above and of a tenth module:
+
+- `test_edge_profile` V-up-rt: "`read_timeout` not a member" (it replaced "positive and
+  finite"); V-up-keys compares the transport's key set with `UPSTREAM_KEYS`;
+- `test_edge_gate` FACTS carries the C12 rows (E16 through S-pin, and the line order);
+- `test_edge_admission` `UpstreamAdmission`: E15, E16's base CONFIG and the E17 key rows on
+  the shipped `_facts` (pure, without Caddy);
+- `test_edge_upstream` (the tenth module, about four minutes, CTest timeout 900 s): behaviour
+  rows E01–E09 and E13, and E11's dispatch count, each on its own edge and a test upstream that
+  keeps connections open, delays its answer and records dispatches, connection identity and
+  closures.
+
+The tests stage T1 wrote these rows behind the default-OFF option
+`SUBATHON_BUILD_DEPLOYMENT_1206_T1`. The implementation stage removed that option, its
+`SUBATHON_DEPLOYMENT_1206_T1` variable (`edge_harness.T1206`) and the old expectations they
+replaced.
+
+Stated limits #1231–#1235 and the #1221 replay limit are asserted nowhere: no client final
+status for the timed 200 rows, no E10 or E12, of E11 only its dispatch count (no closure),
+and E16's `"0s"` only at `_facts`.
+
 Configure with `-DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
 -DSUBATHON_SESSION010_CADDY=<binary>` and run `ctest -L '^deployment-007$'`.
-The suite stays labelled `intentional-red` and outside CI until #593 enrols it.
+CI's native job runs these ten modules as required-success tests (`.github/workflows/ci.yml`,
+"Run required-success DEPLOYMENT-007 bundled Caddy edge tests (#593)"), after a count check
+of exactly ten.

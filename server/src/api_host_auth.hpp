@@ -6,6 +6,7 @@
 // Server-private: it names the SESSION-010 handoff. Implemented in api_host_auth.cpp
 // (library subathon_api_host_auth); testing::AuthAccess lives in test targets only.
 #pragma once
+#include "auth_budget.hpp"
 #include "session_ingress.hpp"
 
 #include <map>
@@ -24,6 +25,10 @@ class AuthAccess; // simulated producer/budget seams: test targets only (R4, R60
 class GuardedAccess;
 } // namespace testing
 } // namespace auth
+// SESSION-012 (#606): its own simulated password producer seam, #606 test targets only.
+namespace auth::testing {
+class BudgetAccess;
+} // namespace auth::testing
 // R5: IO-issued, move-only, inert. Names one live peer association; no authority.
 class AuthPeer final {
   public:
@@ -430,9 +435,39 @@ class AuthHost final {
     ~AuthHost();
     AuthHost(const AuthHost &) = delete;
     AuthHost &operator=(const AuthHost &) = delete;
-    // R5 with RC15: one synchronized step under the host lock. Any refusal reserves
-    // nothing. Without a password producer it answers unavailable (R4 interim).
+    // R5 with RC15: one synchronized step under the host lock. Route 1-A (#1129): after the
+    // thread check it takes the handoff's job handle once; it adopts this host's IO
+    // reservation on success, and returns a refusal the port recorded at the place of the
+    // check it replaces. Any refusal wipes and frees the job and releases the reservation
+    // before it returns, and reserves nothing else. Without a reserved job (and, in tests,
+    // without a simulated producer) it answers unavailable (R4 interim).
     AuthResult<AuthRequestHandle> try_begin_auth(AuthPeer, const si::Handoff &, AuthPurpose);
+    // Route 1-A (#1129; rebase part 2 §R4 step 3): this host's reservation port, which host
+    // composition passes to the SESSION-010 AUTH hook (no reverse dependency, C:499). Its
+    // reserve runs on the peer's IO owner: one step under the host lock that reserves the
+    // permit, the request and first-stage records (charging AuthLimits::control_bytes each)
+    // and the guarded job of max(length, 1) bytes, or refuses and reserves nothing. Once this
+    // host is gone it refuses stopping. Qt owner, any time; null off the owner.
+    std::shared_ptr<si::AuthReservationPort> reservation_port();
+    // SESSION-012 (#606), TB §3 and advisor 606.1 Q5: registers this host's one bundled-edge
+    // budget producer (auth_budget.hpp) with its admitted edge identity. Qt owner, cold:
+    // before Host::start, hence before listener registration. It refuses unavailable and
+    // changes nothing when a budget is already registered on this host (by this call or by
+    // the test-only simulated budget), when the host has started, or when an id is zero;
+    // wrong_thread off the owner. An earlier valid registration stays; with none, admission
+    // refuses unavailable (G4). try_begin_auth then fixes Q's T = min(D, H, R) once, at the
+    // G4 position after the password-size check: unknown D refuses unavailable, a failed Qt
+    // sample elapsed_unavailable, T - admission <= margin expired (606.1 Q8, 606.2).
+    AuthResult<BudgetRegistered> register_budget(EdgeIdentity);
+    // SESSION-012 (#606), TB §3: on the peer's IO owner, in the IO0 callback of Q's
+    // SESSION-010 release and before it returns, attaches Q's first-read observation to the
+    // inert token. It travels to Qt only in this host-private token state; try_begin_auth
+    // consumes it once. A token without one gives an unknown D (TB24).
+    // An attach off the peer's IO owner, after the IO0 release callback returned, or a second
+    // attach on the same token leaves the token with an unknown D, and neither keeps nor
+    // overwrites an earlier value (606.4 item 1). After the callback the producer step
+    // (attach_foundation_first_read) has no value to attach: take_first_read refuses there.
+    static void attach_first_read(AuthPeer &, FirstRead) noexcept;
     // API-014 Z1 (GE G1): the same host with the guarded composition bound before serving.
     AuthHost(Host &, session_policy::Policy &, AuthPorts, GuardedPorts);
     // GE G2: a network original through the same guarded admission as try_begin_auth; M1/M2
@@ -445,6 +480,7 @@ class AuthHost final {
     struct Impl;
     std::unique_ptr<Impl> impl_;
     friend class testing::AuthAccess;
+    friend class testing::BudgetAccess;
     friend class testing::GuardedAccess;
 };
 // Additive sink (R5, R600C-7); session_host::HandoffSink stays unchanged.

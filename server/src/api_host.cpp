@@ -1678,7 +1678,7 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
             e.snapshot.state = State::starting;
         }
         if (auto *composition = dynamic_cast<detail::TransportComposition *>(e.transport.get())) {
-            composition->configure(e.elapsed, l);
+            composition->configure(e.elapsed, l, e.options.public_routes);
             composition->bind_fatal(e.fatal_relay());
         }
         if (auto hook = std::exchange(e.before_writer_open, {}))
@@ -2400,7 +2400,8 @@ Result<AuthPeer> Ingress::auth_peer(const PeerLease &p) {
         return Failure::disconnected;
     try {
         return AuthPeer(std::make_unique<AuthPeer::Impl>(
-            AuthPeer::Impl{PeerLease(std::make_unique<PeerLease::Impl>(*p.impl_)), p.impl_->peer}));
+            AuthPeer::Impl{PeerLease(std::make_unique<PeerLease::Impl>(*p.impl_)), p.impl_->peer,
+                           p.impl_->peer->owner}));
     } catch (...) {
         return Failure::resource_limit;
     }

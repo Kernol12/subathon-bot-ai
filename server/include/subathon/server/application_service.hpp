@@ -142,6 +142,7 @@ class OriginalApplicationServiceNotImplemented final : public std::logic_error {
 namespace detail {
 class ApplicationReferenceReadState;
 class ContributionReviewAccess;
+class TimerCommandAccess;
 } // namespace detail
 struct ReferenceAuthorityRequest;
 struct ReferenceAuthorityResolution;
@@ -161,6 +162,7 @@ class ApplicationReferenceReadView final {
     RetainedLimits limits_{}; // Data survives revocation; no SQL capability is retained.
     friend class OriginalApplicationService;
     friend class detail::ContributionReviewAccess;
+    friend class detail::TimerCommandAccess;
 };
 
 struct ApplicationAccessAllowed {

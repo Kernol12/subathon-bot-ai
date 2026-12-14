@@ -149,12 +149,15 @@ struct State final : api_host::detail::AuthTurn, std::enable_shared_from_this<St
     // Test-only seam slots: empty in production (see the file comment). [Qt]
     std::function<std::optional<ProducedInput>(const si::Handoff &)> producer;
     std::function<std::optional<U64>()> budget; // absolute edge deadline, nanoseconds
+    // SESSION-012 (#606): the registered bundled-edge identity (register_budget). [Qt]
+    std::optional<EdgeIdentity> edge;
     std::function<void(std::span<const std::byte>)> release_observer;
     std::optional<StorageError> admission_fault;
     // Inspection counters. [host lock]
     U64 requests = 0, stage_records = 0, jobs = 0;
     U64 permit_acquisitions = 0, permit_releases = 0, stage_copy_bytes = 0;
     bool permit = false;
+    bool closed = false; // [host lock] the AuthHost is gone: its reservation port refuses
     // [Qt] the Qt owner's auth reads of the host's elapsed source (per-reader nonregression).
     std::optional<U64> qt_last;
     U64 next_request = 0, next_stage = 0;       // [host lock] nonwrapping; exhaustion refuses

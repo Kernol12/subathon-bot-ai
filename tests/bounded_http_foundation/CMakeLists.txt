@@ -167,6 +167,26 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
             LABELS "session-010-via;server;loopback" TIMEOUT 40)
     endif()
 
+    # API-013-PWD (#1129) route 1-A: the AUTH hook inside the real capture lane (rows A2-A6,
+    # B1-B5, C3-C5, C7, G1, G2, G4-G6), under its own label so the S3 count stays 37.
+    if(SUBATHON_BUILD_SESSION_INGRESS_AUTH_TESTS)
+        add_executable(session_010_auth_hook "${PROJECT_SOURCE_DIR}/tests/session_010/auth_hook_tests.cpp")
+        target_include_directories(session_010_auth_hook PRIVATE "${sbt_account_private}"
+            "${PROJECT_SOURCE_DIR}/server/src")
+        target_link_libraries(session_010_auth_hook PRIVATE ${sbt_bounded_http_producer}
+            subathon_session_resolution subathon_native_websocket_profile Sodium::Sodium
+            Drogon::Drogon Threads::Threads GTest::gtest_main)
+        target_link_options(session_010_auth_hook PRIVATE "LINKER:--wrap=crypto_generichash")
+        subathon_target_options(session_010_auth_hook)
+        set_target_properties(session_010_auth_hook PROPERTIES BUILD_RPATH "${sbt_drogon_root}/lib")
+        subathon_discover_gtests(session_010_auth_hook
+            LABELS "session-010-auth;server;loopback" TIMEOUT 40)
+    endif()
+
+    if(SUBATHON_BUILD_SESSION_012_STAGE1) # SESSION-012 (#606) T2, default OFF
+        add_subdirectory("${PROJECT_SOURCE_DIR}/tests/session_012" session_012)
+    endif()
+
     if(SUBATHON_BUILD_SESSION_HOST_S4_TESTS)
         add_executable(session_010_host_composition
             "${PROJECT_SOURCE_DIR}/tests/session_010/session_010_host_composition.cpp")
@@ -181,4 +201,23 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
         subathon_discover_gtests(session_010_host_composition
             LABELS "session-010-s4;acceptance;server;loopback" TIMEOUT 40)
     endif()
+endif()
+
+# #1338 (correction 21): public reply profile and route pool rows, one process per case.
+if(SUBATHON_BUILD_BOUNDED_HTTP_PUBLIC_PROFILE_TESTS)
+    if(NOT sbt_bounded_http_successor OR NOT TARGET subathon_bounded_http_development OR
+       NOT sbt_bounded_http_producer STREQUAL "subathon_bounded_http_development")
+        message(FATAL_ERROR "The public reply profile requires the actual successor foundation target")
+    endif()
+    if(NOT TARGET GTest::gtest_main)
+        include("${PROJECT_SOURCE_DIR}/cmake/GoogleTestDependency.cmake")
+    endif()
+    include(GoogleTest)
+    add_executable(bounded_http_public_profile public_profile_tests.cpp)
+    target_link_libraries(bounded_http_public_profile PRIVATE ${sbt_bounded_http_producer}
+        subathon_native_websocket_profile Drogon::Drogon Threads::Threads GTest::gtest_main)
+    subathon_target_options(bounded_http_public_profile)
+    set_target_properties(bounded_http_public_profile PROPERTIES BUILD_RPATH "${sbt_drogon_root}/lib")
+    subathon_discover_gtests(bounded_http_public_profile
+        LABELS "bounded-http-public-profile;acceptance;server;loopback" TIMEOUT 40)
 endif()

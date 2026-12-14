@@ -22,6 +22,7 @@ option(SUBATHON_BUILD_STORAGE_003_STAGE1 "Build the reviewed STORAGE-003 structu
 option(SUBATHON_BUILD_API_036_STAGE1 "Build the API-036 acceptance suites" OFF)
 option(SUBATHON_BUILD_API_040_STAGE1 "Build the API-040 ordered-peer acceptance tests (with the api-host suite)" OFF)
 option(SUBATHON_BUILD_API_013_STAGE1 "Build the API-013 auth continuation acceptance tests (with the api-host suite)" OFF)
+option(SUBATHON_BUILD_SESSION_012_STAGE1 "Build the SESSION-012 auth-route transport budget tests (with the api-host suite)" OFF)
 option(SUBATHON_BUILD_API_014_STAGE1 "Build the API-014 guarded enrollment/recovery tests stage (with the API-013 suite)" OFF)
 option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (milestones stays intentional red until RULES-009)" OFF)
 option(SUBATHON_BUILD_RATES_009_STAGE1 "Build the RATES-009 T1 and T1b exact valuation suites (needs the rule-simulator suite)" OFF)
@@ -39,6 +40,7 @@ option(SUBATHON_BUILD_SESSION_TRANSPORT_STAGE1 "Build the SESSION-010 S1 intenti
 option(SUBATHON_BUILD_SESSION_POLICY_S2_TESTS "Build the opt-in SESSION-010 S2 policy tests (requires session-resolution suite)" OFF)
 option(SUBATHON_BUILD_SESSION_INGRESS_S3_TESTS "Build the opt-in SESSION-010 S3 ingress binding intentional-red tests (requires account-capture suite)" OFF)
 option(SUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS "Build the opt-in DEPLOYMENT-007 I23 Via intentional-red tests (requires account-capture suite)" OFF)
+option(SUBATHON_BUILD_SESSION_INGRESS_AUTH_TESTS "Build the opt-in API-013-PWD (#1129) AUTH hook tests on the capture lane (requires account-capture suite)" OFF)
 option(SUBATHON_BUILD_SESSION_HOST_S4_TESTS "Build the opt-in SESSION-010 S4 host composition tests (requires account-capture suite)" OFF)
 option(SUBATHON_BUILD_DEPLOYMENT_007_TESTS "Register the DEPLOYMENTTEST-007 bundled Caddy edge tests (needs SUBATHON_SESSION010_CADDY)" OFF)
 option(SUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE "Build the ACCT-007 Qt acceptance suite explicitly" OFF)
@@ -98,7 +100,8 @@ if(BUILD_TESTING AND (SUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE
         OR SUBATHON_BUILD_MODIFIER_CAPTURE_TESTS
         OR SUBATHON_BUILD_RATE_CREDENTIALS_TESTS OR SUBATHON_BUILD_API_031_TESTS OR SUBATHON_BUILD_API_029_TESTS
         OR SUBATHON_BUILD_API_030_TESTS OR SUBATHON_BUILD_API_030_STAGE1
-        OR SUBATHON_BUILD_API_034_TESTS OR SUBATHON_BUILD_API_006_TESTS))
+        OR SUBATHON_BUILD_API_034_TESTS OR SUBATHON_BUILD_API_006_TESTS
+        OR SUBATHON_BUILD_API_004_TESTS))
     find_package(Qt6 6.12 REQUIRED COMPONENTS Core Sql Test)
 else()
     find_package(Qt6 6.12 QUIET COMPONENTS Core OPTIONAL_COMPONENTS Sql)
@@ -225,7 +228,7 @@ if(BUILD_TESTING AND (SUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE
         OR SUBATHON_BUILD_API_031_TESTS OR SUBATHON_BUILD_API_029_TESTS
         OR SUBATHON_BUILD_API_030_TESTS OR SUBATHON_BUILD_API_030_STAGE1
         OR SUBATHON_BUILD_API_034_TESTS OR SUBATHON_BUILD_API_006_TESTS
-        OR SUBATHON_BUILD_DESKTOP_CLIENT_TESTS))
+        OR SUBATHON_BUILD_API_004_TESTS OR SUBATHON_BUILD_DESKTOP_CLIENT_TESTS))
     add_subdirectory(tests/qt)
 endif()
 add_custom_target(check-project
