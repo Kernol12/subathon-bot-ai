@@ -314,21 +314,15 @@ struct Completion final : AuthCompletion {
     AuthResult<Admitted> finish_auth(ReplyKind, OwnedReply) override;
     AuthResult<std::uint64_t> try_stage(StageKind, std::span<const std::byte>) override;
 };
-// One auth stage (R1): an Engine record entering in the host's one-at-a-time order.
-struct Stage final : api_host::detail::AuthStage, std::enable_shared_from_this<Stage> {
+// One stage record (R1): an Engine record entering in the host's one-at-a-time order. The
+// API-013 Stage and the API-014 guarded stage (GE G9) share its entry and accounting.
+struct StageCore : api_host::detail::AuthStage, std::enable_shared_from_this<StageCore> {
     std::shared_ptr<State> s;
     std::shared_ptr<Request> q;
-    std::shared_ptr<AuthStageDispatcher> d;
-    StageKind kind{};
     U64 id = 0, copies = 0;
     std::optional<CommandHandle> handle;
     bool resolved = false; // [host lock] left the stage-record and copy counters
     bool settled = false;  // C:182: the once-only settlement latch, claimed before the call
-    // Facts of the body, recorded on the writer's (Qt) owner.
-    bool compared = false, comparing = false, installation_comparing = false;
-    bool failed = false, stale = false;
-    Envelope envelope = Envelope::absent;
-    std::optional<OwnedReply> reply;
     // [host lock] C:74 counts a stage record while queued, active and completing; its control
     // bytes (C:78) leave with it (R1).
     void resolve_locked(Engine &e) {
@@ -345,10 +339,26 @@ struct Stage final : api_host::detail::AuthStage, std::enable_shared_from_this<S
         if (q->live_stages)
             --q->live_stages;
     }
-    QVariant body(SqliteWorkContext);
-    void complete(SqliteWorkResult);
+    virtual QVariant body(SqliteWorkContext) = 0;
+    virtual void complete(SqliteWorkResult) = 0;
+};
+// One API-013 auth stage.
+struct Stage final : StageCore {
+    std::shared_ptr<AuthStageDispatcher> d;
+    StageKind kind{};
+    // Facts of the body, recorded on the writer's (Qt) owner.
+    bool compared = false, comparing = false, installation_comparing = false;
+    bool failed = false, stale = false;
+    Envelope envelope = Envelope::absent;
+    std::optional<OwnedReply> reply;
+    QVariant body(SqliteWorkContext) override;
+    void complete(SqliteWorkResult) override;
 };
 
+AuthResult<std::uint64_t> post_record(const std::shared_ptr<State> &s,
+                                      const std::shared_ptr<Request> &q,
+                                      const std::shared_ptr<StageCore> &stage,
+                                      std::span<const std::byte> payload);
 // try_stage on the handle or in a completion (C:212, C:226; RC20 first).
 AuthResult<std::uint64_t> post_stage(const std::shared_ptr<State> &s,
                                      const std::shared_ptr<Request> &q, StageKind k,
@@ -360,13 +370,22 @@ AuthResult<std::uint64_t> post_stage(const std::shared_ptr<State> &s,
     const auto kind = static_cast<std::size_t>(k);
     if (kind >= 6 || !s->purposes.at(q->purpose).kinds[kind])
         return AuthFailure::unavailable;
+    auto stage = std::make_shared<Stage>();
+    stage->d = s->purposes.at(q->purpose).dispatcher; // bound once at construction
+    stage->kind = k;
+    return post_record(s, q, stage, payload);
+}
+// The stage record's reservation and post, shared by both stage kinds (C:212, C:226).
+AuthResult<std::uint64_t> post_record(const std::shared_ptr<State> &s,
+                                      const std::shared_ptr<Request> &q,
+                                      const std::shared_ptr<StageCore> &stage,
+                                      std::span<const std::byte> payload) {
     const auto e = s->engine.lock();
     if (!e)
         return AuthFailure::unavailable;
     e->consume_host_stop();
     const bool is_current = current(*s, *q);
     const auto now = sample_qt(*s, *e);
-    auto stage = std::make_shared<Stage>();
     {
         std::lock_guard lock(e->host_mutex());
         if (auto f = gates_locked(*s, *e, *q, is_current, now))
@@ -394,8 +413,6 @@ AuthResult<std::uint64_t> post_stage(const std::shared_ptr<State> &s,
             deadline = std::min(deadline, q->pipeline_deadline);
         stage->s = s;
         stage->q = q;
-        stage->d = s->purposes.at(q->purpose).dispatcher;
-        stage->kind = k;
         stage->copies = copies;
         stage->id = s->next_stage + 1;
         if (!e->post_stage_locked(q->peer, stage, deadline, q->lease_deadline, payload,
@@ -415,7 +432,7 @@ AuthResult<std::uint64_t> post_stage(const std::shared_ptr<State> &s,
     return stage->id;
 }
 
-void Stage::enter(CommandHandle h) {
+void StageCore::enter(CommandHandle h) {
     handle.emplace(std::move(h));
     const auto e = s->engine.lock();
     if (!e)
@@ -443,7 +460,7 @@ void Stage::enter(CommandHandle h) {
         resolve_locked(*e);
     }
 }
-void Stage::denied(Failure f) noexcept {
+void StageCore::denied(Failure f) noexcept {
     const auto e = s->engine.lock();
     if (!e)
         return;
