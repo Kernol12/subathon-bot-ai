@@ -435,6 +435,17 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
+# STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution
+# on the v22 slot), run as keyed-recovery works on the controlled writer.
+if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_application_service)
+    add_library(subathon_keyed_recovery_store STATIC EXCLUDE_FROM_ALL src/keyed_recovery_store.cpp)
+    target_include_directories(subathon_keyed_recovery_store PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_keyed_recovery_store PUBLIC
+        subathon_sqlite_writer subathon_sqlite_application_bundle subathon_downtime_recovery
+        PRIVATE subathon_original_application_service)
+    subathon_target_options(subathon_keyed_recovery_store)
+endif()
+
 if(TARGET Drogon::Drogon)
     set(sbt_native_source "${CMAKE_CURRENT_SOURCE_DIR}/src/native_websocket_profile.cpp")
     if(sbt_bounded_http_successor)
