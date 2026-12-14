@@ -423,6 +423,18 @@ if(TARGET subathon_sqlite_account_sessions AND TARGET subathon_session_resolutio
     subathon_target_options(subathon_timer_command_authority)
 endif()
 
+# CONFIG (#1305): the MVP server file. Decode and validation, retention inside a caller-owned
+# writer work and the production TimerStartSource. The RCF1 codec is API-036's.
+if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_review)
+    add_library(subathon_server_file_configuration STATIC EXCLUDE_FROM_ALL
+        src/server_file_configuration.cpp src/server_file_json.cpp)
+    target_include_directories(subathon_server_file_configuration PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_server_file_configuration PUBLIC
+        subathon_timer_command_authority subathon_contribution_review
+        subathon_sqlite_retained_context subathon_rule_definition subathon_exact_numeric)
+    subathon_target_options(subathon_server_file_configuration)
+endif()
+
 # STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution
 # on the v22 slot), run as keyed-recovery works on the controlled writer.
 if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_application_service)

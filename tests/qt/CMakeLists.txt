@@ -800,6 +800,16 @@ if(SUBATHON_BUILD_SESSION_018_TESTS)
     add_subdirectory(session_018)
 endif()
 
+# CONFIG (#1305, default OFF; the CI qt job turns it on): the MVP server file, decode and store
+# suites. The store suite reuses the SESSION-018 store fixture.
+option(SUBATHON_BUILD_CONFIG_1305_TESTS "Build the CONFIG server-file suites" OFF)
+if(SUBATHON_BUILD_CONFIG_1305_TESTS)
+    if(NOT TARGET subathon_server_file_configuration OR NOT TARGET subathon_sqlite_v23_rebuild_support)
+        message(FATAL_ERROR "CONFIG-1305 tests need the Qt SQL account-session libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(config_1305)
+endif()
+
 # STORAGE-041 (#835, default OFF; the CI qt job turns it on): the keyed recovery store, the
 # examples and §16 rows of contract C1 (C1a admission, C1b resolution and restore).
 option(SUBATHON_BUILD_STORAGE_041_TESTS "Build the STORAGE-041 keyed recovery store suites" OFF)
