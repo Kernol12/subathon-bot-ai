@@ -567,6 +567,7 @@ jobs:
           -DSUBATHON_BUILD_RATE_CATALOG_ENROLLMENT_STAGE1=ON
           -DSUBATHON_BUILD_API_036_STAGE1=ON
           -DSUBATHON_BUILD_TWITCH_001_STAGE1=ON
+          -DSUBATHON_BUILD_TWITCH_001C=ON
           -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
           -DSUBATHON_BUILD_PERM_1083_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
@@ -901,6 +902,13 @@ jobs:
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
+      - name: Run and count the TWITCH-001c HttpPort adapter rows (#1118)
+        # One run per EXAMPLES.md row against the in-process TLS loopback peer; the certificate
+        # fixture is not counted (-FA) but runs first for every row.
+        run: |
+          count="$(ctest --preset sqlite-reference-capture-debug -N -L '^twitch-001c$' -FA '.*' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 40 || { echo "Expected exactly 40 TWITCH-001c rows, found $count"; exit 1; }
+          ctest --preset sqlite-reference-capture-debug -L '^twitch-001c$' --output-on-failure --no-tests=error
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run command-bound award port acceptance
