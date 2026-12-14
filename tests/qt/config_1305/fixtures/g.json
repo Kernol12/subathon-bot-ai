@@ -1,0 +1,83 @@
+{
+  "format": "subathon-server-file",
+  "revision": 1,
+  "currency": "EUR",
+  "timer": {
+    "timer_ref": "main",
+    "initial_main_ms": 3600000,
+    "maximum_main_ms": 7200000,
+    "end_mode": "immediate",
+    "grace_duration_ms": 0,
+    "grace_reuse": "shared",
+    "hard_end_utc_ms": 1800000000000
+  },
+  "providers": {
+    "streamelements": {
+      "settlement_policy": "require_settlement_review"
+    }
+  },
+  "milestones": {
+    "track_ref": "track",
+    "targets": []
+  },
+  "rules": {
+    "maximum_chain_depth": 4294967295,
+    "maximum_generated_events": 1,
+    "definitions": [
+      {
+        "rule_ref": "tip",
+        "version_ref": "7",
+        "name": "Tip",
+        "description": "",
+        "enabled": false,
+        "priority": -5,
+        "exclusive_group_ref": "money",
+        "excluded_rule_refs": [ "other" ],
+        "common_condition": [
+          { "any": [ 1, 2 ] },
+          { "text": { "field": "provider", "op": "equal", "value": "streamelements" } },
+          { "not": 3 },
+          { "flag": { "field": "paused", "op": "equal", "value": true } }
+        ],
+        "triggers": [
+          {
+            "kind": "payment_received",
+            "condition": [
+              { "all": [ 1, 2, 3, 4, 5, 6 ] },
+              { "money": { "field": "source_amount", "op": "at_least", "amount": "5.00", "currency": "EUR" } },
+              { "payment_evidence": { "value": "confirmed", "op": "equal" } },
+              { "integer": { "field": "main_remaining_ms", "op": "less", "value": -1 } },
+              { "actor": { "provider": "streamelements", "source_account": "acct", "actor_id": "fan", "op": "not_equal" } },
+              { "timer_lifecycle": { "value": "active", "op": "equal" } },
+              { "countdown_phase": { "value": "grace", "op": "not_equal" } }
+            ]
+          },
+          {
+            "kind": "cheer",
+            "condition": [
+              { "count": { "field": "bits", "op": "greater", "value": 18446744073709551615 } }
+            ]
+          },
+          {
+            "kind": "timer_expiry",
+            "condition": [
+              { "timer_transition": { "value": "hard_end_reached", "op": "equal" } }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "action_ref": "time",
+            "version_ref": "1",
+            "delta": { "unit": "milliseconds", "target_ref": "main", "fixed": "-1.5" }
+          },
+          {
+            "action_ref": "points",
+            "version_ref": "1",
+            "delta": { "unit": "micro_points", "target_ref": "track", "fixed": "2500000" }
+          }
+        ]
+      }
+    ]
+  }
+}
