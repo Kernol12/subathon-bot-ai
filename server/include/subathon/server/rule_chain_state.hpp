@@ -130,6 +130,7 @@ struct UnitEffects {
     std::vector<ApplicationEffect> effects;      // request_ordinal 1..N, same order.
     std::vector<core::TimerTransition> transitions;
     ApplicationStateSnapshot after; // Its token is set by the host.
+    bool hold = false;              // #1336: the owner cannot give this unit's cut.
 };
 // Host (rule_chain_host.cpp write_operation): when unit_effects() has requests, base_token must
 // equal the head it reads (else conflict); the plan revision carries the requests, and the bundle
