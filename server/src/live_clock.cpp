@@ -1,36 +1,568 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1328 STORAGE-003b live clock runtime: the contract is live_clock.hpp and rows RT1-RT20 of
-// tests/qt/storage_836/EXAMPLES.md. Tests stage: stubs that compile and do nothing useful.
+// tests/qt/storage_836/EXAMPLES.md. The clock's state lives in one State object on the owner
+// thread; every store completion and every wake holds it weakly, so a destroyed clock ignores
+// late completions.
 #include "live_clock.hpp"
 
+#include "clock_head_move_p.hpp"
+
 #include <QTimer>
+#include <algorithm>
+#include <chrono>
+#include <deque>
+#include <limits>
+#include <stdexcept>
+#include <subathon/core/pause_policy.hpp>
+#include <subathon/core/timer_lifecycle.hpp>
 
 namespace subathon::server::detail {
+namespace {
+constexpr std::size_t journal_cap = 1024; // N13
 
-struct LiveClock::State {};
+// The ref of one entropy read: its 32 bytes as 64 lowercase hex characters.
+std::optional<std::string> fresh_ref(ReferenceEntropy &entropy) {
+    const auto read = entropy.read32();
+    if (read.error != ReferenceEntropyError::none || read.received != read.bytes.size())
+        return std::nullopt;
+    static constexpr char digits[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(64);
+    for (const auto b : read.bytes) {
+        out += digits[b >> 4];
+        out += digits[b & 0x0f];
+    }
+    return out;
+}
 
-QtLiveScheduler::QtLiveScheduler() = default;
+// The writer's report of a body that rolled back by itself: the read's success.
+bool read_ok(const LiveReadOutcome &o) {
+    return o.transaction == TransactionOutcome::rolled_back && o.error == WorkError::not_committed;
+}
+} // namespace
+
+// ---- QtLiveScheduler ----
+QtLiveScheduler::QtLiveScheduler() : timer_(std::make_unique<QTimer>()) {
+    timer_->setSingleShot(true);
+    timer_->setTimerType(Qt::PreciseTimer); // N11
+    QObject::connect(timer_.get(), &QTimer::timeout, [this] {
+        auto wake = std::move(wake_);
+        wake_ = nullptr;
+        if (wake)
+            wake();
+    });
+}
 QtLiveScheduler::~QtLiveScheduler() = default;
-void QtLiveScheduler::arm(std::int64_t, std::function<void()>) {}
-void QtLiveScheduler::cancel() {}
+void QtLiveScheduler::arm(std::int64_t delay_ms, std::function<void()> wake) {
+    wake_ = std::move(wake);
+    // A delay beyond QTimer's int range wakes early; the wake rule then re-arms (N6).
+    const auto delay = std::clamp<std::int64_t>(delay_ms, 0, std::numeric_limits<int>::max());
+    timer_->start(std::chrono::milliseconds(delay));
+}
+void QtLiveScheduler::cancel() {
+    timer_->stop();
+    wake_ = nullptr;
+}
 
-LiveClock::LiveClock(SqliteWriter &, LiveClockPorts) : state_(std::make_shared<State>()) {}
-LiveClock::~LiveClock() = default;
-void LiveClock::enter() {}
+// ---- LiveClock ----
+struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
+    // One observation the clock issued: its ref, lineage and monotonic reading (N3, N13).
+    struct Issued {
+        std::string observation_ref, lineage;
+        std::int64_t monotonic_ms{0};
+    };
+
+    State(SqliteWriter &w, LiveClockPorts p) : writer(w), ports(std::move(p)) {}
+
+    SqliteWriter &writer;
+    LiveClockPorts ports;
+    bool entered{false};
+    std::optional<LiveUnavailable> unavailable{LiveUnavailable::not_started};
+    // The running cut.
+    std::string head_token, lineage;
+    qint64 revision{0}, cadence_ms{0};
+    bool reread{false};       // the head was adopted in project(): read the revision first (N14)
+    std::int64_t anchor_m{0}; // the monotonic reading of the head's anchor (elapsed base)
+    std::int64_t ack_m{0};    // the monotonic reading of the last acknowledged write (N7)
+    std::optional<core::TimerClockStep> step; // the durable heartbeat since the anchor
+    core::TimerState timer;
+    core::PauseState pause;
+    LiveConfig config;
+    std::optional<std::int64_t> last_m; // the last monotonic reading
+    std::deque<Issued> journal;
+
+    bool latched() const {
+        return unavailable && *unavailable != LiveUnavailable::not_started &&
+               *unavailable != LiveUnavailable::entering;
+    }
+    // Stops the clock visibly: nothing is armed or written afterwards (N5).
+    void latch(LiveUnavailable why) {
+        unavailable = why;
+        ports.scheduler.cancel();
+    }
+    // One sample; a failed sampler or a decreasing monotonic reading latches unqualified.
+    std::optional<ReferenceClockSample> sample() {
+        const auto result = ports.sampler.sample();
+        const auto *s = std::get_if<ReferenceClockSample>(&result);
+        if (!s || (last_m && s->monotonic_ms < *last_m)) {
+            latch(LiveUnavailable::unqualified);
+            return std::nullopt;
+        }
+        last_m = s->monotonic_ms;
+        return *s;
+    }
+    // A fresh ref; an entropy failure leaves no qualified observation (unqualified).
+    std::optional<std::string> ref() {
+        auto r = fresh_ref(ports.entropy);
+        if (!r)
+            latch(LiveUnavailable::unqualified);
+        return r;
+    }
+    void record(std::string observation_ref, std::string issued_lineage, std::int64_t m) {
+        journal.push_back({std::move(observation_ref), std::move(issued_lineage), m});
+        if (journal.size() > journal_cap)
+            journal.pop_front();
+    }
+    // The journal entry of the observation that produced `head`, if this clock issued it.
+    std::optional<Issued> issued(const ApplicationStateSnapshot &head) const {
+        const auto decoded = clock_head::decode_sas1(head.envelope.document);
+        if (!decoded)
+            return std::nullopt;
+        for (const auto &entry : journal)
+            if (entry.observation_ref == decoded->clock.observation_ref)
+                return entry;
+        return std::nullopt;
+    }
+    std::weak_ptr<State> weak() { return weak_from_this(); }
+
+    // ---- Cadence (N6, N7) ----
+    void arm() {
+        if (unavailable || timer.lifecycle != core::TimerLifecycle::Active) {
+            ports.scheduler.cancel();
+            return;
+        }
+        const auto now = sample();
+        if (!now)
+            return;
+        std::optional<std::int64_t> delay;
+        if (pause.reasons.empty())
+            delay = ack_m + cadence_ms - now->monotonic_ms;
+        if (const auto &end = config.config.hard_end_utc_ms) {
+            const auto until = *end - now->utc_ms;
+            delay = delay ? std::min(*delay, until) : until;
+        }
+        if (!delay) {
+            ports.scheduler.cancel();
+            return;
+        }
+        ports.scheduler.arm(std::max<std::int64_t>(0, *delay), [w = weak()] {
+            if (const auto s = w.lock())
+                s->wake();
+        });
+    }
+    void rearm_after_cadence() {
+        ports.scheduler.arm(cadence_ms, [w = weak()] {
+            if (const auto s = w.lock())
+                s->wake();
+        });
+    }
+    void wake() {
+        if (unavailable)
+            return;
+        if (reread) {
+            resync([this] { arm(); });
+            return;
+        }
+        const auto now = sample();
+        if (!now)
+            return;
+        const auto &end = config.config.hard_end_utc_ms;
+        if (now->monotonic_ms < ack_m + cadence_ms && !(end && now->utc_ms >= *end)) {
+            arm(); // early: re-arm without a write (RT16)
+            return;
+        }
+        const auto observation = ref();
+        if (!observation)
+            return;
+        LiveClockStore::CheckpointRequest request{
+            {head_token, revision},
+            config,
+            {*observation, lineage, now->utc_ms, now->monotonic_ms - anchor_m}};
+        const auto admitted = LiveClockStore::checkpoint(writer, std::move(request),
+                                                         [w = weak(), at = *now](LiveOutcome o) {
+                                                             if (const auto s = w.lock())
+                                                                 s->checkpointed(o, at);
+                                                         });
+        refused_admission(admitted);
+    }
+    // Writer busy or queue_full only re-arm; any other admission refusal stops (N5).
+    void refused_admission(StorageError e) {
+        if (e == StorageError::none)
+            return;
+        if (e == StorageError::busy || e == StorageError::queue_full)
+            rearm_after_cadence();
+        else
+            latch(LiveUnavailable::stopped);
+    }
+    // A write's acknowledged outcome: heartbeat keeps a step; semantic moves the anchor.
+    void acknowledged(const LiveOutcome &o, const ReferenceClockSample &at) {
+        journal.clear(); // N13
+        ack_m = at.monotonic_ms;
+        if (o.write == LiveWrite::heartbeat) {
+            step = core::TimerClockStep{at.monotonic_ms - anchor_m, at.utc_ms, false};
+            return;
+        }
+        head_token = o.head->token;
+        revision = o.revision;
+        timer = o.head->timer;
+        anchor_m = at.monotonic_ms;
+        step.reset();
+    }
+    void checkpointed(const LiveOutcome &o, const ReferenceClockSample &at) {
+        if (latched())
+            return;
+        if (o.transaction == TransactionOutcome::committed && o.head) {
+            acknowledged(o, at);
+            arm();
+            return;
+        }
+        // none: a pause reason was active and nothing was written.
+        if (o.transaction == TransactionOutcome::rolled_back &&
+            o.error == WorkError::not_committed && o.refused == LiveRefusal::none) {
+            arm();
+            return;
+        }
+        unacknowledged(o, [this] { arm(); });
+    }
+    // A refusal or a writer failure (N5): stale cuts resync; busy re-arms; others stop.
+    void unacknowledged(const LiveOutcome &o, std::function<void()> then) {
+        if (o.refused == LiveRefusal::stale_head || o.refused == LiveRefusal::stale_revision) {
+            resync(std::move(then));
+            return;
+        }
+        if (o.transaction != TransactionOutcome::outcome_unknown && o.error == WorkError::busy &&
+            o.refused == LiveRefusal::none) {
+            rearm_after_cadence();
+            return;
+        }
+        if (o.refused == LiveRefusal::review_pending) {
+            latch(LiveUnavailable::review_pending);
+            return;
+        }
+        latch(LiveUnavailable::stopped);
+    }
+
+    // ---- Resync: one read, then the clock's own head or a journal hit (N3, N4) ----
+    void resync(std::function<void()> then) {
+        unavailable = LiveUnavailable::entering;
+        const auto admitted =
+            LiveClockStore::read(writer, [w = weak(), then = std::move(then)](LiveReadOutcome o) {
+                if (const auto s = w.lock())
+                    s->resynced(o, then);
+            });
+        if (admitted != StorageError::none)
+            latch(LiveUnavailable::stopped);
+    }
+    void resynced(const LiveReadOutcome &o, const std::function<void()> &then) {
+        if (latched())
+            return;
+        if (!read_ok(o)) {
+            latch(LiveUnavailable::stopped);
+            return;
+        }
+        if (!o.cut || o.cut->head.timer.lifecycle == core::TimerLifecycle::Ready) {
+            unavailable = LiveUnavailable::not_started;
+            ports.scheduler.cancel();
+            return;
+        }
+        const auto &cut = *o.cut;
+        if (cut.pending) {
+            latch(LiveUnavailable::review_pending);
+            return;
+        }
+        if (cut.head.token != head_token) {
+            const auto entry = issued(cut.head);
+            // A head this clock did not observe, or one with a heartbeat it did not write.
+            if (!entry || cut.heartbeat || cut.clock_lineage != entry->lineage) {
+                latch(LiveUnavailable::reanchor_required);
+                return;
+            }
+            head_token = cut.head.token;
+            lineage = entry->lineage;
+            anchor_m = ack_m = entry->monotonic_ms;
+            step.reset();
+            journal.clear(); // N13: an adopted head
+        } else {
+            if (cut.clock_lineage != lineage) {
+                latch(LiveUnavailable::reanchor_required);
+                return;
+            }
+            step = cut.heartbeat;
+        }
+        const auto resolved = ports.config(cut.head.configuration_ref);
+        if (!resolved) {
+            latch(LiveUnavailable::configuration);
+            return;
+        }
+        config = *resolved;
+        revision = cut.revision;
+        cadence_ms = cut.cadence_ms;
+        pause = cut.pause;
+        timer = cut.head.timer;
+        reread = false;
+        unavailable.reset();
+        then();
+    }
+
+    // ---- Entry (D7, 836.1 D10, N9, N10) ----
+    void enter() {
+        if (entered)
+            return;
+        entered = true;
+        unavailable = LiveUnavailable::entering;
+        const auto admitted = LiveClockStore::read(writer, [w = weak()](LiveReadOutcome o) {
+            if (const auto s = w.lock())
+                s->entry_read(o);
+        });
+        if (admitted != StorageError::none)
+            latch(LiveUnavailable::stopped);
+    }
+    void entry_read(const LiveReadOutcome &o) {
+        if (latched())
+            return;
+        if (!read_ok(o)) {
+            latch(LiveUnavailable::stopped);
+            return;
+        }
+        if (!o.cut || o.cut->head.timer.lifecycle == core::TimerLifecycle::Ready) {
+            unavailable = LiveUnavailable::not_started;
+            return;
+        }
+        const auto cut = *o.cut;
+        if (cut.pending) {
+            latch(LiveUnavailable::review_pending);
+            return;
+        }
+        const auto resolved = ports.config(cut.head.configuration_ref);
+        if (!resolved) {
+            latch(LiveUnavailable::configuration);
+            return;
+        }
+        const auto now = sample();
+        if (!now)
+            return;
+        const auto new_lineage = ref();
+        const auto observation = new_lineage ? ref() : std::nullopt;
+        if (!observation)
+            return;
+        LiveClockStore::AnchorRequest request{{cut.head.token, cut.revision},
+                                              *resolved,
+                                              {*observation, *new_lineage, now->utc_ms, 0},
+                                              core::DowntimePolicy::Freeze};
+        const auto admitted = LiveClockStore::anchor(
+            writer, std::move(request),
+            [w = weak(), at = *now, anchored_lineage = *new_lineage](LiveOutcome a) {
+                if (const auto s = w.lock())
+                    s->anchored(a, at, anchored_lineage);
+            });
+        if (admitted != StorageError::none)
+            latch(LiveUnavailable::stopped);
+    }
+    // After the anchor's COMMIT its sample is the head's anchor. One read then gives the slot
+    // pause that Freeze left, and the clock arms (Finished heads arm nothing).
+    void anchored(const LiveOutcome &o, const ReferenceClockSample &at,
+                  const std::string &anchored_lineage) {
+        if (latched())
+            return;
+        if (o.transaction != TransactionOutcome::committed || !o.head) {
+            latch(o.refused == LiveRefusal::review_pending ? LiveUnavailable::review_pending
+                                                           : LiveUnavailable::stopped);
+            return;
+        }
+        lineage = anchored_lineage;
+        acknowledged(o, at);
+        resync([this] { arm(); });
+    }
+
+    // ---- Start (N8) ----
+    std::variant<LiveStartObservation, LiveUnavailable> issue_start() {
+        if (latched() || unavailable == LiveUnavailable::entering)
+            return *unavailable;
+        const auto now = sample();
+        if (!now)
+            return LiveUnavailable::unqualified;
+        const auto start_lineage = ref();
+        const auto observation = start_lineage ? ref() : std::nullopt;
+        if (!observation)
+            return LiveUnavailable::unqualified;
+        record(*observation, *start_lineage, now->monotonic_ms);
+        return LiveStartObservation{*observation, *start_lineage, now->utc_ms};
+    }
+    void started() {
+        if (latched())
+            return;
+        resync([this] { arm(); });
+    }
+
+    // ---- Projection (D11, N14) ----
+    std::variant<LiveCut, LiveUnavailable> project(const ApplicationStateSnapshot &head) {
+        if (unavailable)
+            return *unavailable;
+        const auto now = sample();
+        if (!now)
+            return LiveUnavailable::unqualified;
+        if (head.token != head_token) {
+            const auto entry = issued(head);
+            if (!entry) {
+                latch(LiveUnavailable::reanchor_required);
+                return LiveUnavailable::reanchor_required;
+            }
+            if (head.configuration_ref != config.configuration_ref) {
+                const auto resolved = ports.config(head.configuration_ref);
+                if (!resolved) {
+                    latch(LiveUnavailable::configuration);
+                    return LiveUnavailable::configuration;
+                }
+                config = *resolved;
+            }
+            head_token = head.token;
+            lineage = entry->lineage;
+            anchor_m = ack_m = entry->monotonic_ms;
+            step.reset();
+            timer = head.timer;
+            reread = true;
+            journal.clear(); // N13: an adopted head
+        }
+        LiveCut cut;
+        cut.head_token = head.token;
+        cut.clock_lineage = lineage;
+        cut.utc_ms = now->utc_ms;
+        cut.paused = !pause.reasons.empty();
+        cut.advanced = head.timer;
+        if (head.timer.lifecycle != core::TimerLifecycle::Finished) {
+            const auto elapsed = now->monotonic_ms - anchor_m;
+            if (step)
+                cut.segments.push_back(*step);
+            cut.segments.push_back(
+                {elapsed - (step ? step->elapsed_ms : 0), now->utc_ms, cut.paused});
+            try {
+                for (const auto &segment : cut.segments) {
+                    auto advanced = core::advance_timer(cut.advanced, config.config, segment);
+                    cut.advanced = advanced.state;
+                    cut.transitions.insert(cut.transitions.end(), advanced.transitions.begin(),
+                                           advanced.transitions.end());
+                }
+            } catch (const std::invalid_argument &) {
+                latch(LiveUnavailable::stopped); // a head core cannot advance
+                return LiveUnavailable::stopped;
+            }
+        }
+        const auto observation = ref();
+        if (!observation)
+            return LiveUnavailable::unqualified;
+        cut.observation_ref = *observation;
+        record(*observation, lineage, now->monotonic_ms);
+        return cut;
+    }
+
+    // ---- Manual pause (D8) ----
+    void set_manual_pause(bool on, LiveClockStore::Done done) {
+        if (unavailable) {
+            LiveOutcome refused;
+            refused.error = WorkError::writer_unavailable; // the clock cannot serve the pause
+            done(std::move(refused));
+            return;
+        }
+        if (reread) {
+            resync([this, on, done = std::move(done)]() mutable {
+                set_manual_pause(on, std::move(done));
+            });
+            return;
+        }
+        const auto now = sample();
+        const auto observation = now ? ref() : std::nullopt;
+        if (!observation) {
+            LiveOutcome refused;
+            refused.error = WorkError::writer_unavailable;
+            done(std::move(refused));
+            return;
+        }
+        LiveClockStore::PauseRequest request{
+            {head_token, revision},
+            config,
+            {*observation, lineage, now->utc_ms, now->monotonic_ms - anchor_m},
+            on};
+        auto shared_done = std::make_shared<LiveClockStore::Done>(std::move(done));
+        const auto admitted = LiveClockStore::set_manual_pause(
+            writer, std::move(request), [w = weak(), at = *now, on, shared_done](LiveOutcome o) {
+                if (const auto s = w.lock())
+                    s->paused(o, at, on);
+                (*shared_done)(std::move(o));
+            });
+        if (admitted != StorageError::none) {
+            refused_admission(admitted);
+            LiveOutcome refused;
+            refused.error = WorkError::writer_unavailable;
+            (*shared_done)(std::move(refused));
+        }
+    }
+    void paused(const LiveOutcome &o, const ReferenceClockSample &at, bool on) {
+        if (latched())
+            return;
+        if (o.transaction == TransactionOutcome::committed && o.head) {
+            acknowledged(o, at);
+            pause = core::set_pause_reason(pause, core::PauseReason::Manual, on);
+            arm();
+            return;
+        }
+        if (o.refused == LiveRefusal::unchanged)
+            return; // nothing written; the clock is unchanged
+        unacknowledged(o, [this] { arm(); });
+    }
+};
+
+LiveClock::LiveClock(SqliteWriter &writer, LiveClockPorts ports)
+    : state_(std::make_shared<State>(writer, std::move(ports))) {}
+LiveClock::~LiveClock() { state_->ports.scheduler.cancel(); }
+void LiveClock::enter() { state_->enter(); }
 std::variant<LiveStartObservation, LiveUnavailable> LiveClock::issue_start() {
-    return LiveUnavailable::stopped;
+    return state_->issue_start();
 }
-void LiveClock::started() {}
-std::variant<LiveCut, LiveUnavailable> LiveClock::project(const ApplicationStateSnapshot &) {
-    return LiveUnavailable::stopped;
+void LiveClock::started() { state_->started(); }
+std::variant<LiveCut, LiveUnavailable> LiveClock::project(const ApplicationStateSnapshot &head) {
+    return state_->project(head);
 }
-void LiveClock::set_manual_pause(bool, LiveClockStore::Done done) { done(LiveOutcome{}); }
-std::optional<LiveUnavailable> LiveClock::unavailable() const { return std::nullopt; }
+void LiveClock::set_manual_pause(bool on, LiveClockStore::Done done) {
+    state_->set_manual_pause(on, std::move(done));
+}
+std::optional<LiveUnavailable> LiveClock::unavailable() const { return state_->unavailable; }
 
+// ---- LiveRuleCreditClock (D11, N15) ----
 LiveRuleCreditClock::LiveRuleCreditClock(LiveClock &clock) : clock_(clock) {}
 std::optional<RuleCreditCut> LiveRuleCreditClock::advance(const SqliteWorkSession &,
-                                                          const ApplicationStateSnapshot &) {
-    return std::nullopt;
+                                                          const ApplicationStateSnapshot &head) {
+    auto projected = clock_.project(head);
+    auto *cut = std::get_if<LiveCut>(&projected);
+    if (!cut)
+        return std::nullopt;
+    auto sas1 = clock_head::decode_sas1(head.envelope.document);
+    if (!sas1)
+        return std::nullopt;
+    // The head's own configuration, policy ref, debt and balances; the cut's clock and timer.
+    sas1->basis = head.token;
+    sas1->clock.clock_lineage_ref = cut->clock_lineage;
+    sas1->clock.observation_ref = cut->observation_ref;
+    sas1->clock.observed_utc_ms = cut->utc_ms;
+    sas1->clock.segments = cut->segments;
+    sas1->timer = cut->advanced;
+    RuleCreditCut out;
+    out.advanced = head;
+    out.advanced.timer = cut->advanced;
+    out.advanced.envelope.document = clock_head::encode_sas1(*sas1);
+    out.advance_explanation = "clock-observation-v1"; // application_service.cpp:1554
+    out.transitions = std::move(cut->transitions);
+    out.paused = cut->paused;
+    return out;
 }
 
 } // namespace subathon::server::detail
