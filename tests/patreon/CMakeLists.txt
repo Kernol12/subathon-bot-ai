@@ -26,3 +26,8 @@ subathon_target_options(patreon_component)
 subathon_add_qt_suite(patreon_tests NAME patreon-001 SOURCES tests.cpp
     LIBRARIES patreon_component subathon_sqlite_credential_catalog
     LABELS "patreon-001;acceptance;qt;server;sqlite" TIMEOUT 240)
+
+subathon_add_qt_suite(patreon_lifetime_tests NAME patreon-001.lifetimes SOURCES lifetimes.cpp
+    LIBRARIES patreon_component subathon_sqlite_credential_catalog
+    LABELS "patreon-001;acceptance;qt;server;sqlite" TIMEOUT 240)
+target_link_options(patreon_lifetime_tests PRIVATE "LINKER:--wrap=sodium_memzero")
