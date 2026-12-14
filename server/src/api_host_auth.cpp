@@ -969,6 +969,16 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_auth(AuthPeer token, const si:
     h->owner = s->owner;
     return AuthRequestHandle(std::move(h));
 }
+// Route 1-A (#1129) tests stage: a compiling stub that reserves nothing, replaced by the
+// implementation commit.
+std::shared_ptr<si::AuthReservationPort> AuthHost::reservation_port() {
+    struct Refusing final : si::AuthReservationPort {
+        si::AuthReserved reserve(std::size_t) noexcept override {
+            return si::AuthReservationRefusal::allocation;
+        }
+    };
+    return std::make_shared<Refusing>();
+}
 AuthResult<BudgetRegistered> AuthHost::register_budget(EdgeIdentity id) {
     const auto s = impl_->state;
     if (!on(s->owner))

@@ -247,6 +247,9 @@ void Binding::visit(void *owner, ac::CaptureView view) {
     scope->handoff = std::move(h);
 }
 
+// Route 1-A (#1129) tests stage: a compiling stub, replaced by the implementation commit.
+bool Binding::install_auth(std::vector<std::uint32_t>, AuthHook) { return true; }
+
 std::optional<Handoff> Binding::release(bh::Request &request) noexcept {
     const auto disposition = bh::ingress::retire(request);
     auto *scope = find(disposition.connection, disposition.sequence);

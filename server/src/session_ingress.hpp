@@ -44,10 +44,104 @@ using Sha256 = std::array<std::byte, 32>;
 struct AdmittedRegistry {
     std::vector<std::pair<session_policy::Identity, Sha256>> artifacts, profiles;
 };
+// Route 1-A (#1129; host-auth rebase part 2 §R4): the AUTH hook's ports. Host
+// composition passes the host's reservation port and the compiled route decoder to the
+// binding; SESSION-010 depends on neither the auth host nor a login wire format.
+//
+// One reserved auth job: the host's IO reservation of the permit, the request and
+// first-stage records and one guarded, locked job allocation of max(length, 1) bytes.
+// Destroying it unadopted wipes the whole allocation and releases the reservation
+// (C:482, C:486), on whatever thread drops it.
+class AuthReservation {
+  public:
+    virtual ~AuthReservation() = default;
+    // The job's password bytes, exactly the reserved length (empty for 0).
+    virtual std::span<std::byte> password() noexcept = 0;
+};
+// What the reservation port refused, recorded for the Qt step (rebase part 3 §R5 items 6,
+// 11, 17, 18, 19 and 20). Nothing is reserved after any of them.
+enum class AuthReservationRefusal : std::uint8_t {
+    stopping,      // item 6: stop requested
+    password_size, // item 11: over AuthLimits::password_bytes, before any job exists
+    requests,      // item 17: auth requests at AuthLimits::requests
+    busy,          // item 18: the one permit is held
+    stage_records, // item 19: stage records full
+    allocation     // item 20: the guarded job allocation failed
+};
+using AuthReserved = std::variant<std::unique_ptr<AuthReservation>, AuthReservationRefusal>;
+// The host's reservation port (§R4 step 3): the peer's IO owner calls it inside the live
+// visit; one short step under the host lock that touches only in-memory admission resources.
+class AuthReservationPort {
+  public:
+    virtual ~AuthReservationPort() = default;
+    virtual AuthReserved reserve(std::size_t password_bytes) noexcept = 0;
+};
+// The compiled two-pass route decoder (§R4 steps 2 and 4, C:295-297). Production has the
+// port and no concrete decoder (#1280); tests use a test-only grammar.
+class AuthRouteDecoder {
+  public:
+    virtual ~AuthRouteDecoder() = default;
+    // Pass 1 over the borrowed body: syntax and the decoded password length; it keeps no
+    // plaintext. nullopt refuses (malformed or trailing bytes).
+    virtual std::optional<std::size_t> measure(std::span<const std::byte> body) noexcept = 0;
+    // Pass 2: writes the decoded password straight into `password` (exactly the measured
+    // length) and the original username selection (bounded nonsecret metadata, C:485).
+    // false refuses; the hook then wipes the whole job and releases the reservation (C:483).
+    virtual bool decode(std::span<const std::byte> body, std::span<std::byte> password,
+                        std::string &selection) noexcept = 0;
+};
+// The inert job handle the hook records in the handoff (§R4 step 5). It holds the reserved
+// job and its selection, or the port's refusal, or nothing. Copies share one record, which
+// the Qt step takes at most once (rebase part 3 §R5); when the last copy drops with the job
+// still in it, the job is wiped and the reservation released.
+class AuthJobHandle {
+  public:
+    struct Taken {
+        std::unique_ptr<AuthReservation> job; // null when the port refused
+        std::string selection;
+        std::optional<AuthReservationRefusal> refusal;
+    };
+    // Takes the recorded job or refusal once, from any copy; nullopt when none was recorded
+    // or it was already taken.
+    std::optional<Taken> take() const noexcept;
+    // Whether a job or refusal is recorded and not yet taken.
+    bool pending() const noexcept;
+
+  private:
+    struct Shared;
+    std::shared_ptr<Shared> shared_;
+    friend struct AuthHook;
+};
+// The AUTH hook's IO step (§R4 steps 1-5), run inside Binding::visit for a route whose
+// trusted compiled purpose is AUTH, after the registry, `bound` and guard checks.
+struct AuthHook {
+    // C:299-300: the largest raw AUTH body; a longer one refuses before pass 1.
+    static constexpr std::size_t body_bytes = 4096;
+    std::shared_ptr<AuthRouteDecoder> decoder;
+    std::shared_ptr<AuthReservationPort> port;
+    // `scope` is the request's start-fence pin, `current` the binding's current pin. Pin
+    // check, pass 1, reservation, pass 2, handle. An empty handle: refused before the
+    // reservation (null, superseded or suspended pin, body over 4096 bytes, pass 1) or after
+    // it by pass 2, with the reservation already released.
+    AuthJobHandle run(const session_policy::Pin &scope, const session_policy::Pin &current,
+                      std::span<const std::byte> body) const noexcept;
+};
 struct Handoff {
     Outcome outcome;
     Provenance provenance;
+    AuthJobHandle job = {}; // route 1-A: set only by the AUTH hook
 };
+// Route 1-A (#1129) tests stage: compiling stubs, replaced by the implementation commit.
+// Inline so that both the binding and the auth host's tests link them.
+struct AuthJobHandle::Shared {};
+inline std::optional<AuthJobHandle::Taken> AuthJobHandle::take() const noexcept {
+    return std::nullopt;
+}
+inline bool AuthJobHandle::pending() const noexcept { return false; }
+inline AuthJobHandle AuthHook::run(const session_policy::Pin &, const session_policy::Pin &,
+                                   std::span<const std::byte>) const noexcept {
+    return {};
+}
 
 // The binding must outlive the Foundation's finish: both installed callbacks keep
 // pointing at it until then.
@@ -77,6 +171,13 @@ class Binding {
     // peer/sequence, revokes the scope and returns that request's own handoff. Empty
     // when no scope matched, cleanup failed or the request was cancelled/stopped.
     std::optional<Handoff> release(bh::Request &request) noexcept;
+    // Route 1-A (#1129): installs the AUTH hook as a member of this binding, with no second
+    // capture install. Cold only, once, before bh::register_listeners. `routes` are the
+    // indices into the install table whose trusted compiled purpose is AUTH: there POST with
+    // a raw body of at most AuthHook::body_bytes is allowed; every other route keeps the
+    // GET-only and empty-body checks. false: refused (already installed, an index outside
+    // the table, or a missing decoder or port); nothing changes.
+    bool install_auth(std::vector<std::uint32_t> routes, AuthHook hook);
 
     Binding(const Binding &) = delete;
     Binding &operator=(const Binding &) = delete;
@@ -99,6 +200,8 @@ class Binding {
 
     std::vector<std::pair<std::string, std::string>> routes_; // method, escaped target
     AdmittedRegistry registry_;
+    std::vector<std::uint32_t> auth_routes_; // route 1-A, cold
+    std::optional<AuthHook> auth_;
     std::atomic<session_policy::Pin> current_;
     std::vector<Scope> scopes_; // IO0 only after install
 };
