@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RULES-008c (#1121): the production rule-chain action owner (rule_action_owner.hpp) on a real
-// application bundle store. Rows C1-C6, A1-A8 and R1-R10 of the #1121 PR examples table; rows
-// B1-B4 are in rules_007/chain_tests.cpp. Expected values are the table's literals: the
+// application bundle store. Rows C1-C6, A1-A8 and R1-R10 of the #1121 PR examples table and rows
+// O1-O9 of the #1336 PR examples table; rows B1-B4 and H1-H5 are in rules_007/chain_tests.cpp.
+// Expected values are the tables' literals: the
 // arithmetic of plan_time_addition worked out by hand on the stated numbers, the target sets of
 // advisor note 7682175569 and the spellings of the header (D8).
 // Synthetic fixture, no provider data. File F: timer.timer_ref timer-a, milestones.track_ref
 // track-a, timer.maximum_main_ms null unless the row says, R = F's configuration ref. Head H:
 // token h0, configuration R, timer Active, Main, main 3600000 ms, debt 0, balances
 // [{score, track-a, 0}]. Clock K: advances 0 ms, not paused, unless the row says.
+#include "support/sas1_document.hpp"
 #include "support/sqlite_test_support.hpp"
 
 #include <QTemporaryDir>
@@ -294,6 +296,131 @@ core::RequestedEffect requested_effect(std::string action, std::string target,
             requested,
             "fixed",
             "rule-chain.no-reversal.v1"};
+}
+
+// ---- #1336 rows O1-O9: the after-state SAS1 envelope (rule_action_owner.hpp "UNIT EFFECTS").
+// SAS1 literals come from support/sas1_document.hpp, encoded field by field from the grammar.
+using sas1_document::Seg;
+using sas1_document::state_format;
+QByteArray sas1(const sas1_document::Sas1 &m) { return sas1_document::encode(m); }
+const std::string observed_cut = "clock-observation-v1";
+core::TimerState active(std::int64_t main) {
+    return {core::TimerLifecycle::Active, core::CountdownPhase::Main, main, 120000, false};
+}
+std::vector<ApplicationBalance> track(std::int64_t units) {
+    return {{ApplicationBalanceKind::score, track_ref, units}};
+}
+// The cut's clock segments of clock C (O1-O8) and of its paused form (O9).
+const std::vector<Seg> c_segments{{1000, 2000, false}, {500, 2500, false}};
+const std::vector<Seg> paused_segments{{1500, 2500, true}};
+// Head h0 with its SAS1 envelope {R; -; K1,O0,1000,[]; P1; head timer; debt; balances}.
+ApplicationStateSnapshot sas1_head(std::int64_t debt = 0) {
+    auto h = head();
+    h.time_debt_ms = debt;
+    h.envelope = {
+        state_format,
+        sas1({R, std::nullopt, "K1", "O0", 1000, {}, "P1", active(3600000), debt, track(0)})};
+    return h;
+}
+// A snapshot of token h0 and configuration R with the given parts.
+ApplicationStateSnapshot snap(ApplicationEnvelope envelope, std::int64_t main, std::int64_t debt,
+                              std::int64_t units) {
+    return {"h0", std::move(envelope), R, active(main), debt, track(units)};
+}
+
+// Clock C, shaped as #1328's LiveRuleCreditClock: `advanced` is the head itself (its token,
+// configuration, debt and balances) with the cut's timer and a new SAS1 of the head's own
+// configuration, debt and balances, basis the head, the cut's clock (K1, O1, UTC 2500, the
+// segments) and policy P1; explanation clock-observation-v1. A row may script the elapsed
+// Main, the segments, a pause, an envelope in place of the SAS1, or nullopt. Each advance is
+// counted.
+class AdapterClock final : public RuleCreditClock {
+  public:
+    int asked = 0;
+    std::int64_t elapsed_ms = 1500;
+    std::vector<Seg> segments = c_segments;
+    bool paused = false;
+    bool unavailable = false;
+    std::optional<ApplicationEnvelope> envelope;
+    std::optional<RuleCreditCut> advance(const SqliteWorkSession &,
+                                         const ApplicationStateSnapshot &h) override {
+        ++asked;
+        if (unavailable)
+            return std::nullopt;
+        RuleCreditCut cut{h, observed_cut, {}, paused};
+        cut.advanced.timer.main_remaining_ms -= elapsed_ms;
+        cut.advanced.envelope =
+            envelope
+                ? *envelope
+                : ApplicationEnvelope{
+                      state_format, sas1({h.configuration_ref, h.token, "K1", "O1", 2500, segments,
+                                          "P1", cut.advanced.timer, h.time_debt_ms, h.balances})};
+        return cut;
+    }
+};
+
+// The first field where two records differ, or an empty string.
+QString differs(const ApplicationEffect &a, const ApplicationEffect &e, std::size_t i) {
+    bool same = a.request_ordinal == e.request_ordinal && a.arithmetic_role == e.arithmetic_role &&
+                a.unit == e.unit && a.exact_requested_units == e.exact_requested_units &&
+                a.requested_units == e.requested_units &&
+                a.rounding_residual == e.rounding_residual &&
+                a.maximum_main_ms == e.maximum_main_ms && a.deficit_policy == e.deficit_policy &&
+                a.deficit_disposition == e.deficit_disposition &&
+                a.application_explanation == e.application_explanation &&
+                a.components.size() == e.components.size();
+    for (std::size_t c = 0; same && c < e.components.size(); ++c)
+        same = a.components[c].kind == e.components[c].kind &&
+               a.components[c].units == e.components[c].units &&
+               a.components[c].target_ref == e.components[c].target_ref;
+    return same ? QString() : QString("effects[%1]").arg(i);
+}
+// The whole UnitEffects record against the row's expected record.
+QString differs(const rcs::UnitEffects &a, const rcs::UnitEffects &e) {
+    if (a.hold != e.hold)
+        return QString("hold %1").arg(a.hold);
+    if (a.base_token != e.base_token)
+        return "base_token " + QString::fromStdString(a.base_token);
+    if (auto d = sas1_document::snapshot_difference(a.advanced_before, e.advanced_before,
+                                                    "advanced_before");
+        !d.isEmpty())
+        return d;
+    if (a.advance_explanation != e.advance_explanation)
+        return "advance_explanation " + QString::fromStdString(a.advance_explanation);
+    if (a.requests.size() != e.requests.size())
+        return QString("requests size %1").arg(a.requests.size());
+    for (std::size_t i = 0; i < e.requests.size(); ++i)
+        if (!(a.requests[i] == e.requests[i]))
+            return QString("requests[%1]").arg(i);
+    if (a.effects.size() != e.effects.size())
+        return QString("effects size %1").arg(a.effects.size());
+    for (std::size_t i = 0; i < e.effects.size(); ++i)
+        if (auto d = differs(a.effects[i], e.effects[i], i); !d.isEmpty())
+            return d;
+    if (a.transitions != e.transitions)
+        return "transitions";
+    return sas1_document::snapshot_difference(a.after, e.after, "after");
+}
+#define EXPECT_EFFECTS(actual, expected)                                                           \
+    do {                                                                                           \
+        const auto diff_ = differs(actual, expected);                                              \
+        QVERIFY2(diff_.isEmpty(), qPrintable("UnitEffects differ at " + diff_));                   \
+    } while (false)
+// The time_addition effect at ordinal 1 of a fixed 60000 ms request, no cap.
+ApplicationEffect time_60000(std::int64_t main, std::int64_t debt) {
+    return {1,
+            ApplicationArithmeticRole::time_addition,
+            core::RequestedUnit::milliseconds,
+            Exact(60000),
+            60000,
+            Exact(0),
+            std::nullopt,
+            std::nullopt,
+            std::nullopt,
+            "fixed",
+            {{CK::main_delta, main, std::nullopt},
+             {CK::debt_delta, debt, std::nullopt},
+             {CK::cap_limited_time, 0, std::nullopt}}};
 }
 
 // A fixture failure (qt_test_support::require, or an owner exception a row does not expect)
@@ -720,6 +847,221 @@ class RulesActionOwner : public QObject {
             QVERIFY(!other);
             QVERIFY(from_owner.has_value());
             QVERIFY(*from_owner == *direct);
+        });
+    }
+
+    // #1336 rows O1-O9. Head h0 carries its SAS1 (sas1_head) unless the row says; clock C is
+    // AdapterClock. E1 = SAS1{R; h0; K1,O1,2500,[(1000,2000,0),(500,2500,0)]; P1;
+    // (1,0,3598500,120000,0); 0; [(2,track-a,0)]}, the cut's envelope; the cut's timer is
+    // Main 3600000 - 1500 = 3598500.
+    // O1 (failure path 1, owner side): a unit whose only request is refused still gives the cut:
+    // after = advanced_before = the cut, envelope E1 byte-equal.
+    void o1UnitWithoutEffectsGivesTheCut() {
+        guarded([] {
+            Store store(sas1_head());
+            const auto f = resolved();
+            AdapterClock k;
+            ServerFileRuleActions owner(f, k);
+            const auto u = run_unit(store, owner, {request(chat())});
+            QCOMPARE(u.results.size(), std::size_t{1});
+            QVERIFY(refused(u.results[0], "rule_action_unavailable"));
+            const auto e1 =
+                sas1({R, "h0", "K1", "O1", 2500, c_segments, "P1", active(3598500), 0, track(0)});
+            rcs::UnitEffects expected;
+            expected.base_token = "h0";
+            expected.advanced_before = snap({state_format, e1}, 3598500, 0, 0);
+            expected.advance_explanation = observed_cut;
+            expected.after = snap({state_format, e1}, 3598500, 0, 0);
+            EXPECT_EFFECTS(u.effects, expected);
+        });
+    }
+    // O2 (failure path 2; SAS1 timer): +60000 ms on the cut: Main 3598500 + 60000 = 3658500, debt
+    // 0; after's envelope is E1 with that timer.
+    void o2TimeCreditRebuildsTheSas1Timer() {
+        guarded([] {
+            Store store(sas1_head());
+            const auto f = resolved();
+            AdapterClock k;
+            ServerFileRuleActions owner(f, k);
+            const auto u = run_unit(store, owner, {request(D(ms, "timer-a", "60000"))});
+            QCOMPARE(u.results.size(), std::size_t{1});
+            QVERIFY(time_obs(u.results[0], "a1#1", {60000, 60000, 0, 0, 3658500}));
+            const auto e1 =
+                sas1({R, "h0", "K1", "O1", 2500, c_segments, "P1", active(3598500), 0, track(0)});
+            const auto e2 =
+                sas1({R, "h0", "K1", "O1", 2500, c_segments, "P1", active(3658500), 0, track(0)});
+            rcs::UnitEffects expected;
+            expected.base_token = "h0";
+            expected.advanced_before = snap({state_format, e1}, 3598500, 0, 0);
+            expected.advance_explanation = observed_cut;
+            expected.requests = {requested_effect(
+                "a1", "timer-a", core::RequestedUnit::milliseconds, Exact(60000), 60000)};
+            expected.effects = {time_60000(60000, 0)};
+            expected.after = snap({state_format, e2}, 3658500, 0, 0);
+            EXPECT_EFFECTS(u.effects, expected);
+        });
+    }
+    // O3 (SAS1 debt): head and cut debt 5000. +60000 ms repays the debt first (spec l.209): debt
+    // -5000, Main +55000 = 3653500, debt 0; after's envelope has that timer and debt 0.
+    void o3DebtRepaymentRebuildsTheSas1Debt() {
+        guarded([] {
+            Store store(sas1_head(5000));
+            const auto f = resolved();
+            AdapterClock k;
+            ServerFileRuleActions owner(f, k);
+            const auto u = run_unit(store, owner, {request(D(ms, "timer-a", "60000"))});
+            QCOMPARE(u.results.size(), std::size_t{1});
+            QVERIFY(time_obs(u.results[0], "a1#1", {60000, 55000, -5000, 0, 3653500}));
+            const auto cut = sas1(
+                {R, "h0", "K1", "O1", 2500, c_segments, "P1", active(3598500), 5000, track(0)});
+            const auto after =
+                sas1({R, "h0", "K1", "O1", 2500, c_segments, "P1", active(3653500), 0, track(0)});
+            rcs::UnitEffects expected;
+            expected.base_token = "h0";
+            expected.advanced_before = snap({state_format, cut}, 3598500, 5000, 0);
+            expected.advance_explanation = observed_cut;
+            expected.requests = {requested_effect(
+                "a1", "timer-a", core::RequestedUnit::milliseconds, Exact(60000), 60000)};
+            expected.effects = {time_60000(55000, -5000)};
+            expected.after = snap({state_format, after}, 3653500, 0, 0);
+            EXPECT_EFFECTS(u.effects, expected);
+        });
+    }
+    // O4 (SAS1 balances): +250 micro_points to track-a: balance 250, timer the cut's; after's
+    // envelope is E1 with balances [(2,track-a,250)].
+    void o4MicroPointsRebuildTheSas1Balances() {
+        guarded([] {
+            Store store(sas1_head());
+            const auto f = resolved();
+            AdapterClock k;
+            ServerFileRuleActions owner(f, k);
+            const auto u = run_unit(store, owner, {request(D(up, "track-a", "250"))});
+            QCOMPARE(u.results.size(), std::size_t{1});
+            QVERIFY(observed(u.results[0]));
+            const auto e1 =
+                sas1({R, "h0", "K1", "O1", 2500, c_segments, "P1", active(3598500), 0, track(0)});
+            const auto e4 =
+                sas1({R, "h0", "K1", "O1", 2500, c_segments, "P1", active(3598500), 0, track(250)});
+            rcs::UnitEffects expected;
+            expected.base_token = "h0";
+            expected.advanced_before = snap({state_format, e1}, 3598500, 0, 0);
+            expected.advance_explanation = observed_cut;
+            expected.requests = {requested_effect(
+                "a1", "track-a", core::RequestedUnit::micro_points, Exact(250), 250)};
+            expected.effects = {{1,
+                                 ApplicationArithmeticRole::direct,
+                                 core::RequestedUnit::micro_points,
+                                 Exact(250),
+                                 250,
+                                 Exact(0),
+                                 std::nullopt,
+                                 std::nullopt,
+                                 std::nullopt,
+                                 "fixed",
+                                 {{CK::score, 250, std::string("track-a")}}}};
+            expected.after = snap({state_format, e4}, 3598500, 0, 250);
+            EXPECT_EFFECTS(u.effects, expected);
+        });
+    }
+    // O5 (D5/D6): no apply(); the clock answers nullopt when unit_effects asks it once: hold, and
+    // every other field empty.
+    void o5ClockUnavailableHoldsAUnitWithoutEffects() {
+        guarded([] {
+            Store store(sas1_head());
+            const auto f = resolved();
+            AdapterClock k;
+            k.unavailable = true;
+            ServerFileRuleActions owner(f, k);
+            const auto u = run_unit(store, owner, {});
+            rcs::UnitEffects expected;
+            expected.hold = true;
+            EXPECT_EFFECTS(u.effects, expected);
+            QCOMPARE(k.asked, 1);
+        });
+    }
+    // O6 (D3): the cut's envelope has the SAS1 format but does not decode ("SAS1" and three zero
+    // bytes): +60000 ms is accepted by apply(), and unit_effects holds with every other field
+    // empty.
+    void o6UndecodableSas1Holds() {
+        guarded([] {
+            Store store(sas1_head());
+            const auto f = resolved();
+            AdapterClock k;
+            k.envelope = ApplicationEnvelope{state_format, QByteArray("SAS1\0\0\0", 7)};
+            ServerFileRuleActions owner(f, k);
+            const auto u = run_unit(store, owner, {request(D(ms, "timer-a", "60000"))});
+            rcs::UnitEffects expected;
+            expected.hold = true;
+            EXPECT_EFFECTS(u.effects, expected);
+        });
+    }
+    // O7 (D3): head and cut carry today's non-SAS1 envelope {rows-state, ""}: after carries it
+    // unchanged.
+    void o7NonSas1EnvelopeIsCarried() {
+        guarded([] {
+            Store store;
+            const auto f = resolved();
+            AdapterClock k;
+            k.envelope = ApplicationEnvelope{"rows-state", QByteArray("", 0)};
+            ServerFileRuleActions owner(f, k);
+            const auto u = run_unit(store, owner, {request(D(ms, "timer-a", "60000"))});
+            rcs::UnitEffects expected;
+            expected.base_token = "h0";
+            expected.advanced_before = snap({"rows-state", QByteArray("", 0)}, 3598500, 0, 0);
+            expected.advance_explanation = observed_cut;
+            expected.requests = {requested_effect(
+                "a1", "timer-a", core::RequestedUnit::milliseconds, Exact(60000), 60000)};
+            expected.effects = {time_60000(60000, 0)};
+            expected.after = snap({"rows-state", QByteArray("", 0)}, 3658500, 0, 0);
+            EXPECT_EFFECTS(u.effects, expected);
+        });
+    }
+    // O8 (D5 preconditions): (a) no head, (b) a head under another configuration: unit_effects
+    // alone gives {} (hold false) and the clock is not asked.
+    void o8PreconditionsGiveNoCutAndDoNotAskTheClock() {
+        guarded([] {
+            const auto f = resolved();
+            {
+                Store store(std::nullopt);
+                AdapterClock k;
+                ServerFileRuleActions owner(f, k);
+                const auto u = run_unit(store, owner, {});
+                EXPECT_EFFECTS(u.effects, rcs::UnitEffects{});
+                QCOMPARE(k.asked, 0);
+            }
+            auto h = sas1_head();
+            h.configuration_ref = "server-file/1/older";
+            Store store(h);
+            AdapterClock k;
+            ServerFileRuleActions owner(f, k);
+            const auto u = run_unit(store, owner, {});
+            EXPECT_EFFECTS(u.effects, rcs::UnitEffects{});
+            QCOMPARE(k.asked, 0);
+        });
+    }
+    // O9 (D5, advisor 1336.1): a paused cut is not a hold for a unit without effects. C paused:
+    // no Main counted, segments [(1500,2500,1)]; unit_effects asks once and gives the cut, after
+    // = advanced_before with envelope E9 = SAS1{R; h0; K1,O1,2500,[(1500,2500,1)]; P1;
+    // (1,0,3600000,120000,0); 0; [(2,track-a,0)]}, hold false.
+    void o9PausedCutIsNotAHoldWithoutEffects() {
+        guarded([] {
+            Store store(sas1_head());
+            const auto f = resolved();
+            AdapterClock k;
+            k.paused = true;
+            k.elapsed_ms = 0;
+            k.segments = paused_segments;
+            ServerFileRuleActions owner(f, k);
+            const auto u = run_unit(store, owner, {});
+            const auto e9 = sas1(
+                {R, "h0", "K1", "O1", 2500, paused_segments, "P1", active(3600000), 0, track(0)});
+            rcs::UnitEffects expected;
+            expected.base_token = "h0";
+            expected.advanced_before = snap({state_format, e9}, 3600000, 0, 0);
+            expected.advance_explanation = observed_cut;
+            expected.after = snap({state_format, e9}, 3600000, 0, 0);
+            EXPECT_EFFECTS(u.effects, expected);
+            QCOMPARE(k.asked, 1);
         });
     }
 };

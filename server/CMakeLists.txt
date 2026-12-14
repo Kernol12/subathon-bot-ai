@@ -34,6 +34,12 @@ if(TARGET subathon_exact_numeric)
     subathon_target_options(subathon_streamelements_astro)
 endif()
 
+# TWITCH-002 (#335): pure EventSub notification normalizer; no Qt, no network.
+add_library(subathon_twitch_eventsub STATIC EXCLUDE_FROM_ALL src/twitch/eventsub.cpp)
+target_include_directories(subathon_twitch_eventsub PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(subathon_twitch_eventsub PUBLIC subathon_core)
+subathon_target_options(subathon_twitch_eventsub)
+
 # The explicit acceptance suite requires dependencies that ordinary builds may omit.
 if(BUILD_TESTING AND SUBATHON_BUILD_FRANKFURTER_RATES_TESTS)
     if(NOT TARGET subathon_rate_overrides)
@@ -444,15 +450,6 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
-# RULES-008c (#1121): the production ActionOwner of the rule-chain host for the server file's
-# fixed deltas. It reads the application head inside the unit's work and writes nothing itself.
-if(TARGET subathon_rule_chain_state AND TARGET subathon_server_file_configuration)
-    add_library(subathon_rule_action_owner STATIC EXCLUDE_FROM_ALL src/rule_action_owner.cpp)
-    target_link_libraries(subathon_rule_action_owner PUBLIC subathon_rule_chain_state
-        subathon_server_file_configuration)
-    subathon_target_options(subathon_rule_action_owner)
-endif()
-
 # STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution
 # on the v22 slot), run as keyed-recovery works on the controlled writer.
 if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_application_service)
@@ -473,6 +470,30 @@ if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_appli
         subathon_downtime_recovery subathon_pause_policy subathon_timer_lifecycle
         PRIVATE subathon_original_application_service)
     subathon_target_options(subathon_live_clock_store)
+endif()
+
+# RULES-008c (#1121): the production ActionOwner of the rule-chain host for the server file's
+# fixed deltas. It reads the application head inside the unit's work and writes nothing itself.
+# #1336: it rebuilds the after-state's SAS1 with #836's codec in the keyed recovery store, so
+# its block follows that store's.
+if(TARGET subathon_rule_chain_state AND TARGET subathon_server_file_configuration
+   AND TARGET subathon_keyed_recovery_store)
+    add_library(subathon_rule_action_owner STATIC EXCLUDE_FROM_ALL src/rule_action_owner.cpp)
+    target_link_libraries(subathon_rule_action_owner PUBLIC subathon_rule_chain_state
+        subathon_server_file_configuration PRIVATE subathon_keyed_recovery_store)
+    subathon_target_options(subathon_rule_action_owner)
+endif()
+
+# #1328 STORAGE-003b: the live clock runtime (cadence, hard-end wake, normal-entry anchor,
+# projection and the RuleCreditClock adapter) on the writer's owner thread. It takes the sampler
+# interface only (N17) and does not link subathon_reference_intake.
+if(TARGET subathon_live_clock_store AND TARGET subathon_rule_action_owner
+   AND TARGET subathon_reference_application)
+    add_library(subathon_live_clock STATIC EXCLUDE_FROM_ALL src/live_clock.cpp)
+    target_include_directories(subathon_live_clock PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_live_clock PUBLIC subathon_live_clock_store
+        subathon_rule_action_owner subathon_reference_application Qt6::Core)
+    subathon_target_options(subathon_live_clock)
 endif()
 
 if(TARGET Drogon::Drogon)

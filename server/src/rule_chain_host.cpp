@@ -525,13 +525,18 @@ void write_event(const SqliteWorkSession &s, const chain::AdmittedEvent &event,
           encode_receipt_uint64(receipt.value)}});
 }
 
+// #1336: the owner cannot give the unit's cut (UnitEffects::hold). The unit work catches it and
+// rolls the unit back as an owner numeric_hold (advisor 1121.2).
+struct OwnerHold {};
+
 // Route (a), 1026.3 Q2: the unit's operation through the shipped plan and bundle owners; it
-// advances the application head to a new state token. With no accepted effect (the owner's
-// default unit_effects) the operation carries none. #1121: otherwise it carries the owner's
-// requests in its plan and the owner's effects, cut and after state in its bundle, written by
-// the same plan and bundle owners; a head that moved since the owner read it is a conflict.
-// The cutoff unit's operation carries the notice job ([63]), read back through
-// SqliteDeliveryJobStore::lookup.
+// advances the application head to a new state token. Without a cut (the owner's default
+// unit_effects) the operation carries no effect and the head. #1121, #1336: with a cut
+// (base_token set, rule_chain_state.hpp UnitEffects) it carries the owner's requests, possibly
+// none, in its plan and the owner's effects, cut and after state in its bundle, written by the
+// same plan and bundle owners; a head that moved since the owner read it is a conflict, and an
+// owner hold throws OwnerHold. The cutoff unit's operation carries the notice job ([63]), read
+// back through SqliteDeliveryJobStore::lookup.
 void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain::ChainKey &key,
                      const std::string &unit, const chain::EventBinding &anchor,
                      core::ReceiptId receipt, const std::optional<chain::Cutoff> &cutoff) {
@@ -540,7 +545,9 @@ void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain
     if (!record)
         refuse(ChainRefusal::unavailable);
     auto folded = owner.unit_effects(s);
-    const bool fold = !folded.requests.empty();
+    if (folded.hold)
+        throw OwnerHold{};
+    const bool fold = !folded.base_token.empty();
     const auto plan_ref = "rule-chain.plan:" + operation;
     core::CapturedPlanRevision revision;
     revision.revision = 1;
@@ -578,6 +585,11 @@ void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain
                      {"rule-chain.unit.v1", QByteArray("", 0)},
                      std::nullopt};
     bundle.advanced_before = fold ? std::move(folded.advanced_before) : *head;
+    // l.575: an empty explanation reuses the head (the bundle stage checks same_state); an
+    // advanced cut is staged under its own token, deterministic per operation.
+    if (fold)
+        bundle.advanced_before.token =
+            folded.advance_explanation.empty() ? head->token : "rule-chain.advanced:" + operation;
     if (fold) {
         bundle.advance_explanation = std::move(folded.advance_explanation);
         bundle.effects = std::move(folded.effects);
@@ -1041,6 +1053,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     bool owner_fault = false; // An owner result no non-named action can have (C17).
     // #1121 (advisor 1121.2): the pass failed with an action owner's numeric_hold. The host's
     // named submit always accepts, so only ActionOwner::apply gives a RulePassFailure here.
+    // #1336: also set when unit_effects() holds (UnitEffects::hold, OwnerHold).
     bool owner_hold = false;
     bool groups_unknown = false; // The group owner cannot answer inside the unit (1026.12).
     const auto result = st.writer.run_idle_owner_work([&](const SqliteWorkContext &context)
@@ -1277,6 +1290,10 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                 (void)st.ports.milestones.stage(s, anchor);
         } catch (const UnitRefusal &refusal) {
             refused = refusal.reason;
+            s.rollback();
+            return false;
+        } catch (const OwnerHold &) {
+            owner_hold = true; // #1336: as an owner numeric_hold (advisor 1121.2).
             s.rollback();
             return false;
         } catch (const SqliteWorkFailure &) {

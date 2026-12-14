@@ -159,7 +159,7 @@ struct Cut {
     Head o;
     SqlRow before; // the joined row's main cells
     qint64 g{0}, r{0}, ledger{0};
-    qint64 main{0}, grace{0};
+    qint64 main{0}, grace{0}, cadence{0};
     bool pending{false};
     bool heartbeat{false}; // g > the root's counters[2]: a durable heartbeat since the root
     KeyedSlotDocument slot;
@@ -167,10 +167,16 @@ struct Cut {
 
 qint64 integer(const SqlRow &row, int column) { return row[column].toLongLong(); }
 
-// The head's typed state row, then the joined slot/root row. Stale requests refuse in the
-// header's order; incoherent stored data fails the unit as sql_failure.
-Cut read_cut(const SqliteWorkSession &s, LiveShared &st, const LiveExpected &expected,
-             const LiveConfig &config) {
+// The request a live write checks the cut against. The read (#1328 N1) checks none.
+struct CutCheck {
+    LiveShared &st;
+    const LiveExpected &expected;
+    const LiveConfig &config;
+};
+
+// The head's typed state row, then the joined slot/root row. With a check, stale requests
+// refuse in the header's order; incoherent stored data fails the unit as sql_failure.
+Cut read_cut(const SqliteWorkSession &s, const CutCheck *check) {
     const auto r0 = ba::clock_select(
         {"token", "format_ref", "configuration_ref", "lifecycle", "phase", "main_remaining_ms",
          "grace_remaining_ms", "awaiting_confirmation", "time_debt_ms", "balance_count"},
@@ -198,8 +204,8 @@ Cut read_cut(const SqliteWorkSession &s, LiveShared &st, const LiveExpected &exp
                    integer(h, 6), awaiting == 1};
     cut.o.debt = integer(h, 8);
     cut.o.balance_count = integer(h, 9);
-    if (cut.o.token != bytes(expected.head_token))
-        refuse(st, LiveRefusal::stale_head);
+    if (check && cut.o.token != bytes(check->expected.head_token))
+        refuse(check->st, LiveRefusal::stale_head);
 
     const auto join = read_join();
     const auto rows = s.execute(join.statement);
@@ -222,6 +228,7 @@ Cut read_cut(const SqliteWorkSession &s, LiveShared &st, const LiveExpected &exp
     cut.ledger = integer(row, j_slot_ledger);
     cut.main = integer(row, j_slot_main);
     cut.grace = integer(row, j_slot_grace);
+    cut.cadence = integer(row, j_slot_cadence);
     const auto &pr = row[j_slot_pending_revision];
     const auto &po = row[j_slot_pending_ordinal];
     if (pr.isNull() != po.isNull())
@@ -244,10 +251,10 @@ Cut read_cut(const SqliteWorkSession &s, LiveShared &st, const LiveExpected &exp
         root_next_generation > cut.g)
         CatalogWriterAccess::refuse_closure(s);
     cut.heartbeat = cut.g > root_next_generation;
-    if (cut.r != expected.revision)
-        refuse(st, LiveRefusal::stale_revision);
-    if (cut.o.configuration != bytes(config.configuration_ref))
-        refuse(st, LiveRefusal::stale_configuration);
+    if (check && cut.r != check->expected.revision)
+        refuse(check->st, LiveRefusal::stale_revision);
+    if (check && cut.o.configuration != bytes(check->config.configuration_ref))
+        refuse(check->st, LiveRefusal::stale_configuration);
     const auto slot = decode_keyed_slot(row[j_slot_document].toByteArray());
     if (!slot)
         CatalogWriterAccess::refuse_closure(s);
@@ -256,6 +263,11 @@ Cut read_cut(const SqliteWorkSession &s, LiveShared &st, const LiveExpected &exp
     if (cut.pending != cut.slot.pause.reasons.contains(core::PauseReason::RecoveryReview))
         CatalogWriterAccess::refuse_closure(s);
     return cut;
+}
+Cut read_cut(const SqliteWorkSession &s, LiveShared &st, const LiveExpected &expected,
+             const LiveConfig &config) {
+    const CutCheck check{st, expected, config};
+    return read_cut(s, &check);
 }
 
 // Counters: g, r < max - 1, else resource_limit before any write (as C1a A1).
@@ -606,6 +618,52 @@ StorageError LiveClockStore::anchor(SqliteWriter &writer, AnchorRequest request,
                            seams.before_readback);
         },
         std::move(done));
+}
+
+// #1328 (N1): the cut as stored. Absent when the store has neither a head nor a slot; anything
+// else goes through the checked cut's selects without a request, and read_snapshot's.
+StorageError LiveClockStore::read(SqliteWriter &writer, std::function<void(LiveReadOutcome)> done) {
+    auto cut = std::make_shared<std::optional<LiveStoredCut>>();
+    return writer.enqueue_work(
+        [cut](SqliteWorkContext context) -> QVariant {
+            const auto s = context.begin();
+            const auto counts = s.execute({"SELECT (SELECT count(*) FROM main.subathon_app_head),"
+                                           "(SELECT count(*) FROM main.subathon_clock_checkpoint)",
+                                           {}});
+            if (counts.size() != 1 || counts.front().size() != 2)
+                CatalogWriterAccess::refuse_closure(s);
+            if (counts.front()[0].toLongLong() != 0 || counts.front()[1].toLongLong() != 0) {
+                const auto c = read_cut(s, nullptr);
+                LiveStoredCut stored;
+                stored.head = read_snapshot(s, c.o.token);
+                stored.generation = c.g;
+                stored.revision = c.r;
+                stored.cadence_ms = c.cadence;
+                stored.clock_lineage = c.slot.clock_lineage;
+                if (c.heartbeat) {
+                    // A heartbeat the slot document cannot describe is incoherent stored data.
+                    if (!c.slot.utc_ms || !c.slot.elapsed_ms)
+                        CatalogWriterAccess::refuse_closure(s);
+                    stored.heartbeat =
+                        core::TimerClockStep{*c.slot.elapsed_ms, *c.slot.utc_ms, false};
+                }
+                stored.pause = c.slot.pause;
+                stored.pending = c.pending;
+                *cut = std::move(stored);
+            }
+            s.rollback(); // read-only: nothing is written
+            return {};
+        },
+        [cut, done = std::move(done)](SqliteWorkResult result) {
+            LiveReadOutcome out;
+            out.transaction = result.transaction;
+            out.error = result.error;
+            // The body's own rollback (writer-transactions-v1.md:173) is the read's success.
+            if (result.transaction == TransactionOutcome::rolled_back &&
+                result.error == WorkError::not_committed)
+                out.cut = std::move(*cut);
+            done(std::move(out));
+        });
 }
 
 } // namespace subathon::server::detail

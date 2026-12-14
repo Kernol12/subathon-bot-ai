@@ -544,6 +544,11 @@ struct ChainCases {
     void b1121bRolledBackAttemptCreditsOnceOnRetry();
     void b1121cHeldCreditAppliesOnceAfterResume();
     void b1121dOwnerDispatchIsNotHeld();
+    void h1336aHeartbeatUnitWithoutEffectsCommitsTheCut();
+    void h1336bUnitWithoutEffectsBeforeAHeartbeatTakesTheCut();
+    void h1336cCreditThenLivePauseCommits();
+    void h1336dClockUnavailableHoldsAUnitWithoutEffects();
+    void h1336eUnadvancedCutReusesTheHead();
 };
 } // namespace
 
@@ -642,6 +647,9 @@ void ChainCases::c36BoundedInternalReceiptIdentity() {
 #include <subathon/server/delivery_jobs.hpp>
 #include <subathon/server/rule_action_owner.hpp>
 #include <subathon/server/sqlite_application_bundle.hpp>
+
+#include "../support/sas1_document.hpp"
+#include "live_clock_store.hpp"
 
 namespace {
 QByteArray be32(quint32 value) {
@@ -821,6 +829,21 @@ class RulesChainState : public QObject, GuardedCases {
     }
     void b1121bRolledBackAttemptCreditsOnceOnRetry() {
         guard(&ChainCases::b1121bRolledBackAttemptCreditsOnceOnRetry);
+    }
+    void h1336aHeartbeatUnitWithoutEffectsCommitsTheCut() {
+        guard(&ChainCases::h1336aHeartbeatUnitWithoutEffectsCommitsTheCut);
+    }
+    void h1336bUnitWithoutEffectsBeforeAHeartbeatTakesTheCut() {
+        guard(&ChainCases::h1336bUnitWithoutEffectsBeforeAHeartbeatTakesTheCut);
+    }
+    void h1336cCreditThenLivePauseCommits() {
+        guard(&ChainCases::h1336cCreditThenLivePauseCommits);
+    }
+    void h1336dClockUnavailableHoldsAUnitWithoutEffects() {
+        guard(&ChainCases::h1336dClockUnavailableHoldsAUnitWithoutEffects);
+    }
+    void h1336eUnadvancedCutReusesTheHead() {
+        guard(&ChainCases::h1336eUnadvancedCutReusesTheHead);
     }
     void c1026eRepeatedRollbackHoldsUnitUntilRestart() {
         guard(&ChainCases::c1026eRepeatedRollbackHoldsUnitUntilRestart);
@@ -1565,6 +1588,238 @@ void ChainCases::b1121dOwnerDispatchIsNotHeld() {
     const auto items = s.review();
     QVERIFY(std::ranges::none_of(
         items, [](const HeldItem &i) { return i.reason == HoldReason::dispatch_unavailable; }));
+}
+// #1336 H1-H5 (the #1336 PR examples table, rows H; rule_action_owner.hpp "UNIT EFFECTS",
+// rule_chain_state.hpp): the production owner in the host on head A of the SAS1 base, with #836's
+// live clock store (main) for the heartbeat and the Manual pause. Head A: token A, configuration
+// W, Timer (1,0,3600000,0,0), debt 0, balances [(2,track-a,0)], envelope SAS1{W; -; C,O,0,[]; P;
+// (1,0,3600000,0,0); 0; [(2,track-a,0)]}: clock lineage C, observation O, UTC 0 and policy P are
+// those of the base's slot document (storage_003 slot_document). Clock K is shaped as #1328's
+// LiveRuleCreditClock and cuts at elapsed 1500: advanced = the head (its token kept) with Main
+// 3600000 - 1500 = 3598500 and SAS1{W; A; C,O1,1500,segments; P; that timer; 0; [(2,track-a,0)]},
+// explanation clock-observation-v1; segments [(1000,1000,0),(500,1500,0)] after the heartbeat,
+// [(1500,1500,0)] without one. The heartbeat is LiveClockStore::checkpoint at elapsed 1000, UTC
+// 1000 on S(1, 1): slot Main 3600000 - 1000 = 3599000. Rule N matches and has only a chat action,
+// which the owner's execution gate refuses before any apply(); rule S is B1's +60000 ms. The
+// unit's operation is op = operation_key("R", "U1").
+namespace sd = subathon::server::detail;
+using sas1_document::Seg;
+const std::string clock_cut = "clock-observation-v1";
+core::TimerState sas1_timer(std::int64_t main) {
+    return {core::TimerLifecycle::Active, core::CountdownPhase::Main, main, 0, false};
+}
+std::vector<ApplicationBalance> track_a() {
+    return {{ApplicationBalanceKind::score, "track-a", 0}};
+}
+ApplicationStateSnapshot head_a() {
+    return {"A",
+            {sas1_document::state_format,
+             sas1_document::encode(
+                 {"W", std::nullopt, "C", "O", 0, {}, "P", sas1_timer(3600000), 0, track_a()})},
+            "W",
+            sas1_timer(3600000),
+            0,
+            track_a()};
+}
+const QString &v23_sas1_base() {
+    static const storage_003_fixture::DisposableFile file;
+    static const bool built = [] {
+        build_v23_base(file, head_a());
+        return true;
+    }();
+    static_cast<void>(built);
+    static const QString path = file.path();
+    return path;
+}
+const std::vector<Seg> after_heartbeat{{1000, 1000, false}, {500, 1500, false}};
+const std::vector<Seg> without_heartbeat{{1500, 1500, false}};
+class LiveShapedClock final : public RuleCreditClock {
+  public:
+    bool heartbeat = true;
+    bool unavailable = false;
+    std::optional<RuleCreditCut> advance(const SqliteWorkSession &,
+                                         const ApplicationStateSnapshot &head) override {
+        if (unavailable)
+            return std::nullopt;
+        RuleCreditCut cut{head, clock_cut, {}, false};
+        cut.advanced.timer.main_remaining_ms -= 1500;
+        cut.advanced.envelope.document =
+            sas1_document::encode({head.configuration_ref, head.token, "C", "O1", 1500,
+                                   heartbeat ? after_heartbeat : without_heartbeat, "P",
+                                   cut.advanced.timer, head.time_debt_ms, head.balances});
+        return cut;
+    }
+};
+// Declared in this order so the host (in `s`) ends before the owner it borrows.
+template <class Clock> struct Sas1Rig {
+    ServerFileResolution file = credit_file();
+    Clock clock;
+    ServerFileRuleActions owner{file, clock};
+    Scenario s{ChainStoreLimits{}, v23_sas1_base()};
+    Sas1Rig() { s.action_port = &owner; }
+};
+RootCapture chat_rule() { return configure({32, 256}, {rule("N", Kind::cheer, {}, {chat("n")})}); }
+RootCapture unmatched_rule() {
+    return configure({32, 256}, {rule("N", Kind::named_event, "never", {chat("n")})});
+}
+const sd::LiveConfig live_config{
+    "W", {core::TimerEndMode::Grace, 0, core::GraceReuse::Fresh, std::nullopt}};
+// One live clock store work on the scenario's writer, between host turns.
+sd::LiveOutcome
+live(Scenario &s,
+     const std::function<StorageError(SqliteWriter &, sd::LiveClockStore::Done)> &enqueue) {
+    auto out = std::make_shared<std::optional<sd::LiveOutcome>>();
+    require(enqueue(*s.writer, [out](sd::LiveOutcome o) { out->emplace(std::move(o)); }) ==
+                StorageError::none,
+            "The live clock work is admitted");
+    require(QTest::qWaitFor([out] { return out->has_value(); }, 10000),
+            "The live clock work completes");
+    return std::move(**out);
+}
+qint64 slot_value(Scenario &s, const QString &column) {
+    return s.scalar("SELECT " + column + " FROM main.subathon_clock_checkpoint");
+}
+void heartbeat(Scenario &s) {
+    const auto out = live(s, [](SqliteWriter &w, sd::LiveClockStore::Done done) {
+        return sd::LiveClockStore::checkpoint(
+            w, {{"A", 1}, live_config, {"O-heartbeat", "C", 1000, 1000}}, std::move(done));
+    });
+    require(out.transaction == TransactionOutcome::committed &&
+                out.refused == sd::LiveRefusal::none && out.write == sd::LiveWrite::heartbeat,
+            "The heartbeat commits as a heartbeat");
+    require(slot_value(s, "main_ms") == 3599000, "The heartbeat's slot Main is 3599000");
+}
+// One host turn whose outcome must be `expected`; the actual outcome is named on failure.
+#define EXPECT_TURN(scenario, expected)                                                            \
+    do {                                                                                           \
+        static const char *names_[] = {"idle",     "committed", "rolled_back",                     \
+                                       "conflict", "held",      "stopped"};                        \
+        const auto outcome_ = (scenario).step().outcome;                                           \
+        QVERIFY2(outcome_ == (expected),                                                           \
+                 qPrintable(QString("turn outcome %1").arg(names_[int(outcome_)])));               \
+    } while (false)
+#define EXPECT_SNAPSHOT(actual, expected, what)                                                    \
+    do {                                                                                           \
+        const auto diff_ = sas1_document::snapshot_difference(actual, expected, what);             \
+        QVERIFY2(diff_.isEmpty(), qPrintable("Snapshot differs at " + diff_));                     \
+    } while (false)
+// The head after H1/H2's unit: the cut's typed row and SAS1 (basis A) under the unit's token.
+ApplicationStateSnapshot cut_head(const std::string &token, const std::vector<Seg> &segments,
+                                  std::int64_t main) {
+    return {
+        token,
+        {sas1_document::state_format, sas1_document::encode({"W", "A", "C", "O1", 1500, segments,
+                                                             "P", sas1_timer(main), 0, track_a()})},
+        "W",
+        sas1_timer(main),
+        0,
+        track_a()};
+}
+// H1 (failure path 1): after a heartbeat, a unit without effects commits the cut: head =
+// {rule-chain.state:op, SAS1{W; A; C,O1,1500,[(1000,1000,0),(500,1500,0)]; P; (1,0,3598500,0,0);
+// 0; [(2,track-a,0)]}, typed the same}; the bundle's advanced_before is that state under
+// rule-chain.advanced:op; slot Main 3598500, revision 1 + 1 = 2.
+void ChainCases::h1336aHeartbeatUnitWithoutEffectsCommitsTheCut() {
+    Sas1Rig<LiveShapedClock> rig;
+    auto &s = rig.s;
+    CHAIN_OK(s.vn());
+    heartbeat(s);
+    s.arrive("R", chat_rule());
+    EXPECT_TURN(s, TurnOutcome::committed);
+    const auto op = operation_key("R", "U1");
+    EXPECT_SNAPSHOT(app_head(s), cut_head("rule-chain.state:" + op, after_heartbeat, 3598500),
+                    "head");
+    const auto bundle = unit_operation(s, "U1");
+    QVERIFY(bundle.has_value());
+    EXPECT_SNAPSHOT(bundle->advanced_before,
+                    cut_head("rule-chain.advanced:" + op, after_heartbeat, 3598500),
+                    "advanced_before");
+    QCOMPARE(bundle->advance_explanation, clock_cut);
+    QVERIFY(bundle->effects.empty());
+    QVERIFY(bundle->transitions.empty());
+    QCOMPARE(slot_value(s, "main_ms"), qint64(3598500));
+    QCOMPARE(slot_value(s, "revision"), qint64(2));
+}
+// H2 (path 1, no heartbeat yet): the unit commits the cut with segments [(1500,1500,0)] and
+// observation O1 (today the head keeps A's observation O).
+void ChainCases::h1336bUnitWithoutEffectsBeforeAHeartbeatTakesTheCut() {
+    Sas1Rig<LiveShapedClock> rig;
+    auto &s = rig.s;
+    rig.clock.heartbeat = false;
+    CHAIN_OK(s.vn());
+    s.arrive("R", chat_rule());
+    EXPECT_TURN(s, TurnOutcome::committed);
+    const auto op = operation_key("R", "U1");
+    EXPECT_SNAPSHOT(app_head(s), cut_head("rule-chain.state:" + op, without_heartbeat, 3598500),
+                    "head");
+    const auto bundle = unit_operation(s, "U1");
+    QVERIFY(bundle.has_value());
+    EXPECT_SNAPSHOT(bundle->advanced_before,
+                    cut_head("rule-chain.advanced:" + op, without_heartbeat, 3598500),
+                    "advanced_before");
+    QCOMPARE(bundle->advance_explanation, clock_cut);
+    QCOMPARE(slot_value(s, "main_ms"), qint64(3598500));
+    QCOMPARE(slot_value(s, "revision"), qint64(2));
+}
+// H3 (failure path 2 and the next live semantic write): after a heartbeat, rule S's credit
+// commits: head Main 3598500 + 60000 = 3658500, its SAS1 H1's with that timer, one effect as B1.
+// Then LiveClockStore::set_manual_pause(on) on that head (expected {its token, revision 2},
+// lineage C, elapsed 0 since the head) commits as a semantic write with no refusal.
+void ChainCases::h1336cCreditThenLivePauseCommits() {
+    Sas1Rig<LiveShapedClock> rig;
+    auto &s = rig.s;
+    CHAIN_OK(s.vn());
+    heartbeat(s);
+    s.arrive("R", credit_rule());
+    EXPECT_TURN(s, TurnOutcome::committed);
+    const auto token = "rule-chain.state:" + operation_key("R", "U1");
+    EXPECT_SNAPSHOT(app_head(s), cut_head(token, after_heartbeat, 3658500), "head");
+    const auto bundle = unit_operation(s, "U1");
+    QVERIFY(bundle.has_value());
+    QVERIFY(one_time_credit(*bundle));
+    const auto pause = live(s, [&](SqliteWriter &w, sd::LiveClockStore::Done done) {
+        return sd::LiveClockStore::set_manual_pause(
+            w, {{token, 2}, live_config, {"O-pause", "C", 2000, 0}, true}, std::move(done));
+    });
+    QVERIFY(pause.transaction == TransactionOutcome::committed);
+    QVERIFY(pause.refused == sd::LiveRefusal::none);
+    QVERIFY(pause.write == sd::LiveWrite::semantic);
+}
+// H4 (D6, addendum A1): no heartbeat, K answers nullopt and no rule matches the event, so no
+// apply() asks K: the unit holds, rolls back, is retried once and rolls back again; review()
+// lists automatic_attempts_stopped (cause writer_rollback, offers [resume]); the head is A, whole.
+void ChainCases::h1336dClockUnavailableHoldsAUnitWithoutEffects() {
+    Sas1Rig<LiveShapedClock> rig;
+    auto &s = rig.s;
+    rig.clock.unavailable = true;
+    CHAIN_OK(s.vn());
+    const auto receipt = s.arrive("R", unmatched_rule());
+    EXPECT_TURN(s, TurnOutcome::rolled_back);
+    EXPECT_TURN(s, TurnOutcome::rolled_back);
+    QVERIFY(s.run().empty());
+    const auto items = s.review();
+    const auto item = std::ranges::find_if(items, [&](const HeldItem &i) {
+        return i.reason == HoldReason::automatic_attempts_stopped && i.receipt == receipt;
+    });
+    QVERIFY(item != items.end());
+    QVERIFY(item->cause == StopCause::writer_rollback);
+    QVERIFY(item->offers == std::vector<Offer>{Offer::resume});
+    EXPECT_SNAPSHOT(app_head(s), head_a(), "head");
+}
+// H5 (D4 reuse): #1121's CreditClock (advanced = the head, explanation empty) and rule S: the
+// unit commits; the recorded advanced_before is head A, whole (token A); the explanation is
+// empty; after's typed Main is 3600000 + 60000 = 3660000.
+void ChainCases::h1336eUnadvancedCutReusesTheHead() {
+    Sas1Rig<CreditClock> rig;
+    auto &s = rig.s;
+    CHAIN_OK(s.vn());
+    s.arrive("R", credit_rule());
+    EXPECT_TURN(s, TurnOutcome::committed);
+    const auto bundle = unit_operation(s, "U1");
+    QVERIFY(bundle.has_value());
+    EXPECT_SNAPSHOT(bundle->advanced_before, head_a(), "advanced_before");
+    QVERIFY(bundle->advance_explanation.empty());
+    QCOMPARE(bundle->after.timer.main_remaining_ms, std::int64_t{3660000});
 }
 // I1026-RB (advisor 1026.8 point 3, conditions a-c): a writer-reported rollback (C7) is retried
 // automatically once; the same unit rolled back again is held, only that unit and its chain
