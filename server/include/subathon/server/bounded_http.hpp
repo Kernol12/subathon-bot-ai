@@ -92,10 +92,18 @@ struct RequestView {
     std::span<const Field> fields;
     std::span<const std::byte> arena, body;
 };
+// Correction 21 (§5, #1338): closed public header table; false = line absent.
+struct PublicHeaders {
+    bool no_store, json, html, nosniff, upgrade;
+};
+// {200, n, close} with no header and no correlation is the plain profile; any other
+// value is a public-profile reply (§5).
 struct ReplySize {
     std::uint16_t status;
     U64 bytes;
     bool close;
+    PublicHeaders headers{};
+    std::string_view correlation{}; // empty = none
 };
 class Peer;
 class Request;

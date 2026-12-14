@@ -111,6 +111,10 @@ struct AuthLimits {
     std::uint64_t pipeline_ms = 10000, lease_ms = 12000, margin_ms = 2000;
     std::uint64_t entry_ms = 5000, handoff_ms = 5000;
 };
+// One exact public route: method token and origin-form target, compared byte for byte.
+struct PublicRoute {
+    std::string method, target;
+};
 struct Options {
     std::string store_path, installation = "I";
     // Host associations need128 pending slots; the standalone writer stays64.
@@ -131,6 +135,10 @@ struct Options {
     // predicate; invalid fails startup. Without it, marking a peer ordered refuses
     // unavailable. Configuration, never client input.
     std::optional<CloseFrame> ordered_close;
+    // #1338 (foundation correction 21, §5 "Host public routes"): exact public HTTP routes
+    // admitted after the four internal POST paths. A public route without a composed
+    // handler answers the fixed 503. Empty by default; configuration, never client input.
+    std::vector<PublicRoute> public_routes;
 };
 struct PoolUsage {
     std::uint64_t capacity = 0, copies = 0, metadata = 0, peak_charge = 0;

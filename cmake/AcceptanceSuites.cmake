@@ -11,7 +11,7 @@ set(subathon_acceptance_suites
     contribution-review modifier-capture connector-lifecycle session-resolution session-installation-epoch
     password-hashing credential-record sqlite-credentials rate-credentials effective-permissions timer-editorial sqlite-reference-capture
     sqlite-account-sessions native-websocket-profile api-host api-host-native
-    bounded-http-foundation account-capture sqlite-permission-graph sqlite-reference-authority reference-rule dev-server
+    bounded-http-foundation account-capture bounded-http-public-profile sqlite-permission-graph sqlite-reference-authority reference-rule dev-server
     chat-commands scheduled-pause milestone-target-edit sqlite-milestone-target-edits downtime-recovery finished-timer rule-actions rule-chain rule-simulator
     rules-authority rules-action-owner
     frankfurter-rates exchange-rate-api open-exchange-rates api-031 api-029 api-030 api-034
@@ -102,8 +102,10 @@ function(subathon_resolve_acceptance_suites output)
         elseif(suite STREQUAL "sqlite-permission-graph")
             # Separate child; existing host/account selections keep their closure.
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions sqlite-permission-graph)
-        elseif(suite STREQUAL "bounded-http-foundation" OR suite STREQUAL "account-capture")
-            # Account capture selects the existing foundation and native profiles.
+        elseif(suite STREQUAL "bounded-http-foundation" OR suite STREQUAL "account-capture"
+               OR suite STREQUAL "bounded-http-public-profile")
+            # Account capture and the public profile (#1338) select the existing foundation
+            # and native profiles.
             list(APPEND selected native-websocket-profile bounded-http-foundation "${suite}")
         elseif(suite STREQUAL "sqlite-delivery-jobs")
             list(APPEND selected ${sqlite_test_prefix} sqlite-delivery-jobs)
