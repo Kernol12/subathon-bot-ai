@@ -244,8 +244,12 @@ class AuthHost final {
     ~AuthHost();
     AuthHost(const AuthHost &) = delete;
     AuthHost &operator=(const AuthHost &) = delete;
-    // R5 with RC15: one synchronized step under the host lock. Any refusal reserves
-    // nothing. Without a password producer it answers unavailable (R4 interim).
+    // R5 with RC15: one synchronized step under the host lock. Route 1-A (#1129): after the
+    // thread check it takes the handoff's job handle once; it adopts this host's IO
+    // reservation on success, and returns a refusal the port recorded at the place of the
+    // check it replaces. Any refusal wipes and frees the job and releases the reservation
+    // before it returns, and reserves nothing else. Without a reserved job (and, in tests,
+    // without a simulated producer) it answers unavailable (R4 interim).
     AuthResult<AuthRequestHandle> try_begin_auth(AuthPeer, const si::Handoff &, AuthPurpose);
     // Route 1-A (#1129; rebase part 2 §R4 step 3): this host's reservation port, which host
     // composition passes to the SESSION-010 AUTH hook (no reverse dependency, C:499). Its

@@ -157,6 +157,7 @@ struct State final : api_host::detail::AuthTurn, std::enable_shared_from_this<St
     U64 requests = 0, stage_records = 0, jobs = 0;
     U64 permit_acquisitions = 0, permit_releases = 0, stage_copy_bytes = 0;
     bool permit = false;
+    bool closed = false; // [host lock] the AuthHost is gone: its reservation port refuses
     // [Qt] the Qt owner's auth reads of the host's elapsed source (per-reader nonregression).
     std::optional<U64> qt_last;
     U64 next_request = 0, next_stage = 0;       // [host lock] nonwrapping; exhaustion refuses

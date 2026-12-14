@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // SESSION-010 S3 (#893): binds the #591 capture lane to the reference GET path under
-// the pinned S2 snapshot (contract r2, ordering steps 1-4). Private server header.
+// the pinned S2 snapshot (contract r2, ordering steps 1-4), and (route 1-A, #1129) runs
+// the AUTH hook on an installed AUTH POST route. Private server header.
 #include "session_policy.hpp"
 
 #include <array>
@@ -131,16 +132,73 @@ struct Handoff {
     Provenance provenance;
     AuthJobHandle job = {}; // route 1-A: set only by the AUTH hook
 };
-// Route 1-A (#1129) tests stage: compiling stubs, replaced by the implementation commit.
-// Inline so that both the binding and the auth host's tests link them.
-struct AuthJobHandle::Shared {};
-inline std::optional<AuthJobHandle::Taken> AuthJobHandle::take() const noexcept {
-    return std::nullopt;
+// Route 1-A (#1129). Inline: the binding's library and the auth host's library (which does
+// not link the binding) both use the handle.
+namespace detail {
+// Overwrites `bytes` with zeros through volatile stores, so the wipe is not optimized away.
+inline void wipe(std::span<std::byte> bytes) noexcept {
+    volatile std::byte *p = bytes.data();
+    for (std::size_t i = 0; i < bytes.size(); ++i)
+        p[i] = std::byte{0};
 }
-inline bool AuthJobHandle::pending() const noexcept { return false; }
-inline AuthJobHandle AuthHook::run(const session_policy::Pin &, const session_policy::Pin &,
-                                   std::span<const std::byte>) const noexcept {
-    return {};
+} // namespace detail
+// The one record every copy of a handle shares. Its fields are written once by the hook
+// before the handle leaves it, and moved out once by the copy that wins `taken`.
+struct AuthJobHandle::Shared {
+    std::unique_ptr<AuthReservation> job;
+    std::string selection;
+    std::optional<AuthReservationRefusal> refusal;
+    std::atomic<bool> taken{false};
+    // The last copy dropped with the job still in it: wipe the job, then its reservation is
+    // released (C:482, C:486).
+    ~Shared() {
+        if (job)
+            detail::wipe(job->password());
+    }
+};
+inline std::optional<AuthJobHandle::Taken> AuthJobHandle::take() const noexcept {
+    if (!shared_ || shared_->taken.exchange(true))
+        return std::nullopt;
+    return Taken{std::move(shared_->job), std::move(shared_->selection), shared_->refusal};
+}
+inline bool AuthJobHandle::pending() const noexcept { return shared_ && !shared_->taken.load(); }
+inline AuthJobHandle AuthHook::run(const session_policy::Pin &scope,
+                                   const session_policy::Pin &current,
+                                   std::span<const std::byte> body) const noexcept {
+    // Step 1: the pin (null, superseded or suspended refuses), then the raw body ceiling.
+    if (!scope || scope != current || !decoder || !port || body.size() > body_bytes)
+        return {};
+    // Step 2: pass 1 over the borrowed body; it owns no plaintext.
+    const auto length = decoder->measure(body);
+    if (!length)
+        return {};
+    AuthJobHandle out;
+    try {
+        out.shared_ = std::make_shared<AuthJobHandle::Shared>();
+    } catch (...) {
+        return {}; // nothing reserved yet
+    }
+    // Step 3: the host's reservation; a refusal is recorded for the Qt step.
+    auto reserved = port->reserve(*length);
+    if (const auto *refusal = std::get_if<AuthReservationRefusal>(&reserved)) {
+        out.shared_->refusal = *refusal;
+        return out;
+    }
+    auto &job = std::get<std::unique_ptr<AuthReservation>>(reserved);
+    if (!job)
+        return {};
+    // Step 4: pass 2 straight into the job. On failure the written bytes are wiped and the
+    // reservation is released (C:483) when `reserved` leaves, before the visit returns.
+    const auto password = job->password();
+    std::string selection;
+    if (password.size() != *length || !decoder->decode(body, password, selection)) {
+        detail::wipe(password);
+        return {};
+    }
+    // Step 5: the inert handle.
+    out.shared_->job = std::move(job);
+    out.shared_->selection = std::move(selection);
+    return out;
 }
 
 // The binding must outlive the Foundation's finish: both installed callbacks keep

@@ -2,11 +2,13 @@
 // SESSION-010 S3 (#893) ingress binding. Order per request (contract r2 l.57-60):
 // start fence pins the current snapshot -> capture checks the registry, exact
 // registration and trust facts -> reference media/primitive checks -> one S1
-// preparation -> release retires raw and hands off only on a clean disposition.
+// preparation -> (route 1-A, #1129: the AUTH hook on an AUTH route) -> release retires raw
+// and hands off only on a clean disposition.
 #include "session_ingress.hpp"
 
 #include "session_ingress_fence.hpp"
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <string_view>
 
@@ -75,14 +77,15 @@ bool numeric_address(std::string_view value) noexcept {
            ::inet_pton(AF_INET6, text.data(), bytes.data()) == 1;
 }
 
-// Exact registration and trust facts of the pinned snapshot (r2 l.45-47).
+// Exact registration and trust facts of the pinned snapshot (r2 l.45-47). The method is GET,
+// or POST on an AUTH route (`auth`, route 1-A §R4 "Methods and bodies").
 bool bound(const Facts &f, std::span<const std::pair<std::string, std::string>> routes,
-           const ac::CaptureView &view, const Fields &fields) noexcept {
+           const ac::CaptureView &view, const Fields &fields, bool auth) noexcept {
     const auto &r = view.request;
     const auto &n = view.native;
     if (f.listener != n.listener || f.routes.size() != routes.size() ||
         r.route_index >= routes.size() || routes[r.route_index].first != r.method ||
-        routes[r.route_index].second != r.escaped_target || r.method != "GET"sv)
+        routes[r.route_index].second != r.escaped_target || r.method != (auth ? "POST"sv : "GET"sv))
         return false;
     for (std::size_t i = 0; i < routes.size(); ++i)
         if (f.routes[i].method != routes[i].first || f.routes[i].target != routes[i].second)
@@ -115,8 +118,10 @@ bool bound(const Facts &f, std::span<const std::pair<std::string, std::string>> 
            v.forwarded_host == 1 && v.forwarded_for == 1 && v.forwarded == 0;
 }
 
-// Reference GET media then primitive checks (r2 l.111, R2 order 415 before 400).
-std::optional<ReferenceRefusal> reference(const bh::RequestView &r, const Fields &fields) noexcept {
+// Reference GET media then primitive checks (r2 l.111, R2 order 415 before 400). An AUTH
+// route carries a body; the AUTH hook bounds it (route 1-A §R4 "Methods and bodies").
+std::optional<ReferenceRefusal> reference(const bh::RequestView &r, const Fields &fields,
+                                          bool auth) noexcept {
     unsigned encodings = 0;
     bool identity = true;
     for (std::size_t i = 0; i < fields.count; ++i)
@@ -124,7 +129,7 @@ std::optional<ReferenceRefusal> reference(const bh::RequestView &r, const Fields
             ++encodings, identity &= ascii_equal(fields.views[i].value, "identity");
     if (encodings > 1 || !identity)
         return ReferenceRefusal::unsupported_media;
-    if (!r.body.empty())
+    if (!auth && !r.body.empty())
         return ReferenceRefusal::invalid_primitive;
     return std::nullopt;
 }
@@ -234,21 +239,35 @@ void Binding::visit(void *owner, ac::CaptureView view) {
         if (!admitted(b.registry_.artifacts, f.native_artifact, n.artifact_sha256) ||
             !admitted(b.registry_.profiles, f.profile, n.profile_sha256))
             return; // unadmitted running artifact/profile: no handoff (893.3)
-        if (fields.valid && bound(f, b.routes_, view, fields)) {
-            if (const auto refusal = reference(view.request, fields)) {
+        const bool auth = b.auth_ && std::ranges::find(b.auth_routes_, view.request.route_index) !=
+                                         b.auth_routes_.end();
+        if (fields.valid && bound(f, b.routes_, view, fields, auth)) {
+            if (const auto refusal = reference(view.request, fields, auth)) {
                 h.outcome = *refusal;
             } else {
                 Source source(f, pin->reference, view.request.method, fields);
                 h.outcome = prepare_account_transport(
                     source, f.routes[view.request.route_index].purpose, f.limits);
+                // Route 1-A (§R4): the AUTH hook after the registry, `bound` and guard checks,
+                // inside the live scope; it reads the body once and records only the handle.
+                const auto *result = std::get_if<AccountTransportResult>(&h.outcome);
+                if (auth && result && !std::holds_alternative<AccountTransportFailure>(*result))
+                    h.job = b.auth_->run(pin, b.current_.load(),
+                                         std::as_bytes(std::span(view.request.body)));
             }
         }
     }
     scope->handoff = std::move(h);
 }
 
-// Route 1-A (#1129) tests stage: a compiling stub, replaced by the implementation commit.
-bool Binding::install_auth(std::vector<std::uint32_t>, AuthHook) { return true; }
+bool Binding::install_auth(std::vector<std::uint32_t> routes, AuthHook hook) {
+    if (auth_ || !hook.decoder || !hook.port ||
+        std::ranges::any_of(routes, [&](auto r) { return r >= routes_.size(); }))
+        return false;
+    auth_routes_ = std::move(routes);
+    auth_ = std::move(hook);
+    return true;
+}
 
 std::optional<Handoff> Binding::release(bh::Request &request) noexcept {
     const auto disposition = bh::ingress::retire(request);
