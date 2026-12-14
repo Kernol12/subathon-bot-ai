@@ -12,7 +12,8 @@ foreach(row IN ITEMS e1-start e2-report-before-start e3-welcome-creates e4-all-f
         e25-start-when-active e26-gap-cap e27-near-miss-type-no-deliver x1-oversized-frame
         x2-not-strict-object x3-missing-message-type x4-keepalive-out-of-range
         x5-empty-session-id x6-notification-before-welcome x7-second-welcome
-        x8-second-reconnect x9-reconnect-before-welcome h1-create-request h2-classify-enabled
+        x8-second-reconnect x9-reconnect-before-welcome x10-reconnect-before-enabled
+        h1-create-request h2-classify-enabled
         h3-classify-failed-shapes h4-classify-unauthorized h5-classify-other-failures)
     add_test(NAME twitch-eventsub-session.${row} COMMAND twitch_eventsub_session_tests ${row})
     set_tests_properties(twitch-eventsub-session.${row} PROPERTIES LABELS "twitch-005;acceptance")

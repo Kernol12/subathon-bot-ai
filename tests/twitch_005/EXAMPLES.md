@@ -1,7 +1,7 @@
 # TWITCH-005 (#341) examples
 
 Contract: `server/include/subathon/server/twitch_eventsub_session.hpp`. Rows of draft
-contract-draft-1fc676e2 with its errata and advisor decision 341.1 (E27 for D13). Synthetic
+contract-draft-1fc676e2 with its errata, advisor decision 341.1 (E27 for D13) and 341.2 (X10). Synthetic
 values only; fake transport and fake HTTP.
 
 Frames: `W(s,k)` = `{"metadata":{"message_id":"w-1","message_type":"session_welcome"},"payload":{"session":{"id":s,"keepalive_timeout_seconds":k}}}`;
@@ -53,6 +53,7 @@ end unless named. "retry at t" = next_deadline_ms() is t and Tick t gives [Open{
 | X7 | `x7-second-welcome` | Live → W("s-1",10) on 1 again e100 | [Close{1}]; gap protocol_error, start U+100 |
 | X8 | `x8-second-reconnect` | Live → R(ok) on 1 e100; Opened{2} e110; R(ok) on 1 e120 | [Open{2,..}], [], [Close{1}, Close{2}]; gap protocol_error, start U+120 |
 | X9 | `x9-reconnect-before-welcome` | E1, Opened{1} → R(ok) on 1 | [Close{1}]; no gap |
+| X10 | `x10-reconnect-before-enabled` | E3, enabled for three types on 1 e30 → R(ok) on 1 e100 | [Close{1}], no Open{2}; no gap (no baseline); retry at e1100 |
 | H1 | `h1-create-request` | create_request(cheer,"1001","s-1") | {POST, https://api.twitch.tv/helix/eventsub/subscriptions, [("Content-Type","application/json")], `{"type":"channel.cheer","version":"1","condition":{"broadcaster_user_id":"1001"},"transport":{"method":"websocket","session_id":"s-1"}}`, 10000 ms, 65536, 16384}; no Authorization or Client-Id |
 | H2 | `h2-classify-enabled` | 202, data [{"id":"sub-1","status":"enabled","type":"channel.cheer","version":"1","transport":{"method":"websocket","session_id":"s-1"}}], cheer, "s-1" | enabled |
 | H3 | `h3-classify-failed-shapes` | 202 with status "authorization_revoked"; other type; session "s-2"; two data objects; body `{}` | failed each |

@@ -593,6 +593,18 @@ void x8() {
 
 void x9() { opened_protocol_error(R(ok_url), "X9 reconnect before welcome"); }
 
+// 341.2: a session_reconnect on the current connection before all four types are enabled is a
+// protocol error: Close, no handoff Open, no gap before the baseline, retry after 1000 ms.
+void x10() {
+    auto session = welcomed();
+    for (std::size_t i = 0; i < 3; ++i)
+        expect(enable(session, 1, all_four[i], at(30)), {},
+               "X10 enabled " + type_text(all_four[i]));
+    expect(text(session, 1, R(ok_url), at(100)), {Close{1}}, "X10 reconnect before all four");
+    expect_gaps(session, {}, "X10");
+    expect_retry(session, 1100, 2, "X10");
+}
+
 void h1() {
     const auto request = create_request(Type::cheer, "1001", "s-1");
     check(request.method == "POST", "H1 method");
@@ -703,6 +715,7 @@ constexpr Row rows[]{{"e1-start", e1},
                      {"x7-second-welcome", x7},
                      {"x8-second-reconnect", x8},
                      {"x9-reconnect-before-welcome", x9},
+                     {"x10-reconnect-before-enabled", x10},
                      {"h1-create-request", h1},
                      {"h2-classify-enabled", h2},
                      {"h3-classify-failed-shapes", h3},
