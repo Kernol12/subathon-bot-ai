@@ -70,6 +70,12 @@ The slot and module limits below apply to every pick under this priority, and a
 task already In progress is not interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
 
+**Design exploration (owner decision, 2026-12-14).** While the section of that name
+in `docs/COORDINATION.md` is in force, it allows two more In progress tasks, used
+only by design tasks, under the conditions stated there. A design task carries the
+`design` label and not `mvp`; the MVP rule above and the slot, module and Parked
+limits below do not apply to it.
+
 Keep at most three In progress in different modules, including work waiting for CI
 or merge, and at most one migration at a time. While the trial item "Codex authors and
 helpers" in `docs/COORDINATION.md` is in force, its paragraph "Fourth

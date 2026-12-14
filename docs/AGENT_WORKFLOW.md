@@ -99,6 +99,14 @@ their own work.
 - **End.** This section ends on the owner's word. A documentation PR then removes
   it.
 
+## Design tasks
+
+**Owner decision, 2026-12-14.** A design task under "Design exploration" in
+[the coordination page](COORDINATION.md) makes mock-ups that never reach `main`.
+The task sequence, the classes and tiers, reviews, red runs and fix rounds of this
+file do not apply to it. "Agent rules" and "Temporary files" apply. This paragraph
+ends with that section.
+
 ## Task sequence
 
 For new behavior: contract/examples → authored tests → independent test review →
