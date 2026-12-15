@@ -756,8 +756,8 @@ jobs:
           import xml.etree.ElementTree as ET
 
           # #1305: both suites exactly once, each row plus both Qt hooks (decode: C1-C5,
-          # C17-C19, R1-R13, R15; store: C6-C16, R14).
-          expected = {"config-1305-decode.suite": "24", "config-1305-store.suite": "14"}
+          # C17-C19, R1-R13, R15; store: C6-C16, R14 and #1103 S1-S14).
+          expected = {"config-1305-decode.suite": "24", "config-1305-store.suite": "28"}
           cases = ET.parse("build/sqlite-reference-capture-debug/config-1305-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
