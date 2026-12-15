@@ -379,7 +379,8 @@ ConnectorReport Session::report(const SetupFacts &facts) const {
         report.connection = ConnectorConnection::disconnected;
     if (!baseline_)
         report.gap = ConnectorGap::unknown;
-    else if (gaps_.empty() && dropped_gaps_ == 0)
+    else if (gaps_.empty() && dropped_gaps_ == 0 &&
+             std::ranges::all_of(journal_.counts, [](std::uint64_t count) { return count == 0; }))
         report.gap = ConnectorGap::none;
     else
         report.gap = ConnectorGap::unrecoverable;

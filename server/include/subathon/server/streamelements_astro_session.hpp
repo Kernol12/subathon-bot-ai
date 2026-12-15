@@ -196,8 +196,10 @@ class Session {
     // installation: missing without credential or with an empty configured room; validated
     // after an acknowledgement in this run (Q5); otherwise unknown. account_consent unknown.
     // connection: unknown before Start, connecting from Open to the acknowledgement, connected
-    // while acknowledged, disconnected otherwise. gap: unknown before the baseline, none with
-    // no record, unrecoverable once any record exists, never open or recovered (Q4).
+    // while acknowledged, disconnected otherwise. gap: unknown before the baseline;
+    // unrecoverable once any GapRecord exists, any gap was dropped past 256 or any item-gap
+    // count is above zero (every counted streamelements_astro::Gap reason, the retired delivery
+    // included; 374.4); none only when there is none of these; never open or recovered (Q4).
     // Capabilities: none declared, so every feature stays unknown (spec l.496).
     [[nodiscard]] ConnectorReport report(const SetupFacts &) const;
     [[nodiscard]] const std::vector<GapRecord> &gaps() const; // oldest first, at most 256
