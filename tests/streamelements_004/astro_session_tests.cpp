@@ -527,6 +527,7 @@ void e23() {
     expect(text(session, 1, T("d-3"), at(140)), {}, "E23 T on retired 1");
     expect_item_gaps(session, astro::Gap::retired_delivery, "E23");
     expect_connection(session, ConnectorConnection::connected, "E23");
+    expect_state(session, ConnectorConnection::connected, ConnectorGap::unrecoverable, "E23");
 }
 
 void e24() {
@@ -587,6 +588,7 @@ void e26() {
           "E26 ingest coverage_gap");
     expect_item_gaps(session, astro::Gap::unclassifiable_text, "E26");
     expect_connection(session, ConnectorConnection::connected, "E26");
+    expect_state(session, ConnectorConnection::connected, ConnectorGap::unrecoverable, "E26");
 }
 
 void e27() {
@@ -834,6 +836,83 @@ void e40() {
     expect_gaps(session, {gap(GapReason::closed, U + 130)}, "E40 gap holds only times");
 }
 
+// The fake intake owner for E41-E44; ingest of an item gap calls neither method.
+class NoIntake final : public astro::HoldOwner {
+  public:
+    explicit NoIntake(std::string row) : row_(std::move(row)) {}
+    astro::Status submit(astro::Attempt) override {
+        check(false, row_ + " submit called");
+        return astro::Status::ignored;
+    }
+    astro::Status retain_overflow(astro::NumericOverflow) override {
+        check(false, row_ + " retain_overflow called");
+        return astro::Status::ignored;
+    }
+
+  private:
+    std::string row_;
+};
+
+// T("d-1") with `from` replaced by `to`; `from` must occur once.
+std::string tip_with(std::string_view from, std::string_view to, std::string_view what) {
+    std::string frame = T("d-1");
+    const auto at_from = frame.find(from);
+    if (!check(at_from != std::string::npos && frame.find(from, at_from + 1) == std::string::npos,
+               std::string(what) + ": base frame holds the replaced text once"))
+        return frame;
+    return frame.replace(at_from, from.size(), to);
+}
+
+// E41-E44: Live, the tip on 1 e40, then ingest(tip, 1, route, …, journal()). The #369
+// contract (l.107-110) records each as a coverage gap; 374.4: any item gap makes the report
+// gap unrecoverable.
+void ingest_gap(const std::string &frame, astro::Gap reason, std::string_view what) {
+    Session session;
+    live(session);
+    expect(text(session, 1, frame, at(40)), {Deliver{1, frame}}, std::string(what) + " tip on 1");
+    NoIntake owner{std::string(what)};
+    const astro::AcknowledgedRoute route{room, 1, "installation-1", "stream-1"};
+    const core::ReceiptArrival arrival{U + 40, "connection-1", "configuration-1", "modifiers-1"};
+    check(astro::ingest(frame, 1, route, arrival, core::EvidencePolicy::accept_provider_report,
+                        owner, session.journal()) == astro::Status::coverage_gap,
+          std::string(what) + " ingest coverage_gap");
+    expect_item_gaps(session, reason, what);
+    expect_gaps(session, {}, what);
+    expect_state(session, ConnectorConnection::connected, ConnectorGap::unrecoverable, what);
+}
+
+void e41() {
+    ingest_gap(tip_with(R"("_id":"tip-1")", R"("_id":"")", "E41"), astro::Gap::missing_tip_identity,
+               "E41");
+}
+
+void e42() {
+    ingest_gap(tip_with(R"("transactionId":"transaction-1", )", "", "E42"),
+               astro::Gap::missing_transaction, "E42");
+}
+
+void e43() {
+    ingest_gap(tip_with(R"("amount":4.2)", R"("amount":"4.2")", "E43"), astro::Gap::invalid_amount,
+               "E43");
+}
+
+void e44() {
+    ingest_gap(tip_with(R"("currency":"USD")", R"("currency":"usd")", "E44"),
+               astro::Gap::invalid_currency, "E44");
+}
+
+// The session counts reconnect_interruption only next to a GapRecord; this row records it
+// through journal() alone, so the count by itself decides the report gap (374.4).
+void e45() {
+    Session session;
+    live(session);
+    session.journal().record(astro::Gap::reconnect_interruption);
+    expect_item_gaps(session, astro::Gap::reconnect_interruption, "E45");
+    expect_gaps(session, {}, "E45");
+    check(session.dropped_gaps() == 0, "E45 dropped_gaps 0");
+    expect_state(session, ConnectorConnection::connected, ConnectorGap::unrecoverable, "E45");
+}
+
 struct Row {
     std::string_view name;
     void (*run)();
@@ -879,6 +958,11 @@ const Row rows[] = {
     {"e38-pong-duty", e38},
     {"e39-our-ping", e39},
     {"e40-no-secret-in-state", e40},
+    {"e41-missing-tip-identity-gap", e41},
+    {"e42-missing-transaction-gap", e42},
+    {"e43-invalid-amount-gap", e43},
+    {"e44-invalid-currency-gap", e44},
+    {"e45-interruption-count-gap", e45},
 };
 } // namespace
 

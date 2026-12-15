@@ -2,7 +2,7 @@
 
 Contract: `server/include/subathon/server/streamelements_astro_session.hpp` and
 `server/include/subathon/server/streamelements_history_refusal.hpp`. Rows of contract-draft 1
-(scope-40149f77) with its errata and advisor decisions 374.2 and 374.3. Synthetic values only;
+(scope-40149f77) with its errata and advisor decisions 374.2, 374.3 and 374.4. Synthetic values only;
 fake port, fake clock.
 
 Frames: `W` = `{"id":"w-1","ts":"2026-03-19T12:00:00Z","type":"welcome","data":{"message":"synthetic","client_id":"c-1"}}`;
@@ -41,10 +41,10 @@ next_deadline_ms() is t and Tick t gives [Open{next, no token}]. Health is
 | E20 | `e20-binding-failure-idle` | E10 → Opened{2} e6010; W on 2 e6020; A("2","other-room") on 2 e6030; Tick e100000 | [], [Subscribe{2,"2","synthetic-room"}], [Close{2}], []; no deadline; gaps() still the open E10 gap; disconnected, unrecoverable |
 | E21 | `e21-reconnect-opens` | Live → R("reconnect-token-1") on 1 e100 | [Open{2,"reconnect-token-1"}]; connected; gaps() empty |
 | E22 | `e22-handoff` | E21 → Opened{2} e110; T("d-2") on 1 e120; W on 2 e130 | [], [Deliver{1, T("d-2")}], [Close{1}]; connected throughout; gap none; gaps() empty |
-| E23 | `e23-retired-delivery` | E22 → T("d-3") on 1 e140 | []; item_gaps(retired_delivery) 1, every other count 0; connected |
+| E23 | `e23-retired-delivery` | E22 → T("d-3") on 1 e140 | []; item_gaps(retired_delivery) 1, every other count 0; connected, unrecoverable (374.4) |
 | E24 | `e24-handoff-rejected` | E21 → Opened{2} e110; Closed{2} e120; Tick e1120. Separately E21 → Opened{2} e110; Tick e10109; Tick e10110 | [], [Close{1}], [Open{3, no token}]; gaps() = [{reconnect_rejected, start U+100}]. Second: [], [], [Close{1}, Close{2}], same gap, retry at 11110 |
 | E25 | `e25-handoff-lost` | E21 → Opened{2} e110; Closed{1,1001} e150; Tick e1150 | [], [Close{2}], [Open{3, no token}]; gaps() = [{handoff_lost, no code, start U+100}]; disconnected before the Tick |
-| E26 | `e26-unreadable-text` | Live → text `{` on 1 e40, then ingest(`{`, 1, route, …, journal()) | [Deliver{1,"{"}]; ingest coverage_gap; item_gaps(unclassifiable_text) 1; connected |
+| E26 | `e26-unreadable-text` | Live → text `{` on 1 e40, then ingest(`{`, 1, route, …, journal()) | [Deliver{1,"{"}]; ingest coverage_gap; item_gaps(unclassifiable_text) 1; connected, unrecoverable (374.4) |
 | E27 | `e27-binary-ignored` | Live → Binary{1} e40 | []; connected |
 | E28 | `e28-stop` | Live → Stop e70; Tick e100000; Start{"synthetic-room",false} e100001 | [Close{1}], [], [Open{2, no token}]; after Stop: no deadline, disconnected, gaps() empty, gap none |
 | E29 | `e29-restart-gap` | Live with Start resumed true | at A: []; gaps() = [{restart, no code, no start, open false, end U+30}]; connected, unrecoverable |
@@ -59,3 +59,8 @@ next_deadline_ms() is t and Tick t gives [Open{next, no token}]. Health is
 | E38 | `e38-pong-duty` | Live → PingFrame{1,"p-1"} e40; PingFrame{1,""} e41; PingFrame{9,"x"}; E4 → Opened{1}, PingFrame{1,"p-0"} e15; E21 → Opened{2} e110, PingFrame{2,"p-2"} e115 | [Pong{1,"p-1"}], [Pong{1,""}], [], [Pong{1,"p-0"}], [Pong{2,"p-2"}] |
 | E39 | `e39-our-ping` | Live → next deadline; Tick e30009; Tick e30010; PongFrame{1} e30500; Tick e60010; Tick e70009; Tick e70010 | 30010, [], [Ping{1}] (next deadline 40010), [] (next deadline 60010), [Ping{1}], [], [Close{1}]; gaps() = [{deadline, start U+30}]; retry at 71010 |
 | E40 | `e40-no-secret-in-state` | runtime-built JWT and token; Live, subscribe_frame, R(token), Opened{2}, W on 2, Closed{2}, Tick at retry | the frame holds the JWT once; only Open{2}.reconnect_token and its connect_url hold the token; no other effect, no report and no gap holds the JWT, token or that URL; the retry Open has no token |
+| E41 | `e41-missing-tip-identity-gap` | Live → T("d-1") with `"_id":""` on 1 e40, then ingest(that frame, 1, route, …, journal()) | [Deliver]; ingest coverage_gap; item_gaps(missing_tip_identity) 1, every other count 0; gaps() empty; connected, unrecoverable (#369 contract l.107, 374.4) |
+| E42 | `e42-missing-transaction-gap` | as E41 with `transactionId` absent | as E41 with item_gaps(missing_transaction) 1 (#369 l.108) |
+| E43 | `e43-invalid-amount-gap` | as E41 with `"amount":"4.2"` (a JSON string) | as E41 with item_gaps(invalid_amount) 1 (#369 l.109) |
+| E44 | `e44-invalid-currency-gap` | as E41 with `"currency":"usd"` | as E41 with item_gaps(invalid_currency) 1 (#369 l.110) |
+| E45 | `e45-interruption-count-gap` | Live → journal().record(reconnect_interruption) | item_gaps(reconnect_interruption) 1, every other count 0; gaps() empty, dropped_gaps() 0; connected, unrecoverable (374.4) |

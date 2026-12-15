@@ -15,7 +15,9 @@ foreach(row IN ITEMS e1-report-no-credential e2-report-before-start e3-empty-roo
         e24-handoff-rejected e25-handoff-lost e26-unreadable-text e27-binary-ignored e28-stop
         e29-restart-gap e30-utc-unknown e31-gap-cap e33-subscribe-frame
         e34-control-not-delivered e35-unmapped-error-idle e36-connect-url
-        e37-retry-after-forms e38-pong-duty e39-our-ping e40-no-secret-in-state)
+        e37-retry-after-forms e38-pong-duty e39-our-ping e40-no-secret-in-state
+        e41-missing-tip-identity-gap e42-missing-transaction-gap e43-invalid-amount-gap
+        e44-invalid-currency-gap e45-interruption-count-gap)
     add_test(NAME streamelements-astro-session.${row} COMMAND streamelements_astro_session_tests ${row})
     set_tests_properties(streamelements-astro-session.${row} PROPERTIES
         LABELS "streamelements-004;acceptance")
