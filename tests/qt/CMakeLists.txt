@@ -919,3 +919,12 @@ if(SUBATHON_BUILD_TWITCH_001B_T1)
     endif()
     add_subdirectory(twitch_001b)
 endif()
+# TWITCH-001c (#1118, default OFF): the production Twitch HttpPort adapter against an in-process
+# TLS loopback peer; one CTest run per row of twitch_001c/EXAMPLES.md. No request reaches Twitch.
+option(SUBATHON_BUILD_TWITCH_001C "Build the TWITCH-001c HttpPort adapter suites" OFF)
+if(SUBATHON_BUILD_TWITCH_001C)
+    if(NOT TARGET subathon_twitch_http)
+        message(FATAL_ERROR "TWITCH-001c tests require Sodium and Qt Network (subathon_twitch_http)")
+    endif()
+    add_subdirectory(twitch_001c)
+endif()
