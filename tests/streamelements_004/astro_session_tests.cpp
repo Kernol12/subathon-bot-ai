@@ -887,7 +887,7 @@ void e41() {
 }
 
 void e42() {
-    ingest_gap(tip_with(R"("transactionId":"transaction-1", )", "", "E42"),
+    ingest_gap(tip_with(R"("transactionId":"transaction-1",)", "", "E42"),
                astro::Gap::missing_transaction, "E42");
 }
 
