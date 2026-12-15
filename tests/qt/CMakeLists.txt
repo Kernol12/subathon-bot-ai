@@ -845,6 +845,16 @@ if(SUBATHON_BUILD_CONFIG_1305_TESTS)
     add_subdirectory(config_1305)
 endif()
 
+# STREAMELEMENTS-004 (#374, default OFF; the CI qt job turns it on): row E32, the refusal of
+# the cut import and catch-up (#1303).
+option(SUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS "Build the STREAMELEMENTS-004 history refusal suite" OFF)
+if(SUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS)
+    if(NOT TARGET subathon_streamelements_history_refusal)
+        message(FATAL_ERROR "STREAMELEMENTS-004 qt tests need the Qt SQL intake libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(streamelements_004)
+endif()
+
 # STORAGE-041 (#835, default OFF; the CI qt job turns it on): the keyed recovery store, the
 # examples and §16 rows of contract C1 (C1a admission, C1b resolution and restore).
 option(SUBATHON_BUILD_STORAGE_041_TESTS "Build the STORAGE-041 keyed recovery store suites" OFF)
