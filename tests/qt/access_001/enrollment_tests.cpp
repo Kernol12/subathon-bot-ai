@@ -5,7 +5,8 @@
 // code; F01's digest was computed independently (Python hashlib.blake2b, digest_size=32).
 // Evidence level: the F rows are real; every C and E row runs the real API-014 host, the real
 // issuer, pipeline and console adapter over FAKE GE §2 producers (`Facts` below), and the E
-// rows also over the simulated M1 admission, P15 producer and testing seams of IE §5/E5:
+// rows also over #1266's real M1 input path (TK test grammar, the host's reservation port;
+// revised baseline 245.3), the simulated P15 producer and the testing seams of IE §5/E5:
 // "simulated" (GE G2, Z2). No row covers the username grammar or the password minimum (owner
 // item DM): the testing policy checks nothing, and E07, E11 and D02 wait for DM.
 #include "../api_014/fixture.hpp"
@@ -207,6 +208,7 @@ struct Enrollment {
             std::make_shared<id::InitialOwner>(id::InitialOwner::Seams{policy, bound_output, work});
         r.input.username = "newuser";
         r.input.token = code_c1;
+        r.real_input = true; // 245.3: the code/token reaches the job only on the real path
         r.compose = [this](auth::GuardedPorts &gp) {
             gp.dispatchers[GuardedPurpose::issue_setup] = console_dispatcher;
             gp.dispatchers[GuardedPurpose::initial_owner] = owner;
@@ -238,7 +240,8 @@ struct Enrollment {
         got += s.readAll();
         return got.toStdString();
     }
-    // An M1 original admitted on the simulated route, handed to the pipeline and run to its end.
+    // An M1 original admitted over the real input path (245.3), handed to the pipeline and run
+    // to its end.
     void enroll(std::int64_t now) {
         utc->now = now;
         auto p = r.peer();
