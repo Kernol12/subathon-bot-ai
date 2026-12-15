@@ -23,6 +23,7 @@ option(SUBATHON_BUILD_API_036_STAGE1 "Build the API-036 acceptance suites" OFF)
 option(SUBATHON_BUILD_API_040_STAGE1 "Build the API-040 ordered-peer acceptance tests (with the api-host suite)" OFF)
 option(SUBATHON_BUILD_API_013_STAGE1 "Build the API-013 auth continuation acceptance tests (with the api-host suite)" OFF)
 option(SUBATHON_BUILD_SESSION_012_STAGE1 "Build the SESSION-012 auth-route transport budget tests (with the api-host suite)" OFF)
+option(SUBATHON_BUILD_API_014_STAGE1 "Build the API-014 guarded enrollment/recovery tests stage (with the API-013 suite)" OFF)
 option(SUBATHON_BUILD_RULES_007_STAGE1 "Build the RULES-007 suites (milestones stays intentional red until RULES-009)" OFF)
 option(SUBATHON_BUILD_RATES_009_STAGE1 "Build the RATES-009 T1 and T1b exact valuation suites (needs the rule-simulator suite)" OFF)
 option(SUBATHON_BUILD_STORAGE_021_STAGE1 "Build the inert STORAGE-021 private interface link target" OFF)
@@ -131,7 +132,7 @@ if(SUBATHON_SODIUM_ROOT OR (BUILD_TESTING AND (SUBATHON_BUILD_PASSWORD_HASHING_T
         OR SUBATHON_BUILD_CREDENTIAL_RECORD_TESTS OR SUBATHON_BUILD_SQLITE_CREDENTIALS_TESTS
         OR SUBATHON_BUILD_SQLITE_CREDENTIAL_CATALOG_TESTS OR SUBATHON_BUILD_LIVE_FINANCIAL_REFUND_BASELINE
         OR SUBATHON_BUILD_STORAGE_003_STAGE1 OR SUBATHON_BUILD_API_036_STAGE1 OR SUBATHON_BUILD_RULES_007_STAGE1
-        OR SUBATHON_BUILD_STORAGE_021_STAGE1 OR SUBATHON_BUILD_TWITCH_001_STAGE1
+        OR SUBATHON_BUILD_STORAGE_021_STAGE1 OR SUBATHON_BUILD_TWITCH_001_STAGE1 OR SUBATHON_BUILD_TWITCH_001C
         OR SUBATHON_BUILD_MILESTONE_006_SLICE2 OR SUBATHON_BUILD_MILESTONE_006_SLICE3
         OR SUBATHON_BUILD_MILESTONE_006_STAGE1 OR SUBATHON_BUILD_STORAGE_027_STAGE1
         OR SUBATHON_BUILD_MODIFIER_CAPTURE_TESTS
@@ -151,6 +152,13 @@ add_subdirectory(core)
 # Build server components when requested directly or pulled in by a consumer.
 if(BUILD_TESTING AND SUBATHON_BUILD_SESSION_HOST_S4_TESTS)
     find_package(Qt6 6.12 REQUIRED COMPONENTS Core)
+endif()
+# TWITCH-001c (#1118): Qt Network (qtbase; TLS through the system OpenSSL backend) for the
+# production Twitch HttpPort. Required by its suites, optional otherwise.
+if(BUILD_TESTING AND SUBATHON_BUILD_TWITCH_001C)
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Core Network Test)
+elseif(TARGET Qt6::Core)
+    find_package(Qt6 6.12 QUIET COMPONENTS Network)
 endif()
 add_subdirectory(server EXCLUDE_FROM_ALL)
 # DESKTOP-001A: the desktop client and its Qt Quick shell build only for their own suite.

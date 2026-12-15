@@ -151,6 +151,15 @@ if(TARGET Sodium::Sodium)
     target_include_directories(subathon_twitch_authorization PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_twitch_authorization PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_twitch_authorization)
+
+    # TWITCH-001c (#1118): the production twitch::HttpPort on Qt Network (QSslSocket, TLS through
+    # the system OpenSSL backend) with a first-party HTTP/1.1 codec (advisor decision 1118.1).
+    if(TARGET Qt6::Network)
+        add_library(subathon_twitch_http STATIC EXCLUDE_FROM_ALL src/twitch/http_adapter.cpp)
+        target_link_libraries(subathon_twitch_http PUBLIC subathon_twitch_authorization
+            PRIVATE Qt6::Core Qt6::Network)
+        subathon_target_options(subathon_twitch_http)
+    endif()
 endif()
 
 if(TARGET Qt6::Core AND TARGET Qt6::Sql)

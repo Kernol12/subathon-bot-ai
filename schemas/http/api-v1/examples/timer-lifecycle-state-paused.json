@@ -1,0 +1,9 @@
+{
+  "lifecycle": "active",
+  "phase": "main",
+  "main_ms": "3598000",
+  "grace_ms": "120000",
+  "awaiting_confirmation": false,
+  "pause_reasons": ["manual"],
+  "observed_utc_ms": "3000"
+}

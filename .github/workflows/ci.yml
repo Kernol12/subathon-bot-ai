@@ -571,6 +571,7 @@ jobs:
           -DSUBATHON_BUILD_RATE_CATALOG_ENROLLMENT_STAGE1=ON
           -DSUBATHON_BUILD_API_036_STAGE1=ON
           -DSUBATHON_BUILD_TWITCH_001_STAGE1=ON
+          -DSUBATHON_BUILD_TWITCH_001C=ON
           -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
           -DSUBATHON_BUILD_PERM_1083_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
@@ -931,6 +932,13 @@ jobs:
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
+      - name: Run and count the TWITCH-001c HttpPort adapter rows (#1118)
+        # One run per EXAMPLES.md row against the in-process TLS loopback peer; the certificate
+        # fixture is not counted (-FA) but runs first for every row.
+        run: |
+          count="$(ctest --preset sqlite-reference-capture-debug -N -L '^twitch-001c$' -FA '.*' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 40 || { echo "Expected exactly 40 TWITCH-001c rows, found $count"; exit 1; }
+          ctest --preset sqlite-reference-capture-debug -L '^twitch-001c$' --output-on-failure --no-tests=error
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run command-bound award port acceptance
@@ -1811,6 +1819,7 @@ jobs:
             -DSUBATHON_BUILD_STARTUP_CUSTODY_TESTS=ON \
             -DSUBATHON_BUILD_API_040_STAGE1=ON \
             -DSUBATHON_BUILD_API_013_STAGE1=ON \
+            -DSUBATHON_BUILD_API_014_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
             -DSUBATHON_BUILD_SESSION_012_STAGE1=ON \
@@ -1905,6 +1914,18 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 35694 || { echo "Expected exactly 35694 API-013 tests, found $count"; exit 1; }
+          run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success API-014 guarded enrollment acceptance (#603)
+        # -j4: the runner's four cores, as API-013; one process per row.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-014$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 530 || { echo "Expected exactly 530 API-014 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and
