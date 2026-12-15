@@ -16,6 +16,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+// identity C5: the key source the host befriends; defined here only, used only by the adapter.
+namespace subathon::server::api_host::auth::detail {
+struct ConsoleAdapterKeySource {
+    static ConsoleAdapterKey make() noexcept { return {}; }
+};
+} // namespace subathon::server::api_host::auth::detail
+
 namespace subathon::server::identity {
 namespace {
 constexpr std::size_t request_limit = 64; // C3
@@ -148,7 +155,8 @@ struct ConsoleAdapter::Impl {
         inv->serial = ++serials;
         inv->socket = s;
         inv->sink->socket = s;
-        auto grant = host.console_invocation(auth::ConsoleAdapterKey{}, inv->sink);
+        auto grant =
+            host.console_invocation(auth::detail::ConsoleAdapterKeySource::make(), inv->sink);
         inv->lease.emplace(std::move(grant.lease));
         auto q = host.try_begin_console(grant.scope, auth::GuardedPurpose::issue_setup);
         auto *handle = std::get_if<auth::AuthRequestHandle>(&q);

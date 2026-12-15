@@ -31,13 +31,11 @@ class BudgetAccess;
 } // namespace auth::testing
 namespace auth::detail {
 struct ConsoleInvocation;
+// ACCESS-001 (#245): the console adapter's private key source, defined only in
+// identity_console.cpp (identity C5). No `identity` name is declared here: includers may
+// already use it (session_012's edge host aliases a namespace of that name).
+struct ConsoleAdapterKeySource;
 } // namespace auth::detail
-} // namespace subathon::server::api_host
-// ACCESS-001 (#245): the console adapter, sole holder of ConsoleAdapterKey (identity C5).
-namespace subathon::server::identity {
-class ConsoleAdapter;
-} // namespace subathon::server::identity
-namespace subathon::server::api_host {
 // R5: IO-issued, move-only, inert. Names one live peer association; no authority.
 class AuthPeer final {
   public:
@@ -293,11 +291,11 @@ class ConsoleLease final {
     std::shared_ptr<detail::ConsoleInvocation> invocation_;
     friend class AuthHost;
 };
-// identity C5: only the console adapter can name this key, so only it reaches the production
-// scope factory (AuthHost::console_invocation).
+// identity C5: only the console adapter's key source (identity_console.cpp) can make this
+// key, so only the adapter reaches the production scope factory (AuthHost::console_invocation).
 class ConsoleAdapterKey final {
     ConsoleAdapterKey() = default;
-    friend class identity::ConsoleAdapter;
+    friend struct detail::ConsoleAdapterKeySource;
 };
 // G3: created only by the trusted server-console adapter; borrowed for ONE synchronous
 // admission call and revoked on its return. Interim (G3, C245-1): ACCESS-001's adapter
