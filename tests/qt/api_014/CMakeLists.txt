@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# API-014 (#603) tests stage T1 (admission and guarded access, advisor 603.26), opt-in (SUBATHON_BUILD_API_014_STAGE1, default OFF; no CI job
-# enables it in this stage). stub.cpp: the testing::GuardedAccess seams over the host state, for
+# API-014 (#603) tests stage T1 (admission and guarded access, advisor 603.26), opt-in
+# (SUBATHON_BUILD_API_014_STAGE1, default OFF), run by the native job (api-host-native-debug,
+# as api-013, 603.35) against the production auth host. stub.cpp: the testing::GuardedAccess seams over the host state, for
 # this target only; ../api_013/stub.cpp: the shipped AuthAccess seams it reuses.
 # One process per row: the native profile installs once per process (as api-013).
 add_executable(server_api_014_guarded guarded_tests.cpp stub.cpp ../api_013/stub.cpp)
