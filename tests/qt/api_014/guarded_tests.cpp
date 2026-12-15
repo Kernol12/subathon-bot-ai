@@ -1357,7 +1357,14 @@ class Api014Tests : public QObject {
             else
                 r.entries->entry = field == "binding" ? auth::DirectoryEntry{"A", "b2", "r1"}
                                                       : auth::DirectoryEntry{"A", "b1", "r2"};
-            not_committed(r.run(q, m.final, reads, "Final"), "Nothing commits");
+            // The final stage's P6 read sees the changed entry and refuses it (603.35).
+            const auto final_reads = [](auth::EnrollmentExecution &e, auto) {
+                (void)value(e.read_recovery_control(), "P12");
+                refused(e.read_original_binding(), AuthFailure::unavailable,
+                        "P6 refuses a changed entry");
+                return envelope();
+            };
+            not_committed(r.run(q, m.final, final_reads, "Final"), "Nothing commits");
             ended_unavailable(q, "Changed entry: unavailable");
         });
     }
