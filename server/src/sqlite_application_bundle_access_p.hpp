@@ -163,6 +163,9 @@ class Access : public sqlite_row_values::PlanReader<Access, Reason>,
     }
     void resolve(const core::ReceiptArrival &arrival);
     static bool pending_anchor(core::ContributionId) { return false; }
+    bool settlement_carriers() const {
+        return sqlite_row_values::settlement_carriers(session_);
+    }
     qsizetype plan_child_limit() const { return limits_.plan_items_per_vector; }
     static QByteArray receipt_key(core::ReceiptId receipt) {
         return encode_plan_revision_uint64(receipt.value);

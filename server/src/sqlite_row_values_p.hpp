@@ -67,6 +67,29 @@ bool valid_receipt_fields(const ContributionReceipt &receipt, qsizetype referenc
                           qsizetype value_bytes);
 bool valid_conditions(const core::ContributionConditions &c, qsizetype reference_bytes,
                       qsizetype value_bytes);
+// C1046-L (sqlite-contributions-v1.md, catalog step v26): one settlement side table per SQL
+// carrier, keyed by its parent row. A row exists only for a non-default admission; no row reads
+// as the legacy default.
+extern const QStringList settlement_columns;
+struct SettlementEntries {
+    guarded_sql::Scalar policy;
+    guarded_sql::Ref policy_ref;
+    guarded_sql::Scalar reason, decision_choice;
+    guarded_sql::Ref decision_ref, decision_actor_ref;
+};
+SettlementEntries settlement_entries(guarded_sql::Projection &p);
+bool default_settlement(const core::SettlementAdmission &a);
+// True when this session's verified head carries the side tables (ACCT-012's v26 witness; a
+// later step that keeps them appends its own witness here). Costs no SQL.
+bool settlement_carriers(const SqliteWorkSession &session);
+// C1046-L2: below v26 a carrier write with a non-default admission throws
+// SqliteWorkFailure(feature_not_implemented) before any write; the default writes as today.
+void require_settlement_carrier(const SqliteWorkSession &session,
+                                const core::SettlementAdmission &a);
+// The side-row insertion for a non-default admission, keyed by `key` (columns and values).
+SqlStatement settlement_insertion(const QString &table, const QStringList &key_columns,
+                                  QList<QVariant> key, const core::SettlementAdmission &a);
+
 bool arrival_refs_exist(const SqliteWorkSession &session, const core::ReceiptArrival &arrival,
                         qsizetype reference_bytes, qsizetype value_bytes);
 SqlRows execute_owning(SqliteWorkSession &session, const SqlStatement &s, bool &wrote,
@@ -240,6 +263,41 @@ template <class Reader, class Reason> class RowReader {
         c.reversal = static_cast<core::ContributionReversal>(enumeration(row, e.reversal, 2));
         c.settlement = static_cast<core::SettlementGate>(enumeration(row, e.settlement, 1));
         return c;
+    }
+
+    // C1046-L: on a v26 session, `c`'s admission from its carrier's side row (absent: the
+    // default). A stored default, an unknown code, a partial decision group or `clear` with
+    // refund_coverage_unverified is invalid_stored_data.
+    void read_settlement(const QString &table, const QString &where, QList<QVariant> key,
+                         core::ContributionConditions &c) {
+        if (!self().settlement_carriers())
+            return;
+        auto p = guarded_sql::Projection::triples(bounds());
+        const auto e = settlement_entries(p);
+        const auto rows = self().execute(
+            p.select("FROM main." + table + " WHERE " + where + " LIMIT 2", std::move(key)));
+        if (rows.isEmpty())
+            return;
+        if (rows.size() != 1)
+            self().fail(Reason::invalid_stored_data);
+        const auto &row = rows.front();
+        shape(row, p.size());
+        auto &a = c.settlement_admission;
+        a.policy = static_cast<core::SettlementPolicy>(enumeration(row, e.policy, 2));
+        a.policy_ref = string(row, e.policy_ref);
+        a.reason = static_cast<core::UnresolvedSettlementReason>(enumeration(row, e.reason, 1));
+        const bool x = null(row, e.decision_choice), y = null(row, e.decision_ref),
+                   z = null(row, e.decision_actor_ref);
+        if (x != y || x != z)
+            self().fail(Reason::invalid_stored_data);
+        if (!x)
+            a.review_decision = core::SettlementReviewDecision{
+                static_cast<core::SettlementReviewChoice>(enumeration(row, e.decision_choice, 1)),
+                string(row, e.decision_ref), string(row, e.decision_actor_ref)};
+        if (default_settlement(a) ||
+            (c.settlement == core::SettlementGate::clear &&
+             a.reason == core::UnresolvedSettlementReason::refund_coverage_unverified))
+            self().fail(Reason::invalid_stored_data);
     }
 
     std::optional<VerifiedActivityIdentity> read_activity(const SqlRow &row,

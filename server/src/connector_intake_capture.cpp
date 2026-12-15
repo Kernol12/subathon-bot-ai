@@ -2,6 +2,8 @@
 // The retained arrival capture of one intake entry (AIC1, owner-private). The receipt
 // phase binds it into the entry's capture column so that evidence, plan capture and
 // application use the original arrival capture and never capture again on resume.
+// AIC1\2 carries the default settlement admission; AIC1\3 (C1046-L) adds a settlement section
+// after the gate and is written only for a non-default admission, so each value has one encoding.
 #include "connector_intake_owner_p.hpp"
 
 #include <QtEndian>
@@ -80,6 +82,10 @@ class Reader {
     }
 };
 
+bool default_settlement(const core::SettlementAdmission &a) {
+    return a == core::SettlementAdmission{};
+}
+
 void write_conditions(Writer &w, const core::ContributionConditions &c) {
     w.tag(c.valuation.monetary);
     w.money(c.valuation.original_money);
@@ -98,9 +104,21 @@ void write_conditions(Writer &w, const core::ContributionConditions &c) {
     w.tag(int(c.application));
     w.tag(int(c.reversal));
     w.tag(int(c.settlement));
+    const auto &s = c.settlement_admission;
+    if (default_settlement(s))
+        return;
+    w.tag(int(s.policy));
+    w.text(s.policy_ref);
+    w.tag(int(s.reason));
+    w.tag(s.review_decision.has_value());
+    if (const auto &d = s.review_decision) {
+        w.tag(int(d->choice));
+        w.text(d->decision_ref);
+        w.text(d->actor_ref);
+    }
 }
 
-core::ContributionConditions read_conditions(Reader &r) {
+core::ContributionConditions read_conditions(Reader &r, bool settlement) {
     core::ContributionConditions c;
     c.valuation.monetary = r.flag();
     c.valuation.original_money = r.money();
@@ -119,6 +137,23 @@ core::ContributionConditions read_conditions(Reader &r) {
     c.application = core::ContributionApplication(r.tag(1));
     c.reversal = core::ContributionReversal(r.tag(2));
     c.settlement = core::SettlementGate(r.tag(1));
+    if (!settlement)
+        return c;
+    auto &s = c.settlement_admission;
+    s.policy = core::SettlementPolicy(r.tag(2));
+    s.policy_ref = r.text();
+    s.reason = core::UnresolvedSettlementReason(r.tag(1));
+    if (r.flag()) {
+        core::SettlementReviewDecision decision;
+        decision.choice = core::SettlementReviewChoice(r.tag(1));
+        decision.decision_ref = r.text();
+        decision.actor_ref = r.text();
+        s.review_decision = std::move(decision);
+    }
+    if (default_settlement(s) ||
+        (c.settlement == core::SettlementGate::clear &&
+         s.reason == core::UnresolvedSettlementReason::refund_coverage_unverified))
+        throw Invalid{};
     return c;
 }
 
@@ -201,6 +236,8 @@ CapturedItem captured_item(const Item &item) {
 
 QByteArray encode_capture(const RetainedCapture &capture) {
     Writer w;
+    if (!default_settlement(capture.support.conditions.settlement_admission))
+        w.bytes = QByteArray("AIC1\3");
     const auto &item = capture.item;
     w.tag(int(item.source_time));
     w.tag(int(item.evidence));
@@ -241,7 +278,8 @@ QByteArray encode_capture(const RetainedCapture &capture) {
 std::optional<RetainedCapture> decode_capture(const QByteArray &bytes) {
     constexpr qint64 element_limit = 1024;
     try {
-        if (!bytes.startsWith(QByteArrayView("AIC1\2", 5)))
+        const bool settlement = bytes.startsWith(QByteArrayView("AIC1\3", 5));
+        if (!settlement && !bytes.startsWith(QByteArrayView("AIC1\2", 5)))
             return {};
         Reader r(QByteArrayView(bytes).sliced(5));
         RetainedCapture capture;
@@ -260,7 +298,7 @@ std::optional<RetainedCapture> decode_capture(const QByteArray &bytes) {
         support.arrival.connection_ref = r.text();
         support.arrival.configuration_ref = r.text();
         support.arrival.modifier_context_ref = r.text();
-        support.conditions = read_conditions(r);
+        support.conditions = read_conditions(r, settlement);
         support.valuation = read_valuation(r);
         const auto count = [&] {
             const auto n = r.integer();

@@ -6,6 +6,7 @@
 #include <QByteArrayView>
 #include <QStringDecoder>
 #include <QtEndian>
+#include <algorithm>
 #include <bit>
 #include <set>
 #include <subathon/server/contribution_review.hpp>
@@ -393,6 +394,36 @@ inline void selection_order(auto &entries, auto select) {
     }
 }
 
+// C1046-L: SRW1's optional trailing settlement section, one entry section per entry in order,
+// written only when some entry's revision carries a non-default admission. An entry without a
+// revision, or with the default, writes the default section. A non-default admission treats
+// its references as the evidence admission's (C1046-K-W): each present reference is non-empty.
+template <class W, class A> void settlement_fields(W &w, A &a) {
+    w.tag(a.policy, core::SettlementPolicy::record_only);
+    w.text(a.policy_ref, false, 4096);
+    w.tag(a.reason, core::UnresolvedSettlementReason::refund_coverage_unverified);
+    w.opt(a.review_decision, [&](auto &d) {
+        w.tag(d.choice, core::SettlementReviewChoice::accept_labelled_completion);
+        w.ref(d.decision_ref);
+        w.ref(d.actor_ref);
+    });
+}
+inline core::ContributionConditions *entry_conditions(ReviewEntry &e) {
+    return e.intent.revision ? &e.intent.revision->captured.contribution_state.conditions
+                             : nullptr;
+}
+inline const core::ContributionConditions *entry_conditions(const ReviewEntry &e) {
+    return e.intent.revision ? &e.intent.revision->captured.contribution_state.conditions
+                             : nullptr;
+}
+inline void require_settlement(const core::ContributionConditions &c) {
+    const auto &a = c.settlement_admission;
+    require(a == core::SettlementAdmission{} ||
+            (!a.policy_ref.empty() &&
+             !(c.settlement == core::SettlementGate::clear &&
+               a.reason == core::UnresolvedSettlementReason::refund_coverage_unverified)));
+}
+
 inline QByteArray manifest(const ReviewCommand &command) {
     Encode header(envelope_limit);
     header.raw("SRW1");
@@ -406,6 +437,21 @@ inline QByteArray manifest(const ReviewCommand &command) {
         Encode record;
         entry_fields(record, entry);
         header.data.append(record.data);
+    }
+    const bool settled = std::ranges::any_of(command.entries, [](const ReviewEntry &e) {
+        const auto *c = entry_conditions(e);
+        return c && c->settlement_admission != core::SettlementAdmission{};
+    });
+    if (settled) {
+        Encode tail;
+        for (const auto &entry : command.entries) {
+            const auto *c = entry_conditions(entry);
+            const auto admission = c ? c->settlement_admission : core::SettlementAdmission{};
+            if (c)
+                require_settlement(*c);
+            settlement_fields(tail, admission);
+        }
+        header.data.append(tail.data);
     }
     return std::move(header.data);
 }
@@ -434,7 +480,21 @@ inline ReviewCommand decode_manifest(const QByteArray &doc) {
                 ids.insert(s.cid.value).second);
         last = s.receipt.value;
     }
+    if (read.remaining() > 0) {
+        read.record_limit(entry_limit);
+        for (auto &entry : out.entries) {
+            core::SettlementAdmission admission;
+            settlement_fields(read, admission);
+            auto *c = entry_conditions(entry);
+            require(c || admission == core::SettlementAdmission{});
+            if (c) {
+                c->settlement_admission = std::move(admission);
+                require_settlement(*c);
+            }
+        }
+    }
     read.end();
+    // Canonical: an all-default section or any other encoding fails the round trip.
     require(manifest(out) == doc);
     return out;
 }

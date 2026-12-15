@@ -721,6 +721,8 @@ std::optional<Access::Fixed> Access::fixed(const ApplicationOperationKey &k, boo
             fail(Reason::invalid_stored_data);
         ContributionState c{static_cast<PaymentEvidence>(enumeration(*cs, cs_evidence, 3)),
                             read_conditions(*cs, cs_conditions)};
+        read_settlement("subathon_app_contribution_settlements", operation_where(),
+                        operation_values(k), c.conditions);
         i.expected_contribution_state = c;
         v.contribution = ApplicationContributionSnapshot{
             *i.contribution_id, std::move(c),
@@ -1629,6 +1631,10 @@ bool Access::head_relation(const ApplicationStateSnapshot &head,
 ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, bool financial,
                                            std::optional<ClockFollow> *caller_follow) {
     const auto &i = b.intent;
+    // C1046-L2: below v26 a non-default admission refuses before any read or write.
+    if (i.expected_contribution_state)
+        sqlite_row_values::require_settlement_carrier(
+            session_, i.expected_contribution_state->conditions.settlement_admission);
     const auto typed_catalog = !financial && financial_sql::selected(session_);
     auto presence = projection();
     presence.ref("operation_ref");
@@ -1809,6 +1815,11 @@ ApplicationBundleStageResult Access::stage(const PreparedApplicationBundle &b, b
                               : i.expected_contribution_state->conditions.application));
         out.push_back(
             insertion("subathon_app_contributions", app_contributions_columns, std::move(values)));
+        if (const auto &a = i.expected_contribution_state->conditions.settlement_admission;
+            !sqlite_row_values::default_settlement(a))
+            out.push_back(sqlite_row_values::settlement_insertion("subathon_app_contribution_settlements",
+                                               {"operation_scope", "operation_ref"},
+                                               operation_values(i.operation), a));
     }
     if (i.kind == ApplicationOperationKind::original)
         out.push_back(
