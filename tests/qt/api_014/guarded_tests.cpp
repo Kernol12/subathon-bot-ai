@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // API-014 (#603) tests stage T1: admission and guarded access (advisor 603.26). One row per
-// T1 line of the stage's case table (build/evidence/603/t1-cut-*/case-table-t1.md); the F5,
-// settlement and resource rows belong to later stages. Every expected value is derived from
+// T1 line of the stage's case table (build/evidence/603/t1-cut-*/case-table-t1.md), then the
+// K rows of R603I-1 (advisor 603.36: the host part of the F5, settlement, deadline, cap and
+// wipe rows of #603; M3/M7-M9 stage work is #1281's). Every expected value is derived from
 // docs/contracts/guarded-enrollment-recovery-v1.md revision 3 (GE) and the shipped API-013
 // contract it imports, never from the host. Admitted paths use the test-only simulated network
 // input, console adapter and P15 producer: evidence level "simulated" (GE G2, G3, P15, Z2).
 // Where GE names no refusal token (603.26 point 3, residual R603T1-1), a row checks only that
 // the call refuses, before any producer or storage access, with no side effect.
 #include "fixture.hpp"
+
+#include <subathon/server/testing/session_clock_host.hpp>
 
 using namespace api014;
 namespace {
@@ -114,6 +117,45 @@ bool legal(const Purpose &p, GuardedStage s, char letter) {
     const auto reads = p.reads.find(letter) != std::string_view::npos;
     return s == p.select ? reads : reads || p.writes.find(letter) != std::string_view::npos;
 }
+} // namespace
+
+// Helpers of the K rows of R603I-1 (advisor 603.36): F5, settlement, deadlines and caps.
+namespace {
+// The original ended with exactly this cause (D1, D4, G7).
+void ended_with(const auth::AuthRequestHandle &q, AuthFailure cause, const char *where) {
+    const auto s = q.status();
+    require(s.state == auth::RequestState::ended && s.cause == cause, where);
+}
+// The trusted UTC source behind the stage-body clock (G8): a sample or unavailable.
+struct UtcSource final : CurrentSessionClock {
+    std::atomic<std::int64_t> now{1000};
+    std::atomic<bool> available{true};
+    SessionClockResolution sample_current() override {
+        if (!available.load())
+            return SessionSourceUnavailable{};
+        return SessionClockSample{now.load()};
+    }
+};
+using HostClockAccess = subathon::server::session_clock::testing::HostClockAccess;
+// A whole job release the AuthAccess observer saw: the region of `length` bytes, all zero.
+bool one_wiped_region(const GuardedRig &r, std::size_t length) {
+    const auto regions = r.released_regions();
+    return regions.size() == 1 && regions[0].size == length && regions[0].zero;
+}
+// The M1 final mutations of O1 in one body (ER01): reads, then I, C, D, E, P, R, L.
+void enroll(auth::EnrollmentExecution &e) {
+    const auto c = std::get<auth::EnrollmentControl>(value(e.read_enrollment_control(), "P8"));
+    const auto f = std::get<auth::AccessFacts>(value(e.read_bound_access(), "P10"));
+    const auto rc = std::get<auth::RecoveryControl>(value(e.read_recovery_control(), "P12"));
+    (void)value(e.insert_bound_account(unkeyed()), "P3");
+    (void)value(e.replace_bound_local_credential(std::nullopt, unkeyed_next(), unkeyed()), "P5");
+    (void)value(e.compare_exchange_original_binding(std::nullopt, {}), "P7");
+    (void)value(e.compare_exchange_enrollment_control(c, {}), "P9");
+    (void)value(e.install_enrollment_access(*f.absence, {}), "P11");
+    (void)value(e.compare_exchange_recovery_control(rc, {}), "P13");
+    (void)value(e.append_security_audit({}), "P14");
+}
+const std::string synthetic_password = "synthetic-pw"; // GuardedRig's simulated input (12 bytes)
 } // namespace
 
 class Api014Tests : public QObject {
@@ -1552,6 +1594,1087 @@ class Api014Tests : public QObject {
                         r.guarded->bodies == 0 && r.producers->total() == 0 && port_storage(r) == 0,
                     "No second original and no access");
             require(q.status().state == auth::RequestState::live, "The holder stays live");
+        });
+    }
+
+    // ---- K rows of R603I-1 (advisor 603.36; table: #603 comment 7735612951). Host part of
+    // each row under Z2 and 603.26 point 5; the consumer-policy part stays with #245/#253. ----
+
+    // G01 (G1 l.136, G11 l.160): an incomplete registration (no or a null dispatcher) or a
+    // registration under a value outside the compiled purposes admits nothing: it refuses
+    // before any reservation, secret ownership or P15 call. A duplicate is not representable
+    // (GuardedPorts holds one entry per purpose).
+    void G01_registration_data() {
+        QTest::addColumn<QString>("kind");
+        for (const char *k : {"no_dispatcher", "null_dispatcher", "unknown_key"})
+            QTest::newRow(k) << QString(k);
+    }
+    void G01_registration() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            const auto unknown = static_cast<GuardedPurpose>(13);
+            r.compose = [&](auth::GuardedPorts &gp) {
+                if (kind == "no_dispatcher")
+                    gp.dispatchers.erase(GuardedPurpose::initial_owner);
+                else if (kind == "null_dispatcher")
+                    gp.dispatchers[GuardedPurpose::initial_owner] = nullptr;
+                else
+                    gp.dispatchers[unknown] = r.guarded;
+            };
+            r.start_guarded();
+            auto p = r.peer();
+            const auto before = r.instance->inspect();
+            const auto id = kind == "unknown_key" ? unknown : GuardedPurpose::initial_owner;
+            const auto o = outcome(r.begin_guarded(p, id));
+            implemented(o, "Admission under an incomplete or unknown registration");
+            if (kind == "unknown_key")
+                require(o.refusal.has_value(), "An unknown registration admits nothing");
+            else
+                require(o.refusal == AuthFailure::unavailable,
+                        "Missing registration: unavailable before access (G11)");
+            r.nothing_reserved(before, "Nothing reserved");
+            require(r.keys->calls == 0 && r.producers->total() == 0, "No P15 or producer call");
+        });
+    }
+    // G03 (G3 l.138, ER26 l.274 "console adapter missing"): no actual console source is
+    // unavailable and reserves nothing; a scope already borrowed for one admission call is
+    // revoked on its return and admits nothing again.
+    void G03_console_source_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("moved_from") << "moved_from";
+        QTest::newRow("reused") << "reused";
+    }
+    void G03_console_source() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            r.start_guarded();
+            auto scope = GuardedAccess::console_scope(*r.auth_host);
+            if (kind == "moved_from") {
+                auto taken = std::move(scope);
+                const auto before = r.instance->inspect();
+                refused(r.auth_host->try_begin_console(scope, GuardedPurpose::issue_setup),
+                        AuthFailure::unavailable, "No console source: unavailable");
+                return r.nothing_reserved(before, "Nothing reserved");
+            }
+            auto q = ok(r.auth_host->try_begin_console(scope, GuardedPurpose::issue_setup),
+                        "First admission with the scope");
+            q.cancel();
+            r.wait([&] { return r.inspect_auth().requests == 0 && !r.inspect_auth().permit_held; },
+                   "First original drained");
+            const auto o =
+                outcome(r.auth_host->try_begin_console(scope, GuardedPurpose::issue_setup));
+            implemented(o, "Second admission with the same scope");
+            require(o.refusal.has_value(), "A returned scope admits nothing again");
+            const auto a = r.inspect_auth();
+            require(a.requests == 0 && a.jobs == 0 && !a.permit_held && a.permit_acquisitions == 1,
+                    "Nothing reserved by the second call");
+        });
+    }
+    // N00 (S0 l.163, F1 l.179, ER29 l.277 second case, T3 l.193): only a normal committed
+    // selection with a matching envelope and fresh host guards reaches complete, the point
+    // where the consumer may release worker work. A rolled-back selection with a positive
+    // envelope, an absent envelope, or an original that expired before completion reach no
+    // complete; the rolled-back and expired originals end and lend no job.
+    void N00_no_release_data() {
+        QTest::addColumn<QString>("kind");
+        for (const char *k : {"rolled_back", "absent", "ended"})
+            QTest::newRow(k) << QString(k);
+    }
+    void N00_no_release() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            if (kind == "rolled_back")
+                GuardedAccess::inject_installation_read(*r.auth_host, RF::unavailable);
+            const auto &s = r.run(
+                q, m.select,
+                [&](auth::EnrollmentExecution &e, auto) -> std::optional<host::OwnedReply> {
+                    (void)value(e.read_enrollment_control(), "P8");
+                    if (kind == "ended")
+                        r.elapsed->now = 13000 * ms; // the original lease (D1): equality expires
+                    if (kind == "absent")
+                        return std::nullopt;
+                    return envelope();
+                },
+                "Selection");
+            if (kind == "rolled_back")
+                not_committed(s, "Selection rolled back");
+            if (kind == "absent")
+                committed(s, "Selection committed");
+            if (kind == "absent")
+                require(s.envelope == auth::Envelope::absent, "Absent envelope settles absent");
+            require(r.guarded->completions == 0, "No complete: no worker work is released");
+            if (kind == "absent")
+                return;
+            r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                   "The original ends");
+            if (kind == "ended")
+                ended_with(q, AuthFailure::expired, "Expired before completion");
+            else
+                ended_unavailable(q, "Rolled-back selection ends the original (F5, G7)");
+            require(outcome(q.job()).refusal.has_value(), "No job borrow for worker work");
+            require(r.producers->calls['E'] == 0, "No workflow consumption");
+        });
+    }
+    // C15 (ER15 l.263, GE §5 "Job input" l.229, imported host-auth C:486 and R7): an input
+    // password of 1025 bytes, a code/token of 257 bytes, a stage payload of 65537 bytes or an
+    // exhausted retained stage pool refuse before their ownership; a stage reply of 65537
+    // bytes is no normal envelope and reaches no complete. 1024 and 256 bytes are admitted.
+    void C15_caps_data() {
+        QTest::addColumn<QString>("kind");
+        for (const char *k : {"password_1024", "password_1025", "token_256", "token_257",
+                              "stage_payload_65537", "stage_reply_65537", "retained_pool"})
+            QTest::newRow(k) << QString(k);
+    }
+    void C15_caps() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r([kind](host::Options &o) {
+                if (kind == "retained_pool")
+                    o.auth.stage_copy_bytes = o.auth.stage_bytes; // no room for one more copy
+            });
+            if (kind.startsWith("password"))
+                r.input.password = std::string(kind.endsWith("1025") ? 1025 : 1024, 'p');
+            if (kind.startsWith("token"))
+                r.input.token = std::string(kind.endsWith("257") ? 257 : 256, 't');
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            const auto before = r.instance->inspect();
+            if (kind == "password_1025") {
+                refused(r.begin_guarded(p, m.id), AuthFailure::resource_limit,
+                        "1025-byte password refuses");
+                return r.nothing_reserved(before, "Before any job copy");
+            }
+            if (kind == "token_257") {
+                const auto o = outcome(r.begin_guarded(p, m.id));
+                implemented(o, "257-byte token");
+                require(o.refusal.has_value(), "257-byte token refuses");
+                return r.nothing_reserved(before, "Before any job copy");
+            }
+            auto q = r.admit(p, m);
+            if (kind == "password_1024" || kind == "token_256")
+                return require(q.status().state == auth::RequestState::live,
+                               "At the cap: admitted");
+            if (kind == "stage_reply_65537") {
+                const auto &s = r.run(
+                    q, m.select,
+                    [](auth::EnrollmentExecution &, auto) {
+                        return std::optional{reply(std::string(65537, 'r'))};
+                    },
+                    "Selection");
+                require(s.envelope == auth::Envelope::abnormal, "Oversize reply: abnormal");
+                return require(r.guarded->completions == 0, "No complete");
+            }
+            const auto payload_bytes = std::string(kind == "retained_pool" ? 1 : 65537, 's');
+            refused(q.try_guarded_stage(m.select, payload(payload_bytes)),
+                    AuthFailure::resource_limit, "Stage refuses before its copy");
+            require(r.guarded->bodies == 0 && r.inspect_auth().stage_copy_bytes == 0,
+                    "No body and no retained copy");
+            require(q.status().state == auth::RequestState::ended, "The original ends (G7)");
+        });
+    }
+    // D17 (ER17 l.265, D1 l.218, D2 l.219): admitted at elapsed 1000 with transport deadline
+    // 16000, the original lease is 13000 and the pipeline cutoff 11000; a console original has
+    // the same local caps from admission. At 11000 a live pipeline admits no new stage.
+    void D17_deadlines_data() {
+        QTest::addColumn<QString>("route");
+        QTest::newRow("network") << "network";
+        QTest::newRow("console") << "console";
+    }
+    void D17_deadlines() {
+        QFETCH(QString, route);
+        scenario([route] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose(route == "network" ? "initial_owner" : "issue_setup");
+            auto q = r.admit(p, m);
+            const auto leaves = AuthAccess::requests(*r.auth_host);
+            require(leaves.size() == 1 && leaves[0].lease_deadline == 13000 * ms &&
+                        leaves[0].pipeline_deadline == 11000 * ms,
+                    "Lease 13000, pipeline 11000");
+            r.at(11000);
+            refused(q.try_guarded_stage(m.select, payload("s")), AuthFailure::expired,
+                    "At the pipeline cutoff no new stage");
+            require(r.guarded->bodies == 0, "No body");
+            ended_with(q, AuthFailure::expired, "The original ends expired");
+        });
+    }
+    // D19 (ER19 l.267, G8 l.156, D4 l.221): (a) a failed elapsed read refuses the next stage
+    // elapsed_unavailable and ends the original; (b) a UTC failure at the final stage reaches
+    // the body as unavailable, never as the selection's earlier sample.
+    void D19_failure_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("elapsed") << "elapsed";
+        QTest::newRow("utc_final") << "utc_final";
+    }
+    void D19_failure() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            const auto utc = std::make_shared<UtcSource>();
+            const auto clock = HostClockAccess::create(*r.instance, utc);
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            std::vector<SessionClockResolution> seen;
+            const Body sample = [&](auth::EnrollmentExecution &e, auto) {
+                seen.push_back(e.clock()->sample_current());
+                return envelope();
+            };
+            committed(r.run(q, m.select, sample, "Selection"), "Selection commits");
+            if (kind == "elapsed") {
+                r.elapsed->available = false;
+                const auto o = outcome(q.try_guarded_stage(m.final, payload("f")));
+                r.elapsed->available = true;
+                implemented(o, "Final after an elapsed failure");
+                require(o.refusal == AuthFailure::elapsed_unavailable, "elapsed_unavailable");
+                require(r.guarded->bodies == 1, "No final body");
+                return ended_with(q, AuthFailure::elapsed_unavailable, "The original ends");
+            }
+            utc->available = false;
+            (void)r.run(q, m.final, sample, "Final");
+            require(seen.size() == 2 && std::holds_alternative<SessionClockSample>(seen[0]) &&
+                        std::get<SessionClockSample>(seen[0]).now_utc_ms == 1000,
+                    "The selection sampled 1000");
+            require(std::holds_alternative<SessionSourceUnavailable>(seen[1]),
+                    "The final stage sees unavailable, not a reused sample");
+        });
+    }
+    // D28 (ER28 l.276, D5 l.222): a network original that expires before its final stage
+    // consumes nothing (no P9); a NEW original may use the current control afterwards.
+    void D28_lifetime_unchanged() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            r.at(13000); // the original lease (admission 1000 + 12000)
+            refused(q.try_guarded_stage(m.final, payload("f")), AuthFailure::expired,
+                    "The old continuation is terminal");
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "Old original drained");
+            require(r.producers->calls['E'] == 0, "Nothing consumed without commit");
+            auto p2 = r.peer();
+            auto q2 = r.admit(p2, m);
+            committed(r.run(
+                          q2, m.select,
+                          [](auth::EnrollmentExecution &e, auto) {
+                              (void)value(e.read_enrollment_control(), "P8 current control");
+                              return envelope();
+                          },
+                          "Fresh selection"),
+                      "A NEW original reads the current control");
+            require(r.producers->calls['E'] == 0 && r.producers->calls['e'] == 1,
+                    "Read, not consumed");
+        });
+    }
+    // E02 (ER02 l.250, G8 l.156, F3 l.181): the stage-body clock gives the selection the
+    // trusted UTC exactly (899999, 900000) or unavailable, with no elapsed fallback. Deciding
+    // expiry from it (now >= expires) is the consumer's (#245).
+    void E02_utc_data() {
+        QTest::addColumn<QString>("kind");
+        for (const char *k : {"899999", "900000", "unavailable"})
+            QTest::newRow(k) << QString(k);
+    }
+    void E02_utc() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            const auto utc = std::make_shared<UtcSource>();
+            if (kind == "unavailable")
+                utc->available = false;
+            else
+                utc->now = kind.toLongLong();
+            const auto clock = HostClockAccess::create(*r.instance, utc);
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            std::optional<SessionClockResolution> seen;
+            (void)r.run(
+                q, m.select,
+                [&](auth::EnrollmentExecution &e, auto) {
+                    seen = e.clock()->sample_current();
+                    return envelope();
+                },
+                "Selection");
+            require(seen.has_value(), "The body sampled its clock");
+            if (kind == "unavailable")
+                return require(std::holds_alternative<SessionSourceUnavailable>(*seen),
+                               "Unavailable UTC stays unavailable");
+            require(std::holds_alternative<SessionClockSample>(*seen) &&
+                        std::get<SessionClockSample>(*seen).now_utc_ms == kind.toLongLong(),
+                    "The trusted UTC, unchanged");
+        });
+    }
+    // E03 (ER03 l.251 rest): after the first initial-owner original committed and drained, a
+    // fresh original binds its own candidate and its selection reads the current control
+    // (owner installed) afresh; nothing of the first is adopted.
+    void E03_fresh_after_drain() {
+        scenario([] {
+            GuardedRig r;
+            r.input.username = "newuser";
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            committed(r.run(
+                          q, m.final,
+                          [](auth::EnrollmentExecution &e, auto) {
+                              enroll(e);
+                              return envelope();
+                          },
+                          "Final"),
+                      "First enrollment commits");
+            q.end_password_work();
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "First original drained");
+            r.producers->control_answer = auth::PortRead<auth::EnrollmentControl>{
+                auth::EnrollmentControl{"I", "c-rev-2", "owner"}};
+            auto p2 = r.peer();
+            auto q2 = r.admit(p2, m);
+            require(GuardedAccess::bound_candidate(q2) == std::optional<std::string>("N2"),
+                    "The fresh original binds its own candidate");
+            std::optional<auth::EnrollmentControl> read;
+            (void)r.run(
+                q2, m.select,
+                [&](auth::EnrollmentExecution &e, auto) -> std::optional<host::OwnedReply> {
+                    read =
+                        std::get<auth::EnrollmentControl>(value(e.read_enrollment_control(), "P8"));
+                    return std::nullopt; // the consumer refuses setup (#245)
+                },
+                "Fresh selection");
+            require(read && read->revision_ref == "c-rev-2" && read->detail == "owner",
+                    "The fresh selection reads the current control");
+            require(r.accounts() == SqlRows{row("49", "41", "4B"), row("49", "4E", "4B31")} &&
+                        r.producers->calls['E'] == 1,
+                    "No second owner or account");
+        });
+    }
+    // E04 (ER04 l.252): while a setup-code redemption holds the permit, console replacement is
+    // busy and changes nothing; after it drained, a fresh console issue_setup reads e only (no
+    // P10) and commits its P9 replacement; an injected control CAS loss rolls it back.
+    void E04_console_replace_data() {
+        QTest::addColumn<QString>("kind");
+        for (const char *k : {"busy", "after_drain", "injected_cas"})
+            QTest::newRow(k) << QString(k);
+    }
+    void E04_console_replace() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            if (kind == "injected_cas")
+                r.producers->control_result = LW::stale;
+            r.start_guarded();
+            auto p = r.peer();
+            if (kind == "busy") {
+                auto q = r.admit(p, purpose("initial_owner")); // c1 redemption holds the permit
+                refused(r.begin_console(GuardedPurpose::issue_setup), AuthFailure::busy,
+                        "Console replacement is busy");
+                const auto a = r.inspect_auth();
+                return require(a.requests == 1 && a.jobs == 1 && a.permit_acquisitions == 1 &&
+                                   r.producers->total() == 0,
+                               "No second original and no producer call");
+            }
+            // The redemption that held the permit cancels and drains without commit.
+            auto q0 = r.admit(p, purpose("initial_owner"));
+            q0.cancel();
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "Redemption drained");
+            const auto &m = purpose("issue_setup");
+            auto q = r.admit(p, m);
+            const Body read = [](auth::EnrollmentExecution &e, auto) {
+                (void)value(e.read_enrollment_control(), "P8");
+                return envelope();
+            };
+            committed(r.run(q, m.select, read, "Selection"), "Selection commits");
+            std::optional<auth::AuthResult<auth::PortWrite>> cas;
+            const auto &s = r.run(
+                q, m.final,
+                [&](auth::EnrollmentExecution &e, auto) {
+                    const auto c =
+                        std::get<auth::EnrollmentControl>(value(e.read_enrollment_control(), "P8"));
+                    cas = e.compare_exchange_enrollment_control(c, {"I", "", "", "replace"});
+                    if (kind == "after_drain")
+                        (void)value(e.append_security_audit({"I", "", "", "", "", "", "replace"}),
+                                    "P14");
+                    return envelope();
+                },
+                "Final");
+            require(r.producers->calls['p'] == 0 && r.producers->calls['e'] == 2,
+                    "M4 reads e only, no P10");
+            if (kind == "after_drain")
+                return committed(s, "The replacement commits");
+            require(cas && std::holds_alternative<auth::PortWrite>(*cas) &&
+                        std::get<auth::PortWrite>(*cas).result == LW::stale,
+                    "P9 returns the lost CAS unchanged");
+            not_committed(s, "Final comparison loses: nothing commits");
+            require(q.status().state == auth::RequestState::ended, "The original ends (G7)");
+        });
+    }
+    // E10 (ER10 l.258, ER03 l.251 injected race, F2/F4): a source change injected between the
+    // stages makes the final CAS lose (control, recovery set or access); the whole M1 final
+    // transaction rolls back, no cached selection authorizes the mutation.
+    void E10_fresh_compare_data() {
+        QTest::addColumn<QString>("port");
+        for (const char *k : {"control", "recovery", "access"})
+            QTest::newRow(k) << QString(k);
+    }
+    void E10_fresh_compare() {
+        QFETCH(QString, port);
+        scenario([port] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            (port == "control"    ? r.producers->control_result
+             : port == "recovery" ? r.producers->recovery_result
+                                  : r.producers->access_result) = LW::stale;
+            std::optional<auth::AuthResult<auth::PortWrite>> cas;
+            not_committed(
+                r.run(
+                    q, m.final,
+                    [&](auth::EnrollmentExecution &e, auto) {
+                        (void)value(e.insert_bound_account(unkeyed()), "P3");
+                        if (port == "control")
+                            cas = e.compare_exchange_enrollment_control(
+                                std::get<auth::EnrollmentControl>(
+                                    value(e.read_enrollment_control(), "P8")),
+                                {});
+                        else if (port == "recovery")
+                            cas = e.compare_exchange_recovery_control(
+                                std::get<auth::RecoveryControl>(
+                                    value(e.read_recovery_control(), "P12")),
+                                {});
+                        else
+                            cas = e.install_enrollment_access(
+                                *std::get<auth::AccessFacts>(value(e.read_bound_access(), "P10"))
+                                     .absence,
+                                {});
+                        return envelope();
+                    },
+                    "Final"),
+                "Nothing commits");
+            require(cas && std::holds_alternative<auth::PortWrite>(*cas) &&
+                        std::get<auth::PortWrite>(*cas).result == LW::stale,
+                    "The lost CAS is returned unchanged");
+            require(r.accounts() == seeded_accounts, "The staged account rolled back");
+            require(q.status().state == auth::RequestState::ended, "The original ends (G7)");
+        });
+    }
+    // E16 (ER16 l.264, W1 l.204, W2 l.205): while a login holds the permit, console issuance
+    // and a reset admission refuse busy before any new secret copy or post.
+    void E16_permit_busy_data() {
+        QTest::addColumn<QString>("name");
+        QTest::newRow("issue_setup") << "issue_setup";
+        QTest::newRow("recovery_code_reset") << "recovery_code_reset";
+    }
+    void E16_permit_busy() {
+        QFETCH(QString, name);
+        scenario([name] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            auto login = r.AuthRig::admit(p, false); // its job holds the permit
+            auto p2 = r.peer();
+            const auto &m = purpose(name.toStdString());
+            refused(m.route == Route::console ? r.begin_console(m.id) : r.begin_guarded(p2, m.id),
+                    AuthFailure::busy, "Busy before any secret copy");
+            const auto a = r.inspect_auth();
+            require(a.requests == 1 && a.jobs == 1 && a.permit_acquisitions == 1 &&
+                        r.guarded->bodies == 0 && r.producers->total() == 0,
+                    "No extra permit, job or stage");
+        });
+    }
+    // E18 (ER18 l.266, X2 l.241): the edge closes while a password primitive still borrows
+    // the job: the original ends and admits no new stage, but the permit and the input stay
+    // until the borrow returns; then the job is wiped whole. No workflow mutation happened.
+    void E18_edge_close_during_borrow() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            r.watch_releases();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Read-only selection commits");
+            {
+                auto job = ok(q.job(), "Password work borrows the job");
+                r.disconnect(p);
+                r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                       "The original ends");
+                ended_with(q, AuthFailure::disconnected, "Disconnected");
+                require(outcome(q.try_guarded_stage(m.final, payload("f"))).refusal.has_value(),
+                        "No new stage");
+                const auto pw = job.password();
+                require(r.inspect_auth().permit_held &&
+                            std::string(reinterpret_cast<const char *>(pw.data()), pw.size()) ==
+                                synthetic_password,
+                        "Permit and input kept while the borrow lives");
+            }
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "Permit released after return");
+            r.wait([&] { return !r.released_regions().empty(); }, "Job released");
+            require(one_wiped_region(r, synthetic_password.size()), "The whole job wiped once");
+            require(r.producers->calls['E'] == 0 && port_storage(r) == 0, "No mutation");
+        });
+    }
+    // E24 (ER24 l.272): an old original cancelled while its job is still borrowed drains once;
+    // a new original is admitted only after that; the old handle cannot post or borrow for it,
+    // and each original releases the permit exactly once.
+    void E24_old_result() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q1 = r.admit(p, m);
+            committed(r.run(q1, m.select, noop(), "Old selection"), "Old selection commits");
+            auto p2 = r.peer();
+            {
+                auto old = ok(q1.job(), "Old job borrow");
+                q1.cancel();
+                refused(r.begin_guarded(p2, m.id), AuthFailure::busy,
+                        "The old borrow still holds the permit");
+            }
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "Old job drained");
+            require(r.inspect_auth().permit_releases == 1, "One release for the old original");
+            auto q2 = r.admit(p2, m);
+            require(outcome(q1.try_guarded_stage(m.final, payload("f"))).refusal.has_value() &&
+                        outcome(q1.job()).refusal.has_value(),
+                    "The old handle posts and borrows nothing");
+            committed(r.run(q2, m.select, noop(), "New selection"), "New selection commits");
+            require(r.guarded->settled.size() == 2 && r.guarded->bodies == 2,
+                    "Each selection settled once");
+            q2.cancel();
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "New original drained");
+            const auto a = r.inspect_auth();
+            require(a.permit_acquisitions == 2 && a.permit_releases == 2, "No double release");
+        });
+    }
+    // E26 (ER26 l.274, T3 l.193, G4 l.139): a console issuance never publishes through
+    // finish_auth; its output leaves only through the console sink lease, and none exists here.
+    void E26_console_finish_unpublished() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("issue_setup");
+            auto q = r.admit(p, m);
+            std::optional<auth::AuthResult<host::Admitted>> finished;
+            r.guarded->done = [&](auth::GuardedCompletion &c, const auth::GuardedResultView &v) {
+                if (v.stage == m.final)
+                    finished = c.finish_auth(ReplyKind::success, reply("setup-code"));
+            };
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            committed(r.run(q, m.final, noop(), "Final"), "Final commits");
+            r.wait_guarded([&] { return finished.has_value(); }, "Completion ran");
+            require(!std::holds_alternative<host::Admitted>(*finished) &&
+                        !std::holds_alternative<host::NotImplemented>(*finished),
+                    "finish_auth publishes nothing for a console original");
+            require(r.transport->handoffs == 0, "No response handoff");
+        });
+    }
+    // E27 (ER27 l.275, X3 l.242): a stop with an admitted original leaves nothing of it in
+    // memory (no request, job or permit; the job wiped) and the stored epochs unchanged. A new
+    // process is outside one test process.
+    void E27_stop_drains() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            r.watch_releases();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            const auto facts = r.store.facts();
+            r.stop();
+            ended_with(q, AuthFailure::stopping, "The original ends stopping");
+            const auto a = r.inspect_auth();
+            require(a.requests == 0 && a.jobs == 0 && !a.permit_held, "Nothing resurrects");
+            require(one_wiped_region(r, synthetic_password.size()), "The job wiped");
+            require(r.store.facts() == facts && r.accounts() == seeded_accounts,
+                    "Ordinary epochs unchanged");
+        });
+    }
+    // W25 (ER25 l.273, §5 "Job input" l.229, X2 l.241): the guarded job input is wiped whole
+    // after its final borrower, on cancellation and on stop during a borrow; until then it
+    // keeps its bytes. The token, arena and output owners are not host owners here.
+    void W25_job_wipe_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("cancel") << "cancel";
+        QTest::newRow("stop_during_borrow") << "stop_during_borrow";
+    }
+    void W25_job_wipe() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            r.start_guarded();
+            r.watch_releases();
+            auto p = r.peer();
+            auto q = r.admit(p, purpose("initial_owner"));
+            if (kind == "cancel") {
+                q.cancel();
+                r.wait([&] { return !r.released_regions().empty(); }, "Job released");
+                return require(one_wiped_region(r, synthetic_password.size()),
+                               "The whole job wiped once");
+            }
+            {
+                auto job = ok(q.job(), "Borrow");
+                r.instance->request_stop();
+                r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                       "The original ends");
+                const auto pw = job.password();
+                require(r.released_regions().empty() &&
+                            std::string(reinterpret_cast<const char *>(pw.data()), pw.size()) ==
+                                synthetic_password,
+                        "Kept until the borrower returns");
+            }
+            r.wait([&] { return !r.released_regions().empty(); }, "Job released");
+            require(one_wiped_region(r, synthetic_password.size()), "The whole job wiped once");
+        });
+    }
+
+    // F01 (F5 l.183, ER39 l.287 first tests-stage case): stage 1 with a present credential
+    // stores its installation facts (I/E/J, first seen in P2); a differing F5 read then rolls
+    // back and ends the original unavailable, and nothing is published.
+    void F01_present_then_differing() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("recovery_code_reset");
+            auto q = r.admit(p, m);
+            GuardedAccess::inject_installation_read(*r.auth_host,
+                                                    StoredInstallationFacts{{"I", "E2"}, "J2"});
+            not_committed(r.run(
+                              q, m.select,
+                              [&](auth::EnrollmentExecution &e, auto) {
+                                  (void)value(e.read_recovery_control(), "P12 names A");
+                                  (void)value(e.read_bound_account(), "P1");
+                                  (void)value(e.read_bound_local_credential(), "P2 present");
+                                  return envelope();
+                              },
+                              "Selection"),
+                          "The stage rolls back");
+            ended_unavailable(q, "The original ends unavailable");
+            const auto f = AuthAccess::original_facts(q);
+            require(f && f->current.installation_ref == "I" &&
+                        f->current.session_epoch_ref == "E" && f->revision_ref == "J",
+                    "Stored facts are the credential's, first seen in P2");
+            require(r.guarded->completions == 0, "Nothing is published");
+        });
+    }
+    // F02 (F5, ER39 second case, ER36): M1 stage 1 with P2 `missing` stores the facts at F5.
+    void F02_missing_stores_at_f5() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            bool stored_by_p2 = true;
+            committed(r.run(
+                          q, m.select,
+                          [&](auth::EnrollmentExecution &e, auto) {
+                              (void)value(e.read_bound_local_credential(), "P2 missing");
+                              stored_by_p2 = AuthAccess::original_facts(q).has_value();
+                              return envelope();
+                          },
+                          "Selection"),
+                      "Selection commits");
+            require(!stored_by_p2, "Nothing stored by P2");
+            const auto f = AuthAccess::original_facts(q);
+            require(f && f->current.installation_ref == "I" &&
+                        f->current.session_epoch_ref == "E" && f->revision_ref == "J",
+                    "F5 stored I/E/J");
+        });
+    }
+    // F03 (F5, ER39 third case): stage 2 compares with the stage-1 facts.
+    void F03_stage2_compares_data() {
+        QTest::addColumn<bool>("differing");
+        QTest::newRow("equal") << false;
+        QTest::newRow("differing") << true;
+    }
+    void F03_stage2_compares() {
+        QFETCH(bool, differing);
+        scenario([differing] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            if (differing)
+                r.change(p, {"UPDATE subathon_account_installation SET session_epoch_ref=X'4532',"
+                             "revision_ref=X'4a32'"});
+            const auto &s = r.run(
+                q, m.final,
+                [&](auth::EnrollmentExecution &e, auto) {
+                    (void)value(e.insert_bound_account(unkeyed()), "P3");
+                    return envelope();
+                },
+                "Final");
+            if (!differing) {
+                committed(s, "Equal facts: the final commits");
+                return require(r.accounts() ==
+                                   SqlRows{row("49", "41", "4B"), row("49", "4E", "4B31")},
+                               "N inserted");
+            }
+            not_committed(s, "Differing facts: rollback");
+            ended_unavailable(q, "The original ends unavailable");
+            require(r.accounts() == seeded_accounts, "Insert rolled back");
+        });
+    }
+    // F04 (F5, ER39): a failed F5 read, at the selection or at the final stage, rolls back and
+    // ends the original unavailable; nothing is published (only the earlier selection's
+    // complete ran in the final case).
+    void F04_read_fails_data() {
+        QTest::addColumn<bool>("final");
+        QTest::newRow("select") << false;
+        QTest::newRow("final") << true;
+    }
+    void F04_read_fails() {
+        QFETCH(bool, final);
+        scenario([final] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("issue_invitation");
+            auto q = r.admit(p, m);
+            if (final)
+                committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            GuardedAccess::inject_installation_read(*r.auth_host, RF::unavailable);
+            not_committed(r.run(
+                              q, final ? m.final : m.select,
+                              [&](auth::EnrollmentExecution &e, auto) {
+                                  (void)value(e.read_enrollment_control(), "P8");
+                                  return envelope();
+                              },
+                              "Stage"),
+                          "The stage rolls back");
+            ended_unavailable(q, "The original ends unavailable");
+            require(r.guarded->completions == (final ? 1u : 0u) && r.transport->handoffs == 0,
+                    "Nothing published");
+        });
+    }
+    // F05 (ER40 l.288, P5 l.104): the installation facts change after stage 1 stored them; P5
+    // passes the stored facts with no new read, storage answers stale, P5 returns it
+    // unchanged, every staged change rolls back and the original ends.
+    void F05_er40() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(
+                          q, m.select,
+                          [&](auth::EnrollmentExecution &e, auto) {
+                              (void)value(e.read_bound_local_credential(), "P2 missing");
+                              return envelope();
+                          },
+                          "Selection"),
+                      "Selection commits");
+            r.change(p, {"UPDATE subathon_account_installation SET session_epoch_ref=X'4532',"
+                         "revision_ref=X'4a32'"});
+            std::optional<auth::AuthResult<LW>> write;
+            unsigned reads = 99;
+            not_committed(r.run(
+                              q, m.final,
+                              [&](auth::EnrollmentExecution &e, auto) {
+                                  (void)value(e.insert_bound_account(unkeyed()), "P3");
+                                  const auto before = r.storage_calls("read_installation");
+                                  write = e.replace_bound_local_credential(
+                                      std::nullopt, unkeyed_next(), unkeyed());
+                                  reads = r.storage_calls("read_installation") - before;
+                                  return envelope();
+                              },
+                              "Final"),
+                          "Nothing commits");
+            require(write && std::holds_alternative<LW>(*write) &&
+                        std::get<LW>(*write) == LW::stale,
+                    "P5 returns storage's stale unchanged");
+            require(reads == 0, "No new read for P5");
+            require(q.status().state == auth::RequestState::ended, "The original ends (G7)");
+            require(r.accounts() == seeded_accounts && r.credentials() == seeded_credentials,
+                    "Every staged change rolled back");
+        });
+    }
+    // F06 (F5 l.183): every stage, selection and final, makes exactly one host
+    // read_installation, after its body. Stage pairs of M3, M4 and M5 (603.36 table B).
+    void F06_one_read_per_stage_data() {
+        QTest::addColumn<QString>("name");
+        for (const char *n : {"recovery_code_reset", "issue_setup", "issue_invitation"})
+            QTest::newRow(n) << QString(n);
+    }
+    void F06_one_read_per_stage() {
+        QFETCH(QString, name);
+        scenario([name] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose(name.toStdString());
+            auto q = r.admit(p, m);
+            std::vector<unsigned> during;
+            const Body body = [&](auth::EnrollmentExecution &, auto) {
+                during.push_back(r.storage_calls("read_installation"));
+                return envelope();
+            };
+            committed(r.run(q, m.select, body, "Selection"), "Selection commits");
+            require(r.storage_calls("read_installation") == 1, "One read after stage 1");
+            committed(r.run(q, m.final, body, "Final"), "Final commits");
+            require(r.storage_calls("read_installation") == 2, "One read after stage 2");
+            require(during == std::vector<unsigned>{0, 1}, "Each read follows its body");
+        });
+    }
+
+    // T01 (ER20 l.268): a stage whose writer enqueue refuses queue_full has no body, completion
+    // or settle and ends the original; a stage the writer accepted whose original is cancelled
+    // before its body enters settles once not_started with an absent envelope, runs no
+    // complete and makes no F5 read.
+    void T01_er20_data() {
+        QTest::addColumn<bool>("accepted");
+        QTest::newRow("queue_full") << false;
+        QTest::newRow("cancel_before_body") << true;
+    }
+    void T01_er20() {
+        QFETCH(bool, accepted);
+        scenario([accepted] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("issue_invitation");
+            auto q = r.admit(p, m);
+            if (!accepted) {
+                AuthAccess::refuse_next_writer_admission(*r.auth_host, StorageError::queue_full);
+                (void)q.try_guarded_stage(m.select, payload("s"));
+                r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                       "The original ends (G7)");
+                return require(r.guarded->bodies == 0 && r.guarded->settled.empty() &&
+                                   r.guarded->completions == 0,
+                               "No body, completion or settle");
+            }
+            // As API-013 B07: the disconnect lands at unit_entered, after writer acceptance and
+            // before the unit body.
+            r.log->set_observer([&](const auto &e) {
+                if (e.kind == hooks::EventKind::unit_entered)
+                    r.disconnect(p);
+            });
+            (void)ok(q.try_guarded_stage(m.select, payload("s")), "Stage posted");
+            r.wait(
+                [&] {
+                    return r.guarded->settled.size() == 1 &&
+                           q.status().state == auth::RequestState::ended;
+                },
+                "The accepted stage settles and the original ends");
+            const auto &s = r.guarded->settled[0];
+            require(s.transaction == TransactionOutcome::not_started &&
+                        s.envelope == auth::Envelope::absent,
+                    "not_started, envelope absent");
+            require(r.guarded->bodies == 0 && r.guarded->completions == 0, "No body or complete");
+            require(r.storage_calls("read_installation") == 0, "No F5 read");
+        });
+    }
+    // T02 (ER21 l.269, F4 l.182, through M1): the final transaction writes the account and
+    // credential, then the directory CAS loses: a known rollback undoes every staged change,
+    // the original ends without a retry and its job is wiped after drain.
+    void T02_er21() {
+        scenario([] {
+            GuardedRig r;
+            r.input.username = "newuser";
+            r.producers->binding_result = LW::stale;
+            r.start_guarded();
+            r.watch_releases();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            const auto &s = r.run(
+                q, m.final,
+                [&](auth::EnrollmentExecution &e, auto) {
+                    (void)value(e.insert_bound_account(unkeyed()), "P3");
+                    (void)value(
+                        e.replace_bound_local_credential(std::nullopt, unkeyed_next(), unkeyed()),
+                        "P5");
+                    (void)e.compare_exchange_original_binding(std::nullopt, {});
+                    return envelope();
+                },
+                "Final");
+            require(s.transaction == TransactionOutcome::rolled_back, "Known rollback");
+            require(r.accounts() == seeded_accounts && r.credentials() == seeded_credentials,
+                    "ALL staged changes undone");
+            require(q.status().state == auth::RequestState::ended && r.guarded->bodies == 2,
+                    "The original ends; no automatic retry");
+            r.wait([&] { return !r.released_regions().empty(); }, "Job released");
+            require(one_wiped_region(r, synthetic_password.size()), "Candidate input wiped");
+        });
+    }
+    // T03 (ER33 l.281, G7 l.155): after a known rollback of the final stage the same original
+    // runs no further stage; its job is wiped after drain.
+    void T03_er33() {
+        scenario([] {
+            GuardedRig r;
+            r.start_guarded();
+            r.watch_releases();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            GuardedAccess::inject_installation_read(*r.auth_host, RF::unavailable);
+            not_committed(r.run(q, m.final, noop(), "Final"), "Final rolls back");
+            require(
+                outcome(q.try_guarded_stage(m.final, payload("again"))).refusal.has_value() &&
+                    outcome(q.try_guarded_stage(m.select, payload("again"))).refusal.has_value(),
+                "Repeat refuses");
+            require(r.guarded->bodies == 2, "No restart and no third stage");
+            r.wait([&] { return !r.released_regions().empty(); }, "Job released");
+            require(one_wiped_region(r, synthetic_password.size()),
+                    "Candidates erased after drain");
+        });
+    }
+    // T04 (ER01 l.249, O1 l.184, T3 l.193): a healthy bootstrap commits account, credential,
+    // directory, control, access, recovery set and audit atomically in the final stage and
+    // publishes once, after commit. No session is inferred.
+    void T04_er01() {
+        scenario([] {
+            GuardedRig r;
+            r.input.username = "newuser";
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            const auto sessions = r.store.sessions();
+            const auto reads = [](auth::EnrollmentExecution &e) {
+                (void)value(e.read_bound_account(), "P1");
+                (void)value(e.read_bound_local_credential(), "P2");
+                (void)value(e.read_original_binding(), "P6");
+                (void)value(e.read_recovery_control(), "P12");
+                (void)value(e.read_enrollment_control(), "P8");
+                (void)value(e.read_bound_access(), "P10");
+            };
+            committed(r.run(
+                          q, m.select,
+                          [&](auth::EnrollmentExecution &e, auto) {
+                              reads(e);
+                              return envelope();
+                          },
+                          "Selection"),
+                      "Selection commits");
+            std::optional<auth::AuthResult<host::Admitted>> finished;
+            r.guarded->done = [&](auth::GuardedCompletion &c, const auth::GuardedResultView &v) {
+                if (v.stage == m.final)
+                    finished = c.finish_auth(ReplyKind::success, reply("done"));
+            };
+            committed(r.run(
+                          q, m.final,
+                          [&](auth::EnrollmentExecution &e, auto) {
+                              reads(e);
+                              enroll(e);
+                              return envelope();
+                          },
+                          "Final"),
+                      "Atomic commit");
+            r.wait_guarded([&] { return finished.has_value(); }, "Completion ran");
+            (void)ok(std::move(*finished), "One post-commit response");
+            r.wait([&] { return r.transport->takes == 1; }, "One handoff");
+            require(r.accounts() == SqlRows{row("49", "41", "4B"), row("49", "4E", "4B31")} &&
+                        r.credentials() == SqlRows{row("49", "41", "4C"), row("49", "4E", "4C31")},
+                    "Account and credential of N committed");
+            for (const char l : std::string_view("DEPRL"))
+                require(r.producers->calls[l] == 1, "Each final producer mutation once");
+            require(r.store.sessions() == sessions, "No session inferred");
+        });
+    }
+    // T06 (T3-T5 l.193-195, T7 l.197; 603.31 Q2: generic, with the M1 final stage): only the
+    // final comparing stage publishes, once; a committed final with an absent envelope or a
+    // throwing complete keeps its commit and publishes nothing; an unknown outcome settles as
+    // such, publishes nothing and makes storage inactive, so a fresh admission refuses.
+    void T06_settlement_data() {
+        QTest::addColumn<QString>("kind");
+        for (const char *k :
+             {"select_finish", "finish_twice", "absent", "complete_throws", "outcome_unknown"})
+            QTest::newRow(k) << QString(k);
+    }
+    void T06_settlement() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            r.start_guarded();
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            std::vector<auth::AuthResult<host::Admitted>> finished;
+            r.guarded->done = [&](auth::GuardedCompletion &c, const auth::GuardedResultView &v) {
+                if (kind == "select_finish" && v.stage == m.select)
+                    finished.push_back(c.finish_auth(ReplyKind::success, reply("early")));
+                if (kind == "finish_twice" && v.stage == m.final) {
+                    finished.push_back(c.finish_auth(ReplyKind::success, reply("done")));
+                    finished.push_back(c.finish_auth(ReplyKind::success, reply("again")));
+                }
+                if (kind == "complete_throws" && v.stage == m.final)
+                    throw std::runtime_error("synthetic complete failure");
+            };
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            if (kind == "select_finish") {
+                require(finished.size() == 1 &&
+                            !std::holds_alternative<host::Admitted>(finished[0]) &&
+                            !std::holds_alternative<host::NotImplemented>(finished[0]),
+                        "A selection's completion publishes nothing");
+                return require(r.transport->handoffs == 0, "No handoff");
+            }
+            if (kind == "outcome_unknown")
+                success(hooks::HostAccess::inject_next_control_ack_loss(
+                            *r.instance,
+                            subathon::server::testing::WorkControlFault::lose_next_commit_ack),
+                        "Arm one lost COMMIT acknowledgement");
+            const auto &s = r.run(
+                q, m.final,
+                [&](auth::EnrollmentExecution &e, auto) -> std::optional<host::OwnedReply> {
+                    (void)value(e.insert_bound_account(unkeyed()), "P3");
+                    if (kind == "absent")
+                        return std::nullopt;
+                    return envelope();
+                },
+                "Final");
+            const SqlRows with_n{row("49", "41", "4B"), row("49", "4E", "4B31")};
+            if (kind == "finish_twice") {
+                require(finished.size() == 2 && std::holds_alternative<host::Admitted>(finished[0]),
+                        "The final comparing stage publishes");
+                require(!std::holds_alternative<host::Admitted>(finished[1]) &&
+                            !std::holds_alternative<host::NotImplemented>(finished[1]),
+                        "Once only");
+                r.wait([&] { return r.transport->takes == 1; }, "One handoff");
+                return require(r.transport->handoffs == 1, "Exactly one handoff");
+            }
+            if (kind == "outcome_unknown") {
+                require(s.transaction == TransactionOutcome::outcome_unknown,
+                        "Settles outcome_unknown, no guessed rollback");
+                require(r.guarded->completions == 1 && r.transport->handoffs == 0 &&
+                            !r.instance->inspect().storage_active,
+                        "No complete or reply; storage inactive (T7)");
+                auto p2 = r.peer();
+                return refused(r.begin_guarded(p2, m.id), AuthFailure::unavailable,
+                               "A later admission refuses");
+            }
+            committed(s, "The final committed");
+            require(s.envelope ==
+                        (kind == "absent" ? auth::Envelope::absent : auth::Envelope::normal),
+                    "The actual envelope");
+            require(r.guarded->completions == (kind == "absent" ? 1u : 2u),
+                    "complete only for a normal envelope");
+            require(r.transport->handoffs == 0, "Nothing published");
+            require(r.accounts() == with_n, "The commit is kept (T4)");
         });
     }
 };

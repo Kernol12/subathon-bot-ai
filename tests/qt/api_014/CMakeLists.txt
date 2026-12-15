@@ -141,6 +141,25 @@ list(APPEND api_014_cases B07_er36)
 foreach(api_014_variant IN ITEMS equal missing differing before_p9)
     list(APPEND api_014_cases "P01_m5_subject:${api_014_variant}")
 endforeach()
+# K rows of R603I-1 (advisor 603.36; table: #603 comment 7735612951).
+list(APPEND api_014_cases G01_registration:no_dispatcher G01_registration:null_dispatcher
+     G01_registration:unknown_key G03_console_source:moved_from G03_console_source:reused
+     N00_no_release:rolled_back N00_no_release:absent N00_no_release:ended
+     C15_caps:password_1024 C15_caps:password_1025 C15_caps:token_256 C15_caps:token_257
+     C15_caps:stage_payload_65537 C15_caps:stage_reply_65537 C15_caps:retained_pool
+     D17_deadlines:network D17_deadlines:console D19_failure:elapsed D19_failure:utc_final
+     D28_lifetime_unchanged E02_utc:899999 E02_utc:900000 E02_utc:unavailable
+     E03_fresh_after_drain E04_console_replace:busy E04_console_replace:after_drain
+     E04_console_replace:injected_cas E10_fresh_compare:control E10_fresh_compare:recovery
+     E10_fresh_compare:access E16_permit_busy:issue_setup E16_permit_busy:recovery_code_reset
+     E18_edge_close_during_borrow E24_old_result E26_console_finish_unpublished E27_stop_drains
+     W25_job_wipe:cancel W25_job_wipe:stop_during_borrow F01_present_then_differing
+     F02_missing_stores_at_f5 F03_stage2_compares:equal F03_stage2_compares:differing
+     F04_read_fails:select F04_read_fails:final F05_er40
+     F06_one_read_per_stage:recovery_code_reset F06_one_read_per_stage:issue_setup
+     F06_one_read_per_stage:issue_invitation T01_er20:queue_full T01_er20:cancel_before_body
+     T02_er21 T03_er33 T04_er01 T06_settlement:select_finish T06_settlement:finish_twice
+     T06_settlement:absent T06_settlement:complete_throws T06_settlement:outcome_unknown)
 foreach(api_014_case IN LISTS api_014_cases)
     add_test(NAME "api-014.${api_014_case}" COMMAND server_api_014_guarded "${api_014_case}")
     set_tests_properties("api-014.${api_014_case}" PROPERTIES

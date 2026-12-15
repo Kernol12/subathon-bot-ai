@@ -125,16 +125,22 @@ struct Producers final : auth::GuardedProducers {
     std::optional<auth::PortRead<auth::AccessFacts>> access_answer; // overrides the default
     std::string recovery_target = "A", staged_ref = "inv-1";
     LW recovery_result = LW::staged;
+    // CAS results of P7, P9 and P11 (injected source/CAS mismatches, GE ER00), and a P8 answer
+    // that replaces the default one (a later stage or original reads the current control).
+    LW binding_result = LW::staged, control_result = LW::staged, access_result = LW::staged;
+    std::optional<auth::PortRead<auth::EnrollmentControl>> control_answer;
     auth::PortRead<auth::PortWrite>
     compare_exchange_binding(const std::optional<auth::BindingFacts> &,
                              const auth::BindingFacts &r) override {
         ++calls['D'];
         binding = r;
-        return auth::PortWrite{LW::staged, {}};
+        return auth::PortWrite{binding_result, {}};
     }
     auth::PortRead<auth::EnrollmentControl> read_enrollment_control(std::string_view i,
                                                                     std::string_view) override {
         ++calls['e'];
+        if (control_answer)
+            return *control_answer;
         return auth::EnrollmentControl{std::string(i), "c-rev-1", {}};
     }
     auth::PortRead<auth::PortWrite>
@@ -142,7 +148,7 @@ struct Producers final : auth::GuardedProducers {
                                         const auth::ControlTransition &t) override {
         ++calls['E'];
         control = t;
-        return auth::PortWrite{LW::staged, staged_ref};
+        return auth::PortWrite{control_result, staged_ref};
     }
     auth::PortRead<auth::AccessFacts> read_access(std::string_view i, std::string_view target,
                                                   std::string_view) override {
@@ -158,7 +164,7 @@ struct Producers final : auth::GuardedProducers {
                                                    const auth::InitialAccess &a) override {
         ++calls['P'];
         access = a;
-        return auth::PortWrite{LW::staged, {}};
+        return auth::PortWrite{access_result, {}};
     }
     auth::PortRead<auth::RecoveryControl> read_recovery_control(std::string_view i,
                                                                 std::string_view) override {
@@ -212,6 +218,8 @@ struct GuardedRig : AuthRig {
     // (advisor 603.34 (i)).
     std::shared_ptr<EntryDirectory> entries;
     bool bind_keys = true, bind_producers = true, simulated_input = true;
+    // Edits the composition before AuthHost is built (G1 registration rows).
+    std::function<void(auth::GuardedPorts &)> compose;
     // Distinct role values (R603T1R-5): actor B, selection target T, P12's M3 target A.
     auth::testing::SimulatedGuardedInput input{std::nullopt,      "c1", "synthetic-pw",
                                                "synthetic-token", "B",  "T"};
@@ -232,6 +240,8 @@ struct GuardedRig : AuthRig {
                 gp.producers[p.id] = producers;
         if (bind_keys)
             gp.candidate_keys = keys;
+        if (compose)
+            compose(gp);
         auth_host =
             std::make_unique<auth::AuthHost>(*instance, *policy, std::move(ap), std::move(gp));
         AuthAccess::register_simulated_producer(*auth_host, [this](const auto &) {
