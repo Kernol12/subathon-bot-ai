@@ -177,7 +177,7 @@ inline SqlRows closure(Process &p) {
 }
 
 // ---- Z0 ----
-// An empty store at the routed head 25: the production fresh-store entry on a new disposable
+// An empty store at the routed head N = 26: the production fresh-store entry on a new disposable
 // file; it commits and closes its writer.
 class Z0 final {
   public:
@@ -188,7 +188,7 @@ class Z0 final {
         s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
                                return sd::enqueue_fresh_store(writer, {}, std::move(done));
                            }),
-                           25, 25);
+                           26, 26);
     }
     QString path() const { return file_.path(); }
     QByteArray seal() const { return file_.seal(); }

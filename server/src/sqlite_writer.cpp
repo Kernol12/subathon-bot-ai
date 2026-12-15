@@ -1701,6 +1701,13 @@ bool detail::CatalogWriterAccess::verified_rules007(const SqliteWorkSession &ses
            verified_entry(head, rules007_fixture_vn_identity);
 }
 
+// ACCT-012 (#1046, 1046.14): [65]'s exact v26 witness, the verified head's list entry carries
+// the ID and step digest of acct012_v26_identity.
+bool detail::CatalogWriterAccess::verified_v26(const SqliteWorkSession &session) {
+    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
+                          acct012_v26_identity);
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

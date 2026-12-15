@@ -48,6 +48,10 @@ inline constexpr SuccessorIdentity rates_v24_identity{
 // RULES-007 (#776): the v25 entry, docs/contracts/rule-chain-state-v1.md §3 (776.81).
 inline constexpr SuccessorIdentity rules007_v25_identity{
     25, "rule-chain-state-v1", "4a39e8ae24b81f7615ba91e151fb6f28d152a2e24bec192491de92ded6e2edf2"};
+// ACCT-012 (#1046): the v26 entry, docs/contracts/sqlite-contributions-v1.md C1046-L (1046.14).
+inline constexpr SuccessorIdentity acct012_v26_identity{
+    26, "contribution-settlement-admission-v1",
+    "2a7009e5e3c586d44c409550d6c756455dae75d8eedd8501d6e0edb5dcbe3d9a"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.

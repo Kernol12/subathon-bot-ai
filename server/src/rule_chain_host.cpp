@@ -53,6 +53,20 @@ Rules007Step rules007_step() {
     return {};
 }
 
+// [65] §6 step 1: the verified head is in the exact set verified_rules007 || verified_v26 and is
+// the successor list's last entry, so it is current. Each later step appends its own witness
+// here, in its own change; never a range (ACCT-012's v26, 1046.14 Q4).
+bool current_head(const SqliteWorkSession &session) {
+    if (sd::CatalogWriterAccess::verified_rules007(session))
+        return rules007_step().last;
+    if (!sd::CatalogWriterAccess::verified_v26(session))
+        return false;
+    const auto entries = sd::sqlite_successor_catalog().entries;
+    const auto &v26 = sd::acct012_v26_identity;
+    return !entries.empty() && entries.back().version == v26.version &&
+           entries.back().id == v26.id && entries.back().step_sha256_hex == v26.step_sha256_hex;
+}
+
 // A refusal raised inside a unit transaction: the work rolls back and the unit closes with
 // kind 0 (§5 step 2), with `reason` as its outcome.
 struct UnitRefusal {
@@ -872,12 +886,13 @@ bool open_stored(host::HostState &st, const store::StoredChain &stored) {
 }
 } // namespace
 
-// §6 on one read-only session that is rolled back ([66]). Step 1: the head must be the current
-// RULES-007 head, or unsupported_version. Step 2: an uncleared restore marker holds generation
-// and dispatch. Step 3: open every non-terminal chain with no open attempt whose history
-// reads; terminal, held and unreadable chains stay closed and are reported per chain, never
-// as a startup refusal. start() reads no ArrivalPort (C1026T-3): pending intakes become
-// VerifiedNew candidates turn by turn. `unavailable` means only that startup did not complete.
+// §6 on one read-only session that is rolled back ([66]). Step 1: the head must be in [65]'s
+// exact set and the list's last entry (current_head), or unsupported_version. Step 2: an uncleared
+// restore marker holds generation and dispatch. Step 3: open every non-terminal chain with no open
+// attempt whose history reads; terminal, held and unreadable chains stay closed and are reported
+// per chain, never as a startup refusal. start() reads no ArrivalPort (C1026T-3): pending intakes
+// become VerifiedNew candidates turn by turn. `unavailable` means only that startup did not
+// complete.
 ChainRefusal RuleChainHost::start() {
     auto &st = *state_;
     // Startup runs once per host. Only a restart, a new host on a reopened writer, clears the
@@ -890,7 +905,7 @@ ChainRefusal RuleChainHost::start() {
         st.writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
             const auto session = context.begin();
             try {
-                if (!sd::CatalogWriterAccess::verified_rules007(session) || !rules007_step().last) {
+                if (!current_head(session)) {
                     refusal = ChainRefusal::unsupported_version;
                 } else {
                     st.marker_hold = store::uncleared_marker(session);
