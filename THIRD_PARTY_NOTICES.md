@@ -11,6 +11,7 @@ native profile's exact correction patches are tracked. System tools are not redi
 | Boost.Multiprecision | Exact arithmetic | Bounded numeric primitives use installed headers; local1.92.0 and pinned Ubuntu1.83.0 CI tested; Boost Software License1.0; no sources/binaries bundled |
 | libglvnd (libgl-dev, libglx-dev, libopengl-dev, libegl1) | OpenGL/EGL link libraries for Qt Gui in the CI `qt` job | Pinned Ubuntu noble Release-pocket 1.7.0-1build1 CI tested; MIT (Ubuntu copyright file lists per-file exceptions); no sources/binaries bundled |
 | libsodium | Passwords/credentials/backups | Selected; not integrated |
+| Qt Network (qtbase) and system OpenSSL | Production Twitch `HttpPort` (TWITCH-001c, #1118): outbound HTTPS/1.1 to id.twitch.tv and api.twitch.tv | Module of the required Qt >=6.12 base (advisor decision 1118.1); TLS through Qt's OpenSSL backend plugin, which loads the system OpenSSL library; loopback-tested only (local OpenSSL 4.1.1 with Qt 6.12.1); no sources/binaries bundled |
 | QtKeychain | Linux remembered login | Selected; not integrated |
 | SQLite via Qt SQL | Durable state | SQLite ≥3.43.0 (`octet_length`, STORAGE-025); bounded Qt SQL writer/reader tested with disposable files; application schema/recovery remain pending |
 | React/TypeScript/Vite | Browser management/viewer | Selected; manifests await frontend foundation task |
@@ -65,7 +66,9 @@ runtime archives, with SHA-256 verification in
 redistributed by this repository. The downloaded archives retain their license
 material; release packaging must provide the complete applicable Qt/ICU/SQLite
 license and source/offer obligations before any distribution. The baseline uses
-only Core, Sql and Test, without changing the product minimum of Qt6.12.
+Core, Sql and Test, and Network for the TWITCH-001c adapter suites (Qt's OpenSSL TLS backend
+plugin ships with qtbase and loads the runner's system OpenSSL), without changing the product
+minimum of Qt6.12.
 
 ## Admitted isolated schema-validation developer dependencies
 
