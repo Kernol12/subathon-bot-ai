@@ -366,6 +366,9 @@ class AuthJob final {
     AuthJob(const AuthJob &) = delete;
     AuthJob &operator=(const AuthJob &) = delete;
     std::span<const std::byte> password() const;
+    // #1266 (GE §5 "Job input", S6): a guarded job's code/token, borrowed like the password
+    // and kept until the last borrower returns; empty for a login job and for an empty code.
+    std::span<const std::byte> token() const;
     // C:423: the host gives the admitted job its retainable scheduling facade (600.15).
     AuthResult<AuthElapsed> elapsed() const;
 

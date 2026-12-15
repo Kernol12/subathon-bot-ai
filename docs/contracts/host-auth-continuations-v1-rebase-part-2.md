@@ -158,8 +158,23 @@ one installed binding. C:12's import of account-ingress v1 R2 is unchanged. The 
 separately owned typed authentication-secret command that `account-ingress-v1.md:197–199`
 requires, and C:470 places it at API-013's SESSION-010/011 adapter boundary. No reverse
 dependency is added (C:499): the host passes the reservation port to the binding in
-composition. The typed job transfer carries the password only. It does not foreclose a
-second secret kind.
+composition. The typed job transfer carries the password and, for guarded routes, one
+code/token (C1266-2 below).
+
+**Second secret (#1266, advisor 1266.1).** The same hook, installed by the same one cold
+call, carries a second list of AUTH routes whose trusted compiled purpose is a guarded
+purpose (GE G1–G2), with a guarded two-pass decoder port. On those routes pass 1 checks the
+syntax and both decoded lengths (password, code/token) without owning plaintext; the
+reservation (step 3) also reserves one guarded, locked code/token allocation of
+max(length, 1) bytes, at most 256 (GE §5 "Job input"), and refuses a longer one before any
+allocation; pass 2 writes both secrets straight into their allocations and yields the
+original selection and, where the grammar has one, the username as bounded nonsecret
+metadata. Every wipe and release of steps 4–5 and of §R5 covers both allocations. A job
+carries its kind: a login job is no reservation for a guarded original and a guarded job
+none for `try_begin_auth` (§R5 item 9). The admitted job lends the code/token to its worker
+by the same borrow as the password, kept until the last borrower returns (GE S6–S7). The
+three guarantees above hold unchanged: the body is still read once in the live visit,
+`release` is unchanged, and no second capture install exists.
 
 **Methods and bodies (advisor 1129.1 Q3).** POST with a raw body of at most 4096 bytes
 (C:299–300) is allowed only on a route whose trusted compiled purpose is AUTH. Every other
@@ -187,11 +202,14 @@ answers `unavailable` and reserves nothing until #1280 (below), because producti
 concrete decoder and no registration: stock composition registers no AUTH route and no
 decoder.
 
-**Interim (binding, until #1280).** Production `try_begin_auth` receives no reserved job
+**Interim (binding, until #1280 (login and M1's guarded route)).** Production `try_begin_auth` receives no reserved job
 in any handoff. It answers `unavailable` and reserves and admits nothing: no association,
 no permit, no request or stage record, no job allocation, no lease. T1a must contain a row
 proving exactly this. With no producer registered, `try_begin_auth` returns `unavailable`,
 the permit stays free, no job exists and `inspect()` shows no new association or lease.
+
+The same holds for `try_begin_guarded`: with no guarded route installed it receives no
+reserved job and answers `unavailable` with nothing reserved (GE G2, C1266-1).
 
 **Simulated producer (R600C-3).** The simulated producer in the `testing` namespace stays
 a test-only path into `try_begin_auth`. It is defined in a translation unit linked only into

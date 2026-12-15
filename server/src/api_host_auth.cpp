@@ -234,6 +234,10 @@ void release_work_locked(State &s, Request &q, std::vector<Freed> &freed) {
         q.job = nullptr;
         --s.jobs;
     }
+    // #1266: the code/token leaves with its job; the job's entry already retires the floors.
+    if (q.token)
+        freed.push_back(
+            {std::exchange(q.token, nullptr), std::max<std::size_t>(q.token_length, 1), nullptr});
 }
 // [host lock] A terminal, drained Q gives back its association, its unused first-stage
 // record and its request slot (C:66-67 "terminal records stay charged until no message/
@@ -1576,14 +1580,20 @@ std::shared_ptr<CurrentSessionClock> GuardedExecution::clock() {
 
 // Route 1-A (#1129; rebase part 2 §R4 step 3): one IO reservation of this host: the permit,
 // the request and first-stage records with their control charge, and the guarded job of
-// max(length, 1) bytes. Destroyed unadopted, on any thread, it gives all of them back and
-// wipes and frees the whole job (C:482, C:486); try_begin_auth's adoption takes the job.
+// max(length, 1) bytes; a guarded route's reservation (#1266) adds the code/token region of
+// max(token_length, 1) bytes. Destroyed unadopted, on any thread, it gives all of them back
+// and wipes and frees every region whole (C:482, C:486); admission's adoption takes them.
 struct Reservation final : si::AuthReservation {
     std::weak_ptr<State> state;
     unsigned char *job = nullptr; // null once Q adopted it
     std::size_t length = 0;
+    unsigned char *code = nullptr; // #1266: the code/token, guarded only; null once adopted
+    std::size_t code_length = 0;
     std::span<std::byte> password() noexcept override {
         return {reinterpret_cast<std::byte *>(job), job ? length : 0};
+    }
+    std::span<std::byte> token() noexcept override {
+        return {reinterpret_cast<std::byte *>(code), code ? code_length : 0};
     }
     ~Reservation() override {
         if (!job)
@@ -1599,13 +1609,17 @@ struct Reservation final : si::AuthReservation {
             ++s->permit_releases;
             --s->jobs;
         }
-        const std::vector<Freed> freed{{job, std::max<std::size_t>(length, 1), nullptr}};
+        const Freed first{job, std::max<std::size_t>(length, 1), nullptr};
+        const auto freed =
+            code ? std::vector<Freed>{first, {code, std::max<std::size_t>(code_length, 1), nullptr}}
+                 : std::vector<Freed>{first};
         if (s)
             free_jobs(*s, freed);
-        else {
-            sodium_memzero(job, freed[0].capacity);
-            sodium_free(job);
-        }
+        else
+            for (const auto &f : freed) {
+                sodium_memzero(f.bytes, f.capacity);
+                sodium_free(f.bytes);
+            }
         if (e)
             e->host_wake();
     }
@@ -1616,6 +1630,14 @@ struct Reservation final : si::AuthReservation {
 struct ReservationPort final : si::AuthReservationPort {
     std::weak_ptr<State> state;
     si::AuthReserved reserve(std::size_t length) noexcept override {
+        return reserve_both(length, std::nullopt);
+    }
+    // #1266: a guarded route's job, with its code/token region in the same locked step;
+    // a code over 256 bytes is refused (item 11) before any job exists.
+    si::AuthReserved reserve_guarded(std::size_t length, std::size_t token) noexcept override {
+        return reserve_both(length, token);
+    }
+    si::AuthReserved reserve_both(std::size_t length, std::optional<std::size_t> token) noexcept {
         using R = si::AuthReservationRefusal;
         const auto s = state.lock();
         const auto e = s ? s->engine.lock() : nullptr;
@@ -1633,6 +1655,8 @@ struct ReservationPort final : si::AuthReservationPort {
                 return R::stopping;
             if (length > s->limits.password_bytes)
                 return R::password_size; // C:486: before any job exists
+            if (token && *token > token_bytes)
+                return R::token_size; // GE §5, §R5 item 11: before any job exists
             if (s->requests >= s->limits.requests)
                 return R::requests; // C:73
             if (s->permit)
@@ -1642,6 +1666,15 @@ struct ReservationPort final : si::AuthReservationPort {
             r->job = static_cast<unsigned char *>(sodium_malloc(std::max<std::size_t>(length, 1)));
             if (!r->job)
                 return R::allocation; // C:486: guarded, locked; after the permit
+            if (token) {
+                r->code =
+                    static_cast<unsigned char *>(sodium_malloc(std::max<std::size_t>(*token, 1)));
+                if (!r->code) {
+                    sodium_free(std::exchange(r->job, nullptr)); // untouched: nothing to wipe
+                    return R::allocation;
+                }
+                r->code_length = *token;
+            }
             ++s->requests;
             ++s->stage_records;
             // C:78: the request record and its first-stage record (advisor 1129.5).
@@ -1722,6 +1755,8 @@ struct Admission final : api_host::detail::AuthAdmissionStep {
             // The IO reservation becomes Q's: its permit acquisition and control charge were
             // counted on IO, and adoption counts neither again (advisor 1129.5).
             job = std::exchange(reserved->job, nullptr);
+            q->token = std::exchange(reserved->code, nullptr); // #1266: with its job
+            q->token_length = reserved->code_length;
         } else {
             ++s.requests;
             ++s.stage_records;
@@ -1752,18 +1787,20 @@ admit_network(const std::shared_ptr<State> &s, const si::Handoff &handoff,
     // Route 1-A (#1129): the IO step's job or the port's refusal, taken once (§R4 step 5).
     // `reserved` is declared before every other local, so on any return that did not adopt
     // it, it is destroyed last and before the caller resumes: the job is wiped and freed and
-    // the reservation released (§R5 "Reserves nothing"). A job of another port is no
-    // reservation of this host; it is dropped (released by its own port) and counts as none.
+    // the reservation released (§R5 "Reserves nothing"). A job of another port, or of the
+    // other kind (a guarded route's job at login or the reverse, #1266), is no reservation of
+    // this admission; it is dropped (released by its own port) and counts as none (item 9).
     auto taken = handoff.job.take();
     std::unique_ptr<Reservation> reserved;
     std::optional<si::AuthReservationRefusal> recorded;
+    const bool kind = taken && (taken->kind == si::AuthJobKind::guarded) == guarded.has_value();
     if (taken && taken->job) {
         auto *own = dynamic_cast<Reservation *>(taken->job.get());
-        if (own && own->state.lock() == s) {
+        if (kind && own && own->state.lock() == s) {
             (void)taken->job.release();
             reserved.reset(own);
         }
-    } else if (taken)
+    } else if (taken && kind)
         recorded = taken->refusal;
     const bool hooked = taken.has_value();
     const auto e = s->engine.lock();
@@ -1789,17 +1826,14 @@ admit_network(const std::shared_ptr<State> &s, const si::Handoff &handoff,
         step.pre = AuthFailure::unavailable; // R4: current and not suspended
     else if (!known)
         step.pre = AuthFailure::unavailable; // C:154-155: missing registration
-    else if (guarded && hooked)
-        // GE G2 interim: no guarded route grammar or code/token producer exists in production,
-        // so a reserved IO job is released (by `reserved`) and nothing is admitted.
-        step.pre = AuthFailure::unavailable;
     else if (hooked ? !reserved && !recorded : !producer || !(input = producer(handoff)))
         step.pre = AuthFailure::unavailable; // §R5 item 9: no reserved job (R4 interim)
     else if (!s->budget && !s->edge)
         step.pre = AuthFailure::unavailable; // G4: no transport budget registered
     else if (recorded == si::AuthReservationRefusal::password_size ||
+             recorded == si::AuthReservationRefusal::token_size ||
              (input && input->password.size() > s->limits.password_bytes) ||
-             (guarded && input->token.size() > token_bytes))
+             (guarded && input && input->token.size() > token_bytes))
         step.pre = AuthFailure::resource_limit; // C:486, GE §5: before any job copy
     if (!step.pre) {
         // The simulated budget (API-013 seam) or T = min(D, R, H) of the registered producer.
@@ -1836,11 +1870,15 @@ admit_network(const std::shared_ptr<State> &s, const si::Handoff &handoff,
                 q->job_length = reserved->length;
         }
         if (guarded) {
-            // GE G5: the original's private binding, fixed here; M1/M2 add P15, last.
+            // GE G5: the original's private binding, fixed here; M1/M2 add P15, last. An IO
+            // job (#1266, M1) carries its username; it has no actor or target.
             q->guarded = guarded;
-            q->username = input->username;
-            q->actor = input->actor;
-            q->target = input->target;
+            if (input) {
+                q->username = input->username;
+                q->actor = input->actor;
+                q->target = input->target;
+            } else
+                q->username = std::move(taken->username);
             step.p15 = guarded_row(*guarded)->m <= 2;
         }
         auto c = std::make_shared<ElapsedControl>();
@@ -1929,6 +1967,10 @@ admit_console(const std::shared_ptr<State> &s, const std::shared_ptr<ConsoleInvo
 } // namespace
 
 detail::Request::~Request() {
+    if (token) { // #1266: the code/token, whole, before its job's floors retire
+        sodium_memzero(token, std::max<std::size_t>(token_length, 1));
+        sodium_free(token);
+    }
     if (job) {
         sodium_memzero(job, std::max<std::size_t>(job_length, 1));
         sodium_free(job);
@@ -2245,6 +2287,12 @@ std::span<const std::byte> AuthJob::password() const {
     if (!impl_ || !impl_->request->job)
         return {};
     return {reinterpret_cast<const std::byte *>(impl_->request->job), impl_->request->job_length};
+}
+std::span<const std::byte> AuthJob::token() const {
+    if (!impl_ || !impl_->request->job || !impl_->request->token)
+        return {};
+    return {reinterpret_cast<const std::byte *>(impl_->request->token),
+            impl_->request->token_length};
 }
 
 // One facade obtained from a job borrow. Its worker reader is the thread that obtained it

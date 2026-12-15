@@ -80,9 +80,12 @@ unchanged.
 8. No registered, unrevoked dispatcher for the purpose: `unavailable`.
 9. Neither a reserved job nor a port refusal in the handoff: `unavailable`. This covers a
    route without the hook, every hook refusal before the reservation (pin at IO, malformed
-   body, trailing bytes, raw body over 4096 bytes) and, in tests, no simulated producer.
+   body, trailing bytes, raw body over 4096 bytes) and, in tests, no simulated producer,
+   and a job of the other kind (a login job at `try_begin_guarded`, a guarded job at
+   `try_begin_auth`; C1266-2).
 10. No transport budget registered (G4): `unavailable`.
-11. Password over `AuthLimits::password_bytes`, recorded by the port: `resource_limit`.
+11. Password over `AuthLimits::password_bytes`, or a guarded code/token over 256 bytes
+    (GE §5 "Job input", C1266-2), recorded by the port: `resource_limit`.
 12. Edge budget unknown (C:81): `unavailable`.
 13. Elapsed source unavailable, or the margin overflows: `elapsed_unavailable`.
 14. Edge deadline within the margin (C:128–129): `expired`.

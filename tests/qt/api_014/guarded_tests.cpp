@@ -12,6 +12,10 @@
 
 #include <subathon/server/testing/session_clock_host.hpp>
 
+#include <QCoreApplication>
+#include <QProcess>
+#include <sstream>
+
 using namespace api014;
 namespace {
 // A port call's refusal, kept apart from NotImplemented (missing behaviour).
@@ -156,6 +160,139 @@ void enroll(auth::EnrollmentExecution &e) {
     (void)value(e.append_security_audit({}), "P14");
 }
 const std::string synthetic_password = "synthetic-pw"; // GuardedRig's simulated input (12 bytes)
+} // namespace
+
+// #1266 (API-014-CODE, advisor 1266.1): helpers of the setup-code rows on the real path (route
+// 1-A, rebase part 2 §R4 "Second secret"). Expected values come from GE §5 "Job input", ER15,
+// ER25, rebase §R4/§R5 and #1129's precedent (1129.5, 1129.11), never from the host.
+namespace {
+const std::string synthetic_token = "synthetic-token"; // GuardedRig's code/token (15 bytes)
+std::string bytes_of(std::span<const std::byte> s) {
+    return {reinterpret_cast<const char *>(s.data()), s.size()};
+}
+// A rig on the real path with the job-release observer attached.
+void real_start(GuardedRig &r) {
+    r.real_input = true;
+    r.start_guarded();
+    r.watch_releases();
+}
+auth::AuthResult<auth::AuthRequestHandle>
+qt_guarded(GuardedRig &r, GuardedRig::Io &io, GuardedPurpose p = GuardedPurpose::initial_owner) {
+    return r.auth_host->try_begin_guarded(std::move(io.token), io.handoff, p);
+}
+// Publishes differing facts while every pin stays held until the retained-snapshot budget no
+// longer fits, which latches the policy (#1129's helper of B4). Returns the last published pin,
+// the binding's current pin: a latch does not change what the binding published.
+sp::Pin latch(GuardedRig &r, std::vector<sp::Pin> &held) {
+    held.push_back(r.policy->acquire());
+    for (std::uint64_t k = 2; k < 32; ++k) {
+        sp::Facts f = session_policy_candidate::Facts{};
+        f.limits.result_bytes = k;
+        const auto attempt = r.policy->suspend();
+        require(attempt.has_value(), "Suspend for a publish");
+        const auto candidate = r.policy->validate(*attempt, f);
+        require(candidate.has_value(), "Validate differing facts");
+        auto pin = r.policy->publish(
+            *attempt, {*candidate, 22 + k, f.profile, f.listener, f.configuration, f.address});
+        if (!pin)
+            return held.back();
+        held.push_back(std::move(pin));
+    }
+    throw AssertionFailure("The retained budget never latched");
+}
+template <class T> std::string opt(const std::optional<T> &v) {
+    return v ? std::to_string(static_cast<std::uint64_t>(*v)) : "-";
+}
+std::string text(const std::optional<std::string> &v) { return v ? "s" + *v : "-"; }
+// N13: one path (real or simulated) of the same M1 input on its own rig; every leaf listed in
+// n13-leaves.md goes to the trace. Each path asserts its own token() fact: the code/token on
+// the real path, none on the simulated path (Q3 A: the simulated input is size-checked only).
+std::vector<std::string> n13_path(bool real, bool username) {
+    GuardedRig r;
+    r.real_input = real;
+    // M1 has no actor and no target (GE G5: network M5-M9 and M7/M8 only).
+    r.input = {username ? std::optional<std::string>("u1") : std::nullopt,
+               "c1",
+               "synthetic-pw",
+               "c0de01",
+               "",
+               ""};
+    r.start_guarded();
+    r.watch_releases();
+    auto p = r.peer();
+    auto q = ok(r.begin_guarded(p, GuardedPurpose::initial_owner), "N13 admission");
+    const auto a = r.inspect_auth();
+    const auto h = r.instance->inspect();
+    std::ostringstream o;
+    o << "a:" << a.requests << ',' << a.stage_records << ',' << a.jobs << ','
+      << a.permit_acquisitions << ',' << a.permit_releases << ',' << a.stage_copy_bytes << ','
+      << a.permit_held << ',' << a.worker_floors << " h:" << int(h.state) << ',' << h.storage_active
+      << ',' << h.writer_barrier << ',' << h.network_barrier << ',' << h.owner_cleanup << ','
+      << h.associations << ',' << h.association_charge << ',' << h.control_charge << ','
+      << h.stop_fences << ',' << h.queued_diagnostics << ',' << h.accepted_units;
+    for (const auto &u : {h.input, h.response})
+        o << ',' << u.capacity << ',' << u.copies << ',' << u.metadata << ',' << u.peak_charge;
+    o << ',' << opt(h.drain_deadline) << ',' << h.fatal_elapsed.has_value() << ','
+      << h.diagnostic_reserves;
+    const auto all = AuthAccess::requests(*r.auth_host);
+    require(all.size() == 1, "N13: one live request");
+    const auto &l = all[0];
+    const auto cause = [](const std::optional<AuthFailure> &c) {
+        return c ? std::to_string(int(*c)) : std::string("-");
+    };
+    o << " q:" << l.id << ',' << int(l.purpose) << ',' << l.peer_live << ',' << (l.io == l.peer_io)
+      << ',' << (l.qt != 0 && l.qt != l.io) << ',' << (l.pin == r.policy->acquire()) << ','
+      << l.selection << ',' << int(l.state) << ',' << cause(l.cause) << ',' << l.lease_deadline
+      << ',' << l.pipeline_deadline << ',' << l.pipeline_live << ',' << l.first_record << ','
+      << l.stage_open << ',' << l.attempts << ',' << l.live_stages << ',' << l.facts.has_value()
+      << ',' << (l.entry ? l.entry->account_ref : "-") << ',' << l.success_barred << ',' << l.failed
+      << ',' << l.job_allocated << ',' << l.job.size() << ':';
+    for (const auto b : l.job)
+        o << int(b) << '.';
+    o << ',' << l.borrows << ',' << l.work_ended << ',' << l.permit << ',' << l.released << ','
+      << cause(l.revoke) << ',' << l.control << ',' << opt(l.last_qt) << ',' << opt(l.last_io)
+      << ',' << l.workers.size() << ',' << l.retired;
+    const auto g = GuardedAccess::leaves(*r.auth_host);
+    require(g.size() == 1, "N13: one guarded record");
+    o << " g:" << (g[0].guarded ? int(*g[0].guarded) : -1) << ',' << g[0].console << ','
+      << text(g[0].username) << ',' << g[0].actor << ',' << g[0].target << ','
+      << text(g[0].candidate) << ',' << text(g[0].recovery_target) << ',' << g[0].guarded_stages
+      << ',' << cause(g[0].closing) << " p15:" << r.keys->calls
+      << " qtl:" << opt(AuthAccess::qt_last(*r.auth_host)) << " rel:";
+    for (const auto &x : r.released_regions())
+        o << x.size << (x.zero ? "z." : "n.");
+    {
+        auto job = ok(q.job(), "N13 borrow");
+        require(bytes_of(job.password()) == "synthetic-pw", "N13: the password bytes");
+        require(real ? bytes_of(job.token()) == "c0de01" : job.token().empty(),
+                "N13: token() holds the code only on the real path");
+    }
+    return {o.str()};
+}
+// Runs this row of `slot` in a child process of the same test executable, with `var` set in
+// its environment (one host per process, #1129's E20 pattern). Returns the child's lines
+// marked N13TRACE; the child's failure fails here.
+std::vector<std::string> child_run(const char *slot, const char *var, const char *value) {
+    QProcess child;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert(var, value);
+    child.setProcessEnvironment(env);
+    child.setProcessChannelMode(QProcess::MergedChannels);
+    child.start(QCoreApplication::applicationFilePath(),
+                {QString(slot) + ':' + QTest::currentDataTag()});
+    const bool finished = child.waitForFinished(80000);
+    const auto out = QString::fromUtf8(child.readAll());
+    std::vector<std::string> trace;
+    for (const auto &line : out.split('\n'))
+        if (line.startsWith("N13TRACE "))
+            trace.push_back(line.mid(9).toStdString());
+    if (!finished || child.exitStatus() != QProcess::NormalExit || child.exitCode() != 0) {
+        qInfo().noquote() << out;
+        throw AssertionFailure(std::string(slot) + ": the child (" + value +
+                               ") failed its own steps");
+    }
+    return trace;
+}
 } // namespace
 
 class Api014Tests : public QObject {
@@ -2675,6 +2812,630 @@ class Api014Tests : public QObject {
                     "complete only for a normal envelope");
             require(r.transport->handoffs == 0, "Nothing published");
             require(r.accounts() == with_n, "The commit is kept (T4)");
+        });
+    }
+
+    // ---- #1266 (API-014-CODE, advisor 1266.1): the setup code (M1) through route 1-A (rebase
+    // part 2 §R4 "Second secret", part 3 §R5 items 9 and 11). Twins (1129.11 (a)): X's scenario
+    // and every assertion, unchanged, with the network original admitted on the real path
+    // (RealInput); their rows are X's M1 rows (kept-rows.md, pr-body-rows.md). ----
+    void RealA04_p15_bound_once_data() { A04_p15_bound_once_data(); }
+    void RealA04_p15_bound_once() {
+        RealInput real;
+        A04_p15_bound_once();
+    }
+    void RealA05_p15_fresh_original() {
+        RealInput real;
+        A05_p15_fresh_original();
+    }
+    void RealA06_p15_refusal_first_data() { A06_p15_refusal_first_data(); }
+    void RealA06_p15_refusal_first() {
+        RealInput real;
+        A06_p15_refusal_first();
+    }
+    void RealC15_caps_data() { C15_caps_data(); }
+    void RealC15_caps() {
+        RealInput real;
+        C15_caps();
+    }
+    void RealD17_deadlines_data() { D17_deadlines_data(); }
+    void RealD17_deadlines() {
+        RealInput real;
+        D17_deadlines();
+    }
+    void RealE03_fresh_after_drain() {
+        RealInput real;
+        E03_fresh_after_drain();
+    }
+    void RealE16_permit_busy_data() { E16_permit_busy_data(); }
+    void RealE16_permit_busy() {
+        RealInput real;
+        E16_permit_busy();
+    }
+    void RealE24_old_result() {
+        RealInput real;
+        E24_old_result();
+    }
+    void RealN00_no_release_data() { N00_no_release_data(); }
+    void RealN00_no_release() {
+        RealInput real;
+        N00_no_release();
+    }
+    void RealO02_competitor_busy_data() { O02_competitor_busy_data(); }
+    void RealO02_competitor_busy() {
+        RealInput real;
+        O02_competitor_busy();
+    }
+    // N14 (ER01 l.249, T3 l.193): the healthy bootstrap admitted through the hook.
+    void RealT04_er01() {
+        RealInput real;
+        T04_er01();
+    }
+
+    // Converted rows whose shipped oracle cannot hold on the real path, with the oracle the
+    // contract gives there: after a Qt refusal the IO reservation was taken and released (R2,
+    // advisor 1129.5 (a)), and an admitted job holds two regions (W25's two-region check, Q3 A).
+    // A03 (P15, ER41 first case), M1: every non-candidate P15 answer ends admission unavailable;
+    // the IO reservation is released whole; no original, stage or storage reservation remains.
+    void RealA03_p15_non_candidate_data() {
+        QTest::addColumn<QString>("answer");
+        for (const char *a : {"unbound", "production", "missing", "invalid_data",
+                              "read_unavailable", "resource_limit"})
+            QTest::newRow(qPrintable(QString("m1_") + a)) << QString(a);
+    }
+    void RealA03_p15_non_candidate() {
+        QFETCH(QString, answer);
+        scenario([answer] {
+            GuardedRig r;
+            using Answer = auth::AuthResult<auth::PortRead<auth::CandidateAccountKey>>;
+            if (answer == "unbound")
+                r.bind_keys = false;
+            else if (answer == "production")
+                r.keys->answer = Answer{AuthFailure::unavailable};
+            else {
+                const auto f = answer == "missing"          ? RF::missing
+                               : answer == "invalid_data"   ? RF::invalid_data
+                               : answer == "resource_limit" ? RF::resource_limit
+                                                            : RF::unavailable;
+                r.keys->answer = Answer{auth::PortRead<auth::CandidateAccountKey>{f}};
+            }
+            real_start(r);
+            auto p = r.peer();
+            const auto b = r.before();
+            refused(r.begin_guarded(p, GuardedPurpose::initial_owner), AuthFailure::unavailable,
+                    "Non-candidate P15 answer: admission unavailable");
+            r.guarded_reservation_released(b, synthetic_password.size(), synthetic_token.size(),
+                                           "R2: no original, stage or permit remains");
+            require(r.keys->calls == (answer == "unbound" ? 0u : 1u), "P15 called at most once");
+            require(r.accounts() == seeded_accounts, "Nothing reserved in storage");
+        });
+    }
+    // R01 (G3, G4/ER26, G6 l.149) on the real path: a guarded job reserved by the hook is admitted
+    // only for a purpose of the network route; network admission of a console purpose refuses
+    // (R603T1-1: no value), releases the reservation whole and calls no P15.
+    void RealR01_route_purpose_data() { R01_route_purpose_data(); }
+    void RealR01_route_purpose() {
+        QFETCH(QString, route);
+        QFETCH(QString, name);
+        scenario([route, name] {
+            require(route == "network", "Only the network rows have a real path");
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const auto b = r.before();
+            const auto o = outcome(r.begin_guarded(p, purpose(name.toStdString()).id));
+            implemented(o, "Wrong-route admission");
+            require(o.refusal.has_value(), "The wrong route refuses");
+            r.guarded_reservation_released(b, synthetic_password.size(), synthetic_token.size(),
+                                           "R2: nothing of the original remains");
+            require(r.keys->calls == 0, "No P15 call");
+        });
+    }
+    // E18 (ER18 l.266, X2 l.241) on the real path: the edge closes while a borrow lives; the
+    // permit, the password and the code/token stay until the borrow returns; then both whole
+    // allocations are wiped once. No workflow mutation happened.
+    void RealE18_edge_close_during_borrow() {
+        scenario([] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Read-only selection commits");
+            {
+                auto job = ok(q.job(), "Password work borrows the job");
+                r.disconnect(p);
+                r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                       "The original ends");
+                ended_with(q, AuthFailure::disconnected, "Disconnected");
+                require(outcome(q.try_guarded_stage(m.final, payload("f"))).refusal.has_value(),
+                        "No new stage");
+                require(r.inspect_auth().permit_held &&
+                            bytes_of(job.password()) == synthetic_password &&
+                            bytes_of(job.token()) == synthetic_token &&
+                            r.released_regions().empty(),
+                        "Permit, password and code/token kept while the borrow lives");
+            }
+            r.wait([&] { return !r.inspect_auth().permit_held; }, "Permit released after return");
+            r.wait([&] { return r.released_regions().size() >= 2; }, "Job released");
+            require(r.two_wiped_regions(synthetic_password.size(), synthetic_token.size()),
+                    "Both whole allocations wiped once");
+            require(r.producers->calls['E'] == 0 && port_storage(r) == 0, "No mutation");
+        });
+    }
+    // E27 (ER27 l.275, X3 l.242) on the real path: a stop with an admitted original leaves
+    // nothing of it in memory; both allocations wiped; the stored epochs unchanged.
+    void RealE27_stop_drains() {
+        scenario([] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            const auto facts = r.store.facts();
+            r.stop();
+            ended_with(q, AuthFailure::stopping, "The original ends stopping");
+            const auto a = r.inspect_auth();
+            require(a.requests == 0 && a.jobs == 0 && !a.permit_held, "Nothing resurrects");
+            require(r.two_wiped_regions(synthetic_password.size(), synthetic_token.size()),
+                    "Both allocations wiped");
+            require(r.store.facts() == facts && r.accounts() == seeded_accounts,
+                    "Ordinary epochs unchanged");
+        });
+    }
+    // W25 (ER25 l.273, §5 "Job input" l.229, X2 l.241) on the real path, two regions (Q3 A): the
+    // job input is wiped whole after its final borrower, on cancellation and on stop during a
+    // borrow; until then both regions keep their bytes.
+    void RealW25_job_wipe_data() { W25_job_wipe_data(); }
+    void RealW25_job_wipe() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            auto q = r.admit(p, purpose("initial_owner"));
+            if (kind == "cancel") {
+                q.cancel();
+                r.wait([&] { return r.released_regions().size() >= 2; }, "Job released");
+                return require(
+                    r.two_wiped_regions(synthetic_password.size(), synthetic_token.size()),
+                    "Both whole allocations wiped once");
+            }
+            {
+                auto job = ok(q.job(), "Borrow");
+                r.instance->request_stop();
+                r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                       "The original ends");
+                require(r.released_regions().empty() &&
+                            bytes_of(job.password()) == synthetic_password &&
+                            bytes_of(job.token()) == synthetic_token,
+                        "Kept until the borrower returns");
+            }
+            r.wait([&] { return r.released_regions().size() >= 2; }, "Job released");
+            require(r.two_wiped_regions(synthetic_password.size(), synthetic_token.size()),
+                    "Both whole allocations wiped once");
+        });
+    }
+
+    // Kept rows the author's check moved to converted (kept-rows.md): their oracle reads an
+    // admission or job fact (1129.6, 1129.8). D28 and T06 (outcome_unknown) rerun unchanged.
+    void RealD28_lifetime_unchanged() {
+        RealInput real;
+        D28_lifetime_unchanged();
+    }
+    void RealT06_settlement_data() { T06_settlement_data(); }
+    void RealT06_settlement() {
+        RealInput real;
+        T06_settlement();
+    }
+    // G01 (G1 l.136, G11 l.160) on the real path: an incomplete registration or a value outside
+    // the compiled purposes admits nothing; the IO reservation is released whole (R2) and no
+    // P15 or producer is called.
+    void RealG01_registration_data() { G01_registration_data(); }
+    void RealG01_registration() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            const auto unknown = static_cast<GuardedPurpose>(13);
+            r.compose = [&](auth::GuardedPorts &gp) {
+                if (kind == "no_dispatcher")
+                    gp.dispatchers.erase(GuardedPurpose::initial_owner);
+                else if (kind == "null_dispatcher")
+                    gp.dispatchers[GuardedPurpose::initial_owner] = nullptr;
+                else
+                    gp.dispatchers[unknown] = r.guarded;
+            };
+            real_start(r);
+            auto p = r.peer();
+            const auto b = r.before();
+            const auto id = kind == "unknown_key" ? unknown : GuardedPurpose::initial_owner;
+            const auto o = outcome(r.begin_guarded(p, id));
+            implemented(o, "Admission under an incomplete or unknown registration");
+            if (kind == "unknown_key")
+                require(o.refusal.has_value(), "An unknown registration admits nothing");
+            else
+                require(o.refusal == AuthFailure::unavailable,
+                        "Missing registration: unavailable before access (G11)");
+            r.guarded_reservation_released(b, synthetic_password.size(), synthetic_token.size(),
+                                           "R2: nothing of the original remains");
+            require(r.keys->calls == 0 && r.producers->total() == 0, "No P15 or producer call");
+        });
+    }
+    // T02 (ER21) on the real path: a known rollback of the final stage undoes every staged
+    // change, ends the original with no retry, and both candidate regions are wiped whole.
+    void RealT02_er21() {
+        scenario([] {
+            GuardedRig r;
+            r.input.username = "newuser";
+            r.producers->binding_result = LW::stale;
+            real_start(r);
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            const auto &s = r.run(
+                q, m.final,
+                [&](auth::EnrollmentExecution &e, auto) {
+                    (void)value(e.insert_bound_account(unkeyed()), "P3");
+                    (void)value(
+                        e.replace_bound_local_credential(std::nullopt, unkeyed_next(), unkeyed()),
+                        "P5");
+                    (void)e.compare_exchange_original_binding(std::nullopt, {});
+                    return envelope();
+                },
+                "Final");
+            require(s.transaction == TransactionOutcome::rolled_back, "Known rollback");
+            require(r.accounts() == seeded_accounts && r.credentials() == seeded_credentials,
+                    "ALL staged changes undone");
+            require(q.status().state == auth::RequestState::ended && r.guarded->bodies == 2,
+                    "The original ends; no automatic retry");
+            r.wait([&] { return r.released_regions().size() >= 2; }, "Job released");
+            require(r.two_wiped_regions(synthetic_password.size(), synthetic_token.size()),
+                    "Both candidate regions wiped");
+        });
+    }
+    // T03 (ER33, G7) on the real path: after a known rollback of the final stage no further
+    // stage runs; both regions are wiped after drain.
+    void RealT03_er33() {
+        scenario([] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const auto &m = purpose("initial_owner");
+            auto q = r.admit(p, m);
+            committed(r.run(q, m.select, noop(), "Selection"), "Selection commits");
+            GuardedAccess::inject_installation_read(*r.auth_host, RF::unavailable);
+            not_committed(r.run(q, m.final, noop(), "Final"), "Final rolls back");
+            require(
+                outcome(q.try_guarded_stage(m.final, payload("again"))).refusal.has_value() &&
+                    outcome(q.try_guarded_stage(m.select, payload("again"))).refusal.has_value(),
+                "Repeat refuses");
+            require(r.guarded->bodies == 2, "No restart and no third stage");
+            r.wait([&] { return r.released_regions().size() >= 2; }, "Job released");
+            require(r.two_wiped_regions(synthetic_password.size(), synthetic_token.size()),
+                    "Both candidate regions erased after drain");
+        });
+    }
+
+    // ---- #1266 new rows N1-N13 (design.md §6; N2 as corrected by 1266.1, N3 admission (Q5 A)).
+    // The Qt lane drives the hook on the peer's IO owner, as #1129's Qt lane does; the native
+    // lane rows are in tests/session_010/auth_hook_tests.cpp. ----
+    // N1 (§R4 steps 3-5, §R5, GE l.229, G5): password 61 00 62 and code "c0de01" with selection
+    // s and username u: the IO step reserves (one permit acquisition, on IO), Qt admits M1 with
+    // no further acquisition, and the worker borrows exactly those bytes.
+    void N01_guarded_admission() {
+        scenario([] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const std::string password("a\0b", 3), code = "c0de01";
+            const auto pin = r.policy->acquire();
+            const auto b = r.before();
+            auto io = r.guarded_io_step(p, tg::tk_body("s", "u", password, code), pin, pin);
+            require(io.handoff.job.pending() && r.port->calls.load() == b.calls + 1 &&
+                        r.guarded_grammar->measured.load() == 1 &&
+                        r.guarded_grammar->decoded.load() == 1,
+                    "The IO step reserved the job after one pass 1 and one pass 2");
+            const auto at_io = r.inspect_auth();
+            require(at_io.permit_acquisitions == b.a.permit_acquisitions + 1 && at_io.permit_held,
+                    "One permit acquisition, on IO");
+            auto q = ok(qt_guarded(r, io), "Qt admits M1");
+            const auto a = r.inspect_auth();
+            require(a.permit_acquisitions == b.a.permit_acquisitions + 1 &&
+                        a.requests == b.a.requests + 1 && a.jobs == b.a.jobs + 1,
+                    "No acquisition on Qt; one request and one job");
+            const auto l = AuthAccess::requests(*r.auth_host);
+            const auto g = GuardedAccess::leaves(*r.auth_host);
+            require(l.size() == 1 && l[0].selection == "s" && g.size() == 1 &&
+                        g[0].username == std::optional<std::string>("u") &&
+                        g[0].guarded == GuardedPurpose::initial_owner,
+                    "Selection s and username u are bound to the M1 original");
+            {
+                auto job = ok(q.job(), "The worker borrows the job");
+                require(bytes_of(job.password()) == password, "password() is exactly 61 00 62");
+                require(bytes_of(job.token()) == code, "token() is exactly the six code bytes");
+            }
+            require(r.released_regions().size() == b.regions, "Nothing released while admitted");
+        });
+    }
+    // N2 (GE l.229, ER15 l.263, §R5 item 11; advisor 1266.1 erratum): a 256-byte code is admitted
+    // and token() holds all 256 bytes; a 257-byte code is refused by the port before any
+    // allocation, try_begin_guarded answers resource_limit and every counter equals its value
+    // before (no permit acquisition or release, no request, record or region).
+    void N02_code_cap_data() {
+        QTest::addColumn<int>("size");
+        QTest::newRow("code_256") << 256;
+        QTest::newRow("code_257") << 257;
+    }
+    void N02_code_cap() {
+        QFETCH(int, size);
+        scenario([size] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const std::string code(static_cast<std::size_t>(size), 'k');
+            const auto pin = r.policy->acquire();
+            const auto b = r.before();
+            auto io = r.guarded_io_step(
+                p, tg::tk_body("c1", std::nullopt, synthetic_password, code), pin, pin);
+            if (size == 257) {
+                r.guarded_port_refused(b, 0, "257 bytes: the port refused before any allocation");
+                refused(qt_guarded(r, io), AuthFailure::resource_limit,
+                        "try_begin_guarded answers resource_limit");
+                require(r.same_leaves(b) && r.port->calls.load() == b.calls + 1 &&
+                            r.keys->calls == 0,
+                        "Every counter equals its value before");
+                return;
+            }
+            auto q = ok(qt_guarded(r, io), "256 bytes: admitted");
+            auto job = ok(q.job(), "Borrow");
+            require(bytes_of(job.token()) == code, "token() holds the whole 256 bytes");
+        });
+    }
+    // N3 (GE l.229 by analogy to C:486; advisor 1266.1 Q5 A): an empty code is admitted with a
+    // one-byte region of length 0; the host makes no format decision. On cancellation both
+    // regions are released whole: 12 bytes and 1 byte, all zero.
+    void N03_empty_code() {
+        scenario([] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const auto pin = r.policy->acquire();
+            auto io = r.guarded_io_step(p, tg::tk_body("c1", std::nullopt, synthetic_password, ""),
+                                        pin, pin);
+            auto q = ok(qt_guarded(r, io), "An empty code is admitted");
+            {
+                auto job = ok(q.job(), "Borrow");
+                require(job.token().empty() && bytes_of(job.password()) == synthetic_password,
+                        "token() has length 0");
+            }
+            q.cancel();
+            r.wait([&] { return r.released_regions().size() >= 2; }, "Job released");
+            require(r.two_wiped_regions(synthetic_password.size(), 0),
+                    "A one-byte code region, wiped whole with the password region");
+        });
+    }
+    // N4 (§R4 step 4, C:483) through the host's port: pass 2 writes both regions, then fails;
+    // both are released whole and all zero and the reservation is released before the IO step
+    // returns; the handoff carries no job, so the Qt step answers unavailable (item 9).
+    void N04_pass2_failure() {
+        scenario([] {
+            GuardedRig r;
+            real_start(r);
+            r.guarded_grammar->fail_decode = true;
+            auto p = r.peer();
+            const auto b = r.before();
+            auto io = r.guarded_io_step(p);
+            require(!io.handoff.job.pending() && r.guarded_grammar->decoded.load() == 1,
+                    "Pass 2 ran once and the handoff carries no job");
+            r.guarded_reservation_released(b, synthetic_password.size(), synthetic_token.size(),
+                                           "Both regions released whole, all zero, at IO");
+            refused(qt_guarded(r, io), AuthFailure::unavailable, "No reserved job: item 9");
+            require(r.inspect_auth().permit_acquisitions == b.a.permit_acquisitions + 1 &&
+                        r.released_regions().size() == b.regions + 2,
+                    "The Qt step reserves nothing more");
+        });
+    }
+    // N5 (§R4 step 1, C:299-300): a null, superseded or suspended pin at IO, or a raw body of
+    // 4097 bytes: no pass 1, no reservation, no job; the Qt step answers unavailable and
+    // reserves nothing. Control: on the same rig a current pin and a valid body reserve.
+    void N05_refused_at_io_data() {
+        QTest::addColumn<QString>("kind");
+        for (const char *k : {"null_pin", "superseded", "suspended", "body_4097"})
+            QTest::newRow(k) << QString(k);
+    }
+    void N05_refused_at_io() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const auto pin = r.policy->acquire();
+            sp::Pin scope = pin, current = pin;
+            auto body = r.tk_input();
+            if (kind == "null_pin")
+                scope = current = nullptr;
+            else if (kind == "superseded") {
+                r.publish_g2();
+                current = r.policy->acquire();
+            } else if (kind == "suspended")
+                current = nullptr;
+            else {
+                body = tg::tk_body("c1", std::nullopt, std::string(4097 - 16, 'x'), "c0de01");
+                require(body.size() == 4097, "A raw body of 4097 bytes");
+            }
+            const auto b = r.before();
+            auto io = r.guarded_io_step(p, body, scope, current);
+            require(!io.handoff.job.pending() && r.guarded_grammar->measured.load() == 0 &&
+                        r.guarded_grammar->decoded.load() == 0,
+                    "No pass 1 and no job");
+            r.clean(b, "No reservation");
+            refused(qt_guarded(r, io), AuthFailure::unavailable, "The Qt step answers unavailable");
+            r.clean(b, "Nothing reserved");
+            const auto now = r.policy->acquire();
+            auto control = r.guarded_io_step(p, r.tk_input(), now, now);
+            require(control.handoff.job.pending() && r.port->calls.load() == b.calls + 1,
+                    "Control: a current pin and a valid body reserve on the guarded route");
+        });
+    }
+    // N6 (GE G1 l.136, §R5 item 9, R600C-7): a guarded job at try_begin_auth and a login job at
+    // try_begin_guarded are no reservation: unavailable, the job wiped whole and released before
+    // the call returns. Control (login row): a guarded job on the same rig is admitted for M1.
+    void N06_wrong_kind_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("guarded_at_auth") << "guarded_at_auth";
+        QTest::newRow("login_at_guarded") << "login_at_guarded";
+    }
+    void N06_wrong_kind() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const auto b = r.before();
+            if (kind == "guarded_at_auth") {
+                auto io = r.guarded_io_step(p);
+                require(io.handoff.job.pending(), "The guarded IO step reserved a guarded job");
+                refused(r.auth_host->try_begin_auth(std::move(io.token), io.handoff,
+                                                    auth::AuthPurpose::sign_in),
+                        AuthFailure::unavailable, "A guarded job is no login reservation");
+                r.guarded_reservation_released(b, synthetic_password.size(), synthetic_token.size(),
+                                               "The guarded job released whole before return");
+                return require(r.consumer->bodies == 0, "No login stage");
+            }
+            const auto pin = r.policy->acquire();
+            auto io = r.io_step(p, tg::tg_body("c1", synthetic_password), pin, pin);
+            require(io.handoff.job.pending(), "The login IO step reserved a login job");
+            refused(qt_guarded(r, io), AuthFailure::unavailable,
+                    "A login job is no reservation for a guarded original");
+            r.reservation_released(b, synthetic_password.size(),
+                                   "The login job released whole before return");
+            require(r.keys->calls == 0, "No P15 call");
+            auto q = ok(r.begin_guarded(p, GuardedPurpose::initial_owner),
+                        "Control: a guarded job is admitted for M1");
+            require(r.keys->calls == 1, "One P15 call for the control");
+        });
+    }
+    // N7 (GE G2 l.137, §R4 interim, C1266-1/-2): the production shape (no guarded decoder): a
+    // guarded POST gets no job and no port call; try_begin_guarded answers unavailable,
+    // reserves nothing and calls no P15. Control: with the decoder the same body reserves.
+    void N07_production_shape() {
+        scenario([] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            const auto pin = r.policy->acquire();
+            const auto b = r.before();
+            auto io = r.guarded_io_step(p, r.tk_input(), pin, pin, false);
+            require(!io.handoff.job.pending() && r.port->calls.load() == b.calls,
+                    "No guarded decoder: no job and no port call");
+            const auto before = r.instance->inspect();
+            refused(qt_guarded(r, io), AuthFailure::unavailable, "Production shape: unavailable");
+            r.nothing_reserved(before, "Reserves nothing");
+            require(r.keys->calls == 0, "P15 not called");
+            auto control = r.guarded_io_step(p);
+            require(control.handoff.job.pending() && r.port->calls.load() == b.calls + 1,
+                    "Control: with the guarded decoder the same body reserves");
+        });
+    }
+    // N9 (GE l.229, X2 l.241, ER25 l.273): a worker borrows, then the original is cancelled or
+    // the host stops: both regions keep their bytes while borrowed; after the return exactly two
+    // regions are released, each whole and all zero.
+    void N09_borrow_then_end_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("cancel") << "cancel";
+        QTest::newRow("stop") << "stop";
+    }
+    void N09_borrow_then_end() {
+        QFETCH(QString, kind);
+        scenario([kind] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            auto q = r.admit(p, purpose("initial_owner"));
+            {
+                auto job = ok(q.job(), "Borrow");
+                if (kind == "cancel")
+                    q.cancel();
+                else
+                    r.instance->request_stop();
+                r.wait([&] { return q.status().state == auth::RequestState::ended; },
+                       "The original ends");
+                require(r.released_regions().empty() &&
+                            bytes_of(job.password()) == synthetic_password &&
+                            bytes_of(job.token()) == synthetic_token,
+                        "Both regions kept, bytes intact, while borrowed");
+            }
+            r.wait([&] { return r.released_regions().size() >= 2; }, "Job released");
+            require(r.two_wiped_regions(synthetic_password.size(), synthetic_token.size()),
+                    "Exactly two regions released, each all zero");
+        });
+    }
+    // N11 (C:285, ER16 l.264): a login holds the permit; a guarded M1 POST: the port records
+    // busy, no pass 2 and no region; try_begin_guarded answers busy; nothing changed.
+    void N11_login_holds_permit() {
+        scenario([] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            auto login = r.AuthRig::admit(p, false); // its job holds the permit
+            auto p2 = r.peer();
+            const auto b = r.before();
+            auto io = r.guarded_io_step(p2);
+            r.guarded_port_refused(b, 0, "The port records busy; no pass 2, no region");
+            refused(qt_guarded(r, io), AuthFailure::busy, "try_begin_guarded answers busy");
+            require(r.same_leaves(b) && r.keys->calls == 0, "Nothing changed");
+        });
+    }
+    // N12 (§R4, latched sentence): the policy latched, not suspended: the decode runs at IO and
+    // the job is reserved; the Qt step answers unavailable; both regions are wiped and the
+    // permit released before any stage.
+    void N12_latched() {
+        scenario([] {
+            GuardedRig r;
+            real_start(r);
+            auto p = r.peer();
+            std::vector<sp::Pin> held;
+            const auto pin = latch(r, held);
+            require(r.policy->acquire() == nullptr, "The policy latched");
+            const auto b = r.before();
+            auto io = r.guarded_io_step(p, r.tk_input(), pin, pin);
+            require(io.handoff.job.pending() && r.guarded_grammar->decoded.load() == 1,
+                    "Decode at IO and the job is reserved");
+            refused(qt_guarded(r, io), AuthFailure::unavailable, "Latched: unavailable");
+            r.guarded_reservation_released(b, synthetic_password.size(), synthetic_token.size(),
+                                           "Both regions wiped, the permit released");
+            require(r.guarded->bodies == 0 && r.keys->calls == 0, "No stage and no P15");
+        });
+    }
+    // N13 (1129.4 Q3 pattern; GE G5, P15): the same M1 input on the real and the simulated path
+    // gives equal leaves (n13-leaves.md), leaf by leaf, right after admission; token() holds the
+    // code only on the real path. Each path runs in its own process (one host per process).
+    void N13_real_equals_simulated_data() {
+        QTest::addColumn<bool>("username");
+        QTest::newRow("username") << true;
+        QTest::newRow("no_username") << false;
+    }
+    void N13_real_equals_simulated() {
+        QFETCH(bool, username);
+        const auto path = qEnvironmentVariable("API014_N13_PATH");
+        if (!path.isEmpty()) { // a child process: one path
+            scenario([&] {
+                for (const auto &line : n13_path(path == "real", username))
+                    std::printf("N13TRACE %s\n", line.c_str());
+                std::fflush(stdout);
+            });
+            return;
+        }
+        scenario([&] {
+            const auto simulated =
+                child_run("N13_real_equals_simulated", "API014_N13_PATH", "simulated");
+            const auto real = child_run("N13_real_equals_simulated", "API014_N13_PATH", "real");
+            require(simulated.size() == 1 && real.size() == 1, "N13: both paths traced");
+            if (simulated[0] != real[0])
+                throw AssertionFailure("N13 differs: simulated [" + simulated[0] + "] real [" +
+                                       real[0] + "]");
         });
     }
 };

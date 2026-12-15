@@ -147,6 +147,10 @@ struct Request {
     // Password work (C:316-338, C:486).
     unsigned char *job = nullptr; // guarded locked allocation of max(job_length, 1) bytes
     std::size_t job_length = 0;
+    // #1266: a guarded route's code/token, adopted from the IO reservation with the job and
+    // freed with it; a locked allocation of max(token_length, 1) bytes, or none.
+    unsigned char *token = nullptr;
+    std::size_t token_length = 0;
     U64 borrows = 0;
     bool work_ended = false, permit = false, released = false;
     std::optional<AuthFailure> revoke; // a cancellation an off-Qt reader asked for

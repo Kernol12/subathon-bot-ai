@@ -160,6 +160,31 @@ list(APPEND api_014_cases G01_registration:no_dispatcher G01_registration:null_d
      F06_one_read_per_stage:issue_invitation T01_er20:queue_full T01_er20:cancel_before_body
      T02_er21 T03_er33 T04_er01 T06_settlement:select_finish T06_settlement:finish_twice
      T06_settlement:absent T06_settlement:complete_throws T06_settlement:outcome_unknown)
+# #1266 (API-014-CODE, advisor 1266.1): the setup code (M1) through route 1-A. Twins rerun the
+# shipped function unchanged with the original admitted on the real path; RealA03, RealR01,
+# RealG01, RealE18, RealE27, RealT02, RealT03 and RealW25 carry the real path's oracle (R2,
+# two regions); N01-N13 are new.
+foreach(api_014_answer IN ITEMS unbound production missing invalid_data read_unavailable
+        resource_limit)
+    list(APPEND api_014_cases "RealA03_p15_non_candidate:m1_${api_014_answer}")
+endforeach()
+list(APPEND api_014_cases RealA04_p15_bound_once:m1 RealA05_p15_fresh_original
+     RealA06_p15_refusal_first:busy RealA06_p15_refusal_first:resource_limit
+     RealR01_route_purpose:network_issue_setup RealR01_route_purpose:network_issue_console_reset
+     RealC15_caps:password_1024 RealC15_caps:password_1025 RealC15_caps:token_256
+     RealC15_caps:token_257 RealD17_deadlines:network RealE03_fresh_after_drain
+     RealE16_permit_busy:recovery_code_reset RealE18_edge_close_during_borrow RealE24_old_result
+     RealE27_stop_drains RealN00_no_release:rolled_back RealN00_no_release:absent
+     RealN00_no_release:ended RealO02_competitor_busy:er03 RealT04_er01
+     RealD28_lifetime_unchanged RealT06_settlement:outcome_unknown
+     RealG01_registration:no_dispatcher RealG01_registration:null_dispatcher
+     RealG01_registration:unknown_key RealT02_er21 RealT03_er33 RealW25_job_wipe:cancel
+     RealW25_job_wipe:stop_during_borrow N01_guarded_admission N02_code_cap:code_256
+     N02_code_cap:code_257 N03_empty_code N04_pass2_failure N05_refused_at_io:null_pin
+     N05_refused_at_io:superseded N05_refused_at_io:suspended N05_refused_at_io:body_4097
+     N06_wrong_kind:guarded_at_auth N06_wrong_kind:login_at_guarded N07_production_shape
+     N09_borrow_then_end:cancel N09_borrow_then_end:stop N11_login_holds_permit N12_latched
+     N13_real_equals_simulated:username N13_real_equals_simulated:no_username)
 foreach(api_014_case IN LISTS api_014_cases)
     add_test(NAME "api-014.${api_014_case}" COMMAND server_api_014_guarded "${api_014_case}")
     set_tests_properties("api-014.${api_014_case}" PROPERTIES
