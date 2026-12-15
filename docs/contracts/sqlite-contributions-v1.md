@@ -270,6 +270,26 @@ The legacy default (`require_settlement_review`, no decision, empty policy_ref,
 `unclassified`) is accepted on every carrier; otherwise each carrier treats an empty
 settlement policy_ref exactly as it treats an empty evidence policy reference.
 
+**Clarification C1046-L (layout; advisor 1046.12 Q3–Q6, Q11 and 1046.14).** Catalog step v26
+`contribution-settlement-admission-v1` adds one side table per SQL carrier, keyed by and FK'd to
+its parent row: `subathon_contribution_settlements(contribution_id)` (current state),
+`subathon_observation_settlements(receipt_id)` (support conditions),
+`subathon_plan_revision_settlements(plan_ref,revision)` and
+`subathon_app_contribution_settlements(operation_scope,operation_ref)` (bundle snapshot). Each
+holds policy (CHECK 0–2), policy_ref BLOB, reason (CHECK 0–1), an all-or-none decision group
+(choice CHECK 0–1, decision_ref, decision_actor_ref BLOB) and a CHECK that refuses the default.
+A side row is written only for a non-default admission; no row reads as the legacy default, and a
+stored row that encodes the default is `invalid_stored_data`. The capture codec writes `AIC1\3`
+only for a non-default admission and reads `AIC1\2` as the default; SRW1 gains an optional trailing
+settlement section, written only when an entry is non-default. A `\3` capture or a trailing
+section that encodes only the default is refused, so each value has one encoding.
+C1046-STATUS: `pending_review` takes precedence over `settlement_record_only`, as over
+`record_only_policy`. The bundle bounds each settlement reference by `reference_bytes` and counts
+2 enum bytes (policy, reason) + policy_ref bytes, plus 1 + decision_ref + actor_ref bytes for a
+present decision. Corrected citations: plan revision writer `sqlite_application_plans.cpp:529`,
+reader `sqlite_plan_reader_p.hpp:386`; refund clause `sqlite_financial_refunds.cpp:1320`.
+v26 is ACCT-012's step (1046.14), and [65]'s `verified_v26` is that step's witness until #730's re-pin renames its own.
+
 Policy/decision/actor/verification/resolution references have semantic retained-
 meaning and authorization preconditions in their owning upstream contracts. This
 adapter retains their exact known/unknown values but has no finalized SQL namespace
