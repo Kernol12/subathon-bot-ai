@@ -4,8 +4,8 @@
 #include "webhook.hpp"
 
 namespace subathon::integrations::kofi {
-// Offline only. K3 is unverified, third-party, not confirmed by Ko-fi.
-// https://apis.io/asyncapis/ko-fi/ko-fi-asyncapi/ read 2026-12-14, verification.md.
+// Offline only. K3, https://ko-fi.com/manage/webhooks (owner-redacted text, 15 Dec 2026).
+// Ko-fi sends a plaintext token on every request. The local check is exact.
 // Borrow the exact scope's configured bytes until verification returns.
 // Empty means unavailable. Never derive the lookup scope from the body.
 using ExpectedToken = std::function<QByteArrayView(const intake::Scope &)>;

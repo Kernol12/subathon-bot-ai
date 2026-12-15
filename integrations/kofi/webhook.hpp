@@ -6,9 +6,11 @@
 namespace subathon::integrations::kofi {
 namespace intake = server::connector_intake;
 
-// Internal source projection for schema 1. Only report documented
-// fields. No names, free text, credential material or raw payload enter intake.
+// Internal source projection for schema 1. See verification.md for the local
+// profile. No names, free text, credential material or raw payload enter intake.
+// membership records a subscription category only, with no inferred tier.
 enum class Category { unknown = 0, tip = 1, membership = 2, other_payment = 3 };
+// Preserve the source message flag only. Even public_allowed grants no publication rights.
 enum class Privacy { unknown = 0, private_only = 1, public_allowed = 2 };
 struct VerifiedPayment {
     QByteArray message_id;
@@ -26,8 +28,7 @@ using Verification = std::variant<Failure, VerifiedPayment>;
 
 // The server binds credential access to this configured source. A verifier
 // must validate the encoding and authenticity of this exact body, reject
-// ambiguity and discard unknown fields. No production verifier is supplied
-// until official wire and verification evidence is available (#378).
+// ambiguity and discard unknown fields. The concrete verifier is offline only.
 using Verify = std::function<Verification(const intake::Scope &, QByteArrayView content_type,
                                           QByteArrayView body)>;
 

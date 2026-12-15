@@ -12,7 +12,9 @@ namespace {
 namespace json = server::server_file_json;
 using Kind = json::Value::Kind;
 
-// K1-K2 unverified, third-party, not confirmed by Ko-fi.
+// K1-K2, https://ko-fi.com/manage/webhooks (owner-redacted text, 15 Dec 2026).
+// The form carries JSON in data. We require a single field locally. Provider
+// exclusivity is unverified, third-party, not confirmed by Ko-fi.
 // https://apis.io/asyncapis/ko-fi/ko-fi-asyncapi/ read 2026-12-14, verification.md.
 std::optional<json::Value> decode(QByteArrayView media, QByteArrayView body) {
     if (media.compare("application/x-www-form-urlencoded", Qt::CaseInsensitive) != 0 ||
@@ -68,11 +70,14 @@ std::optional<std::int64_t> utc_ms(std::string_view value) {
     return time.toMSecsSinceEpoch();
 }
 
-// K6 unverified, third-party, not confirmed by Ko-fi.
-// https://apis.io/asyncapis/ko-fi/ko-fi-asyncapi/ read 2026-12-14.
+// K6, https://ko-fi.com/manage/webhooks (owner-redacted text, 15 Dec 2026).
+// Tip appears in prose and Donation in the single-tip example. Only the
+// category is shared. Preserve the exact type separately for receipt equality.
 Category category(std::string_view type) {
-    if (type == "Donation")
+    if (type == "Tip" || type == "Donation")
         return Category::tip;
+    // The monthly and first-payment flags describe subscriptions (lines 50–53).
+    // Never infer a tier or reconstruct missing shop details from the examples.
     if (type == "Subscription")
         return Category::membership;
     if (type == "Shop Order" || type == "Commission")
@@ -81,7 +86,9 @@ Category category(std::string_view type) {
 }
 
 Verification payment(const json::Value &object) {
-    // K4-K9 required string fields are unverified, third-party, not confirmed by Ko-fi.
+    // K4-K9, https://ko-fi.com/manage/webhooks (owner-redacted text, 15 Dec 2026).
+    // Accept the string shapes shown in examples. Requiring all six locally
+    // avoids filling gaps. Requiredness is unverified, third-party, not confirmed by Ko-fi.
     // https://apis.io/asyncapis/ko-fi/ko-fi-asyncapi/ read 2026-12-14.
     const auto id = required(object, "message_id");
     const auto timestamp = utc_ms(required(object, "timestamp"));
@@ -91,7 +98,8 @@ Verification payment(const json::Value &object) {
     constexpr std::string_view transaction = "kofi_transaction_id";
     const auto reference = required(object, transaction);
 
-    // Local shape checks. receive() also enforces the existing exact decimal grammar.
+    // Local shape checks only. No currency registry, source clock or transaction
+    // linkage is validated here. receive() enforces the exact decimal grammar.
     const auto kind = category(type);
     if (id.empty() || !timestamp || kind == Category::unknown || reference.empty() ||
         amount.empty() || amount.find_first_not_of("0123456789.") != std::string_view::npos ||
@@ -99,7 +107,9 @@ Verification payment(const json::Value &object) {
         !std::ranges::all_of(currency, [](char c) { return c >= 'A' && c <= 'Z'; }))
         return Failure::malformed;
 
-    // K10 unverified, third-party, not confirmed by Ko-fi.
+    // K10, https://ko-fi.com/manage/webhooks (owner-redacted text, 15 Dec 2026).
+    // Lines 57–58 require hiding private messages. Discard all messages and retain
+    // only the source flag. Optionality is unverified, third-party, not confirmed by Ko-fi.
     // https://apis.io/asyncapis/ko-fi/ko-fi-asyncapi/ read 2026-12-14.
     Privacy privacy = Privacy::unknown;
     if (const auto *visibility = member(object, "is_public")) {
@@ -129,8 +139,9 @@ Verify provisional_verifier(ExpectedToken lookup) {
         if (!object)
             return Failure::malformed;
 
-        // K3 unverified, third-party, not confirmed by Ko-fi.
-        // https://apis.io/asyncapis/ko-fi/ko-fi-asyncapi/ read 2026-12-14.
+        // K3, https://ko-fi.com/manage/webhooks (owner-redacted text, 15 Dec 2026).
+        // The token is sent in plaintext on every request. Compare it byte for
+        // byte against the server-selected scope before projecting any facts.
         const auto supplied = required(*object, "verification_token");
         if (supplied.empty())
             return Failure::malformed;

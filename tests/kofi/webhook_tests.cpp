@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <kofi/provisional.hpp>
 #include <subathon/server/kofi_webhook.hpp>
 
 #include "../fakes/receipt_repository.hpp"
@@ -13,7 +14,7 @@ using namespace server::kofi_webhook;
 using Status = intake::IntakeStatus;
 using Disposition = core::ReceiptDisposition;
 
-// All inputs below are simulation labels. None describe a provider encoding.
+// Default simulation labels for exercising the route independently of decoding.
 constexpr Request post{"POST", "/payments", "synthetic", "accepted"};
 const intake::Selection configured{
     {"installation", "kofi", "account", "stream"}, {1, 7, 2, "generation"}, "profile"};
@@ -141,6 +142,70 @@ class WebhookTests final : public QObject {
         QCOMPARE(s.replies, QList<int>({403, 400, 400, 503}));
         QCOMPARE(s.verifications, 3);
         QVERIFY(s.deliveries.empty());
+    }
+
+    // K1-K10, https://ko-fi.com/manage/webhooks (owner-redacted text, 15 Dec 2026).
+    // Invented inputs for the local profile. K2 exclusivity and K4-K9 requiredness
+    // are unverified, third-party, not confirmed by Ko-fi.
+    // https://apis.io/asyncapis/ko-fi/ko-fi-asyncapi/ read 2026-12-14.
+    void authenticatedTipTypeConflictAndOriginalRetry() {
+        Simulation s;
+        s.binding.verify = adapter::provisional_verifier([](const intake::Scope &scope) {
+            return scope == configured.scope ? QByteArrayView("synthetic only") : QByteArrayView{};
+        });
+        const QByteArray tip = R"({
+            "verification_token":"synthetic only", "message_id":" MiXeD ",
+            "type":"Tip", "amount":"9007199254740993.0100", "currency":"CHF",
+            "kofi_transaction_id":"local reference", "timestamp":"1970-01-01T00:00:04Z",
+            "is_public":false, "message":"discard this fixture text"
+        })";
+        const auto send = [&](const QByteArray &json) {
+            const auto body = "data=" + json.toPercentEncoding();
+            s.send({"POST", post.target, "application/x-www-form-urlencoded", body});
+        };
+        send(QByteArray(tip).replace("synthetic only", "synthetic only "));
+        send(QByteArray(tip).insert(1, R"("verification_token":"synthetic only",)"));
+        QCOMPARE(s.replies, QList<int>({403, 400}));
+        QVERIFY(s.deliveries.empty() && s.store.records().empty());
+
+        const auto donation = QByteArray(tip).replace("Tip", "Donation");
+        for (const auto &json : {tip, donation, tip}) {
+            const auto before = s.replies.size();
+            const auto attempts = s.deliveries.size();
+            send(json);
+            QCOMPARE(s.replies.size(), before);
+            QCOMPARE(s.deliveries.size(), attempts + 1);
+            const auto &item = s.deliveries.back();
+            QCOMPARE(item.normalized, QByteArray("KOF1\1\1", 6));
+            QCOMPARE(item.evidence, core::PaymentEvidence::unknown);
+            QVERIFY(!item.activity && item.disjointness_proof.isEmpty());
+            s.settle();
+            QCOMPARE(s.replies.size(), before + 1);
+        }
+        QCOMPARE(s.replies, QList<int>({403, 400, 200, 409, 200}));
+        QCOMPARE(s.store.records().size(), 1U);
+        const auto &row = s.store.records().front();
+        QCOMPARE(row.identity, expected_identity);
+        const core::ReceiptFacts original{
+            "Tip",
+            1,
+            4000,
+            {},
+            {},
+            core::ReceiptMoney{"9007199254740993.0100", "CHF"},
+            core::ReceiptLinkReference{"kofi_transaction_id", "local reference"},
+            {}};
+        QCOMPARE(row.original_facts, original);
+        QCOMPARE(row.original_arrival.server_timestamp_utc_ms, 2001);
+        QCOMPARE(row.attempts.size(), 3U);
+        QCOMPARE(row.attempts[0].disposition, Disposition::created);
+        QCOMPARE(row.attempts[1].disposition, Disposition::conflict);
+        auto changed = original;
+        changed.event_type = "Donation";
+        QCOMPARE(row.attempts[1].observed_facts, changed);
+        QCOMPARE(row.attempts[2].disposition, Disposition::retry);
+        QCOMPARE(row.attempts[2].observed_facts, original);
+        QCOMPARE(row.attempts[2].arrival.server_timestamp_utc_ms, 2003);
     }
 
     void ownedQtHandoffPreservesExactFactsAndPrivacy() {

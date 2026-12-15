@@ -1,54 +1,60 @@
-# Ko-fi provisional verification comparison · #378
+# Ko-fi webhook comparison · #378
 
-[Decision 378.s4](https://github.com/Kernol12/subathon-bot-ai/issues/378#issuecomment-7716140415)
-keeps the authenticity criterion, merge and #380 on hold. Compare each row with the
-owner's redacted official text. Record the evidence and correction per row and remove
-the warning only where the official text settles the point. Keep the route inactive.
+The [Ko-fi webhook page][K] (owner-redacted text, 15 Dec 2026) settles the
+verification mechanism and retry identity under [378.s5][S]. This comparison
+implements [378.s4][P]. The page describes HTTPS delivery by POST. Return 200
+only after proof of a matching durable receipt or retry. A non-200 response
+can cause another delivery with the same message ID.
 
-[Ko-fi's public guide](https://help.ko-fi.com/hc/en-us/articles/360004162298-Does-Ko-fi-have-an-API-or-webhook)
-covers POST, the 200 acknowledgement and reuse of the message ID on retries.
-The JSON location and representation of that ID still need comparison.
+## Comparison with the official text
 
-## Points awaiting official evidence
+The middle column reports what the page establishes. The last column separates
+our acceptance policy from the earlier [APIs.io model][A]. Each warning applies
+only to the unresolved claim in that row.
 
-| ID | Check against official text | Evidence read | Status |
-| --- | --- | --- | --- |
-| K1 | Media type is `application/x-www-form-urlencoded`. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
-| K2 | The form has one `data` value encoding a JSON object. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
-| K3 | Required string `verification_token` must match the configured token. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
-| K4 | Required string `message_id` identifies the message. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
-| K5 | Required date-time string `timestamp` is payment time. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
-| K6 | Required `type` string distinguishes Donation (tip), Subscription (membership), Shop Order and Commission. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
-| K7 | Required `amount` is decimal text. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
-| K8 | Required `currency` is an ISO 4217 string. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
-| K9 | Required string `kofi_transaction_id` identifies the transaction. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
-| K10 | Optional boolean `is_public` concerns the supporter's message. | [APIs.io AsyncAPI][A] 2026-12-14 | unverified, third-party, not confirmed by Ko-fi |
+| ID | Official text or visible example | Disposition |
+| --- | --- | --- |
+| K1 | The receiving instructions specify `application/x-www-form-urlencoded`. | Confirmed. Locally accept the bare media type case-insensitively. |
+| K2 | The form field `data` contains JSON. Examples show object members. | Locally require one field and one object. Exclusivity of the field is **unverified, third-party, not confirmed by Ko-fi** ([APIs.io][A], 2026-12-14). |
+| K3 | Every request carries a plaintext token. The examples show the string field `verification_token`. | Confirmed mechanism. Require an exact match with the token for the trusted server scope before intake. No payment confirmation follows. |
+| K4 | Retry instructions reuse `message_id`. Examples show a string. | Require a nonempty opaque ID scoped by API-006. Universal presence and uniqueness are **unverified, third-party, not confirmed by Ko-fi** ([APIs.io][A], 2026-12-14). |
+| K5 | Examples show `timestamp` as a UTC string. | Preserve accepted source milliseconds with unreliable quality. Mandatory presence and payment-time meaning are **unverified, third-party, not confirmed by Ko-fi** ([APIs.io][A], 2026-12-14). |
+| K6 | Prose lists Tip, Subscription, Commission and Shop Order. The single-tip example uses Donation. | Accept both tip labels. Preserve each exact `type` as a receipt fact, so changing it conflicts for the same scoped ID. Mandatory presence and a closed provider enumeration are **unverified, third-party, not confirmed by Ko-fi** ([APIs.io][A], 2026-12-14). |
+| K7 | Examples show `amount` as a string. | Preserve exact spelling. Requiredness and a general decimal grammar are **unverified, third-party, not confirmed by Ko-fi** ([APIs.io][A], 2026-12-14). |
+| K8 | Examples show a string `currency`. | Preserve spelling. Requiredness and ISO 4217 registration are **unverified, third-party, not confirmed by Ko-fi** ([APIs.io][A], 2026-12-14). |
+| K9 | Examples show a string `kofi_transaction_id`. | Keep only a reported payment reference. Requiredness, uniqueness and reliable transaction linkage are **unverified, third-party, not confirmed by Ko-fi** ([APIs.io][A], 2026-12-14). |
+| K10 | The page requires hiding the message when `is_public` is false. Examples show booleans. | Preserve the reported flag, leave absence unknown and discard all messages. Optionality is **unverified, third-party, not confirmed by Ko-fi** ([APIs.io][A], 2026-12-14). No flag grants publication permission. |
 
+## Local policy and limits
+
+- Use a server-selected scope and compare decoded bytes without trimming or
+  case folding. Reject unavailable configuration, missing or ambiguous input,
+  duplicate decoded names at any depth and mismatches before intake.
+- Require a literal form key and strict escapes. Allow ASCII letters, digits
+  and `*-._~` in the encoded value. Decode plus as space. Limit the body to
+  256 KiB and UTF-8 JSON to depth 16, 4096 values, 512 entries per collection
+  and 256 bytes per key. Ignore unrelated fields.
+- Require K3–K9 strings with 1–4096 bytes and no NUL. Accept UTC timestamps
+  ending in Z with zero or three fractional digits, unsigned decimal notation
+  without exponents within the shared parser limits and three uppercase ASCII
+  currency letters. These are conservative input checks.
+- The subscription flags describe monthly and first payments respectively
+  ([page][K], lines 50–53). Preserve the subscription category without deriving
+  a tier or renewal history. The page describes shop item details (lines 54–56),
+  but the shop example cuts off before them. Every example has an unseen tail.
+  Infer nothing from these omissions. Keep shop and commission types distinct.
+- No message, name, token or raw payload enters the receipt. Payment evidence
+  stays unknown. Without verified overlap evidence the item remains audit-only.
+
+## Remaining gates
+
+Side merge requires the corrections, both acceptance criteria, independent
+re-review, refreshed checks on the exact merge candidate and the ordinary
+merge gates. #380 awaits that verified merge. The offline component does not
+activate a listener. Transport review, registration, production composition,
+#381 and #382 remain separate.
+
+[K]: https://ko-fi.com/manage/webhooks
 [A]: https://apis.io/asyncapis/ko-fi/ko-fi-asyncapi/
-
-The [APIs.io overview](https://apis.io/apis/ko-fi/ko-fi-webhook/) presents the same
-model. [Luzifer](https://luzifer.github.io/twitch-bot/modules/kofi/) and
-[Streamer.bot](https://docs.streamer.bot/guide/integrations/ko-fi) describe setup.
-These pages were read on 2026-12-14 and supply no independent wire validation.
-
-## Local choices
-
-- Explicit opt-in for synthetic inputs only. A trusted lookup borrows the configured
-  bytes for the exact server-selected scope. An absent or empty result fails closed.
-  Compare decoded bytes exactly, without trimming or case folding.
-- Require a literal form key, no extra pairs, strict percent escapes and UTF-8 JSON.
-  Allow literal ASCII letters, digits and `*-._~` in the value. Decode plus as space.
-  Accept the bare media type case-insensitively. Reject duplicate decoded names at
-  every depth. Ignore unrecognized members. Bound the body at 256 KiB and the JSON
-  tree at depth 16, 4096 values, 512 entries per collection and 256 bytes per key.
-- Require nonempty strings up to 4096 bytes without NUL. Preserve opaque identifiers
-  and decimal spelling. Require unsigned decimal notation without an exponent,
-  within the shared exact decimal parser's limits. Accept three
-  uppercase ASCII currency letters without claiming registry membership. Accept
-  UTC timestamps ending in Z with zero or three fractional digits.
-  Unrepresentable inputs get no acknowledgement. Keep time quality unreliable.
-- Use the transaction field name as a payment reference namespace. Use no verified
-  activity link. Group shop and commission under other payment and reject unknown
-  types. Keep missing visibility unknown. A message visibility flag grants no
-  permission to publish an identity, amount or payload. Discard all free text.
-  Payment evidence stays unknown and the delivery stays audit-only.
+[S]: https://github.com/Kernol12/subathon-bot-ai/issues/378#issuecomment-7726799486
+[P]: https://github.com/Kernol12/subathon-bot-ai/issues/378#issuecomment-7716140415
