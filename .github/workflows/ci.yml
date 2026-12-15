@@ -295,6 +295,7 @@ jobs:
               "streamelements-001": ({"acceptance"}, None),
               "twitch-002": ({"acceptance"}, None),
               "twitch-005": ({"acceptance"}, None),
+              "streamelements-004": ({"acceptance"}, None),
               "open-exchange-rates": ({"acceptance", "simulation", "server"}, 10),
               "rate-override": ({"acceptance", "core"}, 30),
               "valuation-snapshot-codec": ({"acceptance", "core"}, 30),
@@ -375,6 +376,8 @@ jobs:
               raise SystemExit(f"Expected 25 Twitch EventSub cases, got {found['twitch-002']}")
           if found["twitch-005"] != 42:
               raise SystemExit(f"Expected 42 Twitch EventSub session cases, got {found['twitch-005']}")
+          if found["streamelements-004"] != 44:
+              raise SystemExit(f"Expected 44 StreamElements Astro session cases, got {found['streamelements-004']}")
           if found["exchange-rate-api"] != 28:
               raise SystemExit(f"Expected 28 ExchangeRate-API cases, got {found['exchange-rate-api']}")
           if found["open-exchange-rates"] != 53:
@@ -555,6 +558,7 @@ jobs:
           -DSUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE=ON
           -DSUBATHON_BUILD_SESSION_018_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1305_TESTS=ON
+          -DSUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_041_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_836_TESTS=ON
           -DSUBATHON_BUILD_RATES_015_STAGE1=ON
@@ -567,6 +571,7 @@ jobs:
           -DSUBATHON_BUILD_RATE_CATALOG_ENROLLMENT_STAGE1=ON
           -DSUBATHON_BUILD_API_036_STAGE1=ON
           -DSUBATHON_BUILD_TWITCH_001_STAGE1=ON
+          -DSUBATHON_BUILD_TWITCH_001C=ON
           -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
           -DSUBATHON_BUILD_PERM_1083_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
@@ -768,6 +773,32 @@ jobs:
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
+      - name: Run and verify the STREAMELEMENTS-004 history refusal acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^streamelements-004$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/streamelements-004-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # #374: row E32 exactly once, both methods plus both Qt hooks.
+          expected = {"streamelements-004-history.suite": "4"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/streamelements-004-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"STREAMELEMENTS-004 ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every row and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run and verify the STORAGE-041 keyed recovery store acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-041$' \
@@ -901,6 +932,13 @@ jobs:
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
+      - name: Run and count the TWITCH-001c HttpPort adapter rows (#1118)
+        # One run per EXAMPLES.md row against the in-process TLS loopback peer; the certificate
+        # fixture is not counted (-FA) but runs first for every row.
+        run: |
+          count="$(ctest --preset sqlite-reference-capture-debug -N -L '^twitch-001c$' -FA '.*' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 40 || { echo "Expected exactly 40 TWITCH-001c rows, found $count"; exit 1; }
+          ctest --preset sqlite-reference-capture-debug -L '^twitch-001c$' --output-on-failure --no-tests=error
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run command-bound award port acceptance
@@ -1781,6 +1819,7 @@ jobs:
             -DSUBATHON_BUILD_STARTUP_CUSTODY_TESTS=ON \
             -DSUBATHON_BUILD_API_040_STAGE1=ON \
             -DSUBATHON_BUILD_API_013_STAGE1=ON \
+            -DSUBATHON_BUILD_API_014_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
             -DSUBATHON_BUILD_SESSION_012_STAGE1=ON \
@@ -1875,6 +1914,18 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 35694 || { echo "Expected exactly 35694 API-013 tests, found $count"; exit 1; }
+          run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success API-014 guarded enrollment acceptance (#603)
+        # -j4: the runner's four cores, as API-013; one process per row.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-014$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 530 || { echo "Expected exactly 530 API-014 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and

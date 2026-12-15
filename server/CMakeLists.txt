@@ -32,6 +32,13 @@ if(TARGET subathon_exact_numeric)
     target_include_directories(subathon_streamelements_astro PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_streamelements_astro PUBLIC subathon_core PRIVATE subathon_exact_numeric)
     subathon_target_options(subathon_streamelements_astro)
+
+    # STREAMELEMENTS-004 (#374): pure Astro session, reconnect and health; no Qt, no network.
+    add_library(subathon_streamelements_astro_session STATIC EXCLUDE_FROM_ALL
+        src/streamelements_astro_session.cpp)
+    target_include_directories(subathon_streamelements_astro_session PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_streamelements_astro_session PUBLIC subathon_streamelements_astro)
+    subathon_target_options(subathon_streamelements_astro_session)
 endif()
 
 # TWITCH-002 (#335): pure EventSub notification normalizer; no Qt, no network.
@@ -144,6 +151,15 @@ if(TARGET Sodium::Sodium)
     target_include_directories(subathon_twitch_authorization PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_twitch_authorization PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_twitch_authorization)
+
+    # TWITCH-001c (#1118): the production twitch::HttpPort on Qt Network (QSslSocket, TLS through
+    # the system OpenSSL backend) with a first-party HTTP/1.1 codec (advisor decision 1118.1).
+    if(TARGET Qt6::Network)
+        add_library(subathon_twitch_http STATIC EXCLUDE_FROM_ALL src/twitch/http_adapter.cpp)
+        target_link_libraries(subathon_twitch_http PUBLIC subathon_twitch_authorization
+            PRIVATE Qt6::Core Qt6::Network)
+        subathon_target_options(subathon_twitch_http)
+    endif()
 endif()
 
 if(TARGET Qt6::Core AND TARGET Qt6::Sql)
@@ -368,6 +384,12 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         subathon_rule_definition
         PRIVATE subathon_reference_capture_values subathon_modifier_capture)
     subathon_target_options(subathon_contribution_review)
+
+    # STREAMELEMENTS-004 (#374): the cut import and catch-up refuse (#1303); Qt intake types.
+    add_library(subathon_streamelements_history_refusal STATIC EXCLUDE_FROM_ALL
+        src/streamelements_history_refusal.cpp)
+    target_link_libraries(subathon_streamelements_history_refusal PUBLIC subathon_contribution_review)
+    subathon_target_options(subathon_streamelements_history_refusal)
 
     add_library(subathon_sqlite_v23_rebuild_support STATIC EXCLUDE_FROM_ALL
         src/sqlite_clock_checkpoint.cpp

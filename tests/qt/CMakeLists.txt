@@ -115,6 +115,9 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     if(SUBATHON_BUILD_SESSION_012_STAGE1)
         add_subdirectory(session_012)
     endif()
+    if(SUBATHON_BUILD_API_014_STAGE1)
+        add_subdirectory(api_014)
+    endif()
 
     add_executable(server_session_clock_acceptance session_clock_tests.cpp)
     set_target_properties(server_session_clock_acceptance PROPERTIES AUTOMOC ON)
@@ -842,6 +845,16 @@ if(SUBATHON_BUILD_CONFIG_1305_TESTS)
     add_subdirectory(config_1305)
 endif()
 
+# STREAMELEMENTS-004 (#374, default OFF; the CI qt job turns it on): row E32, the refusal of
+# the cut import and catch-up (#1303).
+option(SUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS "Build the STREAMELEMENTS-004 history refusal suite" OFF)
+if(SUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS)
+    if(NOT TARGET subathon_streamelements_history_refusal)
+        message(FATAL_ERROR "STREAMELEMENTS-004 qt tests need the Qt SQL intake libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(streamelements_004)
+endif()
+
 # STORAGE-041 (#835, default OFF; the CI qt job turns it on): the keyed recovery store, the
 # examples and §16 rows of contract C1 (C1a admission, C1b resolution and restore).
 option(SUBATHON_BUILD_STORAGE_041_TESTS "Build the STORAGE-041 keyed recovery store suites" OFF)
@@ -918,4 +931,13 @@ if(SUBATHON_BUILD_TWITCH_001B_T1)
         message(FATAL_ERROR "TWITCH-001b T1 requires SUBATHON_BUILD_TWITCH_001_STAGE1")
     endif()
     add_subdirectory(twitch_001b)
+endif()
+# TWITCH-001c (#1118, default OFF): the production Twitch HttpPort adapter against an in-process
+# TLS loopback peer; one CTest run per row of twitch_001c/EXAMPLES.md. No request reaches Twitch.
+option(SUBATHON_BUILD_TWITCH_001C "Build the TWITCH-001c HttpPort adapter suites" OFF)
+if(SUBATHON_BUILD_TWITCH_001C)
+    if(NOT TARGET subathon_twitch_http)
+        message(FATAL_ERROR "TWITCH-001c tests require Sodium and Qt Network (subathon_twitch_http)")
+    endif()
+    add_subdirectory(twitch_001c)
 endif()
