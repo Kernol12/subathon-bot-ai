@@ -23,6 +23,15 @@ subathon_add_qt_suite(server_acct_012_storage_settlement
     LIBRARIES subathon_sqlite_financial_refunds
     LABELS "acct-012;acceptance;qt;server;intentional-red" TIMEOUT 180)
 
+# #1046 (1046.17): the refund, status and storage suites seed the fresh-store head with W1
+# (tests/qt/support/fresh_head_fixture.hpp), which needs the private headers and the fresh entry.
+foreach(suite IN ITEMS refund status storage)
+    target_include_directories(server_acct_012_${suite}_settlement PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src")
+    target_link_libraries(server_acct_012_${suite}_settlement PRIVATE
+        subathon_sqlite_successor_advance)
+endforeach()
+
 subathon_add_qt_suite(server_acct_012_codec_settlement
     NAME acct-012-codec-settlement SOURCES codec_settlement_tests.cpp
     LIBRARIES subathon_contribution_review

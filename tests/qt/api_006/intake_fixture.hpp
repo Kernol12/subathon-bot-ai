@@ -574,6 +574,28 @@ struct Fixture {
         }};
     std::optional<intake::IntakeOutcome> last;
 
+    // v26 (#1046, 1046.17): the same store values on the production head shape (fresh store and
+    // W1, fresh_head_fixture.hpp). The v20 constructor below and its closure require are unchanged.
+    explicit Fixture(const storage::finance::FreshHead &fresh)
+        : store{fresh, 80000, 0, 90, 3, service_head} {
+        store.facts.current->cap = 100000;
+        store.install();
+        store.db.reopen(work_profile);
+        require(inputs.current_authority(intake::Action::inspect, source.scope) ==
+                    intake::Authorization::allowed,
+                "Current synthetic authority binds exact fixture scope");
+        bootstrap_accounts();
+        store.db.write([](const auto &work) {
+            SqliteRetainedContextStore retained(work);
+            for (const auto &suffix : {"L", "H"})
+                require(retained.retain(
+                            {{RetainedKind::arrival_context, std::string("arrival-") + suffix},
+                             QByteArray("arrival-capture-") + suffix,
+                             ConfigurationReference{"cfg"}}) == RetainDisposition::inserted,
+                        "Distinct real retained parent for each arrival");
+        });
+    }
+
     explicit Fixture(bool preseed = false, bool bind_page = true) {
         store.facts.current->cap = 100000;
         store.install();
