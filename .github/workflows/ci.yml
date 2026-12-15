@@ -1510,9 +1510,9 @@ jobs:
     # Docs-only PRs skip this job (#1300); any other classification result runs it.
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
     runs-on: ubuntu-24.04
-    # 90: about 75 min measured on main (runs 48005978743, 47951085000), plus the four-minute
-    # DEPLOYMENT-007 test_edge_upstream module (#1206).
-    timeout-minutes: 90
+    # 120: raised from 90 by owner decision DJ = A on #1378; the job took 60-81 min when it
+    # passed and was cancelled at 90 min twice.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
