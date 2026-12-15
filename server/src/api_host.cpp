@@ -206,6 +206,16 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
             --peer->associations;
         }
     }
+    // Not in `peers`: no transport lookup finds it, so close_peer and handoff_peer ignore it.
+    detail::PeerRef local_peer() noexcept override {
+        try {
+            auto peer = std::make_shared<Peer>();
+            peer->owner = owner;
+            return peer;
+        } catch (...) {
+            return nullptr;
+        }
+    }
     bool post_stage_locked(const detail::PeerRef &p, std::shared_ptr<detail::AuthStage> stage,
                            U64 entry, U64 reply_cap, std::span<const std::byte> payload,
                            U64 reply_reserve,
