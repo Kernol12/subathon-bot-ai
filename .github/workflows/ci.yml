@@ -173,7 +173,6 @@ jobs:
           -DSUBATHON_BUILD_STREAMELEMENTS_001_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1=ON
-          -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
           -DSUBATHON_BUILD_RATES_009_STAGE1=ON
           -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
@@ -572,7 +571,6 @@ jobs:
           -DSUBATHON_BUILD_API_036_STAGE1=ON
           -DSUBATHON_BUILD_TWITCH_001_STAGE1=ON
           -DSUBATHON_BUILD_TWITCH_001C=ON
-          -DSUBATHON_BUILD_ACCT_012_STAGE1=ON
           -DSUBATHON_BUILD_PERM_1083_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
@@ -966,25 +964,29 @@ jobs:
           ctest --preset sqlite-reference-capture-debug -L '^api-004$' --output-on-failure --no-tests=error
       - name: Run arrival-time rule configuration acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-036$' --output-on-failure --no-tests=error
-      - name: Run and verify the ACCT-012 settlement suites outside the red lane
+      - name: Run and verify the ACCT-012 settlement suites
         run: |
-          ctest --preset sqlite-reference-capture-debug -L '^acct-012$' -LE '^intentional-red$' \
+          ctest --preset sqlite-reference-capture-debug -L '^acct-012$' \
             --no-tests=error --verbose --test-output-size-passed 1048576 \
             --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/acct-012-results.xml"
           python3 - <<'PYTHON'
           import re
           import xml.etree.ElementTree as ET
 
-          # ACCT-012 (#1046) PR-I1: reviewed invocations plus both Qt hooks. The refund, status,
-          # storage and codec suites stay intentional-red until PR-I2.
+          # ACCT-012 (#1046) PR-I1 and PR-I2: reviewed invocations plus both Qt hooks.
           expected = {
+              "acct-012-refund-settlement.suite": "10",
+              "acct-012-status-settlement.suite": "8",
+              "acct-012-storage-settlement.suite": "52",
+              "acct-012-codec-settlement.suite": "36",
               "acct-012-modifier-budget-settlement.suite": "14",
               "acct-012-reference-settlement.suite": "71",
+              "acct-012-reader-controls.suite": "22",
           }
           root = ET.parse("build/sqlite-reference-capture-debug/acct-012-results.xml").getroot()
           cases = root.findall("testcase")
           if len(cases) != len(expected) or {case.get("name") for case in cases} != expected.keys():
-              raise SystemExit("Expected exactly the two passing ACCT-012 Qt suites")
+              raise SystemExit("Expected exactly the seven ACCT-012 Qt suites")
           for case in cases:
               name = case.get("name")
               if case.find("failure") is not None or case.find("skipped") is not None:
