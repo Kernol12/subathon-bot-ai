@@ -83,7 +83,8 @@ class AuthReservationPort {
     virtual ~AuthReservationPort() = default;
     virtual AuthReserved reserve(std::size_t password_bytes) noexcept = 0;
     // #1266: one guarded job of both lengths, in the same one locked step (§R4 "Second
-    // secret"). The default (a port with no guarded allocation) refuses `allocation`.
+    // secret"). The default (a port with no second region) forwards an empty code to
+    // `reserve` and refuses any other with `allocation`.
     virtual AuthReserved reserve_guarded(std::size_t password_bytes,
                                          std::size_t token_bytes) noexcept;
 };
@@ -191,11 +192,13 @@ struct AuthJobHandle::Shared {
     std::optional<std::string> username;
     AuthJobKind kind = AuthJobKind::login;
     std::atomic<bool> taken{false};
-    // The last copy dropped with the job still in it: wipe the job, then its reservation is
-    // released (C:482, C:486).
+    // The last copy dropped with the job still in it: wipe the job (both secrets of a guarded
+    // job, #1266), then its reservation is released (C:482, C:486).
     ~Shared() {
-        if (job)
+        if (job) {
             detail::wipe(job->password());
+            detail::wipe(job->token());
+        }
     }
 };
 inline std::optional<AuthJobHandle::Taken> AuthJobHandle::take() const noexcept {
@@ -205,30 +208,46 @@ inline std::optional<AuthJobHandle::Taken> AuthJobHandle::take() const noexcept 
                  std::move(shared_->username), shared_->kind};
 }
 inline bool AuthJobHandle::pending() const noexcept { return shared_ && !shared_->taken.load(); }
-inline AuthReserved AuthReservationPort::reserve_guarded(std::size_t, std::size_t) noexcept {
+inline AuthReserved AuthReservationPort::reserve_guarded(std::size_t password_bytes,
+                                                         std::size_t token_bytes) noexcept {
+    if (token_bytes == 0)
+        return reserve(password_bytes);
     return AuthReservationRefusal::allocation;
 }
 inline AuthJobHandle AuthHook::run(const session_policy::Pin &scope,
                                    const session_policy::Pin &current,
                                    std::span<const std::byte> body,
                                    bool guarded_route) const noexcept {
-    if (guarded_route)
-        return {}; // #1266 stub
-    // Step 1: the pin (null, superseded or suspended refuses), then the raw body ceiling.
-    if (!scope || scope != current || !decoder || !port || body.size() > body_bytes)
+    // Step 1: the pin (null, superseded or suspended refuses), then the raw body ceiling. A
+    // guarded route needs the guarded decoder (none in production, #1280).
+    if (!scope || scope != current || !port || (guarded_route ? !guarded : !decoder) ||
+        body.size() > body_bytes)
         return {};
     // Step 2: pass 1 over the borrowed body; it owns no plaintext.
-    const auto length = decoder->measure(body);
-    if (!length)
-        return {};
+    std::size_t password_length = 0, token_length = 0;
+    if (guarded_route) {
+        const auto lengths = guarded->measure(body);
+        if (!lengths)
+            return {};
+        password_length = lengths->password;
+        token_length = lengths->token;
+    } else {
+        const auto length = decoder->measure(body);
+        if (!length)
+            return {};
+        password_length = *length;
+    }
     AuthJobHandle out;
     try {
         out.shared_ = std::make_shared<AuthJobHandle::Shared>();
     } catch (...) {
         return {}; // nothing reserved yet
     }
-    // Step 3: the host's reservation; a refusal is recorded for the Qt step.
-    auto reserved = port->reserve(*length);
+    out.shared_->kind = guarded_route ? AuthJobKind::guarded : AuthJobKind::login;
+    // Step 3: the host's reservation (both secrets of a guarded route in the same step); a
+    // refusal is recorded for the Qt step.
+    auto reserved = guarded_route ? port->reserve_guarded(password_length, token_length)
+                                  : port->reserve(password_length);
     if (const auto *refusal = std::get_if<AuthReservationRefusal>(&reserved)) {
         out.shared_->refusal = *refusal;
         return out;
@@ -239,14 +258,27 @@ inline AuthJobHandle AuthHook::run(const session_policy::Pin &scope,
     // Step 4: pass 2 straight into the job. On failure the written bytes are wiped and the
     // reservation is released (C:483) when `reserved` leaves, before the visit returns.
     const auto password = job->password();
-    std::string selection;
-    if (password.size() != *length || !decoder->decode(body, password, selection)) {
-        detail::wipe(password);
-        return {};
+    const auto token = job->token();
+    if (guarded_route) {
+        GuardedSelection selection;
+        if (password.size() != password_length || token.size() != token_length ||
+            !guarded->decode(body, password, token, selection)) {
+            detail::wipe(password);
+            detail::wipe(token);
+            return {};
+        }
+        out.shared_->selection = std::move(selection.selection);
+        out.shared_->username = std::move(selection.username);
+    } else {
+        std::string selection;
+        if (password.size() != password_length || !decoder->decode(body, password, selection)) {
+            detail::wipe(password);
+            return {};
+        }
+        out.shared_->selection = std::move(selection);
     }
     // Step 5: the inert handle.
     out.shared_->job = std::move(job);
-    out.shared_->selection = std::move(selection);
     return out;
 }
 

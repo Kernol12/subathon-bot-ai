@@ -2,7 +2,8 @@
 // SESSION-010 S3 (#893) ingress binding. Order per request (contract r2 l.57-60):
 // start fence pins the current snapshot -> capture checks the registry, exact
 // registration and trust facts -> reference media/primitive checks -> one S1
-// preparation -> (route 1-A, #1129: the AUTH hook on an AUTH route) -> release retires raw
+// preparation -> (route 1-A, #1129: the AUTH hook on an AUTH route; #1266: or on a guarded
+// route, with the guarded decoder) -> release retires raw
 // and hands off only on a clean disposition.
 #include "session_ingress.hpp"
 
@@ -239,8 +240,12 @@ void Binding::visit(void *owner, ac::CaptureView view) {
         if (!admitted(b.registry_.artifacts, f.native_artifact, n.artifact_sha256) ||
             !admitted(b.registry_.profiles, f.profile, n.profile_sha256))
             return; // unadmitted running artifact/profile: no handoff (893.3)
-        const bool auth = b.auth_ && std::ranges::find(b.auth_routes_, view.request.route_index) !=
-                                         b.auth_routes_.end();
+        // Route 1-A: an AUTH route of either list (#1266: the guarded routes are AUTH routes).
+        const auto listed = [&](const std::vector<std::uint32_t> &list) {
+            return std::ranges::find(list, view.request.route_index) != list.end();
+        };
+        const bool guarded = b.auth_ && listed(b.guarded_routes_);
+        const bool auth = b.auth_ && (guarded || listed(b.auth_routes_));
         if (fields.valid && bound(f, b.routes_, view, fields, auth)) {
             if (const auto refusal = reference(view.request, fields, auth)) {
                 h.outcome = *refusal;
@@ -253,7 +258,7 @@ void Binding::visit(void *owner, ac::CaptureView view) {
                 const auto *result = std::get_if<AccountTransportResult>(&h.outcome);
                 if (auth && result && !std::holds_alternative<AccountTransportFailure>(*result))
                     h.job = b.auth_->run(pin, b.current_.load(),
-                                         std::as_bytes(std::span(view.request.body)));
+                                         std::as_bytes(std::span(view.request.body)), guarded);
             }
         }
     }
@@ -262,11 +267,14 @@ void Binding::visit(void *owner, ac::CaptureView view) {
 
 bool Binding::install_auth(std::vector<std::uint32_t> routes, AuthHook hook,
                            std::vector<std::uint32_t> guarded_routes) {
-    if (auth_ || !hook.decoder || !hook.port ||
-        std::ranges::any_of(routes, [&](auto r) { return r >= routes_.size(); }))
+    const auto outside = [&](auto r) { return r >= routes_.size(); };
+    const auto both = [&](auto r) { return std::ranges::find(routes, r) != routes.end(); };
+    if (auth_ || !hook.decoder || !hook.port || (!guarded_routes.empty() && !hook.guarded) ||
+        std::ranges::any_of(routes, outside) || std::ranges::any_of(guarded_routes, outside) ||
+        std::ranges::any_of(guarded_routes, both))
         return false;
     auth_routes_ = std::move(routes);
-    guarded_routes_ = std::move(guarded_routes); // #1266 stub
+    guarded_routes_ = std::move(guarded_routes);
     auth_ = std::move(hook);
     return true;
 }
