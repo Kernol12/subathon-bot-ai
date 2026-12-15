@@ -15,7 +15,8 @@ set(subathon_acceptance_suites
     chat-commands scheduled-pause milestone-target-edit sqlite-milestone-target-edits downtime-recovery finished-timer rule-actions rule-chain rule-simulator
     rules-authority rules-action-owner
     frankfurter-rates exchange-rate-api open-exchange-rates api-031 api-029 api-030 api-034
-    api-006 app-access desktop-client scene-document twitch-002 twitch-005 api-004)
+    api-006 app-access desktop-client scene-document twitch-002 twitch-005 api-004
+    streamelements-004)
 
 # Test guards stay private derived variables; callers select the
 # logical suites above instead of maintaining another set of cache switches.
@@ -163,6 +164,9 @@ function(subathon_resolve_acceptance_suites output)
             list(APPEND selected exact-numeric rate-snapshot "${suite}")
         elseif(suite STREQUAL "milestone-progression" OR suite STREQUAL "effective-permissions"
                OR suite STREQUAL "rate-snapshot" OR suite STREQUAL "refund-entitlement")
+            list(APPEND selected exact-numeric "${suite}")
+        elseif(suite STREQUAL "streamelements-004")
+            # #374: the Astro session reuses the #369 seam, which needs exact-numeric (Boost).
             list(APPEND selected exact-numeric "${suite}")
         elseif(suite STREQUAL "chat-commands")
             list(APPEND selected exact-numeric effective-permissions "${suite}")

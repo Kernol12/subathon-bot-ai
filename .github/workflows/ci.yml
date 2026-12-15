@@ -295,6 +295,7 @@ jobs:
               "streamelements-001": ({"acceptance"}, None),
               "twitch-002": ({"acceptance"}, None),
               "twitch-005": ({"acceptance"}, None),
+              "streamelements-004": ({"acceptance"}, None),
               "open-exchange-rates": ({"acceptance", "simulation", "server"}, 10),
               "rate-override": ({"acceptance", "core"}, 30),
               "valuation-snapshot-codec": ({"acceptance", "core"}, 30),
@@ -375,6 +376,8 @@ jobs:
               raise SystemExit(f"Expected 25 Twitch EventSub cases, got {found['twitch-002']}")
           if found["twitch-005"] != 42:
               raise SystemExit(f"Expected 42 Twitch EventSub session cases, got {found['twitch-005']}")
+          if found["streamelements-004"] != 39:
+              raise SystemExit(f"Expected 39 StreamElements Astro session cases, got {found['streamelements-004']}")
           if found["exchange-rate-api"] != 28:
               raise SystemExit(f"Expected 28 ExchangeRate-API cases, got {found['exchange-rate-api']}")
           if found["open-exchange-rates"] != 53:
@@ -555,6 +558,7 @@ jobs:
           -DSUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE=ON
           -DSUBATHON_BUILD_SESSION_018_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1305_TESTS=ON
+          -DSUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_041_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_836_TESTS=ON
           -DSUBATHON_BUILD_RATES_015_STAGE1=ON
@@ -757,6 +761,32 @@ jobs:
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
               raise SystemExit(f"CONFIG-1305 ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every row and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
+      - name: Run and verify the STREAMELEMENTS-004 history refusal acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^streamelements-004$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/streamelements-004-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # #374: row E32 exactly once, both methods plus both Qt hooks.
+          expected = {"streamelements-004-history.suite": "4"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/streamelements-004-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"STREAMELEMENTS-004 ran {sorted(names)}, expected {sorted(expected)}")
           for case in cases:
               name = case.get("name")
               if case.find("failure") is not None or case.find("skipped") is not None:
