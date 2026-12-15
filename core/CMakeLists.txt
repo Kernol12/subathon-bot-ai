@@ -90,6 +90,11 @@ add_library(subathon_timer_lifecycle STATIC EXCLUDE_FROM_ALL src/timer_lifecycle
 target_include_directories(subathon_timer_lifecycle PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 subathon_target_options(subathon_timer_lifecycle)
 
+# ACCESS-001 (#245): setup and recovery code formats (identity-enrollment-v1.md §4).
+add_library(subathon_enrollment_codes STATIC EXCLUDE_FROM_ALL src/enrollment_codes.cpp)
+target_include_directories(subathon_enrollment_codes PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+subathon_target_options(subathon_enrollment_codes)
+
 add_library(subathon_time_debt STATIC EXCLUDE_FROM_ALL src/time_debt.cpp)
 target_include_directories(subathon_time_debt PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(subathon_time_debt PUBLIC subathon_core)

@@ -628,6 +628,16 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
             subathon_api_host subathon_session_clock subathon_session_resolution
             PRIVATE Sodium::Sodium)
         subathon_target_options(subathon_api_host_auth)
+        # ACCESS-001 (#245): the M4 setup-code issuer, the M1 initial-owner pipeline and the
+        # console adapter (docs/contracts/identity-enrollment-v1.md); #1306 composes them.
+        if(TARGET Qt6::Network)
+            add_library(subathon_identity_enrollment STATIC EXCLUDE_FROM_ALL
+                src/identity_enrollment.cpp src/identity_console.cpp)
+            target_link_libraries(subathon_identity_enrollment PUBLIC
+                subathon_api_host_auth subathon_enrollment_codes Qt6::Core Qt6::Network
+                PRIVATE subathon_password_hashing Sodium::Sodium)
+            subathon_target_options(subathon_identity_enrollment)
+        endif()
     endif()
 endif()
 

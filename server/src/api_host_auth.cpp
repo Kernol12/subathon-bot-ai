@@ -947,6 +947,7 @@ struct GuardedCompletionScope final : GuardedCompletion {
     explicit GuardedCompletionScope(GuardedRecord &s) : st(s) {}
     AuthResult<Admitted> finish_auth(ReplyKind, OwnedReply) override;
     AuthResult<std::uint64_t> try_stage(GuardedStage, std::span<const std::byte>) override;
+    AuthResult<Admitted> finish_console(const ConsoleOutput &) override;
 };
 // One guarded stage (GE G9): one host-internal Engine record forwarding exactly one unit.
 struct GuardedRecord final : StageCore {
@@ -1191,6 +1192,11 @@ AuthResult<std::uint64_t> GuardedCompletionScope::try_stage(GuardedStage g,
     if (!live)
         return AuthFailure::invalid_completion;
     return post_guarded(st.s, st.q, g, payload);
+}
+
+// identity C6 (#245) tests commit: declared only; the code commit implements it.
+AuthResult<Admitted> GuardedCompletionScope::finish_console(const ConsoleOutput &) {
+    return NotImplemented{};
 }
 
 const GuardedRow &GuardedExecution::row() const { return *guarded_row(*st.q->guarded); }
@@ -2130,6 +2136,13 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_console(ConsoleIssuerScope &sc
     h->owner = s->owner;
     return AuthRequestHandle(std::move(h));
 }
+// identity C4/C5 (#245) tests commit: declared only; the code commit implements them.
+AuthHost::ConsoleGrant AuthHost::console_invocation(const ConsoleAdapterKey &,
+                                                    std::shared_ptr<ConsoleSink>) {
+    throw NotImplemented{};
+}
+void ConsoleLease::end() noexcept {}
+bool ConsoleLease::live() const noexcept { return false; }
 ConsoleIssuerScope::ConsoleIssuerScope(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 ConsoleIssuerScope::ConsoleIssuerScope(ConsoleIssuerScope &&) noexcept = default;
 ConsoleIssuerScope &ConsoleIssuerScope::operator=(ConsoleIssuerScope &&) noexcept = default;

@@ -29,6 +29,15 @@ class GuardedAccess;
 namespace auth::testing {
 class BudgetAccess;
 } // namespace auth::testing
+namespace auth::detail {
+struct ConsoleInvocation;
+} // namespace auth::detail
+} // namespace subathon::server::api_host
+// ACCESS-001 (#245): the console adapter, sole holder of ConsoleAdapterKey (identity C5).
+namespace subathon::server::identity {
+class ConsoleAdapter;
+} // namespace subathon::server::identity
+namespace subathon::server::api_host {
 // R5: IO-issued, move-only, inert. Names one live peer association; no authority.
 class AuthPeer final {
   public:
@@ -258,12 +267,45 @@ class EnrollmentExecution {
     ~EnrollmentExecution() = default;
 };
 // clang-format on
+// identity-enrollment-v1.md C6 (#245): what a console original hands its invocation's sink.
+struct ConsoleOutput {
+    enum class Kind : std::uint8_t { setup_code, owner_exists };
+    Kind kind = Kind::owner_exists;
+    std::span<const char> code;      // setup_code: the code's symbols, borrowed for the call
+    std::int64_t expires_utc_ms = 0; // setup_code: its expiry
+};
+// identity C4: the bounded sink of one console invocation, supplied by the console adapter.
+// write() runs on the host's Qt thread inside the original's completion, at most once.
+class ConsoleSink {
+  public:
+    virtual ~ConsoleSink() = default;
+    virtual bool write(const ConsoleOutput &) = 0;
+};
+// identity C4/G4: the adapter's handle on its invocation record. end() is the actual
+// invocation end (disconnect, sink loss or stop): later stages and completions of its original
+// refuse, and its sink is never written.
+class ConsoleLease final {
+  public:
+    void end() noexcept;
+    bool live() const noexcept;
+
+  private:
+    std::shared_ptr<detail::ConsoleInvocation> invocation_;
+    friend class AuthHost;
+};
+// identity C5: only the console adapter can name this key, so only it reaches the production
+// scope factory (AuthHost::console_invocation).
+class ConsoleAdapterKey final {
+    ConsoleAdapterKey() = default;
+    friend class identity::ConsoleAdapter;
+};
 // G3: created only by the trusted server-console adapter; borrowed for ONE synchronous
-// admission call and revoked on its return. Interim (G3, as G2 and host-auth rebase R4): no
-// production console adapter exists (ACCESS-001/005, #245/#253), so production console
-// admission answers unavailable and reserves nothing. Only the simulated console adapter in
-// the `testing` namespace (testing::GuardedAccess), linked only into test targets, creates
-// one; every row using it has evidence level "simulated". Z1: move-only, no public constructor.
+// admission call and revoked on its return. Interim (G3, C245-1): ACCESS-001's adapter
+// (identity::ConsoleAdapter) creates it through AuthHost::console_invocation for issue_setup;
+// until #1306 composes that adapter, production console admission answers unavailable and
+// reserves nothing. Otherwise only the simulated console adapter in the `testing` namespace
+// (testing::GuardedAccess), linked only into test targets, creates one; every row using the
+// simulated one has evidence level "simulated". Z1: move-only, no public constructor.
 class ConsoleIssuerScope final {
   public:
     ConsoleIssuerScope(ConsoleIssuerScope &&) noexcept;
@@ -331,10 +373,16 @@ struct GuardedResultView {
     std::span<const std::byte> envelope;
 };
 // Z1: finish_auth publishes the nonsecret result only (T3); try_stage posts the next G6 stage.
+// identity C6 (#245): finish_console is the console counterpart of finish_auth. For a console
+// original only: a setup code at the final comparing stage, or `owner_exists` at any comparing
+// stage. It ends the original finished and writes once into its invocation's sink, with no
+// transport handoff; on a network original it answers unavailable. finish_auth on a console
+// original still ends it unavailable and publishes nothing.
 class GuardedCompletion {
   public:
     virtual AuthResult<Admitted> finish_auth(ReplyKind, OwnedReply) = 0;
     virtual AuthResult<std::uint64_t> try_stage(GuardedStage, std::span<const std::byte>) = 0;
+    virtual AuthResult<Admitted> finish_console(const ConsoleOutput &) = 0;
 
   protected:
     ~GuardedCompletion() = default;
@@ -478,6 +526,13 @@ class AuthHost final {
     AuthResult<AuthRequestHandle> try_begin_guarded(AuthPeer, const si::Handoff &, GuardedPurpose);
     // GE G3/G4: a console original; the scope is borrowed for this call only.
     AuthResult<AuthRequestHandle> try_begin_console(ConsoleIssuerScope &, GuardedPurpose);
+    // identity C5 (#245): one live invocation record with the adapter's sink, its scope for
+    // one admission call and the adapter's lease on it. Reachable only by the console adapter.
+    struct ConsoleGrant {
+        ConsoleIssuerScope scope;
+        ConsoleLease lease;
+    };
+    ConsoleGrant console_invocation(const ConsoleAdapterKey &, std::shared_ptr<ConsoleSink>);
 
   private:
     struct Impl;
