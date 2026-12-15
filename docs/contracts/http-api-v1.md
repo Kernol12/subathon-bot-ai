@@ -1,9 +1,11 @@
-# HTTP API — v1, revision 4
+# HTTP API — v1, revision 6
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A,
 contract stage. Revision 1 (#987): K1, K3. Revision 2 (#995): K2 (§4.1). Revision 3
-(#999): the K4 rows in §6 and §8 only. Decisions 158.1–158.3. Identity
-`subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
+(#999): the K4 rows in §6 and §8 only. Revision 5 (#284, decision 284.1): §6 "Supported
+combinations", the §8 static web asset row and one §1 sentence. Revision 6 (#988,
+decision 988.1): the §6 `api.timer-lifecycle.v1` row and the §8 timer lifecycle row.
+Decisions 158.1–158.3. Identity `subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
 This authored contract supplies no implementation, running endpoint, supported
@@ -37,6 +39,9 @@ without an api.v1 handler returns 404/invalid_primitive with the closed envelope
 §4. An unsupported method on a defined path returns 405/invalid_primitive with an
 `Allow` header naming its methods. HEAD and OPTIONS are not implicit handlers, and
 no CORS permission or redirect is produced.
+Until [#1339](https://github.com/Kernol12/subathon-bot-ai/issues/1339), a path or method
+outside the host's route table is refused by the bounded listener with its fixed 400 and
+close.
 
 Endpoint families add routes in their own revisions (§8). A route is part of api.v1
 only when a reviewed revision lists it here or in the family's own table.
@@ -193,16 +198,21 @@ after that family's implementation is accepted and while it is enabled.
 | --- | --- | --- |
 | `api.timer-editorial.v1` | Timer editorial commands, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.milestone-progress.v1` | Milestone progress read, [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | Registered; advertised only once implemented and enabled |
+| `api.timer-lifecycle.v1` | Timer lifecycle, [http-api-timer-lifecycle-v1](http-api-timer-lifecycle-v1.md) | Registered; advertised only once implemented and enabled |
 
 Supported combinations:
 
-- Browser management, viewer and overlay assets are served by the server release
-  they belong to and are built against the api.v1 that release serves. Browser
-  management negotiates before its first other api.v1 request.
+- A server serves the browser pages that were built into its own release and no
+  other. In the MVP these are the two overlay pages `/overlay/timer` and
+  `/overlay/progress` (GET, `text/html; charset=utf-8`, `Cache-Control: no-store`,
+  `X-Content-Type-Options: nosniff`). A page not built into the release answers
+  503/unavailable. Browser management and viewer pages follow with #461 and #984.
+- Browser management negotiates before its first other api.v1 request.
 - A desktop client negotiates before its first other api.v1 request. On 409 or 422
   it shows the localized explanation and upgrade guidance and sends no operation.
-- The release documentation lists each desktop release with the protocol versions
-  and capabilities it requires. This contract defines the wire terms only.
+- `docs/compatibility.md` lists each desktop release with the protocol versions and
+  capabilities it requires, and the server releases it was checked against. This
+  contract defines the wire terms only.
 
 ## 7. Examples (acceptance oracles)
 
@@ -259,7 +269,7 @@ and imports §§1–6 unchanged.
 | Other five integrations' setup, credentials, health | §10, §14 | [#979](https://github.com/Kernol12/subathon-bot-ai/issues/979) | None merged | after-mvp |
 | Milestone progress read | §8, §10 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980), [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | [milestone-progression-api](milestone-progression-api-v1.md); the server file (#1305) | mvp |
 | Review, reversals, rules, modifiers, milestone editing | §3, §5–§8 | [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly: the integrated path depends on open #294 | after-mvp |
-| Timer lifecycle and configuration | §4 | [#988](https://github.com/Kernol12/subathon-bot-ai/issues/988) | [timer-lifecycle](timer-lifecycle-v1.md), [pause-policy](pause-policy-v1.md), [time-debt](time-debt-v1.md); partly: recovery review depends on open #318/#835 | mvp |
+| Timer lifecycle and configuration | §4 | [#988](https://github.com/Kernol12/subathon-bot-ai/issues/988), [http-api-timer-lifecycle-v1](http-api-timer-lifecycle-v1.md) | [timer-lifecycle](timer-lifecycle-v1.md), [pause-policy](pause-policy-v1.md), [time-debt](time-debt-v1.md); partly: the recovery-review decision route is not part of the MVP (cut under decision 988.1 D2, to #988's follow-up) | mvp |
 | Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989) | None merged | mvp |
 | Guided setup and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | mvp |
 | Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | mvp |
@@ -287,7 +297,7 @@ Required surfaces that are not api.v1 HTTP families:
 | Backup restoration | §16 | Server console, while the server is stopped (#989 records it) | No running HTTP server |
 | Inbound provider webhooks | §2, §14 | Each integration task | Provider-defined bodies; outside the client OpenAPI document |
 | Live state and resynchronization | §2 | CONTRACT-007 [#159](https://github.com/Kernol12/subathon-bot-ai/issues/159) | Separately versioned WebSocket schemas |
-| Static web asset delivery | §2 | Server release artifact (§6) | Not a JSON route |
+| Static web asset delivery | §2 | #284 (overlay pages); #461, #984 later | Not a JSON route; served under §6 Supported combinations |
 
 Gap C1 is recorded on #982 and #984: the specification does not say how overlay
 and viewer link credentials travel, and AUTH-12 keeps only account session tokens
@@ -297,4 +307,5 @@ out of URLs. It is decided when those tasks start.
 
 No running route, server support, client conformance, provider or platform result
 follows from this document or a passing schema check. Revision 4 (#980) adds only the
-milestone progress rows in §6 and §8. The full release scope remains required.
+milestone progress rows in §6 and §8. Revision 5 (#284) changes only §6 Supported
+combinations, the §8 static web asset row and one §1 sentence. The full release scope remains required.

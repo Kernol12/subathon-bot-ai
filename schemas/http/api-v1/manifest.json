@@ -156,6 +156,36 @@
       "path": "examples/milestone-progress-empty-track.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/MilestoneProgress"
+    },
+    {
+      "path": "examples/timer-lifecycle-state-ready.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerLifecycleState"
+    },
+    {
+      "path": "examples/timer-lifecycle-state-paused.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerLifecycleState"
+    },
+    {
+      "path": "examples/timer-lifecycle-start.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerStartRequest"
+    },
+    {
+      "path": "examples/timer-lifecycle-start-deadline-reached.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerStartResult"
+    },
+    {
+      "path": "examples/timer-lifecycle-pause.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerManualPauseRequest"
+    },
+    {
+      "path": "examples/timer-lifecycle-pause-finished.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TimerManualPauseResult"
     }
   ]
 }

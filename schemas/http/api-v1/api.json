@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 4; authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command and milestone progress read families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 4; authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress read and timer lifecycle families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -183,6 +183,176 @@
           "406": {"$ref": "#/components/responses/NotAcceptable"},
           "431": {"$ref": "#/components/responses/HeaderTooLarge"},
           "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/timer": {
+      "get": {
+        "operationId": "readTimerLifecycleState",
+        "summary": "Read the committed state of the installation's one timer",
+        "description": "Protected read, capability api.timer-lifecycle.v1, ordinary operation timer.state.read on resource slot timer, no fresh authentication. Rules in docs/contracts/http-api-timer-lifecycle-v1.md section 2: reference GET rules unchanged, one coherent committed read, a latched or entering live clock 503. Authorization per http-api-v1 section 4.1, at execution.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "responses": {
+          "200": {
+            "description": "One coherent committed observation; ready with null values before the first Start. No revision, debt, cap or hard end.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TimerLifecycleState"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {
+            "description": "Only GET is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowGet"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/timer/start": {
+      "post": {
+        "operationId": "startTimer",
+        "summary": "Start the configured timer for the first time",
+        "description": "Protected command, capability api.timer-lifecycle.v1, ordinary operation timer.start on resource slot timer, no fresh authentication, no expected_revision. Rules in docs/contracts/http-api-timer-lifecycle-v1.md section 3. Authorization per http-api-v1 section 4.1, at execution, and again inside the Start work.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/TimerStartRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Evaluated against current state under current authority. Only disposition started means the Start committed; every other disposition wrote nothing.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TimerStartResult"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {
+            "description": "Only POST is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowPost"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/timer/manual-pause": {
+      "post": {
+        "operationId": "setTimerManualPause",
+        "summary": "Set or clear the Manual pause reason",
+        "description": "Protected command, capability api.timer-lifecycle.v1, ordinary operation timer.manual_pause on resource slot timer, no fresh authentication, no expected_revision: the request sets a target state. Other pause reasons stay. Rules in docs/contracts/http-api-timer-lifecycle-v1.md section 4. Authorization per http-api-v1 section 4.1, at execution.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/TimerManualPauseRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Evaluated against current state under current authority. Only disposition applied means a write committed; every other disposition wrote nothing.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TimerManualPauseResult"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {
+            "description": "Only POST is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowPost"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
         }
       }
     }
@@ -621,6 +791,108 @@
         },
         "required": ["track_ref", "score_micro_points", "milestones", "completed_count", "deficit_micro_points", "remaining_micro_points", "interval"],
         "additionalProperties": false
+      },
+      "TimerLifecyclePauseReason": {
+        "type": "string",
+        "enum": ["manual", "schedule", "stream_offline", "designated_client_disconnected", "recovery_review", "stream_status_unknown"],
+        "description": "One core pause reason (pause_policy.hpp). Only manual is set or cleared through this family."
+      },
+      "TimerLifecycleState": {
+        "type": "object",
+        "description": "Committed state of the one timer (http-api-timer-lifecycle-v1 section 2). Before the first Start: ready, every value null, awaiting_confirmation false and no pause reason. Otherwise every value is present. The reason order and the lifecycle/phase link are producer invariants. No revision, debt, cap or hard end.",
+        "properties": {
+          "lifecycle": {"type": "string", "enum": ["ready", "active", "finished"]},
+          "phase": {
+            "oneOf": [
+              {"type": "string", "enum": ["main", "grace"]},
+              {"type": "null"}
+            ]
+          },
+          "main_ms": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+              {"type": "null"}
+            ]
+          },
+          "grace_ms": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+              {"type": "null"}
+            ]
+          },
+          "awaiting_confirmation": {"type": "boolean"},
+          "pause_reasons": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 6,
+            "uniqueItems": true,
+            "items": {"$ref": "#/components/schemas/TimerLifecyclePauseReason"}
+          },
+          "observed_utc_ms": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": ["lifecycle", "phase", "main_ms", "grace_ms", "awaiting_confirmation", "pause_reasons", "observed_utc_ms"],
+        "additionalProperties": false,
+        "if": {"properties": {"lifecycle": {"const": "ready"}}},
+        "then": {
+          "properties": {
+            "phase": {"type": "null"},
+            "main_ms": {"type": "null"},
+            "grace_ms": {"type": "null"},
+            "awaiting_confirmation": {"const": false},
+            "pause_reasons": {"maxItems": 0},
+            "observed_utc_ms": {"type": "null"}
+          }
+        },
+        "else": {
+          "properties": {
+            "phase": {"type": "string"},
+            "main_ms": {"type": "string"},
+            "grace_ms": {"type": "string"},
+            "observed_utc_ms": {"type": "string"}
+          }
+        }
+      },
+      "TimerStartRequest": {
+        "type": "object",
+        "description": "First Start. The server file and the live clock supply Main, configuration, deadline, observation, actor and lineage; the client never does. No expected_revision: before the first Start the timer has no head.",
+        "properties": {
+          "operation_id": {"$ref": "#/components/schemas/TimerReference"}
+        },
+        "required": ["operation_id"],
+        "additionalProperties": false
+      },
+      "TimerStartResult": {
+        "type": "object",
+        "description": "Evaluated Start outcome. Only started wrote; already_started and deadline_reached wrote nothing. Timer values are read through GET /api/v1/timer.",
+        "properties": {
+          "disposition": {"type": "string", "enum": ["started", "already_started", "deadline_reached"]}
+        },
+        "required": ["disposition"],
+        "additionalProperties": false
+      },
+      "TimerManualPauseRequest": {
+        "type": "object",
+        "description": "Target state of the Manual pause reason: true sets it, false clears it. No expected_revision; operation_id is required by http-api-v1 section 5 and not stored.",
+        "properties": {
+          "operation_id": {"$ref": "#/components/schemas/TimerReference"},
+          "paused": {"type": "boolean"}
+        },
+        "required": ["operation_id", "paused"],
+        "additionalProperties": false
+      },
+      "TimerManualPauseResult": {
+        "type": "object",
+        "description": "Evaluated manual pause outcome. Only applied wrote; unchanged, not_started and finished wrote nothing.",
+        "properties": {
+          "disposition": {"type": "string", "enum": ["applied", "unchanged", "not_started", "finished"]}
+        },
+        "required": ["disposition"],
+        "additionalProperties": false
       }
     },
     "parameters": {
@@ -668,7 +940,7 @@
         "schema": {"type": "string", "const": "POST"}
       },
       "AllowGet": {
-        "description": "Required Allow value for unsupported methods on the milestone progress read.",
+        "description": "Required Allow value for unsupported methods on the milestone progress and timer state reads.",
         "schema": {"type": "string", "const": "GET"}
       },
       "BearerChallenge": {

@@ -222,6 +222,8 @@
     "build/sqlite-reference-capture-debug/tests/qt/acct_012/server_acct_012_refund_settlement": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/acct_012/server_acct_012_status_settlement": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/acct_012/server_acct_012_storage_settlement": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_004/server_api_004_negotiation": "qt-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_004/server_api_004_overlay": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_006/server_api_006_disjointness": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_006/server_api_006_phase": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_006/server_api_006_policy": "qt-sql-test",

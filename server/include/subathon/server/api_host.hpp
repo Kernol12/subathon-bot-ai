@@ -11,6 +11,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <subathon/server/api_negotiation.hpp>
 #include <subathon/server/bounded_http.hpp>
 #include <subathon/server/native_websocket_profile.hpp>
 #include <subathon/server/sqlite_account_sessions.hpp>
@@ -111,9 +112,15 @@ struct AuthLimits {
     std::uint64_t pipeline_ms = 10000, lease_ms = 12000, margin_ms = 2000;
     std::uint64_t entry_ms = 5000, handoff_ms = 5000;
 };
+// API-004 (#284): a public route's composed handler. The transport calls it on the peer's IO
+// owner with the admitted request. It reads only immutable data fixed before listen, never
+// authoritative state (D3), and must not throw; a throw closes the peer without output.
+using PublicHandler = std::function<api_negotiation::Reply(const api_negotiation::Request &)>;
 // One exact public route: method token and origin-form target, compared byte for byte.
+// Without a handler the route answers the fixed 503 (foundation §5 "Host public routes").
 struct PublicRoute {
     std::string method, target;
+    PublicHandler handler{};
 };
 struct Options {
     std::string store_path, installation = "I";
@@ -138,6 +145,8 @@ struct Options {
     // #1338 (foundation correction 21, §5 "Host public routes"): exact public HTTP routes
     // admitted after the four internal POST paths. A public route without a composed
     // handler answers the fixed 503. Empty by default; configuration, never client input.
+    // API-004 (#284) composes negotiate and the overlay pages here with compose_public_routes
+    // (api_public_routes.hpp).
     std::vector<PublicRoute> public_routes;
 };
 struct PoolUsage {
