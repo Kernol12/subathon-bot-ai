@@ -4,6 +4,7 @@
 // like record_only_policy: a settlement record_only, clear, confirmed live input reports
 // record_only from its owning evidence phase.
 #include "../api_006/boundary_fixture.hpp"
+#include "../support/fresh_head_fixture.hpp"
 
 using namespace api_006_fixture;
 
@@ -33,7 +34,13 @@ class Acct012StatusSettlementTests final : public QObject {
 
     void s1SettlementRecordOnlyReportsRecordOnly() {
         check([] {
-            Fixture f;
+            // Revised baseline (1046.17): the v26 production head shape in place of the v20
+            // closure; the v20 setup's head is a precondition.
+            Fixture f(fresh_head_fixture::production());
+            require(f.store.db.rows("SELECT max(version) FROM subathon_migration_history") ==
+                        SqlRows{{26}},
+                    "Precondition: the store is at catalog head 26");
+            f.store.head(80000, 0, 90);
             require(f.activate(baseline(intake::CatchUpMode::automatic)).status == S::committed,
                     "Qualified first-connect cut commits on a fresh installed store");
             f.settlement_admission = {core::SettlementPolicy::record_only,

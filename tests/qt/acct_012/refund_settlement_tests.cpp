@@ -5,6 +5,7 @@
 // score 40000000, count 7) with a started timer. The real original is applied by the
 // fixture; each row then writes only its settlement dimension (and, for C3, application)
 // as a synthetic seeded stored update through the contribution repository port.
+#include "../support/fresh_head_fixture.hpp"
 #include "../support/sqlite_financial_refunds_fixture.hpp"
 
 namespace {
@@ -88,8 +89,14 @@ FinancialWorkReply refund_once(File &f, Effects &effects) {
     return f.refund_reply(c, quarter(), effects);
 }
 
+// Revised baseline (1046.17): E13a/E13b run on the production head shape at v26 (fresh store and
+// W1) in place of the v15 catalog; the v15 setup's head and empty history are preconditions.
 void accepted(const SettlementAdmission &a) {
-    File f;
+    File f({}, {.fresh_head = fresh_head_fixture::production()});
+    require(f.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{26}},
+            "Precondition: the store is at catalog head 26");
+    f.check_head(300000, 0, 40000000, 7);
+    require(!f.history(), "Precondition: no refund yet, so no payment history");
     seed(f, a);
     Effects effects;
     effects.apply(-75000, 0, {75000});

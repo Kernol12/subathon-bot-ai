@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ACCT-012 (#1046) PR2 T1: settlement admission round trips through the SQL carriers of
 // Correction 1: "Each carrier must round-trip non-default values".
+#include "../support/fresh_head_fixture.hpp"
 #include "../support/sqlite_financial_refunds_fixture.hpp"
 #include "settlement_vectors.hpp"
 #include <subathon/server/contribution_evidence.hpp>
@@ -61,6 +62,14 @@ Observed observe(File &f, const SettlementVector &v) {
 bool same_settlement(const core::ContributionConditions &a, const SettlementVector &v) {
     return a.settlement == v.gate && a.settlement_admission == v.admission;
 }
+
+// Revised baseline (1046.17): the production head shape at v26 (fresh store and W1) in place of
+// the v15 catalog; every pre-state value a row reads is required equal to the v15 setup's.
+FileSeed v26() { return {.fresh_head = fresh_head_fixture::production()}; }
+void require_v26(File &f) {
+    require(f.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{26}},
+            "Precondition: the store is at catalog head 26");
+}
 } // namespace
 
 class Acct012StorageSettlementTests final : public QObject {
@@ -79,7 +88,8 @@ class Acct012StorageSettlementTests final : public QObject {
     void t1SqlCurrentStateAndSupportConditions() {
         QFETCH(int, vector);
         check([&] {
-            File f;
+            File f({}, v26());
+            require_v26(f);
             const auto &v = acct_012::vectors()[size_t(vector)];
             const auto observed = observe(f, v);
             std::optional<ContributionRecord> current;
@@ -130,7 +140,8 @@ class Acct012StorageSettlementTests final : public QObject {
     void t1RetainedPlanRevision() {
         QFETCH(int, vector);
         check([&] {
-            File f;
+            File f({}, v26());
+            require_v26(f);
             const auto &v = acct_012::vectors()[size_t(vector)];
             const auto observed = observe(f, v);
             const std::string plan_ref = std::string("acct012-plan-") + v.name;
@@ -160,7 +171,11 @@ class Acct012StorageSettlementTests final : public QObject {
     void t1BundleContributionSnapshot() {
         QFETCH(int, vector);
         check([&] {
-            File f;
+            File f({}, v26());
+            require_v26(f);
+            // Preconditions: the v15 setup's head after the original credit, and no refund yet.
+            f.check_head(300000, 0, 40000000, 7);
+            require(!f.history(), "Precondition: no refund yet, so no payment history");
             const auto v = vector == 4 ? acct_012::with_policy_ref(acct_012::vectors()[4], "sp-5")
                                        : acct_012::vectors()[size_t(vector)];
             std::optional<core::ContributionState> current;
@@ -171,6 +186,10 @@ class Acct012StorageSettlementTests final : public QObject {
                         "Read the fixture's applied original");
                 current = inputs.inputs->current_contribution->contribution.state;
             });
+            require(current->conditions.application == core::ContributionApplication::applied &&
+                        current->conditions.settlement == core::SettlementGate::clear &&
+                        current->payment_evidence == core::PaymentEvidence::confirmed,
+                    "Precondition: the original is applied, clear and confirmed");
             auto state = *current;
             state.conditions.settlement = v.gate;
             state.conditions.settlement_admission = v.admission;
