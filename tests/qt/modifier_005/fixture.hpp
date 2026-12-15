@@ -145,6 +145,13 @@ struct Case {
                 "Protected v20 catalog matches the independent #760 prefix");
     }
 
+    // v26 (#1046, 1046.19): the fresh store on an empty file (fresh_head_fixture.hpp), then the
+    // writer reopen; the caller's first write is W1, in place of initial_main().
+    explicit Case(const finance::FreshHead &fresh) : db(review::CatalogFile::Empty{}) {
+        require(fresh.store(db.writer()) == 26, "The fresh store reaches head 26");
+        db.reopen();
+    }
+
     template <class Read> auto read(Read body) {
         std::optional<std::invoke_result_t<Read, const SqliteWorkSession &>> answer;
         db.write([&](const auto &s) { answer.emplace(body(s)); });

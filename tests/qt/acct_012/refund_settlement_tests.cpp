@@ -121,9 +121,15 @@ void accepted(const SettlementAdmission &a) {
             "Gate stays unresolved and the captured admission (the label) is kept");
 }
 
+// Revised baseline 2 (1046.19): the controls run on the same v26 head as accepted(), with the same
+// preconditions, since the v15 catalog cannot hold the seeded admission (C1046-L2).
 void refused(const SettlementAdmission &a,
              core::ContributionApplication application = core::ContributionApplication::applied) {
-    File f;
+    File f({}, {.fresh_head = fresh_head_fixture::production()});
+    require(f.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{26}},
+            "Precondition: the store is at catalog head 26");
+    f.check_head(300000, 0, 40000000, 7);
+    require(!f.history(), "Precondition: no refund yet, so no payment history");
     seed(f, a, application);
     Effects effects;
     const auto reply = refund_once(f, effects);

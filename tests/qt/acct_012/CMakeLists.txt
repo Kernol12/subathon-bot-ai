@@ -45,6 +45,11 @@ subathon_add_qt_suite(server_acct_012_modifier_budget_settlement
     LIBRARIES subathon_contribution_review subathon_reference_intake
         subathon_modifier_capture subathon_modifier_clock
     LABELS "acct-012;acceptance;qt;server" TIMEOUT 180)
+# 1046.19: the reference budget also runs on the fresh-store head with W1, as the suites above.
+target_include_directories(server_acct_012_modifier_budget_settlement PRIVATE
+    "${PROJECT_SOURCE_DIR}/server/src")
+target_link_libraries(server_acct_012_modifier_budget_settlement PRIVATE
+    subathon_sqlite_successor_advance)
 
 # PR2b: the reference values carrier and the reference blocker bound.
 subathon_add_qt_suite(server_acct_012_reference_settlement

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ACCT-012 (#1046) PR2, I1046-C1 and C1046-K-W: the modifier-capture reference budget.
 #include "../modifier_005/fixture.hpp"
+#include "../support/fresh_head_fixture.hpp"
+#include "../support/sas1_document.hpp"
 #include "settlement_vectors.hpp"
 
 namespace {
@@ -14,15 +16,30 @@ template <class Test> void scenario(Test test) {
     }
 }
 
+// initial_main()'s configuration and head (modifier_005/fixture.hpp).
+RetainedDocument configuration(const std::string &ref) {
+    return {{RetainedKind::configuration, ref}, QByteArray::fromStdString(ref + "-data"), {}};
+}
+const ApplicationStateSnapshot initial_head{"main-before-A",
+                                            finance::document(),
+                                            "cfg-apply-A",
+                                            finance::timer(finance::Life::Active, 3540000),
+                                            0,
+                                            {}};
+
 // The modifier_005 OverrideCase: plan-A revision 1 and an authorized override candidate.
+// Revised baseline 2 (1046.19): on the v26 head (fresh store), where W1 stages initial_main()'s
+// configuration and head as the first write, so cfg-A follows it.
 struct Override {
-    Case c;
+    Case c{fresh_head_fixture::production()};
     ModifierArrivalInput input = arrival_a();
     core::ApplicationPlan plan;
 
     Override() {
+        c.db.write([](const auto &s) {
+            fresh_head_fixture::initial(s, configuration("cfg-apply-A"), initial_head);
+        });
         c.config("cfg-A");
-        c.initial_main();
         c.live_original();
         const auto receipt = c.original(input, award());
         auto [cid, state] = c.support(receipt);
@@ -31,6 +48,21 @@ struct Override {
             state);
         c.replace();
         c.config("cfg-override-A");
+    }
+
+    // Preconditions: head 26, and the v20 setup's head and configurations, byte for byte.
+    void require_v20_pre_state() {
+        require(c.db.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{26}},
+                "Precondition: the store is at catalog head 26");
+        const auto head =
+            c.read([](const auto &s) { return SqliteApplicationBundleStore(s).read_state(); });
+        require(head && sas1_document::snapshot_difference(*head, initial_head, "head").isEmpty(),
+                "Precondition: the head is initial_main()'s");
+        for (const auto *ref : {"cfg-apply-A", "cfg-A", "cfg-override-A"})
+            require(c.read([&](const auto &s) {
+                return SqliteRetainedContextStore(s).find({RetainedKind::configuration, ref});
+            }) == configuration(ref),
+                    "Precondition: each configuration keeps its bytes");
     }
 
     core::CapturedPlanRevision candidate() const {
@@ -116,6 +148,7 @@ class Acct012ModifierBudgetSettlementTests final : public QObject {
         QFETCH(int, expected);
         scenario([&] {
             Override x;
+            x.require_v20_pre_state();
             auto next = x.candidate();
             ::change(next.captured.contribution_state.conditions, settlement, change);
             const auto want = expected < 0 ? ModifierRecalculationResult{} : Failure(expected);

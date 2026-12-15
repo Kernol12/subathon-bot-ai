@@ -324,9 +324,11 @@ class Acct012StorageSettlementTests final : public QObject {
     void t1RetainedPlanRevision_data() { t1SqlCurrentStateAndSupportConditions_data(); }
 
     // Control: empty evidence references survive the plan store; V3 mirrors it (C1046-K-W).
+    // Revised baseline 2 (1046.19): on the v26 head, as t1RetainedPlanRevision.
     void planEvidenceEmptyReferencesControl() {
         check([] {
-            File f;
+            File f({}, v26());
+            require_v26(f);
             auto observed = observe(f, acct_012::vectors()[0]);
             auto &evidence = observed.state.conditions.evidence_admission;
             evidence.policy_ref.clear();
