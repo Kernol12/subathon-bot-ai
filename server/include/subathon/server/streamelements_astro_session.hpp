@@ -228,8 +228,8 @@ class Session {
     std::vector<Effect> end(std::uint64_t connection, std::optional<std::uint16_t> close_code,
                             const std::optional<std::string> &retry_after, const Now &);
     std::vector<Effect> lose(std::optional<GapReason>, std::optional<std::uint16_t> close_code,
-                             bool peer_ended, After, std::optional<std::int64_t> retry_after_ms,
-                             const Now &);
+                             std::optional<std::uint64_t> ended, After,
+                             std::optional<std::int64_t> retry_after_ms, const Now &);
     std::vector<Effect> tick(const Now &);
     bool acknowledged() const;
     void acknowledge(const Now &);
