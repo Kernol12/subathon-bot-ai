@@ -2,7 +2,8 @@
 #pragma once
 // SESSION-010 S3 (#893): binds the #591 capture lane to the reference GET path under
 // the pinned S2 snapshot (contract r2, ordering steps 1-4), and (route 1-A, #1129) runs
-// the AUTH hook on an installed AUTH POST route. Private server header.
+// the AUTH hook on an installed AUTH POST route; (#1266) the same hook carries a guarded
+// route's second secret, the code/token. Private server header.
 #include "session_policy.hpp"
 
 #include <array>
@@ -58,6 +59,10 @@ class AuthReservation {
     virtual ~AuthReservation() = default;
     // The job's password bytes, exactly the reserved length (empty for 0).
     virtual std::span<std::byte> password() noexcept = 0;
+    // #1266 (rebase part 2 §R4 "Second secret"): a guarded job's code/token bytes, exactly
+    // the reserved length (empty for 0 and for a login job). The guarded allocation holds
+    // max(length, 1) bytes, at most 256 (GE §5 "Job input").
+    virtual std::span<std::byte> token() noexcept { return {}; }
 };
 // What the reservation port refused, recorded for the Qt step (rebase part 3 §R5 items 6,
 // 11, 17, 18, 19 and 20). Nothing is reserved after any of them.
@@ -67,7 +72,8 @@ enum class AuthReservationRefusal : std::uint8_t {
     requests,      // item 17: auth requests at AuthLimits::requests
     busy,          // item 18: the one permit is held
     stage_records, // item 19: stage records full
-    allocation     // item 20: the guarded job allocation failed
+    allocation,    // item 20: the guarded job allocation failed
+    token_size     // item 11 (#1266): a guarded code/token over 256 bytes, before any job
 };
 using AuthReserved = std::variant<std::unique_ptr<AuthReservation>, AuthReservationRefusal>;
 // The host's reservation port (§R4 step 3): the peer's IO owner calls it inside the live
@@ -76,6 +82,11 @@ class AuthReservationPort {
   public:
     virtual ~AuthReservationPort() = default;
     virtual AuthReserved reserve(std::size_t password_bytes) noexcept = 0;
+    // #1266: one guarded job of both lengths, in the same one locked step (§R4 "Second
+    // secret"). The default (a port with no second region) forwards an empty code to
+    // `reserve` and refuses any other with `allocation`.
+    virtual AuthReserved reserve_guarded(std::size_t password_bytes,
+                                         std::size_t token_bytes) noexcept;
 };
 // The compiled two-pass route decoder (§R4 steps 2 and 4, C:295-297). Production has the
 // port and no concrete decoder (#1280); tests use a test-only grammar.
@@ -91,6 +102,32 @@ class AuthRouteDecoder {
     virtual bool decode(std::span<const std::byte> body, std::span<std::byte> password,
                         std::string &selection) noexcept = 0;
 };
+// #1266: the guarded route decoder (§R4 "Second secret"), the same two-pass contract as
+// AuthRouteDecoder for a route whose trusted compiled purpose is a guarded purpose (GE G1-G2).
+// Production has the port and no concrete decoder (#1280); tests use a test-only grammar.
+struct GuardedLengths {
+    std::size_t password = 0, token = 0;
+};
+// Bounded nonsecret metadata of a guarded original; the grammar and bound are the decoder's.
+struct GuardedSelection {
+    std::string selection;
+    std::optional<std::string> username; // only when the grammar carries one
+};
+class GuardedRouteDecoder {
+  public:
+    virtual ~GuardedRouteDecoder() = default;
+    // Pass 1 over the borrowed body: syntax and both decoded lengths; it keeps no plaintext.
+    // nullopt refuses (malformed or trailing bytes).
+    virtual std::optional<GuardedLengths> measure(std::span<const std::byte> body) noexcept = 0;
+    // Pass 2: writes the password and the code/token straight into their allocations (exactly
+    // the measured lengths) and fills `selection`. false refuses; the hook then wipes both
+    // allocations whole and releases the reservation (C:483).
+    virtual bool decode(std::span<const std::byte> body, std::span<std::byte> password,
+                        std::span<std::byte> token, GuardedSelection &selection) noexcept = 0;
+};
+// Which route reserved a job: a login job is no reservation for a guarded original, and a
+// guarded job none for try_begin_auth (rebase part 3 §R5 item 9, #1266).
+enum class AuthJobKind : std::uint8_t { login, guarded };
 // The inert job handle the hook records in the handoff (§R4 step 5). It holds the reserved
 // job and its selection, or the port's refusal, or nothing. Copies share one record, which
 // the Qt step takes at most once (rebase part 3 §R5); when the last copy drops with the job
@@ -101,6 +138,8 @@ class AuthJobHandle {
         std::unique_ptr<AuthReservation> job; // null when the port refused
         std::string selection;
         std::optional<AuthReservationRefusal> refusal;
+        std::optional<std::string> username{}; // #1266: a guarded selection's username
+        AuthJobKind kind = AuthJobKind::login; // #1266: the route that reserved it
     };
     // Takes the recorded job or refusal once, from any copy; nullopt when none was recorded
     // or it was already taken.
@@ -120,12 +159,14 @@ struct AuthHook {
     static constexpr std::size_t body_bytes = 4096;
     std::shared_ptr<AuthRouteDecoder> decoder;
     std::shared_ptr<AuthReservationPort> port;
+    std::shared_ptr<GuardedRouteDecoder> guarded{}; // #1266: null when no guarded route exists
     // `scope` is the request's start-fence pin, `current` the binding's current pin. Pin
     // check, pass 1, reservation, pass 2, handle. An empty handle: refused before the
     // reservation (null, superseded or suspended pin, body over 4096 bytes, pass 1) or after
-    // it by pass 2, with the reservation already released.
+    // it by pass 2, with the reservation already released. `guarded_route` (#1266) runs the
+    // guarded decoder and reserves the password and the code/token together.
     AuthJobHandle run(const session_policy::Pin &scope, const session_policy::Pin &current,
-                      std::span<const std::byte> body) const noexcept;
+                      std::span<const std::byte> body, bool guarded_route = false) const noexcept;
 };
 struct Handoff {
     Outcome outcome;
@@ -148,38 +189,65 @@ struct AuthJobHandle::Shared {
     std::unique_ptr<AuthReservation> job;
     std::string selection;
     std::optional<AuthReservationRefusal> refusal;
+    std::optional<std::string> username;
+    AuthJobKind kind = AuthJobKind::login;
     std::atomic<bool> taken{false};
-    // The last copy dropped with the job still in it: wipe the job, then its reservation is
-    // released (C:482, C:486).
+    // The last copy dropped with the job still in it: wipe the job (both secrets of a guarded
+    // job, #1266), then its reservation is released (C:482, C:486).
     ~Shared() {
-        if (job)
+        if (job) {
             detail::wipe(job->password());
+            detail::wipe(job->token());
+        }
     }
 };
 inline std::optional<AuthJobHandle::Taken> AuthJobHandle::take() const noexcept {
     if (!shared_ || shared_->taken.exchange(true))
         return std::nullopt;
-    return Taken{std::move(shared_->job), std::move(shared_->selection), shared_->refusal};
+    return Taken{std::move(shared_->job), std::move(shared_->selection), shared_->refusal,
+                 std::move(shared_->username), shared_->kind};
 }
 inline bool AuthJobHandle::pending() const noexcept { return shared_ && !shared_->taken.load(); }
+inline AuthReserved AuthReservationPort::reserve_guarded(std::size_t password_bytes,
+                                                         std::size_t token_bytes) noexcept {
+    if (token_bytes == 0)
+        return reserve(password_bytes);
+    return AuthReservationRefusal::allocation;
+}
 inline AuthJobHandle AuthHook::run(const session_policy::Pin &scope,
                                    const session_policy::Pin &current,
-                                   std::span<const std::byte> body) const noexcept {
-    // Step 1: the pin (null, superseded or suspended refuses), then the raw body ceiling.
-    if (!scope || scope != current || !decoder || !port || body.size() > body_bytes)
+                                   std::span<const std::byte> body,
+                                   bool guarded_route) const noexcept {
+    // Step 1: the pin (null, superseded or suspended refuses), then the raw body ceiling. A
+    // guarded route needs the guarded decoder (none in production, #1280).
+    if (!scope || scope != current || !port || (guarded_route ? !guarded : !decoder) ||
+        body.size() > body_bytes)
         return {};
     // Step 2: pass 1 over the borrowed body; it owns no plaintext.
-    const auto length = decoder->measure(body);
-    if (!length)
-        return {};
+    std::size_t password_length = 0, token_length = 0;
+    if (guarded_route) {
+        const auto lengths = guarded->measure(body);
+        if (!lengths)
+            return {};
+        password_length = lengths->password;
+        token_length = lengths->token;
+    } else {
+        const auto length = decoder->measure(body);
+        if (!length)
+            return {};
+        password_length = *length;
+    }
     AuthJobHandle out;
     try {
         out.shared_ = std::make_shared<AuthJobHandle::Shared>();
     } catch (...) {
         return {}; // nothing reserved yet
     }
-    // Step 3: the host's reservation; a refusal is recorded for the Qt step.
-    auto reserved = port->reserve(*length);
+    out.shared_->kind = guarded_route ? AuthJobKind::guarded : AuthJobKind::login;
+    // Step 3: the host's reservation (both secrets of a guarded route in the same step); a
+    // refusal is recorded for the Qt step.
+    auto reserved = guarded_route ? port->reserve_guarded(password_length, token_length)
+                                  : port->reserve(password_length);
     if (const auto *refusal = std::get_if<AuthReservationRefusal>(&reserved)) {
         out.shared_->refusal = *refusal;
         return out;
@@ -190,14 +258,27 @@ inline AuthJobHandle AuthHook::run(const session_policy::Pin &scope,
     // Step 4: pass 2 straight into the job. On failure the written bytes are wiped and the
     // reservation is released (C:483) when `reserved` leaves, before the visit returns.
     const auto password = job->password();
-    std::string selection;
-    if (password.size() != *length || !decoder->decode(body, password, selection)) {
-        detail::wipe(password);
-        return {};
+    const auto token = job->token();
+    if (guarded_route) {
+        GuardedSelection selection;
+        if (password.size() != password_length || token.size() != token_length ||
+            !guarded->decode(body, password, token, selection)) {
+            detail::wipe(password);
+            detail::wipe(token);
+            return {};
+        }
+        out.shared_->selection = std::move(selection.selection);
+        out.shared_->username = std::move(selection.username);
+    } else {
+        std::string selection;
+        if (password.size() != password_length || !decoder->decode(body, password, selection)) {
+            detail::wipe(password);
+            return {};
+        }
+        out.shared_->selection = std::move(selection);
     }
     // Step 5: the inert handle.
     out.shared_->job = std::move(job);
-    out.shared_->selection = std::move(selection);
     return out;
 }
 
@@ -234,8 +315,12 @@ class Binding {
     // indices into the install table whose trusted compiled purpose is AUTH: there POST with
     // a raw body of at most AuthHook::body_bytes is allowed; every other route keeps the
     // GET-only and empty-body checks. false: refused (already installed, an index outside
-    // the table, or a missing decoder or port); nothing changes.
-    bool install_auth(std::vector<std::uint32_t> routes, AuthHook hook);
+    // the table, or a missing decoder or port); nothing changes. `guarded_routes` (#1266) are
+    // the indices whose trusted compiled purpose is a guarded purpose, decoded by
+    // `hook.guarded` in the same one cold call; refused when non-empty without `hook.guarded`,
+    // when an index is outside the table or when it is also in `routes`.
+    bool install_auth(std::vector<std::uint32_t> routes, AuthHook hook,
+                      std::vector<std::uint32_t> guarded_routes = {});
 
     Binding(const Binding &) = delete;
     Binding &operator=(const Binding &) = delete;
@@ -258,7 +343,8 @@ class Binding {
 
     std::vector<std::pair<std::string, std::string>> routes_; // method, escaped target
     AdmittedRegistry registry_;
-    std::vector<std::uint32_t> auth_routes_; // route 1-A, cold
+    std::vector<std::uint32_t> auth_routes_;    // route 1-A, cold
+    std::vector<std::uint32_t> guarded_routes_; // #1266, cold
     std::optional<AuthHook> auth_;
     std::atomic<session_policy::Pin> current_;
     std::vector<Scope> scopes_; // IO0 only after install

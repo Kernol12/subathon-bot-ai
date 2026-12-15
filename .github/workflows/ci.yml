@@ -1754,7 +1754,7 @@ jobs:
               "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^session-010-auth$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 21 || { echo "Expected exactly 21 SESSION-010 AUTH hook tests, found $count"; exit 1; }
+          test "$count" = 38 || { echo "Expected exactly 38 SESSION-010 AUTH hook tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Show the DEPLOYMENT-007 work root ancestors (#593 CI-b, read-only)
         # The launcher refuses a PRIVATE with an ancestor that someone other than root or the
@@ -1927,7 +1927,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-014$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 530 || { echo "Expected exactly 530 API-014 tests, found $count"; exit 1; }
+          test "$count" = 584 || { echo "Expected exactly 584 API-014 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and

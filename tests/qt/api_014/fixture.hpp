@@ -2,7 +2,9 @@
 // API-014 (#603) tests stage fixture. It reuses the API-013 rig (real store, writer, policy,
 // elapsed source and fake IO) and adds a scripted guarded consumer, fake ACCESS-001/005
 // producers (port behaviour only), the simulated P15 producer and the simulated network input
-// and console adapter (GE G2, G3, P15; evidence level "simulated"). Expected values come from
+// and console adapter (GE G2, G3, P15; evidence level "simulated"). #1266 adds the real-input
+// mode (rebase part 2 §R4 "Second secret"): the AUTH hook on a guarded route with the test
+// grammar TK and the host's reservation port, for the converted rows. Expected values come from
 // docs/contracts/guarded-enrollment-recovery-v1.md revision 3 (cited GE), never from the host.
 // Seeded store (tests/fixtures/sqlite_account_sessions_vectors.json): installation I (epoch E,
 // revision J), account A (epoch F, revision K) with local credential (revision L).
@@ -205,8 +207,23 @@ struct EntryDirectory final : auth::DirectoryPort {
     }
 };
 
+// #1266 real-path twins (1129.11 (a)): while set, every GuardedRig built admits its network
+// originals on the real path (the AUTH hook on a guarded route, TK over `input` and the host's
+// reservation port on the peer's IO owner, then try_begin_guarded on Qt) instead of the
+// simulated input. Default off; only the twins set it.
+inline bool guarded_real_mode = false;
+struct RealInput {
+    RealInput() { guarded_real_mode = true; }
+    ~RealInput() { guarded_real_mode = false; }
+    RealInput(const RealInput &) = delete;
+    RealInput &operator=(const RealInput &) = delete;
+};
 struct GuardedRig : AuthRig {
     using AuthRig::AuthRig;
+    // #1266: the real-input mode and its guarded test grammar (TK); `port` counts the host's
+    // reservation port, as on API-013's real path.
+    bool real_input = guarded_real_mode;
+    std::shared_ptr<tg::GuardedGrammar> guarded_grammar = std::make_shared<tg::GuardedGrammar>();
     std::shared_ptr<GuardedConsumer> guarded = std::make_shared<GuardedConsumer>();
     std::shared_ptr<Producers> producers = std::make_shared<Producers>();
     std::shared_ptr<auth::testing::SimulatedCandidateKeys> keys =
@@ -248,14 +265,48 @@ struct GuardedRig : AuthRig {
             return std::optional<auth::testing::SimulatedInput>{{selection, password}};
         });
         AuthAccess::register_simulated_budget(*auth_host, [this] { return edge; });
-        if (simulated_input)
+        if (real_input)
+            port = std::make_shared<tg::CountingPort>(auth_host->reservation_port());
+        if (simulated_input && !real_input)
             GuardedAccess::register_simulated_input(*auth_host, [this](const auto &) {
                 return std::optional<auth::testing::SimulatedGuardedInput>{input};
             });
         GuardedAccess::observe_storage(*auth_host, [this](const auto &c) { storage.push_back(c); });
     }
+    // #1266: the IO step of a guarded route on the peer's IO owner, in the binding's order:
+    // the AUTH hook (`with_decoder` false: no guarded decoder, the production shape) over `body`
+    // with the scope and current pins, then the inert token.
+    Io guarded_io_step(const host::PeerLease &p, std::string body, sp::Pin scope, sp::Pin current,
+                       bool with_decoder = true) {
+        return transport->on_io([&] {
+            auto h = handoff_for(scope);
+            h.job = si::AuthHook{grammar, port, with_decoder ? guarded_grammar : nullptr}.run(
+                scope, current, tg::raw(body), true);
+            auto token = success(transport->ingress->auth_peer(p), "IO auth peer token");
+            return Io{std::move(token), std::move(h)};
+        });
+    }
+    // TK over `input` (selection, username, password and code/token) under the current pin.
+    std::string tk_input() const {
+        return tg::tk_body(input.selection,
+                           input.username ? std::optional<std::string_view>(*input.username)
+                                          : std::nullopt,
+                           input.password, input.token);
+    }
+    Io guarded_io_step(const host::PeerLease &p) {
+        const auto pin = policy->acquire();
+        require(pin != nullptr, "Current pin");
+        return guarded_io_step(p, tk_input(), pin, pin);
+    }
     auth::AuthResult<auth::AuthRequestHandle> begin_guarded(const host::PeerLease &p,
                                                             GuardedPurpose purpose) {
+        if (real_input) {
+            const auto calls = port->calls.load();
+            auto io = guarded_io_step(p);
+            require(port->calls.load() == calls + 1,
+                    "Real input: the IO step reached the host's reservation port");
+            return auth_host->try_begin_guarded(std::move(io.token), io.handoff, purpose);
+        }
         auto token = transport->on_io(
             [&] { return success(transport->ingress->auth_peer(p), "IO auth peer token"); });
         return auth_host->try_begin_guarded(std::move(token), handoff(), purpose);
@@ -286,6 +337,45 @@ struct GuardedRig : AuthRig {
         wait_guarded([&] { return guarded->settled.size() > n; }, where);
         guarded->failures.check();
         return guarded->settled.back();
+    }
+    // #1266: the released job regions are exactly a password region of max(password, 1)
+    // bytes and a code/token region of max(token, 1) bytes, in either order, each all zero.
+    bool two_wiped_regions(std::size_t password, std::size_t token, std::size_t from = 0) const {
+        const auto r = released_regions();
+        if (r.size() != from + 2 || !r[from].zero || !r[from + 1].zero)
+            return false;
+        const auto p = std::max<std::size_t>(password, 1), t = std::max<std::size_t>(token, 1);
+        return (r[from].size == p && r[from + 1].size == t) ||
+               (r[from].size == t && r[from + 1].size == p);
+    }
+    // #1266 R2 of a guarded reservation (advisor 1129.5 (a)) against `b`, taken before the IO
+    // step: one permit acquisition and one release, requests, records and jobs unchanged, both
+    // regions wiped whole, every other charge unchanged. Needs watch_releases().
+    void guarded_reservation_released(const Before &b, std::size_t password, std::size_t token,
+                                      const char *where) const {
+        const auto a = inspect_auth();
+        const auto h = instance->inspect();
+        require(a.permit_acquisitions == b.a.permit_acquisitions + 1 &&
+                    a.permit_releases == b.a.permit_releases + 1 && !a.permit_held,
+                where);
+        require(a.requests == b.a.requests && a.stage_records == b.a.stage_records &&
+                    a.jobs == b.a.jobs,
+                where);
+        require(two_wiped_regions(password, token, b.regions), where);
+        require(h.control_charge == b.h.control_charge &&
+                    a.stage_copy_bytes == b.a.stage_copy_bytes &&
+                    h.associations == b.h.associations &&
+                    h.association_charge == b.h.association_charge &&
+                    h.response.capacity == b.h.response.capacity,
+                where);
+    }
+    // #1266 "guarded port-refused": the port was called once and refused; neither pass 2 ran;
+    // every leaf equals its value before the IO step (N2, N11).
+    void guarded_port_refused(const Before &b, unsigned decoded, const char *where) const {
+        require(port->calls.load() == b.calls + 1 && port->refusals.load() == b.refusals + 1 &&
+                    guarded_grammar->decoded.load() == decoded &&
+                    grammar->decoded.load() == b.decoded && same_leaves(b),
+                where);
     }
     unsigned storage_calls(std::string_view operation) const {
         return static_cast<unsigned>(std::count_if(

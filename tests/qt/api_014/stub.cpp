@@ -48,4 +48,16 @@ std::optional<std::string> testing::GuardedAccess::bound_candidate(const AuthReq
     std::lock_guard lock(e->host_mutex());
     return q.impl_->request->candidate;
 }
+std::vector<testing::GuardedLeaves> testing::GuardedAccess::leaves(const AuthHost &h) {
+    const auto &s = h.impl_->state;
+    const auto e = s->engine.lock();
+    std::vector<GuardedLeaves> out;
+    if (!e)
+        return out;
+    std::lock_guard lock(e->host_mutex());
+    for (const auto &q : s->live)
+        out.push_back({q->guarded, q->console, q->username, q->actor, q->target, q->candidate,
+                       q->recovery_target, q->guarded_stages, q->closing});
+    return out;
+}
 } // namespace subathon::server::api_host::auth
