@@ -15,6 +15,16 @@ struct SimulatedGuardedInput {
 };
 using SimulatedGuardedProducer =
     std::function<std::optional<SimulatedGuardedInput>(const si::Handoff &)>;
+// #1266 (N13): the guarded leaves of one live request, read under the host lock.
+struct GuardedLeaves {
+    std::optional<GuardedPurpose> guarded;
+    bool console = false;
+    std::optional<std::string> username;
+    std::string actor, target;
+    std::optional<std::string> candidate, recovery_target;
+    unsigned guarded_stages = 0;
+    std::optional<AuthFailure> closing;
+};
 // One storage call of a host adapter (P1-P5) or of F5, reported immediately before the call.
 struct StorageCall {
     std::string operation; // the SqliteAccountSessionUnit member name
@@ -31,6 +41,8 @@ class GuardedAccess final {
     static void inject_installation_read(AuthHost &, InstallationRead);
     // G5: the candidate account key bound to this original, once bound.
     static std::optional<std::string> bound_candidate(const AuthRequestHandle &);
+    // #1266 (N13): the guarded leaves of every live request, in admission order.
+    static std::vector<GuardedLeaves> leaves(const AuthHost &);
 };
 // P15: the simulated ACCESS-001 candidate-key producer (evidence level "simulated").
 class SimulatedCandidateKeys final : public CandidateKeyPort {

@@ -98,12 +98,24 @@ constexpr auto auth_target = "/api/auth/v1/sign-in"sv;
 struct AuthSetup {
     std::shared_ptr<subathon::server::session_ingress::AuthRouteDecoder> decoder;
     std::shared_ptr<subathon::server::session_ingress::AuthReservationPort> port;
+    // #1266 (additive): when set, the guarded route is registered as route 2 and installed in
+    // the same install_auth call with this decoder.
+    std::shared_ptr<subathon::server::session_ingress::GuardedRouteDecoder> guarded{};
 };
+// #1266: the guarded (setup-code) route.
+constexpr auto guarded_target = "/api/auth/v1/setup"sv;
 // reference_facts plus the AUTH route at index 1 with the sign-in guard purpose.
 inline sp::Facts auth_facts() {
     auto f = reference_facts();
     f.routes.push_back(
         {std::string(auth_target), "POST", AccountTransportPurpose::browser_sign_in_guard});
+    return f;
+}
+// #1266: auth_facts plus the guarded route at index 2, behind the same browser guard.
+inline sp::Facts guarded_facts() {
+    auto f = auth_facts();
+    f.routes.push_back(
+        {std::string(guarded_target), "POST", AccountTransportPurpose::browser_sign_in_guard});
     return f;
 }
 
@@ -116,6 +128,8 @@ class Ingress {
         : expect_wipe_failure_(fail_target_wipe) {
         if (auth)
             routes_.push_back(bh::Route{"POST", auth_target, 8192, 4096, 4096});
+        if (auth && auth->guarded) // #1266: route 2
+            routes_.push_back(bh::Route{"POST", guarded_target, 8192, 4096, 4096});
         static auto *const logs = new fx::LogObservation; // process-retained sink target
         logs_ = logs;
         fx::bind_checked_log(*logs);
@@ -133,7 +147,9 @@ class Ingress {
         binding_ = si::Binding::install(*foundation_, routes_, admitted());
         if (!binding_)
             throw std::runtime_error("FIXTURE: binding installation refused");
-        if (auth && !binding_->install_auth({1}, {auth->decoder, auth->port}))
+        if (auth && !binding_->install_auth({1}, {auth->decoder, auth->port, auth->guarded},
+                                            auth->guarded ? std::vector<std::uint32_t>{2}
+                                                          : std::vector<std::uint32_t>{}))
             throw std::runtime_error("FIXTURE: AUTH hook installation refused");
         if (fail_target_wipe)
             require(eo::install_erasure_observer(*foundation_, {this, refuse_target}));

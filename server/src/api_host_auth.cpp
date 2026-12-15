@@ -2246,6 +2246,9 @@ std::span<const std::byte> AuthJob::password() const {
         return {};
     return {reinterpret_cast<const std::byte *>(impl_->request->job), impl_->request->job_length};
 }
+std::span<const std::byte> AuthJob::token() const {
+    return {}; // #1266 stub
+}
 
 // One facade obtained from a job borrow. Its worker reader is the thread that obtained it
 // (600.24, 600.27 MB), by thread serial, and only while that borrow is live; copies share

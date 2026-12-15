@@ -260,11 +260,13 @@ void Binding::visit(void *owner, ac::CaptureView view) {
     scope->handoff = std::move(h);
 }
 
-bool Binding::install_auth(std::vector<std::uint32_t> routes, AuthHook hook) {
+bool Binding::install_auth(std::vector<std::uint32_t> routes, AuthHook hook,
+                           std::vector<std::uint32_t> guarded_routes) {
     if (auth_ || !hook.decoder || !hook.port ||
         std::ranges::any_of(routes, [&](auto r) { return r >= routes_.size(); }))
         return false;
     auth_routes_ = std::move(routes);
+    guarded_routes_ = std::move(guarded_routes); // #1266 stub
     auth_ = std::move(hook);
     return true;
 }
