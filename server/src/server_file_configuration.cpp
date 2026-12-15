@@ -959,4 +959,11 @@ std::optional<std::string> ServerFileTimerStartSource::issue_lineage() {
     return QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
 }
 
+// Tests-first stub (#1103): refuses every input until the implementation commit.
+SourceSettlementResolution resolve_source_settlement(const SqliteWorkSession &,
+                                                     const ServerFileResolution &,
+                                                     const core::ReceiptOrigin &) {
+    return SourceSettlementRefusal::configuration_unavailable;
+}
+
 } // namespace subathon::server

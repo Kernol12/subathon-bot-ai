@@ -202,4 +202,43 @@ class ServerFileTimerStartSource final : public TimerStartSource {
     CurrentSessionClock &clock_;
 };
 
+// PER-SOURCE SETTLEMENT (#1103, MVP scope of #1303; advisor decision 1103.1). Contract: this
+// header plus the examples table of the #1103 PR. The server file is the only source of a
+// source's settlement policy; nothing here stores, edits or exposes it. Persistence through
+// the writer, the management UI and the API exposure are cut to #1103's follow-up; no stub
+// stands in for them. The answer is a captured local value for eligibility Correction 1, not
+// a promise about a provider's refund coverage, and it never sets the settlement gate.
+//
+// resolve_source_settlement, inside the caller's writer work, read only. Check order, the
+// first failing step wins:
+//   1. `file` is ServerFileUnresolved                          -> configuration_unavailable
+//   2. R2 is not found as kind configuration with exactly file_document and no link
+//                                                              -> configuration_unavailable
+//   3. origin.provider is not byte-exactly "streamelements"   -> source_not_configured
+//   otherwise {providers.streamelements.settlement_policy, policy_ref = R2}.
+// origin.source_account is not consulted: revision 1 holds one StreamElements setting.
+// No provider other than StreamElements has a setting in revision 1, and none gets a default;
+// Twitch answers source_not_configured, and the Twitch caller does not consult this.
+// There is no started_configuration_ref check: D11 (server_file_policy_check above) already
+// makes application unavailable when the file changed after the first Start.
+// The composer (#1306) resolves once per source, in a writer work after retain_server_file
+// committed; the file is read once per process, so the answer holds for the process. A
+// refusal means no file-policy capture: the composer composes no capture that claims a file
+// policy, the input keeps the eligibility zero state (require_settlement_review, empty
+// policy_ref), and a completed StreamElements tip stays held (settlement_review_required).
+// SqliteWorkFailure and RetentionFailure propagate unchanged.
+enum class SourceSettlementRefusal : std::uint8_t {
+    configuration_unavailable = 0, // steps 1 and 2
+    source_not_configured = 1      // step 3
+};
+struct SourceSettlementSetting {
+    core::SettlementPolicy policy;
+    std::string policy_ref; // R2
+    bool operator==(const SourceSettlementSetting &) const = default;
+};
+using SourceSettlementResolution = std::variant<SourceSettlementSetting, SourceSettlementRefusal>;
+[[nodiscard]] SourceSettlementResolution
+resolve_source_settlement(const SqliteWorkSession &session, const ServerFileResolution &file,
+                          const core::ReceiptOrigin &origin);
+
 } // namespace subathon::server

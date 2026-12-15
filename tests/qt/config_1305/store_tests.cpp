@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// CONFIG (#1305) store rows: C6-C16 and R14 of the #1305 examples table on a disposable v22
-// store (the SESSION-018 store: installation I, account A, active session s, no application
-// head). One method per row; expected values come from that table and from the contract
-// header (server/include/subathon/server/server_file_configuration.hpp), never from the
+// CONFIG (#1305) store rows: C6-C16 and R14 of the #1305 examples table, and S1-S14 of the
+// #1103 examples table (per-source settlement), on a disposable v22 store (the SESSION-018
+// store: installation I, account A, active session s, no application head). One method per
+// row; expected values come from those tables and from the contract header
+// (server/include/subathon/server/server_file_configuration.hpp), never from the
 // implementation.
 #include "../session_018/fixture.hpp"
 #include "fixture.hpp"
@@ -157,6 +158,66 @@ core::ContributionState completed_tip(const ServerFileConfiguration &settings,
         core::UnresolvedSettlementReason::refund_coverage_unverified, std::nullopt};
     return state;
 }
+
+// #1103 rows S1-S14. F_review and F_record are F with only the settlement spelling changed;
+// their digests are `sha256sum` of those edited bytes. R2(X) = "server-file/1/" + d(X) + "/file".
+constexpr auto f_review_digest = "d047f0aefb15af623139ca6756d1e932bfa0365b03b974533b61b252f730873b";
+constexpr auto f_record_digest = "81fbd2f22eaf5828c46fc045e7d57c707b462be29a15b8b3f209926ef4094b76";
+std::string r2_of(const char *digest) { return ref_of(digest) + "/file"; }
+
+QByteArray f_with_settlement(const QByteArray &spelling) {
+    return edit(f(), R"("settlement_policy": "accept_provider_settlement")",
+                R"("settlement_policy": ")" + spelling + R"(")");
+}
+
+const core::ReceiptOrigin se_origin{"streamelements", "room-a"};
+const core::ReceiptOrigin twitch_origin{"twitch", "1234"};
+
+QString settlement_text(const SourceSettlementResolution &resolution) {
+    if (const auto *refusal = std::get_if<SourceSettlementRefusal>(&resolution))
+        return QString("refusal %1").arg(static_cast<int>(*refusal));
+    const auto &setting = std::get<SourceSettlementSetting>(resolution);
+    return QString("setting {%1, '%2'}")
+        .arg(static_cast<int>(setting.policy))
+        .arg(QString::fromStdString(setting.policy_ref));
+}
+
+// The whole result: the expected setting (policy and policy_ref) or the expected refusal.
+void expect_settlement(const SourceSettlementResolution &actual,
+                       const SourceSettlementResolution &expected, const QString &label) {
+    require(actual == expected,
+            label + ": expected " + settlement_text(expected) + ", got " + settlement_text(actual));
+}
+
+SourceSettlementResolution resolve(Store &store, const ServerFileResolution &file,
+                                   const core::ReceiptOrigin &origin) {
+    return store.run<SourceSettlementResolution>([&](const SqliteWorkSession &session) {
+        return resolve_source_settlement(session, file, origin);
+    });
+}
+
+// Decodes `bytes`, which must resolve, and retains it in a committed work.
+ServerFileResolution decode_and_retain(Store &store, const QByteArray &bytes) {
+    auto result = decode_server_file(bytes);
+    require(!store.retain(resolved(result)).has_value(), "Retention succeeds");
+    return result;
+}
+
+// A completed StreamElements tip (confirmed evidence, EUR money with its resolution, review
+// not required, unresolved gate) whose settlement admission carries `setting` and `reason`.
+core::ContributionState completed_se_tip(const SourceSettlementSetting &setting,
+                                         core::UnresolvedSettlementReason reason) {
+    core::ContributionState state;
+    state.payment_evidence = core::PaymentEvidence::confirmed;
+    state.conditions.valuation = {true, core::ReceiptMoney{"5.00", "EUR"}, "same-currency", false};
+    state.conditions.review = core::ContributionReview::not_required;
+    state.conditions.settlement = core::SettlementGate::unresolved;
+    state.conditions.settlement_admission = {setting.policy, setting.policy_ref, reason,
+                                             std::nullopt};
+    return state;
+}
+
+using Blockers = std::set<core::ContributionBlocker>;
 } // namespace
 
 class Config1305StoreTests final : public QObject {
@@ -405,6 +466,257 @@ class Config1305StoreTests final : public QObject {
                     expect_unavailable(rig, store);
                 }
             }
+        });
+    }
+
+    // #1103 S1 (CY = A): StreamElements resolves to F's setting with policy_ref R2(F).
+    void s1StreamElementsResolvesTheFileSetting() {
+        row([] {
+            Store store;
+            const auto file = decode_and_retain(store, f());
+            expect_settlement(
+                resolve(store, file, se_origin),
+                SourceSettlementSetting{core::SettlementPolicy::accept_provider_settlement,
+                                        r2_of(f_digest)},
+                "S1");
+        });
+    }
+
+    // #1103 S2: F_review resolves to require_settlement_review with R2(F_review).
+    void s2ReviewSpellingResolves() {
+        row([] {
+            Store store;
+            const auto file =
+                decode_and_retain(store, f_with_settlement("require_settlement_review"));
+            expect_settlement(
+                resolve(store, file, se_origin),
+                SourceSettlementSetting{core::SettlementPolicy::require_settlement_review,
+                                        r2_of(f_review_digest)},
+                "S2");
+        });
+    }
+
+    // #1103 S3: F_record resolves to record_only with R2(F_record).
+    void s3RecordOnlySpellingResolves() {
+        row([] {
+            Store store;
+            const auto file = decode_and_retain(store, f_with_settlement("record_only"));
+            expect_settlement(resolve(store, file, se_origin),
+                              SourceSettlementSetting{core::SettlementPolicy::record_only,
+                                                      r2_of(f_record_digest)},
+                              "S3");
+        });
+    }
+
+    // #1103 S4 (1103.1 Q2): the source account is not consulted; another account gets S1.
+    void s4OtherStreamElementsAccountGetsTheSameSetting() {
+        row([] {
+            Store store;
+            const auto file = decode_and_retain(store, f());
+            expect_settlement(
+                resolve(store, file, {"streamelements", "room-b"}),
+                SourceSettlementSetting{core::SettlementPolicy::accept_provider_settlement,
+                                        r2_of(f_digest)},
+                "S4");
+        });
+    }
+
+    // #1103 S5 (1103.1 Q1): Twitch has no setting and no default.
+    void s5TwitchIsNotConfigured() {
+        row([] {
+            Store store;
+            const auto file = decode_and_retain(store, f());
+            expect_settlement(resolve(store, file, twitch_origin),
+                              SourceSettlementRefusal::source_not_configured, "S5");
+        });
+    }
+
+    // #1103 S6: the providers outside revision 1 have no setting and no default.
+    void s6OtherProvidersAreNotConfigured() {
+        row([] {
+            Store store;
+            const auto file = decode_and_retain(store, f());
+            for (const auto *provider :
+                 {"betterplace", "patreon", "streamlabs", "kofi", "tipeeestream"})
+                expect_settlement(resolve(store, file, {provider, "a"}),
+                                  SourceSettlementRefusal::source_not_configured,
+                                  QString("S6 %1").arg(provider));
+        });
+    }
+
+    // #1103 S7 (1103.1 Q2): near-miss provider spellings are not "streamelements".
+    void s7NearMissProvidersAreNotConfigured() {
+        row([] {
+            Store store;
+            const auto file = decode_and_retain(store, f());
+            for (const auto *provider : {"StreamElements", "streamelements ", ""})
+                expect_settlement(resolve(store, file, {provider, "room-a"}),
+                                  SourceSettlementRefusal::source_not_configured,
+                                  QString("S7 '%1'").arg(provider));
+        });
+    }
+
+    // #1103 S8: an unknown settlement spelling leaves the file unresolved, so every origin is
+    // configuration_unavailable before the provider is looked at.
+    void s8UnknownSpellingIsConfigurationUnavailable() {
+        row([] {
+            Store store;
+            const auto file = decode_server_file(f_with_settlement("accept"));
+            expect_unresolved(file, ServerFileRefusal::invalid_value,
+                              "providers.streamelements.settlement_policy");
+            for (const auto &origin : {se_origin, twitch_origin})
+                expect_settlement(resolve(store, file, origin),
+                                  SourceSettlementRefusal::configuration_unavailable,
+                                  "S8 " + QString::fromStdString(origin.provider));
+        });
+    }
+
+    // #1103 S9: a decoded file with nothing retained is unresolved (header l.76-77).
+    void s9UnretainedFileIsConfigurationUnavailable() {
+        row([] {
+            Store store;
+            const auto file = decode_server_file(f());
+            (void)resolved(file);
+            for (const auto &origin : {se_origin, twitch_origin})
+                expect_settlement(resolve(store, file, origin),
+                                  SourceSettlementRefusal::configuration_unavailable,
+                                  "S9 " + QString::fromStdString(origin.provider));
+        });
+    }
+
+    // #1103 S10: R retained by hand without R2: the policy reference would not resolve.
+    void s10MissingR2IsConfigurationUnavailable() {
+        row([] {
+            Store store;
+            const auto file = decode_server_file(f());
+            const auto &settings = resolved(file);
+            (void)store.run<int>([&](const SqliteWorkSession &session) {
+                require(SqliteRetainedContextStore(session).retain(
+                            {configuration(ref_of(f_digest)), settings.rules_document,
+                             std::nullopt}) == RetainDisposition::inserted,
+                        "R alone is retained");
+                return 1;
+            });
+            for (const auto &origin : {se_origin, twitch_origin})
+                expect_settlement(resolve(store, file, origin),
+                                  SourceSettlementRefusal::configuration_unavailable,
+                                  "S10 " + QString::fromStdString(origin.provider));
+        });
+    }
+
+    // #1103 S11: R retained with its rules document, R2 retained with other bytes.
+    void s11DifferentR2IsConfigurationUnavailable() {
+        row([] {
+            Store store;
+            const auto file = decode_server_file(f());
+            const auto &settings = resolved(file);
+            (void)store.run<int>([&](const SqliteWorkSession &session) {
+                const SqliteRetainedContextStore retained(session);
+                require(retained.retain({configuration(ref_of(f_digest)), settings.rules_document,
+                                         std::nullopt}) == RetainDisposition::inserted,
+                        "R is retained with F's rules");
+                require(retained.retain({configuration(r2_of(f_digest)), "other bytes",
+                                         std::nullopt}) == RetainDisposition::inserted,
+                        "R2 is retained with other bytes");
+                return 1;
+            });
+            for (const auto &origin : {se_origin, twitch_origin})
+                expect_settlement(resolve(store, file, origin),
+                                  SourceSettlementRefusal::configuration_unavailable,
+                                  "S11 " + QString::fromStdString(origin.provider));
+        });
+    }
+
+    // #1103 S12 (A5): resolving makes no write: the retained configuration rows and the
+    // connection's change count are the same before and after the call.
+    void s12ResolveMakesNoWrite() {
+        row([] {
+            Store store;
+            const auto file = decode_and_retain(store, f());
+            struct Observed {
+                SqlRows rows_before, rows_after;
+                qint64 changes_before{0}, changes_after{0};
+                SourceSettlementResolution resolution;
+            };
+            const auto observed = store.run<Observed>([&](const SqliteWorkSession &session) {
+                const auto rows = [&] {
+                    return session.execute({"SELECT * FROM main.subathon_retained_configurations "
+                                            "ORDER BY reference",
+                                            {}});
+                };
+                const auto changes = [&] {
+                    return session.execute({"SELECT total_changes()", {}}).at(0).at(0).toLongLong();
+                };
+                Observed out{rows(), {}, changes(), 0, SourceSettlementRefusal{}};
+                out.resolution = resolve_source_settlement(session, file, se_origin);
+                out.changes_after = changes();
+                out.rows_after = rows();
+                return out;
+            });
+            expect_settlement(
+                observed.resolution,
+                SourceSettlementSetting{core::SettlementPolicy::accept_provider_settlement,
+                                        r2_of(f_digest)},
+                "S12");
+            require(observed.rows_before.size() == 2, "R and R2 are the retained rows");
+            require(observed.rows_after == observed.rows_before,
+                    "The retained configuration rows are unchanged (count and bytes)");
+            require(observed.changes_after == observed.changes_before, "The call changed no row");
+        });
+    }
+
+    // #1103 S13 (eligibility l.110, l.111, l.114): a completed StreamElements tip with
+    // unverified refund coverage, admitted under the setting resolved from F / F_review /
+    // F_record.
+    void s13CompletedTipUnderEachResolvedSetting() {
+        row([] {
+            struct Case {
+                QByteArray spelling;
+                SourceSettlementSetting setting;
+                Blockers blockers;
+            };
+            const std::initializer_list<Case> cases{
+                {"accept_provider_settlement",
+                 {core::SettlementPolicy::accept_provider_settlement, r2_of(f_digest)},
+                 {}},
+                {"require_settlement_review",
+                 {core::SettlementPolicy::require_settlement_review, r2_of(f_review_digest)},
+                 {core::ContributionBlocker::settlement_review_required}},
+                {"record_only",
+                 {core::SettlementPolicy::record_only, r2_of(f_record_digest)},
+                 {core::ContributionBlocker::settlement_record_only,
+                  core::ContributionBlocker::settlement_review_required}}};
+            for (const auto &c : cases) {
+                Store store;
+                const auto file = decode_and_retain(store, f_with_settlement(c.spelling));
+                const auto resolution = resolve(store, file, se_origin);
+                expect_settlement(resolution, c.setting, "S13 " + QString::fromUtf8(c.spelling));
+                const auto state =
+                    completed_se_tip(std::get<SourceSettlementSetting>(resolution),
+                                     core::UnresolvedSettlementReason::refund_coverage_unverified);
+                require(core::assess_contribution_eligibility(state).blockers == c.blockers,
+                        "S13 blockers under " + c.spelling.toStdString());
+            }
+        });
+    }
+
+    // #1103 S14 (eligibility l.110 column 3, rule 1): S1's setting does not admit an
+    // unclassified reason.
+    void s14UnclassifiedReasonStaysHeld() {
+        row([] {
+            Store store;
+            const auto file = decode_and_retain(store, f());
+            const auto resolution = resolve(store, file, se_origin);
+            expect_settlement(
+                resolution,
+                SourceSettlementSetting{core::SettlementPolicy::accept_provider_settlement,
+                                        r2_of(f_digest)},
+                "S14");
+            const auto state = completed_se_tip(std::get<SourceSettlementSetting>(resolution),
+                                                core::UnresolvedSettlementReason::unclassified);
+            require(core::assess_contribution_eligibility(state).blockers ==
+                        Blockers{core::ContributionBlocker::settlement_review_required},
+                    "S14 blockers: settlement_review_required");
         });
     }
 };
