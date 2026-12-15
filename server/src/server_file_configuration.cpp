@@ -959,4 +959,20 @@ std::optional<std::string> ServerFileTimerStartSource::issue_lineage() {
     return QUuid::createUuid().toString(QUuid::WithoutBraces).toStdString();
 }
 
+SourceSettlementResolution resolve_source_settlement(const SqliteWorkSession &session,
+                                                     const ServerFileResolution &file,
+                                                     const core::ReceiptOrigin &origin) {
+    const auto *settings = std::get_if<ServerFileConfiguration>(&file);
+    if (!settings)
+        return SourceSettlementRefusal::configuration_unavailable;
+    // R2 must resolve to exactly this file (eligibility Correction 1), as facts() checks R.
+    const auto found =
+        SqliteRetainedContextStore(session).find({RetainedKind::configuration, settings->file_ref});
+    if (!found || found->document != settings->file_document || found->configuration)
+        return SourceSettlementRefusal::configuration_unavailable;
+    if (origin.provider != "streamelements")
+        return SourceSettlementRefusal::source_not_configured;
+    return SourceSettlementSetting{settings->streamelements_settlement, settings->file_ref};
+}
+
 } // namespace subathon::server

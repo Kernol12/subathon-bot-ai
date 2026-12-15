@@ -658,3 +658,7 @@ endif()
 if(SUBATHON_BUILD_TWITCH_005_TESTS)
     add_subdirectory(twitch_005)
 endif()
+
+if(SUBATHON_BUILD_STREAMELEMENTS_004_TESTS)
+    add_subdirectory(streamelements_004)
+endif()
