@@ -670,12 +670,15 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
         # ACCESS-001 (#245): the M4 setup-code issuer, the M1 initial-owner pipeline and the
         # console adapter (docs/contracts/identity-enrollment-v1.md); #1306 composes them.
         # ACCESS-001b (#1401): the SQL identity producers on the v27 tables.
+        # ACCESS-001c (#1409): P8/P10/P11 read and bootstrap the permission head.
         if(TARGET Qt6::Network)
             add_library(subathon_identity_enrollment STATIC EXCLUDE_FROM_ALL
                 src/identity_enrollment.cpp src/identity_console.cpp src/identity_store.cpp)
             target_link_libraries(subathon_identity_enrollment PUBLIC
                 subathon_api_host_auth subathon_enrollment_codes Qt6::Core Qt6::Network
                 PRIVATE subathon_password_hashing Sodium::Sodium)
+            target_link_libraries(subathon_identity_enrollment PRIVATE
+                subathon_sqlite_permission_graph)
             subathon_target_options(subathon_identity_enrollment)
         endif()
     endif()
