@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ACCESS-001b (#1401, Part 1): the rows of the PR case table (advisor 1401.3, 1401.5), built with
+# the API-014 suite (SUBATHON_BUILD_API_014_STAGE1) and run by the native job
+# (api-host-native-debug). Producer rows use a fresh v27 store; host rows reuse the API-014 rig
+# and its test-only seams (../api_014/stub.cpp, ../api_013/stub.cpp). One process per row.
+add_executable(server_access_001b_identity identity_store_tests.cpp ../api_014/stub.cpp
+    ../api_013/stub.cpp)
+set_target_properties(server_access_001b_identity PROPERTIES AUTOMOC ON)
+target_include_directories(server_access_001b_identity PRIVATE
+    "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}/../api_014")
+target_link_libraries(server_access_001b_identity PRIVATE
+    subathon_identity_enrollment subathon_sqlite_successor_advance Qt6::Test Qt6::Network
+    Qt6::Sql subathon_test_fixtures Sodium::Sodium)
+subathon_target_options(server_access_001b_identity)
+
+set(access_001b_cases R01_found R02_fold R03_absent R04_refused_selection R05_installation_scope
+    R06_below_v27 R07_unbound R08_insert_on_absence R09_key_bound R10_account_keyed
+    R11_candidate_format R12_candidate_collision R34_bind R35_revoke)
+foreach(access_001b_case IN LISTS access_001b_cases)
+    add_test(NAME "access-001b.${access_001b_case}"
+        COMMAND server_access_001b_identity "${access_001b_case}")
+    set_tests_properties("access-001b.${access_001b_case}" PROPERTIES
+        LABELS "access-001b;acceptance;qt;server" TIMEOUT 180
+        ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+endforeach()
