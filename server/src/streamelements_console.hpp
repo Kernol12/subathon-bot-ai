@@ -19,7 +19,8 @@
 // S4 One live invocation, from the S2 check to its end; a second entitled connection is
 //    answered `busy`. The request must be complete within Options::request_deadline_ms, our
 //    own constant; otherwise `unavailable`. A peer that ends the connection before the request
-//    is complete ends the invocation with nothing stored and nothing written.
+//    is complete ends the invocation with nothing stored and nothing written: a read EOF
+//    closes Qt's local socket, so no reply can be written (advisor 1375.4).
 // S5 Write: one writer work: stage_streamelements_jwt(...) on the scope of
 //    streamelements_credential_scope(installation_ref), then COMMIT. With no key handle the
 //    answer is `unavailable` and no work runs.
@@ -84,10 +85,10 @@ inline constexpr std::string_view slot_ref = "astro-jwt";
 using GenerationSink = std::function<void()>;
 
 struct Options {
-    QString path;                       // S1: given by composition
-    uid_t server_uid = 0;               // S2: composition passes geteuid()
-    std::string installation_ref;       // S5
-    const CredentialKey *key = nullptr; // S5: borrowed; null means no key handle
+    QString path;                                          // S1: given by composition
+    uid_t server_uid = 0;                                  // S2: composition passes geteuid()
+    std::string installation_ref;                          // S5
+    const CredentialKey *key = nullptr;                    // S5: borrowed; null means no key handle
     int request_deadline_ms = default_request_deadline_ms; // S4
 };
 
