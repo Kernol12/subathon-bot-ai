@@ -692,6 +692,16 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
     endif()
 endif()
 
+# #1375: the StreamElements JWT console and its CLI client (src/streamelements_console.hpp,
+# rows S1-S9); #1306 composes it.
+if(TARGET subathon_credential_storage AND TARGET Qt6::Network AND TARGET Sodium::Sodium)
+    add_library(subathon_streamelements_console STATIC EXCLUDE_FROM_ALL
+        src/streamelements_console.cpp)
+    target_link_libraries(subathon_streamelements_console PUBLIC
+        subathon_credential_storage Qt6::Core Qt6::Network PRIVATE Sodium::Sodium)
+    subathon_target_options(subathon_streamelements_console)
+endif()
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_sqlite_permission_graph
         AND TARGET subathon_session_resolution)
     find_package(Threads REQUIRED)
