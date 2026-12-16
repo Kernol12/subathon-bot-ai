@@ -830,6 +830,15 @@ if(SUBATHON_BUILD_SESSION_016_STAGE1)
     add_subdirectory(session_016)
 endif()
 
+# ACCESS-001a (#1387, default OFF; the CI qt job turns it on): the v27 migration rows A1-A8.
+option(SUBATHON_BUILD_ACCESS_001A_TESTS "Build the ACCESS-001a v27 migration suite" OFF)
+if(SUBATHON_BUILD_ACCESS_001A_TESTS)
+    if(NOT TARGET subathon_rule_chain_state OR NOT TARGET subathon_sqlite_v23_rebuild_support)
+        message(FATAL_ERROR "ACCESS-001a tests need the RULES-007 host and Qt SQL successor libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(access_001a)
+endif()
+
 # SESSION-018 (#1297, default OFF; the CI qt job turns it on): the admitted Start producer and
 # the keyed review authority echo, rows S1-S16 and E1-E10.
 option(SUBATHON_BUILD_SESSION_018_TESTS "Build the SESSION-018 Start and review authority suites" OFF)

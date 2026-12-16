@@ -53,18 +53,23 @@ Rules007Step rules007_step() {
     return {};
 }
 
-// [65] §6 step 1: the verified head is in the exact set verified_rules007 || verified_v26 and is
-// the successor list's last entry, so it is current. Each later step appends its own witness
-// here, in its own change; never a range (ACCT-012's v26, 1046.14 Q4).
+// [65] §6 step 1: the verified head is in the exact set verified_rules007 || verified_v26 ||
+// verified_v27 and is the successor list's last entry, so it is current. Each later step appends
+// its own witness here, in its own change; never a range (ACCT-012's v26, 1046.14 Q4;
+// ACCESS-001a's v27, #1387).
 bool current_head(const SqliteWorkSession &session) {
     if (sd::CatalogWriterAccess::verified_rules007(session))
         return rules007_step().last;
-    if (!sd::CatalogWriterAccess::verified_v26(session))
+    const sd::SuccessorIdentity *head = nullptr;
+    if (sd::CatalogWriterAccess::verified_v26(session))
+        head = &sd::acct012_v26_identity;
+    else if (sd::CatalogWriterAccess::verified_v27(session))
+        head = &sd::access001a_v27_identity;
+    else
         return false;
     const auto entries = sd::sqlite_successor_catalog().entries;
-    const auto &v26 = sd::acct012_v26_identity;
-    return !entries.empty() && entries.back().version == v26.version &&
-           entries.back().id == v26.id && entries.back().step_sha256_hex == v26.step_sha256_hex;
+    return !entries.empty() && entries.back().version == head->version &&
+           entries.back().id == head->id && entries.back().step_sha256_hex == head->step_sha256_hex;
 }
 
 // A refusal raised inside a unit transaction: the work rolls back and the unit closes with

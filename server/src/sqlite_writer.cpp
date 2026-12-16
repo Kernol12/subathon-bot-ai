@@ -1708,6 +1708,13 @@ bool detail::CatalogWriterAccess::verified_v26(const SqliteWorkSession &session)
                           acct012_v26_identity);
 }
 
+// ACCESS-001a (#1387): the exact v27 witness, the verified head's list entry carries the ID and
+// step digest of access001a_v27_identity.
+bool detail::CatalogWriterAccess::verified_v27(const SqliteWorkSession &session) {
+    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
+                          access001a_v27_identity);
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

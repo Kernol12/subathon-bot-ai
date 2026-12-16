@@ -617,6 +617,7 @@ jobs:
           -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON
           -DSUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE=ON
           -DSUBATHON_BUILD_SESSION_018_TESTS=ON
+          -DSUBATHON_BUILD_ACCESS_001A_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1305_TESTS=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_041_TESTS=ON
@@ -749,6 +750,32 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run guarded successor catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
+      - name: Run and verify the ACCESS-001a v27 migration acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^access-001a$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/access-001a-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # #1387: the suite exactly once, rows A1-A8 plus both Qt hooks.
+          expected = {"access-001a.suite": "10"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/access-001a-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"ACCESS-001a ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every row and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run STORAGE-047 path-lease latch acceptance
         # The latch and v23 rows; the Host rows run in the API host job.
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-047$' --output-on-failure --no-tests=error

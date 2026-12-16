@@ -37,8 +37,8 @@ se_accept(core::UnresolvedSettlementReason reason =
 
 // The v26 production head with the reviewed api_006 head (80000/0/90), activated.
 void live_v26(Fixture &f) {
-    require(f.store.db.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{26}},
-            "Precondition: the store is at catalog head 26");
+    require(f.store.db.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{27}},
+            "Precondition: the store is at catalog head 27");
     f.store.head(80000, 0, 90);
     require(f.activate(baseline(intake::CatchUpMode::automatic)).status == S::committed,
             "Precondition: the qualified first-connect cut commits");
@@ -97,8 +97,8 @@ class Acct012StatusSettlementTests final : public QObject {
             // closure; the v20 setup's head is a precondition.
             Fixture f(fresh_head_fixture::production());
             require(f.store.db.rows("SELECT max(version) FROM subathon_migration_history") ==
-                        SqlRows{{26}},
-                    "Precondition: the store is at catalog head 26");
+                        SqlRows{{27}},
+                    "Precondition: the store is at catalog head 27");
             f.store.head(80000, 0, 90);
             require(f.activate(baseline(intake::CatchUpMode::automatic)).status == S::committed,
                     "Qualified first-connect cut commits on a fresh installed store");

@@ -2,8 +2,9 @@
 // ACCT-012 (#1046) upgrade controls for catalog step v26 (docs/AGENT_WORKFLOW.md, "one upgrade
 // control per reader that exercises its normal entry point after advancing from the protected
 // catalog to the proposed version"; examples.md R13). Each STORAGE-036 populated store's S23
-// copy is advanced through the production list to 26, and every existing reader's normal entry
-// expects its reviewed result unchanged: no side row reads as the legacy default.
+// copy is advanced through the production list to N (27 since #1387), and every existing
+// reader's normal entry expects its reviewed result unchanged: no side row reads as the legacy
+// default.
 // - The #941 readers R7-R13 run the STORAGE-036 entries that exercise them, as #730's
 //   session_016/reader_rows.cpp lists them (E3 stranded included); each entry asserts its
 //   reviewed v21 literal itself.
@@ -34,7 +35,7 @@ struct CarrierValues {
     std::optional<core::ContributionState> intent, snapshot;
 };
 
-// The S23 store of each base, and its copy advanced through the production list to 26.
+// The S23 store of each base, and its copy advanced through the production list to N = 27.
 struct V26Stores : ReaderStores {
     std::array<Owned, base_count> v26;
     V26Stores() {
@@ -48,7 +49,7 @@ struct V26Stores : ReaderStores {
             SqliteWriter writer;
             require(writer.open(v26[base]->path(), s3::setup_profile) == StorageError::none,
                     "Open S23 for the production advance");
-            s3::expect_current(s35::advance(writer), 26, 3);
+            s3::expect_current(s35::advance(writer), 27, 4);
             s3::shutdown_writer(writer);
         }
     }
@@ -134,7 +135,7 @@ class Acct012ReaderControlsTests final : public QObject {
                 << i;
     }
 
-    // Control: the reader's normal entry on the store advanced to 26 gives its reviewed result
+    // Control: the reader's normal entry on the store advanced to N gives its reviewed result
     // and leaves a read-only entry's file unchanged.
     void readerUpgradeControl() {
         QFETCH(int, row);
@@ -169,7 +170,7 @@ class Acct012ReaderControlsTests final : public QObject {
             QTest::newRow(carriers[i]) << i;
     }
 
-    // Control: each settlement carrier on F1 advanced to 26 equals its S23 routed value in full,
+    // Control: each settlement carrier on F1 advanced to N equals its S23 routed value in full,
     // with the gate clear and the legacy default admission.
     void carrierUpgradeControl() {
         QFETCH(int, carrier);

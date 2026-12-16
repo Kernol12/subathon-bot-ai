@@ -44,15 +44,15 @@ inline const QByteArray slot_document = QByteArray::fromHex(
     "0100000000000000000000");
 // clang-format on
 
-// The fresh-store entry on the empty writer file; the store reaches head 26.
+// The fresh-store entry on the empty writer file; the store reaches the head N = 27 (#1387).
 inline qint64 store(SqliteWriter &writer) {
     const auto migration = completed<MigrationResult>(
         [&](auto done) { return detail::enqueue_fresh_store(writer, {}, std::move(done)).error; });
     normal(migration.work);
     require(migration.reason == MigrationReason::none && migration.report &&
                 migration.report->state == CatalogState::current &&
-                migration.report->version == 26 && migration.report->applied == 26,
-            "The production fresh-store entry takes the empty file to head 26");
+                migration.report->version == 27 && migration.report->applied == 27,
+            "The production fresh-store entry takes the empty file to head 27");
     return migration.report->version;
 }
 

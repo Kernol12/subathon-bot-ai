@@ -171,6 +171,32 @@ constexpr V23SchemaObject v26_objects[]{
     {"index", "sqlite_autoindex_subathon_app_contribution_settlements_1", "subathon_app_contribution_settlements", std::nullopt},
 };
 // clang-format on
+
+// v27, ACCESS-001a (#1387): docs/contracts/identity-storage-v1.md, the physical form of
+// identity-enrollment-v1.md §2: the username directory, the enrollment control, the recovery sets
+// and codes and the security audit, with their primary-key and unique autoindexes.
+// clang-format off
+constexpr std::string_view v27_statements[]{
+    R"sql(CREATE TABLE subathon_identity_directory(installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref)>0), username_key BLOB NOT NULL CHECK(typeof(username_key)='blob' AND length(username_key) BETWEEN 3 AND 32 AND instr(username_key,X'00')=0 AND CAST(username_key AS TEXT) GLOB '[a-z0-9]*' AND CAST(username_key AS TEXT) NOT GLOB '*[^a-z0-9._-]*'), normalization INTEGER NOT NULL CHECK(typeof(normalization)='integer' AND normalization=1), account_ref BLOB NOT NULL CHECK(typeof(account_ref)='blob' AND length(account_ref) BETWEEN 1 AND 256), binding_ref BLOB NOT NULL CHECK(typeof(binding_ref)='blob' AND length(binding_ref) BETWEEN 1 AND 4096), revision_ref BLOB NOT NULL CHECK(typeof(revision_ref)='blob' AND length(revision_ref) BETWEEN 1 AND 4096), PRIMARY KEY(installation_ref,username_key), UNIQUE(installation_ref,account_ref), FOREIGN KEY(installation_ref,account_ref) REFERENCES subathon_accounts(installation_ref,account_ref)))sql",
+    R"sql(CREATE TABLE subathon_identity_enrollment_control(installation_ref BLOB NOT NULL PRIMARY KEY CHECK(typeof(installation_ref)='blob' AND length(installation_ref)>0), revision_ref BLOB NOT NULL CHECK(typeof(revision_ref)='blob' AND length(revision_ref) BETWEEN 1 AND 4096), bootstrap INTEGER NOT NULL CHECK(typeof(bootstrap)='integer' AND bootstrap IN (0,1)), code_digest BLOB CHECK(code_digest IS NULL OR (typeof(code_digest)='blob' AND length(code_digest)=32)), code_issued_utc_ms INTEGER CHECK(code_issued_utc_ms IS NULL OR typeof(code_issued_utc_ms)='integer'), code_expires_utc_ms INTEGER CHECK(code_expires_utc_ms IS NULL OR typeof(code_expires_utc_ms)='integer'), CHECK((code_digest IS NULL)=(code_issued_utc_ms IS NULL) AND (code_digest IS NULL)=(code_expires_utc_ms IS NULL)), CHECK(code_digest IS NULL OR code_issued_utc_ms<code_expires_utc_ms), CHECK(bootstrap=0 OR code_digest IS NULL), FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref)))sql",
+    R"sql(CREATE TABLE subathon_identity_recovery_sets(installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref)>0), account_ref BLOB NOT NULL CHECK(typeof(account_ref)='blob' AND length(account_ref) BETWEEN 1 AND 256), generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation>=1), revision_ref BLOB NOT NULL CHECK(typeof(revision_ref)='blob' AND length(revision_ref) BETWEEN 1 AND 4096), PRIMARY KEY(installation_ref,account_ref), FOREIGN KEY(installation_ref,account_ref) REFERENCES subathon_accounts(installation_ref,account_ref)))sql",
+    R"sql(CREATE TABLE subathon_identity_recovery_codes(installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref)>0), selector BLOB NOT NULL CHECK(typeof(selector)='blob' AND length(selector)=6 AND instr(selector,X'00')=0 AND CAST(selector AS TEXT) NOT GLOB '*[^0-9A-HJKMNP-TV-Z]*'), account_ref BLOB NOT NULL CHECK(typeof(account_ref)='blob' AND length(account_ref) BETWEEN 1 AND 256), generation INTEGER NOT NULL CHECK(typeof(generation)='integer' AND generation>=1), verifier BLOB NOT NULL CHECK(typeof(verifier)='blob' AND length(verifier) BETWEEN 1 AND 127), status INTEGER NOT NULL CHECK(typeof(status)='integer' AND status IN (0,1)), PRIMARY KEY(installation_ref,selector), FOREIGN KEY(installation_ref,account_ref) REFERENCES subathon_identity_recovery_sets(installation_ref,account_ref)))sql",
+    R"sql(CREATE TABLE subathon_identity_security_audit(installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref)>0), ordinal INTEGER NOT NULL CHECK(typeof(ordinal)='integer' AND ordinal>=1), category TEXT NOT NULL CHECK(typeof(category)='text' AND length(category) BETWEEN 1 AND 64), operation_ref BLOB NOT NULL CHECK(typeof(operation_ref)='blob' AND length(operation_ref) BETWEEN 1 AND 4096), actor_ref BLOB CHECK(actor_ref IS NULL OR (typeof(actor_ref)='blob' AND length(actor_ref) BETWEEN 1 AND 256)), target_ref BLOB CHECK(target_ref IS NULL OR (typeof(target_ref)='blob' AND length(target_ref) BETWEEN 1 AND 256)), subject_ref BLOB CHECK(subject_ref IS NULL OR (typeof(subject_ref)='blob' AND length(subject_ref) BETWEEN 1 AND 4096)), utc_ms INTEGER NOT NULL CHECK(typeof(utc_ms)='integer'), PRIMARY KEY(installation_ref,ordinal), FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref)))sql",
+};
+constexpr V23SchemaObject v27_objects[]{
+    {"table", "subathon_identity_directory", "subathon_identity_directory", v27_statements[0]},
+    {"index", "sqlite_autoindex_subathon_identity_directory_1", "subathon_identity_directory", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_identity_directory_2", "subathon_identity_directory", std::nullopt},
+    {"table", "subathon_identity_enrollment_control", "subathon_identity_enrollment_control", v27_statements[1]},
+    {"index", "sqlite_autoindex_subathon_identity_enrollment_control_1", "subathon_identity_enrollment_control", std::nullopt},
+    {"table", "subathon_identity_recovery_sets", "subathon_identity_recovery_sets", v27_statements[2]},
+    {"index", "sqlite_autoindex_subathon_identity_recovery_sets_1", "subathon_identity_recovery_sets", std::nullopt},
+    {"table", "subathon_identity_recovery_codes", "subathon_identity_recovery_codes", v27_statements[3]},
+    {"index", "sqlite_autoindex_subathon_identity_recovery_codes_1", "subathon_identity_recovery_codes", std::nullopt},
+    {"table", "subathon_identity_security_audit", "subathon_identity_security_audit", v27_statements[4]},
+    {"index", "sqlite_autoindex_subathon_identity_security_audit_1", "subathon_identity_security_audit", std::nullopt},
+};
+// clang-format on
 #endif
 
 constexpr std::string_view reserved_prefix = "fixture-";
@@ -275,13 +301,23 @@ std::array<V23SchemaObject, 346> v26_projection(const std::array<V23SchemaObject
     return projection;
 }
 
-// The production list: v24 (RATES-015), v25 (RULES-007) and v26 (ACCT-012), placed by L2. Its
-// `sealed` limits and allowance are the re-sealed values at N = 26 (#943 §4, §5; K17), and
-// `fresh` is §8a's.
+// L1 for v27: the full v26 projection plus v27_objects in canonical order (L4).
+std::array<V23SchemaObject, 357> v27_projection(const std::array<V23SchemaObject, 346> &p26) {
+    std::array<V23SchemaObject, 357> projection{};
+    const auto rest = std::ranges::copy(p26, projection.begin()).out;
+    std::ranges::copy(v27_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
+// The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012) and v27 (ACCESS-001a),
+// placed by L2. Its `sealed` limits and allowance are the re-sealed values at N = 27 (#943 §4,
+// §5; K17), and `fresh` is §8a's.
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
     static const auto p26 = v26_projection(p25);
+    static const auto p27 = v27_projection(p26);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -291,13 +327,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "06ebb0f084f1ee6cc5af7480e7590ab1015cfd37378fc9f5940895f51fa5351d"},
         {acct012_v26_identity.version, acct012_v26_identity.id, v26_statements, p26,
          acct012_v26_identity.step_sha256_hex,
-         "3d80a364d8bb6f7f5a3d6c488ca43f7e6f4cc2557cae3aacfc4a2a6fb7b977e3"}};
-    // #1304 §8a FS6: the fresh-store allowance at N = 26, the 609.16 empty-store profile
-    // (advisor 1304.1): statements 4 + 3 + (168 + 26) + 6, width 8,804 (the widest v6
-    // statement), rows 2 + (346 + 26 + 3), value bytes 23 + 405,839.
+         "3d80a364d8bb6f7f5a3d6c488ca43f7e6f4cc2557cae3aacfc4a2a6fb7b977e3"},
+        {access001a_v27_identity.version, access001a_v27_identity.id, v27_statements, p27,
+         access001a_v27_identity.step_sha256_hex,
+         "4755fcaba7a47bada4c0735f3ddb8ae8a930602ea5b09bc204cc7918fbf9d0c0"}};
+    // #1304 §8a FS6: the fresh-store allowance at N = 27, the 609.16 empty-store profile
+    // (advisor 1304.1): statements 4 + 3 + (173 + 27) + 6, width 8,804 (the widest v6
+    // statement), rows 2 + (357 + 27 + 3), value bytes 23 + 417,592.
     static const SuccessorCatalog catalog{entries,
-                                          {{26, 55, 346, 2'610'902}, {41, 3'564, 1'676, 1'898'879}},
-                                          SuccessorAllowance{207, 8'804, 377, 405'862}};
+                                          {{27, 55, 357, 2'801'882}, {48, 3'564, 2'045, 2'323'928}},
+                                          SuccessorAllowance{213, 8'804, 389, 417'615}};
     return catalog;
 }
 #endif
