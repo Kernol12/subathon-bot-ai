@@ -2,7 +2,7 @@
 // The Playwright rows of 451.1: T02 and P01 (one render per built page), C01 (the 1 s
 // cadence), C02 (request shape and header), C06 (fragment read) and C08 (no subresource,
 // referrer meta), plus C03 for a redirect, which only a real Fetch can show (R451-2),
-// and K01–K06 (#455, 455.1): a page follows a replaced credential in its fragment.
+// and K01–K07 (#455, 455.1, 455.2): a page follows a replaced credential in its fragment.
 // Each test serves a tracked output/ page and the fake poll answers on
 // one synthetic origin through page.route; page.clock drives time.
 import { expect, test, type Page, type Request, type Route } from '@playwright/test';
@@ -236,4 +236,54 @@ test('K06 after a change no request carries a credential in its URL, referer or 
   expect(seen[0]).toStrictEqual({ type: 'document', url: `${origin}/overlay/timer`, referer: undefined, cookie: undefined });
   for (const request of seen.slice(1))
     expect(request).toStrictEqual({ type: 'fetch', url: `${origin}/api/v1/timer`, referer: undefined, cookie: undefined });
+});
+
+// K07 (R455-1, 455.2): until the reload's document arrives, the old page sends no
+// request and shows no `Unavailable` from an old-credential read. The clock runs from
+// before the change, the document response is held for 1500 ms (a real polling tick)
+// and old-credential reads are answered 403. Playwright cannot evaluate in a page whose
+// reload is pending, so the old page reports its display through the console.
+test('K07 timer: while the reload is held, the old page sends nothing and stays shown', async ({ page }) => {
+  let changed = false;
+  const { requests } = await open(page, 'timer', fragment, async (route) => {
+    const authorization = await route.request().headerValue('authorization');
+    if (changed && authorization === 'Bearer overlay-test-credential')
+      return route.fulfill({ status: 403, contentType: 'application/json', body: '{"code":"not_authorized","correlation_id":null}' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: L02 });
+  });
+  await expect(page.locator('#label')).toHaveText('Running');
+  const shown: string[] = [];
+  page.on('console', (message) => message.text().startsWith('K07 ') && shown.push(message.text()));
+  await page.evaluate(() => {
+    const root = document.getElementById('overlay')!;
+    const report = () => console.log(`K07 ${root.dataset['state']} ${document.getElementById('label')?.textContent}`);
+    new MutationObserver(report).observe(root, { attributes: true, childList: true, characterData: true, subtree: true });
+    report();
+  });
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  await page.route(`${origin}/overlay/timer`, async (route) => {
+    await released;
+    return route.fallback();
+  });
+  // The first read was at 1000 ms, so the next tick is 1000 ms after the clock resumes.
+  await page.clock.resume();
+  const start = await page.evaluate(() => Date.now());
+  changed = true;
+  const after = await changeFragment(page, requests, replaced);
+  await page.waitForTimeout(1500);
+  // Every request since the change, whole: only the reload's document request.
+  const sent = await Promise.all(after().map(async (r) => [r.resourceType(), r.method(), r.url(), (await r.allHeaders())['authorization']]));
+  expect.soft(sent).toStrictEqual([['document', 'GET', `${origin}/overlay/timer`, undefined]]);
+  expect(shown.length).toBeGreaterThanOrEqual(1);
+  expect.soft(shown).toStrictEqual(shown.map(() => 'K07 shown Running'));
+  const from = after().length;
+  release();
+  const reads = () => after().slice(from).filter((r) => r.resourceType() === 'fetch');
+  await expect.poll(() => reads().length).toBeGreaterThanOrEqual(1);
+  await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
+  await expect(page.locator('#label')).toHaveText('Running');
+  expect((await page.evaluate(() => Date.now())) - start).toBeGreaterThanOrEqual(1500);
+  const authorizations = await Promise.all(reads().map(async (r) => [r.url(), (await r.allHeaders())['authorization']]));
+  expect(authorizations).toStrictEqual(authorizations.map(() => [`${origin}/api/v1/timer`, 'Bearer overlay-test-credential-2']));
 });
