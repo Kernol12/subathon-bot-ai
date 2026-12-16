@@ -274,6 +274,8 @@ struct Argon2id final : PasswordWork {
 };
 } // namespace
 std::shared_ptr<EnrollmentPolicy> unavailable_policy() { return std::make_shared<Refusing>(); }
+// Fail-closed stub for the recorded red (245.5).
+std::shared_ptr<EnrollmentPolicy> owner_policy() { return std::make_shared<Refusing>(); }
 std::shared_ptr<SecretOutput> unavailable_output() { return std::make_shared<Refusing>(); }
 std::shared_ptr<PasswordWork> argon2id_work() { return std::make_shared<Argon2id>(); }
 

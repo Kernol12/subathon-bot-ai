@@ -7,11 +7,14 @@
 // issuer, pipeline and console adapter over FAKE GE §2 producers (`Facts` below), and the E
 // rows also over #1266's real M1 input path (TK test grammar, the host's reservation port;
 // revised baseline 245.3), the simulated P15 producer and the testing seams of IE §5/E5:
-// "simulated" (GE G2, Z2). No row covers the username grammar or the password minimum (owner
-// item DM): the testing policy checks nothing, and E07, E11 and D02 wait for DM.
+// "simulated" (GE G2, Z2). The testing policy checks nothing; the §5 rules (owner decision DM,
+// revision 1, advisor 245.5) are covered by the real rows E07a-c, E11a-b and D02 and by E11c,
+// which binds the production policy.
 #include "../api_014/fixture.hpp"
 #include "identity_console.hpp"
 #include "identity_enrollment.hpp"
+
+#include <subathon/core/enrollment_policy.hpp>
 
 #include <subathon/server/testing/session_clock_host.hpp>
 
@@ -193,6 +196,7 @@ struct Enrollment {
     std::shared_ptr<Facts> facts = std::make_shared<Facts>();
     std::shared_ptr<id::SetupIssuer> issuer = std::make_shared<id::SetupIssuer>();
     std::shared_ptr<AnyPolicy> policy = std::make_shared<AnyPolicy>();
+    std::shared_ptr<id::EnrollmentPolicy> bound_policy = policy; // E11c binds the production one
     std::shared_ptr<TestOutput> output = std::make_shared<TestOutput>();
     std::shared_ptr<CountingWork> work = std::make_shared<CountingWork>();
     std::shared_ptr<id::SecretOutput> bound_output = output; // E13 binds the production one
@@ -204,8 +208,8 @@ struct Enrollment {
     QString path() const { return dir.filePath("console.sock"); }
     // `console`: also start the console adapter (C rows and E12).
     void start(bool console = true) {
-        owner =
-            std::make_shared<id::InitialOwner>(id::InitialOwner::Seams{policy, bound_output, work});
+        owner = std::make_shared<id::InitialOwner>(
+            id::InitialOwner::Seams{bound_policy, bound_output, work});
         r.input.username = "newuser";
         r.input.token = code_c1;
         r.real_input = true; // 245.3: the code/token reaches the job only on the real path
@@ -273,6 +277,17 @@ void refused_before_native(Enrollment &x, const char *where) {
     require(x.output->delivered.empty(), where);
     require(x.r.accounts() == seeded_accounts && x.r.credentials() == seeded_credentials, where);
 }
+// IE §5 rows: `n` copies of `s`, and U3 on the bytes of `p`.
+std::string times(std::size_t n, std::string_view s) {
+    std::string out;
+    for (std::size_t i = 0; i < n; ++i)
+        out += s;
+    return out;
+}
+bool password_ok(const std::string &p) {
+    return en::password_acceptable(std::as_bytes(std::span(p.data(), p.size())));
+}
+std::optional<std::string> key(std::string_view s) { return en::username_key(s); }
 } // namespace
 
 class Access001Tests : public QObject {
@@ -316,6 +331,79 @@ class Access001Tests : public QObject {
             require(c.has_value(), "A valid recovery code");
             require(en::selector_of(*c) == "0123AB", "Selector: the first 6 symbols");
             require(en::secret_of(*c) == "CDEFGHJKMNPQRSTVWXYZ", "Secret: the last 20 symbols");
+        });
+    }
+    // E07a (IE U1, U4): a username has 3-32 bytes; empty refuses. Real.
+    void E07a_username_length() {
+        scenario([] {
+            require(!key("ab").has_value(), "2 bytes: refused");
+            require(key("abc") == std::optional<std::string>("abc"), "3 bytes: accepted, key abc");
+            require(key(times(32, "a")) == std::optional(times(32, "a")),
+                    "32 bytes: accepted, key unchanged");
+            require(!key(times(33, "a")).has_value(), "33 bytes: refused");
+            require(!key("").has_value(), "Empty: refused");
+        });
+    }
+    // E07b (IE U1): the first byte is a letter or digit; '.', '_' and '-' only after it. Real.
+    void E07b_username_first_byte() {
+        scenario([] {
+            for (const char *s : {".abc", "_abc", "-abc"})
+                require(!key(s).has_value(), "A leading '.', '_' or '-': refused");
+            for (const char *s : {"1abc", "a.b_c-d", "abc-"})
+                require(key(s) == std::optional<std::string>(s), "Accepted, key equal to input");
+        });
+    }
+    // E07c (IE U1): a byte outside U1 refuses the whole input; nothing is trimmed or mapped,
+    // and a non-ASCII capital does not fold. Real.
+    void E07c_username_other_bytes() {
+        scenario([] {
+            for (const std::string s : {"ab c", "ab@c", "abc/", "abc\n",
+                                        "str\xc3\xa9"
+                                        "amer",
+                                        "\xc3\x84"
+                                        "bc"})
+                require(!key(s).has_value(), "A byte outside U1: refused");
+            require(key("abc").has_value(), "The valid twin is accepted");
+        });
+    }
+    // E11a (IE U3, U4): ASCII passwords, at least 8 characters and at most 1024 bytes. Real.
+    void E11a_password_length() {
+        scenario([] {
+            require(!password_ok(times(7, "a")), "7 characters: refused");
+            require(password_ok(times(8, "a")), "8 characters: accepted");
+            require(password_ok(times(1024, "a")), "1024 bytes: accepted");
+            require(!password_ok(times(1025, "a")), "1025 bytes: refused");
+            require(!password_ok(""), "Empty: refused");
+        });
+    }
+    // E11b (IE U3): characters are the bytes outside 0x80-0xBF, counted as received with no
+    // normalization; `é` = C3 A9, `e` + U+0301 = 65 CC 81. Real.
+    void E11b_password_multibyte() {
+        scenario([] {
+            const std::string e_acute = "\xc3\xa9", e_comb = "e\xcc\x81";
+            require(!password_ok(times(7, e_acute)),
+                    "7 x e-acute (7 characters, 14 bytes): refused");
+            require(password_ok(times(8, e_acute)),
+                    "8 x e-acute (8 characters, 16 bytes): accepted");
+            require(!password_ok(times(4, e_acute)),
+                    "4 x e-acute (4 characters, 8 bytes): refused");
+            require(password_ok(times(512, e_acute)), "512 x e-acute (1024 bytes): accepted");
+            require(!password_ok(times(512, e_acute) + "a"), "1025 bytes: refused");
+            require(password_ok(times(4, e_comb)),
+                    "4 x (e + U+0301) (8 characters, 12 bytes): accepted");
+            require(!password_ok(times(2, e_comb) + "ab"), "6 characters, 8 bytes: refused");
+            require(!password_ok(std::string(8, '\x80')), "8 bytes 0x80 (0 characters): refused");
+        });
+    }
+    // D02 (IE U2): only ASCII capitals fold; inputs that fold equal give one key. Real.
+    void D02_username_folding() {
+        scenario([] {
+            for (const char *s : {"Streamer", "STREAMER", "streamer"})
+                require(key(s) == std::optional<std::string>("streamer"), "One key `streamer`");
+            require(key("ABC") == std::optional<std::string>("abc"), "ABC: key abc");
+            require(key(times(32, "A")) == std::optional(times(32, "a")),
+                    "32 capitals: 32 lower-case bytes, length unchanged");
+            require(key("A.B_C-D") == std::optional<std::string>("a.b_c-d"), "A.B_C-D: a.b_c-d");
         });
     }
 
@@ -693,6 +781,42 @@ class Access001Tests : public QObject {
                         "No raw code in P7, P11, P13 or P14");
             }
             require(selectors.size() == 8, "8 distinct selectors");
+        });
+    }
+    // E11c (IE U3, U5, U6; GE L0, ER15): as E01 with the production EnrollmentPolicy binding.
+    // 7 bytes: refused after the selection; 8 bytes: as E01; 1025 bytes: refused by the host
+    // before the seam. Simulated.
+    void E11c_policy_data() {
+        QTest::addColumn<int>("length");
+        QTest::newRow("7") << 7;
+        QTest::newRow("8") << 8;
+        QTest::newRow("1025") << 1025;
+    }
+    void E11c_policy() {
+        QFETCH(int, length);
+        scenario([length] {
+            Enrollment x;
+            x.facts->control = live(code_c1, 0);
+            x.bound_policy = id::owner_policy();
+            x.r.input.password = std::string(static_cast<std::size_t>(length), 'p');
+            x.start(false);
+            if (length == 1025) {
+                auto p = x.r.peer();
+                require(std::holds_alternative<auth::AuthFailure>(
+                            x.r.begin_guarded(p, purpose("initial_owner").id)),
+                        "1025 bytes: the host refuses before the seam");
+                return refused_before_native(x, "1025 bytes: zero native calls, no change");
+            }
+            x.enroll(1000);
+            require(x.facts->count('e') >= 1, "The selection ran");
+            if (length == 7) {
+                require(x.output->reserved == 0, "7 bytes: E5 not reserved");
+                return refused_before_native(x, "7 bytes: refused, zero native calls, no change");
+            }
+            require(x.work->calls.load() == 9, "8 bytes: exactly 9 password primitives");
+            for (const char port : std::string_view("DEPRL"))
+                require(x.facts->count(port) == 1, "8 bytes: D, E, P, R and L once each");
+            require(x.output->delivered.size() == 1, "8 bytes: 8 codes delivered once");
         });
     }
     // E12 (spec: completion disables registration): after E01 the console issues. Simulated.

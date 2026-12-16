@@ -85,6 +85,8 @@ class EnrollmentPolicy {
 };
 // The production binding until the owner answers DM: always unavailable.
 std::shared_ptr<EnrollmentPolicy> unavailable_policy();
+// IE §5 U3, U5: the production binding (owner decision DM).
+std::shared_ptr<EnrollmentPolicy> owner_policy();
 
 // IE E5 (245.1 Q3): M1's secret output port. reserve() before any candidate; deliver() the
 // eight codes (8 x 26 symbols) once after a normal commit; release() at every end.
