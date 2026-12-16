@@ -45,6 +45,13 @@
         "text": "Save"
       }
     },
+    "configuration.changed_after_start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start."
+      }
+    },
     "connection.guidance.upgrade": {
       "parameters": {},
       "plural": null,

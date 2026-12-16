@@ -29,6 +29,7 @@ constexpr qsizetype maximum_file_bytes = 262'144;
 constexpr int maximum_depth = 16;
 constexpr std::size_t maximum_targets = 4096;
 constexpr std::size_t maximum_ref_bytes = 256;
+constexpr std::size_t maximum_callback_bytes = 2048;
 constexpr std::int64_t int64_max = std::numeric_limits<std::int64_t>::max();
 constexpr std::int64_t int64_min = std::numeric_limits<std::int64_t>::min();
 constexpr std::int64_t uint32_max = std::numeric_limits<std::uint32_t>::max();
@@ -166,6 +167,21 @@ std::optional<std::string> text(const Value *v, const std::string &path, Finding
 std::optional<std::string> reference(const Value *v, const std::string &path, Findings &findings) {
     auto out = text(v, path, findings);
     if (out && (out->empty() || out->size() > maximum_ref_bytes)) {
+        findings.invalid(path);
+        return std::nullopt;
+    }
+    return out;
+}
+
+// providers.twitch.installation_callback_url (revision 2): 1-2048 bytes, each 0x21-0x7E,
+// "https://" and at least one byte after it.
+std::optional<std::string> callback_url(const Value *v, const std::string &path,
+                                        Findings &findings) {
+    auto out = text(v, path, findings);
+    constexpr std::string_view scheme = "https://";
+    const auto visible = [](char c) { return c > 0x20 && c < 0x7f; };
+    if (out && (out->size() <= scheme.size() || out->size() > maximum_callback_bytes ||
+                !out->starts_with(scheme) || !std::all_of(out->begin(), out->end(), visible))) {
         findings.invalid(path);
         return std::nullopt;
     }
@@ -317,6 +333,11 @@ constexpr std::initializer_list<std::string_view> node_keys{"all",
                                                             "timer_lifecycle",
                                                             "countdown_phase",
                                                             "timer_transition"};
+// The optional keys of revision 2 (O1 draft, #1417); revision 1 names none of them.
+constexpr std::initializer_list<std::string_view> no_keys{};
+constexpr std::initializer_list<std::string_view> channel_key{"channel_id"};
+constexpr std::initializer_list<std::string_view> twitch_key{"twitch"};
+constexpr std::initializer_list<std::string_view> callback_key{"installation_callback_url"};
 constexpr std::initializer_list<std::string_view> cut_payloads{
     "activate_modifier", "extend_modifier", "terminate_modifier", "chat",     "announcement",
     "animation",         "timer_control",   "named_event",        "connector"};
@@ -394,12 +415,29 @@ class Decoder {
         return ok ? std::optional{out} : std::nullopt;
     }
 
-    std::optional<SettlementPolicy> providers(const Value *v, const std::string &path) {
-        const Object o(v, path, f_, {"streamelements"});
+    struct Providers {
+        SettlementPolicy settlement;
+        std::optional<std::string> channel_id;   // revision 2, optional
+        std::optional<std::string> callback_url; // revision 2, optional
+    };
+    // Revision 1 names only the settlement policy; revision 2 adds the optional channel_id and
+    // providers.twitch, in that key-table order.
+    std::optional<Providers> providers(const Value *v, const std::string &path, bool revision2) {
+        const Object o(v, path, f_, {"streamelements"}, {}, revision2 ? twitch_key : no_keys);
         const Object se(o.get("streamelements"), o.path("streamelements"), f_,
-                        {"settlement_policy"});
-        return spelling(se.get("settlement_policy"), se.path("settlement_policy"), f_,
-                        settlement_policies);
+                        {"settlement_policy"}, {}, revision2 ? channel_key : no_keys);
+        const auto settlement = spelling(se.get("settlement_policy"), se.path("settlement_policy"),
+                                         f_, settlement_policies);
+        if (!revision2)
+            return settlement ? std::optional{Providers{*settlement, {}, {}}} : std::nullopt;
+        auto channel = reference(se.get("channel_id"), se.path("channel_id"), f_);
+        const Object twitch(o.get("twitch"), o.path("twitch"), f_, {}, {}, callback_key);
+        auto callback = callback_url(twitch.get("installation_callback_url"),
+                                     twitch.path("installation_callback_url"), f_);
+        // An invalid optional value is a finding, so the file is refused before it is used.
+        return settlement
+                   ? std::optional{Providers{*settlement, std::move(channel), std::move(callback)}}
+                   : std::nullopt;
     }
 
     std::optional<ServerFileMilestones> milestones(const Value *v, const std::string &path) {
@@ -860,8 +898,9 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
         return refused(Refusal::missing_key, "revision");
     if (revision->kind != Kind::number || revision->text.find_first_of(".eE") != std::string::npos)
         return refused(Refusal::invalid_value, "revision");
-    if (revision->text != "1")
+    if (revision->text != "1" && revision->text != "2")
         return refused(Refusal::unsupported_value, "revision");
+    const bool revision2 = revision->text == "2";
 
     // Steps 5-8 over the whole file, in the order of the key table.
     Findings findings;
@@ -871,7 +910,7 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
         {"format", "revision", "currency", "timer", "providers", "milestones", "rules"});
     const auto currency = decoder.currency(root.get("currency"), "currency");
     const auto timer = decoder.timer(root.get("timer"), "timer");
-    const auto settlement = decoder.providers(root.get("providers"), "providers");
+    auto providers = decoder.providers(root.get("providers"), "providers", revision2);
     const auto milestones = decoder.milestones(root.get("milestones"), "milestones");
     Targets targets;
     if (timer)
@@ -881,22 +920,28 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
     const auto rules = decoder.rules(root.get("rules"), "rules", targets);
     if (const auto first = findings.first())
         return *first;
-    if (!currency || !timer || !settlement || !milestones || !rules)
+    if (!currency || !timer || !providers || !milestones || !rules)
         return refused(Refusal::invalid_value); // unreachable: every gap is a finding
 
-    // Step 9 under R.
+    // Step 9 under R = "server-file/" + revision + "/" + digest.
     const auto digest =
         QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString();
-    const auto reference = "server-file/1/" + digest;
+    const auto reference = "server-file/" + revision->text + "/" + digest;
     auto validated = validate_rules(reference, *rules);
     if (auto *unresolved = std::get_if<ServerFileUnresolved>(&validated))
         return std::move(*unresolved);
     auto &[configuration, document] = std::get<std::pair<RuleConfiguration, QByteArray>>(validated);
-    return ServerFileConfiguration{reference,           reference + "/file",
-                                   std::move(document), QByteArray(bytes.data(), bytes.size()),
-                                   *currency,           *timer,
-                                   *settlement,         *milestones,
-                                   configuration};
+    return ServerFileConfiguration{reference,
+                                   reference + "/file",
+                                   std::move(document),
+                                   QByteArray(bytes.data(), bytes.size()),
+                                   *currency,
+                                   *timer,
+                                   providers->settlement,
+                                   *milestones,
+                                   configuration,
+                                   std::move(providers->channel_id),
+                                   std::move(providers->callback_url)};
 }
 
 ServerFileResolution read_server_file(const QString &path) {
