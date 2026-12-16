@@ -950,8 +950,50 @@
         "required": ["disposition"],
         "additionalProperties": false
       },
-      "OwnerSetupRequest": {"not": {}},
-      "OwnerSetupResult": {"not": {}}
+      "OwnerSetupRequest": {
+        "type": "object",
+        "description": "Initial-owner setup (http-api-owner-setup-v1 section 2). Exactly three strings; no trusted flag, actor, role, account or invitation. Types, closed members and bounds only (advisor 974.1 Q3): the code grammar (identity-enrollment V5), the username rule (U1) and the password policy (U3) refuse later at their shipped points, all as 503 unavailable. maxLength counts characters and is the ceiling the decoded byte bounds imply; the byte bounds and raw token bounds of the route's JSON scan row are the decoder's.",
+        "properties": {
+          "setup_code": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Console-issued setup code, at most 256 decoded bytes; folded to upper case later."
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "Chosen username, at most 512 decoded bytes (reference scan row)."
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "The bytes of the decoded UTF-8 string exactly as received (974.1 Q6), at most 1024 decoded bytes; raw quoted token at most 3074 bytes. Never echoed."
+          }
+        },
+        "required": ["setup_code", "username", "password"],
+        "additionalProperties": false
+      },
+      "OwnerSetupResult": {
+        "type": "object",
+        "description": "The initial owner's 8 recovery codes, shown once (identity-enrollment V3, V4; http-api-owner-setup-v1 section 3). No session, account reference or username.",
+        "properties": {
+          "recovery_codes": {
+            "type": "array",
+            "minItems": 8,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}(?![\\s\\S])",
+              "description": "26 symbols of the Crockford alphabet 0123456789ABCDEFGHJKMNPQRSTVWXYZ."
+            }
+          }
+        },
+        "required": ["recovery_codes"],
+        "additionalProperties": false
+      }
     },
     "parameters": {
       "CorrelationId": {
