@@ -130,7 +130,6 @@ function setText(root, selector, text) {
 	if (element !== null && element.textContent !== text) element.textContent = text;
 }
 function runPage(page) {
-	addEventListener("hashchange", () => location.reload());
 	const root = document.getElementById("overlay");
 	if (root === null) return;
 	const options = {
@@ -142,6 +141,10 @@ function runPage(page) {
 		onChange: () => draw()
 	};
 	const poller = startPolling(location.hash, options);
+	addEventListener("hashchange", () => {
+		poller?.stop();
+		location.reload();
+	});
 	const draw = () => {
 		const state = poller === null ? { kind: "unavailable" } : poller.state;
 		const shown = state.kind === "shown" ? {

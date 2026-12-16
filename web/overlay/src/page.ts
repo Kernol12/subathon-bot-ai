@@ -23,10 +23,6 @@ export function setText(root: HTMLElement, selector: string, text: string): void
 }
 
 export function runPage<T, V>(page: PageOptions<T, V>): void {
-  // A replaced credential arrives as a new fragment, which a browser may apply without
-  // loading the page again (455.1 Q2). Reload, so that no running poller keeps the old
-  // credential and the new fragment is read on the load path like any other.
-  addEventListener('hashchange', () => location.reload());
   const root = document.getElementById('overlay');
   if (root === null) return;
   const options: PollOptions<T> = {
@@ -38,6 +34,14 @@ export function runPage<T, V>(page: PageOptions<T, V>): void {
     onChange: () => draw(),
   };
   const poller = startPolling(location.hash, options);
+  // A replaced credential arrives as a new fragment, which a browser may apply without
+  // loading the page again (455.1 Q2). Stop the poller first, so that the old page sends
+  // no read with the old credential while the reload is pending (R455-1, 455.2), then
+  // reload, so that the new fragment is read on the load path like any other.
+  addEventListener('hashchange', () => {
+    poller?.stop();
+    location.reload();
+  });
   const draw = () => {
     const state = poller === null ? ({ kind: 'unavailable' } as const) : poller.state;
     const shown: Shown<V> =
