@@ -66,7 +66,8 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   builds use `make -j4`; the sealed recipe in `tools/native_websocket_ci.py` keeps its
   own `--parallel 2`. Every `ctest` call in the `qt` job runs four tests at a time
   (`CTEST_PARALLEL_LEVEL`, #1300).
-- Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
+- Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0
+  (qtbase, qttools, qtdeclarative and the qtwebsockets add-on of the same build, #1347), ICU
   and libsodium archives by SHA-256, Boost 1.83 headers by package version, and the
   `qt` job's libglvnd packages (libgl-dev, libglx-dev, libopengl-dev, libegl1) by
   package version 1.7.0-1build1 from the noble Release pocket. Qt 6.12

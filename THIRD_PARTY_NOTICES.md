@@ -12,6 +12,7 @@ native profile's exact correction patches are tracked. System tools are not redi
 | libglvnd (libgl-dev, libglx-dev, libopengl-dev, libegl1) | OpenGL/EGL link libraries for Qt Gui in the CI `qt` job | Pinned Ubuntu noble Release-pocket 1.7.0-1build1 CI tested; MIT (Ubuntu copyright file lists per-file exceptions); no sources/binaries bundled |
 | libsodium | Passwords/credentials/backups | Selected; not integrated |
 | Qt Network (qtbase) and system OpenSSL | Production Twitch `HttpPort` (TWITCH-001c, #1118): outbound HTTPS/1.1 to id.twitch.tv and api.twitch.tv | Module of the required Qt >=6.12 base (advisor decision 1118.1); TLS through Qt's OpenSSL backend plugin, which loads the system OpenSSL library; loopback-tested only (local OpenSSL 4.1.1 with Qt 6.12.1); no sources/binaries bundled |
+| Qt WebSockets (add-on module) | Production outbound WebSocket client port for Twitch EventSub and StreamElements Astro (TWITCH-WS, #1347) | Owner decision DG = A, advisor decision 1347.1; CI uses the official Qt 6.12.0 qtwebsockets archive pinned by SHA-256 in the CI workflow, local qt6-websockets 6.12.1-1; TLS through the same Qt OpenSSL backend as the Qt Network row; LGPL-3.0 / GPL-2.0-or-later / GPL-3.0 as qtbase; loopback-tested only; no sources/binaries bundled |
 | QtKeychain | Linux remembered login | Selected; not integrated |
 | SQLite via Qt SQL | Durable state | SQLite ≥3.43.0 (`octet_length`, STORAGE-025); bounded Qt SQL writer/reader tested with disposable files; application schema/recovery remain pending |
 | React/TypeScript/Vite | Browser management/viewer | Selected; manifests await frontend foundation task |
@@ -61,14 +62,15 @@ all provider modules, complete ABI compatibility or license/source obligations f
 future distribution.
 
 Qt writer baseline CI selects official Qtbase 6.12.0 Linux x86-64 and its ICU73
-runtime archives, with SHA-256 verification in
+runtime archives, and the Qt WebSockets 6.12.0 add-on archive of the same build, with SHA-256
+verification in
 [the CI workflow](.github/workflows/ci.yml). No Qt/ICU binary is committed or
 redistributed by this repository. The downloaded archives retain their license
 material; release packaging must provide the complete applicable Qt/ICU/SQLite
 license and source/offer obligations before any distribution. The baseline uses
-Core, Sql and Test, and Network for the TWITCH-001c adapter suites (Qt's OpenSSL TLS backend
-plugin ships with qtbase and loads the runner's system OpenSSL), without changing the product
-minimum of Qt6.12.
+Core, Sql and Test, Network for the TWITCH-001c adapter suites (Qt's OpenSSL TLS backend
+plugin ships with qtbase and loads the runner's system OpenSSL), and WebSockets for the TWITCH-WS
+suite (#1347), without changing the product minimum of Qt6.12.
 
 ## Admitted isolated schema-validation developer dependencies
 
