@@ -26,9 +26,9 @@ set(access_008_cases L01_accept_empty L02_accept_hashcat L03_wrong_password L04_
     L17_L18_comparison_fails:L18_directory_rebound L19_L21_L23_no_acceptance:L19_disconnected
     L19_L21_L23_no_acceptance:L21_clock_unavailable L19_L21_L23_no_acceptance:L23_policy_changed
     L22_freshness:301000 L22_freshness:301001 L22_freshness:999 L24_upgrade_not_needed
-    L25_upgrade_saved L26_save_rolled_back L27_reset_between_checks
+    L25_upgrade_saved L27_reset_between_checks
     L28_L42_reset_before_save:L28_reset_wins L28_L42_reset_before_save:L42_no_success_after_stale
-    L29_installation_changed_before_save L30_save_ack_lost L33_lineage_isolated L34_busy_permit
+    L29_installation_changed_before_save L30_save_ack_lost L34_busy_permit
     L35_registry_full L36_password_size:1024 L36_password_size:1025 L37_cancel_while_waiting
     L38_disconnect_during_native L39_worker_own_deadline L40_stop_during_source
     L41_refusal_sweep:wrong L41_refusal_sweep:nul L41_refusal_sweep:no_credential

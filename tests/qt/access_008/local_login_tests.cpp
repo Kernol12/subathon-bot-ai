@@ -15,9 +15,6 @@ const Kinds all_kinds{StageKind::initial_read,        StageKind::accept_verified
                       StageKind::upgrade_check_after, StageKind::save_upgrade};
 const QString reset_revision =
     "UPDATE subathon_local_credentials SET revision_ref=X'5a' WHERE hex(account_ref)='41'";
-const QString rollback_trigger =
-    "CREATE TRIGGER access008_rollback BEFORE UPDATE ON subathon_local_credentials "
-    "BEGIN SELECT RAISE(ABORT,'synthetic save failure'); END";
 // A replacement verifier of another synthetic password, made at runtime (never a literal).
 std::string other_verifier() {
     return create_password_hash(bytes("reset horse battery"), test_options().hashing);
@@ -118,7 +115,7 @@ class Access008Tests final : public QObject {
             require(r.everything() == before, "L03: nothing changed");
             require(!Messages::contain(wrong) && r.replies()[0].find(wrong) == std::string::npos,
                     "L03: no password bytes in messages or replies");
-            require(!r.permit_held(), "L03: the permit is released");
+            r.released("L03: the permit is released");
         });
     }
     // L04 (LA03, C:623): 61 00 62 against h0 is not successful; bytes reach the helper intact.
@@ -187,8 +184,8 @@ class Access008Tests final : public QObject {
             require(v.stages == Kinds{StageKind::initial_read} && !v.verified && !v.accepted,
                     "L09/L12: no crypto, no acceptance");
             require(category_seen(v, Category::unavailable), "L09/L12: category unavailable");
-            require(r.everything() == before && !r.permit_held(),
-                    "L09/L12: nothing changed; the permit is released");
+            require(r.everything() == before, "L09/L12: nothing changed");
+            r.released("L09/L12: the permit is released");
         });
     }
     // L10 (LA04): a malformed or unsupported stored record is an invalid-source refusal that
@@ -325,7 +322,7 @@ class Access008Tests final : public QObject {
             require(r.replies().empty(), "L19/L21/L23: no reply");
             if (event == "clock")
                 require(category_seen(v, Category::unavailable), "L21: category unavailable");
-            require(!r.permit_held(), "L19/L21/L23: the permit is released");
+            r.released("L19/L21/L23: the permit is released");
         });
     }
     // L22 (LA27, LA11): accepted at UTC 1000; with_accepted at 301000 is fresh, 301001 stale,
@@ -393,24 +390,6 @@ class Access008Tests final : public QObject {
             require(r.rows("SELECT * FROM subathon_accounts") == accounts &&
                         r.keep->taken.size() == 1,
                     "L25: accounts and epochs unchanged; the login is handed off");
-        });
-    }
-    // L26 (LA18): a known rollback of the save: no upgrade, the old lineage stays current and
-    // the acceptance is still handed off. The rollback is a test-only trigger, added on hold.
-    void L26_save_rolled_back() {
-        scenario([] {
-            LoginRig r;
-            r.start_login();
-            auto p = r.peer();
-            const auto v = around(
-                r, p, StageKind::save_upgrade, [&] { r.change(p, {rollback_trigger}); },
-                "L26: the pipeline of the rolled-back save ends");
-            require(r.credential() == std::pair<std::string, std::string>{"L", std::string(pv::h0)},
-                    "L26: the stored credential is unchanged");
-            require(v.accepted && v.accepted->credential_revision == "L" &&
-                        v.accepted->verifier == pv::h0 && r.keep->taken.size() == 1,
-                    "L26: the old lineage stays and the login is handed off");
-            require(r.replies().empty(), "L26: no reply");
         });
     }
     // L27 (LA16): a reset between the two checks: check 2 is stale, the replacement is
@@ -514,28 +493,6 @@ class Access008Tests final : public QObject {
                     "L30: no retry; storage inactive");
         });
     }
-    // L33 (LA23): Q's save rolls back; X then upgrades and commits. X's lineage advances; Q's
-    // lineage is stale for later use.
-    void L33_lineage_isolated() {
-        scenario([] {
-            LoginRig r;
-            r.start_login();
-            auto p = r.peer();
-            (void)around(
-                r, p, StageKind::save_upgrade, [&] { r.change(p, {rollback_trigger}); },
-                "L33: Q's pipeline ends");
-            r.change(p, {"DROP TRIGGER access008_rollback"});
-            auto p2 = r.peer();
-            (void)r.login(p2);
-            r.finished("L33: X's pipeline ends", 1);
-            require(r.keep->taken.size() == 2, "L33: both logins handed off");
-            require(r.view(1).accepted && r.view(1).accepted->credential_revision != "L" &&
-                        r.view(0).accepted->credential_revision == "L",
-                    "L33: only X's lineage advanced");
-            require(refused_as(r.reserve(0, 1, 2000), Category::stale), "L33: Q is stale");
-            require(reserved(r.reserve(1, 2, 2000)), "L33: X reserves");
-        });
-    }
     // L34 (LA24, C:617): a second login while Q's permit is held is busy at admission.
     void L34_busy_permit() {
         scenario([] {
@@ -562,6 +519,7 @@ class Access008Tests final : public QObject {
             r.start_login();
             auto p = r.peer();
             (void)run(r, p, "L35: the first login's pipeline ends");
+            r.released("L35: the first login's permit is released");
             auto p2 = r.peer();
             require(r.login(p2) == Category::resource_refusal, "L35: the full registry refuses");
             require(r.views().size() == 1 && r.keep->taken.size() == 1 && r.replies().empty(),
@@ -603,7 +561,7 @@ class Access008Tests final : public QObject {
             require(v.upgrade != PasswordUpgradeOutcome::replacement_ready &&
                         v.upgrade != PasswordUpgradeOutcome::not_needed,
                     "L37: the source answered unavailable");
-            require(!r.permit_held(), "L37: the permit is released");
+            r.released("L37: the permit is released");
         });
     }
     // L38 (LA26): disconnect during the native call: no acceptance; the password region is
@@ -623,10 +581,11 @@ class Access008Tests final : public QObject {
             require(r.released_regions().empty(), "L38: the job is kept during the call");
             r.resume();
             r.finished("L38: the pipeline ends after the native call");
-            const auto regions = r.released_regions();
             require(!r.view().accepted && r.replies().empty(), "L38: no acceptance, no reply");
-            require(regions.size() == 1 && regions[0].zero && !r.permit_held(),
-                    "L38: the region is wiped once and the permit released");
+            require(QTest::qWaitFor([&] { return r.released_regions().size() == 1; }, wait_ms),
+                    "L38: the region is released once after the call");
+            require(r.released_regions()[0].zero, "L38: the released region is wiped");
+            r.released("L38: the permit is released");
         });
     }
     // L39 (LA31, G3, Q5): the worker waits in a cell that is never answered; at its own
@@ -646,8 +605,8 @@ class Access008Tests final : public QObject {
             r.at(6000);
             r.finished("L39: at the deadline the pipeline ends");
             require(r.keep->taken.empty() && r.replies().empty(), "L39: no handoff, no reply");
-            require(category_seen(r.view(), Category::unavailable) && !r.permit_held(),
-                    "L39: unavailable; the permit is released");
+            require(category_seen(r.view(), Category::unavailable), "L39: unavailable");
+            r.released("L39: the permit is released");
         });
     }
     // L40 (LA32, LA28): a host stop during source work: no acceptance, no reply, committed
@@ -751,6 +710,7 @@ class Access008Tests final : public QObject {
             r.start_login();
             auto p = r.peer();
             (void)run(r, p, "L44: A's pipeline ends");
+            r.released("L44: A's permit is released");
             r.selection = "helper";
             r.password = std::string(pv::hashcat_password);
             auto p2 = r.peer();

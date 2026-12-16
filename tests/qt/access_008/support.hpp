@@ -192,9 +192,12 @@ struct LoginRig : AuthRig {
     void resume() { Access::release(*owner); }
     // Every reply handed to the transport, taken once on IO, as bytes.
     const std::vector<std::string> &replies() {
-        transport->on_io([] {}); // the IO queue runs every posted handoff first
+        // After a host stop the IO owner is joined: no IO step; a reply there is unreadable.
+        const bool io = !transport->joined();
+        if (io)
+            transport->on_io([] {}); // the IO queue runs every posted handoff first
         for (auto i = taken_replies.size(); i < transport->handoffs.load(); ++i)
-            taken_replies.push_back(transport->on_io([&] {
+            taken_replies.push_back(!io ? std::string() : transport->on_io([&] {
                 return text(success(transport->replies[i]->take(), "IO reply take").bytes);
             }));
         return taken_replies;
@@ -249,6 +252,11 @@ struct LoginRig : AuthRig {
     // Live auth requests and whether the permit is held (C:329-338).
     std::uint64_t live_requests() const { return inspect_auth().requests; }
     bool permit_held() const { return inspect_auth().permit_held; }
+    // The host releases the permit in its sweep after the last borrow returned
+    // (api_host_auth.cpp AuthJob::Impl, host_wake): a bounded wait.
+    void released(const char *where) {
+        require(QTest::qWaitFor([&] { return !permit_held(); }, wait_ms), where);
+    }
 };
 inline QStringList credential_sql(std::string_view account_hex, std::string_view verifier) {
     QByteArray hex = QByteArray(verifier.data(), qsizetype(verifier.size())).toHex();
