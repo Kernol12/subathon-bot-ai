@@ -145,6 +145,11 @@ class StartupProfileRegistry {
                                                          const QByteArray &cursor) = 0;
 };
 
+// The CUT1 bytes the owner retains as a source's cut (StartupSource::cut) for an observation:
+// the boundary and the cut, not the request. A profile's qualify_live_item may compare a
+// retained cut with them (#1348, advisor decision 1348.1 Q4).
+[[nodiscard]] QByteArray encode_cut(const CutObservation &);
+
 // Owner-issued opaque values. Request echoes cannot stand in for these.
 class PreparedStartupIntent;
 class QualifiedFirstCut;

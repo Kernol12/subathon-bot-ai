@@ -153,6 +153,12 @@ QByteArray cut_document(const CutObservation &observed) {
            frame(cut.position_namespace) + frame_optional(cut.position) +
            frame(cut.qualified_generation) + frame(cut.proof);
 }
+} // namespace
+
+// Declared in connector_intake_start.hpp (#1348, 1348.1 Q4): the encoder above, unchanged.
+QByteArray encode_cut(const CutObservation &observed) { return cut_document(observed); }
+
+namespace {
 
 auto decode_cut(const QByteArray &bytes) {
     return decoded(bytes, [](Decoder &reader) {

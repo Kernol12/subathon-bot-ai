@@ -2,9 +2,10 @@
 #pragma once
 // TWITCH-002 (#335): offline normalizer for Twitch EventSub notification messages.
 // Pure: no socket, credential, clock, Qt or durable state. #341 passes each text frame of
-// an acknowledged WebSocket session and maps an Event to connector_intake::Item (key,
-// identifier namespace/identifier, facts, evidence, award_class, disjointness_proof,
-// normalized). Deduplication, overlap and credit stay with connector intake (API-006).
+// an acknowledged WebSocket session; twitch_intake::to_item (#1348) maps an Event to
+// connector_intake::Item (key, identifier namespace/identifier, facts, evidence, award_class,
+// disjointness_proof, normalized). Deduplication, overlap and credit stay with connector
+// intake (API-006).
 //
 // The member names below are contracted from Twitch's EventSub documentation (spec
 // l.787-789, S1/S3) as read at plan time. They are not observed; #342 verifies them live.
