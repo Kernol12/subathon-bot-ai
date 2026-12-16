@@ -67,6 +67,21 @@ constexpr auto basis_filter =
     "original_scope=? AND original_operation=? AND original_ordinal=? AND kind=?";
 
 FinancialWorkReply refused(D disposition) { return {disposition, std::monostate{}}; }
+
+// Eligibility Correction 1 refund acceptance (advisor 1046.4): a clear gate, or an unresolved
+// gate admitted under its captured policy or scoped decision (refund_coverage_unverified with
+// accept_provider_settlement or accept_labelled_completion), meets the settlement precondition.
+bool settlement_met(const core::ContributionConditions &c) {
+    if (c.settlement == core::SettlementGate::clear)
+        return true;
+    const auto &a = c.settlement_admission;
+    if (a.reason != core::UnresolvedSettlementReason::refund_coverage_unverified)
+        return false;
+    return a.policy == core::SettlementPolicy::accept_provider_settlement ||
+           (a.policy == core::SettlementPolicy::require_settlement_review && a.review_decision &&
+            a.review_decision->choice ==
+                core::SettlementReviewChoice::accept_labelled_completion);
+}
 bool same(const ApplicationOperationKey &a, const ApplicationOperationKey &b) {
     return a.operation_scope == b.operation_scope && a.operation_ref == b.operation_ref;
 }
@@ -1317,7 +1332,7 @@ FinancialWorkReply accept_refund(const SqliteWorkSession &s, const FinancialRefu
         original.captured.event.facts.money != support->original_facts.money ||
         !contribution.state.conditions.valuation.monetary ||
         contribution.state.conditions.valuation.original_money != support->original_facts.money ||
-        contribution.state.conditions.settlement != core::SettlementGate::clear ||
+        !settlement_met(contribution.state.conditions) ||
         contribution.state.payment_evidence != core::PaymentEvidence::confirmed)
         return refused(D::invalid_financial_input);
 

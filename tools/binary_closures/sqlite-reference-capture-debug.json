@@ -218,6 +218,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/acct_009/server_acct_009_stage1": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/acct_012/server_acct_012_codec_settlement": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/acct_012/server_acct_012_modifier_budget_settlement": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/acct_012/server_acct_012_reader_controls": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/acct_012/server_acct_012_reference_settlement": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/acct_012/server_acct_012_refund_settlement": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/acct_012/server_acct_012_status_settlement": "qt-sql-test",

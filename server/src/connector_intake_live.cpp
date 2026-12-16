@@ -292,7 +292,10 @@ Status state_status(const core::ContributionState &state) {
     const auto blockers = core::assess_contribution_eligibility(state).blockers;
     if (blockers.contains(core::ContributionBlocker::review_pending))
         return Status::pending_review;
-    if (blockers.contains(core::ContributionBlocker::record_only_policy))
+    // C1046-STATUS: pending_review takes precedence over settlement_record_only, as over
+    // record_only_policy.
+    if (blockers.contains(core::ContributionBlocker::record_only_policy) ||
+        blockers.contains(core::ContributionBlocker::settlement_record_only))
         return Status::record_only;
     return Status::committed;
 }

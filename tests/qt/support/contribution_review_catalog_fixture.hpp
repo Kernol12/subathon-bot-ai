@@ -245,6 +245,13 @@ class CatalogFile {
                CatalogState::current, 18, 18, 18);
     }
 
+    // v26 (#1046): an empty file for the fresh-store entry, which refuses any non-empty head.
+    struct Empty {};
+    explicit CatalogFile(Empty, StorageLimits limits = finance::limits()) {
+        require(directory_.isValid(), "Disposable SQLite directory exists");
+        open(limits);
+    }
+
     void advance_literal() {
         report(migrate(writer(), request(MigrationMode::advance, literal_v19())),
                CatalogState::current, 19, 19, 1);

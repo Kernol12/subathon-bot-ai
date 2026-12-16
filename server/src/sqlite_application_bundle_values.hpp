@@ -142,6 +142,15 @@ inline void validate_contribution(const core::ContributionState &s, const Sqlite
                                !bounded(a.review_decision->decision_ref, l.reference_bytes) ||
                                !bounded(a.review_decision->actor_ref, l.reference_bytes))))
         invalid(Input::invalid_contribution);
+    // C1046-L: each settlement reference within reference_bytes; never clear with coverage.
+    const auto &t = c.settlement_admission;
+    if (!enum_in(t.policy, 2) || !enum_in(t.reason, 1) || !bounded(t.policy_ref, l.reference_bytes) ||
+        (t.review_decision && (!enum_in(t.review_decision->choice, 1) ||
+                               !bounded(t.review_decision->decision_ref, l.reference_bytes) ||
+                               !bounded(t.review_decision->actor_ref, l.reference_bytes))) ||
+        (c.settlement == core::SettlementGate::clear &&
+         t.reason == core::UnresolvedSettlementReason::refund_coverage_unverified))
+        invalid(Input::invalid_contribution);
 }
 inline void validate_exact(const Exact &value, const SqliteBundleLimits &l) {
     const auto numerator = boost::multiprecision::numerator(value).str();
@@ -423,6 +432,18 @@ inline void count_bytes(ByteCount &n, const core::ContributionConditions &c) {
         n.add(1);
         count_bytes(n, a.review_decision->decision_ref);
         count_bytes(n, a.review_decision->actor_ref);
+    }
+    // C1046-L: a non-default settlement admission (its side row) adds 2 enum bytes (policy,
+    // reason) and policy_ref, plus 1 and both references for a decision; the default adds none.
+    const auto &t = c.settlement_admission;
+    if (t == core::SettlementAdmission{})
+        return;
+    n.add(2);
+    count_bytes(n, t.policy_ref);
+    if (t.review_decision) {
+        n.add(1);
+        count_bytes(n, t.review_decision->decision_ref);
+        count_bytes(n, t.review_decision->actor_ref);
     }
 }
 inline void count_bytes(ByteCount &n, const core::ContributionState &v) {
