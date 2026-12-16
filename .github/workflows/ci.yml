@@ -2055,7 +2055,7 @@ jobs:
           test "$count" = 36 || { echo "Expected exactly 36 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
-        # 56 rows, one process each: the local-login owner of the sign_in purpose on the API-013
+        # 57 rows, one process each: the local-login owner of the sign_in purpose on the API-013
         # host rig. Built with SUBATHON_BUILD_ACCESS_008_TESTS and API-013's option.
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
@@ -2065,7 +2065,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^access-008$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 56 || { echo "Expected exactly 56 ACCESS-008 tests, found $count"; exit 1; }
+          test "$count" = 57 || { echo "Expected exactly 57 ACCESS-008 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and
