@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Playwright rows of 451.1: T02 and P01 (one render per built page), C01 (the 1 s
 // cadence), C02 (request shape and header), C06 (fragment read) and C08 (no subresource,
-// referrer meta), plus C03 for a redirect, which only a real Fetch can show (R451-2).
+// referrer meta), plus C03 for a redirect, which only a real Fetch can show (R451-2),
+// and K01–K06 (#455, 455.1): a page follows a replaced credential in its fragment.
 // Each test serves a tracked output/ page and the fake poll answers on
 // one synthetic origin through page.route; page.clock drives time.
 import { expect, test, type Page, type Request, type Route } from '@playwright/test';
@@ -138,4 +139,101 @@ test('C03 a redirect is unavailable at once and is never followed', async ({ pag
     ['fetch', `${origin}/api/v1/timer`],
     ['fetch', `${origin}/api/v1/timer`],
   ]);
+});
+
+// K01–K06 (#455, 455.1): the owner replaces the credential and the OBS browser source
+// gets the new link, which differs only in the fragment. Whether OBS reloads or
+// navigates in place is unknown, so the rows change the fragment in place.
+const replaced = '#credential=overlay-test-credential-2';
+
+// Changes the fragment in place and returns the requests the page makes from then on.
+async function changeFragment(page: Page, requests: Request[], hash: string) {
+  const from = requests.length;
+  await page.evaluate((next) => {
+    location.hash = next;
+  }, hash);
+  return () => requests.slice(from);
+}
+
+for (const name of ['timer', 'progress'] as const) {
+  test(`K${name === 'timer' ? '01' : '02'} ${name}: reads follow the replaced credential`, async ({ page }) => {
+    const { requests } = await open(page, name, fragment);
+    await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
+    const after = await changeFragment(page, requests, replaced);
+    const readsAfter = () => after().filter((r) => r.url() === `${origin}${pages[name].read}`);
+    // At least one read follows at once, before the fake clock moves at all.
+    await expect.poll(() => readsAfter().length).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
+    if (name === 'timer') {
+      await expect(page.locator('#label')).toHaveText('Running');
+      await expect(page.locator('#digits')).toHaveText('1:00:00');
+    } else {
+      await expect(page.locator('#fill')).toHaveAttribute('style', 'width: 50%;');
+      await expect(page.locator('#percent')).toHaveText('50%');
+      await expect(page.locator('#remaining')).toHaveText('500 points to go');
+    }
+    const before = readsAfter().length;
+    await page.clock.runFor(1000);
+    await expect.poll(() => readsAfter().length).toBe(before + 1);
+    const authorizations = await Promise.all(readsAfter().map(async (r) => (await r.allHeaders())['authorization']));
+    expect(authorizations).toStrictEqual(authorizations.map(() => 'Bearer overlay-test-credential-2'));
+  });
+}
+
+test('K03 a revoked credential is unavailable, then the replaced one is shown', async ({ page }) => {
+  let oldReads = 0;
+  const { requests } = await open(page, 'timer', fragment, async (route) => {
+    const authorization = await route.request().headerValue('authorization');
+    if (authorization === 'Bearer overlay-test-credential-2' || ++oldReads === 1)
+      return route.fulfill({ status: 200, contentType: 'application/json', body: L02 });
+    return route.fulfill({
+      status: 403,
+      contentType: 'application/json',
+      body: '{"code":"not_authorized","correlation_id":null}',
+    });
+  });
+  await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
+  await page.clock.runFor(1000);
+  await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'unavailable');
+  await expect(page.locator('#digits')).toHaveText('');
+  await changeFragment(page, requests, replaced);
+  await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
+  await expect(page.locator('#label')).toHaveText('Running');
+});
+
+for (const [row, hash] of [
+  ['K04', '#credential='],
+  ['K05', '#scene=main'],
+] as const) {
+  test(`${row} a change to fragment "${hash}" is unavailable and sends no read`, async ({ page }) => {
+    const { requests } = await open(page, 'timer', fragment);
+    await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
+    const after = await changeFragment(page, requests, hash);
+    await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'unavailable');
+    await expect(page.locator('#label')).toHaveText('Unavailable');
+    await expect(page.locator('#digits')).toHaveText('');
+    await page.clock.runFor(3000);
+    await page.waitForTimeout(200);
+    expect(after().filter((r) => r.url() === `${origin}/api/v1/timer`).length).toBe(0);
+  });
+}
+
+test('K06 after a change no request carries a credential in its URL, referer or cookie', async ({ page }) => {
+  const { requests } = await open(page, 'timer', fragment);
+  await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
+  const after = await changeFragment(page, requests, replaced);
+  await expect.poll(() => after().filter((r) => r.resourceType() === 'fetch').length).toBeGreaterThanOrEqual(1);
+  await page.clock.runFor(1000);
+  await expect.poll(() => after().filter((r) => r.resourceType() === 'fetch').length).toBeGreaterThanOrEqual(2);
+  // The reload's document request and the reads, each checked whole: no query, no
+  // fragment, no referer and no cookie.
+  const seen = await Promise.all(
+    after().map(async (r) => {
+      const headers = await r.allHeaders();
+      return { type: r.resourceType(), url: r.url(), referer: headers['referer'], cookie: headers['cookie'] };
+    }),
+  );
+  expect(seen[0]).toStrictEqual({ type: 'document', url: `${origin}/overlay/timer`, referer: undefined, cookie: undefined });
+  for (const request of seen.slice(1))
+    expect(request).toStrictEqual({ type: 'fetch', url: `${origin}/api/v1/timer`, referer: undefined, cookie: undefined });
 });
