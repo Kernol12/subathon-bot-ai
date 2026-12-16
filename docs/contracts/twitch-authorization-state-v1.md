@@ -101,8 +101,9 @@ kind beside the session path above, which is unchanged:
   invocation.
 - `submit_application` and the broadcaster `begin_authorization` have overloads that take it in place of a
   `SessionBinding`. For them that entitlement is the authority: no `AuthorityPort` call, account, session or §10
-  decision is involved, and a console caller is never `denied`. #1303 cuts freshness, so the entitlement also takes
-  the place of fresh authentication in first setup and credential change (§4).
+  decision is involved, and a console caller is never `denied`. Fresh authentication (spec l.353) is a property of a
+  session's sign-in, and a console caller holds no session. As for console issuance (guarded-enrollment-recovery G3,
+  IE C2), the per-invocation entitlement is the console caller's authority in first setup and credential change (§4).
 - A console unit is staged without a `UnitAuthority` while the caller holds its `ConsoleOperator` for the whole call.
   Its `committed` result carries no decision, as for every unit without authority (C333-STAGE).
 - Its audit fact names the fixed nonsecret `principal_ref` `console-operator` and `decision_ref`
