@@ -55,11 +55,11 @@ enum class Category : std::uint8_t {
 // (585.2 scope item 8), so tests can lower the desired cost.
 struct LoginOptions {
     PasswordHashingOptions hashing;
-    std::size_t slots = 64;                // LA l.172 registry slots
-    std::uint64_t deadline_ms = 30000;     // LA l.269 pipeline resource deadline (Q5)
-    std::int64_t freshness_ms = 300000;    // LA l.391 inclusive UTC age
-    std::uint64_t retention_ms = 300000;   // LA l.393 elapsed retention cutoff
-    std::chrono::milliseconds wake{20};    // the worker's bounded status check (Q5)
+    std::size_t slot_count = 64;         // LA l.172 registry slots
+    std::uint64_t deadline_ms = 30000;   // LA l.269 pipeline resource deadline (Q5)
+    std::int64_t freshness_ms = 300000;  // LA l.391 inclusive UTC age
+    std::uint64_t retention_ms = 300000; // LA l.393 elapsed retention cutoff
+    std::chrono::milliseconds wake{20};  // the worker's bounded status check (Q5)
 };
 
 enum class Validity : std::uint8_t { live, invalidated, poisoned };
@@ -113,9 +113,10 @@ struct AttemptView {
     std::vector<Category> categories;    // internal decisions, in order
     unsigned refusals = 0;               // finish_auth(refusal) calls the host accepted
     bool verified = false;               // the worker's native verify returned verified
+    bool native_held = false;            // the worker waits at the hold_native pause point
     std::optional<AcceptanceView> accepted;
     std::optional<PasswordUpgradeOutcome> upgrade;
-    bool done = false; // Q ended and the worker returned
+    bool done = false; // the pipeline ended (Q ended or handed off) and the worker returned
 };
 
 class LocalLoginOwner final : public auth::AuthStageDispatcher {

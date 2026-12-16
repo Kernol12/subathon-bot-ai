@@ -689,6 +689,12 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
                 subathon_sqlite_permission_graph)
             subathon_target_options(subathon_identity_enrollment)
         endif()
+        # ACCESS-008 (#585): the local-login owner of the sign_in purpose (local_login.hpp);
+        # #1306 composes it into AuthHost.
+        add_library(subathon_local_login STATIC EXCLUDE_FROM_ALL src/local_login.cpp)
+        target_link_libraries(subathon_local_login PUBLIC subathon_api_host_auth
+            subathon_password_hashing Qt6::Core PRIVATE Sodium::Sodium)
+        subathon_target_options(subathon_local_login)
     endif()
 endif()
 
