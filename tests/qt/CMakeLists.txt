@@ -117,6 +117,10 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     endif()
     if(SUBATHON_BUILD_API_014_STAGE1)
         add_subdirectory(api_014)
+        # ACCESS-001 (#245): the identity-enrollment rows on the same rig.
+        if(TARGET subathon_identity_enrollment)
+            add_subdirectory(access_001)
+        endif()
     endif()
 
     add_executable(server_session_clock_acceptance session_clock_tests.cpp)

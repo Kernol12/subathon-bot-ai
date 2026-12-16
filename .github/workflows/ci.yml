@@ -1999,6 +1999,19 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 584 || { echo "Expected exactly 584 API-014 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success ACCESS-001 identity enrollment acceptance (#245)
+        # 45 rows, one process each. The console rows bind a Unix socket under TMPDIR, whose
+        # path must stay under the 107-byte sun_path limit; RUNNER_TEMP is short enough.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^access-001$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
+          run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and
         # 17 foundation cases, one process each.

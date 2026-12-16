@@ -947,6 +947,7 @@ struct GuardedCompletionScope final : GuardedCompletion {
     explicit GuardedCompletionScope(GuardedRecord &s) : st(s) {}
     AuthResult<Admitted> finish_auth(ReplyKind, OwnedReply) override;
     AuthResult<std::uint64_t> try_stage(GuardedStage, std::span<const std::byte>) override;
+    AuthResult<Admitted> finish_console(const ConsoleOutput &) override;
 };
 // One guarded stage (GE G9): one host-internal Engine record forwarding exactly one unit.
 struct GuardedRecord final : StageCore {
@@ -1161,8 +1162,8 @@ AuthResult<Admitted> GuardedCompletionScope::finish_auth(ReplyKind, OwnedReply r
         if (q.state != RequestState::live)
             return AuthFailure::invalid_completion; // once only
         if (q.console) {
-            // G4/T3: console output leaves only through its own sink lease, which the console
-            // adapter (ACCESS-001/005) supplies; none exists, so nothing is published.
+            // G4/T3, identity C6: console output leaves only through finish_console into its
+            // own invocation's sink; finish_auth publishes nothing for a console original.
             end_locked(q, AuthFailure::unavailable);
             return AuthFailure::unavailable;
         }
@@ -1191,6 +1192,49 @@ AuthResult<std::uint64_t> GuardedCompletionScope::try_stage(GuardedStage g,
     if (!live)
         return AuthFailure::invalid_completion;
     return post_guarded(st.s, st.q, g, payload);
+}
+
+// identity C6 (#245): the console counterpart of finish_auth. It ends a console original
+// finished and writes its output once into the invocation's sink, outside the host lock and
+// with no transport handoff. A setup code needs the final comparing stage; `owner_exists` any
+// comparing stage. A network original, a lost invocation or a missing sink is unavailable.
+AuthResult<Admitted> GuardedCompletionScope::finish_console(const ConsoleOutput &out) {
+    if (!on(thread))
+        return AuthFailure::wrong_thread;
+    if (!live)
+        return AuthFailure::invalid_completion;
+    const auto e = st.s->engine.lock();
+    if (!e)
+        return AuthFailure::unavailable;
+    std::shared_ptr<ConsoleSink> sink;
+    {
+        std::lock_guard lock(e->host_mutex());
+        auto &q = *st.q;
+        if (q.state != RequestState::live)
+            return AuthFailure::invalid_completion; // once only
+        if (!q.console)
+            return AuthFailure::unavailable;
+        const bool setup = out.kind == ConsoleOutput::Kind::setup_code;
+        const bool known = setup || out.kind == ConsoleOutput::Kind::owner_exists;
+        if (!known || !st.comparing || st.failed || (setup && !st.final)) {
+            end_locked(q, AuthFailure::invalid_completion);
+            return AuthFailure::invalid_completion;
+        }
+        if (e->host_stopping()) {
+            end_locked(q, AuthFailure::stopping);
+            return AuthFailure::stopping;
+        }
+        if (!q.invocation || !q.invocation->live.load() || !q.invocation->sink ||
+            q.invocation->written.exchange(true)) {
+            end_locked(q, AuthFailure::unavailable);
+            return AuthFailure::unavailable;
+        }
+        sink = q.invocation->sink;
+        end_locked(q, std::nullopt, RequestState::finished);
+    }
+    if (!sink->write(out))
+        return AuthFailure::unavailable;
+    return Admitted{};
 }
 
 const GuardedRow &GuardedExecution::row() const { return *guarded_row(*st.q->guarded); }
@@ -2130,6 +2174,25 @@ AuthResult<AuthRequestHandle> AuthHost::try_begin_console(ConsoleIssuerScope &sc
     h->owner = s->owner;
     return AuthRequestHandle(std::move(h));
 }
+// identity C4/C5 (#245): a fresh invocation record holding the adapter's sink; a null sink
+// gives an ended record, so its scope admits nothing.
+AuthHost::ConsoleGrant AuthHost::console_invocation(const ConsoleAdapterKey &,
+                                                    std::shared_ptr<ConsoleSink> sink) {
+    auto invocation = std::make_shared<detail::ConsoleInvocation>();
+    invocation->live = sink != nullptr;
+    invocation->sink = std::move(sink);
+    auto impl = std::make_unique<ConsoleIssuerScope::Impl>();
+    impl->state = impl_->state;
+    impl->invocation = invocation;
+    ConsoleLease lease;
+    lease.invocation_ = std::move(invocation);
+    return ConsoleGrant{ConsoleIssuerScope(std::move(impl)), std::move(lease)};
+}
+void ConsoleLease::end() noexcept {
+    if (invocation_)
+        invocation_->live = false;
+}
+bool ConsoleLease::live() const noexcept { return invocation_ && invocation_->live.load(); }
 ConsoleIssuerScope::ConsoleIssuerScope(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
 ConsoleIssuerScope::ConsoleIssuerScope(ConsoleIssuerScope &&) noexcept = default;
 ConsoleIssuerScope &ConsoleIssuerScope::operator=(ConsoleIssuerScope &&) noexcept = default;
