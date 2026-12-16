@@ -493,6 +493,52 @@ class Access008Tests final : public QObject {
                     "L30: no retry; storage inactive");
         });
     }
+    // L33 (LA23, LA21; advisor 585.4): X accepts r/H0 and its upgrade cannot generate (LA21:
+    // the address-space cap after its verification); X drains with request and acceptance
+    // live. Q then accepts r/H0 and commits z/H2. Only Q advances; X's lineage is stale for a
+    // later mint.
+    void L33_lineage_isolated() {
+        scenario([] {
+            LoginRig r;
+            r.start_login();
+            auto p = r.peer();
+            AddressSpaceCap cap;
+            const auto held = r.hold(StageKind::upgrade_check_before);
+            (void)r.login(p);
+            r.held(held, "L33: X's first upgrade check is held after its verification");
+            cap.apply();
+            r.resume();
+            r.finished("L33: X's pipeline ends");
+            cap.restore();
+            const auto x = r.view(0);
+            require(x.upgrade == PasswordUpgradeOutcome::upgrade_unavailable,
+                    "L33: X's upgrade generation is unavailable (LA21)");
+            require(r.credential() == std::pair<std::string, std::string>{"L", std::string(pv::h0)},
+                    "L33: no replacement persisted");
+            require(x.accepted && x.accepted->credential_revision == "L" &&
+                        x.accepted->verifier == pv::h0 &&
+                        x.accepted->validity == ll::Validity::live && r.keep->taken.size() == 1 &&
+                        r.live_requests() == 1 && r.replies().empty(),
+                    "L33: X is handed off on r/H0; request and acceptance stay live; no reply");
+            r.released("L33: X's permit is released");
+            auto p2 = r.peer();
+            (void)r.login(p2);
+            r.finished("L33: Q's pipeline ends", 1);
+            const auto q = r.view(1);
+            const auto [revision, verifier] = r.credential();
+            require(q.upgrade == PasswordUpgradeOutcome::replacement_ready && revision != "L" &&
+                        verifier.rfind("$argon2id$v=19$m=65536,t=2,p=1$", 0) == 0,
+                    "L33: Q commits z/H2");
+            require(q.accepted && q.accepted->credential_revision == revision &&
+                        q.accepted->verifier == verifier && r.keep->taken.size() == 2,
+                    "L33: Q's lineage advances; Q is handed off");
+            require(r.view(0).accepted->credential_revision == "L",
+                    "L33: X's lineage does not advance");
+            require(refused_as(r.reserve(0, 1, 2000), Category::stale),
+                    "L33: X is stale for a later mint");
+            require(reserved(r.reserve(1, 2, 2000)), "L33: Q reserves");
+        });
+    }
     // L34 (LA24, C:617): a second login while Q's permit is held is busy at admission.
     void L34_busy_permit() {
         scenario([] {

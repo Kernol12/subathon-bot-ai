@@ -11,6 +11,10 @@
 
 #include <subathon/server/testing/session_clock_host.hpp>
 
+#include <sys/resource.h>
+#include <unistd.h>
+
+#include <fstream>
 #include <mutex>
 
 namespace subathon::server::local_login::testing {
@@ -271,4 +275,22 @@ inline const QStringList helper_account{
 inline bool category_seen(const ll::AttemptView &v, Category c) {
     return std::find(v.categories.begin(), v.categories.end(), c) != v.categories.end();
 }
+// LA21 on this rig without a seam: a soft address-space limit 16 MiB above the current
+// mapping, so the next 64 MiB hash generation cannot map its work area. Test-only.
+struct AddressSpaceCap {
+    rlimit before{};
+    bool set = false;
+    void apply() {
+        std::ifstream statm("/proc/self/statm");
+        unsigned long long pages = 0;
+        require(bool(statm >> pages) && getrlimit(RLIMIT_AS, &before) == 0, "Read the mapping");
+        const rlimit cap{rlim_t(pages * sysconf(_SC_PAGESIZE) + (16ull << 20)), before.rlim_max};
+        require(set = setrlimit(RLIMIT_AS, &cap) == 0, "Lower the address-space limit");
+    }
+    void restore() {
+        require(!std::exchange(set, false) || setrlimit(RLIMIT_AS, &before) == 0,
+                "Restore the address-space limit");
+    }
+    ~AddressSpaceCap() { (void)(set && setrlimit(RLIMIT_AS, &before) == 0); }
+};
 } // namespace access008
