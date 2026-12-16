@@ -20,9 +20,47 @@
 //   A key U1 refuses: `invalid_data`. A key already present, or an account that already has a
 //   key: `collision`, no write. A passed `expected` image, or a non-empty revision or detail:
 //   `unavailable`, no write (IE T1 names no rebinding transition).
-// - P8-P14 answer `unavailable` until #1409 (ACCESS-001c). There, permission reads use
-//   reference_permission_graph_trust(), the trust of the production readers
-//   (reference_intake.cpp, rule_action_authority.cpp).
+// ACCESS-001c (#1409, Part 2 under 1401.3 and 1409.1): P8-P14 for issue_setup (M4) and
+// initial_owner (M1), the purposes they serve (IS S2). Facts and transitions use the encodings of
+// identity_enrollment.hpp (IE N5). Permission reads and writes use SqlitePermissionGraphUnit under
+// reference_permission_graph_trust(), the trust of the production readers (reference_intake.cpp,
+// rule_action_authority.cpp). Outcomes: `stale` when the expected image or the presented code is
+// not current; `collision` when an owner, a set or a selector already exists; `unavailable` when
+// unbound, below v27, or for an input the producer does not name. A refusal writes nothing. Input
+// checks run before the v27 gate and any SQL.
+// - P8 `read_enrollment_control` (GE P8; IE O1, O3; 245.1 Q9): load() and one read of T2, in the
+//   bound transaction. Owner exists <=> the head is present or T2 is closed; no owner <=> load()
+//   answers `missing` and T2 is absent or open. Any other load() failure is returned as the same
+//   typed failure, never "no owner". Answer: {installation, the T2 revision ("" while T2 is
+//   absent), encode(ControlFacts)}. T2 is one record per installation; the selection adds nothing.
+// - P9 `compare_exchange_enrollment_control` (GE P9; IE O4, T2): the detail must decode to an O4
+//   change (else `unavailable`), and `expected` must equal the current P8 image of the transition's
+//   installation exactly (else `stale`). An owner exists: `collision`. `issue` writes T2 open with
+//   the new code, replacing any current one; `consume_and_close` needs the current code's digest
+//   (else `stale`) and writes T2 closed with no code. Each write draws a new T2 revision (IS D9).
+//   T2 stores no account: the target and actor are the host's G9 keys.
+// - P10 `read_access`, M1 only (1401.3 Q1 (a); GE P10, ER37): for a target n and no actor, when
+//   load() answers `missing` (no head, so n has no role): {installation, n, "0", "",
+//   AccessAbsence{installation, n, "0"}}, "0" being the absent head's revision. A present head, an
+//   actor or an empty target: `unavailable`; another load() failure is returned typed. M4 never
+//   reads P10 (IE I1), and no other purpose binds these producers.
+// - P11 `install_access` (GE P11; IE O5): the detail must be `protected_owner` (else
+//   `unavailable`) and `expected` must be {installation, account, "0"} (else `stale`). Then
+//   bootstrap(account, use, grant), both graphs listing every current account of the installation
+//   with no role or entry (the store requires the full roster); its answer is returned, so a head
+//   already present is `collision`. Its typed source failures are returned as read failures.
+// - P12 `read_recovery_control` (GE P12; IE O5): whether the installation holds any T3 set (M1
+//   writes the first one): {installation, "", "", encode(RecoveryFacts)}.
+// - P13 `compare_exchange_recovery_control` (GE P13, L6; IE O5, V4): the detail must decode to
+//   exactly 8 codes, for a target and with no actor (else `unavailable`); `expected` must equal the
+//   current P12 image (else `stale`). A set present, or two codes with one selector: `collision`,
+//   no row. Otherwise one T3 row (generation 1, a new revision, IS D9) and 8 T4 rows (generation 1,
+//   status 0). A T4 selector needs no lookup: T4 rows need a T3 set, and the installation has none.
+// - P14 `append_audit` (GE P14; IE T5; 1401.3 Q2 (a)): the detail is the category,
+//   `setup_code_issued` with no target or `initial_owner_enrolled` with one; no owner or inviter
+//   (T5 has no column for them); the bound stage clock answers a UTC. Otherwise `unavailable`. The
+//   row (IS D9, D10): the installation's next ordinal, the bound execution's one operation
+//   reference, the actor, target and subject as passed (empty: NULL) and the stage UTC.
 // Storage exceptions propagate unchanged (GE G11: no catch turns a SQL failure into absence).
 // Server-private, library subathon_identity_enrollment; #1306 composes it into AuthHost.
 #pragma once
