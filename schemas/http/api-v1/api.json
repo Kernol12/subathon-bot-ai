@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 4; authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress read and timer lifecycle families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 4; authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress read, timer lifecycle and owner setup families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -353,6 +353,62 @@
           "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
           "431": {"$ref": "#/components/responses/HeaderTooLarge"},
           "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/owner-setup": {
+      "post": {
+        "operationId": "completeOwnerSetup",
+        "summary": "Redeem the console setup code and create the initial owner",
+        "description": "Public, capability api.owner-setup.v1, IE M1 initial_owner. Not a section 5 command: no operation_id or expected_revision. Rules in docs/contracts/http-api-owner-setup-v1.md: the route's own JSON scan row (section 2), success with the 8 recovery codes shown once and no session (section 3), and every refusal or unavailability as 503 unavailable, causes indistinguishable on purpose (section 4, advisor 974.1).",
+        "security": [],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/OwnerSetupRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed initial owner. The recovery codes are shown once and never sent again; no Set-Cookie, session, account reference or username.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/OwnerSetupResult"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {
+            "description": "Only POST is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowPost"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
     }
@@ -892,6 +948,50 @@
           "disposition": {"type": "string", "enum": ["applied", "unchanged", "not_started", "finished"]}
         },
         "required": ["disposition"],
+        "additionalProperties": false
+      },
+      "OwnerSetupRequest": {
+        "type": "object",
+        "description": "Initial-owner setup (http-api-owner-setup-v1 section 2). Exactly three strings; no trusted flag, actor, role, account or invitation. Types, closed members and bounds only (advisor 974.1 Q3): the code grammar (identity-enrollment V5), the username rule (U1) and the password policy (U3) refuse later at their shipped points, all as 503 unavailable. maxLength counts characters and is the ceiling the decoded byte bounds imply; the byte bounds and raw token bounds of the route's JSON scan row are the decoder's.",
+        "properties": {
+          "setup_code": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "Console-issued setup code, at most 256 decoded bytes; folded to upper case later."
+          },
+          "username": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "Chosen username, at most 512 decoded bytes (reference scan row)."
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "The bytes of the decoded UTF-8 string exactly as received (974.1 Q6), at most 1024 decoded bytes; raw quoted token at most 3074 bytes. Never echoed."
+          }
+        },
+        "required": ["setup_code", "username", "password"],
+        "additionalProperties": false
+      },
+      "OwnerSetupResult": {
+        "type": "object",
+        "description": "The initial owner's 8 recovery codes, shown once (identity-enrollment V3, V4; http-api-owner-setup-v1 section 3). No session, account reference or username.",
+        "properties": {
+          "recovery_codes": {
+            "type": "array",
+            "minItems": 8,
+            "maxItems": 8,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 26,
+              "maxLength": 26,
+              "pattern": "^[0-9A-HJKMNP-TV-Z]{26}(?![\\s\\S])",
+              "description": "26 symbols of the Crockford alphabet 0123456789ABCDEFGHJKMNPQRSTVWXYZ."
+            }
+          }
+        },
+        "required": ["recovery_codes"],
         "additionalProperties": false
       }
     },

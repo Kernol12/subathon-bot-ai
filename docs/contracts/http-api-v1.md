@@ -1,11 +1,11 @@
-# HTTP API — v1, revision 6
+# HTTP API — v1, revision 7
 
-CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A,
-contract stage. Revision 1 (#987): K1, K3. Revision 2 (#995): K2 (§4.1). Revision 3
-(#999): the K4 rows in §6 and §8 only. Revision 5 (#284, decision 284.1): §6 "Supported
-combinations", the §8 static web asset row and one §1 sentence. Revision 6 (#988,
-decision 988.1): the §6 `api.timer-lifecycle.v1` row and the §8 timer lifecycle row.
-Decisions 158.1–158.3. Identity `subathon.http-api.v1`. Authority: specification v0.45 §2, §10, §11, API-01/02/03.
+CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A, contract stage. Revision 1 (#987): K1, K3.
+Revision 2 (#995): K2 (§4.1). Revision 3 (#999): the K4 rows in §6 and §8 only. Revision 5 (#284, decision 284.1):
+§6 "Supported combinations", the §8 static web asset row and one §1 sentence. Revision 6 (#988, decision 988.1):
+the §6 `api.timer-lifecycle.v1` row and the §8 timer lifecycle row. Revision 7 (#974, decision 974.1): the §4 503
+row, the §6 `api.owner-setup.v1` row and the §8 owner setup row. Decisions 158.1–158.3. Identity `subathon.http-api.v1`.
+Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
 This authored contract supplies no implementation, running endpoint, supported
@@ -109,7 +109,7 @@ Failures use the closed CommonFailure body (≤1024 UTF-8 bytes), restricted per
 | 409 (command) | ConflictFailure | conflict | The owning family's conflict, such as a stale expected revision |
 | 413, 431 | ResourceLimitFailure | resource_limit | Body, JSON or header bounds |
 | 422 | UnsupportedCapabilityFailure | unsupported_capability | Required capability unknown or not enabled |
-| 503 (negotiate, reads) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability |
+| 503 (negotiate, reads, owner setup) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability; every owner setup refusal (974.1 Q2) |
 | 503 (command) | CommandUnavailableFailure | unavailable, outcome_unknown | Command not served, or its outcome is not known |
 
 No failure body carries a message, request echo, path, credential, supporter field
@@ -199,6 +199,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.timer-editorial.v1` | Timer editorial commands, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.milestone-progress.v1` | Milestone progress read, [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.timer-lifecycle.v1` | Timer lifecycle, [http-api-timer-lifecycle-v1](http-api-timer-lifecycle-v1.md) | Registered; advertised only once implemented and enabled |
+| `api.owner-setup.v1` | Owner setup, [http-api-owner-setup-v1](http-api-owner-setup-v1.md) | Registered; advertised only once implemented and enabled |
 
 Supported combinations:
 
@@ -261,7 +262,7 @@ and imports §§1–6 unchanged.
 | Timer editorial commands (K4) | §4, §10 | #158, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | [timer-editorial-commands-api](timer-editorial-commands-api-v1.md) | mvp |
 | Reference negotiation and timer snapshot | §2, §17 | #555 (merged), #560 runtime | [reference-http](reference-http-v1.md); separate package `reference.v1` | mvp |
 | Login, logout, fresh re-authentication | §10 | [#973](https://github.com/Kernol12/subathon-bot-ai/issues/973) | [local-login-authority](local-login-authority-v1.md), [host-auth-continuations](host-auth-continuations-v1.md), [session-lifecycle](session-lifecycle-v1.md) | mvp |
-| Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: invitations depend on open #245 | mvp |
+| Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974), [http-api-owner-setup-v1](http-api-owner-setup-v1.md) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md), [identity-enrollment](identity-enrollment-v1.md); partly: invitations and registration are not part of the MVP (cut under #1303 S2 and decision 974.1, to #1406) | mvp |
 | Recovery and ownership transfer | §10 | [#975](https://github.com/Kernol12/subathon-bot-ai/issues/975) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: ownership transfer depends on open #255 | mvp |
 | Sessions, roles, delegation, audit | §10 | [#976](https://github.com/Kernol12/subathon-bot-ai/issues/976) | [session-lifecycle](session-lifecycle-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
 | Twitch authorization flows | §10, §14 | [#977](https://github.com/Kernol12/subathon-bot-ai/issues/977) | None merged | mvp |
@@ -305,7 +306,6 @@ out of URLs. It is decided when those tasks start.
 
 ## 9. What this revision does not establish
 
-No running route, server support, client conformance, provider or platform result
-follows from this document or a passing schema check. Revision 4 (#980) adds only the
-milestone progress rows in §6 and §8. Revision 5 (#284) changes only §6 Supported
-combinations, the §8 static web asset row and one §1 sentence. The full release scope remains required.
+No running route, server support, client conformance, provider or platform result follows from this document or a
+passing schema check. Revision 4 (#980) adds only the milestone progress rows in §6 and §8. Revision 5 (#284) changes
+only §6 Supported combinations, the §8 static web asset row and one §1 sentence. The full release scope remains required.

@@ -186,6 +186,21 @@
       "path": "examples/timer-lifecycle-pause-finished.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/TimerManualPauseResult"
+    },
+    {
+      "path": "examples/owner-setup-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/OwnerSetupRequest"
+    },
+    {
+      "path": "examples/owner-setup-result.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/OwnerSetupResult"
+    },
+    {
+      "path": "examples/owner-setup-refused.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/UnavailableFailure"
     }
   ]
 }
