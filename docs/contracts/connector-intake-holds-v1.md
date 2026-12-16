@@ -18,8 +18,9 @@ Out of scope: (a) resolving a hold (accept, reject, manual valuation) and showin
 l.150; a held creation-eligible receipt can be decided via its pending contribution (H3), overflow holds have none and wait for #1132;
 audit-only support is never held (H3). (b) Overflow of a final credited effect (`core::round_effect_units`): [application holds](sqlite-application-holds-v1.md). (c) The
 production StreamElements `HoldOwner` wiring (`streamelements_astro.hpp:71–76`):
-[#371](https://github.com/Kernol12/subathon-bot-ai/issues/371), the first consumer (882.1 Q5), mapping `submit` to `Item`, `retain_overflow`
-to `AmountOverflow`, `held` to `Status::held`. (d) Step number, prefix, digest and budget (240.11): #882 joins the migration order after #240
+[#1392](https://github.com/Kernol12/subathon-bot-ai/issues/1392), the first consumer (882.1 Q5 as amended by 371.6), mapping `submit` to `Item`,
+`retain_overflow` to `AmountOverflow`, and only `held` with `hold == numeric_overflow` (for `retain_overflow`) to `Status::held` (C882C-4).
+[#371](https://github.com/Kernol12/subathon-bot-ai/issues/371) supplies the pure capture it composes. (d) Step number, prefix, digest and budget (240.11): #882 joins the migration order after #240
 (882.1 Q0); a numbered rebind assigns them before the tests stage, and no tests or tracked SQL come before it.
 
 ## 2. Public header changes
