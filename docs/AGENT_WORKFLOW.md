@@ -788,15 +788,22 @@ cleanup.
     removal, and no other worktree, running session, open or parked pull request
     or pending stage uses the target. A branch was never pushed and is not the
     head branch of a pull request.
-  - **Saved files.** In a worktree, no tracked file has a staged or unstaged edit,
-    also not one hidden by `assume-unchanged` or `skip-worktree`, and every
-    untracked or ignored file is identical by SHA-256 to a saved copy or is build
-    output that "Save first" does not save.
-  - **Saved commits.** Take every commit that the branch, or the worktree's HEAD,
-    and its reflog name and that is not in `origin/main`, with its ancestors
-    outside `origin/main`. Every file version that these commits add is identical
-    by SHA-256 to a saved copy. A bundle alone does not count as a saved copy here,
-    because `git bundle verify` also accepts a damaged one.
+  - **A worktree.** Every commit named by its HEAD, its private refs (for example
+    `refs/worktree/`) and their reflogs is in `origin/main`. No tracked file has a
+    staged or unstaged edit, also not one hidden by `assume-unchanged` or
+    `skip-worktree`. Every untracked or ignored file is identical by SHA-256 to a
+    saved copy or is build output that "Save first" does not save.
+  - **A local branch.** Take every commit that the branch and its reflog name and
+    that is not in `origin/main`, with its ancestors outside `origin/main`. Every
+    file version that these commits add is identical by SHA-256 to a saved copy,
+    and a saved text file lists the ID, parents, author, date, full message and
+    changed paths of each commit. For such a branch the owner accepts these copies
+    in place of the bundle that "Save first" asks for, and accepts that the commits
+    themselves can then not be restored.
+
+  For a target that meets these conditions, this item takes precedence over
+  "Unregistered worktrees" and "Branches". For every other target the other rules
+  of this section apply unchanged, without force.
 
   First arrange that no session starts in the target, and exclude file and ref
   writers from the last check through the removal. After these checks, run the
