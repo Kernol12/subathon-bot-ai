@@ -185,6 +185,13 @@ struct Holds : Fixture {
             require(activate(baseline(mode)).status == S::committed,
                     "Precondition: the qualified first-connect cut commits");
     }
+    // B rows (CD-4): api_006's default store below head 28, the store the moved policy row left.
+    struct Below {};
+    Holds(Below, M mode, bool activated) {
+        if (activated)
+            require(activate(baseline(mode)).status == S::committed,
+                    "Precondition: the qualified first-connect cut commits");
+    }
 
     // The committed source fence of a scope (policy_tests.cpp live_source).
     intake::Selection selection(const intake::Scope &scope = source.scope) {

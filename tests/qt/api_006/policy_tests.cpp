@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../support/fresh_head_fixture.hpp"
 #include "boundary_fixture.hpp"
 
 using namespace api_006_fixture;
@@ -398,7 +399,7 @@ class Api006PolicyTests final : public QObject {
 
     void exactReceiptIdentityAndUnprovedOverlap() {
         check([] {
-            Fixture f;
+            Fixture f(fresh_head_fixture::production());
             auto policy = baseline();
             auto mirror = source.scope;
             mirror.account = "B";

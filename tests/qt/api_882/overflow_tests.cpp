@@ -490,6 +490,24 @@ class Api882OverflowTests final : public QObject {
             require(f.counts() == before, "E14i: nothing written");
         });
     }
+
+    // B3 (CD-4): below head 28 an `AmountOverflow` (O1's G) and an overflowing creation-eligible
+    // `Item` (the same 600-byte amount) on the primary lane are `unavailable` with no write.
+    void b3_below_head_overflow_is_unavailable() {
+        check([] {
+            Holds f(Holds::Below{}, M::review, true);
+            const auto before = f.counts();
+            const auto credit = f.credit();
+            require(before.holds == -1 && before.keys == -1, "Given: below 28, no v28 tables");
+            const auto g = f.send(overflow("K", "G", T));
+            require(g.status == S::unavailable && !g.hold, "B3: AmountOverflow G is unavailable");
+            require(f.counts() == before && f.credit() == credit, "B3: G writes nothing");
+            const auto i = f.send(support("kI", "I", {}, T));
+            require(i.status == S::unavailable && !i.hold,
+                    "B3: the overflowing Item is unavailable");
+            require(f.counts() == before && f.credit() == credit, "B3: the Item writes nothing");
+        });
+    }
 };
 
 QTEST_GUILESS_MAIN(Api882OverflowTests)

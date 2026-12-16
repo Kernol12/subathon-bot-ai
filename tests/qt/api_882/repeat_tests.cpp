@@ -435,6 +435,39 @@ class Api882RepeatTests final : public QObject {
             require(b.status == S::held && b.hold == repeated, "U2: B is held with hold r");
         });
     }
+
+    // B2 (CD-4, 882.15 point 5): below head 28 the moved policy row's primary
+    // (api_006 policy_tests.cpp:408-413), a creation-eligible support with a payment reference,
+    // is `unavailable` with no write. Control: the same support without a reference commits as
+    // today (DV = A: every other input works as today).
+    void b2_below_head_reference_is_unavailable() {
+        check([] {
+            Holds f(Holds::Below{}, M::review, false);
+            auto policy = baseline();
+            auto mirror = source.scope;
+            mirror.account = "B";
+            policy.members.append({mirror, "individual", "main", "overlap", false, "mirror"});
+            require(f.activate(policy).status == S::committed, "Given: the policy row's lanes");
+            const auto before = f.counts();
+            const auto credit = f.credit();
+            require(before.holds == -1 && before.keys == -1, "Given: below 28, no v28 tables");
+            auto primary = item("primary", "11");
+            primary.identifier = QByteArray::fromHex("410062");
+            primary.activity.reset();
+            primary.disjointness_proof = "proved-partition";
+            primary.facts.actor_display_name = "Same name";
+            primary.facts.payment_reference = core::ReceiptLinkReference{"payments", "p"};
+            const auto result = f.send(primary);
+            require(result.status == S::unavailable && !result.hold, "B2: unavailable, no hold");
+            require(f.counts() == before && f.credit() == credit, "B2: no write");
+            auto plain = primary;
+            plain.key = "plain";
+            plain.identifier = QByteArray::fromHex("410063");
+            plain.facts.payment_reference.reset();
+            require(f.send(plain).status == S::committed,
+                    "B2 control: without a reference it commits as today");
+        });
+    }
 };
 
 QTEST_GUILESS_MAIN(Api882RepeatTests)
