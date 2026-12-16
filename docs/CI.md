@@ -11,10 +11,11 @@ latest PR head before merge.
 | --- | --- | --- |
 | `scaffold` | Infrastructure build, Python tooling tests and repository checks. Not product acceptance | `scaffold-debug` |
 | `schema-validation (ubuntu-22.04)`, `schema-validation (ubuntu-24.04)` | Real repository schemas and examples with the pinned validators on CPython 3.10 and 3.12 | `schema-validation-debug` |
-| `changes` | Classifies a PR as docs-only for `core`, `qt` and `native`. Not a required check | none |
+| `changes` | Classifies a PR as docs-only for `core`, `qt`, `native` and `web`. Not a required check | none |
 | `core` | Every pure GoogleTest suite in one build: time credit, exact numeric, timer lifecycle, pause policy, time debt, timer editorial, milestone progression, effective permissions, rate snapshots, receipt intake, contribution evidence and application plans. Pinned Boost 1.83 | `core-acceptance-debug` |
 | `qt` | Qt 6.12 suites with one shared toolchain setup: all real-SQLite storage suites (including permission graphs and current reference authority) and the application service, password hashing and session resolution against the selected libsodium, translation catalogs, and the development walking skeleton (not the production host) | `sqlite-reference-capture-debug` (including `dev-server`), `password-hashing-debug`, `session-resolution-debug`, `translation-catalog-debug` |
 | `native` | Successor Drogon SDK: all 34 bounded HTTP foundation methods and 44 unchanged native WebSocket methods behind separate consumer gates, then the host lifecycle baseline build/registration check | `bounded-http-foundation-debug`, `api-host-native-debug` |
+| `web` | Browser overlay pages (#451) in `web/overlay/`: type check, the Vitest rows, a build that must equal the tracked `output/` pages byte for byte, then the Playwright rows in the Chromium headless shell. Node.js is a build and test tool only | none (npm scripts) |
 
 The single-suite presets (`exact-numeric-debug`, `time-debt-debug` and so on) remain
 for focused local runs; `core-acceptance-debug` selects the same suites together.
@@ -48,7 +49,7 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   case; cases whose checks rest on wall-clock windows carry `RUN_SERIAL` and run
   alone. The tooling check (`^scaffold$`) does not run in `native`; it runs in
   `scaffold`, in both `schema-validation` jobs and in `core` (#1300).
-- A docs-only PR skips `core`, `qt` and `native` through a job-level `if:`, so their
+- A docs-only PR skips `core`, `qt`, `native` and `web` through a job-level `if:`, so their
   required checks report "skipped" (#1300). The `changes` job lists the PR's own
   changed paths, from the merge base of the PR base and head to the PR head
   (`git diff -z --no-renames --name-only base...head`, so a rename lists both paths).
@@ -59,7 +60,7 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   one CMake name with a listed ending, is excluded at any depth. Any other path, such
   as code, CMake or a script under `docs/`, keeps the full run. The step fails closed:
   it publishes docs-only only after every path was read and classified, and any error
-  (diff, read, an incomplete list) fails it before it publishes anything. The three
+  (diff, read, an incomplete list) fails it before it publishes anything. The four
   jobs skip only when `changes` succeeds and reports docs-only; if `changes` fails for
   any reason, they run. Pushes to `main` and manual runs never skip.
 - Every `cmake --build` call in the workflow passes `--parallel 4` and the libsodium
@@ -67,7 +68,9 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   own `--parallel 2`. Every `ctest` call in the `qt` job runs four tests at a time
   (`CTEST_PARALLEL_LEVEL`, #1300).
 - Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
-  and libsodium archives by SHA-256, Boost 1.83 headers by package version, and the
+  and libsodium archives and the Node.js 26.15.0 tarball by SHA-256, the `web` job's
+  npm packages by `web/overlay/package-lock.json` (the Chromium headless shell is the
+  build that the locked Playwright version names), Boost 1.83 headers by package version, and the
   `qt` job's libglvnd packages (libgl-dev, libglx-dev, libopengl-dev, libegl1) by
   package version 1.7.0-1build1 from the noble Release pocket. Qt 6.12
   is required; Ubuntu's older system Qt is not substituted. SQLite comes with that Qt
@@ -112,6 +115,7 @@ schema-validation (ubuntu-24.04)
 core
 qt
 native
+web
 ```
 
 Until 2026-11-14 the ruleset required 21 contexts, one per former workflow file. The
@@ -119,7 +123,8 @@ change that introduced `ci.yml` must update the ruleset to the seven contexts ab
 after its own PR shows them passing and before it merges; otherwise PRs wait forever
 for the retired contexts. Renaming, adding or removing a required job needs the same
 update in the same change. The earlier procedure and receipts are in the
-[CI-002 contract](contracts/ci-setup-gates-v1.md).
+[CI-002 contract](contracts/ci-setup-gates-v1.md). The PR that adds `web` (#451) merges
+only after the owner has added `web` to the ruleset (advisor decision 451.1, Q7c).
 
 ## Ubuntu package preparation
 
