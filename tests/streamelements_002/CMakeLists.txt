@@ -1,6 +1,6 @@
-# STREAMELEMENTS-002 (#371) stage 1. payment_stub.cpp is the test-only inert
-# definition for the intended red run; the implementation stage removes it.
-add_executable(payment_contract_tests payment_contract_tests.cpp payment_stub.cpp)
+# STREAMELEMENTS-002 (#371): the payment capture and settlement admission rows against the
+# production definitions in subathon_streamelements_astro.
+add_executable(payment_contract_tests payment_contract_tests.cpp)
 subathon_target_options(payment_contract_tests)
 target_link_libraries(payment_contract_tests PRIVATE subathon_streamelements_astro subathon_contribution)
 
