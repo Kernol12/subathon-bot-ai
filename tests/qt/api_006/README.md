@@ -153,3 +153,16 @@ to a scope, which a later generation bind then leaves unchanged; every other sco
 fixture's own profile. The O rows use the fixture scope, profile `history-v1` and cursor
 `cursor-contract`, which the fixture's authority and registry accept, and a non-monetary capture
 because #335 reports no cash. Each refusal row first passes a positive control.
+
+## #1078 StreamElements intake rows
+
+`streamelements_intake_tests.cpp` holds one QtTest function per row of
+[STREAMELEMENTS_INTAKE_EXAMPLES.md](STREAMELEMENTS_INTAKE_EXAMPLES.md), the contract table of
+`server/include/subathon/server/streamelements_intake_profile.hpp` (advisor decisions 1078.1 to
+1078.3). It builds with the other API-006 suites and runs under the `api-006` label in the `qt`
+CI job; it also carries the `streamelements-intake` label. C, P and M rows call History, Live,
+the profile and `to_item` directly; T comes from shipped #369 `ingest` on a synthetic frame. A,
+L and the P3 owner part run the shipped owner through `Fixture`, binding the StreamElements
+profile (and, for A1/A2, the Twitch profile on account `B`) through the 1348.1
+`Registry::bind(scope, profile)` seam. Each refusal row first passes a positive control. Every
+L row expects the fail-closed `held` (audit only, settled observed only, no contribution).
