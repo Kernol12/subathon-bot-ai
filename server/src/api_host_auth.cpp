@@ -500,6 +500,36 @@ void StageCore::denied(Failure f) noexcept {
     if (f != Failure::expired || q->guarded)
         end_locked(*q, from_host(f));
 }
+// ACCESS-001b (1387.1 S1 = A, 1401.3 Q2, 1401.5): binds each distinct port object that
+// implements WriterSessionSeam to this body's writer session and stage clock, after the unit
+// is built; revokes on scope exit, so before F5 and COMMIT, also on a throw. Other ports and
+// bodies without such a port are unchanged (no clock is bound for them).
+class SeamBinding {
+  public:
+    template <class Clock, class... P>
+    SeamBinding(const SqliteWorkSession &s, Clock clock, const std::shared_ptr<P> &...ports) {
+        (add(dynamic_cast<WriterSessionSeam *>(ports.get())), ...);
+        if (seams_.empty())
+            return;
+        const std::shared_ptr<CurrentSessionClock> c = clock();
+        for (auto *p : seams_)
+            p->bind(s, c);
+    }
+    ~SeamBinding() {
+        for (auto *p : seams_)
+            p->revoke();
+    }
+    SeamBinding(const SeamBinding &) = delete;
+    SeamBinding &operator=(const SeamBinding &) = delete;
+
+  private:
+    void add(WriterSessionSeam *p) {
+        if (p && std::find(seams_.begin(), seams_.end(), p) == seams_.end())
+            seams_.push_back(p);
+    }
+    std::vector<WriterSessionSeam *> seams_;
+};
+
 QVariant Stage::body(SqliteWorkContext c) {
     const auto e = s->engine.lock();
     if (!e)
@@ -521,6 +551,9 @@ QVariant Stage::body(SqliteWorkContext c) {
         SqliteAccountSessionUnit unit(session, {}, s->store_limits);
         std::optional<OwnedReply> out;
         {
+            const SeamBinding seams(
+                session, [&] { return session_clock::detail::bind_body(e->clock_binding(), c); },
+                s->directory);
             Execution x(*this, *e, unit, c);
             envelope = Envelope::abnormal; // until execute returns normally
             out = d->execute(x, StageView{kind, id, view->bytes});
@@ -1028,6 +1061,9 @@ QVariant GuardedRecord::body(SqliteWorkContext c) {
         SqliteAccountSessionUnit unit(session, {}, s->store_limits);
         std::optional<OwnedReply> out;
         {
+            const SeamBinding seams(
+                session, [&] { return session_clock::detail::bind_body(e->clock_binding(), c); },
+                s->directory, producers);
             GuardedExecution x(*this, *e, unit, c);
             envelope = Envelope::abnormal; // until execute returns normally
             out = d->execute(x, GuardedStageView{*q->guarded, stage, id, view->bytes});
