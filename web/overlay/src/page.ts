@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // DOM glue shared by both pages: reads the fragment, starts the poll and redraws on
-// every poll answer and every animation frame; a changed fragment reloads the page.
+// every poll answer and every animation frame; a changed fragment stops the poll and
+// reloads the page.
 // The page element `#overlay` carries
 // `data-state`: `pending` before the first answer, `shown`, or `unavailable` (values
 // hidden).

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PROVISIONAL until #982 decides gap C1 (advisor decision 451.1, Q1): how an overlay
 // page presents its credential and which paths it reads. These are the only values the
-// pages assume about that; #982 replaces them and updates row C02, and rows K01–K06
+// pages assume about that; #982 replaces them and updates row C02, and rows K01–K07
 // (a changed fragment reloads the page, #455) if the credential leaves the fragment.
 //
 // - The credential comes from the page URL's fragment, `#credential=<value>` (#284 D11),

@@ -4,8 +4,8 @@ The two MVP browser overlay pages (#451, narrowed by #1303 S4): `/overlay/timer`
 `/overlay/progress`. Each page polls the server once a second and renders the
 authoritative state it reads. The general declarative scene renderer is not part of
 this package; any page input other than the credential is refused visibly. A changed
-fragment reloads the page, so a replaced credential takes effect without a manual
-refresh (#455).
+fragment stops the poll and reloads the page, so a replaced credential takes effect
+without a manual refresh and no read uses the old one after the change (#455).
 
 Read the parent AGENTS.md and the specification first.
 
