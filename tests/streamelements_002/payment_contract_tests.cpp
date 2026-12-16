@@ -336,6 +336,105 @@ void exact_money_lexeme() {
                                             false},
             "Valuation keeps the exact source lexeme, needs a rate and records no resolution");
 }
+
+// Revision 2 (advisor 371.6 Q1, Q4): settlement admission, eligibility Correction 1,
+// I371-SETTLE-1/2. The expected admissions and blockers are written out from those.
+using Policy = core::SettlementPolicy;
+using Reason = core::UnresolvedSettlementReason;
+constexpr std::string_view settlement_ref = "synthetic-file-r2";
+
+SettlementSetting setting(Policy policy, std::string_view ref = settlement_ref) {
+    return {policy, std::string{ref}};
+}
+
+core::SettlementAdmission admission(Policy policy, Reason reason) {
+    return {policy, std::string{settlement_ref}, reason, std::nullopt};
+}
+
+// The composer's step: the capture carries the projected admission.
+std::set<Blocker> composed_blockers(const Attempt &attempt,
+                                    const std::optional<SettlementSetting> &resolved) {
+    auto capture = capture_support(attempt, SourceAuthority::authoritative, policy_ref);
+    capture.conditions.settlement_admission = settlement_admission(attempt, resolved);
+    return blockers(capture);
+}
+
+// I371-SETTLE-2: a documented success is completed with refund coverage unverified.
+void settle_completed(Policy policy, const std::set<Blocker> &expected) {
+    const auto attempt = forwarded(base, accept);
+    require(settlement_admission(attempt, setting(policy)) ==
+                admission(policy, Reason::refund_coverage_unverified),
+            "Documented success under a resolved setting is completed, refund coverage unverified");
+    require(composed_blockers(attempt, setting(policy)) == expected,
+            "Eligibility follows the Correction 1 table");
+}
+
+// I371-SETTLE-1, 371.6 Q4: a status the caller cannot classify stays unclassified and held.
+void settle_unclassified(std::string_view frame) {
+    const auto attempt = forwarded(frame, accept);
+    require(attempt.evidence == core::PaymentEvidence::unknown,
+            "Setup: the status is not a documented success");
+    require(settlement_admission(attempt, setting(Policy::accept_provider_settlement)) ==
+                admission(Policy::accept_provider_settlement, Reason::unclassified),
+            "An unclassifiable status keeps the setting and stays unclassified");
+    require(composed_blockers(attempt, setting(Policy::accept_provider_settlement)) ==
+                std::set{Blocker::valuation_unresolved, Blocker::settlement_review_required},
+            "Accepting provider settlement never admits an unclassified reason");
+}
+
+// 1103.1 Q3: a refused resolution claims no file policy.
+void settle_refused() {
+    const auto attempt = forwarded(base, accept);
+    require(
+        settlement_admission(attempt, std::nullopt) == core::SettlementAdmission{} &&
+            settlement_admission(attempt, setting(Policy::accept_provider_settlement)) ==
+                admission(Policy::accept_provider_settlement, Reason::refund_coverage_unverified),
+        "A refused resolution gives the zero state where a resolved setting is admitted");
+    require(composed_blockers(attempt, std::nullopt) ==
+                std::set{Blocker::valuation_unresolved, Blocker::settlement_review_required},
+            "The refused source stays held for settlement review");
+}
+
+// 371.6 Q1: an empty reference fails closed under every policy.
+void settle_empty_ref() {
+    const auto attempt = forwarded(base, accept);
+    for (const auto policy : {Policy::require_settlement_review, Policy::accept_provider_settlement,
+                              Policy::record_only})
+        require(settlement_admission(attempt, setting(policy, "")) == core::SettlementAdmission{} &&
+                    settlement_admission(attempt, setting(policy)) ==
+                        admission(policy, Reason::refund_coverage_unverified),
+                "An empty policy reference gives the zero state where a reference is admitted");
+}
+
+// 371.3, §14 l.496: rejected moderation does not touch settlement.
+void settle_moderation_rejected() {
+    const auto frame =
+        changed(std::string(base), R"("approved":"allowed")", R"("approved":"rejected")");
+    require(settlement_admission(forwarded(frame, accept),
+                                 setting(Policy::accept_provider_settlement)) ==
+                admission(Policy::accept_provider_settlement, Reason::refund_coverage_unverified),
+            "Rejected moderation leaves a documented success completed, coverage unverified");
+}
+
+// C002SE-1: the caller's references and the source currency are captured, never fixed values.
+void varied_policy_ref_currency() {
+    const auto frame = changed(std::string(base), R"("currency":"USD")", R"("currency":"EUR")");
+    const auto attempt = forwarded(frame, accept);
+    auto capture = capture_support(attempt, SourceAuthority::authoritative, "synthetic-policy-r2");
+    auto expected =
+        SupportCapture{key("synthetic-room", "transaction-1"), core::PaymentEvidence::confirmed,
+                       conditions(not_required, accept)};
+    expected.conditions.valuation = {true, core::ReceiptMoney{"4.2", "EUR"}, std::nullopt, false};
+    expected.conditions.evidence_admission = {accept, "synthetic-policy-r2", std::nullopt};
+    require(capture == expected, "Another policy reference and currency are captured unchanged");
+    capture.conditions.settlement_admission = settlement_admission(
+        attempt, setting(Policy::require_settlement_review, "synthetic-file-r3"));
+    expected.conditions.settlement_admission = {Policy::require_settlement_review,
+                                                "synthetic-file-r3",
+                                                Reason::refund_coverage_unverified, std::nullopt};
+    require(capture == expected,
+            "The composed capture carries the admission with its own reference");
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -381,6 +480,27 @@ int main(int argc, char **argv) {
         missing_reference();
     else if (row == "exact-money-lexeme")
         exact_money_lexeme();
+    else if (row == "settle-completed-accept")
+        settle_completed(Policy::accept_provider_settlement,
+                         std::set{Blocker::valuation_unresolved});
+    else if (row == "settle-completed-review")
+        settle_completed(Policy::require_settlement_review, gates);
+    else if (row == "settle-completed-record")
+        settle_completed(Policy::record_only,
+                         std::set{Blocker::valuation_unresolved, Blocker::settlement_record_only,
+                                  Blocker::settlement_review_required});
+    else if (row == "settle-unknown-accept")
+        settle_unclassified(changed(std::string(base), "success", "vendor-future-status"));
+    else if (row == "settle-absent-status-accept")
+        settle_unclassified(changed(std::string(base), R"("status":"success", )", ""));
+    else if (row == "settle-refused")
+        settle_refused();
+    else if (row == "settle-empty-ref")
+        settle_empty_ref();
+    else if (row == "settle-moderation-rejected")
+        settle_moderation_rejected();
+    else if (row == "varied-policy-ref-currency")
+        varied_policy_ref_currency();
     else
         return 2;
     return EXIT_SUCCESS;

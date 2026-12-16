@@ -28,7 +28,9 @@ target_link_libraries(subathon_connector_lifecycle PUBLIC subathon_contribution)
 subathon_target_options(subathon_connector_lifecycle)
 
 if(TARGET subathon_exact_numeric)
-    add_library(subathon_streamelements_astro STATIC EXCLUDE_FROM_ALL src/streamelements_astro.cpp)
+    # STREAMELEMENTS-001/-002 (#369, #371): pure Astro adapter and payment capture; no Qt.
+    add_library(subathon_streamelements_astro STATIC EXCLUDE_FROM_ALL src/streamelements_astro.cpp
+        src/streamelements_payment.cpp)
     target_include_directories(subathon_streamelements_astro PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_streamelements_astro PUBLIC subathon_core PRIVATE subathon_exact_numeric)
     subathon_target_options(subathon_streamelements_astro)
@@ -597,9 +599,30 @@ if(TARGET Qt6::Core)
     add_library(subathon_server_file_json STATIC EXCLUDE_FROM_ALL src/server_file_json.cpp)
     target_link_libraries(subathon_server_file_json PUBLIC Qt6::Core)
     subathon_target_options(subathon_server_file_json)
+    # #451: the tracked overlay pages (web/overlay/output) become byte arrays in
+    # overlay_pages.inc, which overlay_assets.cpp serves; the server never runs Node.js.
+    # A changed page reconfigures the build.
+    set(_overlay_arrays "")
+    foreach(_page IN ITEMS timer progress)
+        set(_file "${PROJECT_SOURCE_DIR}/web/overlay/output/${_page}.html")
+        if(NOT EXISTS "${_file}")
+            message(FATAL_ERROR "Missing the tracked overlay page ${_file}")
+        endif()
+        file(SIZE "${_file}" _size)
+        if(_size EQUAL 0)
+            message(FATAL_ERROR "The tracked overlay page ${_file} is empty")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_file}")
+        file(READ "${_file}" _hex HEX)
+        string(REGEX REPLACE "(..)" "0x\\1," _bytes "${_hex}")
+        string(APPEND _overlay_arrays "constexpr unsigned char ${_page}_page[] = {${_bytes}};\n")
+    endforeach()
+    file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/generated/overlay_pages.inc"
+        CONTENT "// Generated from web/overlay/output by server/CMakeLists.txt (#451).\n${_overlay_arrays}")
     add_library(subathon_api_negotiation STATIC EXCLUDE_FROM_ALL
         src/api_negotiation.cpp src/overlay_assets.cpp)
-    target_include_directories(subathon_api_negotiation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_include_directories(subathon_api_negotiation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(subathon_api_negotiation PRIVATE subathon_server_file_json)
     subathon_target_options(subathon_api_negotiation)
 endif()

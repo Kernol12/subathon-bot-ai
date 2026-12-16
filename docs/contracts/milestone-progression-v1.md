@@ -187,6 +187,17 @@ first targets. A later presentation requirement for a numeric first-interval ori
 needs an explicit reviewed rule; callers must not silently infer one. First-target
 achievement itself is fully defined for every signed target/score.
 
+Owner decision DO (16 Dec 2026) is that explicit reviewed rule, for the browser
+progress page only. With `completed_count` 0, first target T > 0 and score S, the
+page fills from 0 toward T: the fill is the exact fraction `max(S,0)/T`, truncated
+like the page's interval fills, and the text is that fraction as a whole percent,
+rounded half-to-even like the interval percentage. A negative score fills 0 and
+shows 0%. After progression S < T, so the fill stays below 100%. With T ≤ 0 the
+page keeps the no-origin layout: no fill and no percentage. The core projection
+and its absent first-interval fraction, the HTTP `interval` member (null here)
+and the server are unchanged; no scene binding or condition gains a first-interval
+value.
+
 ### Exact distance and overflow boundary
 
 Every nonnegative difference of two signed64 scores/targets is at most

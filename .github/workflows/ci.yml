@@ -28,6 +28,58 @@ jobs:
         run: cmake --build --preset scaffold-debug --parallel 4
       - name: Scaffold checks
         run: ctest --preset scaffold-debug
+  # Browser overlay pages (#451): type check, Vitest rows, a build that must equal
+  # the tracked pages in web/overlay/output, then Playwright rows in headless
+  # Chromium. Node.js is a build and test tool only: the server embeds the tracked
+  # pages and never runs Node.js.
+  web:
+    needs: changes
+    # Docs-only PRs skip this job (#1300); any other classification result runs it.
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Node.js 26.15.0 LTS (451.1 Q7a): the linux-x64 tarball's SHA-256 from
+      # https://nodejs.org/dist/v26.15.0/SHASUMS256.txt, the same release used locally.
+      NODE_VERSION: 26.15.0
+      NODE_SHA256: 8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6
+    defaults:
+      run:
+        working-directory: web/overlay
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Node.js release
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          archive="node-v${NODE_VERSION}-linux-x64.tar.xz"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+            --output "$archive" "https://nodejs.org/dist/v${NODE_VERSION}/${archive}"
+          echo "${NODE_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xJf "$archive"
+          echo "$RUNNER_TEMP/node-v${NODE_VERSION}-linux-x64/bin" >> "$GITHUB_PATH"
+      - name: Check the Node.js version
+        run: test "$(node --version)" = "v${NODE_VERSION}"
+      - name: Install the locked packages
+        # package-lock.json pins every package with its sha512 integrity.
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Type check
+        run: npm run typecheck
+      - name: Run the Vitest rows
+        run: npm run test:unit
+      - name: Build the pages and compare them with the tracked output
+        run: |
+          set -euo pipefail
+          npm run build
+          git diff --exit-code -- output/
+          test -z "$(git status --porcelain -- output/)"
+      - name: Install the Playwright Chromium headless shell
+        # The browser build is the one the locked @playwright/test version names.
+        run: npx --no-install playwright install --only-shell chromium
+      - name: Run the Playwright rows
+        run: npm run test:e2e
   # Real repository schemas and examples on both admitted CPython versions.
   schema-validation:
     name: schema-validation (${{ matrix.runner }})
@@ -102,7 +154,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           # Fails closed: any failed command fails this step before anything is
-          # published, and then core, qt and native run.
+          # published, and then core, qt, native and web run.
           set -euo pipefail
           docs_only=false
           if [ "$EVENT_NAME" = pull_request ]; then
@@ -171,6 +223,7 @@ jobs:
           cmake --preset core-acceptance-debug -DSUBATHON_FETCH_GOOGLETEST=ON
           -DSUBATHON_BUILD_SCHEDULE_846_F3=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_001_STAGE1=ON
+          -DSUBATHON_BUILD_STREAMELEMENTS_002_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1=ON
           -DSUBATHON_BUILD_RATES_009_STAGE1=ON
@@ -292,6 +345,7 @@ jobs:
               "rate-snapshot": ({"acceptance", "core"}, None),
               "exchange-rate-api": ({"acceptance", "simulation", "server"}, 10),
               "streamelements-001": ({"acceptance"}, None),
+              "streamelements-002": ({"acceptance"}, None),
               "twitch-002": ({"acceptance"}, None),
               "twitch-005": ({"acceptance"}, None),
               "streamelements-004": ({"acceptance"}, None),
@@ -371,6 +425,9 @@ jobs:
               raise SystemExit(f"Expected 25 valuation snapshot codec cases, got {found['valuation-snapshot-codec']}")
           if found["streamelements-001"] != 47:
               raise SystemExit(f"Expected 47 StreamElements cases, got {found['streamelements-001']}")
+          # STREAMELEMENTS-002 (#371): 17 PR #1042 rows and 9 revision 2 rows (371.6).
+          if found["streamelements-002"] != 26:
+              raise SystemExit(f"Expected 26 StreamElements payment cases, got {found['streamelements-002']}")
           if found["twitch-002"] != 25:
               raise SystemExit(f"Expected 25 Twitch EventSub cases, got {found['twitch-002']}")
           if found["twitch-005"] != 42:
@@ -951,8 +1008,9 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^api-034$' --output-on-failure --no-tests=error
       - name: Run connector intake owner acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-006$' --output-on-failure --no-tests=error
-      - name: Run API-004 negotiation and overlay page acceptance (#284)
-        # Rows N01-N23 and S01-S03 in two complete Qt runners, pure library only.
+      - name: Run API-004 negotiation and overlay page acceptance (#284, #451)
+        # Rows N01-N23, S01-S03 and #451's S06 (the built pages are the tracked
+        # web/overlay/output files) in two complete Qt runners, pure library only.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-004$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 2 || { echo "Expected exactly 2 API-004 tests, found $count"; exit 1; }
@@ -960,7 +1018,7 @@ jobs:
           methods="$("$bin/server_api_004_negotiation" -functions | grep -c .)"
           test "$methods" = 23 || { echo "Expected 23 negotiation methods, found $methods"; exit 1; }
           methods="$("$bin/server_api_004_overlay" -functions | grep -c .)"
-          test "$methods" = 3 || { echo "Expected 3 overlay methods, found $methods"; exit 1; }
+          test "$methods" = 4 || { echo "Expected 4 overlay methods, found $methods"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-004$' --output-on-failure --no-tests=error
       - name: Run arrival-time rule configuration acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-036$' --output-on-failure --no-tests=error

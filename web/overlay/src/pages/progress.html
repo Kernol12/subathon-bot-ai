@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Milestone progress overlay</title>
+    <style>
+      html, body { margin: 0; background: transparent; }
+      #overlay {
+        display: flex; flex-direction: column; gap: 6px; padding: 8px 16px; max-width: 640px;
+        font-family: 'Noto Sans', sans-serif; color: #fff; text-shadow: 0 1px 3px #000;
+      }
+      #bar { height: 24px; border-radius: 12px; background: rgb(255 255 255 / 0.25); overflow: hidden; }
+      #fill { height: 100%; width: 0; background: #4caf50; }
+      #overlay[data-layout='final'] #bar { background: #4caf50; }
+      #overlay[data-state='unavailable'] #bar { visibility: hidden; }
+      #text { display: flex; justify-content: space-between; font-size: 20px; }
+    </style>
+  </head>
+  <body>
+    <main id="overlay" data-state="pending">
+      <div id="bar"><div id="fill"></div></div>
+      <div id="text"><span id="percent"></span><span id="remaining"></span></div>
+    </main>
+    <script type="module" src="./progress.ts"></script>
+  </body>
+</html>
