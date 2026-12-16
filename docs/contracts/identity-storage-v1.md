@@ -82,6 +82,13 @@ The statement byte lengths are 973, 985, 584, 826 and 956 (UTF-8, all ASCII).
 The physical form decides no producer behaviour. Which outcome a producer returns when a CHECK
 or a key refuses a write belongs to the producer's own contract (#1401).
 
+Stored values that the #1401 producers generate (revision 1, advisor 1401.3 Q4):
+
+| Row | Relation | Stored value |
+| --- | --- | --- |
+| D7 | Accounts, T1 | A new M1/M2 account's reference is P15's candidate: 64 lowercase hex characters (`0`–`9`, `a`–`f`) of 32 bytes from the system random source. |
+| D8 | T1 | P7 generates `binding_ref` and `revision_ref` for each row it inserts, each in D7's format and drawn separately. |
+
 ## 5. Schema objects and identity
 
 The step adds 11 objects to the v26 projection (346 objects), so the v27 projection has 357.

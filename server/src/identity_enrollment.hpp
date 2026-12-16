@@ -26,6 +26,13 @@ using Digest = std::array<std::uint8_t, 32>;
 Digest code_digest(const Code &code);
 // IE V1/V3: one code from 26 bytes of the system random source.
 Code random_code();
+// GE P15 (#1401; advisor 1387.1 S2, 1401.3 Q4): the real candidate-key producer. Each call
+// draws 32 bytes from the system random source and yields them as 64 lowercase hex characters,
+// within the 256-byte account-reference bound (identity-storage-v1.md D7). It makes no storage,
+// network or worker call and never redraws. A key that names an existing account is refused by
+// P3's insert and P7's CAS in the final transaction, failing closed (GE ER37). No production
+// composition binds it yet (#1306; GE G2 interim: production M1/M2 admission is unavailable).
+std::shared_ptr<auth::CandidateKeyPort> random_candidate_keys();
 
 // IE O3: the facts of a P8 EnrollmentControl (its `detail`).
 struct CurrentCode {
