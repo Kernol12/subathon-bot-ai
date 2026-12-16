@@ -173,6 +173,24 @@ class AuthStageDispatcher {
     // dispatcher. try_stage of any other kind refuses unavailable before any reservation.
     virtual std::span<const StageKind> stage_kinds() const noexcept = 0;
 };
+// ACCESS-001b (#1401; advisor 1387.1 S1 = A, 1401.3 Q2, 1401.5): the writer-session seam of
+// GE G9/G11 ("the host binds actual concrete adapters to its SAME private writer session for one
+// execution"). A concrete storage adapter bound as a port (AuthPorts::directory, a purpose's
+// GuardedProducers) may also implement it. Each stage body (API-013 Stage::body, API-014
+// GuardedRecord::body) binds every distinct port object that implements it, after building its
+// unit, to that body's own writer session and stage clock (the binding the consumer's clock()
+// gets in that body), and revokes it when the consumer body returns or throws: before F5's
+// read_installation and before COMMIT. A bound adapter works only on that session; an unbound
+// one answers unavailable before any storage access. A port object that does not implement it
+// behaves as before. No port signature changes. Writer thread, inside one body only.
+class WriterSessionSeam {
+  public:
+    virtual void bind(const SqliteWorkSession &, std::shared_ptr<CurrentSessionClock>) noexcept = 0;
+    virtual void revoke() noexcept = 0;
+
+  protected:
+    ~WriterSessionSeam() = default;
+};
 struct AuthPorts {
     std::map<AuthPurpose, std::shared_ptr<AuthStageDispatcher>> dispatchers;
     std::shared_ptr<DirectoryPort> directory; // null: unavailable before lookup (C:358)

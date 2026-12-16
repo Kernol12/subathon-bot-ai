@@ -121,6 +121,10 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
         if(TARGET subathon_identity_enrollment)
             add_subdirectory(access_001)
         endif()
+        # ACCESS-001b (#1401): the identity producer and writer-session seam rows.
+        if(TARGET subathon_identity_enrollment AND TARGET subathon_sqlite_successor_advance)
+            add_subdirectory(access_001b)
+        endif()
     endif()
 
     add_executable(server_session_clock_acceptance session_clock_tests.cpp)

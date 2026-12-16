@@ -192,6 +192,20 @@ Code random_code() {
     sodium_memzero(b.data(), b.size());
     return code;
 }
+// GE P15 (#1401): each draw is 32 fresh bytes of the system random source as 64 lowercase hex
+// characters (IS D7). No storage access; P3/P7 refuse a colliding candidate.
+std::shared_ptr<auth::CandidateKeyPort> random_candidate_keys() {
+    struct Keys final : auth::CandidateKeyPort {
+        auth::AuthResult<auth::PortRead<auth::CandidateAccountKey>>
+        next_candidate_account_key() override {
+            need_sodium();
+            std::array<std::uint8_t, 32> b{};
+            randombytes_buf(b.data(), b.size());
+            return auth::PortRead<auth::CandidateAccountKey>{auth::CandidateAccountKey{hex(b)}};
+        }
+    };
+    return std::make_shared<Keys>();
+}
 
 // O3: "owner=<0|1>;closed=<0|1>;code=<code or ->".
 std::string encode(const ControlFacts &f) {
