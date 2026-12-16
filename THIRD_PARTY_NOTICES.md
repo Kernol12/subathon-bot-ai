@@ -16,7 +16,9 @@ native profile's exact correction patches are tracked. System tools are not redi
 | QtKeychain | Linux remembered login | Selected; not integrated |
 | SQLite via Qt SQL | Durable state | SQLite ≥3.43.0 (`octet_length`, STORAGE-025); bounded Qt SQL writer/reader tested with disposable files; application schema/recovery remain pending |
 | React/TypeScript/Vite | Browser management/viewer | Selected; manifests await frontend foundation task |
-| Vitest/Playwright | Browser tests | Selected; not installed/bundled |
+| TypeScript 7.0.2 / Vite 8.4.4 | Overlay page build (`web/overlay/`, #451) | Apache-2.0 / MIT; exact pins and sha512 integrity of every package in `web/overlay/package-lock.json`; build only, the pages contain only first-party code |
+| Node.js 26.15.0 (LTS) | Overlay build and tests | MIT; official linux-x64 tarball checked against nodejs.org's SHASUMS256.txt; build and test only, not bundled, no production Node.js service |
+| Vitest/Playwright | Browser tests | Overlay: Vitest 5.1.2 (MIT) and @playwright/test 1.66.0 (Apache-2.0), pinned in `web/overlay/package-lock.json`; tests only, not bundled. The Chromium headless shell is the build that the locked Playwright version names, downloaded in CI, not bundled. Playwright's install also fetches its ffmpeg build with Chromium; the tests do not use it and it is not bundled. Management/viewer: selected, manifests await frontend foundation task |
 | Noto Sans | Default fonts | Selected; no font files bundled yet |
 | Caddy | Default deployment HTTPS | 2.10.2 official release binary admitted for the account edge (`deploy/caddy/`, pins below); Apache License 2.0; not bundled |
 | Python 3 >=3.12 | Edge-host runtime of `deploy/caddy/launch` and `ready` | Standard library only; system interpreter, not bundled (owner PP = A) |

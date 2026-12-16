@@ -1,0 +1,23 @@
+{
+  "name": "subathon-overlay-pages",
+  "version": "0.0.0",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "description": "The two MVP browser overlay pages (#451): timer and milestone progress bar. Build and test only; the server embeds the tracked output/ pages.",
+  "type": "module",
+  "engines": {
+    "node": "26.15.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:unit": "vitest run",
+    "build": "vite build --mode timer && vite build --mode progress",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2"
+  }
+}

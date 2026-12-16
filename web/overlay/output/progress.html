@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Milestone progress overlay</title>
+    <style>
+      html, body { margin: 0; background: transparent; }
+      #overlay {
+        display: flex; flex-direction: column; gap: 6px; padding: 8px 16px; max-width: 640px;
+        font-family: 'Noto Sans', sans-serif; color: #fff; text-shadow: 0 1px 3px #000;
+      }
+      #bar { height: 24px; border-radius: 12px; background: rgb(255 255 255 / 0.25); overflow: hidden; }
+      #fill { height: 100%; width: 0; background: #4caf50; }
+      #overlay[data-layout='final'] #bar { background: #4caf50; }
+      #overlay[data-state='unavailable'] #bar { visibility: hidden; }
+      #text { display: flex; justify-content: space-between; font-size: 20px; }
+    </style>
+    <script type="module">
+var CREDENTIAL_HEADER = "Authorization";
+var CREDENTIAL_SCHEME = "Bearer";
+var PROGRESS_READ_PATH = "/api/v1/milestones/progress";
+// src/poll.ts
+var POLL_INTERVAL_MS = 1e3;
+function readCredential(hash) {
+	const text = hash.startsWith("#") ? hash.slice(1) : hash;
+	if (text.includes("&")) return null;
+	const separator = text.indexOf("=");
+	if (separator < 0 || text.slice(0, separator) !== "credential") return null;
+	let value;
+	try {
+		value = decodeURIComponent(text.slice(separator + 1));
+	} catch {
+		return null;
+	}
+	return /^[\x21-\x7e]+$/.test(value) ? value : null;
+}
+var Poller = class {
+	options;
+	credential;
+	#state = { kind: "pending" };
+	#lastOkMs = null;
+	#anchor = null;
+	#inflight = null;
+	#interval;
+	constructor(options, credential) {
+		this.options = options;
+		this.credential = credential;
+	}
+	get state() {
+		if (this.#state.kind === "shown" && this.#stale()) this.#state = { kind: "unavailable" };
+		return this.#state;
+	}
+	#stale() {
+		return this.#lastOkMs === null || this.options.now() - this.#lastOkMs > 3e3;
+	}
+	start() {
+		this.#tick();
+		this.#interval = setInterval(() => this.#tick(), POLL_INTERVAL_MS);
+	}
+	stop() {
+		clearInterval(this.#interval);
+		this.#inflight?.abort();
+	}
+	#tick() {
+		this.#inflight?.abort();
+		const controller = new AbortController();
+		this.#inflight = controller;
+		this.#request(controller);
+	}
+	async #request(controller) {
+		let status;
+		let body = "";
+		try {
+			const response = await this.options.fetch(this.options.path, {
+				method: "GET",
+				headers: { [CREDENTIAL_HEADER]: `${CREDENTIAL_SCHEME} ${this.credential}` },
+				cache: "no-store",
+				credentials: "omit",
+				redirect: "manual",
+				referrerPolicy: "no-referrer",
+				signal: controller.signal
+			});
+			status = response.status;
+			if (status === 200) body = await response.text();
+			if (controller.signal.aborted) throw new Error("aborted");
+		} catch {
+			this.#transportFailure();
+			return;
+		} finally {
+			if (this.#inflight === controller) this.#inflight = null;
+		}
+		this.#answer(status, body);
+	}
+	#transportFailure() {
+		if (this.#stale()) this.#state = { kind: "unavailable" };
+		this.options.onChange?.();
+	}
+	#answer(status, body) {
+		const value = status === 200 ? this.options.parse(body) : null;
+		if (value === null) {
+			this.#state = { kind: "unavailable" };
+			this.options.onChange?.();
+			return;
+		}
+		const now = this.options.now();
+		const key = this.options.anchorKey(value);
+		if (this.#anchor === null || this.#anchor.key !== key) this.#anchor = {
+			key,
+			ms: now
+		};
+		this.#lastOkMs = now;
+		this.#state = {
+			kind: "shown",
+			value,
+			anchorMs: this.#anchor.ms
+		};
+		this.options.onChange?.();
+	}
+};
+function startPolling(hash, options) {
+	const credential = readCredential(hash);
+	if (credential === null) return null;
+	const poller = new Poller(options, credential);
+	poller.start();
+	return poller;
+}
+// src/page.ts
+function setText(root, selector, text) {
+	const element = root.querySelector(selector);
+	if (element !== null && element.textContent !== text) element.textContent = text;
+}
+function runPage(page) {
+	const root = document.getElementById("overlay");
+	if (root === null) return;
+	const options = {
+		path: page.path,
+		parse: page.parse,
+		anchorKey: page.anchorKey,
+		fetch: (path, init) => fetch(path, init),
+		now: () => performance.now(),
+		onChange: () => draw()
+	};
+	const poller = startPolling(location.hash, options);
+	const draw = () => {
+		const state = poller === null ? { kind: "unavailable" } : poller.state;
+		const shown = state.kind === "shown" ? {
+			kind: "shown",
+			view: page.view(state.value, performance.now() - state.anchorMs)
+		} : state;
+		if (root.dataset["state"] !== shown.kind) root.dataset["state"] = shown.kind;
+		page.render(root, shown);
+	};
+	const frame = () => {
+		draw();
+		requestAnimationFrame(frame);
+	};
+	if (poller === null) draw();
+	else frame();
+}
+// src/format.ts
+function roundHalfEven(numerator, denominator) {
+	const quotient = numerator / denominator;
+	const twiceRest = 2n * (numerator % denominator);
+	if (twiceRest > denominator || twiceRest === denominator && quotient % 2n === 1n) return quotient + 1n;
+	return quotient;
+}
+function formatPercent(earned, span) {
+	return `${roundHalfEven(earned * 100n, span)}%`;
+}
+function formatPoints(micro) {
+	return String(roundHalfEven(micro, 1000000n));
+}
+// src/progress-view.ts
+function progressView(state) {
+	const remainingText = state.remainingMicro === null ? null : formatPoints(state.remainingMicro);
+	if (state.milestoneCount === 0) return {
+		layout: "empty",
+		fillPercent: null,
+		percentText: null,
+		remainingText: null
+	};
+	if (state.completedCount === state.milestoneCount) return {
+		layout: "final",
+		fillPercent: null,
+		percentText: null,
+		remainingText: null
+	};
+	if (state.interval !== null) return intervalView(state.interval.earnedMicro, state.interval.spanMicro, remainingText);
+	const first = state.beforeFirst;
+	if (first !== null && first.targetMicro > 0n) return intervalView(first.scoreMicro > 0n ? first.scoreMicro : 0n, first.targetMicro, remainingText);
+	return {
+		layout: "no-origin",
+		fillPercent: null,
+		percentText: null,
+		remainingText
+	};
+}
+function intervalView(earned, span, remainingText) {
+	return {
+		layout: "interval",
+		fillPercent: fillWidth(earned, span),
+		percentText: formatPercent(earned, span),
+		remainingText
+	};
+}
+var FILL_DECIMALS = 4;
+var FILL_SCALE = 10n ** BigInt(FILL_DECIMALS);
+function fillWidth(earned, span) {
+	const scaled = earned * 100n * FILL_SCALE / span;
+	const fraction = String(scaled % FILL_SCALE).padStart(FILL_DECIMALS, "0").replace(/0+$/, "");
+	return fraction === "" ? `${scaled / FILL_SCALE}` : `${scaled / FILL_SCALE}.${fraction}`;
+}
+// src/wire.ts
+var signed64Max = (1n << 63n) - 1n;
+var signed64Min = -(1n << 63n);
+var unsigned64Max = (1n << 64n) - 1n;
+function parseJson(body) {
+	try {
+		return JSON.parse(body);
+	} catch {
+		return;
+	}
+}
+function closed(value, members) {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const keys = Object.keys(value);
+	if (keys.length !== members.length || !members.every((m) => keys.includes(m))) return null;
+	return value;
+}
+function integer(value, min, max) {
+	if (typeof value !== "string" || !/^(0|-?[1-9][0-9]*)$/.test(value)) return null;
+	const n = BigInt(value);
+	return n >= min && n <= max ? n : null;
+}
+var signed64 = (v) => integer(v, signed64Min, signed64Max);
+var unsigned64 = (v) => integer(v, 0n, unsigned64Max);
+function reference(value) {
+	return typeof value === "string" && /^([0-9a-f]{2}){1,256}$/.test(value);
+}
+function parseProgress(body) {
+	const o = closed(parseJson(body), [
+		"track_ref",
+		"score_micro_points",
+		"milestones",
+		"completed_count",
+		"deficit_micro_points",
+		"remaining_micro_points",
+		"interval"
+	]);
+	if (o === null || !reference(o["track_ref"])) return null;
+	const scoreMicro = signed64(o["score_micro_points"]);
+	if (scoreMicro === null) return null;
+	const milestones = o["milestones"];
+	if (!Array.isArray(milestones) || milestones.length > 64) return null;
+	const targets = [];
+	for (const m of milestones) {
+		const entry = closed(m, ["milestone_ref", "target_micro_points"]);
+		if (entry === null || !reference(entry["milestone_ref"])) return null;
+		const target = signed64(entry["target_micro_points"]);
+		if (target === null) return null;
+		targets.push(target);
+	}
+	const count = integer(o["completed_count"], 0n, BigInt(milestones.length));
+	const deficitMicro = unsigned64(o["deficit_micro_points"]);
+	if (count === null || deficitMicro === null) return null;
+	const completedCount = Number(count);
+	const hasNext = completedCount < milestones.length;
+	const remainingRaw = o["remaining_micro_points"];
+	const remainingMicro = remainingRaw === null ? null : unsigned64(remainingRaw);
+	if (remainingRaw !== null && remainingMicro === null) return null;
+	if (hasNext !== (remainingMicro !== null)) return null;
+	const rawInterval = o["interval"];
+	let interval = null;
+	if (rawInterval !== null) {
+		const iv = closed(rawInterval, ["earned_micro_points", "span_micro_points"]);
+		const earnedMicro = iv === null ? null : unsigned64(iv["earned_micro_points"]);
+		const spanMicro = iv === null ? null : unsigned64(iv["span_micro_points"]);
+		if (earnedMicro === null || spanMicro === null || earnedMicro >= spanMicro) return null;
+		interval = {
+			earnedMicro,
+			spanMicro
+		};
+	}
+	if ((completedCount > 0 && hasNext) !== (interval !== null)) return null;
+	let beforeFirst = null;
+	const firstTarget = targets[0];
+	if (completedCount === 0 && firstTarget !== void 0) {
+		if (scoreMicro >= firstTarget) return null;
+		beforeFirst = {
+			scoreMicro,
+			targetMicro: firstTarget
+		};
+	}
+	return {
+		milestoneCount: milestones.length,
+		completedCount,
+		deficitMicro,
+		remainingMicro,
+		interval,
+		beforeFirst
+	};
+}
+// src/pages/progress.ts
+runPage({
+	path: PROGRESS_READ_PATH,
+	parse: parseProgress,
+	anchorKey: () => null,
+	view: (state) => progressView(state),
+	render(root, shown) {
+		const view = shown.kind === "shown" ? shown.view : null;
+		const layout = view?.layout ?? "";
+		if (root.dataset["layout"] !== layout) root.dataset["layout"] = layout;
+		const fill = root.querySelector("#fill");
+		const width = `${view?.fillPercent ?? "0"}%`;
+		if (fill !== null && fill.style.width !== width) fill.style.width = width;
+		const unavailable = shown.kind === "unavailable" ? "Unavailable" : "";
+		setText(root, "#percent", view === null ? unavailable : view.percentText ?? "");
+		const remaining = view?.remainingText;
+		setText(root, "#remaining", remaining == null ? "" : `${remaining} points to go`);
+	}
+});
+</script>
+  </head>
+  <body>
+    <main id="overlay" data-state="pending">
+      <div id="bar"><div id="fill"></div></div>
+      <div id="text"><span id="percent"></span><span id="remaining"></span></div>
+    </main>
+  </body>
+</html>
