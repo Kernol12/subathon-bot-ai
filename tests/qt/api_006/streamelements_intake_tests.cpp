@@ -148,8 +148,9 @@ struct Twitch {
 intake::Baseline pair_baseline(Fixture &f, Twitch &t) {
     f.registry.bind(twitch_scope, tw::profile(t.registration, t.history, t.live));
     auto policy = baseline();
+    // Its own document: the fixture takes it as the lane ref, which must be unique.
     policy.members.append(
-        {twitch_scope, "individual", "main", "twitch-overlap", true, "selected-primary"});
+        {twitch_scope, "individual", "main", "twitch-overlap", true, "twitch-primary"});
     return policy;
 }
 intake::Selection live_source(Fixture &f) {
