@@ -1473,6 +1473,19 @@ void Authorization::maintain() {
         s.cleanup_flow();
 }
 
+// #977 tests stage: fail-closed stubs of the console overloads; they change nothing.
+Outcome<ApplicationGuidance> Authorization::submit_application(const ConsoleOperator &,
+                                                               std::string_view,
+                                                               std::span<const unsigned char>,
+                                                               const ConnectorSetupContext &) {
+    return Refusal::store_failed;
+}
+Outcome<std::string> Authorization::begin_authorization(const ConsoleOperator &,
+                                                        AuthorizationIntent,
+                                                        const ConnectorSetupContext &) {
+    return Refusal::store_failed;
+}
+
 Outcome<DisconnectReport> Authorization::disconnect(const SessionBinding &binding,
                                                     GrantRole role) {
     auto &s = *state_;

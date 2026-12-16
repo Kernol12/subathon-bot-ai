@@ -892,6 +892,15 @@ if(SUBATHON_BUILD_SE_SETUP_1375_TESTS)
     add_subdirectory(se_setup_1375)
 endif()
 
+# #977 (default OFF; the CI qt job turns it on): the Twitch console, rows W01-W25.
+option(SUBATHON_BUILD_TWITCH_CONSOLE_977_TESTS "Build the Twitch console suite" OFF)
+if(SUBATHON_BUILD_TWITCH_CONSOLE_977_TESTS)
+    if(NOT TARGET subathon_twitch_console OR NOT TARGET subathon_twitch_grant_store)
+        message(FATAL_ERROR "TWITCH-CONSOLE-977 tests need Qt Network and the Twitch libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(twitch_console_977)
+endif()
+
 # STORAGE-041 (#835, default OFF; the CI qt job turns it on): the keyed recovery store, the
 # examples and §16 rows of contract C1 (C1a admission, C1b resolution and restore).
 option(SUBATHON_BUILD_STORAGE_041_TESTS "Build the STORAGE-041 keyed recovery store suites" OFF)
