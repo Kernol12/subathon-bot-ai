@@ -409,6 +409,14 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
     target_link_libraries(subathon_streamelements_history_refusal PUBLIC subathon_contribution_review)
     subathon_target_options(subathon_streamelements_history_refusal)
 
+    # #1078: the StreamElements Astro intake profile and Attempt -> Item mapping, fail closed
+    # (1078.1-1078.3); Qt intake types.
+    add_library(subathon_streamelements_intake STATIC EXCLUDE_FROM_ALL
+        src/streamelements/intake_profile.cpp)
+    target_link_libraries(subathon_streamelements_intake PUBLIC
+        subathon_contribution_review subathon_streamelements_astro)
+    subathon_target_options(subathon_streamelements_intake)
+
     add_library(subathon_sqlite_v23_rebuild_support STATIC EXCLUDE_FROM_ALL
         src/sqlite_clock_checkpoint.cpp
         src/v23_executor/fixture_bounds.cpp src/v23_executor/copy_comparison.cpp)

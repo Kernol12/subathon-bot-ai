@@ -20,3 +20,8 @@ add_api_006_suite(disjointness)
 add_api_006_suite(twitch_intake)
 target_link_libraries(server_api_006_twitch_intake PRIVATE subathon_twitch_intake)
 set_property(TEST api-006-twitch_intake.suite APPEND PROPERTY LABELS twitch-005b)
+# #1078: the StreamElements intake rows of STREAMELEMENTS_INTAKE_EXAMPLES.md (1078.1-1078.3).
+add_api_006_suite(streamelements_intake)
+target_link_libraries(server_api_006_streamelements_intake PRIVATE subathon_streamelements_intake
+    subathon_streamelements_history_refusal subathon_twitch_intake)
+set_property(TEST api-006-streamelements_intake.suite APPEND PROPERTY LABELS streamelements-intake)
