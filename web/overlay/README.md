@@ -1,3 +1,26 @@
-# Planned web/overlay
+# web/overlay
 
-Read the parent AGENTS.md and specification before defining contracts or implementation. No production feature is supplied here.
+The two MVP browser overlay pages (#451, narrowed by #1303 S4): `/overlay/timer` and
+`/overlay/progress`. Each page polls the server once a second and renders the
+authoritative state it reads. The general declarative scene renderer is not part of
+this package; any page input other than the credential is refused visibly.
+
+Read the parent AGENTS.md and the specification first.
+
+- **Node.js only at build and test time.** Use Node.js 26.15.0 (the same exact
+  release as CI). The server embeds the tracked `output/*.html` pages at its own
+  build and never runs Node.js.
+- **Packages:** exactly TypeScript, Vite, Vitest and @playwright/test, pinned in
+  `package-lock.json`. Install with `npm ci --ignore-scripts`.
+- **Layout:** `src/` holds the page modules and `src/pages/` the two page entries;
+  `test/unit/` the Vitest rows; `test/e2e/` the Playwright rows (Chromium);
+  `output/` the built pages, tracked in git.
+
+```sh
+npm ci --ignore-scripts
+npm run typecheck
+npm run test:unit
+npm run build          # rewrites output/; it must equal the tracked files
+npx --no-install playwright install --only-shell chromium
+npm run test:e2e
+```
