@@ -10,18 +10,15 @@
 //   P6 and as every purpose's P7-P14; there they answer unavailable through the v27 gate. P15 on
 //   the host is the rig's simulated producer (GE G2): R12 is "simulated" for admission.
 // Names, keys, refs and the P15 string are compared as whole tokens, with near-miss probes.
+#include "../access_001a/v27_entry.hpp"
 #include "../api_014/fixture.hpp"
 #include "identity_enrollment.hpp"
 #include "identity_store.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_successor_catalog.hpp"
+#include "w1_heads.hpp"
 
 #include <subathon/server/testing/session_clock_host.hpp>
-
-#include <QSqlDatabase>
-#include <QSqlQuery>
-#include <QTemporaryDir>
-#include <QUuid>
 
 using namespace api014;
 namespace id = subathon::server::identity;
@@ -65,14 +62,25 @@ auth::BindingFacts binding(std::string_view key, std::string_view account) {
 
 // Test support (v27 store): the production fresh-store entry on an empty file (IS M3), reopened
 // through the ordinary writer, with installation I and accounts A and N seeded in the shapes of
-// tests/fixtures/sqlite_account_sessions_vectors.json.
+// tests/fixtures/sqlite_account_sessions_vectors.json. For R06 the sealed v26 head instead, built
+// as access_001a builds it (empty v22, v23 rebuild, v24, v25, sealed v26; advisor 1401.7).
 constexpr StorageLimits profile{64, 4096, 65536, 1048576, 8192, 16777216}; // storage-003 setup
 struct V27Store {
-    QTemporaryDir dir;
-    QString path = dir.filePath("identity.sqlite");
+    enum Head { fresh_v27, sealed_v26 };
+    storage_003_fixture::DisposableFile file;
+    QString path = file.path();
     std::unique_ptr<SqliteWriter> writer;
-    V27Store() {
-        require(dir.isValid(), "Disposable store");
+    explicit V27Store(Head head = fresh_v27) {
+        if (head == sealed_v26) {
+            storage_035_fixture::build_empty_v22(file);
+            storage_035_fixture::rebuild_v23(file);
+            rates_015::build_v24(file);
+            acct_012_v26::build_v25(file);
+            access_001a_v27::build_v26(file);
+            open();
+            seed();
+            return;
+        }
         open();
         const auto done = std::make_shared<std::optional<MigrationResult>>();
         const auto a = sd::enqueue_fresh_store(*writer, {},
@@ -85,6 +93,9 @@ struct V27Store {
                     (*done)->reason == MigrationReason::none,
                 "The fresh-store entry commits");
         open(); // FS9: the committed entry closed the writer
+        seed();
+    }
+    void seed() {
         sql("INSERT INTO main.subathon_account_installation VALUES(1,X'49',X'45',X'4a')", {});
         sql("INSERT INTO main.subathon_accounts VALUES(X'49',X'41',1,X'46',X'4b')", {});
         sql("INSERT INTO main.subathon_accounts VALUES(X'49',X'4e',1,X'46',X'4b')", {});
@@ -151,30 +162,6 @@ struct V27Store {
             s.commit();
             return 1;
         });
-    }
-    // R06: a v26 store, made from this one on the stopped file by removing what the v27 step
-    // adds (IS M5: the five tables and history row 27); R06 checks the witnesses itself.
-    void to_v26() {
-        stop();
-        const auto name = QUuid::createUuid().toString();
-        {
-            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
-            db.setDatabaseName(path);
-            require(db.open(), "Open the stopped store");
-            {
-                QSqlQuery q(db);
-                for (const char *s : {"DROP TABLE subathon_identity_recovery_codes",
-                                      "DROP TABLE subathon_identity_recovery_sets",
-                                      "DROP TABLE subathon_identity_security_audit",
-                                      "DROP TABLE subathon_identity_enrollment_control",
-                                      "DROP TABLE subathon_identity_directory",
-                                      "DELETE FROM subathon_migration_history WHERE version=27"})
-                    require(q.exec(s), "Remove one object of the v27 step");
-            }
-            db.close();
-        }
-        QSqlDatabase::removeDatabase(name);
-        open();
     }
 };
 
@@ -371,11 +358,11 @@ class Access001bTests : public QObject {
             });
             require(failed(*control_read, RF::missing), "Control: v27 P6 is missing");
             require(wrote(*control_write, LW::staged), "Control: v27 P7 stages");
-            s.to_v26();
+            V27Store old(V27Store::sealed_v26);
             bool v26 = false, v27 = true;
             std::optional<Answer> read;
             std::optional<Write> write;
-            s.bound(p, [&](const SqliteWorkSession &session) {
+            old.bound(p, [&](const SqliteWorkSession &session) {
                 v26 = sd::CatalogWriterAccess::verified_v26(session);
                 v27 = sd::CatalogWriterAccess::verified_v27(session);
                 read = p.resolve(I, "fresh");

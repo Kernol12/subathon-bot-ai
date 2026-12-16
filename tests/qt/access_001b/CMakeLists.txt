@@ -2,15 +2,20 @@
 # ACCESS-001b (#1401, Part 1): the rows of the PR case table (advisor 1401.3, 1401.5), built with
 # the API-014 suite (SUBATHON_BUILD_API_014_STAGE1) and run by the native job
 # (api-host-native-debug). Producer rows use a fresh v27 store; host rows reuse the API-014 rig
-# and its test-only seams (../api_014/stub.cpp, ../api_013/stub.cpp). One process per row.
+# and its test-only seams (../api_014/stub.cpp, ../api_013/stub.cpp). R06's sealed v26 head is
+# built as access_001a builds it (storage_021/storage_035 helpers, advisor 1401.7).
 add_executable(server_access_001b_identity identity_store_tests.cpp ../api_014/stub.cpp
-    ../api_013/stub.cpp)
+    ../api_013/stub.cpp ../storage_021/fake_ops02_update_hold.cpp
+    ../storage_021/v23_inspection_fixture.cpp)
 set_target_properties(server_access_001b_identity PROPERTIES AUTOMOC ON)
 target_include_directories(server_access_001b_identity PRIVATE
-    "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}/../api_014")
+    "${PROJECT_SOURCE_DIR}/server/src" "${CMAKE_CURRENT_SOURCE_DIR}/../api_014"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../storage_021" "${CMAKE_CURRENT_SOURCE_DIR}/../storage_035")
 target_link_libraries(server_access_001b_identity PRIVATE
-    subathon_identity_enrollment subathon_sqlite_successor_advance Qt6::Test Qt6::Network
-    Qt6::Sql subathon_test_fixtures Sodium::Sodium)
+    subathon_identity_enrollment subathon_rule_chain_state subathon_sqlite_contributions
+    subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+    subathon_sqlite_v23_rebuild_support Qt6::Test Qt6::Network Qt6::Sql subathon_test_fixtures
+    Sodium::Sodium)
 subathon_target_options(server_access_001b_identity)
 
 set(access_001b_cases R01_found R02_fold R03_absent R04_refused_selection R05_installation_scope
