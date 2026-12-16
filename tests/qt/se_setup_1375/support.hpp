@@ -135,9 +135,10 @@ class Rig final {
         return out;
     }
 
-    QTemporaryDir dir; // mode 0700: the socket folder and the store
-    QString store, socket = dir.filePath("c");
-    credential_test_support::KeyFixture keys;
+    QTemporaryDir dir; // the store
+    QString store;
+    credential_test_support::KeyFixture keys; // its short 0700 folder also holds the socket,
+    QString socket = keys.dir.filePath("c");  // as a socket path has at most 107 bytes
     std::optional<srv::CredentialKey> key;
     srv::SqliteWriter writer;
     int sink_calls = 0;

@@ -309,15 +309,15 @@ class SeSetup1375 : public QObject {
     }
     // K15 (S1; IE C1): the socket folder must have no group or other access.
     void K15_folder_access() {
-        QTemporaryDir dir;
-        srv::SqliteWriter writer; // never opened: listen() does not use it
+        const credential_test_support::KeyFixture dir; // short 0700 folder for sockets
+        srv::SqliteWriter writer;                      // never opened: listen() does not use it
         const auto listens = [&](const char *name, mode_t mode) {
-            const auto folder = QFile::encodeName(dir.filePath(name));
+            const auto folder = QFile::encodeName(dir.dir.filePath(name));
             require(::mkdir(folder.constData(), 0700) == 0 &&
                         ::chmod(folder.constData(), mode) == 0,
                     "Socket folder made");
             sc::Console console(
-                writer, {dir.filePath(name) + "/c", ::geteuid(), "synthetic-installation"}, {});
+                writer, {dir.dir.filePath(name) + "/c", ::geteuid(), "synthetic-installation"}, {});
             return console.listen();
         };
         QCOMPARE(listens("owner-only", 0700), true);
@@ -373,11 +373,11 @@ class SeSetup1375 : public QObject {
     }
     // K18 (S8): input above the bound: refused locally, no connection made.
     void K18_cli_over_bound() {
-        QTemporaryDir dir;
+        const credential_test_support::KeyFixture dir; // short 0700 folder for sockets
         QLocalServer listener;
-        require(listener.listen(dir.filePath("c")), "Listener");
-        const Input in(dir.filePath("in"), line(QByteArray(65537, 'a')));
-        const auto run = run_cli(dir.filePath("c"), in.fd);
+        require(listener.listen(dir.dir.filePath("c")), "Listener");
+        const Input in(dir.dir.filePath("in"), line(QByteArray(65537, 'a')));
+        const auto run = run_cli(dir.dir.filePath("c"), in.fd);
         QCOMPARE(run.out, unavailable);
         QCOMPARE(run.status, 1);
         QVERIFY(!listener.waitForNewConnection(100));
