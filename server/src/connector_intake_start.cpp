@@ -980,7 +980,12 @@ bool verified_receipt_disposition(const SqliteWorkSession &session,
         {receipt->original.identity, receipt->attempt.observed_facts, receipt->attempt.arrival},
         activity,
         admission,
-        claim.history};
+        claim.history,
+        {},
+        {},
+        {},
+        {},
+        ManagedKind::readback_only}; // §2: the start attestation only reads back
     const auto attempt = read_attempt(session, input, locator);
     if (attempt.status != ManagedStatus::exact_replay || !attempt.selected)
         return false;

@@ -281,7 +281,9 @@ std::optional<Entry> read_entry(const SqliteWorkSession &session, const Scope &s
                   slot,
                   {},
                   {},
-                  current},
+                  current,
+                  {},
+                  ManagedKind::readback_only}, // §2: a rebuild site only reads back
                  attempt,
                  observed->attempt.disposition,
                  r[10].isNull() ? std::nullopt
@@ -480,7 +482,11 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
                              request.slot,
                              {},
                              {},
-                             head->fence};
+                             head->fence,
+                             {},
+                             item.kind == ContributionObservationKind::confirmation
+                                 ? ManagedKind::confirmation
+                                 : ManagedKind::support}; // §2: Item::kind
     if (request.prior && lane->aggregate && item.award_class == "aggregate")
         *request.prior = prior_total(session, scope, item);
     const auto managed = admit_managed(session, input, request.before_commit);

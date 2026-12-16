@@ -301,7 +301,9 @@ ManagedInput audit_input(const Item &item, qint64 slot) {
             PageSlot{"O", 1, slot},
             configuration,
             context,
-            {2, 4, 2, "g3"}};
+            {2, 4, 2, "g3"},
+            {},
+            ManagedKind::support};
 }
 
 auto admit_receipt(Store &db, const ManagedInput &input, std::function<bool()> veto = {}) {

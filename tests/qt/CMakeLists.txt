@@ -977,3 +977,14 @@ if(SUBATHON_BUILD_TWITCH_WS)
     endif()
     add_subdirectory(twitch_ws)
 endif()
+
+# API-882 (#882, default OFF; the CI qt job turns it on): connector intake review holds, the
+# v28 step rows and the refusal sweep. The intake suites need the modifier-capture libraries.
+option(SUBATHON_BUILD_API_882_TESTS "Build the API-882 connector intake hold suites" OFF)
+if(SUBATHON_BUILD_API_882_TESTS)
+    if(NOT TARGET subathon_rule_chain_state OR NOT TARGET subathon_sqlite_v23_rebuild_support
+            OR NOT TARGET subathon_connector_lifecycle)
+        message(FATAL_ERROR "API-882 tests need the RULES-007 host, the Qt SQL successor and the connector libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(api_882)
+endif()

@@ -137,6 +137,10 @@ struct IntakeProjection {
     bool authoritative_verified_record_only;
 };
 
+// API-882 (connector-intake-holds-v1.md §2): the reason of a retained review hold. Both
+// reasons report the existing IntakeStatus::held.
+enum class HoldReason { repeated_payment_reference, numeric_overflow };
+
 struct IntakeResult {
     IntakeStatus status{IntakeStatus::not_implemented};
     std::optional<AttemptLocator> attempt{};
@@ -144,9 +148,23 @@ struct IntakeResult {
     std::optional<qint64> resolved_utc_start{};
     std::optional<IntakeProjection> projection{};
     std::optional<core::ReceiptMoney> aggregate_delta{};
+    // Set when the result's receipt has a reason-0 hold row or its key a reason-1 row, except
+    // on denied and stale; otherwise empty (H9).
+    std::optional<HoldReason> hold{};
 };
 
-using Command = std::variant<Baseline, OpenGap, BeginHistory, Item, Page, Inspect>;
+// An identified support tip whose amount overflowed before facts could be built (369.25: Astro
+// passes the raw token, bounded only by its 256 KiB body limit). The owner bounds it.
+struct AmountOverflow {
+    QByteArray key;                                     // intake_ref, 1..4096 bytes
+    core::ReceiptIdentity identity;                     // must lie in the selection's scope
+    std::optional<core::ReceiptLinkReference> payment;  // exact transaction reference
+    QByteArray amount;                                  // raw token
+    QByteArray currency;                                // 1..4096 bytes, as received
+    core::ReceiptArrival arrival;                       // retained refs must resolve
+};
+
+using Command = std::variant<Baseline, OpenGap, BeginHistory, Item, Page, Inspect, AmountOverflow>;
 
 // Resumption selects an exact intake key. It cannot select a receipt, plan or
 // claim independently. A recovery request reacquires current authority.

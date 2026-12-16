@@ -90,8 +90,8 @@ Action action_for(const Command &command) {
                 return Action::gap;
             else if constexpr (std::is_same_v<T, BeginHistory>)
                 return value.purpose == HistoryPurpose::import ? Action::import : Action::catch_up;
-            else if constexpr (std::is_same_v<T, Item>)
-                return Action::live;
+            else if constexpr (std::is_same_v<T, Item> || std::is_same_v<T, AmountOverflow>)
+                return Action::live; // order list A.1: an overflow passes live authority
             else if constexpr (std::is_same_v<T, Page>)
                 return Action::page;
             else
@@ -131,6 +131,10 @@ void route(const ChainPtr &chain, Command command) {
                 run_item(chain, std::move(value));
             else if constexpr (std::is_same_v<T, Page>)
                 run_page(chain, std::move(value));
+            else if constexpr (std::is_same_v<T, AmountOverflow>)
+                // API-882 tests stage: a fail-closed stub; the code stage adds the overflow
+                // writer (connector-intake-holds-v1.md H4-H7, order list A).
+                chain->refuse(IntakeStatus::not_implemented);
             else
                 run_inspect(chain, std::move(value));
         },

@@ -94,7 +94,10 @@ Input envelope(
              {identity, facts, original},
              VerifiedActivityLink{{{"P", "A"}, "shared-link", "activity"}, "verification"},
              admission, history, config, std::get<PreparedModifierArrival>(observed).retained,
-             {1, 9, 1, "g3"}},
+             {1, 9, 1, "g3"}, {},
+             admission == intake::IntakeAdmission::confirmation_only
+                 ? intake::ManagedKind::confirmation
+                 : intake::ManagedKind::support},
             {{RetainedKind::arrival_context, detail_key.toStdString()}, std::move(detail),
              ConfigurationReference{config_key}}};
     // clang-format on
@@ -319,7 +322,12 @@ class Api030RecoveryTests final : public QObject {
                                        closure.attempt.arrival},
                                       closure.activity,
                                       closure.admission,
-                                      closure.history});
+                                      closure.history,
+                                      {},
+                                      {},
+                                      {},
+                                      {},
+                                      intake::ManagedKind::readback_only});
                     });
                 };
                 const auto blocked = evidence(*result.selected);
