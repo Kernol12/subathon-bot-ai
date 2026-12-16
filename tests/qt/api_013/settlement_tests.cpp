@@ -642,6 +642,119 @@ class Api013SettlementTests final : public QObject {
             (void)q2;
         });
     }
+    // I2 (T2b; #1129 twin, H3 real-admission mode): B11_teardown_drain's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB11TeardownDrain() {
+        RealMode real;
+        B11_teardown_drain();
+    }
+    // I3 (T2b; #1129 twin, H3 real-admission mode): B12_early_edge_closure's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB12EarlyEdgeClosure() {
+        RealMode real;
+        B12_early_edge_closure();
+    }
+    // I38 (T2c; #1129 twin, H3 real-admission mode): B03_revoked_during_read's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB03RevokedDuringRead_data() { B03_revoked_during_read_data(); }
+    void RealB03RevokedDuringRead() {
+        RealMode real;
+        B03_revoked_during_read();
+    }
+    // I39 (T2c; #1129 twin, H3 real-admission mode): B05_installation_rebind's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB05InstallationRebind_data() { B05_installation_rebind_data(); }
+    void RealB05InstallationRebind() {
+        RealMode real;
+        B05_installation_rebind();
+    }
+    // I40 (T2c; #1129 twin, H3 real-admission mode): B07_disconnect_before_entry's scenario and
+    // every assertion, unchanged, with Q admitted on the real path.
+    void RealB07DisconnectBeforeEntry_data() { B07_disconnect_before_entry_data(); }
+    void RealB07DisconnectBeforeEntry() {
+        RealMode real;
+        B07_disconnect_before_entry();
+    }
+    // I41 (T2c; #1129 twin, H3 real-admission mode): B08_stop's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB08Stop_data() { B08_stop_data(); }
+    void RealB08Stop() {
+        RealMode real;
+        B08_stop();
+    }
+    // I42 (T2c; #1129 twin, H3 real-admission mode): B09_commit_uncertainty's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB09CommitUncertainty_data() { B09_commit_uncertainty_data(); }
+    void RealB09CommitUncertainty() {
+        RealMode real;
+        B09_commit_uncertainty();
+    }
+    // I43 (T2c; #1129 twin, H3 real-admission mode): B10_abnormal_envelope's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB10AbnormalEnvelope_data() { B10_abnormal_envelope_data(); }
+    void RealB10AbnormalEnvelope() {
+        RealMode real;
+        B10_abnormal_envelope();
+    }
+    // I44 (T2c; #1129 twin, H3 real-admission mode): B14_settle_throws's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    // Tests-stage obligation C1129R5-4 (1129.15), E8b's setup: B14's new request (a fresh
+    // peer, the current pin, the permit free after admit) is refused at P8 only after its
+    // IO reservation succeeded.
+    void RealB14SettleThrows() {
+        io_reserved.clear();
+        {
+            RealMode real;
+            B14_settle_throws();
+        }
+        QVERIFY2(io_reserved.size() == 2 && io_reserved[1],
+                 "C1129R5-4: the new request's IO reservation succeeded before P8");
+    }
+    // I45 (T2c; #1129 twin, H3 real-admission mode): B16_record_pool_full_later_stage's scenario
+    // and every assertion, unchanged, with Q admitted on the real path.
+    void RealB16RecordPoolFullLaterStage() {
+        RealMode real;
+        B16_record_pool_full_later_stage();
+    }
+    // I50 (T2c; #1129 twin, H3 real-admission mode): B01_handoff_deadline's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB01HandoffDeadline_data() { B01_handoff_deadline_data(); }
+    void RealB01HandoffDeadline() {
+        RealMode real;
+        B01_handoff_deadline();
+    }
+    // I51 (T2c; #1129 twin, H3 real-admission mode): B02_policy_changed's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB02PolicyChanged_data() { B02_policy_changed_data(); }
+    void RealB02PolicyChanged() {
+        RealMode real;
+        B02_policy_changed();
+    }
+    // I52 (T2c; #1129 twin, H3 real-admission mode): B06_missing_directory's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB06MissingDirectory() {
+        RealMode real;
+        B06_missing_directory();
+    }
+    // I53 (T2c; #1129 twin, H3 real-admission mode): B17_foreign_phase's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB17ForeignPhase_data() { B17_foreign_phase_data(); }
+    void RealB17ForeignPhase() {
+        RealMode real;
+        B17_foreign_phase();
+    }
+    // I54 (T2c; #1129 twin, H3 real-admission mode): B18_registered_phase's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB18RegisteredPhase() {
+        RealMode real;
+        B18_registered_phase();
+    }
+    // I55 (T2c; #1129 twin, H3 real-admission mode): B15_stage_at_lease's scenario and every
+    // assertion, unchanged, with Q admitted on the real path.
+    void RealB15StageAtLease() {
+        RealMode real;
+        B15_stage_at_lease();
+    }
 };
 QTEST_GUILESS_MAIN(Api013SettlementTests)
 #include "settlement_tests.moc"

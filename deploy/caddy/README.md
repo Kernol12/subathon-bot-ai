@@ -78,7 +78,31 @@ keeps readiness closed (ST l.255).
    size, mtime, ctime and sha256 (SC 4); the copy equals the admitted template rendered
    now (SC 5); `/proc/PID/environ` is the Caddy environment the launcher derives from the gate's own (SC 6); the open-files
    and core limits and the null stdout/stderr hold; and the loaded copy carries every Q5
-   fact and the closed admin and logging profile.
+   fact and the closed admin and logging profile, and only admitted upstream transport
+   members (C12, below).
+
+### Upstream transport (C12, #1206)
+
+`docs/contracts/bundled-edge-upstream-v1.md` (D1) fixes the upstream transport: no
+`read_timeout` member, so a pooled connection's idle read arms no deadline that a later
+request inherits, `response_header_timeout` 16 s (1 s above the server `write_timeout`),
+`write_timeout` 15 s, and no `keep_alive` member (Caddy's default keep-alive). C12 in `ready`
+(`_facts` in `edge_admission.py`) holds only when, for every `reverse_proxy` handler anywhere
+in the loaded copy, every key of its `transport` object is one of the ten `UPSTREAM_KEYS`:
+`protocol`, `versions`, `compression`, `dial_timeout`, `response_header_timeout`,
+`read_buffer_size`, `write_buffer_size`, `max_conns_per_host`, `write_timeout`,
+`max_response_header_size`.
+
+- Keys compare as whole JSON strings: exact code points, no case folding, no trimming.
+  `Read_Timeout`, `read_timeout ` or `read-timeout` refuse like any other unknown key.
+- C12 reads keys only. Any value of an admitted key, and any subset of the set, passes C12;
+  a missing `max_conns_per_host` is C6's refusal. A `read_timeout` or `keep_alive` member
+  refuses whatever its value (`"0s"`, `0`, `{"enabled": false}`).
+- `protocol` is one key among the ten, and its value is never read, so a transport with a
+  non-HTTP `protocol` and an extra key still refuses: the subset test in the `'C12'` entry
+  of `_facts` covers every proxy, whatever its transport says.
+- A missing `transport` counts as no keys. With no `reverse_proxy` handler C12 holds, and C6
+  alone refuses.
 
 ### Fixed lines
 
@@ -96,7 +120,7 @@ the same descriptor it hashes and execs. A copy that fails it is refused with
 `ready` prints `ready: refused: …` and exits 1. Before the checks it prints one of `usage`,
 `environ-malformed`, `environ-unknown`, `declared-missing`, `declared-malformed` or `failed`.
 Otherwise it prints the failed check names, comma-joined in this order: `K1`, `A1`, `K2`, `K3`, `K5`, `K6`,
-`V1`, `L1`, `L2`, `L3`, `K4`, `C10`, `C9`, `C8`, `C6`, `C7`, `servers`, `C1-C5`, `C11`, `h1`.
+`V1`, `L1`, `L2`, `L3`, `K4`, `C10`, `C9`, `C8`, `C6`, `C7`, `C12`, `servers`, `C1-C5`, `C11`, `h1`.
 
 No reload path is open: the admin API is disabled and nothing persists, there is no
 remote admin, config loader, `--watch` or `--resume`, and signals do not reload.

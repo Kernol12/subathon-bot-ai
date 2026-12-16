@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // API-013 (#600): the auth host's private state. Server-private and never installed: the
 // auth host (api_host_auth.cpp) and the test-only testing::AuthAccess seams read it. The
-// seam slots below (producer, budget, release observer, admission fault) are plain data that
+// seam slots below (producer, budget, release observer, admission fault, and API-014's guarded
+// input, storage observer and F5 fault read by testing::GuardedAccess) are plain data that
 // production never fills: there is no production registration entry point (rebase R4,
-// R600C-3; G4; advisor 600.13 Q1/Q4, 600.16 Q600-I1).
+// R600C-3; G4; advisor 600.13 Q1/Q4, 600.16 Q600-I1; guarded-enrollment-recovery-v1 G2).
 //
 // Locking: every field marked [host lock] is guarded by the host's Engine::mutex (the RC15
 // lock), reached through detail::AuthEngine::host_mutex(). [Qt] fields are touched only on
@@ -15,6 +16,7 @@
 #include "session_policy.hpp"
 
 #include <array>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -29,9 +31,27 @@ namespace subathon::server::api_host::auth::detail {
 using U64 = std::uint64_t;
 using Engine = api_host::detail::AuthEngine;
 
-// The decoded nonsecret selection plus the password a producer supplies at admission.
+// The decoded nonsecret selection plus the password a producer supplies at admission. API-014
+// (GE G2, G5) adds the guarded original's own fields: the username when its selection has one,
+// the code/token, the actor of the current session (network M5-M9) and the M7/M8 target.
 struct ProducedInput {
     std::string selection, password;
+    std::optional<std::string> username{};
+    std::string token{}, actor{}, target{};
+};
+// API-014 (GE G1, G11): one registered guarded purpose, bound once at construction: its
+// dispatcher, its own producer binding (null: unavailable before access) and its registration
+// generation's revocation.
+struct GuardedRegistration {
+    std::shared_ptr<GuardedStageDispatcher> dispatcher;
+    std::shared_ptr<GuardedProducers> producers;
+    bool revoked = false; // [host lock]
+};
+// API-014 (GE G4): the console invocation an admitted console original checks at every later
+// use, in place of a SESSION-010 pin. The console adapter ends it at invocation end, sink loss,
+// entitlement revocation or stop.
+struct ConsoleInvocation {
+    std::atomic<bool> live{true};
 };
 // One registered purpose (C:144-156): its dispatcher, its compiled stage kinds read once at
 // binding (RC20), and its registration generation's revocation (C:183-191).
@@ -107,7 +127,7 @@ struct Borrow {
 struct Request {
     U64 id = 0;
     AuthPurpose purpose{};
-    PeerLease lease; // the admitted peer, for its association
+    std::optional<PeerLease> lease; // the admitted peer, for its association; none on console
     api_host::detail::PeerRef peer;
     session_policy::Pin pin; // released at the terminal state (R600C-8)
     std::string selection;   // the original username selection (C:358)
@@ -127,11 +147,26 @@ struct Request {
     // Password work (C:316-338, C:486).
     unsigned char *job = nullptr; // guarded locked allocation of max(job_length, 1) bytes
     std::size_t job_length = 0;
+    // #1266: a guarded route's code/token, adopted from the IO reservation with the job and
+    // freed with it; a locked allocation of max(token_length, 1) bytes, or none.
+    unsigned char *token = nullptr;
+    std::size_t token_length = 0;
     U64 borrows = 0;
     bool work_ended = false, permit = false, released = false;
     std::optional<AuthFailure> revoke; // a cancellation an off-Qt reader asked for
     std::shared_ptr<ElapsedControl> elapsed;
-    explicit Request(PeerLease l) : lease(std::move(l)) {}
+    // API-014 (#603), GE G5: a guarded original's private binding. Fixed at admission unless
+    // marked; `purpose` above is unused for it.
+    std::optional<GuardedPurpose> guarded;
+    bool console = false; // a console original: local peer, no association, no pin (G3/G4)
+    std::shared_ptr<ConsoleInvocation> invocation; // console: G4's current producer and lease
+    std::optional<std::string> username;           // set when the original selection has one
+    std::string actor, target;                     // network M5-M9 actor; M7/M8 target
+    std::optional<std::string> candidate;          // P15's key (M1/M2), bound at admission
+    std::optional<std::string> recovery_target;    // [host lock] M3: named by the first P12 answer
+    unsigned guarded_stages = 0;                   // [host lock] G6 stages posted: select, final
+    std::optional<AuthFailure> closing; // [host lock] G7: ends once its outstanding stage drained
+    explicit Request(std::optional<PeerLease> l) : lease(std::move(l)) {}
     // Wipes and frees a job still held when the host itself goes away, and retires the job's
     // worker floors.
     ~Request();
@@ -143,18 +178,30 @@ struct State final : api_host::detail::AuthTurn, std::enable_shared_from_this<St
     session_policy::Policy *policy = nullptr; // [Qt] null after AuthHost destruction
     std::map<AuthPurpose, Purpose> purposes;  // bound once at construction
     std::shared_ptr<DirectoryPort> directory; // null: unavailable before lookup (C:358)
+    // API-014 (GE G1, P15): the guarded composition, bound once at construction.
+    std::map<GuardedPurpose, GuardedRegistration> guarded;
+    std::shared_ptr<CandidateKeyPort> candidate_keys; // null: M1/M2 admission unavailable
     AuthLimits limits;
     AccountSessionStoreLimits store_limits;
     std::string installation;
     // Test-only seam slots: empty in production (see the file comment). [Qt]
     std::function<std::optional<ProducedInput>(const si::Handoff &)> producer;
     std::function<std::optional<U64>()> budget; // absolute edge deadline, nanoseconds
+    // SESSION-012 (#606): the registered bundled-edge identity (register_budget). [Qt]
+    std::optional<EdgeIdentity> edge;
     std::function<void(std::span<const std::byte>)> release_observer;
     std::optional<StorageError> admission_fault;
+    // API-014 test-only slots (testing::GuardedAccess, GE G2, ER39): the simulated guarded
+    // network producer; a storage observer called immediately before each P1-P5 and F5
+    // storage call with its operation, installation and account; a one-shot F5 answer.
+    std::function<std::optional<ProducedInput>(const si::Handoff &)> guarded_input;
+    std::function<void(std::string_view, std::string_view, std::string_view)> storage_observer;
+    std::optional<AccountSessionRead<StoredInstallationFacts>> installation_fault;
     // Inspection counters. [host lock]
     U64 requests = 0, stage_records = 0, jobs = 0;
     U64 permit_acquisitions = 0, permit_releases = 0, stage_copy_bytes = 0;
     bool permit = false;
+    bool closed = false; // [host lock] the AuthHost is gone: its reservation port refuses
     // [Qt] the Qt owner's auth reads of the host's elapsed source (per-reader nonregression).
     std::optional<U64> qt_last;
     U64 next_request = 0, next_stage = 0;       // [host lock] nonwrapping; exhaustion refuses
@@ -166,6 +213,12 @@ struct State final : api_host::detail::AuthTurn, std::enable_shared_from_this<St
 namespace subathon::server::api_host::auth {
 struct AuthHost::Impl {
     std::shared_ptr<detail::State> state;
+};
+// GE G3: one borrowed console scope of this host; `used` from its one admission call on.
+struct ConsoleIssuerScope::Impl {
+    std::weak_ptr<detail::State> state;
+    std::shared_ptr<detail::ConsoleInvocation> invocation;
+    bool used = false;
 };
 struct AuthRequestHandle::Impl {
     std::weak_ptr<detail::State> state;

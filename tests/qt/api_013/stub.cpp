@@ -46,6 +46,63 @@ testing::AuthInspection testing::AuthAccess::inspect(const AuthHost &h) {
         }
     return out;
 }
+// #1129 H3 (additive): the walk of State::live that inspect makes, reading each request's
+// record and elapsed-control leaves; lock order host mutex -> floor mutex, as above.
+std::vector<testing::RequestLeaves> testing::AuthAccess::requests(const AuthHost &h) {
+    const auto &s = *h.impl_->state;
+    const auto e = s.engine.lock();
+    std::unique_lock<std::mutex> lock;
+    if (e)
+        lock = std::unique_lock(e->host_mutex());
+    std::vector<RequestLeaves> out;
+    for (const auto &q : s.live) {
+        RequestLeaves l;
+        l.id = q->id;
+        l.purpose = q->purpose;
+        l.peer_live = e && e->peer_live(q->peer);
+        l.peer_io = e ? e->peer_owner_serial(q->peer) : 0;
+        l.pin = q->pin;
+        l.selection = q->selection;
+        l.state = q->state;
+        l.cause = q->cause;
+        l.lease_deadline = q->lease_deadline;
+        l.pipeline_deadline = q->pipeline_deadline;
+        l.pipeline_live = q->pipeline_live;
+        l.first_record = q->first_record;
+        l.stage_open = q->stage_open;
+        l.attempts = q->attempts;
+        l.live_stages = q->live_stages;
+        l.facts = q->facts;
+        l.entry = q->entry;
+        l.success_barred = q->success_barred;
+        l.failed = q->failed;
+        l.job_allocated = q->job != nullptr;
+        if (q->job)
+            l.job.assign(reinterpret_cast<const std::byte *>(q->job),
+                         reinterpret_cast<const std::byte *>(q->job) + q->job_length);
+        l.borrows = q->borrows;
+        l.work_ended = q->work_ended;
+        l.permit = q->permit;
+        l.released = q->released;
+        l.revoke = q->revoke;
+        if (const auto &c = q->elapsed) {
+            l.control = true;
+            l.qt = c->qt;
+            l.io = c->io;
+            std::lock_guard floors(c->mutex);
+            l.last_qt = c->last[0];
+            l.last_io = c->last[1];
+            for (auto *f = c->workers.front(); f; f = f->next)
+                l.workers.push_back(f->last);
+            l.retired = c->retired;
+        }
+        out.push_back(std::move(l));
+    }
+    return out;
+}
+std::optional<std::uint64_t> testing::AuthAccess::qt_last(const AuthHost &h) {
+    return h.impl_->state->qt_last;
+}
 std::optional<StoredInstallationFacts>
 testing::AuthAccess::original_facts(const AuthRequestHandle &q) {
     const auto s = q.impl_->state.lock();

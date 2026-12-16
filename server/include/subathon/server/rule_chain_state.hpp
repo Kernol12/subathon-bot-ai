@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <subathon/core/rule_chain.hpp>
+#include <subathon/server/sqlite_application_bundle.hpp>
 #include <subathon/server/sqlite_migration_manifest.hpp>
 #include <subathon/server/sqlite_writer.hpp>
 #include <vector>
@@ -117,6 +118,32 @@ struct UndispatchedJob {
     std::string unit;
     std::string job_ref;
 };
+// #1121: the application effects of one unit's accepted actions. The host folds them into the
+// unit's own operation (§5 step 3: "with the operation, effects and jobs"): the plan's
+// requested_effects and the bundle's effects, transitions, advanced_before and after. Empty
+// `requests` means the unit's operation has no effect; it still carries the cut when
+// base_token is set (#1336).
+struct UnitEffects {
+    std::string base_token;                   // The head token the owner started from.
+    ApplicationStateSnapshot advanced_before; // That head, advanced to the unit's cut.
+    std::string advance_explanation;
+    std::vector<core::RequestedEffect> requests; // Plan positions 1..N, in accepted order.
+    std::vector<ApplicationEffect> effects;      // request_ordinal 1..N, same order.
+    std::vector<core::TimerTransition> transitions;
+    ApplicationStateSnapshot after; // Its token is set by the host.
+    bool hold = false;              // #1336: the owner cannot give this unit's cut.
+};
+// Host (rule_chain_host.cpp write_operation):
+// - hold: the unit rolls back as an owner numeric_hold does (advisor 1121.2): one automatic
+//   retry, then automatic_attempts_stopped (cause writer_rollback), released by Resume.
+// - base_token non-empty (a cut): base_token must equal the head it reads (else conflict); the
+//   plan revision carries the requests (possibly none); the bundle carries advanced_before,
+//   advance_explanation, effects, transitions and after. advanced_before keeps the head's
+//   token when advance_explanation is empty, and is staged as token
+//   "rule-chain.advanced:" + operation otherwise (application-service-api-v1.md l.575). after's
+//   token is "rule-chain.state:" + operation; its envelope is the owner's, unchanged.
+// - otherwise the operation is written as before #1121: advanced_before and after are the head,
+//   after with token "rule-chain.state:" + operation and the head's envelope.
 class ActionOwner {
   public:
     virtual ~ActionOwner() = default;
@@ -151,6 +178,12 @@ class ActionOwner {
     [[nodiscard]] virtual core::RuleCapability capability(const core::RuleBoundAction &) {
         return core::RuleCapability::unavailable;
     }
+    // #1121: called by the host at the start of every unit's work, before any apply(). The owner
+    // drops whatever an earlier unit or attempt left; nothing carries across units.
+    virtual void begin_unit(const SqliteWorkSession &) {}
+    // #1121: called by the host in write_operation, in the same work, after the last apply().
+    // The default answers no effect.
+    [[nodiscard]] virtual UnitEffects unit_effects(const SqliteWorkSession &) { return {}; }
 };
 
 // Milestone owners (#867 groups, MILE-07 reset): groups a source unit staged and
@@ -329,7 +362,8 @@ struct Turn {
 // The rule author's delegated automation authority (spec l.369-371, [69] I1026-AUTH): the facts
 // for one bound action, read on the unit's session. An empty answer, or no port, gives
 // authority_unavailable at that action's position; the host never supplies or widens facts.
-// Production composes no port until the permission-graph adapter (#1113) exists.
+// The production port is PermissionGraphRuleAuthority (rule_action_authority.hpp, #1113); until
+// the server program composes it (#1306), production has no port.
 class AuthorityPort {
   public:
     virtual ~AuthorityPort() = default;
@@ -360,12 +394,12 @@ class RuleChainHost {
     // §3.4: the vN step through the shared successor mechanism (C15).
     [[nodiscard]] ChainRefusal advance(SuccessorCatalogPort &);
     // §6 on one read-only session that is rolled back: step 1 (unsupported_version unless the
-    // head is the current RULES-007 head, [65]), step 2 (an uncleared restore marker holds
-    // generation and dispatch) and step 3 (open the non-terminal chains with runnable work).
-    // Stored chain state is never a cause of `unavailable` ([66]): it means only that startup
-    // did not complete, and no turn may run. start() reads no ArrivalPort. It runs once per host:
-    // after a completed start, it returns `unavailable` and changes nothing; only a restart (a
-    // new host) clears the stopped latch and the holds (R1026b1-8).
+    // head is in [65]'s exact set {RULES-007, v26} and is the list's last entry), step 2 (an
+    // uncleared restore marker holds generation and dispatch) and step 3 (open the non-terminal
+    // chains with runnable work). Stored chain state is never a cause of `unavailable` ([66]): it
+    // means only that startup did not complete, and no turn may run. start() reads no ArrivalPort.
+    // It runs once per host: after a completed start, it returns `unavailable` and changes nothing;
+    // only a restart (a new host) clears the stopped latch and the holds (R1026b1-8).
     [[nodiscard]] ChainRefusal start();
     // One authoritative queue turn: a pending intake's first unit, a release
     // unit or an event pass in restart order (§6), or idle. Until start() has completed it runs

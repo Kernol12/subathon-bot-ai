@@ -11,10 +11,12 @@ set(subathon_acceptance_suites
     contribution-review modifier-capture connector-lifecycle session-resolution session-installation-epoch
     password-hashing credential-record sqlite-credentials rate-credentials effective-permissions timer-editorial sqlite-reference-capture
     sqlite-account-sessions native-websocket-profile api-host api-host-native
-    bounded-http-foundation account-capture sqlite-permission-graph sqlite-reference-authority reference-rule dev-server
+    bounded-http-foundation account-capture bounded-http-public-profile sqlite-permission-graph sqlite-reference-authority reference-rule dev-server
     chat-commands scheduled-pause milestone-target-edit sqlite-milestone-target-edits downtime-recovery finished-timer rule-actions rule-chain rule-simulator
+    rules-authority rules-action-owner
     frankfurter-rates exchange-rate-api open-exchange-rates api-031 api-029 api-030 api-034
-    api-006 app-access desktop-client scene-document)
+    api-006 app-access desktop-client scene-document twitch-002 twitch-005 api-004
+    streamelements-004)
 
 # Test guards stay private derived variables; callers select the
 # logical suites above instead of maintaining another set of cache switches.
@@ -91,11 +93,20 @@ function(subathon_resolve_acceptance_suites output)
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions sqlite-permission-graph sqlite-reference-authority reference-rule "${suite}")
         elseif(suite STREQUAL "sqlite-reference-authority")
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions sqlite-permission-graph sqlite-reference-authority)
+        elseif(suite STREQUAL "rules-authority")
+            # #1113: the graph store; exact-numeric also requires Boost for the core rule chain.
+            list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions
+                sqlite-permission-graph rules-authority)
+        elseif(suite STREQUAL "rules-action-owner")
+            # #1121: the rule-chain host's production action owner on a real bundle store.
+            list(APPEND selected ${sqlite_test_prefix} exact-numeric rules-action-owner)
         elseif(suite STREQUAL "sqlite-permission-graph")
             # Separate child; existing host/account selections keep their closure.
             list(APPEND selected ${sqlite_test_prefix} exact-numeric effective-permissions sqlite-permission-graph)
-        elseif(suite STREQUAL "bounded-http-foundation" OR suite STREQUAL "account-capture")
-            # Account capture selects the existing foundation and native profiles.
+        elseif(suite STREQUAL "bounded-http-foundation" OR suite STREQUAL "account-capture"
+               OR suite STREQUAL "bounded-http-public-profile")
+            # Account capture and the public profile (#1338) select the existing foundation
+            # and native profiles.
             list(APPEND selected native-websocket-profile bounded-http-foundation "${suite}")
         elseif(suite STREQUAL "sqlite-delivery-jobs")
             list(APPEND selected ${sqlite_test_prefix} sqlite-delivery-jobs)
@@ -153,6 +164,9 @@ function(subathon_resolve_acceptance_suites output)
             list(APPEND selected exact-numeric rate-snapshot "${suite}")
         elseif(suite STREQUAL "milestone-progression" OR suite STREQUAL "effective-permissions"
                OR suite STREQUAL "rate-snapshot" OR suite STREQUAL "refund-entitlement")
+            list(APPEND selected exact-numeric "${suite}")
+        elseif(suite STREQUAL "streamelements-004")
+            # #374: the Astro session reuses the #369 seam, which needs exact-numeric (Boost).
             list(APPEND selected exact-numeric "${suite}")
         elseif(suite STREQUAL "chat-commands")
             list(APPEND selected exact-numeric effective-permissions "${suite}")

@@ -26,7 +26,9 @@ class TransportComposition {
     virtual void peer_connected(const void *) = 0;
     virtual void close_peer(const void *) = 0;
     virtual void handoff_peer(const void *, ResponseLease) = 0;
-    virtual void configure(std::shared_ptr<const native_ws::ElapsedSource>, const Limits &) = 0;
+    // The host's limits and its public routes (Options::public_routes, #1338), before start.
+    virtual void configure(std::shared_ptr<const native_ws::ElapsedSource>, const Limits &,
+                           const std::vector<PublicRoute> &) = 0;
     // Called once on the Qt owner before transport start.
     virtual void bind_fatal(FatalRelay) noexcept = 0;
 };
@@ -107,6 +109,10 @@ class AuthEngine {
     // (V600P-1); 0 when there is no peer.
     virtual std::uint64_t peer_owner_serial(const PeerRef &) const noexcept = 0;
     virtual void release_association_locked(const PeerRef &) noexcept = 0;
+    // API-014 (#603, GE G4 and ER34): a new host-private local peer for one console original.
+    // It is live from the start, is not a transport peer, has no IO owner (serial 0) and takes
+    // no association; its stage records hand no reply to the transport. null: no memory.
+    virtual PeerRef local_peer() noexcept = 0;
     // C:78: AuthLimits::control_bytes per live request or stage record, charged to
     // Inspection::control_charge and released with the record's slot.
     virtual void charge_control_locked(std::uint64_t) noexcept = 0;

@@ -7,6 +7,8 @@ function(add_storage_026_stage1_suite suite timeout)
             subathon_sqlite_modifier_activations subathon_refund_entitlement
             subathon_sqlite_account_sessions
         LABELS "storage-026;acceptance;qt;server" TIMEOUT ${timeout})
+    # One at a time: the three suites timed out when run in parallel (owner decision DI = A, #1378).
+    set_tests_properties(storage-026-stage1-${suite}.suite PROPERTIES RESOURCE_LOCK storage-026-stage1)
 endfunction()
 
 add_storage_026_stage1_suite(catalog 180)

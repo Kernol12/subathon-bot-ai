@@ -53,6 +53,20 @@ Rules007Step rules007_step() {
     return {};
 }
 
+// [65] §6 step 1: the verified head is in the exact set verified_rules007 || verified_v26 and is
+// the successor list's last entry, so it is current. Each later step appends its own witness
+// here, in its own change; never a range (ACCT-012's v26, 1046.14 Q4).
+bool current_head(const SqliteWorkSession &session) {
+    if (sd::CatalogWriterAccess::verified_rules007(session))
+        return rules007_step().last;
+    if (!sd::CatalogWriterAccess::verified_v26(session))
+        return false;
+    const auto entries = sd::sqlite_successor_catalog().entries;
+    const auto &v26 = sd::acct012_v26_identity;
+    return !entries.empty() && entries.back().version == v26.version &&
+           entries.back().id == v26.id && entries.back().step_sha256_hex == v26.step_sha256_hex;
+}
+
 // A refusal raised inside a unit transaction: the work rolls back and the unit closes with
 // kind 0 (§5 step 2), with `reason` as its outcome.
 struct UnitRefusal {
@@ -330,7 +344,7 @@ bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::Sto
     return true;
 }
 
-// ---- Bound requests ([69], non-normative names; #1113 owns the catalog mapping). ----
+// ---- Bound requests: the catalog of permission-rules-v1 (rule_action_authority.hpp, #1113). ----
 
 core::PermissionRational rational(const std::string &decimal) {
     // A JSON-number spelling: an optional sign, digits, an optional fraction.
@@ -362,10 +376,12 @@ core::RuleActionBinding bind(const core::RuleActionPayload &payload) {
         const auto *fixed = std::get_if<core::RuleFixedDelta>(&delta->delta);
         if (!fixed)
             return core::RuleActionRefusal::unresolved_input;
-        const char *unit = delta->unit == core::RuleDeltaUnit::milliseconds   ? "milliseconds"
-                           : delta->unit == core::RuleDeltaUnit::micro_points ? "micro_points"
-                                                                              : "whole_count";
-        return bound({"rule.delta",
+        // One operation per unit, since a quantity slot has one unit [D2]. A calculation stays
+        // unresolved_input above and is never bound with an Any amount [D3, #1322].
+        const std::string unit = delta->unit == core::RuleDeltaUnit::milliseconds   ? "milliseconds"
+                                 : delta->unit == core::RuleDeltaUnit::micro_points ? "micro_points"
+                                                                                    : "whole_count";
+        return bound({"rule.delta." + unit,
                       {{"target", delta->target_ref}},
                       {{"amount", unit, rational(fixed->original_decimal)}}});
     }
@@ -379,7 +395,7 @@ core::RuleActionBinding bind(const core::RuleActionPayload &payload) {
     if (const auto *terminate = std::get_if<core::RuleTerminateModifier>(&payload))
         return bound({"rule.modifier.terminate", {{"modifier", terminate->modifier_ref}}, {}});
     if (const auto *chat = std::get_if<core::RuleChatAction>(&payload)) {
-        if (chat->sender == core::RuleChatSender::configured_default)
+        if (chat->sender == core::RuleChatSender::configured_default) // [D3, #1322]
             return core::RuleActionRefusal::unresolved_input;
         return bound(
             {"rule.chat",
@@ -523,16 +539,29 @@ void write_event(const SqliteWorkSession &s, const chain::AdmittedEvent &event,
           encode_receipt_uint64(receipt.value)}});
 }
 
-// Route (a), 1026.3 Q2: the unit's operation through the shipped plan and bundle owners, with
-// no effect; it advances the application head to a new state token. The cutoff unit's
-// operation carries the notice job ([63]), read back through SqliteDeliveryJobStore::lookup.
-void write_operation(const SqliteWorkSession &s, const chain::ChainKey &key,
+// #1336: the owner cannot give the unit's cut (UnitEffects::hold). The unit work catches it and
+// rolls the unit back as an owner numeric_hold (advisor 1121.2).
+struct OwnerHold {};
+
+// Route (a), 1026.3 Q2: the unit's operation through the shipped plan and bundle owners; it
+// advances the application head to a new state token. Without a cut (the owner's default
+// unit_effects) the operation carries no effect and the head. #1121, #1336: with a cut
+// (base_token set, rule_chain_state.hpp UnitEffects) it carries the owner's requests, possibly
+// none, in its plan and the owner's effects, cut and after state in its bundle, written by the
+// same plan and bundle owners; a head that moved since the owner read it is a conflict, and an
+// owner hold throws OwnerHold. The cutoff unit's operation carries the notice job ([63]), read
+// back through SqliteDeliveryJobStore::lookup.
+void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain::ChainKey &key,
                      const std::string &unit, const chain::EventBinding &anchor,
                      core::ReceiptId receipt, const std::optional<chain::Cutoff> &cutoff) {
     const auto operation = keys::operation(key.root, unit);
     const auto record = read_receipt(s, receipt);
     if (!record)
         refuse(ChainRefusal::unavailable);
+    auto folded = owner.unit_effects(s);
+    if (folded.hold)
+        throw OwnerHold{};
+    const bool fold = !folded.base_token.empty();
     const auto plan_ref = "rule-chain.plan:" + operation;
     core::CapturedPlanRevision revision;
     revision.revision = 1;
@@ -546,13 +575,17 @@ void write_operation(const SqliteWorkSession &s, const chain::ChainKey &key,
                                std::nullopt};
     revision.captured.valuation = {core::PlanValuationState::not_applicable, std::nullopt,
                                    std::nullopt};
+    if (fold)
+        revision.captured.requested_effects = folded.requests;
     if (SqliteApplicationPlanStore(s).retain_initial(plan_ref, revision) !=
         SqlitePlanInitialDisposition::inserted)
         refuse(ChainRefusal::conflict);
     const auto head = SqliteApplicationBundleStore(s).read_state();
     if (!head)
         refuse(ChainRefusal::unavailable);
-    auto after = *head;
+    if (fold && folded.base_token != head->token)
+        refuse(ChainRefusal::conflict);
+    auto after = fold ? std::move(folded.after) : *head;
     after.token = "rule-chain.state:" + operation;
     PreparedApplicationBundle bundle;
     bundle.intent = {{key.installation, operation},
@@ -565,7 +598,17 @@ void write_operation(const SqliteWorkSession &s, const chain::ChainKey &key,
                      std::nullopt,
                      {"rule-chain.unit.v1", QByteArray("", 0)},
                      std::nullopt};
-    bundle.advanced_before = *head;
+    bundle.advanced_before = fold ? std::move(folded.advanced_before) : *head;
+    // l.575: an empty explanation reuses the head (the bundle stage checks same_state); an
+    // advanced cut is staged under its own token, deterministic per operation.
+    if (fold)
+        bundle.advanced_before.token =
+            folded.advance_explanation.empty() ? head->token : "rule-chain.advanced:" + operation;
+    if (fold) {
+        bundle.advance_explanation = std::move(folded.advance_explanation);
+        bundle.effects = std::move(folded.effects);
+        bundle.transitions = std::move(folded.transitions);
+    }
     bundle.after = std::move(after);
     bundle.result = {"rule-chain.unit-result.v1", QByteArray("", 0)};
     bundle.audit = {
@@ -843,12 +886,13 @@ bool open_stored(host::HostState &st, const store::StoredChain &stored) {
 }
 } // namespace
 
-// §6 on one read-only session that is rolled back ([66]). Step 1: the head must be the current
-// RULES-007 head, or unsupported_version. Step 2: an uncleared restore marker holds generation
-// and dispatch. Step 3: open every non-terminal chain with no open attempt whose history
-// reads; terminal, held and unreadable chains stay closed and are reported per chain, never
-// as a startup refusal. start() reads no ArrivalPort (C1026T-3): pending intakes become
-// VerifiedNew candidates turn by turn. `unavailable` means only that startup did not complete.
+// §6 on one read-only session that is rolled back ([66]). Step 1: the head must be in [65]'s
+// exact set and the list's last entry (current_head), or unsupported_version. Step 2: an uncleared
+// restore marker holds generation and dispatch. Step 3: open every non-terminal chain with no open
+// attempt whose history reads; terminal, held and unreadable chains stay closed and are reported
+// per chain, never as a startup refusal. start() reads no ArrivalPort (C1026T-3): pending intakes
+// become VerifiedNew candidates turn by turn. `unavailable` means only that startup did not
+// complete.
 ChainRefusal RuleChainHost::start() {
     auto &st = *state_;
     // Startup runs once per host. Only a restart, a new host on a reopened writer, clears the
@@ -861,7 +905,7 @@ ChainRefusal RuleChainHost::start() {
         st.writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
             const auto session = context.begin();
             try {
-                if (!sd::CatalogWriterAccess::verified_rules007(session) || !rules007_step().last) {
+                if (!current_head(session)) {
                     refusal = ChainRefusal::unsupported_version;
                 } else {
                     st.marker_hold = store::uncleared_marker(session);
@@ -1021,11 +1065,16 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     std::optional<chain::UnitResult> prepared;
     std::optional<core::RuleStagedPass> staged;
     std::optional<ChainRefusal> refused;
-    bool owner_fault = false;    // An owner result no non-named action can have (C17).
+    bool owner_fault = false; // An owner result no non-named action can have (C17).
+    // #1121 (advisor 1121.2): the pass failed with an action owner's numeric_hold. The host's
+    // named submit always accepts, so only ActionOwner::apply gives a RulePassFailure here.
+    // #1336: also set when unit_effects() holds (UnitEffects::hold, OwnerHold).
+    bool owner_hold = false;
     bool groups_unknown = false; // The group owner cannot answer inside the unit (1026.12).
     const auto result = st.writer.run_idle_owner_work([&](const SqliteWorkContext &context)
                                                           -> QVariant {
         const auto s = context.begin();
+        st.ports.actions.begin_unit(s); // #1121: the owner's ledger starts empty for this unit.
         if (std::exchange(st.fail_unit, false)) // ChainStoreAccess::fail_next_unit.
             (void)s.execute(
                 {"INSERT INTO main.subathon_rule_chain_seam_failure DEFAULT VALUES", {}});
@@ -1097,6 +1146,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                     chain::chain_action_submit(unit, propose, submit_named, submit_other));
                 if (auto *complete = std::get_if<core::RuleStagedPass>(&pass))
                     staged = std::move(*complete);
+                owner_hold = std::holds_alternative<core::RulePassFailure>(pass);
                 prepared = owner_fault ? chain::UnitResult{chain::Conflict{}}
                            : staged    ? chain::prepare_unit(unit, staged)
                                        : chain::UnitResult{chain::RolledBack{}};
@@ -1196,7 +1246,8 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                             internal_receipt(s, oc.key, internal_event_namespace,
                                              child.binding.event, child.binding.parent, capture));
             }
-            write_operation(s, oc.key, unit_ref, anchor, unit_receipt, publication->cutoff);
+            write_operation(s, st.ports.actions, oc.key, unit_ref, anchor, unit_receipt,
+                            publication->cutoff);
             const QVariant none(QMetaType::fromType<QByteArray>());
             const QVariant no_int(QMetaType::fromType<qint64>());
             QVariant document = none;
@@ -1254,6 +1305,10 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                 (void)st.ports.milestones.stage(s, anchor);
         } catch (const UnitRefusal &refusal) {
             refused = refusal.reason;
+            s.rollback();
+            return false;
+        } catch (const OwnerHold &) {
+            owner_hold = true; // #1336: as an owner numeric_hold (advisor 1121.2).
             s.rollback();
             return false;
         } catch (const SqliteWorkFailure &) {
@@ -1318,8 +1373,10 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     discard_speculative();
     const auto conflict =
         refused || (prepared && std::holds_alternative<chain::Conflict>(*prepared));
-    const auto capacity =
-        !conflict && prepared && !std::holds_alternative<chain::Publication>(*prepared);
+    // An owner's numeric_hold is writer-rollback-class, not 153B (advisor 1121.2): one automatic
+    // retry, then automatic_attempts_stopped until Resume.
+    const auto capacity = !conflict && !owner_hold && prepared &&
+                          !std::holds_alternative<chain::Publication>(*prepared);
     std::uint32_t closures = 0;
     const auto closed = write_work(st.writer, [&](const SqliteWorkSession &s) {
         store::insert_closure(s, oc.key, unit_ref, 0, std::nullopt);

@@ -45,6 +45,9 @@ struct ClockInitialCheckpoint {
     QByteArray root_document;
 };
 
+// W1: stages the initial state, clock root, checkpoint slot and head in the caller's unit.
+// Admitted on head 22, and on a routed successor head (23–26) only when the store is empty;
+// otherwise invalid_statement before any write (STORAGE-049, ruling 1296.1).
 [[nodiscard]] std::variant<SqliteBundleInitialDisposition, WorkError>
 stage_clock_checkpoint_initial(const SqliteWorkSession &owner,
                                const RetainedDocument &configuration,

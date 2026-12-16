@@ -206,6 +206,16 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
             --peer->associations;
         }
     }
+    // Not in `peers`: no transport lookup finds it, so close_peer and handoff_peer ignore it.
+    detail::PeerRef local_peer() noexcept override {
+        try {
+            auto peer = std::make_shared<Peer>();
+            peer->owner = owner;
+            return peer;
+        } catch (...) {
+            return nullptr;
+        }
+    }
     bool post_stage_locked(const detail::PeerRef &p, std::shared_ptr<detail::AuthStage> stage,
                            U64 entry, U64 reply_cap, std::span<const std::byte> payload,
                            U64 reply_reserve,
@@ -1678,7 +1688,7 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
             e.snapshot.state = State::starting;
         }
         if (auto *composition = dynamic_cast<detail::TransportComposition *>(e.transport.get())) {
-            composition->configure(e.elapsed, l);
+            composition->configure(e.elapsed, l, e.options.public_routes);
             composition->bind_fatal(e.fatal_relay());
         }
         if (auto hook = std::exchange(e.before_writer_open, {}))
@@ -2400,7 +2410,8 @@ Result<AuthPeer> Ingress::auth_peer(const PeerLease &p) {
         return Failure::disconnected;
     try {
         return AuthPeer(std::make_unique<AuthPeer::Impl>(
-            AuthPeer::Impl{PeerLease(std::make_unique<PeerLease::Impl>(*p.impl_)), p.impl_->peer}));
+            AuthPeer::Impl{PeerLease(std::make_unique<PeerLease::Impl>(*p.impl_)), p.impl_->peer,
+                           p.impl_->peer->owner}));
     } catch (...) {
         return Failure::resource_limit;
     }

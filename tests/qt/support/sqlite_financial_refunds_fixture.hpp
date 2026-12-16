@@ -217,6 +217,17 @@ inline void normal(const SqliteWorkResult &result) {
             "Real acknowledged commit with normal work completion");
 }
 
+// v26 (#1046, 1046.17): the production head shape, supplied by fresh_head_fixture.hpp (which
+// needs server/src). `store` takes the empty file to the compiled head and returns it; after the
+// writer reopen, `initial` stages the initial state with its configuration (W1) in place of
+// retain_initial_state, which refuses on every governing head.
+struct FreshHead {
+    std::function<qint64(SqliteWriter &)> store;
+    std::function<void(const SqliteWorkSession &, const RetainedDocument &,
+                       const ApplicationStateSnapshot &)>
+        initial;
+};
+
 // Opt-in seed inputs for later-catalog composition tests. The v15 controls keep
 // the same initial state, balances, catalog and envelope.
 struct FileSeed {
@@ -230,6 +241,8 @@ struct FileSeed {
     bool omit_time{};
     std::function<ApplicationStateSnapshot(ApplicationStateSnapshot,
                                            std::optional<std::string>)> encode_state{};
+    // v26 (#1046): the fresh-store head with W1 in place of the manifest; other seeds unchanged.
+    std::optional<FreshHead> fresh_head{};
 };
 
 class File final {
@@ -237,32 +250,10 @@ class File final {
     explicit File(OriginalCredit credit = {}, FileSeed seed = {}) : seed_(std::move(seed)) {
         require(dir.isValid(), "Disposable database directory");
         open();
-        auto manifest =
-            seed_.manifest ? *seed_.manifest : financial_refunds_repository_manifest();
-        version_ = manifest.steps.back().version;
-        require(manifest.steps.size() == version_ &&
-                    manifest.steps.at(14).id == "financial-refunds-v1",
-                "Select the financial catalog and its exact additive prefix explicitly");
-        const auto migration = completed<MigrationResult>([&](auto done) {
-            return SqliteMigrationRunner::enqueue(
-                       *writer, {MigrationMode::advance, manifest, {}, {}}, std::move(done))
-                .error;
-        });
-        normal(migration.work);
-        require(migration.reason == MigrationReason::none && migration.report &&
-                    migration.report->state == CatalogState::current &&
-                    migration.report->version == version_ && migration.report->applied == version_,
-                "Real requested catalog selected on a fresh database");
-        write([](const auto &s) {
-            SqliteRetainedContextStore retained(s);
-            require(retained.retain({{RetainedKind::configuration, "cfg"}, "configuration", {}}) ==
-                            RetainDisposition::inserted &&
-                        retained.retain({{RetainedKind::arrival_context, "ctx"},
-                                         "arrival",
-                                         ConfigurationReference{"cfg"}}) ==
-                            RetainDisposition::inserted,
-                    "Retain immutable arrival/configuration context");
-        });
+        if (seed_.fresh_head)
+            open_fresh_head(credit);
+        else
+            select_catalog();
 
         const auto support = intake("support", core::ReceiptMoney{credit.amount, "EUR"}, "support");
         payment = {support.identity.origin, {"payment-v1", "p1"}, support.id};
@@ -293,22 +284,13 @@ class File final {
                 request(Unit::milliseconds, *credit.beside_complete_request, "main"));
         support_capture = valued_capture(support, cid, original_state, std::move(requested));
         write([&](const auto &s) {
-            ApplicationStateSnapshot before{
-                "initial",
-                document(),
-                "cfg",
-                timer(credit.ready ? Life::Ready : Life::Active, seed_.main_before),
-                credit.repayment + seed_.debt_after,
-                {{ApplicationBalanceKind::score, "score", seed_.score_before},
-                 {ApplicationBalanceKind::whole_count, "count", seed_.count_before}}};
-            if (seed_.other_score)
-                before.balances.insert(before.balances.begin(),
-                                       {ApplicationBalanceKind::score, "other-score",
-                                        *seed_.other_score});
-            before = encoded(std::move(before), {});
+            auto before = initial_state(credit);
             SqliteApplicationBundleStore store(s);
-            require(store.retain_initial_state(before) == SqliteBundleInitialDisposition::inserted,
-                    "Retain a real initial state");
+            // On the fresh head, W1 already staged this initial state (open_fresh_head()).
+            if (!seed_.fresh_head)
+                require(store.retain_initial_state(before) ==
+                            SqliteBundleInitialDisposition::inserted,
+                        "Retain a real initial state");
             if (prior_support) {
                 // An older payment repays only its slice of outstanding debt.
                 // The selected original then repays the final debt and adds Main.
@@ -950,6 +932,70 @@ class File final {
     }
 
   private:
+    // The requested catalog (the v15 default or the seed's manifest) through the migration
+    // runner, then the configuration and arrival context.
+    void select_catalog() {
+        auto manifest = seed_.manifest ? *seed_.manifest : financial_refunds_repository_manifest();
+        version_ = manifest.steps.back().version;
+        require(manifest.steps.size() == version_ &&
+                    manifest.steps.at(14).id == "financial-refunds-v1",
+                "Select the financial catalog and its exact additive prefix explicitly");
+        const auto migration = completed<MigrationResult>([&](auto done) {
+            return SqliteMigrationRunner::enqueue(
+                       *writer, {MigrationMode::advance, manifest, {}, {}}, std::move(done))
+                .error;
+        });
+        normal(migration.work);
+        require(migration.reason == MigrationReason::none && migration.report &&
+                    migration.report->state == CatalogState::current &&
+                    migration.report->version == version_ && migration.report->applied == version_,
+                "Real requested catalog selected on a fresh database");
+        write([](const auto &s) {
+            SqliteRetainedContextStore retained(s);
+            require(retained.retain({{RetainedKind::configuration, "cfg"}, "configuration", {}}) ==
+                            RetainDisposition::inserted &&
+                        retained.retain({{RetainedKind::arrival_context, "ctx"},
+                                         "arrival",
+                                         ConfigurationReference{"cfg"}}) ==
+                            RetainDisposition::inserted,
+                    "Retain immutable arrival/configuration context");
+        });
+    }
+
+    // v26 (#1046, 1046.17): the fresh-store head, then W1 stages initial_state() with the same
+    // configuration before any other write (W1 refuses a non-empty store); the arrival follows.
+    void open_fresh_head(const OriginalCredit &credit) {
+        require(!seed_.manifest, "The fresh head takes no manifest");
+        version_ = seed_.fresh_head->store(*writer);
+        // The fresh store closes the writer (X01); reopen as in storage_035 X14/X15.
+        reopen();
+        write([&](const auto &s) {
+            seed_.fresh_head->initial(s,
+                                      {{RetainedKind::configuration, "cfg"}, "configuration", {}},
+                                      initial_state(credit));
+            require(SqliteRetainedContextStore(s).retain({{RetainedKind::arrival_context, "ctx"},
+                                                          "arrival",
+                                                          ConfigurationReference{"cfg"}}) ==
+                        RetainDisposition::inserted,
+                    "Retain immutable arrival context after W1");
+        });
+    }
+
+    ApplicationStateSnapshot initial_state(const OriginalCredit &credit) const {
+        ApplicationStateSnapshot before{
+            "initial",
+            document(),
+            "cfg",
+            timer(credit.ready ? Life::Ready : Life::Active, seed_.main_before),
+            credit.repayment + seed_.debt_after,
+            {{ApplicationBalanceKind::score, "score", seed_.score_before},
+             {ApplicationBalanceKind::whole_count, "count", seed_.count_before}}};
+        if (seed_.other_score)
+            before.balances.insert(before.balances.begin(), {ApplicationBalanceKind::score,
+                                                             "other-score", *seed_.other_score});
+        return encoded(std::move(before), {});
+    }
+
     FileSeed seed_;
     qint64 version_{};
 

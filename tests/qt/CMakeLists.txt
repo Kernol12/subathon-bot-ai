@@ -38,6 +38,42 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LABELS "desktop-timer;acceptance;qt;desktop")
     target_compile_definitions(desktop_timer_tests PRIVATE
         SUBATHON_DESKTOP_TIMER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/timer")
+
+    subathon_add_qt_suite(desktop_milestone_tests
+        NAME desktop-milestone.models SOURCES desktop_milestone_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-milestone;acceptance;qt;desktop")
+    target_compile_definitions(desktop_milestone_tests PRIVATE
+        SUBATHON_DESKTOP_MILESTONE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/milestone")
+    subathon_add_qt_suite(desktop_milestone_r1179_3_tests
+        NAME desktop-milestone.r1179-3 SOURCES desktop_milestone_r1179_3_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-milestone;acceptance;qt;desktop")
+
+    subathon_add_qt_suite(desktop_contribution_tests
+        NAME desktop-contribution.models SOURCES desktop_contribution_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-contribution;acceptance;qt;desktop")
+    target_compile_definitions(desktop_contribution_tests PRIVATE
+        SUBATHON_DESKTOP_CONTRIBUTION_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/contribution")
+
+    subathon_add_qt_suite(desktop_modifier_tests
+        NAME desktop-modifier.models SOURCES desktop_modifier_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-modifier;acceptance;qt;desktop")
+    target_compile_definitions(desktop_modifier_tests PRIVATE
+        SUBATHON_DESKTOP_MODIFIER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/modifier")
+
+    option(SUBATHON_BUILD_DESKTOP_RULE_BASELINE
+        "Build the fixture-backed desktop rule tests baseline" OFF)
+    if(SUBATHON_BUILD_DESKTOP_RULE_BASELINE)
+        subathon_add_qt_suite(desktop_rule_tests
+            NAME desktop-rule.models SOURCES desktop_rule_tests.cpp
+            LIBRARIES subathon_desktop_client
+            LABELS "desktop-rule;intentional-red;acceptance;qt;desktop")
+        target_compile_definitions(desktop_rule_tests PRIVATE
+            SUBATHON_DESKTOP_RULE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/rule")
+    endif()
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
@@ -67,8 +103,20 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     if(SUBATHON_BUILD_API_040_STAGE1)
         add_subdirectory(api_040)
     endif()
+    # #1338: host public routes on the real Drogon transport (native host selection only).
+    if(SUBATHON_BUILD_API_HOST_NATIVE_TESTS)
+        add_subdirectory(api_host_public)
+        # API-004 (#284): negotiate and the overlay pages as composed public routes.
+        add_subdirectory(api_004/host)
+    endif()
     if(SUBATHON_BUILD_API_013_STAGE1)
         add_subdirectory(api_013)
+    endif()
+    if(SUBATHON_BUILD_SESSION_012_STAGE1)
+        add_subdirectory(session_012)
+    endif()
+    if(SUBATHON_BUILD_API_014_STAGE1)
+        add_subdirectory(api_014)
     endif()
 
     add_executable(server_session_clock_acceptance session_clock_tests.cpp)
@@ -386,6 +434,27 @@ if(SUBATHON_BUILD_SQLITE_PERMISSION_GRAPH_TESTS)
     endif()
 endif()
 
+# RULES (#1113): the permission-graph rule authority adapter on a real SQLite store.
+if(SUBATHON_BUILD_RULES_AUTHORITY_TESTS)
+    subathon_add_qt_suite(server_rules_authority_acceptance
+        NAME rules-authority SOURCES rules_authority_tests.cpp
+        LIBRARIES subathon_rule_action_authority
+        LABELS "rules-authority;acceptance;qt;server")
+endif()
+
+# RULES-008c (#1121): the production rule-chain action owner on a real application bundle store.
+# Rows C, A and R of the #1121 examples table and rows O of #1336's; rows B and H are in
+# rules_007/chain_tests.cpp.
+if(SUBATHON_BUILD_RULES_ACTION_OWNER_TESTS)
+    if(NOT TARGET subathon_rule_action_owner)
+        message(FATAL_ERROR "rules-action-owner needs the Qt SQL rule-chain and server-file libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    subathon_add_qt_suite(server_rules_action_owner_acceptance
+        NAME rules-action-owner SOURCES rules_action_owner_tests.cpp
+        LIBRARIES subathon_rule_action_owner
+        LABELS "rules-action-owner;acceptance;qt;server")
+endif()
+
 if(SUBATHON_BUILD_SQLITE_REFERENCE_AUTHORITY_TESTS)
     subathon_add_qt_suite(server_sqlite_reference_authority_acceptance
         NAME sqlite-reference-authority SOURCES sqlite_reference_authority_tests.cpp
@@ -452,7 +521,8 @@ if(SUBATHON_BUILD_ACCT_009_STAGE1)
     add_subdirectory(acct_009)
 endif()
 
-if(SUBATHON_BUILD_ACCT_012_STAGE1)
+# ACCT-012 (#1046): its suites need the modifier-capture suite's libraries.
+if(SUBATHON_BUILD_MODIFIER_CAPTURE_TESTS)
     add_subdirectory(acct_012)
 endif()
 
@@ -471,6 +541,11 @@ endif()
 
 if(SUBATHON_BUILD_API_006_TESTS)
     add_subdirectory(api_006)
+endif()
+
+# API-004 (#284): the pure negotiation processor and overlay page server rows.
+if(SUBATHON_BUILD_API_004_TESTS)
+    add_subdirectory(api_004)
 endif()
 
 if(SUBATHON_BUILD_STORAGE_027_STAGE1)
@@ -586,7 +661,8 @@ if(SUBATHON_BUILD_STORAGE_036_STAGE1)
 endif()
 
 # STORAGE-035 (#943), run by the required qt CI job: the production-list rows of
-# contract r5 §10 (E01 is the L7 shipped-list gate) and the fixture-list rows.
+# contract r5 §10 (E01 is the L7 shipped-list gate), #1304's fresh-store rows X01-X15 (§8a)
+# and the fixture-list rows.
 option(SUBATHON_BUILD_STORAGE_035_STAGE1 "Build the STORAGE-035 successor catalog suites" OFF)
 if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
@@ -594,7 +670,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     endif()
     subathon_add_qt_suite(server_storage_035_suite
         NAME storage-035
-        SOURCES storage_035/suite_tests.cpp
+        SOURCES storage_035/suite_tests.cpp storage_035/fresh_store_tests.cpp
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support Qt6::Sql
@@ -625,8 +701,9 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
 endif()
 
-# #1252 tests stage (default OFF, in no CI job): intentional red against the keyed recovery
-# stub. Rows A17/A23a and A24/A26 compile into the two storage_035 executables (1252.14).
+# #1252 (default OFF; the CI reviewed SQL suites job turns it on): the keyed recovery writer
+# allowance suite. Rows A17/A23a and A24/A26 compile into the two storage_035 executables
+# (1252.14), so they need SUBATHON_BUILD_STORAGE_035_STAGE1 too.
 if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
     if(NOT TARGET subathon_sqlite_writer)
         message(FATAL_ERROR "The #1252 tests need the Qt SQL writer (for example sqlite-writer-debug)")
@@ -634,7 +711,7 @@ if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
     subathon_add_qt_suite(server_keyed_recovery_writer
         NAME keyed-recovery-writer SOURCES keyed_recovery_writer_tests.cpp
         LIBRARIES subathon_sqlite_writer
-        LABELS "keyed-recovery-writer;intentional-red" TIMEOUT 500)
+        LABELS "keyed-recovery-writer" TIMEOUT 500)
     target_include_directories(server_keyed_recovery_writer PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src")
     if(SUBATHON_BUILD_STORAGE_035_STAGE1)
@@ -642,6 +719,66 @@ if(SUBATHON_BUILD_KEYED_RECOVERY_WRITER_BASELINE)
             SUBATHON_KEYED_RECOVERY_WRITER_BASELINE)
         target_compile_definitions(server_storage_035_fixture PRIVATE
             SUBATHON_KEYED_RECOVERY_WRITER_BASELINE)
+    endif()
+endif()
+
+# STORAGE-047 (#1170): the path-lease latch rows of case table v6 (default OFF). The qt CI job
+# runs the latch and v23 rows, and the API host CI job runs the Host rows. Rows 10, 11, 27
+# (storage-035-fixture) and 30, 38 (storage-021.negative) are controls in their existing suites.
+option(SUBATHON_BUILD_STORAGE_047_STAGE1 "Build the STORAGE-047 latch tests" OFF)
+if(SUBATHON_BUILD_STORAGE_047_STAGE1)
+    if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
+        message(FATAL_ERROR "STORAGE-047 requires the STORAGE-021 stage option (v22 donor)")
+    endif()
+    subathon_add_qt_suite(server_storage_047_latch
+        NAME storage-047-latch SOURCES storage_047/latch_tests.cpp
+        LIBRARIES subathon_sqlite_writer Qt6::Sql
+        LABELS "storage-047;acceptance;qt;server")
+    target_include_directories(server_storage_047_latch PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    # The v23 rows: plain main() runners with the donor argument, as storage-021.controls.
+    add_executable(server_storage_047_v23_latch storage_047/v23_latch_tests.cpp
+        storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp)
+    target_include_directories(server_storage_047_v23_latch PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_link_libraries(server_storage_047_v23_latch PRIVATE
+        subathon_sqlite_v23_rebuild subathon_sqlite_v23_rebuild_support Qt6::Sql Qt6::Test)
+    subathon_target_options(server_storage_047_v23_latch)
+    # Row 37 (V1170C-5): built like server_storage_021_stage1_negative, its own executable.
+    add_executable(server_storage_047_v23_branch storage_047/v23_branch_tests.cpp
+        storage_021/v23_negative_fixture.cpp storage_021/fake_ops02_update_hold.cpp
+        storage_021/v23_inspection_fixture.cpp
+        "${PROJECT_SOURCE_DIR}/server/src/sqlite_v23_rebuild.cpp")
+    target_compile_definitions(server_storage_047_v23_branch PRIVATE SUBATHON_V23_NEGATIVE_FIXTURE)
+    target_include_directories(server_storage_047_v23_branch PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_link_libraries(server_storage_047_v23_branch PRIVATE
+        subathon_sqlite_v23_rebuild_support Qt6::Sql Qt6::Test)
+    subathon_target_options(server_storage_047_v23_branch)
+    add_test(NAME storage-047.v23-latch COMMAND server_storage_047_v23_latch
+        "${storage_021_donors}/v22-1024.sqlite")
+    add_test(NAME storage-047.v23-branch COMMAND server_storage_047_v23_branch
+        "${storage_021_donors}/v22-1024.sqlite")
+    set_tests_properties(storage-047.v23-latch storage-047.v23-branch PROPERTIES
+        FIXTURES_REQUIRED storage_021_donor LABELS "storage-047" TIMEOUT 300)
+    # The Host rows: one process per function and data row, because the native profile
+    # installs once per process (as api_host_cases.cmake).
+    if(SUBATHON_BUILD_API_HOST_TESTS)
+        add_executable(server_storage_047_host_latch storage_047/host_latch_tests.cpp)
+        set_target_properties(server_storage_047_host_latch PROPERTIES AUTOMOC ON)
+        target_link_libraries(server_storage_047_host_latch PRIVATE
+            subathon_api_host Qt6::Test subathon_test_fixtures)
+        subathon_target_options(server_storage_047_host_latch)
+        foreach(host_case lease_free_host_starts:fresh lease_free_host_starts:after_writer_shutdown
+                lease_free_host_starts:writer_after_host_stop
+                s2_open_writer_refuses_host latched_store_refuses_host:L2
+                latched_store_refuses_host:batch plain_writer_latch_refuses_host)
+            string(REPLACE ":" "." host_name "${host_case}")
+            add_test(NAME "storage-047.host.${host_name}"
+                COMMAND server_storage_047_host_latch "${host_case}")
+            set_tests_properties("storage-047.host.${host_name}" PROPERTIES
+                LABELS "storage-047;acceptance;qt;server" TIMEOUT 180
+                ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+        endforeach()
     endif()
 endif()
 
@@ -687,6 +824,58 @@ if(SUBATHON_BUILD_SESSION_016_STAGE1)
         message(FATAL_ERROR "SESSION-016 requires the STORAGE-021 and STORAGE-035 stage options")
     endif()
     add_subdirectory(session_016)
+endif()
+
+# SESSION-018 (#1297, default OFF; the CI qt job turns it on): the admitted Start producer and
+# the keyed review authority echo, rows S1-S16 and E1-E10.
+option(SUBATHON_BUILD_SESSION_018_TESTS "Build the SESSION-018 Start and review authority suites" OFF)
+if(SUBATHON_BUILD_SESSION_018_TESTS)
+    if(NOT TARGET subathon_timer_command_authority OR NOT TARGET subathon_sqlite_v23_rebuild_support)
+        message(FATAL_ERROR "SESSION-018 tests need the Qt SQL account-session libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(session_018)
+endif()
+
+# CONFIG (#1305, default OFF; the CI qt job turns it on): the MVP server file, decode and store
+# suites. The store suite reuses the SESSION-018 store fixture.
+option(SUBATHON_BUILD_CONFIG_1305_TESTS "Build the CONFIG server-file suites" OFF)
+if(SUBATHON_BUILD_CONFIG_1305_TESTS)
+    if(NOT TARGET subathon_server_file_configuration OR NOT TARGET subathon_sqlite_v23_rebuild_support)
+        message(FATAL_ERROR "CONFIG-1305 tests need the Qt SQL account-session libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(config_1305)
+endif()
+
+# STREAMELEMENTS-004 (#374, default OFF; the CI qt job turns it on): row E32, the refusal of
+# the cut import and catch-up (#1303).
+option(SUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS "Build the STREAMELEMENTS-004 history refusal suite" OFF)
+if(SUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS)
+    if(NOT TARGET subathon_streamelements_history_refusal)
+        message(FATAL_ERROR "STREAMELEMENTS-004 qt tests need the Qt SQL intake libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(streamelements_004)
+endif()
+
+# STORAGE-041 (#835, default OFF; the CI qt job turns it on): the keyed recovery store, the
+# examples and §16 rows of contract C1 (C1a admission, C1b resolution and restore).
+option(SUBATHON_BUILD_STORAGE_041_TESTS "Build the STORAGE-041 keyed recovery store suites" OFF)
+if(SUBATHON_BUILD_STORAGE_041_TESTS)
+    if(NOT TARGET subathon_keyed_recovery_store)
+        message(FATAL_ERROR "STORAGE-041 tests need the Qt SQL application libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(storage_041)
+endif()
+
+# STORAGE-003 (#836, default OFF; the CI qt job turns it on): the live clock store, its
+# runtime (#1328) and the Start checkpoint stage (#318), the rows of
+# tests/qt/storage_836/EXAMPLES.md.
+option(SUBATHON_BUILD_STORAGE_836_TESTS "Build the STORAGE-003 live clock store suite" OFF)
+if(SUBATHON_BUILD_STORAGE_836_TESTS)
+    if(NOT TARGET subathon_live_clock_store OR NOT TARGET subathon_live_clock
+       OR NOT TARGET subathon_clock_start_checkpoint)
+        message(FATAL_ERROR "STORAGE-836 tests need the Qt SQL application libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(storage_836)
 endif()
 
 # STORAGE-025 (#750): guarded shared-reader suites (default OFF; the CI qt job sets it).
@@ -743,4 +932,13 @@ if(SUBATHON_BUILD_TWITCH_001B_T1)
         message(FATAL_ERROR "TWITCH-001b T1 requires SUBATHON_BUILD_TWITCH_001_STAGE1")
     endif()
     add_subdirectory(twitch_001b)
+endif()
+# TWITCH-001c (#1118, default OFF): the production Twitch HttpPort adapter against an in-process
+# TLS loopback peer; one CTest run per row of twitch_001c/EXAMPLES.md. No request reaches Twitch.
+option(SUBATHON_BUILD_TWITCH_001C "Build the TWITCH-001c HttpPort adapter suites" OFF)
+if(SUBATHON_BUILD_TWITCH_001C)
+    if(NOT TARGET subathon_twitch_http)
+        message(FATAL_ERROR "TWITCH-001c tests require Sodium and Qt Network (subathon_twitch_http)")
+    endif()
+    add_subdirectory(twitch_001c)
 endif()

@@ -44,9 +44,11 @@ inline constexpr RecoveryWorkIncrement recovery_work_increment_caps{196, 27'459'
 namespace testing {
 class KeyedRecoveryWriterFixture;
 }
+class KeyedRecoveryStore;
 // The only admission of a keyed-recovery work. SqliteWriter befriends this class, which calls
-// into it; this class befriends only the testing fixture, and #835 adds its keyed recovery store
-// later. SqliteWriter::enqueue_work and run_idle_owner_work keep the open() limits.
+// into it; this class befriends the testing fixture and #835's keyed recovery store
+// (keyed_recovery_store.hpp). SqliteWriter::enqueue_work and run_idle_owner_work keep the open()
+// limits.
 class KeyedRecoveryWriterAccess final {
     // Admits one work as SqliteWriter::enqueue_work does, with the same refusals in the same
     // order: wrong_thread, busy, shutting_down, not_open, invalid_work, queue_full. The
@@ -65,6 +67,7 @@ class KeyedRecoveryWriterAccess final {
     static StorageError enqueue(SqliteWriter &, RecoveryWorkIncrement, SqliteWriter::Work,
                                 SqliteWriter::WorkCompletion);
     friend class testing::KeyedRecoveryWriterFixture;
+    friend class KeyedRecoveryStore;
 };
 
 } // namespace subathon::server::detail

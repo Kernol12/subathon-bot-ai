@@ -6,6 +6,7 @@
 // Server-private: it names the SESSION-010 handoff. Implemented in api_host_auth.cpp
 // (library subathon_api_host_auth); testing::AuthAccess lives in test targets only.
 #pragma once
+#include "auth_budget.hpp"
 #include "session_ingress.hpp"
 
 #include <map>
@@ -19,8 +20,15 @@ namespace auth {
 class AuthHost;
 namespace testing {
 class AuthAccess; // simulated producer/budget seams: test targets only (R4, R600C-3)
-}
+// API-014 simulated network input, console adapter and fault seams: test targets only
+// (guarded-enrollment-recovery-v1 G2, G3, P15).
+class GuardedAccess;
+} // namespace testing
 } // namespace auth
+// SESSION-012 (#606): its own simulated password producer seam, #606 test targets only.
+namespace auth::testing {
+class BudgetAccess;
+} // namespace auth::testing
 // R5: IO-issued, move-only, inert. Names one live peer association; no authority.
 class AuthPeer final {
   public:
@@ -162,6 +170,191 @@ struct AuthPorts {
     std::map<AuthPurpose, std::shared_ptr<AuthStageDispatcher>> dispatchers;
     std::shared_ptr<DirectoryPort> directory; // null: unavailable before lookup (C:358)
 };
+
+// API-014 (#603): guarded enrollment and recovery, docs/contracts/
+// guarded-enrollment-recovery-v1.md revision 3 (cited GE). The §2 draft header follows
+// verbatim; the port shapes, producer bindings, admission and stage entries below it are the
+// tests stage's minimal additive refinement (GE Z1), each marked "Z1".
+// clang-format off: GE §2 draft header, verbatim
+// Compiled purposes (G1): registered by composition before serving, never client data.
+enum class GuardedPurpose : std::uint8_t {
+    initial_owner, invitation_registration, recovery_code_reset, helper_reset,
+    console_owner_reset, issue_setup, issue_invitation, issue_helper_reset, issue_console_reset,
+    replace_recovery_codes, revoke_invitation, revoke_helper_reset, revoke_console_reset };
+// Finite stages (G6): each purpose has exactly one select/final pair; select is READ ONLY.
+enum class GuardedStage : std::uint8_t {
+    select_enrollment, commit_enrollment, select_recovery, commit_reset,
+    select_issue, commit_issue, select_recovery_set, commit_recovery_set };
+// clang-format on
+// Port shapes owned with the ACCESS-001/005 producers. Z1: each carries only the keys the P and
+// G rows name; every other fact is in `detail`, opaque to the host and compared only by the
+// owning producer's CAS (G9). An owner or inviter reference is never compared as target/actor.
+struct BindingFacts { // P6/P7: original directory key and its binding
+    std::string installation_ref, original_key, account_ref, revision_ref, detail;
+};
+struct EnrollmentControl { // P8: carries the installation key copied into P9/P14 in M4-M6
+    std::string installation_ref, revision_ref, detail;
+};
+struct ControlTransition { // P9: named transition only
+    std::string installation_ref, target_account_ref, actor_account_ref, detail;
+};
+struct AccessAbsence { // P10 witness of absence, copied into P11 as `expected`
+    std::string installation_ref, account_ref, revision_ref;
+};
+struct AccessFacts { // P10
+    std::string installation_ref, target_account_ref, revision_ref, detail;
+    std::optional<AccessAbsence> absence; // M1/M2 only: producer-derived
+};
+struct InitialAccess { // P11
+    std::string installation_ref, account_ref, detail;
+};
+struct RecoveryControl { // P12: names the M3 target
+    std::string installation_ref, target_account_ref, revision_ref, detail;
+};
+struct RecoveryTransition { // P13
+    std::string installation_ref, target_account_ref, actor_account_ref, detail;
+};
+struct AuditEvent { // P14: each role kept separately; the same account may hold several
+    std::string installation_ref, target_account_ref, actor_account_ref, subject_ref, owner_ref,
+        inviter_ref, detail;
+};
+struct PortWrite { // the CAS result; staged_ref: in M5, P9's staged invitation reference
+    LifecycleWriteResult result;
+    std::string staged_ref;
+};
+struct CandidateAccountKey { // P15: opaque, copied unchanged into current.account_ref
+    std::string account_ref;
+};
+// clang-format off: GE §2 draft header, verbatim
+template <class T> using PortRead = std::variant<T, AccountSessionReadFailure>;
+// R1 stage body scope (G9): built per stage over its own unit, revoked before F5 and COMMIT.
+// Host-only construction; noncopyable synchronous borrow; every port call binds the original's keys.
+class EnrollmentExecution {
+  public:
+    virtual AuthResult<PortRead<StoredAccountFacts>> read_bound_account() = 0;          // P1 a
+    virtual AuthResult<BoundRead> read_bound_local_credential() = 0;                    // P2 c
+    virtual AuthResult<LifecycleWriteResult> insert_bound_account(
+        const StoredAccountFacts &new_account) = 0;                                     // P3 I
+    virtual AuthResult<LifecycleWriteResult> replace_bound_account(
+        const StoredAccountFacts &expected, const StoredAccountFacts &replacement) = 0; // P4 A
+    virtual AuthResult<LifecycleWriteResult> replace_bound_local_credential(
+        const std::optional<StoredLocalCredential> &expected, const StoredLocalCredential &next,
+        const StoredAccountFacts &account) = 0;                                         // P5 C
+    virtual AuthResult<DirectoryAnswer> read_original_binding() = 0;                   // P6 d
+    virtual AuthResult<PortWrite> compare_exchange_original_binding(
+        const std::optional<BindingFacts> &expected, const BindingFacts &replacement) = 0; // P7 D
+    virtual AuthResult<PortRead<EnrollmentControl>> read_enrollment_control() = 0;      // P8 e
+    virtual AuthResult<PortWrite> compare_exchange_enrollment_control(
+        const EnrollmentControl &expected, const ControlTransition &) = 0;              // P9 E
+    virtual AuthResult<PortRead<AccessFacts>> read_bound_access() = 0;                  // P10 p
+    virtual AuthResult<PortWrite> install_enrollment_access(
+        const AccessAbsence &expected, const InitialAccess &) = 0;                      // P11 P
+    virtual AuthResult<PortRead<RecoveryControl>> read_recovery_control() = 0;          // P12 r
+    virtual AuthResult<PortWrite> compare_exchange_recovery_control(
+        const RecoveryControl &expected, const RecoveryTransition &) = 0;               // P13 R
+    virtual AuthResult<PortWrite> append_security_audit(const AuditEvent &) = 0;       // P14 L
+    virtual std::shared_ptr<CurrentSessionClock> clock() = 0; // G8, R2: expires at body exit, inert outside
+  protected:
+    ~EnrollmentExecution() = default;
+};
+// clang-format on
+// G3: created only by the trusted server-console adapter; borrowed for ONE synchronous
+// admission call and revoked on its return. Interim (G3, as G2 and host-auth rebase R4): no
+// production console adapter exists (ACCESS-001/005, #245/#253), so production console
+// admission answers unavailable and reserves nothing. Only the simulated console adapter in
+// the `testing` namespace (testing::GuardedAccess), linked only into test targets, creates
+// one; every row using it has evidence level "simulated". Z1: move-only, no public constructor.
+class ConsoleIssuerScope final {
+  public:
+    ConsoleIssuerScope(ConsoleIssuerScope &&) noexcept;
+    ConsoleIssuerScope &operator=(ConsoleIssuerScope &&) noexcept;
+    ~ConsoleIssuerScope();
+    ConsoleIssuerScope(const ConsoleIssuerScope &) = delete;
+    ConsoleIssuerScope &operator=(const ConsoleIssuerScope &) = delete;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    explicit ConsoleIssuerScope(std::unique_ptr<Impl>);
+    friend class AuthHost;
+    friend class testing::GuardedAccess;
+};
+// clang-format off: GE §2 draft header, verbatim
+class CandidateKeyPort { public: virtual AuthResult<PortRead<CandidateAccountKey>> next_candidate_account_key() = 0; protected: ~CandidateKeyPort() = default; }; // P15 q (G5): host-only ACCESS-001 admission producer for M1/M2; production binding answers unavailable.
+// clang-format on
+
+// Z1: the ACCESS-001/005 producer adapters of P7-P14 (G11). The host calls them only inside a
+// stage body, on its writer session, with the keys of G9 already filled or compared; they
+// cannot begin or commit. Each GuardedPurpose has its own binding (P12/P13 are purpose-bound:
+// ACCESS-001 for enrollment, ACCESS-005 for later recovery; M10, G5, G11). The host selects the
+// binding by the bound original's purpose and never calls another purpose's binding; an
+// unbound purpose answers unavailable before access.
+class GuardedProducers {
+  public:
+    virtual ~GuardedProducers() = default;
+    virtual PortRead<PortWrite> compare_exchange_binding(const std::optional<BindingFacts> &,
+                                                         const BindingFacts &) = 0; // P7
+    virtual PortRead<EnrollmentControl> read_enrollment_control(std::string_view installation,
+                                                                std::string_view selection) = 0;
+    virtual PortRead<PortWrite>
+    compare_exchange_enrollment_control(const EnrollmentControl &,
+                                        const ControlTransition &) = 0; // P9
+    // P10: target is the bound account of G5/P10 (empty in M4), actor where the purpose has one.
+    virtual PortRead<AccessFacts> read_access(std::string_view installation,
+                                              std::string_view target, std::string_view actor) = 0;
+    virtual PortRead<PortWrite> install_access(const AccessAbsence &,
+                                               const InitialAccess &) = 0; // P11
+    virtual PortRead<RecoveryControl> read_recovery_control(std::string_view installation,
+                                                            std::string_view selection) = 0;
+    virtual PortRead<PortWrite>
+    compare_exchange_recovery_control(const RecoveryControl &,
+                                      const RecoveryTransition &) = 0; // P13
+    virtual PortRead<PortWrite> append_audit(const AuditEvent &) = 0;  // P14
+};
+// Z1: one view per stage, as StageView/AuthSettlementView/StageResultView of API-013.
+struct GuardedStageView {
+    GuardedPurpose purpose;
+    GuardedStage stage;
+    std::uint64_t ordinal;
+    std::span<const std::byte> payload;
+};
+struct GuardedSettlementView {
+    GuardedStage stage;
+    std::uint64_t ordinal;
+    TransactionOutcome transaction;
+    WorkError error;
+    Envelope envelope;
+};
+struct GuardedResultView {
+    GuardedStage stage;
+    std::uint64_t ordinal;
+    std::span<const std::byte> envelope;
+};
+// Z1: finish_auth publishes the nonsecret result only (T3); try_stage posts the next G6 stage.
+class GuardedCompletion {
+  public:
+    virtual AuthResult<Admitted> finish_auth(ReplyKind, OwnedReply) = 0;
+    virtual AuthResult<std::uint64_t> try_stage(GuardedStage, std::span<const std::byte>) = 0;
+
+  protected:
+    ~GuardedCompletion() = default;
+};
+// Z1: the compiled consumer dispatcher of one GuardedPurpose (G1), supplied by ACCESS-001/005.
+class GuardedStageDispatcher {
+  public:
+    virtual ~GuardedStageDispatcher() = default;
+    // Returns the normal envelope; nullopt is an absent envelope.
+    virtual std::optional<OwnedReply> execute(EnrollmentExecution &, GuardedStageView) = 0;
+    virtual void settle(const GuardedSettlementView &) = 0;
+    virtual void complete(GuardedCompletion &, const GuardedResultView &) = 0;
+};
+// Z1: trusted composition (G1, G11), bound once when AuthHost is constructed.
+struct GuardedPorts {
+    std::map<GuardedPurpose, std::shared_ptr<GuardedStageDispatcher>> dispatchers;
+    // P7-P14 per purpose (M10); a missing or null entry: unavailable before access.
+    std::map<GuardedPurpose, std::shared_ptr<GuardedProducers>> producers;
+    std::shared_ptr<CandidateKeyPort> candidate_keys; // P15; null: M1/M2 admission unavailable
+};
 class AuthElapsed;
 // Worker borrow of the guarded job password (C:486). While any borrow lives, the
 // permit and the job stay held (C:329-338).
@@ -173,6 +366,9 @@ class AuthJob final {
     AuthJob(const AuthJob &) = delete;
     AuthJob &operator=(const AuthJob &) = delete;
     std::span<const std::byte> password() const;
+    // #1266 (GE §5 "Job input", S6): a guarded job's code/token, borrowed like the password
+    // and kept until the last borrower returns; empty for a login job and for an empty code.
+    std::span<const std::byte> token() const;
     // C:423: the host gives the admitted job its retainable scheduling facade (600.15).
     AuthResult<AuthElapsed> elapsed() const;
 
@@ -219,6 +415,8 @@ class AuthRequestHandle final {
     AuthRequestHandle &operator=(const AuthRequestHandle &) = delete;
     // C:212, C:226: reserves a stage record before posting; returns its stage id.
     AuthResult<std::uint64_t> try_stage(StageKind, std::span<const std::byte>);
+    // API-014 Z1: the guarded counterpart; only the original purpose's G6 pair, in order.
+    AuthResult<std::uint64_t> try_guarded_stage(GuardedStage, std::span<const std::byte>);
     AuthResult<AuthJob> job();
     // Declares the password pipeline done; the permit releases after the last borrow.
     void end_password_work();
@@ -231,6 +429,7 @@ class AuthRequestHandle final {
     explicit AuthRequestHandle(std::unique_ptr<Impl>);
     friend class AuthHost;
     friend class testing::AuthAccess;
+    friend class testing::GuardedAccess;
 };
 // Qt owner only. Binds one Host and its SESSION-010 policy owner.
 class AuthHost final {
@@ -239,14 +438,53 @@ class AuthHost final {
     ~AuthHost();
     AuthHost(const AuthHost &) = delete;
     AuthHost &operator=(const AuthHost &) = delete;
-    // R5 with RC15: one synchronized step under the host lock. Any refusal reserves
-    // nothing. Without a password producer it answers unavailable (R4 interim).
+    // R5 with RC15: one synchronized step under the host lock. Route 1-A (#1129): after the
+    // thread check it takes the handoff's job handle once; it adopts this host's IO
+    // reservation on success, and returns a refusal the port recorded at the place of the
+    // check it replaces. Any refusal wipes and frees the job and releases the reservation
+    // before it returns, and reserves nothing else. Without a reserved job (and, in tests,
+    // without a simulated producer) it answers unavailable (R4 interim).
     AuthResult<AuthRequestHandle> try_begin_auth(AuthPeer, const si::Handoff &, AuthPurpose);
+    // Route 1-A (#1129; rebase part 2 §R4 step 3): this host's reservation port, which host
+    // composition passes to the SESSION-010 AUTH hook (no reverse dependency, C:499). Its
+    // reserve runs on the peer's IO owner: one step under the host lock that reserves the
+    // permit, the request and first-stage records (charging AuthLimits::control_bytes each)
+    // and the guarded job of max(length, 1) bytes, or refuses and reserves nothing. Once this
+    // host is gone it refuses stopping. Qt owner, any time; null off the owner.
+    std::shared_ptr<si::AuthReservationPort> reservation_port();
+    // SESSION-012 (#606), TB §3 and advisor 606.1 Q5: registers this host's one bundled-edge
+    // budget producer (auth_budget.hpp) with its admitted edge identity. Qt owner, cold:
+    // before Host::start, hence before listener registration. It refuses unavailable and
+    // changes nothing when a budget is already registered on this host (by this call or by
+    // the test-only simulated budget), when the host has started, or when an id is zero;
+    // wrong_thread off the owner. An earlier valid registration stays; with none, admission
+    // refuses unavailable (G4). try_begin_auth then fixes Q's T = min(D, H, R) once, at the
+    // G4 position after the password-size check: unknown D refuses unavailable, a failed Qt
+    // sample elapsed_unavailable, T - admission <= margin expired (606.1 Q8, 606.2).
+    AuthResult<BudgetRegistered> register_budget(EdgeIdentity);
+    // SESSION-012 (#606), TB §3: on the peer's IO owner, in the IO0 callback of Q's
+    // SESSION-010 release and before it returns, attaches Q's first-read observation to the
+    // inert token. It travels to Qt only in this host-private token state; try_begin_auth
+    // consumes it once. A token without one gives an unknown D (TB24).
+    // An attach off the peer's IO owner, after the IO0 release callback returned, or a second
+    // attach on the same token leaves the token with an unknown D, and neither keeps nor
+    // overwrites an earlier value (606.4 item 1). After the callback the producer step
+    // (attach_foundation_first_read) has no value to attach: take_first_read refuses there.
+    static void attach_first_read(AuthPeer &, FirstRead) noexcept;
+    // API-014 Z1 (GE G1): the same host with the guarded composition bound before serving.
+    AuthHost(Host &, session_policy::Policy &, AuthPorts, GuardedPorts);
+    // GE G2: a network original through the same guarded admission as try_begin_auth; M1/M2
+    // also call P15 once, last (G5). Production answers unavailable (G2 interim).
+    AuthResult<AuthRequestHandle> try_begin_guarded(AuthPeer, const si::Handoff &, GuardedPurpose);
+    // GE G3/G4: a console original; the scope is borrowed for this call only.
+    AuthResult<AuthRequestHandle> try_begin_console(ConsoleIssuerScope &, GuardedPurpose);
 
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
     friend class testing::AuthAccess;
+    friend class testing::BudgetAccess;
+    friend class testing::GuardedAccess;
 };
 // Additive sink (R5, R600C-7); session_host::HandoffSink stays unchanged.
 using AuthHandoffSink = std::function<void(AuthPeer, si::Handoff, AuthPurpose)>;

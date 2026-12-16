@@ -20,8 +20,42 @@ struct AuthInspection {
     // every per-worker floor entry retained for this host's auth state
     std::uint64_t worker_floors = 0;
 };
+// #1129 H3 (additive): the leaves of one admitted request Q that E20
+// (RealAdmissionEqualsSimulated) compares, read under the shipped lock order (host mutex,
+// then the control's floor mutex). `peer_io` is the admitted peer's IO owner serial; `qt` and
+// `io` are the elapsed control's owner serials; `workers` the linked worker floors' values.
+struct RequestLeaves {
+    std::uint64_t id = 0;
+    AuthPurpose purpose{};
+    bool peer_live = false;
+    std::uint64_t peer_io = 0;
+    session_policy::Pin pin;
+    std::string selection;
+    RequestState state{};
+    std::optional<AuthFailure> cause;
+    std::uint64_t lease_deadline = 0, pipeline_deadline = 0;
+    bool pipeline_live = false, first_record = false, stage_open = false;
+    std::uint64_t attempts = 0, live_stages = 0;
+    std::optional<StoredInstallationFacts> facts;
+    std::optional<DirectoryEntry> entry;
+    bool success_barred = false, failed = false;
+    std::vector<std::byte> job; // the job's password bytes (job_length of them)
+    bool job_allocated = false;
+    std::uint64_t borrows = 0;
+    bool work_ended = false, permit = false, released = false;
+    std::optional<AuthFailure> revoke;
+    bool control = false; // an elapsed control exists
+    std::uint64_t qt = 0, io = 0;
+    std::optional<std::uint64_t> last_qt, last_io;
+    std::vector<std::optional<std::uint64_t>> workers;
+    bool retired = false;
+};
 class AuthAccess final {
   public:
+    // #1129 H3 (additive): the leaves of every live request, in admission order.
+    static std::vector<RequestLeaves> requests(const AuthHost &);
+    // #1129 H3 (additive): the host's Qt reader floor State::qt_last ([Qt]: Qt owner only).
+    static std::optional<std::uint64_t> qt_last(const AuthHost &);
     static void register_simulated_producer(AuthHost &, SimulatedProducer);
     static void register_simulated_budget(AuthHost &, SimulatedBudget);
     static AuthInspection inspect(const AuthHost &);

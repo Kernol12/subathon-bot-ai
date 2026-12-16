@@ -70,6 +70,21 @@ The slot and module limits below apply to every pick under this priority, and a
 task already In progress is not interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
 
+**Design exploration (owner decision, 2026-12-14).** The section of that name in
+`docs/COORDINATION.md` allows two additional In progress slots reserved for design
+tasks. A design issue uses the `design` label and is exempt from the MVP label
+requirement and desktop-target pick order. The standing Ready, hold and
+prerequisite rules still apply. A design task never takes a Parked place: when it
+must wait, it stays in its design slot with the reason recorded on its issue.
+
+**Codex side track (owner decision, 2026-12-14).** The section of that name in
+`docs/COORDINATION.md` defines a separate Codex track for specified after-MVP work.
+Its exceptions apply only to the owner-started side-track threads and their
+authorized assignments. Main-track selection, including the MVP, desktop priority
+and design rules, continues under its existing rules. The side track uses its own
+branch and capacity and runs only while the main track is paused. Admission of its
+work to `main` follows "Before anything reaches `main`" in that section.
+
 Keep at most three In progress in different modules, including work waiting for CI
 or merge, and at most one migration at a time. While the trial item "Codex authors and
 helpers" in `docs/COORDINATION.md` is in force, its paragraph "Fourth
@@ -110,6 +125,11 @@ decision.
 
 Review tiers, fix rounds and the sweep rule are in "Review tiers" in
 `docs/AGENT_WORKFLOW.md`. An author never approves their own work.
+
+**Until the first running version (owner decision, 2026-12-13).** While the section
+of that name in `docs/AGENT_WORKFLOW.md` is in force, it replaces the sequence above
+and the review tiers: one PR per task, two classes of tasks, at most two fix rounds,
+and findings that do not block go to one follow-up issue.
 
 The issue body is the task brief. The form of a contract is in "Contracts" in the
 same document, and the size limit of a tests stage, "Case tables" and "End of a
@@ -203,11 +223,12 @@ unchanged. Any other new thread still needs my own request, and this grants noth
 else.
 
 **The coordinator cleans up without asking (owner decisions, 2026-11-28 to
-2026-12-08).** I, the owner, ask the coordinator in advance to do every step that
+2026-12-11).** I, the owner, ask the coordinator in advance to do every step that
 "Temporary files" in `docs/AGENT_WORKFLOW.md` requires: to remove worktrees and
 other task folders, to clean build output, to delete a merged pull request's local
 and remote head branch in `Kernol12/subathon-bot-ai`, to delete the local branch
-under the 8 December 2026 first-parent rule in "Unregistered worktrees", and to fast-forward `main` in
+under the 8 December 2026 first-parent rule in "Unregistered worktrees", to remove a
+closed task's evidence folder under "Evidence of closed tasks", and to fast-forward `main` in
 the primary checkout. Treat this as my request for each such step. It applies only
 to the thread listed as coordinator under "Current coordinator and advisor threads"
 in `progress/coordinator-checkpoint.md` on the `main` branch of

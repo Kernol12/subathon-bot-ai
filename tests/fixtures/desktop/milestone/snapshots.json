@@ -1,0 +1,103 @@
+{
+  "definitions": {
+    "time": ["time-a", "Time", "5000"],
+    "animation": ["animation-a", "Animation", "paper-stars"],
+    "audio": ["audio-a", "Audio", "bell"],
+    "chat-a": ["chat-a", "Chat", "Danke fürs Mitfeiern!", "Default"],
+    "chat-b": ["chat-b", "Chat", "Second landmark reached.", "Bot"],
+    "modifier": ["modifier-c", "Modifier", "double-credit"],
+    "chat-d": ["chat-d", "Chat", "Final landmark reached.", "Broadcaster"],
+    "revised-default": ["chat-a", "Chat", "Encore, les étoiles !", "Default"],
+    "revised-bot": ["chat-a", "Chat", "Encore, les étoiles !", "Bot"],
+    "revised-broadcaster": ["chat-a", "Chat", "Encore, les étoiles !", "Broadcaster"]
+  },
+  "targets": [
+    ["a", "1000", "Paper stars", ["time", "animation", "audio", "chat-a"]],
+    ["b", "2000.25", "Deuxième étape", ["chat-b"]],
+    ["c", "3000.25", "Double credit", ["modifier"]],
+    ["d", "4000.25", "Finale", ["chat-d"]]
+  ],
+  "progress": {
+    "before-first": ["250", [], "a", "0", "25"],
+    "before-edit": ["1500.125", ["a"], "b", "0", "50"],
+    "full": ["4000.25", ["a", "b", "c", "d"], null, "0", "100"],
+    "before-refund-a": ["1100", ["a"], "b", "0", "9.9975006"],
+    "refunded-a": ["800", ["a"], "b", "200", "0"],
+    "refunded-a-server-text": ["800", ["a"], "b", "200.000", "0.0000000"],
+    "corrected-a": ["1100", ["a"], "b", "0", "18.1776869"],
+    "crossed-three": ["3200.25", ["a", "b", "c"], "d", "0", "20"],
+    "edit-crossing": ["1500.125", ["a", "b"], "c", "0", "3.2255463"],
+    "edit-no-crossing": ["1500.125", ["a"], "b", "0", "40"],
+    "manual-next": ["1500.125", ["a", "b"], "c", "500.125", "0"],
+    "manual-sequence": ["1500.125", ["a", "b", "c"], "d", "1500.125", "0"],
+    "reset-equal": ["2000.25", ["a", "b", "c"], "d", "1000", "0"],
+    "reset-corrected": ["1990.25", ["a", "b", "c"], "d", "1010", "0"],
+    "reset-proposed": ["1990.25", ["a"], "b", "0", "99.0002499"],
+    "refund-shortfall": ["1700.25", ["a", "b", "c"], "d", "1300", "0"]
+  },
+  "track": {
+    "corrected-a": {"targetHistory": [["a", "1000", "900"]]}
+  },
+  "effects": {
+    "a": [["time-a", "Time", "3500"], ["chat-a", "Chat", "Danke fürs Mitfeiern!"]],
+    "time-a": [["time-a", "Time", "3500"]],
+    "b": [["chat-b", "Chat", "Second landmark reached."]],
+    "c": [["modifier-c", "Modifier", "double-credit"]]
+  },
+  "groups": {
+    "a-playing": ["ga", "a", "Queued", [["time", "Completed"], ["animation", "Started"], ["audio", "Started"], ["chat-a", "Unstarted"]], "time-a"],
+    "a-performed": ["ga", "a", "Performed", [["time", "Completed"], ["animation", "Completed"], ["audio", "Completed"], ["chat-a", "Completed"]], "a"],
+    "a-interrupted": ["ga", "a", "Interrupted", [["time", "Completed"], ["animation", "Interrupted"], ["audio", "Interrupted"], ["chat-a", "Cancelled"]], "time-a"],
+    "a-stop-projected": ["ga", "a", "Interrupted", [["time", "Completed"], ["animation", "Started"], ["audio", "Started"], ["chat-a", "Cancelled"]], "time-a"],
+    "a-revised-default": ["ga", "a", "Queued", [["time", "Completed"], ["animation", "Started"], ["audio", "Started"], ["revised-default", "Unstarted"]], "time-a"],
+    "a-revised-bot": ["ga", "a", "Queued", [["time", "Completed"], ["animation", "Started"], ["audio", "Started"], ["revised-bot", "Unstarted"]], "time-a"],
+    "a-revised-broadcaster": ["ga", "a", "Queued", [["time", "Completed"], ["animation", "Started"], ["audio", "Started"], ["revised-broadcaster", "Unstarted"]], "time-a"],
+    "b-queued": ["gb", "b", "Queued", [["chat-b", "Unstarted"]], null],
+    "b-playing": ["gb", "b", "Queued", [["chat-b", "Started"]], null],
+    "b-performed": ["gb", "b", "Performed", [["chat-b", "Completed"]], "b"],
+    "b-deferred": ["gb", "b", "Deferred", [["chat-b", "Unstarted"]], null],
+    "b-held": ["gb", "b", "Held", [["chat-b", "Unstarted"]], null],
+    "c-held": ["gc", "c", "Held", [["modifier", "Unstarted"]], null],
+    "b-skipped": ["gb", "b", "Skipped", [["chat-b", "Cancelled"]], null],
+    "c-queued": ["gc", "c", "Queued", [["modifier", "Unstarted"]], null],
+    "c-playing": ["gc", "c", "Queued", [["modifier", "Started"]], null],
+    "c-performed": ["gc", "c", "Performed", [["modifier", "Completed"]], "c"],
+    "c-skipped": ["gc", "c", "Skipped", [["modifier", "Cancelled"]], null]
+  },
+  "controls": {
+    "running": [false, false, false, null, [], []],
+    "countdown-paused": [false, false, true, null, [], []],
+    "countdown-followed": [false, true, true, null, [], []],
+    "both-held-paused": [true, false, false, "ga", [["refund-b", "gb"]], ["gc"]],
+    "both-held": [false, false, false, "ga", [["refund-b", "gb"]], ["gc"]],
+    "review-b-only": [false, false, false, null, [["refund-b", "gb"]], ["gc"]],
+    "review-held": [false, false, false, null, [["refund-b", "gb"], ["refund-c", "gc"]], ["gc"]],
+    "review-held-paused": [true, false, false, null, [["refund-b", "gb"], ["refund-c", "gc"]], ["gc"]],
+    "review-c-only": [false, false, false, null, [["refund-c", "gc"]], []]
+  },
+  "timing": {
+    "regular": [[10000, 1000], [["b", [8000, 2500]]]],
+    "new-global": [[12000, 1500], [["b", [8000, 2500]]]],
+    "new-override": [[10000, 1000], [["b", [6500, 2000]]]]
+  },
+  "timeline": {
+    "first-a": [0, "a", "regular", "running", ["a-playing", "b-queued", "c-queued"]],
+    "gap-a": [10000, null, "regular", "running", ["a-performed", "b-queued", "c-queued"]],
+    "first-b": [11000, "b", "regular", "running", ["a-performed", "b-playing", "c-queued"]],
+    "gap-b": [19000, null, "regular", "running", ["a-performed", "b-performed", "c-queued"]],
+    "first-c": [21500, "c", "regular", "running", ["a-performed", "b-performed", "c-playing"]],
+    "all-performed": [32500, null, "regular", "running", ["a-performed", "b-performed", "c-performed"]],
+    "only-a-performed": [11000, null, "regular", "running", ["a-performed"]],
+    "only-a-later": [45000, null, "regular", "running", ["a-performed"]],
+    "countdown-paused": [2000, "a", "regular", "countdown-paused", ["a-playing", "b-queued", "c-queued"]],
+    "countdown-followed": [3000, "a", "regular", "countdown-followed", ["a-playing", "b-queued", "c-queued"]],
+    "pause-held": [46000, null, "regular", "both-held-paused", ["a-interrupted", "b-held", "c-queued"]],
+    "resume-held": [50000, null, "regular", "both-held", ["a-interrupted", "b-held", "c-queued"]],
+    "review-still-held": [51000, null, "regular", "review-b-only", ["a-interrupted", "b-held", "c-queued"]],
+    "refund-review-held": [50000, null, "regular", "review-held", ["a-performed", "b-held", "c-held"]],
+    "refund-review-b-resolved": [51000, "b", "regular", "review-c-only", ["a-performed", "b-playing", "c-held"]],
+    "interrupted": [4000, "b", "regular", "running", ["a-interrupted", "b-playing", "c-queued"]],
+    "manual-next-defer": [15000, null, "regular", "running", ["a-performed", "b-deferred"]],
+    "manual-next-skip": [15000, null, "regular", "running", ["a-performed", "b-skipped"]]
+  }
+}

@@ -148,6 +148,29 @@ constexpr V23SchemaObject v25_objects[]{
     {"index", "sqlite_autoindex_subathon_rule_chain_clearances_1", "subathon_rule_chain_clearances",
      std::nullopt},
 };
+
+// v26, ACCT-012 (#1046): docs/contracts/sqlite-contributions-v1.md C1046-L (advisor 1046.14).
+// One side table per SQL carrier of the settlement admission (current state, support
+// conditions, plan revision, bundle snapshot), keyed by and FK'd to its parent row. A row exists
+// only for a non-default admission; the last CHECK of each table refuses the default encoding.
+// clang-format off
+constexpr std::string_view v26_statements[]{
+    R"sql(CREATE TABLE subathon_contribution_settlements(contribution_id BLOB NOT NULL CHECK(typeof(contribution_id)='blob' AND length(contribution_id)=8), policy INTEGER NOT NULL CHECK(typeof(policy)='integer' AND policy IN (0,1,2)), policy_ref BLOB NOT NULL CHECK(typeof(policy_ref)='blob'), reason INTEGER NOT NULL CHECK(typeof(reason)='integer' AND reason IN (0,1)), decision_choice INTEGER, decision_ref BLOB, decision_actor_ref BLOB, CHECK((decision_choice IS NULL AND decision_ref IS NULL AND decision_actor_ref IS NULL) OR (typeof(decision_choice)='integer' AND decision_choice IN (0,1) AND typeof(decision_ref)='blob' AND typeof(decision_actor_ref)='blob')), CHECK(NOT (policy=0 AND length(policy_ref)=0 AND reason=0 AND decision_choice IS NULL)), PRIMARY KEY(contribution_id), FOREIGN KEY(contribution_id) REFERENCES subathon_contributions(contribution_id)))sql",
+    R"sql(CREATE TABLE subathon_observation_settlements(receipt_id BLOB NOT NULL CHECK(typeof(receipt_id)='blob' AND length(receipt_id)=8 AND receipt_id<>X'0000000000000000'), policy INTEGER NOT NULL CHECK(typeof(policy)='integer' AND policy IN (0,1,2)), policy_ref BLOB NOT NULL CHECK(typeof(policy_ref)='blob'), reason INTEGER NOT NULL CHECK(typeof(reason)='integer' AND reason IN (0,1)), decision_choice INTEGER, decision_ref BLOB, decision_actor_ref BLOB, CHECK((decision_choice IS NULL AND decision_ref IS NULL AND decision_actor_ref IS NULL) OR (typeof(decision_choice)='integer' AND decision_choice IN (0,1) AND typeof(decision_ref)='blob' AND typeof(decision_actor_ref)='blob')), CHECK(NOT (policy=0 AND length(policy_ref)=0 AND reason=0 AND decision_choice IS NULL)), PRIMARY KEY(receipt_id), FOREIGN KEY(receipt_id) REFERENCES subathon_contribution_observations(receipt_id)))sql",
+    R"sql(CREATE TABLE subathon_plan_revision_settlements(plan_ref BLOB NOT NULL CHECK(typeof(plan_ref)='blob' AND length(plan_ref)>0), revision BLOB NOT NULL CHECK(typeof(revision)='blob' AND length(revision)=8 AND revision<>X'0000000000000000'), policy INTEGER NOT NULL CHECK(typeof(policy)='integer' AND policy IN (0,1,2)), policy_ref BLOB NOT NULL CHECK(typeof(policy_ref)='blob'), reason INTEGER NOT NULL CHECK(typeof(reason)='integer' AND reason IN (0,1)), decision_choice INTEGER, decision_ref BLOB, decision_actor_ref BLOB, CHECK((decision_choice IS NULL AND decision_ref IS NULL AND decision_actor_ref IS NULL) OR (typeof(decision_choice)='integer' AND decision_choice IN (0,1) AND typeof(decision_ref)='blob' AND typeof(decision_actor_ref)='blob')), CHECK(NOT (policy=0 AND length(policy_ref)=0 AND reason=0 AND decision_choice IS NULL)), PRIMARY KEY(plan_ref,revision), FOREIGN KEY(plan_ref,revision) REFERENCES subathon_plan_revisions(plan_ref,revision)))sql",
+    R"sql(CREATE TABLE subathon_app_contribution_settlements(operation_scope BLOB NOT NULL CHECK(typeof(operation_scope)='blob' AND length(operation_scope)>0), operation_ref BLOB NOT NULL CHECK(typeof(operation_ref)='blob' AND length(operation_ref)>0), policy INTEGER NOT NULL CHECK(typeof(policy)='integer' AND policy IN (0,1,2)), policy_ref BLOB NOT NULL CHECK(typeof(policy_ref)='blob'), reason INTEGER NOT NULL CHECK(typeof(reason)='integer' AND reason IN (0,1)), decision_choice INTEGER, decision_ref BLOB, decision_actor_ref BLOB, CHECK((decision_choice IS NULL AND decision_ref IS NULL AND decision_actor_ref IS NULL) OR (typeof(decision_choice)='integer' AND decision_choice IN (0,1) AND typeof(decision_ref)='blob' AND typeof(decision_actor_ref)='blob')), CHECK(NOT (policy=0 AND length(policy_ref)=0 AND reason=0 AND decision_choice IS NULL)), PRIMARY KEY(operation_scope,operation_ref), FOREIGN KEY(operation_scope,operation_ref) REFERENCES subathon_app_contributions(operation_scope,operation_ref)))sql",
+};
+constexpr V23SchemaObject v26_objects[]{
+    {"table", "subathon_contribution_settlements", "subathon_contribution_settlements", v26_statements[0]},
+    {"index", "sqlite_autoindex_subathon_contribution_settlements_1", "subathon_contribution_settlements", std::nullopt},
+    {"table", "subathon_observation_settlements", "subathon_observation_settlements", v26_statements[1]},
+    {"index", "sqlite_autoindex_subathon_observation_settlements_1", "subathon_observation_settlements", std::nullopt},
+    {"table", "subathon_plan_revision_settlements", "subathon_plan_revision_settlements", v26_statements[2]},
+    {"index", "sqlite_autoindex_subathon_plan_revision_settlements_1", "subathon_plan_revision_settlements", std::nullopt},
+    {"table", "subathon_app_contribution_settlements", "subathon_app_contribution_settlements", v26_statements[3]},
+    {"index", "sqlite_autoindex_subathon_app_contribution_settlements_1", "subathon_app_contribution_settlements", std::nullopt},
+};
+// clang-format on
 #endif
 
 constexpr std::string_view reserved_prefix = "fixture-";
@@ -243,20 +266,38 @@ std::array<V23SchemaObject, 338> v25_projection(const std::array<V23SchemaObject
     return projection;
 }
 
-// The production list: v24 (RATES-015) and v25 (RULES-007), placed by L2. Its `sealed` limits
-// and allowance are the re-sealed values at N = 25 (#943 §4, §5; K17).
+// L1 for v26: the full v25 projection plus v26_objects in canonical order (L4).
+std::array<V23SchemaObject, 346> v26_projection(const std::array<V23SchemaObject, 338> &p25) {
+    std::array<V23SchemaObject, 346> projection{};
+    const auto rest = std::ranges::copy(p25, projection.begin()).out;
+    std::ranges::copy(v26_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
+// The production list: v24 (RATES-015), v25 (RULES-007) and v26 (ACCT-012), placed by L2. Its
+// `sealed` limits and allowance are the re-sealed values at N = 26 (#943 §4, §5; K17), and
+// `fresh` is §8a's.
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
+    static const auto p26 = v26_projection(p25);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
          "de2ac39f12d110fc9d2f1cb8ac61ea23b812c735118e41aef3491573d259dbc7"},
         {rules007_v25_identity.version, rules007_v25_identity.id, v25_statements, p25,
          rules007_v25_identity.step_sha256_hex,
-         "06ebb0f084f1ee6cc5af7480e7590ab1015cfd37378fc9f5940895f51fa5351d"}};
-    static const SuccessorCatalog catalog{
-        entries, {{25, 55, 338, 2'425'738}, {35, 3'564, 1'321, 1'487'408}}};
+         "06ebb0f084f1ee6cc5af7480e7590ab1015cfd37378fc9f5940895f51fa5351d"},
+        {acct012_v26_identity.version, acct012_v26_identity.id, v26_statements, p26,
+         acct012_v26_identity.step_sha256_hex,
+         "3d80a364d8bb6f7f5a3d6c488ca43f7e6f4cc2557cae3aacfc4a2a6fb7b977e3"}};
+    // #1304 §8a FS6: the fresh-store allowance at N = 26, the 609.16 empty-store profile
+    // (advisor 1304.1): statements 4 + 3 + (168 + 26) + 6, width 8,804 (the widest v6
+    // statement), rows 2 + (346 + 26 + 3), value bytes 23 + 405,839.
+    static const SuccessorCatalog catalog{entries,
+                                          {{26, 55, 346, 2'610'902}, {41, 3'564, 1'676, 1'898'879}},
+                                          SuccessorAllowance{207, 8'804, 377, 405'862}};
     return catalog;
 }
 #endif

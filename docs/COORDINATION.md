@@ -150,7 +150,11 @@ step below in every run.
    on its issue ([AGENTS.md](../AGENTS.md)). For a task in the trial's fourth
    slot, apply "Holding it" in "Fourth slot" under "Standing owner rules" instead: verify
    that its current stage is still eligible and that the issue records what
-   accounts for the slot.
+   accounts for the slot. For a task in a design slot, check that the issue
+   records running work, pending delivery or cleanup, a pause on the existing
+   Codex allocation, a pause required for path work, or a recorded wait that
+   would park another task. A design task takes no Parked place. Apply the
+   standing Blocked rule when its conditions are met.
 5. Check the cleanup. Every advisor turn, compare the folder lists for finished
    tasks, newly finished sessions and every In progress, Parked and Blocked task
    with what is on disk. Apply "Temporary files" in
@@ -179,12 +183,12 @@ after every fresh start of the coordinator.
 
 **Limits.**
 
-- **Soft limit: 150,000 tokens or more.** The session reached it at the time of the
+- **Soft limit: 250,000 tokens or more.** The session reached it at the time of the
   first step in its log with that size. Read that time from the log, not from the
   advisor's clock, and record it in the advisor's handoff file in the same run, so
   that it survives the advisor's own fresh starts. From this limit on the sequence
   below runs.
-- **Hard limit: 220,000 tokens or more, or two hours after the recorded time,
+- **Hard limit: 350,000 tokens or more, or two hours after the recorded time,
   whichever comes first.** The fresh start should have happened before. When a
   session reaches this limit without one, the advisor tells the owner in the next
   digest which delay caused it.
@@ -332,6 +336,13 @@ lists below put them.
   review and fresh intended red, provided the correction does not make a test
   easier to pass.
 - **Isolation changes** that keep the setup at least as strict.
+- While "Until the first running version" in [the workflow](AGENT_WORKFLOW.md)
+  is in force, the advisor decides unclear task classes and follows that
+  section's fix-round and escalation rules in place of the standing fix-round
+  rules.
+- While "Design exploration (owner decision, 2026-12-14)" is in force, the
+  advisor proposes the design tasks, orders eligible design tasks and may pause
+  a design slot when path work needs priority.
 - **Fix rounds three to five.**
 - **Small rounds six to ten**, only under the conditions in
   [the workflow](AGENT_WORKFLOW.md), each recorded in the owner's next digest.
@@ -638,6 +649,293 @@ Keep credentials and supporter data out of source, fixtures, reports and HTML.
 Use synthetic or redacted fixtures. Live chat and payment side effects need
 separate owner authorization.
 
+### Design exploration (owner decision, 2026-12-14)
+
+The owner decided on 14 December 2026: "Design exploration: yes. Codex-only tasks,
+model gpt-6.3-astra on high, that make several different look-and-feel versions as
+mock-ups with fake data. Three areas: the overlay timer and progress bar (HTML), the
+desktop app screens of the small MVP, and the layout editor GUI. Nothing merges to
+main, no review rounds, I pick later. Two additional slots only for these design
+tasks, one for desktop and one for HTML, as a documentation PR by the process
+thread. Path tasks keep priority. Advisor: propose the tasks." This section applies
+from its merge until the owner ends it.
+
+- **Design tasks.** A design task makes several clearly different look-and-feel
+  versions of one of the three areas as mock-ups with fake data. The advisor
+  proposes the tasks and has them filed as issues with the `design` label and
+  never `mvp` or `after-mvp`; the coordinator creates that label when it first
+  needs it. The issue names the area, the design slot, the number of versions,
+  what every version must show and how the owner can look at it. A design task
+  changes no product behaviour, no scope and no specification, and a mock-up
+  shows nothing that suggests a feature outside the specification. The mock-ups
+  of the layout editor prepare later work; the plan for the MVP is unchanged.
+- **Two design slots.** Keep at most one design task In progress in the desktop
+  slot, for the small MVP desktop screens or the layout editor GUI, and at most
+  one in the HTML slot, for HTML mock-ups of the overlay timer and progress bar.
+  Each In progress design task uses exactly one design slot. It uses no product
+  slot and reserves no product module. Select dependency-ready design issues
+  from Ready under the standing selection and hold rules, with the MVP
+  exceptions in [AGENTS.md](../AGENTS.md). The advisor orders eligible design
+  tasks after path work. A design task never takes a Parked place (owner
+  decision, 2026-12-14: "Design tasks never take a Parked place. A design task
+  that must wait stays in its design slot with the reason recorded."). Where a
+  standing rule parks a task, or holds it In progress because the Parked limit
+  is reached, a design task instead stays In progress in its design slot, and
+  the coordinator records the reason on its issue. Everything else that rule
+  requires still applies: the stop, the labels, the preserved evidence and the
+  escalation. The cleanup exception for a refused cleanup command is unchanged.
+  Apply the standing Blocked rule. A task in Blocked releases its design slot
+  and may resume only in its designated design slot. At each claim, hold, status change or release, record
+  the time, slot and reason on the issue and update the board.
+- **Who does the design work.** Assign a fresh Codex author on `gpt-6.3-astra`
+  with high reasoning effort. Record the provider, model and effort on the issue
+  before the assignment. Any separately authorized design helper uses the same
+  provider, model and effort and stays read-only. These rules grant no
+  additional helper assignment. Give design sessions no restricted material. The
+  coordinator may perform the publication check and commit and push the author's
+  files unchanged. The Codex authoring trial does not govern design
+  assignments.
+- **A refusal or a usage limit.** When a filter, a safeguard or a permission
+  check refuses a design session or one of its steps, "Refused steps" below
+  applies and the step goes to the owner. Nobody retries the session or rewords
+  its brief. "Claude takeover after a filter-refused Codex author or helper"
+  never applies to a design task, and no other provider or model takes the work.
+  The coordinator keeps what the session wrote and records the refusal on the
+  issue. At a Codex usage limit the design session waits on its allocation. In
+  the order of "Reviews come first" below, eligible design work comes last:
+  ready Codex reviews and fix checks and the Codex authors and helpers of path
+  tasks go first, in new starts and in the hourly resume attempts.
+- **Where the mock-ups live.** Each design task has its own worktree and one
+  branch from current `main`, named `design/<issue>-<area>`. Its files stay in
+  one new folder of that branch, `design/<area>/`, with one sub-folder per
+  version, each with a `README.md` that names the style direction and says how
+  to open the version, and one index file that lists the versions. The author
+  adds screenshots where it can render them. If rendering is unavailable, the
+  version's `README.md` remains the way to open it. Apply "A refusal or a usage
+  limit" when its conditions are met. Every file is written for the task: no downloaded
+  library, font, image or other third-party file, no third-party logo or brand
+  mark, and no network reference such as a CDN or a web font. Twitch and
+  StreamElements appear as plain text, and only system fonts are used. The data
+  is invented: no credentials, no real names or accounts, no supporter data, and
+  neither the Twitch Client ID nor the login name. The branch is pushed to
+  GitHub. No pull request is opened for it, not even a draft, and it is never
+  merged into `main` or into a branch that goes to `main`.
+- **The publication check.** Before the push the coordinator checks that the
+  branch changes only files in that folder, that every version folder exists
+  with its `README.md`, that the files are the author's bytes unchanged, and
+  that the two rules on third-party files and invented data hold. This check is
+  the coordinator's and is not a review round.
+- **No reviews.** Nobody approves a mock-up; the owner picks. A design session
+  runs no project build and no project test. Once the coordinator's publication
+  check passes, verify that the pushed branch names the delivered commit and
+  give the advisor the index. Apply "Temporary files" before closing the issue
+  or freeing the slot. Remove each eligible worktree and record why any retained
+  folder stays. The author's worktree may stay, recorded on the folder list,
+  until the owner has picked, so that the owner can open the versions. Then
+  close the issue with a comment that lists the branch head and the version
+  folders, set it to Done on the board and release the design slot. Keep the
+  local and remote design branches unless the owner authorizes their deletion.
+- **The owner picks.** The advisor puts every completed design task in the
+  owner's next digest, with the branch, the index file and how to look at the
+  versions. The owner picks a version, mixes parts or asks for another round;
+  another round is a new design task. The advisor records the owner's selection
+  in the brief for the product task that will implement it. That task follows
+  the standing workflow and writes its own files. No design branch, design
+  commit or mock-up file may be merged or copied into `main` or into a branch
+  intended for `main`.
+- **Path tasks keep priority.** In every turn the coordinator serves path tasks
+  before design tasks, regardless of whether a design task currently holds a
+  slot. Path picks, reviews, fix checks, merges and fresh-start notes come
+  before any design step. When path work needs the capacity, the advisor pauses one or both
+  design slots, records on the issue the reason and whether the pause defers a
+  start or stops a running assignment, lifts the pause when the reason has
+  cleared, and says so in the owner's next digest.
+- **Report.** The advisor lists in every digest the design tasks started and
+  completed, each refusal and each wait on a usage limit.
+- **End.** When the owner ends design exploration, start no new design task and
+  stop active design work. Keep pushed branches and preserve any local work
+  under "Temporary files". Record each unfinished issue's state and every open
+  refusal, and obtain the owner's disposition before publishing unfinished work.
+  The documentation PR removes this section, the design paragraph in
+  `AGENTS.md`, the "Design tasks" section and the design exceptions in "Until
+  the first running version" and "Roles" in the workflow, the design bullet
+  under "The advisor decides", the design exception under "Roles" on this page
+  and the design addition to step 4 of "Advisor loop". If "Fourth slot (owner
+  decision, 2026-12-06)" is still in force, restore its Counting sentence to
+  "The different-module limit and the limit of one migration apply across all
+  In progress tasks."
+
+### Codex side track (owner decision, 2026-12-14)
+
+The owner decided on 14 December 2026: "Codex side track: yes, with a Codex
+coordinator, a Codex advisor and Codex reviewers. After-MVP connectors, rate
+providers and German language on a side branch, Opus review later. Process thread:
+write the two start files and the documentation PR; merge the PR after resume." The
+owner had asked the same day for a Codex astra coordinator and Codex sol reviewers.
+Later that day the owner answered "Yes to all your suggestions" to these five points
+of the process thread: at most three side tasks at a time; the side track may take
+Planned after-MVP tasks whose prerequisites are met; the side coordinator may remove
+its own worktrees and merged task branches without asking, never forced; the track
+may start before this documentation PR merges; authors work on `gpt-6.3-astra` with
+high reasoning effort. The owner also clarified that day: "First i clarify that only
+the side track advisor and coordinator or the main once run."
+
+The process thread prepares the coordinator and advisor start files and this
+documentation PR. It merges the PR only after the owner resumes the main track and
+the "Agent rules" checks pass. The owner starts the two Codex threads and may do so
+before the merge; until the merge the threads read this section from the PR's
+branch. Before main-track selection resumes, the process thread gives the main
+coordinator the current side-claim list and the pre-merge claim rule. Before
+dispatching an issue, each coordinator records its own claim and then reads the
+current issue on GitHub for an open claim or assignment from the other track,
+including one left open during a pause. If both tracks have an open claim or
+assignment on the issue, hold any pending dispatch, pause any active assignment on
+that issue and refer the conflict to the owner. Each start file identifies its role,
+counterpart, repository, side branch and route for owner decisions. This section
+governs the track until the owner ends it.
+
+- **One track at a time.** Either the side track runs or the main track runs. To
+  switch tracks, the owner directs the outgoing track to pause and authorizes the
+  incoming track to start or resume. The outgoing track stops starting work, pauses
+  its running sessions and records its state before the incoming track begins work.
+  Scheduled wakes and provider-limit retries remain subject to the track pause. The
+  claim, path-ownership and cleanup rules of this section also protect the work that
+  the paused track has left open.
+- **Separate roles.** The owner starts and identifies the Codex coordinator and
+  Codex advisor. Each verifies the other's T3 thread and the repository before
+  acting. Main-track threads leave side assignments and side questions to those
+  roles. Use Codex for authorized side authoring, review and assistance. The side
+  coordinator opens side PRs and posts run records under its own authorization. An
+  authorized reviewer posts its receipt, or the authorized side coordinator relays
+  it unchanged with attribution. Before publishing, verify the repository, PR base
+  and exact commit or stage to which the record belongs. Obtain separate owner
+  authorization for any thread or publication step that requires it. The
+  checkpoint-listed draft PR, receipt, helper-launch and cleanup grants remain
+  with the named main-track threads.
+- **Scope.** Select open, unclaimed `after-mvp` issues without the `mvp` label for
+  the five later connectors (betterplace public API, Patreon, Streamlabs, Ko-fi and
+  TipeeeStream), the two later rate providers (ExchangeRate-API and Open Exchange
+  Rates), and German language. Ready and Planned issues are eligible when their
+  prerequisites are met. Ask the owner before taking an issue in any other board
+  state or outside these groups, including an out-of-scope prerequisite. Apply the
+  standing hold, security, end-phase and hardening rules. Refer any assignment that
+  requires restricted material to the owner for disposition under "Restricted
+  material" and keep it outside the side queue. Treat a prerequisite as met only
+  when the issue records a disposition that satisfies it on the current side base,
+  or its required work is present there in a verified side-track merge. Use
+  synthetic or redacted fixtures and record any outstanding live verification on the
+  PR. Real providers, accounts, credentials, chat and payments require the existing
+  owner approval. Apply the standing scope and approval rules to specification,
+  process, tooling and shared build changes.
+- **Side branch.** When the owner has started the track, its coordinator verifies
+  the repository and creates `side/codex-track` from the current tip of
+  `origin/main`. Record the starting SHA and verify the published tip. If the ref
+  already exists, verify its recorded origin and ownership before using it. Start
+  each task branch from the current published side tip and target `side/codex-track`
+  for every task PR. Use the PR count required by the workflow in force. The side
+  coordinator may bring `origin/main` into the side branch by a merge that
+  repository protections permit. Send every manual conflict resolution or other edit
+  made during a sync through the applicable side review and check gates before
+  updating the published side branch. Preserve shared branch history and keep
+  side-track pushes and PRs within the side branch family.
+- **Sequence and reviews.** Use the task sequence, classes, stages, review rounds
+  and independence rules in `docs/AGENT_WORKFLOW.md` that apply at the time. For
+  side work only, use Codex authors and substitute independent Codex sessions for
+  every reviewer role assigned to Claude. The main-track Codex authoring trial,
+  its fourth slot, and Design exploration apply to their own assignments. Authors
+  work on `gpt-6.3-astra` with high reasoning effort and reviewers on
+  `gpt-6.2-sol`; record the actual provider, model and session. Keep the required
+  distinct reviewers and verifiers. Each required receipt identifies the commit it
+  reviewed. Before merge, verify that all required approvals cover the current
+  work and obtain a re-review for any subsequent material change. The coordinator
+  and every session that authored or fixed the work are ineligible to approve it.
+- **Checks.** The CI workflow automatically runs for PRs against `main` and
+  pushes to `main`. For a PR into `side/codex-track`, run the applicable suites
+  locally against the exact merge candidate and record the base SHA, head SHA,
+  tested commit, commands and outcomes in the PR. Refresh the affected checks when
+  the candidate changes. These runs are local side-track evidence. Merge only when
+  the required reviews and local checks pass and GitHub permits the merge under
+  all applicable protections. Record any deferred CI enrolment on the side PR and
+  include it in the adoption PR against `main`, where the ordinary CI and
+  suite-enrolment requirements apply.
+- **Unknown provider behaviour.** Preserve unknown provider values as unknown.
+  Record on the task issue what the documentation leaves unresolved and which
+  acceptance criteria it affects. Continue independent in-scope work. If meeting an
+  acceptance criterion requires a decision about the unresolved behaviour, hold that
+  criterion and escalate through the side advisor before changing the approved
+  scope.
+- **Issues and board.** Before editing, verify that the issue has no main-track
+  claim or active assignment. Record the side claim and apply `codex-track` before
+  dispatch; the side coordinator creates that label when it first needs it. The main
+  coordinator leaves a claimed issue alone and refers any conflict to the owner.
+  Record side status, stage, branch, PR, merge SHA and holds in issue comments.
+  Leave shared issue scope, prerequisites, assignment, other labels and
+  project-board fields to their existing owners. When the workflow requires a
+  follow-up issue, open and link the one required issue with its required labels,
+  leaving board placement to the main-track workflow. On withdrawal or handoff,
+  record the disposition and release `codex-track` on the owner's instruction. A
+  released claim leaves the Opus gate in force for the side work. The side
+  coordinator leaves issues open. Product task completion and issue closure follow
+  the ordinary main-track rule.
+- **Own limits.** Keep at most three side tasks at a time, in different modules.
+  Count each side task from claim through its pending checks, reviews, holds and
+  cleanup. A wait keeps its slot until the side coordinator records a release on
+  the issue. Resume or start a task only within this cap and the
+  different-module limit. Side work draws no ordinary, fourth, design or Parked
+  place from the main track. Preserve the standing migration limit and serialized
+  local test execution. Record owned paths before dispatch. If an active main or
+  side assignment owns a needed path, defer the side change until that ownership
+  is released.
+- **Side-track advisor.** The Codex advisor orders eligible side issues and
+  decides questions within the standing advisor remit that affect only side work.
+  Record each decision and reason on the issue. Escalate owner decisions and
+  questions affecting main scope, shared issue state or main capacity to the
+  owner's process thread. The side coordinator records the wait and proceeds with
+  eligible work within the side limit.
+- **Refusals and usage limits.** For side work, this paragraph supplies the refusal
+  disposition in place of main-board parking and every standing retry, takeover or
+  substitute-review exception. For a refused cleanup, apply the separate cleanup
+  provision in "Refused steps". For any other refusal, stop the exact step, preserve
+  the evidence, record the side hold and leave every affected review gate pending.
+  Escalate to the owner. Request any required shared safeguard label from the owner.
+  Keep the stop in force across sessions and handoffs. Resume the step only after an
+  owner disposition permits it and applicable safeguards allow it. For a usage
+  limit, use the notice, hourly same-allocation resume and review-priority rules in
+  "Provider usage limits". Continue eligible work that needs no limited allocation.
+  Follow any pause the owner directs.
+- **Folders.** Register each side task worktree's exact path, ref, session and owner
+  on its issue before use. Register the two standing worktrees in the side start
+  files and give their paths and refs to the main coordinator for the cleanup
+  inventory. The main coordinator keeps registered side resources out of main
+  cleanup. The primary checkout, its evidence and advisor folders, and main-track
+  worktrees are read-only for side work. Apply the standing per-session worktree,
+  save, verification, use, protected-content and refusal rules. Save evidence in the
+  private location named in the side start files. The side coordinator may remove
+  eligible registered side task worktrees by exact path with `git worktree remove`.
+  It may delete a side task's local or remote head branch after verifying its merge
+  into `side/codex-track`, confirming that the ref still names the merged head and
+  checking that no worktree, session, pending stage or open or parked PR uses it.
+  Protect the remote deletion with an exact expected ref value and exclude
+  concurrent local ref writers through `git branch -d` from a side worktree. Use no
+  forced deletion. Keep and record any target when a check or ordinary command
+  fails. The standing worktrees, the published side base, standalone build cleans
+  and every other side deletion require separate owner authorization.
+- **Before anything reaches `main`.** The owner separately authorizes each
+  adoption and commissions an independent Claude Opus review. The adoption PR
+  links an approving receipt that identifies the side commits and the exact
+  proposed changes against the target base. Obtain a fresh Opus approval for any
+  material change to those proposed changes. Apply this gate to every
+  side-derived change, including copies, cherry-picks and intermediary branches.
+  Adoption is a main-track task under the workflow in force, with its own
+  required reviews, CI and protected merge. A side-track receipt supplies
+  provenance only.
+- **End.** When the owner ends the side track, stop new and active assignments,
+  preserve pending work and evidence, and record each issue's state, open stops and
+  source commits. Leave the published side branch in place. Publish pending work
+  only on the owner's instruction and within the applicable safeguards. Keep the
+  adoption rule in force for every unadopted change after the operating rules are
+  retired.
+
 ### Standing owner rules for this path
 
 **Contract corrections.** Every correction to a task's contract is a numbered item in
@@ -743,7 +1041,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   session that is still running then.
 - **Roles.** The coordinator is a Claude thread. Claude sessions author, fix,
   investigate and measure. Codex sessions only review, except as "Codex authors
-  and helpers" below allows.
+  and helpers (trial, owner decision, 2026-12-04)" and "Design exploration
+  (owner decision, 2026-12-14)" allow.
 - **Reviews.** Tier A keeps its order: a Claude initial review, a Codex
   verification and a Claude closing review, with the fixes written by a Claude
   author. Tier B is one Codex review.
@@ -1009,11 +1308,14 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
       stages qualify" and was started with a Codex author under this item, with
       the assignment recorded on the issue before the start; "Record" below
       says what is recorded for the slot. A stage with a Claude
-      author never uses the fourth slot.
+      author may use the fourth slot only if the coordinator's suite
+      enrolment allowed under "When the slot is released" below is the only
+      part of the stage written by any Claude session.
     - **Counting.** Each In progress task counts in exactly one slot. At most
       three tasks hold ordinary slots and at most one holds the fourth slot.
-      The different-module limit and the limit of one migration apply across
-      all In progress tasks. The Parked limit, serialized local test execution
+      The different-module limit applies across the ordinary slots and the
+      fourth slot. The limit of one migration applies across all In progress
+      tasks. The Parked limit, serialized local test execution
       and "Reviews come first" above are unchanged. The MVP rule, the desktop
       priority and the normal order in [AGENTS.md](../AGENTS.md) decide the
       pick among the Ready tasks eligible for the fourth slot.
@@ -1041,7 +1343,16 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
         fix, a takeover under "Claude takeover after a filter-refused Codex
         author or helper" and a shared-file edit written by the coordinator.
         Integrating an existing edit, reviewing and read-only help follow
-        their existing role rules and do not by themselves release the slot;
+        their existing role rules and do not by themselves release the slot.
+        One shared-file edit is excepted (owner decision, 2026-12-12): the
+        suite enrolment that "Kinds of work" above assigns to the coordinator
+        does not release the slot. The coordinator records the exact CI job
+        and library-list lines in the assignment before writing them. Once
+        the Codex author's work for the stage has been committed and checked,
+        the coordinator adds only those lines in one separate final commit
+        for the stage. The stage's existing review sequence covers that
+        commit too. Any other edit to the stage by the coordinator releases
+        the slot before the edit is made;
       - when the task parks;
       - when the owner ends this item or the Claude trial, at that moment.
     - **Leaving the slot.** Apply the following in order whenever the task

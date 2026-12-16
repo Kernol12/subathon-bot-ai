@@ -8,6 +8,120 @@ the MIGRATE-004 cutover is kept as recorded and is not re-verified.
 This file is the single source for the task sequence and the review rules. Other
 documents link here instead of repeating them.
 
+For assignments under "Codex side track (owner decision, 2026-12-14)" in
+`docs/COORDINATION.md`, that section supplies the task branch, PR base, author and
+reviewer providers, and side merge checks. This exception applies during "Until the
+first running version" and under the standing workflow. For merges into
+`side/codex-track`, its recorded local candidate checks satisfy the project's CI
+evidence gate. GitHub-required checks, required reviews, resolved discussions and
+branch protections still apply. A new suite's CI enrolment may be deferred to the
+adoption PR, which must meet the ordinary CI and enrolment rules for `main`.
+
+## Until the first running version
+
+**Owner decision, 2026-12-13.** This section applies from its merge until the owner
+says that the first running version runs. "Design tasks" below defines the
+exception for design mock-ups. Where it disagrees with another part of
+this file, with `AGENTS.md`, with [the coordination page](COORDINATION.md) or with
+[the test strategy](TEST_STRATEGY.md) about the task sequence, reviews or fix
+rounds, this section applies. Everything it does not name stays in force, among it
+required CI, branch protection, review receipts as PR comments, "Agent rules" and
+tier C in "Review tiers", "Temporary files", and that an author never approves
+their own work.
+
+
+- **One PR per task.** A task has one branch and one PR that holds its tests, its
+  code and any contract change it needs. There is no separate tests stage, tests
+  review, tests PR or contract PR. "Case tables", "End of a tests stage" and the
+  line limit of a tests stage do not apply. The author writes one test per
+  acceptance criterion and per row of the examples table. Unreviewed tests need
+  not stay local: the draft PR may open once tests and code are committed, and the
+  same PR adds a new suite to its CI job.
+- **Two classes.** The coordinator states the class on the issue when the task is
+  claimed and in the PR description, in place of tier A or B. In the PR template
+  and the review template, enter the class where they ask for the tier and
+  `implementation` where they ask for the stage.
+  - **Careful:** work on time, score or money calculations, login and sessions,
+    or the single database writer. The author commits the tests before the code
+    and records in the PR one plain local run of that tests commit that fails for
+    the intended reason; the first bullet of "Task sequence" says what does not
+    count as red. One independent review covers tests and code together. If the
+    review has blocking findings, follow "Two fix rounds" for verification. No
+    closing review follows.
+  - **Normal:** all other work that tier A or B covered. One independent review.
+    For fix checks, follow "Two fix rounds".
+  - When the class is unclear, the advisor decides and records the reason on the
+    issue.
+  - Who reviews is unchanged. The review of a careful task follows the rules of
+    [the coordination page](COORDINATION.md) for a tier A initial review, its
+    verification follows those for a tier A verification, and the review of a
+    normal task follows those for a tier B review.
+- **What blocks.** A finding blocks the merge only if it shows one of these, and
+  the reviewer marks it with the letter:
+  - (a) behaviour that a user of the product would see as wrong;
+  - (b) wrong time, score or money, or lost data;
+  - (c) a security hole;
+  - (d) a broken build or CI failure.
+- **Follow-up issue.** Every other finding goes to a follow-up: a missing test
+  combination, wording, a citation or line number, an evidence label. A task has
+  at most one follow-up issue. The coordinator opens it before the merge, lists
+  the finding IDs and links the review receipts. It gets the `after-mvp` label and
+  never `mvp`. The follow-up issue of a careful task also gets the `hardening`
+  label; the coordinator creates that label when it first needs it.
+- **Two fix rounds.** A PR has at most two fix rounds. A re-check belongs to the
+  round it checks. The approval steps of "Fix rounds", the "Sweep rule" and "Small
+  rounds" in "Review tiers" do not apply. The initial reviewer checks fixes for
+  Normal work. A separate Codex session checks fixes for Careful work, subject to
+  the standing provider and refusal rules in
+  [the coordination page](COORDINATION.md), including "Claude review after a
+  filter-refused Codex review". The assigned reviewer checks each submitted fix
+  round once. Keep that reviewer across rounds unless those rules authorize a
+  replacement. If a blocker remains
+  after two fix rounds, the advisor decides whether to allow one more round or
+  put the blocker in the follow-up issue. Escalate that decision to the owner
+  only for a money finding or security hole. Merge only when required checks and
+  reviews pass and GitHub permits the protected merge.
+- **Test check.** The reviewer checks that every acceptance criterion has a test
+  and that each of these tests fails without the code. Reviewers write no
+  alternative or deliberately wrong implementations to search for untested cases,
+  and ask for no combinations beyond the acceptance criteria and the examples
+  table. A defect a reviewer sees in the code is still reported under "What
+  blocks".
+- **Daily demonstration.** The daily end-to-end demonstration is the main
+  evidence that the parts work together. From the day a server program that is not the
+  development skeleton exists on `main`, the coordinator runs one end-to-end
+  demonstration a day on current `main` and reports the result to the advisor in
+  the same turn. The advisor names the steps, extends them as parts are joined
+  and puts each result in the owner's next digest.
+- **Work already under way.** A review that is running finishes its current
+  round, and its findings are sorted under "What blocks" and "Follow-up issue".
+  Count earlier fix rounds on the PR that continues. If that PR has already used
+  two or more rounds, apply the advisor's disposition rule to any remaining
+  blocker. Keep completed test approvals and red records. Continue in the open
+  PR, or open one implementation PR if the tests PR already merged. Use the
+  follow-up rule for non-blocking findings. Obtain the owner's decision before
+  transferring an obligation that belongs to owner-approved task scope.
+- **Hardening pass.** Before the first real subathon, perform a hardening pass on
+  the careful class, including careful work with no follow-up issue. Work through
+  the open `hardening` issues under the standing workflow, the other sections of
+  this file, without this section, even if it is still in force then. That the
+  owner confirms every use of real providers, live credentials, real chat or
+  payments is unchanged.
+- **End.** This section ends on the owner's word. A documentation PR then removes
+  it.
+
+## Design tasks
+
+**Owner decision, 2026-12-14.** A design task follows
+[Design exploration (owner decision, 2026-12-14)](COORDINATION.md#design-exploration-owner-decision-2026-12-14).
+Claim its GitHub issue before editing and use a dedicated branch from current
+`main`. The design section supplies the assignment, publication and completion
+steps in place of the task sequence, classes, tiers, tests, reviews, fix rounds,
+pull requests and merges required for product work by this file, the work protocol
+in `AGENTS.md` and the coordinator loop. "Temporary files" applies. The
+documentation PR that establishes, changes or removes the design rules follows
+"Agent rules". This section ends with the design exploration rule.
+
 ## Task sequence
 
 For new behavior: contract/examples → authored tests → independent test review →
@@ -265,7 +379,8 @@ implementation and gaps.
   trial and is the normal rule since the owner's decision of 6 December 2026. Its
   details are in "Roles and providers — Claude default" in
   [the coordination page](COORDINATION.md), with the exception in
-  its item "Codex authors and helpers". The coordinator chooses the model for each
+  its item "Codex authors and helpers" and the design exception under "Design
+  exploration (owner decision, 2026-12-14)". The coordinator chooses the model for each
   review within these rules and records the actual provider/model in the review
   comment.
 - Use a fresh implementation session per task and separate worktrees for concurrent
@@ -275,6 +390,9 @@ implementation and gaps.
   buy usage without the owner.
 
 ## Review tiers
+
+While "Until the first running version" above is in force, it replaces tiers A and
+B, the fix-round approvals, the sweep rule and small rounds of this section.
 
 The coordinator states the tier on the task's issue when the task is claimed, and in
 the PR description when the PR opens.
@@ -474,31 +592,88 @@ cleanup.
   a handoff, receipt or review names a directory, preserve its records with their
   relative paths. Save a manifest of original paths, SHA-256 hashes and
   executable bits, then verify that the saved regular files match it exactly.
-  Record the evidence directory on the issue's folder list. Treat uncertain files
-  as records. Preserve every ignored file except verified regenerable build
-  products and files covered by a saving form below. Treat source copies as
-  records unless their paths, file types, contents and executable bits exactly
-  match a recorded Git tree. The forms are:
-  - *Records:* logs, test results, red-run records, notes, checksums, raw
-    evidence, a `Testing/` directory, `CMakeCache.txt`, and any file that a
-    handoff, receipt, review or open escalation names. Copy them with their
-    relative paths.
+  Record the evidence directory on the issue's folder list. Evidence is what a
+  later reviewer or the owner needs to check a recorded claim and cannot get
+  again from Git and the recorded commands (owner decision of 11 December
+  2026). Treat an uncertain file as a record, unless a form below says that its
+  kind is not copied. The forms are:
+  - *Records:* logs, test results, red-run records, review packets, receipts,
+    notes, checksums and manifests, scripts written for a review, raw evidence,
+    a `Testing/` directory, `CMakeCache.txt`, and any file that a handoff,
+    receipt, review or open escalation names. Copy them with their relative
+    paths.
+  - *Compiled programs and libraries,* builds of deliberately broken variants
+    included, wherever they lie: not copied. Record the base commit, the patch
+    (each variant as its own diff), the build command and the SHA-256 hash of
+    the binary.
+  - *Copies of source trees* (exports, base trees, variant trees): not copied.
+    Record the commit or tree each copy came from and save a patch of every
+    difference against it. If no base can be found, save the copy as one
+    compressed archive with its SHA-256 hash, not as loose files.
   - *Symbolic links:* one line each, with path and target.
-  - *Edits that are not committed:* Save staged and unstaged edits and untracked
-    files as a patch that includes binary changes. Record the base commit and
+  - *Edits that are not committed:* Apply the other saving forms to staged,
+    unstaged and untracked paths first. Save the remaining staged and unstaged
+    edits and untracked files as a patch that includes binary changes. Record the base commit and
     verify that restoring the patch there reproduces the saved changes. If Git
     refuses ordinary worktree removal, keep the worktree and record why.
   - *Commits that exist only locally:* Save local-only commits in a
     self-contained bundle. Verify the bundle and check that its advertised ref
     names the exact saved tip.
-  - *Downloaded libraries and tools:* not copied. One line each says where it
-    came from, which version and its checksum.
+  - *Downloaded archives and tools,* downloaded libraries included: not copied.
+    Record one line per item with its origin, version and SHA-256 hash.
   - *Build output* that the recorded command makes again from committed inputs
     is not saved.
 
-  If there is nothing to save, the folder list says "nothing to save". If
-  anything cannot be saved or a check fails, the folder stays and the folder list
-  says why.
+  Apply the forms to the individual records inside a source-tree copy before
+  saving the tree as a patch or archive, and keep its required logs, scripts
+  and other records with their relative paths. For a program or library that a
+  handoff, receipt, review or open escalation names, save the build record
+  above and any recorded output needed to check the claim. If the saved
+  records cannot support the claim, keep the original folder and report why.
+  If a patch was saved for a source-tree copy, verify before removal that its
+  recorded base will remain available and that the patch restores every
+  difference required by the saving forms above. If an archive was saved,
+  verify its SHA-256 hash and check its contents against the manifest before
+  removal.
+
+  If a single save would write more than 1 GB of evidence, including any
+  generated patch, bundle or archive, stop before saving. The folder stays,
+  the coordinator names it and its size in the next cleanup report or digest,
+  and the owner decides. If there is nothing to save, the folder list says
+  "nothing to save". If anything cannot be saved or a check fails, the folder
+  stays and the folder list says why.
+- **Evidence of closed tasks** (owner decision of 11 December 2026). Two days
+  (48 hours) after a task's issue was closed, the coordinator may remove that
+  task's evidence folder, `build/evidence/<issue number>/` in the primary
+  checkout, as a whole. At final task cleanup, the folder list records why the
+  evidence folder stays. Immediately before the removal, the coordinator
+  verifies on GitHub that the issue is still closed and that at least 48 hours
+  have passed since its most recent closing. Apply "When a folder goes" and
+  "What stays". The folder stays, and the folder list says why, when any of
+  these holds:
+  - an open task, an open or parked pull request, a pending stage, an open
+    escalation or an active hold names or needs the folder or any of its
+    contents. Check their comments and linked handoffs and receipts, and the
+    holds recorded on the closed issue itself, in the checkpoint, on the
+    coordination page and by the advisor;
+  - its task is security-blocked or handled on the advisor's Claude track;
+  - a tracked file at the current tip of `main` on GitHub cites the folder or a
+    path in it;
+  - it holds write-protected content;
+  - any of these checks cannot be completed.
+
+  Before the removal, verify that the target is the real directory
+  `build/evidence/<issue number>/` inside the primary checkout, with no
+  symbolic link anywhere in that path. Once every condition here passes, remove
+  the folder without making a new save of the evidence already stored in it.
+  Remove it with `rm -r -- <exact path of the folder>`, run from the primary
+  checkout, one folder per command, with no glob, no force option and no
+  permission change. This is the only use of `rm` that this section allows.
+  Record the removal and the freed size on the issue's folder list. A folder
+  under `build/evidence/` whose name is not an issue number stays until the
+  owner decides. Removing only part of an evidence folder, or thinning copies
+  saved under the previous rule, needs the owner's own word, per copy or as one
+  decision.
 - **Write-protected content.** Before removing a worktree or cleaning a build
   tree, check it for write-protected files or directories. If any are present,
   skip the removal or clean, list the protected paths on the task issue, and
@@ -526,7 +701,8 @@ cleanup.
   clean that turn. For other build cleans, leave output that a running session
   needs untouched. A
   pending stage or an open or parked PR keeps the worktree, not its build output.
-  Never delete a folder or files in it with `rm` or a similar command.
+  Never delete a folder or files in it with `rm` or a similar command, except
+  as "Evidence of closed tasks" allows.
 - **What stays.** Keep folders with nested worktrees and any folder needed by a
   session, pending stage, or open or parked PR. Build output in such a folder
   still follows "Idle tasks keep no build output" and "A round's build output

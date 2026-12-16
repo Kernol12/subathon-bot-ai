@@ -92,12 +92,44 @@ class Readiness final : public sp::ReadinessProducer {
     }
 };
 
+// #1129 route 1-A: the AUTH route (registered POST, body ceiling 8192 so a 4097-byte body
+// reaches the hook) and the hook's decoder and reservation port.
+constexpr auto auth_target = "/api/auth/v1/sign-in"sv;
+struct AuthSetup {
+    std::shared_ptr<subathon::server::session_ingress::AuthRouteDecoder> decoder;
+    std::shared_ptr<subathon::server::session_ingress::AuthReservationPort> port;
+    // #1266 (additive): when set, the guarded route is registered as route 2 and installed in
+    // the same install_auth call with this decoder.
+    std::shared_ptr<subathon::server::session_ingress::GuardedRouteDecoder> guarded{};
+};
+// #1266: the guarded (setup-code) route.
+constexpr auto guarded_target = "/api/auth/v1/setup"sv;
+// reference_facts plus the AUTH route at index 1 with the sign-in guard purpose.
+inline sp::Facts auth_facts() {
+    auto f = reference_facts();
+    f.routes.push_back(
+        {std::string(auth_target), "POST", AccountTransportPurpose::browser_sign_in_guard});
+    return f;
+}
+// #1266: auth_facts plus the guarded route at index 2, behind the same browser guard.
+inline sp::Facts guarded_facts() {
+    auto f = auth_facts();
+    f.routes.push_back(
+        {std::string(guarded_target), "POST", AccountTransportPurpose::browser_sign_in_guard});
+    return f;
+}
+
 class Ingress {
   public:
     // `fail_target_wipe`: #591's observer refuses the target wipe (release_raw only).
+    // `auth` (#1129): registers the AUTH route as route 1 and installs the hook on it.
     explicit Ingress(const sp::Facts &facts = reference_facts(), bool publish_first = true,
-                     bool fail_target_wipe = false)
+                     bool fail_target_wipe = false, std::optional<AuthSetup> auth = std::nullopt)
         : expect_wipe_failure_(fail_target_wipe) {
+        if (auth)
+            routes_.push_back(bh::Route{"POST", auth_target, 8192, 4096, 4096});
+        if (auth && auth->guarded) // #1266: route 2
+            routes_.push_back(bh::Route{"POST", guarded_target, 8192, 4096, 4096});
         static auto *const logs = new fx::LogObservation; // process-retained sink target
         logs_ = logs;
         fx::bind_checked_log(*logs);
@@ -115,6 +147,10 @@ class Ingress {
         binding_ = si::Binding::install(*foundation_, routes_, admitted());
         if (!binding_)
             throw std::runtime_error("FIXTURE: binding installation refused");
+        if (auth && !binding_->install_auth({1}, {auth->decoder, auth->port, auth->guarded},
+                                            auth->guarded ? std::vector<std::uint32_t>{2}
+                                                          : std::vector<std::uint32_t>{}))
+            throw std::runtime_error("FIXTURE: AUTH hook installation refused");
         if (fail_target_wipe)
             require(eo::install_erasure_observer(*foundation_, {this, refuse_target}));
         if (publish_first)
@@ -135,8 +171,8 @@ class Ingress {
             .enableCompressedRequest(false)
             .setDocumentRoot((std::filesystem::path(scratch_.path()) / "empty").string())
             .setUploadPath((std::filesystem::path(scratch_.path()) / "upload").string())
-            .setClientMaxBodySize(4096)
-            .setClientMaxMemoryBodySize(4096);
+            .setClientMaxBodySize(auth ? 8192 : 4096)
+            .setClientMaxMemoryBodySize(auth ? 8192 : 4096);
         app.enableReusePort(true);
         app.setBeforeListenSockOptCallback([](int fd) {
             int zero = 0, reuse = 0, address = 0;
@@ -192,6 +228,7 @@ class Ingress {
         return pin;
     }
     si::Binding &binding() { return *binding_; }
+    bh::Foundation &foundation() { return *foundation_; } // #1129 G6
     fx::Socket &client(unsigned i) { return clients_.at(i); }
     void connect(unsigned i) { (void)clients_.at(i).connect(http_port); }
     // Read one connection through EOF (a native refusal closes it).
@@ -253,6 +290,8 @@ class Ingress {
     std::uint64_t read_bytes = 0;
     std::uint16_t http_port = 0, native_port = 0;
     std::function<void()> during_request; // IO0, once, before the first reply
+    // #1129: IO0, right after each release returns, with whether it returned a handoff.
+    std::function<void(bool)> after_release;
     bool wire_clean = true, logs_clean = false, quarantined = false;
     // How the request callback ends: commit its reply, cancel it, or stop first (I20).
     enum class Ending { commit, cancel, stop } ending = Ending::commit;
@@ -264,7 +303,7 @@ class Ingress {
     std::shared_ptr<Readiness> readiness_ = std::make_shared<Readiness>();
     std::unique_ptr<sp::Policy> policy_ = sp::Policy::construct({11, 1}, {4, 4, 3}, readiness_);
     sp::Identity ack_ = 20;
-    std::array<bh::Route, 1> routes_{bh::Route{"GET", target, 4096, 4096, 4096}};
+    std::vector<bh::Route> routes_{bh::Route{"GET", target, 4096, 4096, 4096}};
     std::unique_ptr<ws::Profile> native_;
     std::unique_ptr<bh::Foundation> foundation_;
     std::unique_ptr<si::Binding> binding_;
@@ -319,6 +358,8 @@ class Ingress {
                       std::holds_alternative<bh::Done>(reply->commit());
         }
         auto handoff = s.binding_->release(request);
+        if (s.after_release)
+            s.after_release(handoff.has_value());
         s.update([&] {
             s.failed_ |= !replied && s.ending != Ending::stop;
             if (handoff)

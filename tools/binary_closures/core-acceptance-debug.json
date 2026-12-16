@@ -62,10 +62,15 @@
     "build/core-acceptance-debug/tests/server_rates_004_stage1": "cxx-runtime",
     "build/core-acceptance-debug/tests/server_receipt_intake_acceptance": "cxx-runtime",
     "build/core-acceptance-debug/tests/server_rules_005_stage1": "cxx-runtime",
+    "build/core-acceptance-debug/tests/server_scene_document_acceptance": "cxx-runtime",
     "build/core-acceptance-debug/tests/server_schedule_command_acceptance": "cxx-runtime",
     "build/core-acceptance-debug/tests/server_scheduled_pause_acceptance": "cxx-runtime",
     "build/core-acceptance-debug/tests/server_scheduled_pause_f3_acceptance": "cxx-runtime",
     "build/core-acceptance-debug/tests/server_scheduled_pause_terminal_point_acceptance": "cxx-runtime",
-    "build/core-acceptance-debug/tests/streamelements_001/astro_contract_tests": "cxx-runtime"
+    "build/core-acceptance-debug/tests/streamelements_001/astro_contract_tests": "cxx-runtime",
+    "build/core-acceptance-debug/tests/streamelements_002/payment_contract_tests": "cxx-runtime",
+    "build/core-acceptance-debug/tests/streamelements_004/streamelements_astro_session_tests": "cxx-runtime",
+    "build/core-acceptance-debug/tests/twitch_002/twitch_eventsub_tests": "cxx-runtime",
+    "build/core-acceptance-debug/tests/twitch_005/twitch_eventsub_session_tests": "cxx-runtime"
   }
 }

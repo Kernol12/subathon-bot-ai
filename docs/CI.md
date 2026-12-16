@@ -11,6 +11,7 @@ latest PR head before merge.
 | --- | --- | --- |
 | `scaffold` | Infrastructure build, Python tooling tests and repository checks. Not product acceptance | `scaffold-debug` |
 | `schema-validation (ubuntu-22.04)`, `schema-validation (ubuntu-24.04)` | Real repository schemas and examples with the pinned validators on CPython 3.10 and 3.12 | `schema-validation-debug` |
+| `changes` | Classifies a PR as docs-only for `core`, `qt` and `native`. Not a required check | none |
 | `core` | Every pure GoogleTest suite in one build: time credit, exact numeric, timer lifecycle, pause policy, time debt, timer editorial, milestone progression, effective permissions, rate snapshots, receipt intake, contribution evidence and application plans. Pinned Boost 1.83 | `core-acceptance-debug` |
 | `qt` | Qt 6.12 suites with one shared toolchain setup: all real-SQLite storage suites (including permission graphs and current reference authority) and the application service, password hashing and session resolution against the selected libsodium, translation catalogs, and the development walking skeleton (not the production host) | `sqlite-reference-capture-debug` (including `dev-server`), `password-hashing-debug`, `session-resolution-debug`, `translation-catalog-debug` |
 | `native` | Successor Drogon SDK: all 34 bounded HTTP foundation methods and 44 unchanged native WebSocket methods behind separate consumer gates, then the host lifecycle baseline build/registration check | `bounded-http-foundation-debug`, `api-host-native-debug` |
@@ -45,8 +46,26 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   build only read it.
 - The `native` job runs the 17825 API-013 cases with `ctest -j4`, one process per
   case; cases whose checks rest on wall-clock windows carry `RUN_SERIAL` and run
-  alone. It runs the tooling check (`^scaffold$`) once, in the first build tree,
-  because every later tree registers the same scaffold tests (#1273).
+  alone. The tooling check (`^scaffold$`) does not run in `native`; it runs in
+  `scaffold`, in both `schema-validation` jobs and in `core` (#1300).
+- A docs-only PR skips `core`, `qt` and `native` through a job-level `if:`, so their
+  required checks report "skipped" (#1300). The `changes` job lists the PR's own
+  changed paths, from the merge base of the PR base and head to the PR head
+  (`git diff -z --no-renames --name-only base...head`, so a rename lists both paths).
+  Under advisor ruling 1300.1, the PR is docs-only when that list is not empty and
+  every path in it is either under `docs/` and ends in `.md`, `.rst`, `.adoc`, `.txt`,
+  `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp` or `.pdf`, or a `.md` file anywhere
+  outside `tools/` and `.github/`. CMake files never qualify: `CMakeLists.txt`, the
+  one CMake name with a listed ending, is excluded at any depth. Any other path, such
+  as code, CMake or a script under `docs/`, keeps the full run. The step fails closed:
+  it publishes docs-only only after every path was read and classified, and any error
+  (diff, read, an incomplete list) fails it before it publishes anything. The three
+  jobs skip only when `changes` succeeds and reports docs-only; if `changes` fails for
+  any reason, they run. Pushes to `main` and manual runs never skip.
+- Every `cmake --build` call in the workflow passes `--parallel 4` and the libsodium
+  builds use `make -j4`; the sealed recipe in `tools/native_websocket_ci.py` keeps its
+  own `--parallel 2`. Every `ctest` call in the `qt` job runs four tests at a time
+  (`CTEST_PARALLEL_LEVEL`, #1300).
 - Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
   and libsodium archives by SHA-256, Boost 1.83 headers by package version, and the
   `qt` job's libglvnd packages (libgl-dev, libglx-dev, libopengl-dev, libegl1) by
@@ -81,7 +100,8 @@ frozen receipt's `review_receipt` field links the execution ruling, not a review
 approving an individual binary.
 
 Ruleset 26170263 protects `main`: PRs with resolved threads, no bypass actors and
-required status checks. The required contexts are the job names above plus
+required status checks. The required contexts are the job names above except
+`changes`, plus
 `GitGuardian Security Checks`:
 
 ```text
@@ -97,8 +117,8 @@ native
 Until 2026-11-14 the ruleset required 21 contexts, one per former workflow file. The
 change that introduced `ci.yml` must update the ruleset to the seven contexts above
 after its own PR shows them passing and before it merges; otherwise PRs wait forever
-for the retired contexts. Renaming, adding or removing a job needs the same update in
-the same change. The earlier procedure and receipts are in the
+for the retired contexts. Renaming, adding or removing a required job needs the same
+update in the same change. The earlier procedure and receipts are in the
 [CI-002 contract](contracts/ci-setup-gates-v1.md).
 
 ## Ubuntu package preparation

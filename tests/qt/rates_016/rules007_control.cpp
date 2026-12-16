@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RATES-016 implementation, I016A-1 (K17, 872.18): rate_sync_relation at the RULES-007 head.
-// The v23 base advanced through the production successor list reaches v25 (#1022). There the
-// sync relation still holds: the witness is true, store A's sync record reads, and an X24-style
-// sync occurrence on store B's manual decision refuses (rate-sync-codecs-v1.md §4, X24).
+// The v23 base reaches v25 (#1022), built since ACCT-012's v26 (1046.14) as the sealed v24 and
+// v25 steps on the stopped base (776.95), because the production advance now continues to v26.
+// There the sync relation still holds: the witness is true, store A's sync record reads, and an
+// X24-style sync occurrence on store B's manual decision refuses (rate-sync-codecs-v1.md §4, X24).
+#include "../acct_012/v26_entry.hpp"
 #include "fixture.hpp"
 
 namespace {
@@ -41,10 +43,13 @@ class Rates016Rules007Control final : public QObject {
         row([this] {
             b_.build();
             b_.v23.copy_to(v25_);
+            rates_015::build_v24(v25_);
+            acct_012_v26::build_v25(v25_);
             SqliteWriter writer;
-            require(writer.open(v25_.path(), s3::setup_profile) == StorageError::none,
-                    "Open the v23 copy");
-            s3::expect_current(storage_035_fixture::advance(writer), 25, 2);
+            require(writer.open(v25_.path(), s3::setup_profile) == StorageError::none &&
+                        storage_035_fixture::head(writer) == 25,
+                    "The built v25 copy opens at head 25");
+            s3::shutdown_writer(writer);
         });
     }
 

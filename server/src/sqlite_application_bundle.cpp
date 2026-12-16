@@ -3,6 +3,7 @@
 #include "sqlite_application_bundle_access_p.hpp"
 #include "sqlite_clock_checkpoint.hpp"
 #include "sqlite_clock_follow_p.hpp"
+#include "sqlite_successor_readers.hpp"
 #include <QtEndian>
 namespace subathon::server {
 using namespace bundle_access;
@@ -89,7 +90,10 @@ detail::stage_clock_checkpoint_initial(const SqliteWorkSession &owner,
     const auto operation = bytes(checkpoint.operation.operation_ref);
 
     try {
-        if (!CatalogWriterAccess::verified_v22(owner))
+        // Head 22 admits W1 on any store. A routed successor head (23–26) admits it only on an
+        // empty store (STORAGE-049, ruling 1296.1 (b)); every other head refuses.
+        const bool v22 = CatalogWriterAccess::verified_v22(owner);
+        if (!v22 && !routed_successor(owner))
             return WorkError::invalid_statement;
         const QVariant null(QMetaType::fromType<qint64>());
         const SqlRow slot{qint64(1), token, config_ref, qint64(1), qint64(1), qint64(1),
@@ -131,6 +135,14 @@ detail::stage_clock_checkpoint_initial(const SqliteWorkSession &owner,
                        same_checkpoint_row(selected_roots, select_root, root) &&
                        retained.find(configuration.key) == configuration;
             };
+            // Above head 22, "empty" is no row in W1's relations (ruling 1296.2), checked before
+            // any write: no head and no state (current(); balances and evidence reference
+            // states), no checkpoint slot and no retained configuration.
+            if (!v22 &&
+                (head || !current_slots.isEmpty() ||
+                 !owner.execute({"SELECT 1 FROM main.subathon_retained_configurations LIMIT 1", {}})
+                      .isEmpty()))
+                throw SqliteWorkFailure(WorkError::invalid_statement);
             if (head) {
                 if (current_slots.isEmpty())
                     return Disposition::conflict;

@@ -1,0 +1,649 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// #1304 STORAGE fresh store (advisor 1304.1): rows X01-X15 of
+// docs/contracts/sqlite-successor-catalog-v1.md §10 for the fresh-store entry of §8a, on the
+// production list (N = 26). Expected values come from the contract, the examples table and the
+// independent sealed literals (STORAGE-003's v1-v22 digests, the 609.9 v23 literals, RATES-015's
+// v24, RULES-007's v25 and ACCT-012's v26 test literals), never from the implementation. X05 and
+// X06 evaluate FS6's formulas over the shipped statements and projections after checking that
+// every step hashes to its independent digest, and pin the 609.16 empty-store values at N = 26:
+// statements 207, rows 377, value bytes 405,862, bound values 45 B, width 8,804 (<= 65,536).
+#include "../acct_012/v26_entry.hpp"
+#include "contribution_review_writer_access.hpp"
+#include "successor_support.hpp"
+#include "w1_heads.hpp"
+
+#include <QSqlDatabase>
+#include <QSqlError>
+#include <QSqlQuery>
+#include <QSqlRecord>
+#include <QUuid>
+#include <map>
+#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
+#include <thread>
+#include <type_traits>
+
+namespace {
+using namespace storage_035_fixture;
+namespace v25 = rules_007_v25;
+namespace v26 = acct_012_v26;
+
+constexpr qint32 head_n = 26;
+constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
+const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
+
+// A disposable store and its ordinary writer, closed before the file goes.
+struct Store {
+    s3::DisposableFile file;
+    SqliteWriter writer;
+    QString path() const { return file.path(); }
+    void open() {
+        require(writer.open(path(), s3::setup_profile) == StorageError::none,
+                "The ordinary writer opens the disposable store");
+    }
+};
+
+// A raw QSQLITE connection beside the writer (fixture_lifecycle_tests.cpp's Raw pattern).
+class Raw final {
+  public:
+    explicit Raw(const QString &path) : name_(QUuid::createUuid().toString()) {
+        auto db = QSqlDatabase::addDatabase("QSQLITE", name_);
+        db.setDatabaseName(path);
+        require(db.open(), "Open a raw connection on the disposable store");
+    }
+    ~Raw() {
+        QSqlDatabase::database(name_, false).close();
+        QSqlDatabase::removeDatabase(name_);
+    }
+    Raw(const Raw &) = delete;
+    Raw &operator=(const Raw &) = delete;
+    SqlRows run(const QString &sql, const QVariantList &bindings = {}) {
+        QSqlQuery query(QSqlDatabase::database(name_, false));
+        require(query.prepare(sql), "Prepare raw SQL: " + sql);
+        for (const auto &value : bindings)
+            query.addBindValue(value);
+        require(query.exec(), "Raw SQL: " + query.lastError().text());
+        SqlRows rows;
+        while (query.next()) {
+            rows.append(SqlRow{});
+            for (int i = 0; i < query.record().count(); ++i)
+                rows.back().append(query.value(i));
+        }
+        return rows;
+    }
+
+  private:
+    QString name_;
+};
+
+// The file's logical contents, read through SQLite: a close checkpoints the WAL into the main
+// file, so bytes are compared only where the writer stays open (contract l.173). Every schema
+// definition, every table's rows and the persistent settings.
+std::map<QString, SqlRows> contents(const QString &path) {
+    Raw raw(path);
+    std::map<QString, SqlRows> out;
+    SqlRows settings;
+    for (const char *pragma :
+         {"user_version", "application_id", "journal_mode", "page_size", "auto_vacuum", "encoding"})
+        settings += raw.run(QString("PRAGMA main.") + pragma);
+    out["settings"] = settings;
+    out["schema"] =
+        raw.run("SELECT type,name,tbl_name,sql FROM main.sqlite_schema ORDER BY type,name");
+    for (const auto &table : raw.run("SELECT name FROM main.sqlite_schema WHERE type='table' AND "
+                                     "name NOT LIKE 'sqlite_%' ORDER BY name"))
+        out["table " + table[0].toString()] =
+            raw.run("SELECT * FROM main.\"" + table[0].toString() + "\" ORDER BY rowid");
+    return out;
+}
+
+using SchemaRow = std::tuple<QString, QString, QString, std::optional<QString>>;
+
+// The sealed vN projection: ACCT-012's v26 entry, which hashes to v26::digest (X06 checks it).
+std::vector<SchemaRow> sealed_projection() {
+    std::vector<SchemaRow> rows;
+    for (const auto &o : to_step(production().entries[2]).expected_schema)
+        rows.emplace_back(o.type, o.name, o.table_name, o.sql);
+    std::ranges::sort(rows);
+    return rows;
+}
+
+std::vector<SchemaRow> stored_schema(const QString &path) {
+    std::vector<SchemaRow> rows;
+    for (const auto &r : Raw(path).run("SELECT type,name,tbl_name,sql FROM main.sqlite_schema"))
+        rows.emplace_back(r[0].toString(), r[1].toString(), r[2].toString(),
+                          r[3].isNull() ? std::nullopt : std::optional{r[3].toString()});
+    std::ranges::sort(rows);
+    return rows;
+}
+
+// Closed by the commit without stopping_ (§8): ordinary submission reports not_open.
+void require_closed_unstopped(SqliteWriter &writer) {
+    require(writer.enqueue(probe_batch, [](auto) {}) == StorageError::not_open,
+            "The writer is closed without stopping_");
+}
+void require_stopped_closed(SqliteWriter &writer, const QString &path) {
+    require(writer.enqueue(probe_batch, [](auto) {}) == StorageError::shutting_down &&
+                writer.open(path, s3::setup_profile) == StorageError::shutting_down,
+            "The writer is stopping and closed; open() gets shutting_down");
+}
+
+// A probe that records every checkpoint and never cancels.
+sd::V23Cancellation recording(std::shared_ptr<QList<MigrationProgress>> log) {
+    return [log](const MigrationProgress &p) {
+        log->append(p);
+        return false;
+    };
+}
+QList<MigrationCheckpoint> checkpoints(const QList<MigrationProgress> &log) {
+    QList<MigrationCheckpoint> out;
+    for (const auto &p : log)
+        out.append(p.checkpoint);
+    return out;
+}
+
+// The production entry, admitted and delivered.
+MigrationResult fresh(SqliteWriter &writer, sd::V23Cancellation cancel = {}) {
+    return s3::collect_migration<MigrationResult>([&](auto done) {
+        return sd::enqueue_fresh_store(writer, std::move(cancel), std::move(done));
+    });
+}
+
+// The entry through the testing friend, with A6's hooks.
+MigrationResult fresh_hooked(SqliteWriter &writer,
+                             std::function<void(sd::SuccessorMeterReading)> reading,
+                             std::function<void()> after_commit = {}) {
+    return s3::collect_migration<MigrationResult>([&](auto done) {
+        return Fixture::enqueue_fresh(writer, {}, std::move(done), std::move(reading),
+                                      std::move(after_commit));
+    });
+}
+
+// FS6 over the shipped v1-vN statements and projections. Every step first hashes to its
+// independent digest, so these are the sealed steps. Costs are §5's: an empty-store inspection
+// is encoding, schema, integrity and foreign keys (4 statements; the encoding row 13 B and the
+// integrity row 10 B); bootstrap is two DDL statements and one header insert bound to
+// {1, 1, store identity}; each version adds its statements and one append; the final
+// inspection is 6 statements and P_N + N + 3 rows.
+struct FreshSchedule {
+    qsizetype statements, width, rows, values, bindings;
+};
+FreshSchedule derived_schedule() {
+    auto manifest = s3::compiled_successor(); // v1-v22, checked against STORAGE-003's digests
+    manifest.steps.append(to_step(sd::sqlite_v23_step_data()));
+    for (const auto &entry : production().entries)
+        manifest.steps.append(to_step(entry));
+    require(manifest.steps.size() == head_n, "The production list is v1-v26");
+    const QByteArray digests[]{QByteArray(s3::v23_digest), literal(rates_015::digest),
+                               literal(v25::digest), literal(v26::digest)};
+    for (qsizetype i = 22; i < head_n; ++i)
+        require(migration_content_sha256(manifest.steps[i]).toHex() == digests[i - 22],
+                QString("Step %1 hashes to its independent digest").arg(i + 1));
+
+    const auto utf8 = [](const QString &value) { return qsizetype(value.toUtf8().size()); };
+    FreshSchedule s{4 + 3 + 6, 187, 0, 0, 8 + 8 + 8 + utf8("subathon.sqlite-store")};
+    qsizetype history_bytes = 0;
+    for (const auto &step : manifest.steps) {
+        s.statements += step.sql.size() + 1;
+        for (const auto &sql : step.sql)
+            s.width = std::max(s.width, utf8(sql));
+        auto id = step.id;
+        id.replace("'", "''");
+        s.width = std::max(s.width, utf8("INSERT INTO main.subathon_migration_history"
+                                         "(version,migration_id,content_sha256) VALUES (" +
+                                         QString::number(step.version) + ",'" + id + "',X'" +
+                                         QString(64, u'0') + "')"));
+        history_bytes += 103 + 2 * utf8(step.id);
+    }
+    const auto &projection = manifest.steps.back().expected_schema;
+    qsizetype schema_bytes = 0;
+    for (const auto &o : projection)
+        schema_bytes += 112 + 2 * (utf8(o.type) + utf8(o.name) + utf8(o.table_name) +
+                                   (o.sql ? utf8(*o.sql) : 0));
+    s.rows = 2 + (projection.size() + head_n + 3);
+    s.values = (13 + 10) + (13 + schema_bytes + 116 + 10 + history_bytes);
+    return s;
+}
+} // namespace
+
+class Storage035FreshStoreTests final : public QObject {
+    Q_OBJECT
+
+    // Empty head-22 and head-23 stores (STORAGE-049's recipe), for X08 and X12.
+    s3::DisposableFile empty_v22_, empty_v23_;
+
+    // X01 on `s`, whose file is absent or zero-length.
+    void expect_x01(Store &s) {
+        s.open();
+        const auto result = fresh(s.writer);
+        s3::expect_current(result, head_n, head_n);
+        require_closed_unstopped(s.writer);
+        s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 27), v26::history26(),
+                        "History rows 1-26 carry the sealed version, ID and digest");
+        require(stored_schema(s.path()) == sealed_projection(),
+                "The schema equals the sealed v26 projection");
+    }
+
+  private slots:
+    void initTestCase() {
+        row([this] {
+            build_empty_v22(empty_v22_);
+            empty_v22_.copy_to(empty_v23_);
+            rebuild_v23(empty_v23_);
+        });
+    }
+
+    void x01_new_path() {
+        row([this] {
+            Store s;
+            require(!QFile::exists(s.path()), "No file at the path");
+            expect_x01(s);
+        });
+    }
+
+    void x02_zero_length_file() {
+        row([this] {
+            Store s;
+            s.file.create_blank();
+            require(QFileInfo(s.path()).size() == 0, "An existing zero-length file");
+            expect_x01(s);
+        });
+    }
+
+    void x03_reopen_after_fresh_store() {
+        row([this] {
+            Store s;
+            expect_x01(s);
+            require(s.writer.open(s.path(), s3::setup_profile) == StorageError::none,
+                    "open() returns none");
+            require(head(s.writer) == head_n, "Head 26, governing");
+            in_session(s.writer, [](const auto &session) {
+                require(!sd::CatalogWriterAccess::verified_v22(session) &&
+                            !sd::CatalogWriterAccess::verified_v23(session),
+                        "verified_v22 and verified_v23 are false");
+            });
+            expect_w1(stage_initial(s.writer), SqliteBundleInitialDisposition::inserted,
+                      "W1 initial staging at the fresh head 26");
+            expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), "Fresh head 26 after W1");
+            (void)s3::owner_pragmas(s.writer, probe_batch); // a governed batch commits
+        });
+    }
+
+    void x04_no_hold_wal_and_foreign_keys() {
+        row([] {
+            // The production entry takes no Ops02UpdateHold and no V23StoppedWriterLease.
+            static_assert(
+                std::is_same_v<decltype(&sd::enqueue_fresh_store),
+                               MigrationAdmission (*)(SqliteWriter &, sd::V23Cancellation,
+                                                      SqliteMigrationRunner::Completion)>);
+            Store s;
+            s.open();
+            const auto log = std::make_shared<QList<MigrationProgress>>();
+            s3::expect_current(fresh(s.writer, recording(log)), head_n, head_n);
+            // The runner's checkpoints, not the v23 job's: before_begin first, before_commit last,
+            // and one before_statement per compiled statement of v1-v26 in version order.
+            const auto order = checkpoints(*log);
+            qsizetype statements = 0;
+            qint32 version = 0;
+            for (const auto &p : *log)
+                if (p.checkpoint == MigrationCheckpoint::before_statement) {
+                    require(p.version >= version, "Statements run in version order");
+                    version = p.version;
+                    ++statements;
+                }
+            require(!order.isEmpty() && order.front() == MigrationCheckpoint::before_begin &&
+                        order.back() == MigrationCheckpoint::before_commit && statements == 168 &&
+                        version == head_n,
+                    "Runner checkpoints: before_begin, 168 statements of v1-v26, before_commit");
+            require(s3::cancelled_main_bytes(s.path()).size() >= 100,
+                    "The stopped main file's header says WAL (read and write versions 2)");
+            s.open();
+            const auto rows = s3::owner_pragmas(
+                s.writer, WriteBatch{{"PRAGMA journal_mode", {}}, {"PRAGMA foreign_keys", {}}});
+            s3::expect_rows(rows[0], {{QString("wal")}}, "journal_mode is wal");
+            s3::expect_rows(rows[1], {{s3::integer(1)}}, "foreign_keys is 1");
+        });
+    }
+
+    void x05_meter_reading() {
+        row([] {
+            const auto derived = derived_schedule();
+            require(derived.statements == 207 && derived.rows == 377 && derived.values == 405'862 &&
+                        derived.bindings == 45 && derived.width == 8'804 && derived.width <= 65'536,
+                    "FS6 at N = 26 equals the 609.16 empty-store values");
+            Store s;
+            s.open();
+            std::optional<sd::SuccessorMeterReading> reading;
+            s3::expect_current(fresh_hooked(s.writer, [&reading](auto r) { reading = r; }), head_n,
+                               head_n);
+            require(reading.has_value(), "at_before_commit ran");
+            require(reading->statements == 0 && reading->rows == 0 && reading->values == 0 &&
+                        reading->bindings == 0,
+                    QString("Remaining statements, rows, values and bindings are 0 (got %1, %2, "
+                            "%3, %4)")
+                        .arg(reading->statements)
+                        .arg(reading->rows)
+                        .arg(reading->values)
+                        .arg(reading->bindings));
+            require(reading->statement_utf8_bytes == derived.width,
+                    "The reading's width equals the sealed 8,804");
+        });
+    }
+
+    void x06_fresh_allowance_gate() {
+        row([] {
+            const auto derived = derived_schedule();
+            const sd::SuccessorAllowance expected{derived.statements, derived.width, derived.rows,
+                                                  derived.values};
+            require(production().fresh.has_value() && same(*production().fresh, expected),
+                    "The production list carries the fresh seal {207, 8,804, 377, 405,862}");
+            for (const auto &outcome :
+                 {sd::compile_successor_catalog(production()), sd::compiled_successor_catalog()}) {
+                const auto *compiled = std::get_if<sd::CompiledSuccessorCatalog>(&outcome);
+                require(compiled != nullptr, "The production list compiles");
+                require(compiled->fresh.has_value() && same(*compiled->fresh, expected),
+                        "The computed fresh allowance equals its seal and the derived values");
+                const auto &a = *compiled->fresh;
+                require(a.statements <= 256 && a.statement_utf8_bytes <= 65536 &&
+                            a.result_rows <= 4096 && a.result_value_bytes <= 4'194'304,
+                        "The fresh allowance is within the 943.1 caps");
+            }
+        });
+    }
+
+    void x07_verify_only_at_head_n() {
+        row([this] {
+            Store s;
+            expect_x01(s);
+            s.open();
+            const auto before = file_state(s.path());
+            s3::expect_current(fresh(s.writer), head_n, 0);
+            require(file_state(s.path()) == before, "Main file and WAL unchanged");
+            require(head(s.writer) == head_n, "The writer stays open at head 26");
+        });
+    }
+
+    void x08_populated_heads_refuse() {
+        row([this] {
+            const MigrationAdmission refused{StorageError::invalid_options,
+                                             MigrationReason::feature_not_implemented};
+            Store v22, v23, v24;
+            empty_v22_.copy_to(v22.file);
+            empty_v23_.copy_to(v23.file);
+            empty_v23_.copy_to(v24.file);
+            rates_015::build_v24(v24.file);
+            for (auto *s : {&v22, &v23, &v24}) {
+                s->open();
+                const auto at = head(s->writer);
+                require(at == (s == &v22   ? 22
+                               : s == &v23 ? 23
+                                           : 24),
+                        QString("The store is recognized at head %1").arg(at));
+                refuse(s->path(), refused,
+                       [&](auto done) { return sd::enqueue_fresh_store(s->writer, {}, done); });
+            }
+        });
+    }
+
+    void x09_v21_store_refuses_in_transaction() {
+        row([] {
+            Store s;
+            {
+                auto manifest = s3::compiled_successor();
+                manifest.steps.removeLast();
+                manifest.supported_starting_versions.removeLast();
+                SqliteWriter writer;
+                require(writer.open(s.path(), s3::setup_profile) == StorageError::none,
+                        "Open a new store");
+                s3::expect_current(
+                    s3::migrate(writer, s3::request(MigrationMode::advance, manifest)), 21, 21);
+                s3::shutdown_writer(writer);
+            }
+            s.open();
+            require(head(s.writer) == 0, "A 21-row store is recognized at head 0");
+            const auto before = contents(s.path());
+            const auto log = std::make_shared<QList<MigrationProgress>>();
+            s3::expect_migration_rollback(fresh(s.writer, recording(log)),
+                                          MigrationReason::feature_not_implemented);
+            require(checkpoints(*log) == QList{MigrationCheckpoint::before_begin},
+                    "Probe log {before_begin}");
+            require(contents(s.path()) == before, "The file is unchanged");
+            require_closed_unstopped(s.writer);
+            s.open();
+            require(head(s.writer) == 0, "The reopen gives head 0");
+        });
+    }
+
+    void x10_foreign_file_refuses() {
+        row([] {
+            Store s;
+            {
+                Raw raw(s.path());
+                raw.run("CREATE TABLE foreign_owner(id INTEGER PRIMARY KEY, label TEXT)");
+                raw.run("INSERT INTO foreign_owner(id,label) VALUES (1,'kept')");
+            }
+            s.open();
+            const auto before = contents(s.path());
+            const auto log = std::make_shared<QList<MigrationProgress>>();
+            s3::expect_migration_rollback(fresh(s.writer, recording(log)),
+                                          MigrationReason::foreign_store);
+            require(checkpoints(*log) == QList{MigrationCheckpoint::before_begin},
+                    "Probe log {before_begin}");
+            require(contents(s.path()) == before, "The file is unchanged");
+            require_closed_unstopped(s.writer);
+        });
+    }
+
+    void x11_table_created_after_open_refuses() {
+        row([] {
+            Store s;
+            s.file.create_blank();
+            s.open();
+            Raw(s.path()).run("CREATE TABLE foreign_late(id INTEGER PRIMARY KEY)");
+            const auto log = std::make_shared<QList<MigrationProgress>>();
+            s3::expect_migration_rollback(fresh(s.writer, recording(log)),
+                                          MigrationReason::foreign_store);
+            require(checkpoints(*log) == QList{MigrationCheckpoint::before_begin},
+                    "Probe log {before_begin}");
+            require_closed_unstopped(s.writer);
+            require(stored_schema(s.path()) ==
+                        std::vector{SchemaRow{QString("table"), QString("foreign_late"),
+                                              QString("foreign_late"),
+                                              QString("CREATE TABLE foreign_late(id INTEGER "
+                                                      "PRIMARY KEY)")}},
+                    "Only the foreign table exists: no bootstrap");
+        });
+    }
+
+    void x12_admission_refusals_data() {
+        QTest::addColumn<int>("refusal");
+        QTest::newRow("wrong_thread") << 0;
+        QTest::newRow("busy") << 1;
+        QTest::newRow("shutting_down") << 2;
+        QTest::newRow("not_open") << 3;
+        QTest::newRow("invalid_work") << 4;
+        QTest::newRow("catalog_mismatch") << 5;
+    }
+    void x12_admission_refusals() {
+        QFETCH(int, refusal);
+        row([this, refusal] {
+            Store s;
+            s.file.create_blank();
+            s.open();
+            const auto admit = [&](auto done) {
+                return sd::enqueue_fresh_store(s.writer, {}, done);
+            };
+            switch (refusal) {
+            case 0:
+                refuse(s.path(), {StorageError::wrong_thread, MigrationReason::none},
+                       [&](auto done) {
+                           MigrationAdmission seen;
+                           std::thread([&] { seen = admit(done); }).join();
+                           return seen;
+                       });
+                break;
+            case 1: {
+                // Queued WriteBatch.
+                const auto delivered = std::make_shared<bool>(false);
+                require(s.writer.enqueue(probe_batch, [delivered](auto) { *delivered = true; }) ==
+                            StorageError::none,
+                        "A WriteBatch is queued");
+                refuse(s.path(), busy, admit);
+                require(QTest::qWaitFor([delivered] { return *delivered; }, 10000),
+                        "The queued batch still runs");
+                // Active work.
+                std::optional<MigrationAdmission> inside;
+                const auto calls = std::make_shared<int>(0);
+                in_session(s.writer,
+                           [&](const auto &) { inside = admit([calls](auto) { ++*calls; }); });
+                QCoreApplication::processEvents();
+                require(inside && *calls == 0, "Admission ran inside active work; no completion");
+                expect_admission(*inside, busy);
+                // Review active.
+                require(sd::ContributionReviewWriterAccess::acquire(s.writer), "Review is active");
+                refuse(s.path(), busy, admit);
+                sd::ContributionReviewWriterAccess::release(s.writer);
+                // Live v23 reservation.
+                {
+                    const auto lease = sd::V23RebuildAccess::acquire(s.writer);
+                    require(s.writer.enqueue_work([](auto) { return QVariant{}; }, [](auto) {}) ==
+                                StorageError::busy,
+                            "The v23 reservation is live");
+                    refuse(s.path(), busy, admit);
+                }
+                // Live successor fence: a second request in the admitting owner turn.
+                const auto first = std::make_shared<std::optional<MigrationResult>>();
+                expect_admission(admit([first](MigrationResult r) { *first = std::move(r); }), {});
+                const auto calls_second = std::make_shared<int>(0);
+                expect_admission(admit([calls_second](auto) { ++*calls_second; }), busy);
+                require(QTest::qWaitFor([first] { return first->has_value(); }, 10000),
+                        "The first fresh store delivers");
+                require(*calls_second == 0, "The fenced request calls no completion");
+                s3::expect_current(**first, head_n, head_n);
+                break;
+            }
+            case 2: {
+                const auto stopped = std::make_shared<bool>(false);
+                require(s.writer.shutdown([stopped] { *stopped = true; }) == StorageError::none,
+                        "Shutdown is requested");
+                // refuse() inlined (1304.2): the bytes are compared as soon as the admission
+                // returns, because processEvents() lets the shutdown close the writer, and the
+                // close's own checkpoint changes the main file and WAL.
+                const auto before = file_state(s.path());
+                const auto calls = std::make_shared<int>(0);
+                expect_admission(admit([calls](MigrationResult) { ++*calls; }),
+                                 {StorageError::shutting_down, MigrationReason::none});
+                require(file_state(s.path()) == before,
+                        "An admission refusal leaves the main file and WAL unchanged");
+                QCoreApplication::processEvents();
+                require(*calls == 0, "An admission refusal calls no completion");
+                require(QTest::qWaitFor([stopped] { return *stopped; }, 10000),
+                        "The shutdown completes");
+                break;
+            }
+            case 3: {
+                SqliteWriter closed; // never opened: the open store is the file witness
+                refuse(s.path(), {StorageError::not_open, MigrationReason::none},
+                       [&](auto done) { return sd::enqueue_fresh_store(closed, {}, done); });
+                break;
+            }
+            case 4: {
+                const auto before = file_state(s.path());
+                expect_admission(sd::enqueue_fresh_store(s.writer, {}, {}),
+                                 {StorageError::invalid_work, MigrationReason::none});
+                QCoreApplication::processEvents();
+                require(file_state(s.path()) == before,
+                        "A null completion refuses; main file and WAL unchanged");
+                break;
+            }
+            default: {
+                Store forged;
+                empty_v23_.copy_to(forged.file);
+                Raw(forged.path())
+                    .run("INSERT INTO main.subathon_migration_history(version,migration_id,"
+                         "content_sha256) VALUES (24,?,?)",
+                         {rates_015::qtext(rates_015::id), QByteArray(32, '\0')});
+                forged.open();
+                refuse(forged.path(),
+                       {StorageError::invalid_options, MigrationReason::catalog_mismatch},
+                       [&](auto done) { return sd::enqueue_fresh_store(forged.writer, {}, done); });
+            }
+            }
+        });
+    }
+
+    void x13_cancelled_then_retried() {
+        row([] {
+            Store s;
+            s.open();
+            s3::expect_migration_rollback(fresh(s.writer,
+                                                [](const MigrationProgress &p) {
+                                                    return p.checkpoint ==
+                                                           MigrationCheckpoint::before_commit;
+                                                }),
+                                          MigrationReason::cancelled);
+            require(Raw(s.path()).run("SELECT count(*) FROM main.sqlite_schema") ==
+                        SqlRows{{s3::integer(0)}},
+                    "sqlite_schema is empty");
+            // A clean retry gives X01.
+            s3::expect_current(fresh(s.writer), head_n, head_n);
+            require_closed_unstopped(s.writer);
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 27), v26::history26(),
+                            "The retry writes history rows 1-26 once");
+            require(stored_schema(s.path()) == sealed_projection(),
+                    "The retry's schema equals the sealed v26 projection");
+        });
+    }
+
+    void x14_lost_commit_acknowledgement() {
+        row([] {
+            Store s;
+            s.open();
+            using subathon::server::testing::SqliteWriterWorkAccess;
+            require(
+                SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                    s.writer, subathon::server::testing::WorkControlFault::lose_next_commit_ack) ==
+                    StorageError::none,
+                "Arm one lost commit acknowledgement");
+            const auto result = fresh(s.writer);
+            require(result.work.transaction == TransactionOutcome::outcome_unknown &&
+                        result.reason == MigrationReason::uncertain_outcome,
+                    "outcome_unknown / uncertain_outcome");
+            require_stopped_closed(s.writer, s.path());
+            // The uncertain outcome latches the path in this process; the restarted program
+            // opens a complete copy of the stopped store (restart_store_copy.hpp).
+            s.file.restart();
+            SqliteWriter next;
+            require(next.open(s.path(), s3::setup_profile) == StorageError::none &&
+                        head(next) == head_n,
+                    "A new writer opens head 26");
+            s3::expect_current(fresh(next), head_n, 0); // verify-only
+            s3::shutdown_writer(next);
+        });
+    }
+
+    void x15_after_commit_throws() {
+        row([] {
+            Store s;
+            s.open();
+            const auto result =
+                fresh_hooked(s.writer, {}, [] { throw std::runtime_error("after_commit"); });
+            require(result.work.transaction == TransactionOutcome::committed &&
+                        result.work.error == WorkError::work_exception &&
+                        result.reason == MigrationReason::sql_failure && !result.report,
+                    "committed / work_exception, reason sql_failure, no report");
+            require_stopped_closed(s.writer, s.path());
+            SqliteWriter next;
+            require(next.open(s.path(), s3::setup_profile) == StorageError::none &&
+                        head(next) == head_n,
+                    "A new writer opens head 26");
+            s3::expect_rows(history(next), v26::history26(), "History rows 1-26 persisted");
+            s3::shutdown_writer(next);
+        });
+    }
+};
+
+// suite_tests.cpp's main runs this class after Storage035SuiteTests.
+int run_fresh_store_tests(int argc, char **argv) {
+    Storage035FreshStoreTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+#include "fresh_store_tests.moc"

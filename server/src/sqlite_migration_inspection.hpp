@@ -80,9 +80,9 @@ class CatalogWriterAccess final {
     // sqlite_successor_catalog() has the ID and step digest of a RULES-007 identity (the
     // production entry or rules007_fixture_vn_identity). Defined in sqlite_writer.cpp.
     [[nodiscard]] static bool verified_rules007(const SqliteWorkSession &);
-    // SESSION-016's exact v26 witness (#730 D6, #943 L5): the verified head's list entry carries
-    // credential_removal_v26_identity. Declared by the tests stage; until the implementation
-    // defines it in sqlite_writer.cpp, only the SESSION-016 test stub defines it.
+    // The exact v26 witness ([65], #943 L5): the verified head's list entry carries
+    // acct012_v26_identity, ACCT-012's v26 step (1046.14; sqlite-contributions-v1.md C1046-L).
+    // Defined in sqlite_writer.cpp. #730's re-pin renames its own SESSION-016 witness.
     [[nodiscard]] static bool verified_v26(const SqliteWorkSession &);
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);
@@ -121,8 +121,12 @@ class CatalogWriterAccess final {
     // compile check (step 5) in the same owner-thread call, then enqueue_successor runs steps
     // 6-8 and pushes one fenced pending entry whose session uses `session` as its allowance.
     static MigrationAdmission successor_precheck(SqliteWriter &);
+    // A `fresh` meter (#1304 §8a FS2) admits recognized head 0 or the compiled head N instead of
+    // {23} plus the entries, and refuses every other head with feature_not_implemented. Head 0
+    // uses `fresh` as its allowance (FS6); head N verifies only under `session` (§5).
     static MigrationAdmission enqueue_successor(SqliteWriter &, StorageLimits session,
-                                                SqliteWriter::Work, SqliteWriter::WorkCompletion);
+                                                SqliteWriter::Work, SqliteWriter::WorkCompletion,
+                                                std::optional<StorageLimits> fresh = {});
     // Only on a session the writer created for a successor pending entry; else protocol_error.
     static qint32 successor_head(const SqliteWorkSession &);
     static void successor_drift(const SqliteWorkSession &);
@@ -139,7 +143,17 @@ class SuccessorAdvanceExecution final {
                                       std::function<void(MigrationResult)> completion,
                                       std::function<void(SuccessorMeterReading)> at_before_commit,
                                       std::function<void()> after_commit);
+    // #1304 §8a: the fresh-store run under the same guard, metered by the fresh allowance.
+    static MigrationAdmission
+    enqueue_fresh(SqliteWriter &writer, const CompiledSuccessorCatalog *(*compiled)(),
+                  std::function<bool(const MigrationProgress &)> cancel,
+                  std::function<void(MigrationResult)> completion,
+                  std::function<void(SuccessorMeterReading)> at_before_commit,
+                  std::function<void()> after_commit);
     friend class SuccessorAdvanceAccess;
+    friend MigrationAdmission enqueue_fresh_store(SqliteWriter &,
+                                                  std::function<bool(const MigrationProgress &)>,
+                                                  SqliteMigrationRunner::Completion);
 };
 
 inline constexpr qint32 clock_predecessor_version = 21;

@@ -1,0 +1,185 @@
+{
+  "ruleOrder": ["bonus", "smaller", "pair", "silver", "tie", "side", "independent", "disabled",
+    "glow", "ribbon", "amber", "maple", "violet"],
+  "eventOrder": ["stars", "dawn", "sunset"],
+  "rules": {
+    "bonus": {
+      "identity": ["rule-0001", "rev-01", " Étoiles bonus ", " Après cinquante cadeaux. "],
+      "enabled": true, "triggers": "gift-and-stars", "condition": "nested",
+      "ranking": ["+0010.00", "gift-group", "0002"],
+      "exclusions": ["rule-0009", "rule-0003", "rule-0008", "rule-0004", "rule-0006", "rule-0005"], "actions": "bonus", "limits": "bonus"
+    },
+    "tie": {
+      "identity": ["rule-0002", "rev-02", "Big gifts", " Fellow group member "],
+      "enabled": true, "triggers": "gift-and-stars", "condition": "nested",
+      "ranking": ["+0010.00", "gift-group", "0001"],
+      "exclusions": ["rule-0004"], "actions": "tie-winner", "limits": "bonus"
+    },
+    "smaller": {
+      "identity": ["rule-0003", "rev-03", "Small gifts", "Lower group member"],
+      "enabled": true, "triggers": "gift", "condition": "gift",
+      "ranking": [" +0007.00 ", "gift-group", " 0003 "],
+      "exclusions": [], "actions": "time", "limits": "none"
+    },
+    "side": {
+      "identity": ["rule-0004", "rev-04", "Side bonus", "Suppressed by the chosen rule"],
+      "enabled": true, "triggers": "gift", "condition": "gift",
+      "ranking": ["+0003.00", null, "0004"],
+      "exclusions": [], "actions": "time", "limits": "none"
+    },
+    "independent": {
+      "identity": ["rule-0005", "rev-05", "Normal credit", "Independent of the group"],
+      "enabled": true, "triggers": "gift", "condition": "gift",
+      "ranking": ["+0002.00", null, "0005"],
+      "exclusions": [], "actions": "score", "limits": "none"
+    },
+    "disabled": {
+      "identity": ["rule-0006", "rev-06", "Draft bonus", "Backward exclusion in saved draft"],
+      "enabled": false, "triggers": "gift", "condition": "gift",
+      "ranking": ["+0001.00", null, "0006"],
+      "exclusions": ["rule-0002"], "actions": "bonus", "limits": "none"
+    },
+    "glow": {
+      "base": "side", "identity": ["rule-0007", "rev-09", "Afterglow", "Show highlight"],
+      "ranking": ["+0011.00", "show-group", "0008"], "exclusions": ["rule-0012"], "actions": "glow"
+    },
+    "ribbon": {
+      "base": "side", "identity": ["rule-0008", "rev-10", "Ribbon lights", "Accent highlight"],
+      "ranking": ["+0006.00", "accent-group", "0009"],
+      "exclusions": ["rule-0010", "rule-0009", "rule-0011"], "actions": "ribbon"
+    },
+    "amber": {
+      "base": "side", "identity": ["rule-0009", "rev-11", "Amber", "Large bundle"],
+      "condition": "large", "ranking": ["+0001.50", null, "0010"]
+    },
+    "maple": {
+      "base": "amber", "identity": ["rule-0010", "rev-12", "Maple", "Large bundle"],
+      "ranking": ["+0004.00", null, "0011"]
+    },
+    "violet": {
+      "base": "amber", "identity": ["rule-0011", "rev-13", "Violet", "Large bundle"],
+      "ranking": ["+0005.00", null, "0012"]
+    },
+    "silver": {
+      "base": "amber", "identity": ["rule-0012", "rev-14", "Silver", "Large bundle"],
+      "ranking": ["+0010.00", "gift-group", "0013"], "enabled": false, "triggers": "stars", "actions": "none"
+    },
+    "pair": {
+      "base": "smaller", "identity": ["rule-0013", "rev-15", "  A gift pair", "Another equal priority"],
+      "ranking": ["+0010.00", "gift-group", "0014"]
+    },
+    "enable-invalid": {"base": "disabled", "enabled": true, "actions": "none"},
+    "bonus-edit": {
+      "base": "bonus", "ranking": ["+0010.00", "gift-group", "0007"], "actions": "edited",
+      "identity": ["rule-0001", "rev-01", " Étoiles de fête ", " Révision du bonus. "]
+    },
+    "bonus-saved": {
+      "base": "bonus-edit",
+      "identity": ["rule-0001", "rev-07", " Étoiles de fête ", " Révision du bonus. "]
+    },
+    "bonus-changed": {
+      "base": "bonus",
+      "identity": ["rule-0001", "rev-08", " Étoiles du soir ", " Réglage distant. "]
+    }
+  },
+  "triggers": {
+    "gift": [["Contribution", ["gift.bundle", "schema-02"]]], "stars": [["Named event", ["custom.stars", "schema-03"]]],
+    "gift-and-stars": [
+      ["Contribution", ["gift.bundle", "schema-02"]],
+      ["Named event", ["custom.stars", "schema-03"]],
+      ["Chat command", ["message.command", "schema-01"]]
+    ]
+  },
+  "conditions": {
+    "nested": ["All", [
+      ["Event", ["gift.count", "integer", "at-least", " +0050 "]],
+      ["Any", [["Not", [["Context", ["show.segment", "text", "equals", "  Préparation  "]]]],
+        ["Money", ["Event", "gift.value", "at-least", " +00025.5000 ", "EUR"]],
+        ["Event", ["gift.kind", "text", "equals", "bundle"]]]],
+      ["Any", [["Money", ["Event", "gift.value", "at-least", " +0010.00 ", "EUR"]],
+        ["Not", [["Context", ["show.segment", "text", "equals", "pause"]]]],
+        ["Context", ["show.round", "integer", "equals", "+0002"]]]],
+      ["Context", ["show.phase", "text", "equals", "main"]]]],
+    "large": ["Event", ["gift.count", "integer", "at-least", "+0100"]],
+    "gift": ["Event", ["gift.count", "integer", "at-least", "+0001"]]
+  },
+  "options": [
+    ["TimeChange", "Time change"], ["CounterChange", "Counter change"], ["ScoreChange", "Score change"],
+    ["ActivateModifier", "Activate modifier"], ["ExtendModifier", "Extend modifier"],
+    ["TerminateModifier", "Terminate modifier"], ["ChatMessage", "Chat message"],
+    ["Announcement", "Announcement"], ["Animation", "Animation"],
+    ["TimerControl", "Timer control"], ["NamedEvent", "Generated named event"],
+    ["ConnectorAction", "Supported connector action"]
+  ],
+  "actionSets": {
+    "bonus": ["chat-default", "time", "named", "score", "extend", "counter", "activate",
+      "chat-bot", "terminate", "animation", "timer", "announcement", "connector", "chat-broadcaster"],
+    "edited": ["animation", "time", "chat-edit", "counter", "named", "chat-broadcaster", "extend", "score",
+      "activate", "chat-default", "timer", "terminate", "connector", "chat-bot", "announcement"],
+    "tie-winner": ["chat-default", "time", "activate", "chat-broadcaster", "named", "chat-bot"],
+    "glow": ["glow-score"], "ribbon": ["counter"],
+    "time": ["time"],
+    "score": ["score"],
+    "none": []
+  },
+  "actions": {
+    "time": ["TimeChange", [["delta", "ms-text", "+00120.000"], ["target", "ref", "main timer"],
+      ["label", "display-text", "bonus"]], null],
+    "score": ["ScoreChange", [["delta", "score-text", "+0005.5000"]], null],
+    "glow-score": ["ScoreChange", [["delta", "score-text", "+0001.00"]], null],
+    "counter": ["CounterChange", [["counter", "ref", "stars"], ["delta", "count-text", "+0002"],
+      ["caption", "text", "Glow"]], null],
+    "activate": ["ActivateModifier", [["modifier", "ref", "mod-ribbon"]], null],
+    "extend": ["ExtendModifier", [["modifier", "ref", "mod-ribbon"], ["duration", "ms-text", "00060.000"],
+      ["title", "text", "Encore"]], null],
+    "terminate": ["TerminateModifier", [["modifier", "ref", "mod-paper"]], null],
+    "chat-default": ["ChatMessage", [["message", "text", "  Merci, les étoiles !  "]], "Default"],
+    "chat-bot": ["ChatMessage", [["message", "text", "  Ça brille !  "]], "Bot"],
+    "chat-broadcaster": ["ChatMessage", [["message", "text", "  À vous !  "]], "Broadcaster"],
+    "chat-edit": ["ChatMessage", [["message", "text", "  Étoiles en fête !  "]], "Bot"],
+    "announcement": ["Announcement", [["text", "text", "  Célébrons !  "]], null],
+    "animation": ["Animation", [["selection", "ref", "paper stars"]], null],
+    "timer": ["TimerControl", [["option", "opaque", " timer option "]], null],
+    "named": ["NamedEvent", [["event", "ref", "custom-0001"]], null],
+    "connector": ["ConnectorAction", [["option", "opaque", " connector option "]], null]
+  },
+  "limits": {
+    "bonus": [["Executions per event", " 0002 "], ["Cooldown", "+00060.000"], ["Executions per show", " 0005 "]],
+    "none": []
+  },
+  "events": {
+    "stars": {
+      "identity": ["custom-0001", "event-rev-01", "  Pluie d’étoiles  "],
+      "event": ["custom.stars", "schema-03"], "contexts": ["context-arrival", " context-show ", "context-main"],
+      "chain": [" event-root ", " event-parent ", " 0032 ", " +00256 "]
+    },
+    "dawn": {
+      "base": "stars", "identity": ["custom-0003", "event-rev-05", "  Dawn  "],
+      "event": ["custom.dawn", "schema-09"], "contexts": ["context-stage"]
+    },
+    "sunset": {
+      "base": "stars-edit", "identity": ["custom-0002", "event-rev-04", "  Sunset  "],
+      "event": ["custom.sunset", "schema-08"]
+    },
+    "stars-edit": {
+      "base": "stars", "identity": ["custom-0001", "event-rev-01", "  Étoiles de papier  "],
+      "chain": ["event-root-edit", "event-parent-edit", "0016", "+00128"]
+    },
+    "stars-invalid": {"base": "stars-edit", "contexts": [" context-missing "]},
+    "stars-saved": {
+      "base": "stars-edit", "identity": ["custom-0001", "event-rev-02", "  Étoiles de papier  "]
+    },
+    "stars-changed": {
+      "base": "stars", "identity": ["custom-0001", "event-rev-03", "  Étoiles du matin  "],
+      "chain": ["event-new-root", "event-new-parent", "0024", "+00192"]
+    }
+  },
+  "warningOrder": ["backward", "tie", "reference", "unsupported", "capability"],
+  "warnings": {
+    "tie": ["EqualPriority", "gift-group", " Equal +0010.00 priorities; rule-0002 wins. ", "rule-0002"],
+    "backward": ["InvalidExclusion", "rule-0006", " Backward exclusion to rule-0002. ", null],
+    "reference": ["InvalidReference", " context-missing ", " Unknown captured context. ", null],
+    "unsupported": ["UnsupportedAction", "rule-0001", " Animation action is unsupported. ", null],
+    "capability": ["Capability", "showcase", " Showcase capability is unavailable. ", null]
+  }
+}

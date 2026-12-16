@@ -10,6 +10,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <span>
 #include <variant>
 
@@ -27,6 +28,9 @@ struct SealedSuccessorLimits {
 struct SuccessorCatalog {
     std::span<const SuccessorEntry> entries;
     SealedSuccessorLimits sealed;
+    // §8a FS6: the sealed fresh-store allowance (the 609.16 empty-store profile). A list without
+    // one, such as a test fixture list, compiles as before and refuses the fresh entry.
+    std::optional<SuccessorAllowance> fresh{};
 };
 // The identity a per-head witness binds (L5, 872.23): an entry's version, literal ID and step
 // digest. Each production entry's task adds its constant below; the leaf builds the entry
@@ -44,6 +48,10 @@ inline constexpr SuccessorIdentity rates_v24_identity{
 // RULES-007 (#776): the v25 entry, docs/contracts/rule-chain-state-v1.md §3 (776.81).
 inline constexpr SuccessorIdentity rules007_v25_identity{
     25, "rule-chain-state-v1", "4a39e8ae24b81f7615ba91e151fb6f28d152a2e24bec192491de92ded6e2edf2"};
+// ACCT-012 (#1046): the v26 entry, docs/contracts/sqlite-contributions-v1.md C1046-L (1046.14).
+inline constexpr SuccessorIdentity acct012_v26_identity{
+    26, "contribution-settlement-admission-v1",
+    "2a7009e5e3c586d44c409550d6c756455dae75d8eedd8501d6e0edb5dcbe3d9a"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.
@@ -71,6 +79,7 @@ struct CompiledSuccessorCatalog {
     QList<QByteArray> hashes;     // recomputed step digests, equal to the sealed literals
     MigrationLimits limits;       // computed, equal to sealed.migration
     SuccessorAllowance allowance; // computed, equal to sealed.allowance, within the caps
+    std::optional<SuccessorAllowance> fresh{}; // §8a FS6: computed, equal to the fresh seal
 };
 // Pure. Tests call it with variant lists (E02–E05).
 [[nodiscard]] std::variant<CompiledSuccessorCatalog, MigrationReason>
@@ -82,6 +91,10 @@ compiled_successor_catalog();
 // Production entry: {invalid_options, resource_limit} before any other check, fence or SQL.
 [[nodiscard]] MigrationAdmission enqueue_successor_advance(SqliteWriter &, V23Cancellation,
                                                            SqliteMigrationRunner::Completion);
+// §8a: a proven-empty store (head 0) to the compiled head N in one writer transaction, without
+// an OPS-02 hold; verify-only at N. Every other head refuses (FS2, FS4).
+[[nodiscard]] MigrationAdmission enqueue_fresh_store(SqliteWriter &, V23Cancellation,
+                                                     SqliteMigrationRunner::Completion);
 // Remaining session counters, read like IntakeRecoveryWriterAccess::remaining, plus the session
 // width.
 struct SuccessorMeterReading {
@@ -95,6 +108,11 @@ class SuccessorAdvanceAccess final { // the only real admission; reached from te
     enqueue(SqliteWriter &, V23Cancellation, SqliteMigrationRunner::Completion,
             std::function<void(SuccessorMeterReading)> at_before_commit = {},
             std::function<void()> after_commit = {}); // throws → E39
+    // §8a FS1: enqueue_fresh_store with the testing hooks of A6.
+    static MigrationAdmission
+    enqueue_fresh(SqliteWriter &, V23Cancellation, SqliteMigrationRunner::Completion,
+                  std::function<void(SuccessorMeterReading)> at_before_commit = {},
+                  std::function<void()> after_commit = {});
     // Consumed {attempts, sql bytes, rows, cells, value bytes} of the writer's last open()
     // recognition.
     static std::array<qsizetype, 5> recognition_charge(const SqliteWriter &);

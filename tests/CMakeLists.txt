@@ -339,9 +339,11 @@ if(SUBATHON_BUILD_RECEIPT_INTAKE_TESTS)
         LABELS "receipt-intake;acceptance;simulation;server")
 endif()
 
-# #433 S1 T1: scene validator tests; selected only as the scene-document suite.
+# #433 S1 T1 and T2 (scene validator and draft tests) and the implementation-stage obligation
+# tests; selected only as the scene-document suite.
 if(SUBATHON_BUILD_SCENE_DOCUMENT_TESTS)
-    add_executable(server_scene_document_acceptance acceptance/scene_document_tests.cpp)
+    add_executable(server_scene_document_acceptance acceptance/scene_document_tests.cpp
+        acceptance/scene_document_obligation_tests.cpp)
     target_link_libraries(server_scene_document_acceptance PRIVATE subathon_scene GTest::gtest_main)
     subathon_target_options(server_scene_document_acceptance)
     subathon_discover_gtests(server_scene_document_acceptance
@@ -365,16 +367,16 @@ if(SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
 endif()
 
 # ACCT-012 (#1046): the pure assessor/evidence-service and simulator-budget suites. Each is
-# built where its prerequisite suite is configured: the CI core job builds both, while the
-# qt job builds only the Qt suites in tests/qt/acct_012. The core job pins their case count.
-if(SUBATHON_BUILD_ACCT_012_STAGE1 AND SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
+# built where its prerequisite suite is configured: the CI core job builds both and pins their
+# case count; the Qt suites in tests/qt/acct_012 build with the modifier-capture suite.
+if(SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
     add_executable(server_acct_012_settlement_policy acct_012/settlement_policy_tests.cpp)
     target_link_libraries(server_acct_012_settlement_policy PRIVATE subathon_contribution_evidence GTest::gtest_main)
     subathon_target_options(server_acct_012_settlement_policy)
     subathon_discover_gtests(server_acct_012_settlement_policy
         LABELS "acct-012;acceptance;simulation;server")
 endif()
-if(SUBATHON_BUILD_ACCT_012_STAGE1 AND TARGET subathon_rule_simulator)
+if(TARGET subathon_rule_simulator)
     add_executable(server_acct_012_simulator_budget acct_012/simulator_budget_tests.cpp)
     target_link_libraries(server_acct_012_simulator_budget PRIVATE subathon_rule_simulator GTest::gtest_main)
     subathon_target_options(server_acct_012_simulator_budget)
@@ -647,4 +649,16 @@ endif()
 
 if(SUBATHON_BUILD_STREAMELEMENTS_002_STAGE1)
     add_subdirectory(streamelements_002)
+endif()
+
+if(SUBATHON_BUILD_TWITCH_002_TESTS)
+    add_subdirectory(twitch_002)
+endif()
+
+if(SUBATHON_BUILD_TWITCH_005_TESTS)
+    add_subdirectory(twitch_005)
+endif()
+
+if(SUBATHON_BUILD_STREAMELEMENTS_004_TESTS)
+    add_subdirectory(streamelements_004)
 endif()

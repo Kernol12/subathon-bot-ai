@@ -4,8 +4,8 @@ target_include_directories(subathon_receipt_intake PUBLIC "${CMAKE_CURRENT_SOURC
 target_link_libraries(subathon_receipt_intake PUBLIC subathon_core)
 subathon_target_options(subathon_receipt_intake)
 
-# #433: std-only scene content model and structural validator.
-add_library(subathon_scene STATIC src/scene_document.cpp)
+# #433: std-only scene content model, structural validator and draft service.
+add_library(subathon_scene STATIC src/scene_document.cpp src/scene_drafts.cpp)
 target_include_directories(subathon_scene PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(subathon_scene PUBLIC subathon_core)
 subathon_target_options(subathon_scene)
@@ -28,11 +28,32 @@ target_link_libraries(subathon_connector_lifecycle PUBLIC subathon_contribution)
 subathon_target_options(subathon_connector_lifecycle)
 
 if(TARGET subathon_exact_numeric)
-    add_library(subathon_streamelements_astro STATIC EXCLUDE_FROM_ALL src/streamelements_astro.cpp)
+    # STREAMELEMENTS-001/-002 (#369, #371): pure Astro adapter and payment capture; no Qt.
+    add_library(subathon_streamelements_astro STATIC EXCLUDE_FROM_ALL src/streamelements_astro.cpp
+        src/streamelements_payment.cpp)
     target_include_directories(subathon_streamelements_astro PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_streamelements_astro PUBLIC subathon_core PRIVATE subathon_exact_numeric)
     subathon_target_options(subathon_streamelements_astro)
+
+    # STREAMELEMENTS-004 (#374): pure Astro session, reconnect and health; no Qt, no network.
+    add_library(subathon_streamelements_astro_session STATIC EXCLUDE_FROM_ALL
+        src/streamelements_astro_session.cpp)
+    target_include_directories(subathon_streamelements_astro_session PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_streamelements_astro_session PUBLIC subathon_streamelements_astro)
+    subathon_target_options(subathon_streamelements_astro_session)
 endif()
+
+# TWITCH-002 (#335): pure EventSub notification normalizer; no Qt, no network.
+add_library(subathon_twitch_eventsub STATIC EXCLUDE_FROM_ALL src/twitch/eventsub.cpp)
+target_include_directories(subathon_twitch_eventsub PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(subathon_twitch_eventsub PUBLIC subathon_core)
+subathon_target_options(subathon_twitch_eventsub)
+
+# TWITCH-005 (#341): pure EventSub session state machine and Helix create; no Qt, no network.
+add_library(subathon_twitch_eventsub_session STATIC EXCLUDE_FROM_ALL src/twitch/eventsub_session.cpp)
+target_include_directories(subathon_twitch_eventsub_session PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_link_libraries(subathon_twitch_eventsub_session PUBLIC subathon_twitch_eventsub)
+subathon_target_options(subathon_twitch_eventsub_session)
 
 # The explicit acceptance suite requires dependencies that ordinary builds may omit.
 if(BUILD_TESTING AND SUBATHON_BUILD_FRANKFURTER_RATES_TESTS)
@@ -132,6 +153,15 @@ if(TARGET Sodium::Sodium)
     target_include_directories(subathon_twitch_authorization PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_twitch_authorization PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_twitch_authorization)
+
+    # TWITCH-001c (#1118): the production twitch::HttpPort on Qt Network (QSslSocket, TLS through
+    # the system OpenSSL backend) with a first-party HTTP/1.1 codec (advisor decision 1118.1).
+    if(TARGET Qt6::Network)
+        add_library(subathon_twitch_http STATIC EXCLUDE_FROM_ALL src/twitch/http_adapter.cpp)
+        target_link_libraries(subathon_twitch_http PUBLIC subathon_twitch_authorization
+            PRIVATE Qt6::Core Qt6::Network)
+        subathon_target_options(subathon_twitch_http)
+    endif()
 endif()
 
 if(TARGET Qt6::Core AND TARGET Qt6::Sql)
@@ -357,6 +387,12 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         PRIVATE subathon_reference_capture_values subathon_modifier_capture)
     subathon_target_options(subathon_contribution_review)
 
+    # STREAMELEMENTS-004 (#374): the cut import and catch-up refuse (#1303); Qt intake types.
+    add_library(subathon_streamelements_history_refusal STATIC EXCLUDE_FROM_ALL
+        src/streamelements_history_refusal.cpp)
+    target_link_libraries(subathon_streamelements_history_refusal PUBLIC subathon_contribution_review)
+    subathon_target_options(subathon_streamelements_history_refusal)
+
     add_library(subathon_sqlite_v23_rebuild_support STATIC EXCLUDE_FROM_ALL
         src/sqlite_clock_checkpoint.cpp
         src/v23_executor/fixture_bounds.cpp src/v23_executor/copy_comparison.cpp)
@@ -390,6 +426,15 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
     subathon_target_options(subathon_rule_chain_state)
 endif()
 
+# RULES (#1113): the permission-graph AuthorityPort of the rule-chain host. It only reads the
+# graph; the port is the header-only interface in rule_chain_state.hpp over the core rule chain.
+if(TARGET subathon_sqlite_permission_graph AND TARGET subathon_rule_chain)
+    add_library(subathon_rule_action_authority STATIC EXCLUDE_FROM_ALL src/rule_action_authority.cpp)
+    target_link_libraries(subathon_rule_action_authority PUBLIC subathon_sqlite_permission_graph
+        subathon_rule_chain)
+    subathon_target_options(subathon_rule_action_authority)
+endif()
+
 # Current reference authority and finite selected historical reads.
 if(TARGET subathon_sqlite_permission_graph AND TARGET subathon_session_resolution)
     add_library(subathon_sqlite_reference_authority STATIC src/sqlite_reference_authority.cpp)
@@ -410,6 +455,89 @@ if(TARGET subathon_sqlite_permission_graph AND TARGET subathon_session_resolutio
         src/reference_configuration.cpp src/reference_runtime.cpp src/reference_intake.cpp)
     target_link_libraries(subathon_reference_intake PUBLIC subathon_reference_application)
     subathon_target_options(subathon_reference_intake)
+endif()
+
+# SESSION-018 (#1297): the admitted timer Start producer and the keyed recovery review
+# authority echo. Both run read-only inside a caller-owned writer work.
+if(TARGET subathon_sqlite_account_sessions AND TARGET subathon_session_resolution)
+    add_library(subathon_timer_command_authority STATIC src/timer_command_authority.cpp)
+    target_include_directories(subathon_timer_command_authority PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_timer_command_authority PUBLIC
+        subathon_original_application_service subathon_sqlite_account_sessions
+        subathon_session_resolution subathon_downtime_recovery)
+    subathon_target_options(subathon_timer_command_authority)
+endif()
+
+# CONFIG (#1305): the MVP server file. Decode and validation, retention inside a caller-owned
+# writer work and the production TimerStartSource. The RCF1 codec is API-036's.
+if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_review)
+    add_library(subathon_server_file_configuration STATIC EXCLUDE_FROM_ALL
+        src/server_file_configuration.cpp)
+    target_include_directories(subathon_server_file_configuration PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_server_file_configuration PUBLIC
+        subathon_timer_command_authority subathon_contribution_review
+        subathon_sqlite_retained_context subathon_rule_definition subathon_exact_numeric
+        PRIVATE subathon_server_file_json)
+    subathon_target_options(subathon_server_file_configuration)
+endif()
+
+# STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution
+# on the v22 slot), run as keyed-recovery works on the controlled writer.
+if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_application_service)
+    add_library(subathon_keyed_recovery_store STATIC EXCLUDE_FROM_ALL src/keyed_recovery_store.cpp
+        src/clock_head_move_p.cpp)
+    target_include_directories(subathon_keyed_recovery_store PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_keyed_recovery_store PUBLIC
+        subathon_sqlite_writer subathon_sqlite_application_bundle subathon_downtime_recovery
+        PRIVATE subathon_original_application_service)
+    subathon_target_options(subathon_keyed_recovery_store)
+
+    # #836 STORAGE-003: the live clock store (heartbeat, Manual pause and normal-entry anchor
+    # writes on the v22 slot), run as ordinary works on the controlled writer.
+    add_library(subathon_live_clock_store STATIC EXCLUDE_FROM_ALL src/live_clock_store.cpp)
+    target_include_directories(subathon_live_clock_store PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_live_clock_store PUBLIC
+        subathon_keyed_recovery_store subathon_sqlite_writer subathon_sqlite_application_bundle
+        subathon_downtime_recovery subathon_pause_policy subathon_timer_lifecycle
+        PRIVATE subathon_original_application_service)
+    subathon_target_options(subathon_live_clock_store)
+endif()
+
+# RULES-008c (#1121): the production ActionOwner of the rule-chain host for the server file's
+# fixed deltas. It reads the application head inside the unit's work and writes nothing itself.
+# #1336: it rebuilds the after-state's SAS1 with #836's codec in the keyed recovery store, so
+# its block follows that store's.
+if(TARGET subathon_rule_chain_state AND TARGET subathon_server_file_configuration
+   AND TARGET subathon_keyed_recovery_store)
+    add_library(subathon_rule_action_owner STATIC EXCLUDE_FROM_ALL src/rule_action_owner.cpp)
+    target_link_libraries(subathon_rule_action_owner PUBLIC subathon_rule_chain_state
+        subathon_server_file_configuration PRIVATE subathon_keyed_recovery_store)
+    subathon_target_options(subathon_rule_action_owner)
+endif()
+
+# #1328 STORAGE-003b: the live clock runtime (cadence, hard-end wake, normal-entry anchor,
+# projection and the RuleCreditClock adapter) on the writer's owner thread. It takes the sampler
+# interface only (N17) and does not link subathon_reference_intake.
+if(TARGET subathon_live_clock_store AND TARGET subathon_rule_action_owner
+   AND TARGET subathon_reference_application)
+    add_library(subathon_live_clock STATIC EXCLUDE_FROM_ALL src/live_clock.cpp)
+    target_include_directories(subathon_live_clock PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_live_clock PUBLIC subathon_live_clock_store
+        subathon_rule_action_owner subathon_reference_application Qt6::Core)
+    subathon_target_options(subathon_live_clock)
+endif()
+
+# #318 STORAGE-003 (G834-1): the Start checkpoint stage, the production caller of W1 inside
+# #1306's Start work. It derives W1's head, slot and root from the admitted Start and the live
+# clock's Start observation, and commits nothing.
+if(TARGET subathon_live_clock AND TARGET subathon_timer_command_authority)
+    add_library(subathon_clock_start_checkpoint STATIC EXCLUDE_FROM_ALL
+        src/clock_start_checkpoint.cpp)
+    target_include_directories(subathon_clock_start_checkpoint PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_clock_start_checkpoint PUBLIC subathon_live_clock
+        subathon_timer_command_authority)
+    subathon_target_options(subathon_clock_start_checkpoint)
 endif()
 
 if(TARGET Drogon::Drogon)
@@ -464,15 +592,30 @@ if(TARGET Drogon::Drogon AND TARGET Sodium::Sodium AND sbt_bounded_http_successo
     subathon_target_options(subathon_bounded_http_development)
 endif()
 
+# CONFIG's strict JSON reader (#1305), shared with API-004 (#284): one JSON reader (D8).
+# API-004: the pure api.v1 negotiation processor and the overlay page server; no event loop,
+# no SQL, no network. The host composes them as public routes.
+if(TARGET Qt6::Core)
+    add_library(subathon_server_file_json STATIC EXCLUDE_FROM_ALL src/server_file_json.cpp)
+    target_link_libraries(subathon_server_file_json PUBLIC Qt6::Core)
+    subathon_target_options(subathon_server_file_json)
+    add_library(subathon_api_negotiation STATIC EXCLUDE_FROM_ALL
+        src/api_negotiation.cpp src/overlay_assets.cpp)
+    target_include_directories(subathon_api_negotiation PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_api_negotiation PRIVATE subathon_server_file_json)
+    subathon_target_options(subathon_api_negotiation)
+endif()
+
 # APITEST-001 contains explicit unimplemented production pieces. The Qt baseline
 # uses fake transport; the native child links the separate shipped Drogon adapter.
 if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
     add_library(subathon_api_host STATIC
-        src/api_host.cpp src/api_host_signal_linux.cpp src/api_host_elapsed_linux.cpp)
+        src/api_host.cpp src/api_host_signal_linux.cpp src/api_host_elapsed_linux.cpp
+        src/api_public_routes.cpp) # API-004 (#284): the public route composition
     target_include_directories(subathon_api_host PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_api_host PUBLIC
-        subathon_sqlite_account_sessions subathon_native_websocket_profile Qt6::Core Threads::Threads
-        PRIVATE subathon_current_catalog)
+        subathon_sqlite_account_sessions subathon_native_websocket_profile subathon_api_negotiation
+        Qt6::Core Threads::Threads PRIVATE subathon_current_catalog)
     subathon_target_options(subathon_api_host)
     add_library(subathon_session_clock STATIC src/session_clock.cpp src/session_clock_host.cpp)
     target_link_libraries(subathon_session_clock PUBLIC subathon_api_host)
@@ -481,6 +624,8 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
     # SESSION-010 policy. No test seam is compiled here (rebase R4, R600C-3).
     if(TARGET subathon_session_resolution AND TARGET Sodium::Sodium)
         add_library(subathon_api_host_auth STATIC src/api_host_auth.cpp)
+        target_sources(subathon_api_host_auth PRIVATE src/auth_budget.cpp # SESSION-012 (#606)
+            src/auth_budget_foundation.cpp)
         target_link_libraries(subathon_api_host_auth PUBLIC
             subathon_api_host subathon_session_clock subathon_session_resolution
             PRIVATE Sodium::Sodium)

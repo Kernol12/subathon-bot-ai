@@ -240,6 +240,8 @@ class SqliteContributionTransaction final
             invalid(SqliteContributionInputError::invalid_activity);
         validate_state(state, limits_);
         check_owner(owner_);
+        const auto &admission = state.conditions.settlement_admission;
+        require_settlement_carrier(session_, admission);
         return guarded([&] {
             require_receipt(support);
             const core::ContributionId candidate{next_id()};
@@ -259,6 +261,9 @@ class SqliteContributionTransaction final
             wrote_ = true;
             (void)execute(insert);
             (void)execute(update);
+            if (!default_settlement(admission))
+                (void)execute(settlement_insertion("subathon_contribution_settlements",
+                                                   {"contribution_id"}, {encoded}, admission));
             pending_.push_back(candidate.value);
             return candidate;
         });
@@ -266,6 +271,9 @@ class SqliteContributionTransaction final
     void append_observation(const ContributionEvidenceRecord &record) override {
         validate_observation(record.observation, limits_);
         check_owner(owner_);
+        const auto &support = record.observation.support_conditions;
+        const auto admission = support ? support->settlement_admission : core::SettlementAdmission{};
+        require_settlement_carrier(session_, admission);
         guarded([&] {
             require_receipt(record.observation.receipt);
             if (record.contribution_id) {
@@ -297,6 +305,11 @@ class SqliteContributionTransaction final
                                           observation_columns(), std::move(values));
             wrote_ = true;
             (void)execute(insert);
+            if (!default_settlement(admission))
+                (void)execute(settlement_insertion("subathon_observation_settlements",
+                                                   {"receipt_id"},
+                                                   {encode_receipt_uint64(o.receipt.id.value)},
+                                                   admission));
         });
     }
     void link_observation(core::ReceiptId receipt, core::ContributionId target_id) override {
@@ -325,8 +338,11 @@ class SqliteContributionTransaction final
     void update_state(core::ContributionId id, const core::ContributionState &state) override {
         validate_state(state, limits_);
         check_owner(owner_);
+        const auto &admission = state.conditions.settlement_admission;
+        require_settlement_carrier(session_, admission);
         guarded([&] {
-            if (!contribution_by_id(id))
+            const auto current = contribution_by_id(id);
+            if (!current)
                 fail(SqliteContributionStorageReason::missing_contribution);
             QStringList set{"payment_evidence=?"};
             for (const auto &column : condition_columns)
@@ -339,6 +355,18 @@ class SqliteContributionTransaction final
                                       std::move(values)};
             wrote_ = true;
             (void)execute(update);
+            // C1046-L: only a changed admission touches the side row.
+            const auto &stored = current->state.conditions.settlement_admission;
+            if (stored == admission)
+                return;
+            const auto key = encode_contribution_id(id);
+            if (!default_settlement(stored))
+                (void)execute({"DELETE FROM main.subathon_contribution_settlements WHERE "
+                               "contribution_id=?",
+                               {key}});
+            if (!default_settlement(admission))
+                (void)execute(settlement_insertion("subathon_contribution_settlements",
+                                                   {"contribution_id"}, {key}, admission));
         });
     }
     void commit() override {
@@ -398,6 +426,9 @@ class SqliteContributionTransaction final
         } catch (const SqliteWorkFailure &e) {
             map_work_failure(e);
         }
+    }
+    bool settlement_carriers() const {
+        return sqlite_row_values::settlement_carriers(session_);
     }
     bool pending_anchor(core::ContributionId id) const {
         return pending(id.value);

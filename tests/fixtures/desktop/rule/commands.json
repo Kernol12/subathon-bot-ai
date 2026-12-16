@@ -1,0 +1,36 @@
+{
+  "rule": {
+    "request": [" op-rule ", "rev-01", "bonus-edit"],
+    "invalid": [" op-enable ", "rev-06", "enable-invalid"],
+    "preview": ["bonus-edit",
+      [["gift-group", "rule-0002"], ["accent-group", "rule-0008"], ["show-group", "rule-0007"]],
+      [["rule-0007", ["rule-0012"]], ["rule-0008", ["rule-0011", "rule-0009", "rule-0010"]], ["rule-0002", ["rule-0004"]]],
+      ["unsupported", "capability", "tie"]],
+    "invalidPreview": ["enable-invalid", [], [], ["backward"]],
+    "current": ["bonus-changed",
+      [["show-group", "rule-0007"], ["accent-group", "rule-0008"], ["gift-group", "rule-0002"]],
+      [["rule-0008", ["rule-0011", "rule-0009", "rule-0010"]], ["rule-0002", ["rule-0004"]], ["rule-0007", ["rule-0012"]]],
+      ["capability", "tie", "unsupported"]],
+    "results": {
+      "accepted": ["Accepted", null, " Rule saved. ", "rev-07"],
+      "rejected": ["ValidationRejected", null, " Correct the backward exclusion before enabling. ", null],
+      "forbidden": ["Forbidden", 403, " Rule save refused. ", null],
+      "stale": ["StaleConflict", null, " Rule changed before submission. ", null, "rev-08"]
+    },
+    "saved": "bonus-saved"
+  },
+  "event": {
+    "request": [" op-event ", "event-rev-01", "stars-edit"],
+    "invalid": [" op-context ", "event-rev-01", "stars-invalid"],
+    "preview": ["stars-edit", [], [], []],
+    "invalidPreview": ["stars-invalid", [], [], ["reference"]],
+    "current": ["stars-changed", [], [], []],
+    "results": {
+      "accepted": ["Accepted", null, " Event definition saved. ", "event-rev-02"],
+      "rejected": ["ValidationRejected", null, " Choose an existing context reference. ", null],
+      "forbidden": ["Forbidden", 403, " Event definition save refused. ", null],
+      "stale": ["StaleConflict", null, " Event definition changed before submission. ", null, "event-rev-03"]
+    },
+    "saved": "stars-saved"
+  }
+}

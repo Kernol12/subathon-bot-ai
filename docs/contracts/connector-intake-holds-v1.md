@@ -18,8 +18,9 @@ Out of scope: (a) resolving a hold (accept, reject, manual valuation) and showin
 l.150; a held creation-eligible receipt can be decided via its pending contribution (H3), overflow holds have none and wait for #1132;
 audit-only support is never held (H3). (b) Overflow of a final credited effect (`core::round_effect_units`): [application holds](sqlite-application-holds-v1.md). (c) The
 production StreamElements `HoldOwner` wiring (`streamelements_astro.hpp:71–76`):
-[#371](https://github.com/Kernol12/subathon-bot-ai/issues/371), the first consumer (882.1 Q5), mapping `submit` to `Item`, `retain_overflow`
-to `AmountOverflow`, `held` to `Status::held`. (d) Step number, prefix, digest and budget (240.11): #882 joins the migration order after #240
+[#1392](https://github.com/Kernol12/subathon-bot-ai/issues/1392), the first consumer (882.1 Q5 as amended by 371.6), mapping `submit` to `Item`,
+`retain_overflow` to `AmountOverflow`, and only `held` with `hold == numeric_overflow` (for `retain_overflow`) to `Status::held` (C882C-4).
+[#371](https://github.com/Kernol12/subathon-bot-ai/issues/371) supplies the pure capture it composes. (d) Step number, prefix, digest and budget (240.11): #882 joins the migration order after #240
 (882.1 Q0); a numbered rebind assigns them before the tests stage, and no tests or tracked SQL come before it.
 
 ## 2. Public header changes
@@ -227,7 +228,7 @@ reader appends the exact new head, never a range (`sqlite_successor_readers.hpp:
 | R | Reader | Gate on main | At the new head |
 | --- | --- | --- | --- |
 | R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Sealed v22, v23 and list entries | New entry verified; forged row → `catalog_mismatch`; one past the list → `unsupported_version` |
-| R2 | Clock initial staging, `sqlite_application_bundle.cpp:92` | `verified_v22` exact | Unchanged: `invalid_statement`, no rows |
+| R2 | Clock initial staging, `sqlite_application_bundle.cpp:92` | `verified_v22`, or routed heads 23–25 on an empty store (ruling 1296.1) | Unchanged: `invalid_statement`, no rows |
 | R3 | Plan finds and bundle audit, `sqlite_application_plans.cpp:444–446, 474–476`, `sqlite_application_bundle_access.cpp:305–307` | `verified_v23`, `verified_v24` or `verified_rules007` | The exact set gains the new head |
 | R4–R6 | `SqliteMigrationRunner::enqueue`; clock pre-open probe and guarded advance; `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` | Caller manifests above v22 refused; `clock_predecessor_version` 21; exact v22/v23 manifests | Unchanged refusals (`unsupported_version`, `invalid_manifest` as on main) |
 | R7 | `SqliteRateOverrideUnit`, `sqlite_rate_overrides.cpp:639–640` | `routed_successor`, `rate_sync_relation` | Both gain the new head (the step keeps the relation) |
