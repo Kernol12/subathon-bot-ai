@@ -84,6 +84,10 @@ class CatalogWriterAccess final {
     // acct012_v26_identity, ACCT-012's v26 step (1046.14; sqlite-contributions-v1.md C1046-L).
     // Defined in sqlite_writer.cpp. #730's re-pin renames its own SESSION-016 witness.
     [[nodiscard]] static bool verified_v26(const SqliteWorkSession &);
+    // The exact v27 witness (#943 L5): the verified head's list entry carries
+    // access001a_v27_identity, ACCESS-001a's v27 step (identity-storage-v1.md). Defined in
+    // sqlite_writer.cpp.
+    [[nodiscard]] static bool verified_v27(const SqliteWorkSession &);
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);
 

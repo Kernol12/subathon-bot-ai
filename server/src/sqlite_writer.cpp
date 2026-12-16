@@ -1708,6 +1708,10 @@ bool detail::CatalogWriterAccess::verified_v26(const SqliteWorkSession &session)
                           acct012_v26_identity);
 }
 
+// ACCESS-001a (#1387) tests stage: a fail-closed stub of the v27 witness; the code stage
+// defines it.
+bool detail::CatalogWriterAccess::verified_v27(const SqliteWorkSession &) { return false; }
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

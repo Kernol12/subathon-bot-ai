@@ -666,7 +666,7 @@ class Storage003HeadWritersTests final : public QObject {
             family_.build();
             refunds_.build();
             // #1005: the empty heads at v22, v23 and N by the shipped advances (e25 and u25 are
-            // at N = 26 since ACCT-012's v26, 1046.14), and an
+            // at N = 27 since ACCESS-001a's v27, #1387), and an
             // occupied v24 from Family's v23 (rates_015::build_v24, as STORAGE-036's S24).
             e22_ = empty_v22();
             e23_ = copy_of(*e22_);
@@ -675,14 +675,14 @@ class Storage003HeadWritersTests final : public QObject {
             SqliteWriter writer;
             require(writer.open(e25_->path(), s3::setup_profile) == StorageError::none,
                     "#1005: open the empty v23 copy");
-            s3::expect_current(s35::advance(writer), 26, 3);
+            s3::expect_current(s35::advance(writer), 27, 4);
             s3::shutdown_writer(writer);
             u24_ = copy_of(*family_.u23);
             advance_v24(*u24_);
             // Each #1005 store is governing at its head (storage_035 head(): 22 and 23 by their
             // witnesses, above 23 by the history, with DDL refused before any SQL).
             const std::pair<int, qint32> heads[] = {{e22, 22}, {u22, 22}, {e23, 23}, {u23, 23},
-                                                    {u24, 24}, {e25, 26}, {u25, 26}};
+                                                    {u24, 24}, {e25, 27}, {u25, 27}};
             for (const auto &[store, head] : heads) {
                 const auto copy = governing_copy(store);
                 SqliteWriter governed;

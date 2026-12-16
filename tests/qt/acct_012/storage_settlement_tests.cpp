@@ -70,8 +70,8 @@ bool same_settlement(const core::ContributionConditions &a, const SettlementVect
 // the v15 catalog; every pre-state value a row reads is required equal to the v15 setup's.
 FileSeed v26() { return {.fresh_head = fresh_head_fixture::production()}; }
 void require_v26(File &f) {
-    require(f.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{26}},
-            "Precondition: the store is at catalog head 26");
+    require(f.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{27}},
+            "Precondition: the store is at catalog head 27");
 }
 
 // The whole store as row sets: the schema and every table, read by the committed observer.
