@@ -190,7 +190,8 @@ retain_server_file(const SqliteWorkSession &session, const ServerFileConfigurati
 // its state was started with. nullopt: R equals `started_configuration_ref`, the policy
 // binds R. Otherwise ApplicationUnavailable{"configuration.changed-after-start"}: the file
 // changed after the first Start, and the input stays on the existing unavailable path.
-// #1417 (owner DR part 3, 1417.2): the reason `configuration.changed-after-start` is shown to operators as message id `configuration.changed_after_start`.
+// #1417 (owner DR part 3, 1417.2): the reason `configuration.changed-after-start` is shown to
+// operators as message id `configuration.changed_after_start`.
 [[nodiscard]] std::optional<ApplicationUnavailable>
 server_file_policy_check(const ServerFileConfiguration &file,
                          std::string_view started_configuration_ref);
