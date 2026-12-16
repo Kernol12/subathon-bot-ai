@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // ACCESS-008 (#585): the rows of the PR case table (build/evidence/585/<author>/case-table.md)
 // for the local-login owner of the sign_in purpose, LA = docs/contracts/local-login-authority-v1.md
-// with advisor 585.2 (Q1-Q9). Rows needing the G1 correction (owner item DS) are not written.
+// with advisor 585.2 (Q1-Q9). The G1 rows (L07, L08) follow rebase item 6 (owner DS = A).
 // "Refusal" is one reply whose bytes equal the one member `not_authorized` (Q2); "unavailable"
 // ends Q with no reply. Expected values come from LA, the host contracts and the case table.
 #include "support.hpp"
@@ -145,6 +145,47 @@ class Access008Tests final : public QObject {
             require(v.stages == Kinds{StageKind::initial_read} && !v.verified,
                     "L05: refused from initial_read with no crypto");
             require(category_seen(v, Category::denied), "L05: internal category denied");
+        });
+    }
+    // L07 (LA02, G1 rebase item 6, owner DS = A): `nobody` is not in the directory: the same
+    // refusal as a wrong password, from initial_read, with no crypto.
+    void L07_unknown_username() {
+        scenario([] {
+            LoginRig r;
+            r.selection = "nobody";
+            r.start_login();
+            auto p = r.peer();
+            const auto before = r.everything();
+            const auto v = run(r, p, "L07: the pipeline of the unknown username ends");
+            require(one_refusal(r), "L07: one refusal, the whole member");
+            require(v.stages == Kinds{StageKind::initial_read} && !v.verified && !v.accepted &&
+                        r.keep->taken.empty(),
+                    "L07: refused from initial_read with no crypto and no acceptance");
+            require(category_seen(v, Category::denied), "L07: internal category denied");
+            require(r.everything() == before, "L07: nothing changed");
+            r.released("L07: the permit is released");
+        });
+    }
+    // L07 with G1 item 6's comparison: `streamer` resolves at initial_read (Q's installation
+    // facts stored); then the directory answers `missing` and the installation epoch E->F is
+    // committed. The next stage's item-6 read differs: failed comparison, unavailable.
+    void L07_installation_changed() {
+        scenario([] {
+            LoginRig r;
+            r.start_login();
+            auto p = r.peer();
+            const auto v = around(
+                r, p, StageKind::accept_verified,
+                [&] {
+                    r.dir->set("streamer", AccountSessionReadFailure::missing);
+                    r.change(p,
+                             {"UPDATE subathon_account_installation SET session_epoch_ref=X'47'"});
+                },
+                "L07: the pipeline of the changed installation ends");
+            require(category_seen(v, Category::unavailable) && !category_seen(v, Category::denied),
+                    "L07: a failed comparison, unavailable, never a refusal decision");
+            require(r.replies().empty() && v.refusals == 0, "L07: no reply");
+            require(!v.accepted && r.keep->taken.empty(), "L07: no acceptance");
         });
     }
     // L06 (LA02, LA:341): disabled access is a refusal from initial_read; no crypto.
@@ -683,8 +724,8 @@ class Access008Tests final : public QObject {
     // reply, the whole member, never success; read back: nothing else changed; no leak.
     void L41_refusal_sweep_data() {
         QTest::addColumn<QString>("path");
-        for (const char *path : {"wrong", "nul", "no_credential", "disabled", "stale_accept",
-                                 "stale_check", "stale_save"})
+        for (const char *path : {"wrong", "nul", "no_credential", "disabled", "unknown_username",
+                                 "stale_accept", "stale_check", "stale_save"})
             QTest::newRow(path) << QString(path);
     }
     void L41_refusal_sweep() {
@@ -702,6 +743,8 @@ class Access008Tests final : public QObject {
             }
             if (path == "disabled")
                 r.seed({"UPDATE subathon_accounts SET application_access_enabled=0"});
+            if (path == "unknown_username") // L08's L07 member (G1, owner DS = A)
+                r.selection = "nobody";
             r.start_login();
             auto p = r.peer();
             auto before = r.everything();

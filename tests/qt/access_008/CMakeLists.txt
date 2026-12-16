@@ -13,7 +13,7 @@ target_link_libraries(server_access_008_local_login PRIVATE
 subathon_target_options(server_access_008_local_login)
 
 set(access_008_cases L01_accept_empty L02_accept_hashcat L03_wrong_password L04_nul_password
-    L05_no_local_credential L06_access_disabled
+    L05_no_local_credential L06_access_disabled L07_unknown_username L07_installation_changed
     L09_L12_directory_failure:invalid_username L09_L12_directory_failure:unavailable
     L09_L12_directory_failure:resource_limit L10_stored_record:malformed
     L10_stored_record:unsupported L11_cost_above_admitted
@@ -32,7 +32,8 @@ set(access_008_cases L01_accept_empty L02_accept_hashcat L03_wrong_password L04_
     L35_registry_full L36_password_size:1024 L36_password_size:1025 L37_cancel_while_waiting
     L38_disconnect_during_native L39_worker_own_deadline L40_stop_during_source
     L41_refusal_sweep:wrong L41_refusal_sweep:nul L41_refusal_sweep:no_credential
-    L41_refusal_sweep:disabled L41_refusal_sweep:stale_accept L41_refusal_sweep:stale_check
+    L41_refusal_sweep:disabled L41_refusal_sweep:unknown_username
+    L41_refusal_sweep:stale_accept L41_refusal_sweep:stale_check
     L41_refusal_sweep:stale_save L43_stage_kinds L44_recovery_epoch L45_reservation:committed
     L45_reservation:rolled_back L45_reservation:not_started L45_reservation:outcome_unknown
     L46_after_request_end:request_ended L46_after_request_end:other_owner)
