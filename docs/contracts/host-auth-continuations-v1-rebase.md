@@ -127,6 +127,11 @@ and also:
    this read stores them; otherwise they must equal the stored facts. The read needs no
    account facts and returns only `missing` to the consumer;
 5. a `stale` save with unchanged installation facts (RC8 below).
+6. a `resolve_original_username` whose directory answer is `missing`. The facade reads the
+   selected installation facts internally in that same transaction, as for item 4; if Q has no
+   stored facts yet, this read stores them, otherwise they must equal the stored facts. It
+   returns only `missing` to the consumer. Any non-value outcome of that internal read is a
+   failed comparison, as for item 4.
 
 **Failed comparison (RC1, RC7, RC8, RC12, RC16).** A failed comparison is any of: a
 `stale` result from `replace_bound_password_upgrade` whose installation facts changed; a
@@ -189,7 +194,7 @@ off; separately, `finish_auth(refusal)` is accepted and one lease is handed off.
   most once (C:454–458 deadlines unchanged). No new publication scope exists.
 - **Refusal replies (RC7, RC13).** A refusal-kind reply installs no acceptance, advances
   no lineage and carries no secret; which fixed refusal it is, and its public bytes,
-  belong to ACCESS-008 (#585). Absent account, absent credential, disabled access and an
+  belong to ACCESS-008 (#585). Absent directory entry, absent account, absent credential, disabled access and an
   unsuccessful password therefore all pass the same gate. A refusal decided off the writer
   has no finish point until the consumer runs such a stage. The host cannot inspect reply
   bytes, so the declared kind is a consumer obligation: a `refusal` reply's bytes come
