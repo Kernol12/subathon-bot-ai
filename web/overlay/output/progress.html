@@ -143,6 +143,10 @@ function runPage(page) {
 		onChange: () => draw()
 	};
 	const poller = startPolling(location.hash, options);
+	addEventListener("hashchange", () => {
+		poller?.stop();
+		location.reload();
+	});
 	const draw = () => {
 		const state = poller === null ? { kind: "unavailable" } : poller.state;
 		const shown = state.kind === "shown" ? {
