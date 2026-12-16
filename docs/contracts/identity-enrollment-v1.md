@@ -1,10 +1,11 @@
-# Identity enrollment — contract v1, revision 0
+# Identity enrollment — contract v1, revision 1
 
 ACCESS-001 (#245, narrowed under #1303: console setup code, username directory, initial
 recovery codes; invitations cut, S2); identity `subathon.identity-enrollment.v1`.
 Authority: specification v0.45 §10 (agreed initial-owner setup), AUTH-08; advisor decision
 245.1 (#245 comment 7751737973). Source base main `9dd36ae8e3019212e225bb2203b2cd5acc228c4c`.
-Approved by advisor 245.2 (#245)
+Approved by advisor 245.2 (#245). Revision 1 fills §5 under owner decision DM (#245 comment
+7759882757), advisor 245.5.
 
 ## 1. Imports and ownership
 
@@ -30,7 +31,7 @@ milliseconds. Exact columns, keys, CHECKs and the version number are #1387's mig
 
 | Row | Relation | Logical content |
 | --- | --- | --- |
-| T1 | Username directory | Installation, username key, normalization version, account, binding, revision. One key names one account, one account has at most one key. Keys and normalization are owner item DM (§5). This contract defines no rename or rebinding transition: P7 inserts on proven absence only (M1). |
+| T1 | Username directory | Installation, username key, normalization version, account, binding, revision. One key names one account, one account has at most one key. Keys are U2's folded bytes, normalization version 1 (§5). This contract defines no rename or rebinding transition: P7 inserts on proven absence only (M1). |
 | T2 | Enrollment control | One record per installation: revision, bootstrap state (open or closed) and at most one current setup code {digest, issued UTC, expiry UTC}. Replacement overwrites the current code; consumption removes it and closes bootstrap in the same transition. A closed record holds no code. |
 | T3 | Recovery set | Installation, account, generation, revision. M1 writes generation 1 only against absence. |
 | T4 | Recovery code | Installation, selector (unique per installation), account, generation, verifier, status (live or used; only ACCESS-005 writes used). |
@@ -59,13 +60,19 @@ upper case and is otherwise exact: no separators, no other symbol mapping.
 | V4 | One set has exactly 8 codes: 8 creates (GE L0, L1). A selector that collides fails the whole batch at P13; there is no redraw (GE L6, L9). |
 | V5 | An input whose length is not 26 or that holds a symbol outside A after folding is refused before any digest, comparison or native call (GE S2, S10). |
 
-## 5. Username grammar and password minimum — owner item DM
+## 5. Username and password rules (owner decision DM)
 
-**Placeholder: owner item DM (245.1 Q5). No values are stated here.** Until the owner
-answers, no row, test or code encodes a username grammar, a normalization or a password
-minimum. M1's pipeline and the P6/P7 producers reach them only through one named policy seam
-whose production binding answers `unavailable`; tests bind a `testing` policy that checks
-nothing. The rows that need the answer (§9, "Waiting on DM") wait.
+Owner decision DM = A (#245 comment 7759882757). The rules are pure functions in `core`; no
+other username or password rule exists.
+
+| Row | Rule |
+| --- | --- |
+| U1 | Username: 3–32 bytes. After U2's folding every byte is one of `a`–`z`, `0`–`9`, `.`, `_` or `-`, and the first byte is one of `a`–`z` or `0`–`9`. Any other byte, every non-ASCII byte included, refuses the whole input; nothing is trimmed, dropped or mapped. Every allowed byte is ASCII, so characters and bytes count the same. |
+| U2 | Folding, normalization version 1: only the ASCII bytes `A`–`Z` fold, each to its `a`–`z` byte. No other byte folds and there is no Unicode normalization, so the length is the same before and after folding. The T1 key is the folded bytes and is the only stored and compared form. Inputs that fold equal name one account ("Streamer" and "streamer"): the folded key is the identity key wherever a username is resolved (M1 here; login under its owning task). |
+| U3 | Password: at least 8 characters and at most 1024 bytes, both counted on the value exactly as received. A character is a byte outside 0x80–0xBF (not a UTF-8 continuation byte): `é` is 1 character in 2 bytes, `e` + U+0301 is 2 characters in 3 bytes, and a malformed sequence counts whatever lead bytes it has. No normalization, trimming or encoding validation and no other rule; the bytes reach `create_password_hash` unchanged. 1024 bytes is also GE L0's cap; the host refuses a longer password before the seam (GE ER15). |
+| U4 | Empty or absent input: an empty or absent username has 0 bytes and U1 refuses it; an empty or absent password has 0 bytes and U3 refuses it. Nothing supplies a default. |
+| U5 | Seams. The password reaches U3 only through M1's `EnrollmentPolicy` seam (E1), after the committed matching completion of `select_enrollment` and before E2's `reserve`. Its production binding applies U3 and no longer answers `unavailable`; the `testing` binding still checks nothing, and no row that uses it covers U1–U3. The username never reaches the consumer (GE P6, G9): #1387's P6 (`DirectoryPort`) and P7 producers apply U1 and U2 to the privately bound selection before any lookup, read and write the folded key only, and answer a U1 refusal with a read failure, never `missing`. |
+| U6 | Refusal: at M1 a U1 or U3 refusal is E1's existing refusal: zero native calls, zero candidates, no E5 reservation and no change. |
 
 ## 6. M4 console issuance (`issue_setup`)
 
@@ -128,15 +135,23 @@ simulated in tests; the adapter, formats and dispatchers are real.
 | E04 | c1 replaced by c2, then c1 presented | Refused before native (Q8). |
 | E05 | Owner exists | Refused; no second owner. |
 | E06 | Replay of c1 after E01 (T2 closed) | Refused. |
+| E07a | Username length (U1, U4): `ab`; `abc`; 32 × `a`; 33 × `a`; empty | Refused; accepted, key `abc`; accepted, key unchanged; refused; refused. Real (pure rule). |
+| E07b | First byte (U1): `.abc`, `_abc`, `-abc`; `1abc`, `a.b_c-d`, `abc-` | The first three refused; the last three accepted, each key equal to its input. Real. |
+| E07c | A byte outside U1: `ab c`, `ab@c`, `abc/`, `abc` + LF, `stréamer` (UTF-8 `é`), `Äbc` | Each refused as a whole; nothing trimmed or mapped (`Ä` does not fold). Real. |
 | E08 | Key bound at the final P7 CAS (injected) | Everything staged rolls back; no account adopted. |
 | E09 | Native failure on recovery code 4 | No commit; all candidates wiped; c1 still current. |
 | E10 | After E01 | No raw code in any port call; each verifier ≤ 127 bytes; 8 selectors distinct. |
+| E11a | Password bytes (U3, U4): 7 × `a`; 8 × `a`; 1024 × `a`; 1025 × `a`; empty | Refused; accepted; accepted; refused; refused. Real (pure rule). |
+| E11b | Multi-byte (U3), characters/bytes: 7 × `é` (7/14); 8 × `é` (8/16); 4 × `é` (4/8); 512 × `é` (512/1024); 512 × `é` + `a` (513/1025); 4 × (`e` + U+0301) (8/12); 2 × (`e` + U+0301) + `ab` (6/8); 8 bytes 0x80 (0/8) | Refused; accepted; refused; accepted; refused; accepted; refused; refused. Real. |
+| E11c | As E01 with the production `EnrollmentPolicy` binding: password 7 bytes; separately 8 bytes; separately 1025 bytes | 7: refused (U6): zero native calls and candidates, E5 not reserved, no I, C, D, E, P, R or L write. 8: as E01. 1025: refused by the host before the seam (GE L0, ER15), zero native calls, no change. Simulated. |
 | E12 | After E01, console issues | `owner exists`. |
 | E13 | Secret output port in its production binding | Refused at E2; zero native calls, no change. |
+| D02 | Folding (U2): `Streamer`, `STREAMER`, `streamer`; `ABC`; 32 × `A`; `A.B_C-D` | The first three give the one key `streamer`; `abc`; 32 × `a` (length unchanged); `a.b_c-d`. Real. |
 
-**Waiting on DM:** username grammar and normalization rows (old E07, D02) and the password
-minimum row (old E11). **Moved to #1387:** directory resolution rows (old D01, D03, D04) and
-the producer-level rows of N2.
+**Moved to #1387:** directory resolution rows (old D01, D03, D04), the producer-level rows of
+N2 and U5's username rows on real P6/P7: P6 answers a read failure for a selection U1
+refuses, and M1 refuses (U6); `Streamer` against an existing key `streamer` is found, and M1
+refuses (E1).
 
 ## 10. Remaining gates
 
