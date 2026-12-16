@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Timer overlay</title>
+    <style>
+      html, body { margin: 0; background: transparent; }
+      #overlay {
+        display: inline-flex; flex-direction: column; align-items: center; padding: 8px 16px;
+        font-family: 'Noto Sans', sans-serif; color: #fff; text-shadow: 0 1px 3px #000;
+      }
+      #label { font-size: 24px; }
+      #digits { font-size: 64px; font-variant-numeric: tabular-nums; }
+      #overlay[data-state='unavailable'] #label { opacity: 0.7; }
+    </style>
+    <script type="module">
+var CREDENTIAL_HEADER = "Authorization";
+var CREDENTIAL_SCHEME = "Bearer";
+var TIMER_READ_PATH = "/api/v1/timer";
+// src/poll.ts
+var POLL_INTERVAL_MS = 1e3;
+function readCredential(hash) {
+	const text = hash.startsWith("#") ? hash.slice(1) : hash;
+	if (text.includes("&")) return null;
+	const separator = text.indexOf("=");
+	if (separator < 0 || text.slice(0, separator) !== "credential") return null;
+	let value;
+	try {
+		value = decodeURIComponent(text.slice(separator + 1));
+	} catch {
+		return null;
+	}
+	return /^[\x21-\x7e]+$/.test(value) ? value : null;
+}
+var Poller = class {
+	options;
+	credential;
+	#state = { kind: "pending" };
+	#lastOkMs = null;
+	#anchor = null;
+	#inflight = null;
+	#interval;
+	constructor(options, credential) {
+		this.options = options;
+		this.credential = credential;
+	}
+	get state() {
+		return this.#state;
+	}
+	start() {
+		this.#tick();
+		this.#interval = setInterval(() => this.#tick(), POLL_INTERVAL_MS);
+	}
+	stop() {
+		clearInterval(this.#interval);
+		this.#inflight?.abort();
+	}
+	#tick() {
+		this.#inflight?.abort();
+		const controller = new AbortController();
+		this.#inflight = controller;
+		this.#request(controller);
+	}
+	async #request(controller) {
+		let status;
+		let body = "";
+		try {
+			const response = await this.options.fetch(this.options.path, {
+				method: "GET",
+				headers: { [CREDENTIAL_HEADER]: `${CREDENTIAL_SCHEME} ${this.credential}` },
+				cache: "no-store",
+				credentials: "omit",
+				redirect: "error",
+				referrerPolicy: "no-referrer",
+				signal: controller.signal
+			});
+			status = response.status;
+			if (status === 200) body = await response.text();
+			if (controller.signal.aborted) throw new Error("aborted");
+		} catch {
+			this.#transportFailure();
+			return;
+		} finally {
+			if (this.#inflight === controller) this.#inflight = null;
+		}
+		this.#answer(status, body);
+	}
+	#transportFailure() {
+		const last = this.#lastOkMs;
+		if (last === null || this.options.now() - last > 3e3) this.#state = { kind: "unavailable" };
+		this.options.onChange?.();
+	}
+	#answer(status, body) {
+		const value = status === 200 ? this.options.parse(body) : null;
+		if (value === null) {
+			this.#state = { kind: "unavailable" };
+			this.options.onChange?.();
+			return;
+		}
+		const now = this.options.now();
+		const key = this.options.anchorKey(value);
+		if (this.#anchor === null || this.#anchor.key !== key) this.#anchor = {
+			key,
+			ms: now
+		};
+		this.#lastOkMs = now;
+		this.#state = {
+			kind: "shown",
+			value,
+			anchorMs: this.#anchor.ms
+		};
+		this.options.onChange?.();
+	}
+};
+function startPolling(hash, options) {
+	const credential = readCredential(hash);
+	if (credential === null) return null;
+	const poller = new Poller(options, credential);
+	poller.start();
+	return poller;
+}
+// src/page.ts
+function setText(root, selector, text) {
+	const element = root.querySelector(selector);
+	if (element !== null && element.textContent !== text) element.textContent = text;
+}
+function runPage(page) {
+	const root = document.getElementById("overlay");
+	if (root === null) return;
+	const options = {
+		path: page.path,
+		parse: page.parse,
+		anchorKey: page.anchorKey,
+		fetch: (path, init) => fetch(path, init),
+		now: () => performance.now(),
+		onChange: () => draw()
+	};
+	const poller = startPolling(location.hash, options);
+	const draw = () => {
+		const state = poller === null ? { kind: "unavailable" } : poller.state;
+		const shown = state.kind === "shown" ? {
+			kind: "shown",
+			view: page.view(state.value, performance.now() - state.anchorMs)
+		} : state;
+		if (root.dataset["state"] !== shown.kind) root.dataset["state"] = shown.kind;
+		page.render(root, shown);
+	};
+	const frame = () => {
+		draw();
+		requestAnimationFrame(frame);
+	};
+	if (poller === null) draw();
+	else frame();
+}
+// src/format.ts
+function formatDuration(ms) {
+	const seconds = ms / 1000n;
+	const hours = seconds / 3600n;
+	const minutes = seconds / 60n % 60n;
+	const rest = seconds % 60n;
+	return `${hours}:${String(minutes).padStart(2, "0")}:${String(rest).padStart(2, "0")}`;
+}
+// src/timer-view.ts
+function timerView(state, elapsedMs) {
+	if (state.lifecycle === "ready") return {
+		label: "Ready",
+		digits: null
+	};
+	const remaining = (state.phase === "grace" ? state.graceMs : state.mainMs) ?? 0n;
+	if (state.lifecycle === "finished") return {
+		label: "Finished",
+		digits: formatDuration(remaining)
+	};
+	if (state.pauseReasons.length > 0) return {
+		label: "Paused",
+		digits: formatDuration(remaining)
+	};
+	const elapsed = BigInt(Math.ceil(Math.max(elapsedMs, 0)));
+	const left = remaining > elapsed ? remaining - elapsed : 0n;
+	return {
+		label: state.phase === "grace" ? "Grace period" : "Running",
+		digits: formatDuration(left)
+	};
+}
+// src/wire.ts
+var signed64Max = (1n << 63n) - 1n;
+var signed64Min = -(1n << 63n);
+var pauseReasonOrder = [
+	"manual",
+	"schedule",
+	"stream_offline",
+	"designated_client_disconnected",
+	"recovery_review",
+	"stream_status_unknown"
+];
+function parseJson(body) {
+	try {
+		return JSON.parse(body);
+	} catch {
+		return;
+	}
+}
+function closed(value, members) {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+	const keys = Object.keys(value);
+	if (keys.length !== members.length || !members.every((m) => keys.includes(m))) return null;
+	return value;
+}
+function integer(value, min, max) {
+	if (typeof value !== "string" || !/^(0|-?[1-9][0-9]*)$/.test(value)) return null;
+	const n = BigInt(value);
+	return n >= min && n <= max ? n : null;
+}
+var signed64 = (v) => integer(v, signed64Min, signed64Max);
+var nonnegativeSigned64 = (v) => integer(v, 0n, signed64Max);
+function parseTimer(body) {
+	const o = closed(parseJson(body), [
+		"lifecycle",
+		"phase",
+		"main_ms",
+		"grace_ms",
+		"awaiting_confirmation",
+		"pause_reasons",
+		"observed_utc_ms"
+	]);
+	if (o === null) return null;
+	const reasons = o["pause_reasons"];
+	if (!Array.isArray(reasons) || reasons.length > pauseReasonOrder.length) return null;
+	const pauseReasons = [];
+	for (const r of reasons) {
+		if (typeof r !== "string" || !pauseReasonOrder.includes(r) || pauseReasons.includes(r)) return null;
+		pauseReasons.push(r);
+	}
+	const awaiting = o["awaiting_confirmation"];
+	if (typeof awaiting !== "boolean") return null;
+	const lifecycle = o["lifecycle"];
+	if (lifecycle === "ready") {
+		if (![
+			"phase",
+			"main_ms",
+			"grace_ms",
+			"observed_utc_ms"
+		].every((m) => o[m] === null) || awaiting || pauseReasons.length !== 0) return null;
+		return {
+			lifecycle,
+			phase: null,
+			mainMs: null,
+			graceMs: null,
+			awaitingConfirmation: false,
+			pauseReasons,
+			observedUtcMs: null
+		};
+	}
+	if (lifecycle !== "active" && lifecycle !== "finished") return null;
+	const phase = o["phase"];
+	if (phase !== "main" && phase !== "grace") return null;
+	const mainMs = nonnegativeSigned64(o["main_ms"]);
+	const graceMs = nonnegativeSigned64(o["grace_ms"]);
+	const observed = o["observed_utc_ms"];
+	if (mainMs === null || graceMs === null || signed64(observed) === null) return null;
+	return {
+		lifecycle,
+		phase,
+		mainMs,
+		graceMs,
+		awaitingConfirmation: awaiting,
+		pauseReasons,
+		observedUtcMs: observed
+	};
+}
+// src/pages/timer.ts
+runPage({
+	path: TIMER_READ_PATH,
+	parse: parseTimer,
+	anchorKey: (state) => state.observedUtcMs,
+	view: timerView,
+	render(root, shown) {
+		const view = shown.kind === "shown" ? shown.view : null;
+		setText(root, "#label", view?.label ?? (shown.kind === "unavailable" ? "Unavailable" : ""));
+		setText(root, "#digits", view?.digits ?? "");
+	}
+});
+</script>
+  </head>
+  <body>
+    <main id="overlay" data-state="pending">
+      <span id="label"></span>
+      <span id="digits"></span>
+    </main>
+  </body>
+</html>

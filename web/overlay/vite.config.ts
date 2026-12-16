@@ -7,9 +7,9 @@ import { defineConfig, type Plugin } from 'vite';
 
 const pages = ['timer', 'progress'];
 
-// Inlines the page's entry script (and any stylesheet) into its HTML and removes
-// them from the bundle. Fails the build if any other file would be emitted, so the
-// output is always exactly one self-contained HTML file.
+// Inlines the page's entry script into its HTML (styles stay inline in the page
+// source) and removes it from the bundle. Fails the build if any other file would be
+// emitted, so the output is always exactly one self-contained HTML file.
 function inlineSinglePage(): Plugin {
   return {
     name: 'subathon-inline-single-page',
@@ -25,19 +25,11 @@ function inlineSinglePage(): Plugin {
       for (const [name, item] of Object.entries(bundle)) {
         if (name === htmlName) continue;
         const file = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        if (item.type === 'chunk') {
-          const tag = new RegExp(`<script\\b[^>]*\\bsrc="[^"]*${file}"[^>]*></script>`);
-          if (!item.isEntry || !tag.test(html)) return this.error(`cannot inline chunk ${name}`);
-          if (/<\/script/i.test(item.code)) return this.error(`${name} contains </script`);
-          html = html.replace(tag, () => `<script type="module">\n${item.code}</script>`);
-        } else if (name.endsWith('.css')) {
-          const tag = new RegExp(`<link\\b[^>]*\\bhref="[^"]*${file}"[^>]*>`);
-          const css = String(item.source);
-          if (!tag.test(html) || /<\/style/i.test(css)) return this.error(`cannot inline ${name}`);
-          html = html.replace(tag, () => `<style>\n${css}</style>`);
-        } else {
+        const tag = new RegExp(`<script\\b[^>]*\\bsrc="[^"]*${file}"[^>]*></script>`);
+        if (item.type !== 'chunk' || !item.isEntry || !tag.test(html))
           return this.error(`unexpected subresource ${name}`);
-        }
+        if (/<\/script/i.test(item.code)) return this.error(`${name} contains </script`);
+        html = html.replace(tag, () => `<script type="module">\n${item.code}</script>`);
         delete bundle[name];
       }
       page.source = html;
