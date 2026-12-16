@@ -171,6 +171,7 @@ jobs:
           cmake --preset core-acceptance-debug -DSUBATHON_FETCH_GOOGLETEST=ON
           -DSUBATHON_BUILD_SCHEDULE_846_F3=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_001_STAGE1=ON
+          -DSUBATHON_BUILD_STREAMELEMENTS_002_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_STAGE1=ON
           -DSUBATHON_BUILD_ANNOUNCEMENT_MANAGEMENT_T1=ON
           -DSUBATHON_BUILD_RATES_009_STAGE1=ON
@@ -292,6 +293,7 @@ jobs:
               "rate-snapshot": ({"acceptance", "core"}, None),
               "exchange-rate-api": ({"acceptance", "simulation", "server"}, 10),
               "streamelements-001": ({"acceptance"}, None),
+              "streamelements-002": ({"acceptance"}, None),
               "twitch-002": ({"acceptance"}, None),
               "twitch-005": ({"acceptance"}, None),
               "streamelements-004": ({"acceptance"}, None),
@@ -371,6 +373,9 @@ jobs:
               raise SystemExit(f"Expected 25 valuation snapshot codec cases, got {found['valuation-snapshot-codec']}")
           if found["streamelements-001"] != 47:
               raise SystemExit(f"Expected 47 StreamElements cases, got {found['streamelements-001']}")
+          # STREAMELEMENTS-002 (#371): 17 PR #1042 rows and 9 revision 2 rows (371.6).
+          if found["streamelements-002"] != 26:
+              raise SystemExit(f"Expected 26 StreamElements payment cases, got {found['streamelements-002']}")
           if found["twitch-002"] != 25:
               raise SystemExit(f"Expected 25 Twitch EventSub cases, got {found['twitch-002']}")
           if found["twitch-005"] != 42:
