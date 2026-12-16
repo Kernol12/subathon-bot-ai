@@ -76,16 +76,14 @@ std::optional<RecoveryFacts> decode_recovery(std::string_view);
 std::string encode(const InitialSet &);
 std::optional<InitialSet> decode_set(std::string_view);
 
-// IE §5 (owner item DM): the password minimum (and, at #1387's producers, the username
-// grammar) are reached only through this seam. nullopt is unavailable.
+// IE §5 U3, U5 (owner decision DM): M1 reaches the password rule only through this seam;
+// #1387's producers apply the username rule (U1, U2) themselves. nullopt is unavailable.
 class EnrollmentPolicy {
   public:
     virtual ~EnrollmentPolicy() = default;
     virtual std::optional<bool> accepts_password(std::span<const std::byte> password) = 0;
 };
-// The production binding until the owner answers DM: always unavailable.
-std::shared_ptr<EnrollmentPolicy> unavailable_policy();
-// IE §5 U3, U5: the production binding (owner decision DM).
+// The production binding: applies U3 (core::enrollment::password_acceptable).
 std::shared_ptr<EnrollmentPolicy> owner_policy();
 
 // IE E5 (245.1 Q3): M1's secret output port. reserve() before any candidate; deliver() the
@@ -137,7 +135,7 @@ class SetupIssuer final : public auth::GuardedStageDispatcher {
 class InitialOwner final : public auth::GuardedStageDispatcher {
   public:
     struct Seams {
-        std::shared_ptr<EnrollmentPolicy> policy = unavailable_policy();
+        std::shared_ptr<EnrollmentPolicy> policy = owner_policy();
         std::shared_ptr<SecretOutput> output = unavailable_output();
         std::shared_ptr<PasswordWork> work = argon2id_work();
     };

@@ -2,6 +2,7 @@
 // ACCESS-001 (#245): identity-enrollment-v1.md (IE) §3-§7 over the API-014 guarded host.
 #include "identity_enrollment.hpp"
 
+#include <subathon/core/enrollment_policy.hpp>
 #include <subathon/server/password_hashing.hpp>
 
 #include <QObject>
@@ -255,10 +256,12 @@ std::optional<InitialSet> decode_set(std::string_view s) {
 }
 
 namespace {
-struct Refusing final : EnrollmentPolicy, SecretOutput {
-    std::optional<bool> accepts_password(std::span<const std::byte>) override {
-        return std::nullopt;
+struct OwnerRules final : EnrollmentPolicy {
+    std::optional<bool> accepts_password(std::span<const std::byte> password) override {
+        return core::enrollment::password_acceptable(password);
     }
+};
+struct Refusing final : SecretOutput {
     bool reserve() override { return false; }
     void deliver(std::span<const char>) override {}
     void release() override {}
@@ -273,9 +276,7 @@ struct Argon2id final : PasswordWork {
     }
 };
 } // namespace
-std::shared_ptr<EnrollmentPolicy> unavailable_policy() { return std::make_shared<Refusing>(); }
-// Fail-closed stub for the recorded red (245.5).
-std::shared_ptr<EnrollmentPolicy> owner_policy() { return std::make_shared<Refusing>(); }
+std::shared_ptr<EnrollmentPolicy> owner_policy() { return std::make_shared<OwnerRules>(); }
 std::shared_ptr<SecretOutput> unavailable_output() { return std::make_shared<Refusing>(); }
 std::shared_ptr<PasswordWork> argon2id_work() { return std::make_shared<Argon2id>(); }
 
