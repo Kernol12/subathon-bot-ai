@@ -384,6 +384,9 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
         r.captured.contribution_state = {
             static_cast<core::PaymentEvidence>(this->enumeration(row, e.payment_evidence, 3)),
             this->read_conditions(row, e.conditions)};
+        this->read_settlement("subathon_plan_revision_settlements", "plan_ref=? AND revision=?",
+                              {bytes(ref), encode_plan_revision_uint64(r.revision)},
+                              r.captured.contribution_state.conditions);
         auto &v = r.captured.valuation;
         v.state =
             static_cast<core::PlanValuationState>(this->enumeration(row, e.valuation_state, 2));

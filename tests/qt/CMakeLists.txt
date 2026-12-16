@@ -525,7 +525,8 @@ if(SUBATHON_BUILD_ACCT_009_STAGE1)
     add_subdirectory(acct_009)
 endif()
 
-if(SUBATHON_BUILD_ACCT_012_STAGE1)
+# ACCT-012 (#1046): its suites need the modifier-capture suite's libraries.
+if(SUBATHON_BUILD_MODIFIER_CAPTURE_TESTS)
     add_subdirectory(acct_012)
 endif()
 

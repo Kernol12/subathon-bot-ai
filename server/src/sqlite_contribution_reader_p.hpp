@@ -39,9 +39,11 @@ template <class Reader, class Reason> class ContributionReader {
         } else if (!self().null(row, e.verification_ref))
             self().fail(Reason::invalid_stored_data);
         std::optional<core::ContributionConditions> conditions;
-        if (kind == ContributionObservationKind::support)
+        if (kind == ContributionObservationKind::support) {
             conditions = self().read_conditions(row, e.support);
-        else {
+            self().read_settlement("subathon_observation_settlements", "receipt_id=?",
+                                   {self().receipt_key(receipt)}, *conditions);
+        } else {
             if (evidence != core::PaymentEvidence::confirmed)
                 self().fail(Reason::invalid_stored_data);
             // Presence of every support cell reads its typeof companion (C4).
@@ -98,6 +100,8 @@ template <class Reader, class Reason> class ContributionReader {
         core::ContributionState state{
             static_cast<core::PaymentEvidence>(self().enumeration(row, e.payment_evidence, 3)),
             self().read_conditions(row, e.conditions)};
+        self().read_settlement("subathon_contribution_settlements", "contribution_id=?",
+                               {encode_contribution_id(cid)}, state.conditions);
         ContributionRecord result{cid,
                                   std::move(key),
                                   rid,

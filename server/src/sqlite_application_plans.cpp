@@ -313,6 +313,9 @@ class Access final : public PlanReader<Access, Reason> {
   public:
     Access(SqliteWorkSession session, SqlitePlanLimits limits)
         : session_(std::move(session)), limits_(limits) {}
+    bool settlement_carriers() const {
+        return sqlite_row_values::settlement_carriers(session_);
+    }
     template <class F> auto guarded(F &&f) -> decltype(f()) {
         try {
             return f();
@@ -440,10 +443,12 @@ class Access final : public PlanReader<Access, Reason> {
         summary(ref, *h);
         if (h->head > std::uint64_t(limits_.revisions_per_full_find))
             fail(Reason::result_limit);
-        // The v23 plan schema, at exactly the authenticated heads {23, 24, 25} (C4, 872.6, K19).
+        // The v23 plan schema, at exactly the authenticated heads {23, 24, 25, 26} (C4, 872.6,
+        // K19, 1046.14).
         const bool v23 = detail::CatalogWriterAccess::verified_v23(session_) ||
                          detail::CatalogWriterAccess::verified_v24(session_) ||
-                         detail::CatalogWriterAccess::verified_rules007(session_);
+                         detail::CatalogWriterAccess::verified_rules007(session_) ||
+                         detail::CatalogWriterAccess::verified_v26(session_);
         ApplicationPlan result{ref, {}};
         result.revisions.reserve(size_t(h->head));
         std::uintmax_t total = 0;
@@ -470,10 +475,12 @@ class Access final : public PlanReader<Access, Reason> {
         if (!h)
             return std::nullopt;
         selected_max(ref, *h);
-        // The v23 plan schema, at exactly the authenticated heads {23, 24, 25} (C4, 872.6, K19).
+        // The v23 plan schema, at exactly the authenticated heads {23, 24, 25, 26} (C4, 872.6,
+        // K19, 1046.14).
         const bool v23 = detail::CatalogWriterAccess::verified_v23(session_) ||
                          detail::CatalogWriterAccess::verified_v24(session_) ||
-                         detail::CatalogWriterAccess::verified_rules007(session_);
+                         detail::CatalogWriterAccess::verified_rules007(session_) ||
+                         detail::CatalogWriterAccess::verified_v26(session_);
         const auto initial = selected_scalar(ref, 1, *h, v23, revision != 1);
         if (!initial)
             fail(Reason::invalid_stored_data);
@@ -504,7 +511,8 @@ class Access final : public PlanReader<Access, Reason> {
 std::vector<SqlStatement> prepared_revision(const std::string &ref, const CapturedPlanRevision &r,
                                             bool initial, SqlitePlanLimits limits) {
     std::vector<SqlStatement> statements;
-    size_t count = 2;
+    size_t count = 3; // header, revision and the C1046-L side row
+
     for (const auto n : {r.rules.size(), r.modifiers.size(), r.captured.requested_effects.size()}) {
         if (n > statements.max_size() - count)
             throw std::length_error("Plan statement capacity exceeded");
@@ -549,6 +557,10 @@ std::vector<SqlStatement> prepared_revision(const std::string &ref, const Captur
         for (int i = 0; i < 4; ++i)
             values.append(QVariant{});
     statements.push_back(insertion("subathon_plan_revisions", revision_columns, std::move(values)));
+    if (const auto &a = r.captured.contribution_state.conditions.settlement_admission;
+        !default_settlement(a))
+        statements.push_back(settlement_insertion("subathon_plan_revision_settlements",
+                                                  {"plan_ref", "revision"}, {plan, revision}, a));
     qint64 ordinal = 0;
     for (const auto &v : r.rules)
         statements.push_back(
@@ -711,6 +723,8 @@ SqliteApplicationPlanStore::retain_initial(const std::string &ref,
                                            const core::CapturedPlanRevision &r) const {
     preflight(ref, limits_);
     validate_revision(r, true, limits_);
+    sqlite_row_values::require_settlement_carrier(session_,
+                               r.captured.contribution_state.conditions.settlement_admission);
     Access access(session_, limits_);
     return access.guarded([&] { return access.retain(ref, r); });
 }
@@ -733,6 +747,8 @@ SqliteApplicationPlanStore::append(const std::string &ref, std::uint64_t expecte
                                    const core::CapturedPlanRevision &r) const {
     preflight(ref, limits_);
     validate_revision(r, false, limits_);
+    sqlite_row_values::require_settlement_carrier(session_,
+                               r.captured.contribution_state.conditions.settlement_admission);
     Access access(session_, limits_);
     return access.guarded([&] { return access.append(ref, expected, r); });
 }

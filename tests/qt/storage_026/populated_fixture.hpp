@@ -50,6 +50,35 @@ struct Populated {
         });
     }
 
+    // v26 (#1046, 1046.17): the same head on the production head shape (fresh_head_fixture.hpp).
+    // W1 stages it with the configuration before any other write; the arrival follows.
+    Populated(const finance::FreshHead &fresh, std::int64_t main, std::int64_t debt,
+              std::int64_t score, std::int64_t count, const HeadEncoding &encode = {})
+        : db(CatalogFile::Empty{}) {
+        require(fresh.store(db.writer()) == 26, "The fresh store reaches head 26");
+        // The fresh store closes the writer (X01); reopen as in storage_035 X14/X15.
+        db.reopen();
+        const ApplicationStateSnapshot start{
+            "review-initial",
+            finance::document(),
+            "cfg",
+            finance::timer(finance::Life::Active, main),
+            debt,
+            {{ApplicationBalanceKind::score, "score", score},
+             {ApplicationBalanceKind::whole_count, "count", count}}};
+        db.write([&](const auto &session) {
+            fresh.initial(
+                session,
+                {{RetainedKind::configuration, "cfg"}, "synthetic review configuration", {}},
+                encode ? encode(start) : start);
+            require(SqliteRetainedContextStore(session).retain(
+                        {{RetainedKind::arrival_context, "ctx"},
+                         "arrival",
+                         ConfigurationReference{"cfg"}}) == RetainDisposition::inserted,
+                    "Shipped retained storage commits synthetic arrival after W1");
+        });
+    }
+
     ContributionReceipt intake(std::string ref, std::optional<core::ReceiptMoney> money = {},
                                std::string kind = "support") {
         const core::ReceiptInput input{{{"review-fixture", "account"}, "delivery", std::move(ref)},

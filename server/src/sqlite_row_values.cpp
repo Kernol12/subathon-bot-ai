@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sqlite_row_values_p.hpp"
+#include "sqlite_migration_inspection.hpp"
 #include <subathon/server/sqlite_retained_context.hpp>
 
 namespace subathon::server::sqlite_row_values {
@@ -206,6 +207,16 @@ bool valid_conditions(const core::ContributionConditions &c, qsizetype reference
                       qsizetype value_bytes) {
     const auto &v = c.valuation;
     const auto &a = c.evidence_admission;
+    const auto &s = c.settlement_admission;
+    // Correction 1 and Clarification 1.1: the settlement admission's codes and references,
+    // and never `clear` with refund_coverage_unverified.
+    if (!enum_in(s.policy, 2) || !enum_in(s.reason, 1) || !bounded(s.policy_ref, reference_bytes) ||
+        (s.review_decision && (!enum_in(s.review_decision->choice, 1) ||
+                               !bounded(s.review_decision->decision_ref, reference_bytes) ||
+                               !bounded(s.review_decision->actor_ref, reference_bytes))) ||
+        (c.settlement == core::SettlementGate::clear &&
+         s.reason == core::UnresolvedSettlementReason::refund_coverage_unverified))
+        return false;
     return !(!enum_in(c.review, 3) || !enum_in(a.policy, 2) || !enum_in(c.application, 1) ||
              !enum_in(c.reversal, 2) || !enum_in(c.settlement, 1) ||
              (v.original_money && (!bounded(v.original_money->original_decimal, value_bytes) ||
@@ -215,6 +226,46 @@ bool valid_conditions(const core::ContributionConditions &c, qsizetype reference
              (a.review_decision && (!enum_in(a.review_decision->choice, 1) ||
                                     !bounded(a.review_decision->decision_ref, reference_bytes) ||
                                     !bounded(a.review_decision->actor_ref, reference_bytes))));
+}
+
+const QStringList settlement_columns{"policy",          "policy_ref",   "reason",
+                                     "decision_choice", "decision_ref", "decision_actor_ref"};
+
+SettlementEntries settlement_entries(guarded_sql::Projection &p) {
+    [[maybe_unused]] const auto from = p.size();
+    SettlementEntries e;
+    e.policy = p.scalar("policy");
+    e.policy_ref = p.ref("policy_ref");
+    e.reason = p.scalar("reason");
+    e.decision_choice = p.scalar("decision_choice");
+    e.decision_ref = p.ref("decision_ref");
+    e.decision_actor_ref = p.ref("decision_actor_ref");
+    GUARDED_SQL_EXPECT_COLUMNS(p, from, settlement_columns);
+    return e;
+}
+
+bool default_settlement(const core::SettlementAdmission &a) {
+    return a == core::SettlementAdmission{};
+}
+
+bool settlement_carriers(const SqliteWorkSession &session) {
+    return detail::CatalogWriterAccess::verified_v26(session);
+}
+
+void require_settlement_carrier(const SqliteWorkSession &session,
+                                const core::SettlementAdmission &a) {
+    if (!default_settlement(a) && !settlement_carriers(session))
+        throw SqliteWorkFailure(WorkError::feature_not_implemented);
+}
+
+SqlStatement settlement_insertion(const QString &table, const QStringList &key_columns,
+                                  QList<QVariant> key, const core::SettlementAdmission &a) {
+    const auto &d = a.review_decision;
+    key.append({int(a.policy), bytes(a.policy_ref), int(a.reason),
+                d ? QVariant(int(d->choice)) : QVariant{},
+                d ? QVariant(bytes(d->decision_ref)) : QVariant{},
+                d ? QVariant(bytes(d->actor_ref)) : QVariant{}});
+    return insertion(table, key_columns + settlement_columns, std::move(key));
 }
 
 bool arrival_refs_exist(const SqliteWorkSession &session, const core::ReceiptArrival &arrival,

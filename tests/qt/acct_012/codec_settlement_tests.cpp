@@ -147,6 +147,91 @@ QByteArray legacy_manifest() {
         "73696f6e2d3100000008726561736f6e2d31"
     );
 }
+
+// PR-I2 (C1046-L): one settlement section, written literally in the evidence admission's own
+// field order: policy u8, policy_ref (u32 BE length + bytes), reason u8, decision u8 and, when
+// present, choice u8, decision_ref, actor_ref. AIC1\3 carries it after the gate; SRW1 appends
+// one per entry as its trailing section.
+QByteArray section(int policy, const QByteArray &ref, int reason, int choice = -1,
+                   const QByteArray &decision_ref = {}, const QByteArray &actor = {}) {
+    QByteArray b;
+    const auto field = [&](const QByteArray &v) {
+        const auto size = qToBigEndian(quint32(v.size()));
+        b.append(reinterpret_cast<const char *>(&size), 4);
+        b.append(v);
+    };
+    b.append(char(policy));
+    field(ref);
+    b.append(char(reason));
+    b.append(char(choice >= 0));
+    if (choice >= 0) {
+        b.append(char(choice));
+        field(decision_ref);
+        field(actor);
+    }
+    return b;
+}
+
+// The capture of legacy_capture() at gate `gate`, as AIC1\3 with `settlement` after the gate.
+QByteArray capture_v3(int gate, const QByteArray &settlement) {
+    QByteArray b("AIC1\3");
+    const auto tag = [&](int v) { b.append(char(v)); };
+    const auto field = [&](QByteArray v) {
+        const auto size = qToBigEndian(quint32(v.size()));
+        b.append(reinterpret_cast<const char *>(&size), 4);
+        b.append(v);
+    };
+    const auto integer = [&](qint64 v) {
+        const auto big = qToBigEndian(v);
+        b.append(reinterpret_cast<const char *>(&big), 8);
+    };
+    tag(0), tag(2), tag(0);
+    field("individual"), tag(0), field("12");
+    field("member"), field("");
+    integer(8000), field("connection"), field("cfg"), field("arrival-L");
+    tag(1), tag(1), field("4.20"), field("USD");
+    tag(1), field("valuation-1"), tag(0);
+    tag(1), tag(1), field("evidence-policy"), tag(0);
+    tag(0), tag(0), tag(gate);
+    b.append(settlement);
+    tag(0), tag(0);
+    integer(0), integer(0), integer(0);
+    return b;
+}
+
+// SE-accept (examples.md shorthand): the #1103 file policy with a synthetic R2-shaped ref.
+const QByteArray r2 = "server-file/1/" + QByteArray(64, '0') + "/file";
+core::ContributionConditions se_accept(core::SettlementGate gate) {
+    auto c = conditions(acct_012::vectors()[0]);
+    c.settlement = gate;
+    c.settlement_admission = {core::SettlementPolicy::accept_provider_settlement,
+                              r2.toStdString(),
+                              core::UnresolvedSettlementReason::refund_coverage_unverified,
+                              {}};
+    return c;
+}
+
+bool wire_decode_refuses(const QByteArray &doc) {
+    try {
+        (void)review::decode_manifest(doc);
+    } catch (const review::Invalid &) {
+        return true;
+    }
+    return false;
+}
+
+// Non-canonical or unknown settlement sections (C1046-L; SQL Correction 1 "the matching typed
+// decode failure in the other codecs"). The gate is the capture's; the wire keeps
+// legacy_manifest()'s clear.
+void refused_sections() {
+    QTest::addColumn<int>("gate");
+    QTest::addColumn<QByteArray>("settlement");
+    QTest::newRow("default-section") << 0 << section(0, "", 0);
+    QTest::newRow("unknown-policy-3") << 0 << section(3, "sp-1", 0);
+    QTest::newRow("unknown-choice-2") << 0 << section(0, "sp-1", 0, 2, "d", "a");
+    QTest::newRow("unknown-reason-2") << 0 << section(1, "sp-1", 2);
+    QTest::newRow("clear-with-coverage") << 1 << section(1, "sp-1", 1);
+}
 } // namespace
 
 class Acct012CodecSettlementTests final : public QObject {
@@ -312,6 +397,65 @@ class Acct012CodecSettlementTests final : public QObject {
                         "00010000000000000001000000066c6976652d31000000000000000100000000000000"
                         "0200000000010900000000000000000000"),
                     "Journal bytes stay append-only: settlement_review_required keeps tag 9");
+        });
+    }
+
+    // Control (C1046-L): a default admission keeps the AIC1\2 bytes of main.
+    void captureDefaultKeepsV2Control() {
+        check([] {
+            auto c = conditions(acct_012::vectors()[0]);
+            c.settlement = core::SettlementGate::clear;
+            c.settlement_admission = {};
+            require(owner::encode_capture(capture(c)) == legacy_capture(),
+                    "A default admission encodes the legacy AIC1\\2 bytes");
+        });
+    }
+
+    void captureSettlementSectionCanonical_data() { refused_sections(); }
+
+    // R1/R3/R4 (intended red): AIC1\3 is written only for a non-default admission, so a section
+    // that encodes the default, an unknown code or clear with refund_coverage_unverified is
+    // refused. Near-miss anchor: the canonical SE-accept section of the same capture decodes.
+    void captureSettlementSectionCanonical() {
+        QFETCH(int, gate);
+        QFETCH(QByteArray, settlement);
+        check([&] {
+            const auto expected = se_accept(core::SettlementGate::unresolved);
+            const auto canonical = capture_v3(0, section(1, r2, 1));
+            require(owner::encode_capture(capture(expected)) == canonical,
+                    "SE-accept encodes as AIC1\\3 with its settlement section after the gate");
+            const auto decoded = owner::decode_capture(canonical);
+            require(decoded && decoded->support.conditions == expected,
+                    "The canonical AIC1\\3 capture decodes to the exact SE-accept conditions");
+            require(!owner::decode_capture(capture_v3(gate, settlement)),
+                    "The non-canonical or unknown settlement section is refused");
+        });
+    }
+
+    void wireSettlementSectionCanonical_data() { refused_sections(); }
+
+    // R2 and the wire's unknown-code and clear/coverage refusals (intended red): SRW1's trailing
+    // settlement section is written only when an entry is non-default. Near-miss anchor: the
+    // canonical section after legacy_manifest() decodes to its non-default admission.
+    void wireSettlementSectionCanonical() {
+        QFETCH(QByteArray, settlement);
+        check([&] {
+            auto expected = legacy_default(core::SettlementGate::clear);
+            expected.settlement_admission = {core::SettlementPolicy::accept_provider_settlement,
+                                             "sp-1",
+                                             core::UnresolvedSettlementReason::unclassified,
+                                             {}};
+            const auto canonical = legacy_manifest() + section(1, "sp-1", 0);
+            require(review::manifest(command(expected)) == canonical,
+                    "A non-default entry appends its trailing settlement section");
+            const auto decoded = review::decode_manifest(canonical);
+            require(
+                decoded.entries.size() == 1 && decoded.entries[0].intent.revision &&
+                    decoded.entries[0].intent.revision->captured.contribution_state.conditions ==
+                        expected,
+                "The canonical trailing section decodes to the exact admission");
+            require(wire_decode_refuses(legacy_manifest() + settlement),
+                    "The non-canonical or unknown trailing section is refused");
         });
     }
 };

@@ -136,7 +136,7 @@ template <class W, class T> void outcome_fields(W &w, T &data) {
     });
     int previous = -1;
     w.sequence(f.blockers, [&](auto &blocker) {
-        w.tag(blocker, core::ContributionBlocker::settlement_review_required);
+        w.tag(blocker, core::ContributionBlocker::settlement_record_only);
         require(int(blocker) > previous);
         previous = int(blocker);
     });
