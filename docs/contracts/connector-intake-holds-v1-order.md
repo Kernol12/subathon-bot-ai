@@ -34,7 +34,7 @@ probes, identity probe, cut and lane routing for a free key, then H4.
 1. Route gates, as today: live authority (`Action::live`, `connector_intake_live.cpp:930`, `denied`), source head and fence
    (`:931–935`, `stale`), lane (`:936–938`, `stale`) and the profile/registry binding (`:969–980`, `stale`), all before
    the bound-key branch (`:984`). An `AmountOverflow` passes the same authority, head/fence and lane read first
-   (`:930–938`: `denied`, `stale`, `stale` for a missing lane; R882C-37 (a)), then scope (`wrong_scope`; O12). History
+   (`:930–938`: `denied`, `stale`, `stale` for a missing lane; R882C-37 (a)), then scope (`wrong_scope`, reported as `conflict` as today, `connector_intake_live.cpp:216–219`; O12). History
    slots pass their fence and lane checks inside `receipt_unit`.
 2. H6 owned-key probes, before any routing, so a replay survives a moved cut, a changed aggregate grant (`:1000–1003`) and
    any amount spelling (288.27, `connector_intake_live.cpp:981–983`); an admission that fails `same_admission` (A.2b) is

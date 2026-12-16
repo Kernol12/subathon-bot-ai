@@ -3,7 +3,7 @@
 Task: API-882 ([#882](https://github.com/Kernol12/subathon-bot-ai/issues/882)). Tier A (writer and storage).
 Authority: [specification v0.45](../specification.md) §§3.2–3.5, 14, 18; advisor 369.3, 369.6, 369.25 (#369),
 882.1–882.14 and owner items I and I2 (#882); [receipt intake revision 1](receipt-intake-v1.md); [exact decimal](exact-decimal-v1.md).
-Status: contract stage; fixes R882C-1 to -41 (R882C-37 under owner item I2: A), Codex V882C-1 to -11, order lists (882.4–882.9) in the [order file](connector-intake-holds-v1-order.md). Planned; nothing authored or verified.
+Status: contract stage; fixes R882C-1 to -41 (R882C-37 under owner item I2: A), Codex V882C-1 to -11, order lists (882.4–882.9) in the [order file](connector-intake-holds-v1-order.md); correction CD-6 (882.10). Planned; nothing authored or verified.
 
 ## 1. Boundary
 
@@ -285,7 +285,7 @@ l.46). Results are intake statuses unless named attempts.
 | O9b | empty | `AmountOverflow`, and an `Item`, each with 600-byte token `1.2.3` + 595 zeros | each `invalid_input`; no row, no receipt | H4 step 2, exact-decimal-v1 l.46 |
 | O10 | empty | parseable amount, rate missing | no hold; contribution `missing_rate` | l.319, H8 |
 | O11 | empty | O1 with a `before_commit` veto | no row; a retry gives O1 | H5 |
-| O12 | empty | G's identity outside the selection's scope; G with no lane at the head's policy revision | `wrong_scope`; `stale`; no write | order list A.1 |
+| O12 | empty | G's identity outside the selection's scope; G with no lane at the head's policy revision | `conflict` (the intake surface's `wrong_scope`, as shipped); `stale`; no write | order list A.1 |
 | O15 | A received under kA | `Item` with A's identity, 600-byte overflowing amount: new key kZ; own key kA | kZ: `conflict` attempt with the complete observation, settles observed only; kA: `conflict`, no attempt; no hold row | H4 step 5, receipt-intake-v1 l.138 |
 | O15b | A received | `AmountOverflow` with A's identity | `conflict`; no write | H4 step 5 |
 | O15c | O15's kZ attempt retained | the identical `Item` re-delivered under kZ | `exact_replay` with the retained attempt; no new attempt, hold or registry change (`connector_intake_live.cpp:433–448`) | order list A.2b |
