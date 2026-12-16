@@ -247,7 +247,8 @@ test('K06 after a change no request carries a credential in its URL, referer or 
 // shows Running and then logs `K07 end`. Console events arrive in order, so every report
 // of the old page is in by then. The request and report lists are taken together at that
 // end and checked whole from the change on: no later snapshot exists for a request or
-// report to fall between.
+// report to fall between. Before that end, as at the base, a read must follow the
+// requests seen in the held window (R455-6, 455.5).
 test('K07 timer: while the reload is held, the old page sends nothing and stays shown', async ({ page }) => {
   let changed = false;
   const { requests } = await open(page, 'timer', fragment, async (route) => {
@@ -282,11 +283,17 @@ test('K07 timer: while the reload is held, the old page sends nothing and stays 
   expect.soft(sent).toStrictEqual([['document', 'GET', `${origin}/overlay/timer`, undefined]]);
   expect(shown.length).toBeGreaterThanOrEqual(1);
   expect.soft(shown).toStrictEqual(shown.map(() => 'K07 shown Running'));
+  // After the release, at least one read beyond every request seen so far, each read
+  // whole with credential 2 (R455-6, 455.5).
+  const from = after().length;
   release();
-  await expect.poll(() => after().filter((r) => r.resourceType() === 'fetch').length).toBeGreaterThanOrEqual(1);
+  const reads = () => after().slice(from).filter((r) => r.resourceType() === 'fetch');
+  await expect.poll(() => reads().length).toBeGreaterThanOrEqual(1);
   await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
   await expect(page.locator('#label')).toHaveText('Running');
   expect((await page.evaluate(() => Date.now())) - start).toBeGreaterThanOrEqual(1500);
+  const authorizations = await Promise.all(reads().map(async (r) => [r.url(), (await r.allHeaders())['authorization']]));
+  expect(authorizations).toStrictEqual(authorizations.map(() => [`${origin}/api/v1/timer`, 'Bearer overlay-test-credential-2']));
   // The end of observation: both lists are taken together once the marker is in.
   await page.evaluate(() => console.log('K07 end'));
   await expect.poll(() => shown.at(-1)).toBe('K07 end');
