@@ -32,6 +32,11 @@
       <extracomment>Save the user&apos;s current changes.</extracomment>
       <translation>Speichern</translation>
     </message>
+    <message id="configuration.changed_after_start">
+      <source>The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start.</source>
+      <extracomment>Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names both entries that must be in the file before the first Start.</extracomment>
+      <translation>Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Kanal-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein.</translation>
+    </message>
     <message id="connection.guidance.upgrade">
       <source>Use a client and server release that support each other.</source>
       <extracomment>Guidance shown with an incompatible server: the client and server releases do not support each other.</extracomment>

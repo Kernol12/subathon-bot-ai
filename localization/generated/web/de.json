@@ -45,6 +45,13 @@
         "text": "Speichern"
       }
     },
+    "configuration.changed_after_start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Kanal-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein."
+      }
+    },
     "connection.guidance.upgrade": {
       "parameters": {},
       "plural": null,
