@@ -17,10 +17,19 @@ target_link_libraries(server_access_001b_identity PRIVATE
     subathon_sqlite_v23_rebuild_support Qt6::Test Qt6::Network Qt6::Sql subathon_test_fixtures
     Sodium::Sodium)
 subathon_target_options(server_access_001b_identity)
+# ACCESS-001c (#1409, Part 2): rows R13-R33 and R36p join this suite and label (advisor 1409.1);
+# their setup reads and seeds the permission head directly.
+target_link_libraries(server_access_001b_identity PRIVATE subathon_sqlite_permission_graph)
 
 set(access_001b_cases R01_found R02_fold R03_absent R04_refused_selection R05_installation_scope
     R06_below_v27 R07_unbound R08_insert_on_absence R09_key_bound R10_account_keyed
     R11_candidate_format R12_candidate_collision R34_bind R35_revoke)
+list(APPEND access_001b_cases R13_p8_fresh R14_p8_head_present R15_p8_t2_closed
+    R16_p8_read_failure R17_p8_current_code R18_p9_issue R19_p9_replace R20_p9_stale_image
+    R21_p9_owner_exists R22_consume_and_close R23_replay_after_close R24_consume_replaced_code
+    R25_issue_after_closure R26_p10_m1_witness R27_p11_initial_owner R28_p12_initial
+    R29_p13_initial_set R30_p13_selector_collision R31_p14_setup_code_issued
+    R32_p14_initial_owner_enrolled R33_p14_failure R36p_same_transaction)
 foreach(access_001b_case IN LISTS access_001b_cases)
     add_test(NAME "access-001b.${access_001b_case}"
         COMMAND server_access_001b_identity "${access_001b_case}")
