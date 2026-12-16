@@ -127,9 +127,10 @@ class LocalLoginOwner final : public auth::AuthStageDispatcher {
     LocalLoginOwner &operator=(const LocalLoginOwner &) = delete;
 
     // LA try_admit/start (l.125-126) after AuthHost::try_begin_auth admitted Q: takes Q into one
-    // registry slot and posts initial_read. nullopt: started. A full registry refuses
-    // resource_refusal before any stage, with no eviction (LA24); a job or elapsed failure is
-    // unavailable. Either refusal cancels Q with no reply.
+    // registry slot and posts initial_read. nullopt: started. A done, unreserved acceptance
+    // whose elapsed age reached retention_ms by Q's sample is retired for it (LA l.201-203).
+    // A full registry refuses resource_refusal before any stage, with no eviction (LA24); a job
+    // or elapsed failure is unavailable. Either refusal cancels Q with no reply.
     std::optional<Category> start(auth::AuthRequestHandle);
     void set_handoff(std::shared_ptr<AcceptedHandoff>);
     // LA cancel/shutdown (l.132): ends every live Q, abandons the bridge cell, admits nothing new.

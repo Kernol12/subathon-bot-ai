@@ -339,6 +339,14 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
     static bool accepted_live(const Frame &f) {
         return f.view.accepted && f.view.accepted->validity == Validity::live;
     }
+    // LA l.201-203, l.417, l.423 (R585-1): a done, accepted entry with no mint reserved and no
+    // work is expired once its host-elapsed age from acceptance at `now` reaches retention
+    // (equality expires). A time before acceptance expires nothing.
+    bool expired(const Frame &f, std::optional<std::uint64_t> now) const {
+        return now && f.view.done && f.view.accepted && f.view.accepted->mint != Mint::reserved &&
+               !f.work && *now >= f.accepted_ns &&
+               *now - f.accepted_ns >= options.retention_ms * ns_per_ms;
+    }
     static void invalidate(Frame &f) {
         if (accepted_live(f))
             f.view.accepted->validity = Validity::invalidated;
@@ -407,12 +415,9 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
     }
     std::optional<Category> start(auth::AuthRequestHandle q) {
         Lock lock(mutex);
-        const auto free = std::find_if(frames.begin(), frames.end(), [](const auto &f) {
-            return !f || (f->view.done && !accepted_live(*f));
-        });
-        if (stopped || free == frames.end()) {
-            q.cancel(); // LA24: no eviction; nothing was posted
-            return stopped ? Category::unavailable : Category::resource_refusal;
+        if (stopped) {
+            q.cancel();
+            return Category::unavailable;
         }
         auto job = q.job();
         auto *j = std::get_if<auth::AuthJob>(&job);
@@ -423,10 +428,21 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
                 elapsed.emplace(*x);
         }
         const auto now = sample(elapsed);
+        // Bounded slot inspection: a free slot, or one whose entry expired by this Q's elapsed
+        // sample. A failed sample retires nothing.
+        const auto free = std::find_if(frames.begin(), frames.end(), [&](const auto &f) {
+            return !f || (f->view.done && !accepted_live(*f)) || expired(*f, now);
+        });
+        if (free == frames.end()) {
+            q.cancel(); // LA24: no eviction; nothing was posted
+            return Category::resource_refusal;
+        }
         if (!j || !now) {
             q.cancel();
             return Category::unavailable;
         }
+        if (*free)
+            invalidate(**free); // retirement invalidates first; its handle fails find()
         auto f = std::make_shared<Frame>();
         f->slot = std::size_t(free - frames.begin());
         f->generation = ++generations;

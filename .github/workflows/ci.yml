@@ -2065,7 +2065,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^access-008$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 60 || { echo "Expected exactly 60 ACCESS-008 tests, found $count"; exit 1; }
+          test "$count" = 64 || { echo "Expected exactly 64 ACCESS-008 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and
