@@ -139,3 +139,17 @@ bytes its current revision declares; by default revision `r1` declares only
 `disjointness_revision` is the revision seam (C1002-2): registry binding, selection,
 fence and cut stay unchanged. `slot_overlap` is the D7 seam that replaces the overlap
 the fixture derives for a history slot.
+
+## #1348 TWITCH-005b rows
+
+`twitch_intake_tests.cpp` holds one QtTest function per row of
+[TWITCH_INTAKE_EXAMPLES.md](TWITCH_INTAKE_EXAMPLES.md), the contract table of
+`server/include/subathon/server/twitch_intake_profile.hpp` (advisor decision 1348.1). It
+builds with the other API-006 suites and runs under the `api-006` label in the `qt` CI job;
+it also carries the `twitch-005b` label. V, A, P and M rows call the profile, validator and
+mapping directly. O rows run the shipped owner through `Fixture`: `Registry::bind(scope,
+profile)` is the 1348.1 test seam that binds an outside profile (here the Twitch one, or null)
+to a scope, which a later generation bind then leaves unchanged; every other scope keeps the
+fixture's own profile. The O rows use the fixture scope, profile `history-v1` and cursor
+`cursor-contract`, which the fixture's authority and registry accept, and a non-monetary capture
+because #335 reports no cash. Each refusal row first passes a positive control.

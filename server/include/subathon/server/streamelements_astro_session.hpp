@@ -6,7 +6,7 @@
 // port (#1347), the clock and the slot-05 JWT, and carries out the returned Effects in order.
 // A Deliver frame goes to streamelements_astro::ingest (#369) with its connection as the
 // generation and with journal(); nothing here credits, replays or reconstructs a missing tip.
-// Durable gap rows belong to #1348 (#1348 comment 7736844394); this session keeps in-memory
+// Durable gap rows belong to #1351 (advisor decision 1348.1 S5); this session keeps in-memory
 // records only. Import and catch-up are cut: streamelements_history_refusal.hpp refuses them.
 // Contract: this header and tests/streamelements_004/EXAMPLES.md (advisor decisions 374.1 to
 // 374.3).

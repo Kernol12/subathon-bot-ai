@@ -16,3 +16,7 @@ add_api_006_suite(policy)
 add_api_006_suite(phase)
 # #1002: the D1-D11 disjointness rows of the PR #1080 contract.
 add_api_006_suite(disjointness)
+# #1348: the TWITCH-005b rows of TWITCH_INTAKE_EXAMPLES.md (advisor decision 1348.1 Q6).
+add_api_006_suite(twitch_intake)
+target_link_libraries(server_api_006_twitch_intake PRIVATE subathon_twitch_intake)
+set_property(TEST api-006-twitch_intake.suite APPEND PROPERTY LABELS twitch-005b)

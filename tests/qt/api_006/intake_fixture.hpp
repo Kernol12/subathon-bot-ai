@@ -309,6 +309,8 @@ class Registry final : public intake::StartupProfileRegistry {
 
     void bind(const intake::Scope &scope, const QByteArray &generation,
               intake::ConnectorHistoryAdapter *adapter = nullptr) {
+        if (outside.contains(key(scope)))
+            return;
         auto &binding = bindings[key(scope)];
         if (!adapter)
             adapter = binding ? &binding->history : &history;
@@ -335,6 +337,14 @@ class Registry final : public intake::StartupProfileRegistry {
             }});
     }
 
+    // #1348 test seam (advisor decision 1348.1): bind an outside profile, possibly null, for
+    // the scope. The scope keeps it: the generation bind above leaves it unchanged. Every
+    // other scope keeps the fixture's own profile, the default.
+    void bind(const intake::Scope &scope, std::shared_ptr<const intake::StartupProfile> profile) {
+        outside.insert(key(scope));
+        bindings[key(scope)] = std::move(profile);
+    }
+
     std::shared_ptr<const intake::StartupProfile> select(const intake::Scope &scope,
                                                          const QByteArray &profile,
                                                          const QByteArray &contract) override {
@@ -352,6 +362,7 @@ class Registry final : public intake::StartupProfileRegistry {
     History &history;
     Live &live;
     std::map<QByteArray, std::shared_ptr<const intake::StartupProfile>> bindings;
+    QSet<QByteArray> outside;
 };
 
 // Enrollment grants (#815) bind the scope and the successor policy revision. The fixture
