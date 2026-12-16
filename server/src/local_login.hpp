@@ -12,7 +12,7 @@
 //   ready -> end_password_work -> AcceptedHandoff. A refusal decided off the writer is published
 //   from a refusal stage: accept_verified with a "not verified" payload (Q1).
 // - Replies (RC13, Q2): only finish_auth(refusal) with the one member of the refusal set, from
-//   the completion of an installation-comparing stage; never success (LA l.388-389). Every other
+//   the completion of an installation-comparing stage; never success (LA l.392-393). Every other
 //   end cancels Q with no reply (`unavailable`). The internal categories stay separate.
 // - Threads: every member runs on the Qt owner (the writer owner of the auth host). Only the
 //   owner's private worker thread runs the password primitives and its PasswordLoginSource,
@@ -55,10 +55,10 @@ enum class Category : std::uint8_t {
 // (585.2 scope item 8), so tests can lower the desired cost.
 struct LoginOptions {
     PasswordHashingOptions hashing;
-    std::size_t slot_count = 64;         // LA l.192 registry slots
-    std::uint64_t deadline_ms = 30000;   // LA l.289 pipeline resource deadline (Q5)
-    std::int64_t freshness_ms = 300000;  // LA l.411 inclusive UTC age
-    std::uint64_t retention_ms = 300000; // LA l.413 elapsed retention cutoff
+    std::size_t slot_count = 64;         // LA l.196 registry slots
+    std::uint64_t deadline_ms = 30000;   // LA l.293 pipeline resource deadline (Q5)
+    std::int64_t freshness_ms = 300000;  // LA l.415 inclusive UTC age
+    std::uint64_t retention_ms = 300000; // LA l.417 elapsed retention cutoff
     std::chrono::milliseconds wake{20}; // bounded wake: worker cell waits, owner status checks (Q5)
 };
 
@@ -76,7 +76,7 @@ class AcceptedLogin final {
     AcceptedLogin(const AcceptedLogin &) = delete;
     AcceptedLogin &operator=(const AcceptedLogin &) = delete;
     auth::AuthRequestHandle &request() noexcept;
-    std::string_view attempt_ref() const noexcept; // nonsecret correlation only (LA l.161)
+    std::string_view attempt_ref() const noexcept; // nonsecret correlation only (LA l.165)
 
   private:
     friend class LocalLoginOwner;
@@ -135,14 +135,14 @@ class LocalLoginOwner final : public auth::AuthStageDispatcher {
     // LA cancel/shutdown (l.132): ends every live Q, abandons the bridge cell, admits nothing new.
     void shutdown();
 
-    // LA l.149, §5 (Q4): reserves `login` for `work` after membership, request liveness, the
+    // LA l.153, §5 (Q4): reserves `login` for `work` after membership, request liveness, the
     // attempt, the full current facts against its lineage, access, UTC freshness and elapsed
     // retention. `current` and both times come from the caller's own current stage (#262).
     std::variant<MintReservation, Category>
     with_accepted(AcceptedLogin &login, std::uint64_t work, std::string_view attempt_ref,
                   const CompleteLocalCredentialFacts &current, std::optional<std::int64_t> utc_ms,
                   std::optional<std::uint64_t> elapsed_ns);
-    // LA l.150, settlement table l.436-442: committed consumes, outcome_unknown poisons, a known
+    // LA l.154, settlement table l.440-446: committed consumes, outcome_unknown poisons, a known
     // rollback or not_started releases only while the request is live. A stale or foreign
     // reservation settles nothing.
     void settle_mint(const MintReservation &, const SqliteWorkResult &);

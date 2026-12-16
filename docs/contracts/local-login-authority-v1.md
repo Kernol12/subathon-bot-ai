@@ -8,6 +8,10 @@ ACCESSTEST-008; no header, test, native call, login, HTTP route, schema or publi
 proof. Review/check receipts are recorded in [PR113](https://github.com/Kernol12/subathon-bot-ai/pull/113)
 and the [task brief](https://github.com/Kernol12/subathon-bot-ai/blob/f674131464b5907be0ec390b40bd1d1436e36c7e/docs/tasks/EPIC-006/ACCESSCONTRACT-001.md).
 
+Status (ACCESS-008, #585): the sign_in owner is implemented in `server/src/local_login.hpp`
+and `.cpp`; its rows are `tests/qt/access_008` (CI label `access-008`). The
+[host-reference map](#host-boundary-references) below names the shipped host surfaces.
+
 Import [password logical/API v1](password-hashing-api-v1.md), including the
 [logical byte/cost rules](password-hashing-v1.md), [supplier v1](session-resolution-v1.md)
 §§3–4, [lifecycle v1](session-lifecycle-v1.md),

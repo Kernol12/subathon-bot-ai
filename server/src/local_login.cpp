@@ -116,7 +116,7 @@ struct Bridge {
     std::atomic<bool> native_held{false};
     PasswordCredentialRead read;
     PasswordLoginCheck check = PasswordLoginCheck::unavailable;
-    PasswordCredential proof; // owned copies of the verified proof (LA l.481-484)
+    PasswordCredential proof; // owned copies of the verified proof (LA l.485-488)
     std::string proof_attempt;
     template <class F> void answer(F f) {
         {
@@ -213,7 +213,7 @@ class Source final : public PasswordLoginSource {
     Source(std::shared_ptr<Bridge> b, Ask ask, std::string account, std::chrono::milliseconds wake)
         : bridge_(std::move(b)), ask_(std::move(ask)), account_(std::move(account)), wake_(wake) {}
     PasswordCredentialRead read_current(std::string_view account) override {
-        if (account != account_) // never a substituted account (LA l.466-469)
+        if (account != account_) // never a substituted account (LA l.470-473)
             return {};
         ask_(Tag::read, StageKind::upgrade_read);
         if (!bridge_->wait(wake_))
@@ -446,7 +446,7 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
                 end(*f, Category::cancelled);
             else if (!now || *now < f->admitted_ns ||
                      *now - f->admitted_ns >= options.deadline_ms * ns_per_ms)
-                end(*f, Category::unavailable); // LA l.289, LA31
+                end(*f, Category::unavailable); // LA l.293, LA31
             any = any || !f->over;
         }
         if (!any)
@@ -877,7 +877,7 @@ void LocalLoginOwner::settle_mint(const MintReservation &r, const SqliteWorkResu
     } else if (w.transaction == TransactionOutcome::outcome_unknown) {
         a.validity = Validity::poisoned;
     } else {
-        a.mint = Mint::available; // LA l.439-440: released only while the entry stays live
+        a.mint = Mint::available; // LA l.443-444: released only while the entry stays live
         if (a.validity != Validity::live)
             Impl::invalidate(*f);
     }
