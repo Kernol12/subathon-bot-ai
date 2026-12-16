@@ -506,8 +506,9 @@ when they are otherwise eligible.
 For any refused cleanup command under "Temporary files" in
 [the workflow](AGENT_WORKFLOW.md), stop that cleanup, leave its target in place,
 record the exact refusal, preserve the evidence and escalate in the next digest.
-No session retries or takes over the command. Continue otherwise authorized work
-without parking the task for this refusal.
+No session retries or takes over the command. Only a refusal by Git itself may be
+followed by the forced command that "Leftovers of finished reviews" there allows.
+Continue otherwise authorized work without parking the task for this refusal.
 
 Apply "Refused steps" under "Roles and providers — Claude default" in
 "Standing owner rules" below. When a Claude runner refuses a command,
@@ -1083,7 +1084,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   applies in place of parking: for any refused cleanup command under "Temporary
   files", stop that cleanup, leave its target in place, record the exact refusal,
   preserve the evidence and escalate in the next digest. No session retries or
-  takes over the command. Continue otherwise authorized work without parking the
+  takes over the command, except as "Leftovers of finished reviews" in
+  [the workflow](AGENT_WORKFLOW.md) allows after a refusal by Git itself. Continue otherwise authorized work without parking the
   task for this refusal. A refused
   step is not a usage limit and is
   never resumed by the hourly attempt. A refused Codex review leaves its gate
