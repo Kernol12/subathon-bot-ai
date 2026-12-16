@@ -312,9 +312,10 @@ void stage(V27Store &s, id::SqlIdentityProducers &p, std::shared_ptr<CurrentSess
         commit ? session.commit() : session.rollback();
         return 1;
     });
-    require(r.transaction ==
-                    (commit ? TransactionOutcome::committed : TransactionOutcome::rolled_back) &&
-                r.error == WorkError::none,
+    // The writer settles a body's own rollback as {rolled_back, not_committed}.
+    require(commit ? r.transaction == TransactionOutcome::committed && r.error == WorkError::none
+                   : r.transaction == TransactionOutcome::rolled_back &&
+                         r.error == WorkError::not_committed,
             "Setup: the execution ends as the stage asks");
 }
 // Setup by plain SQL or the permission store, independent of the producers under test.
