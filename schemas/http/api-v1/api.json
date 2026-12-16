@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 4; authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress read and timer lifecycle families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 4; authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress read, timer lifecycle and owner setup families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -353,6 +353,62 @@
           "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
           "431": {"$ref": "#/components/responses/HeaderTooLarge"},
           "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/owner-setup": {
+      "post": {
+        "operationId": "completeOwnerSetup",
+        "summary": "Redeem the console setup code and create the initial owner",
+        "description": "Public, capability api.owner-setup.v1, IE M1 initial_owner. Not a section 5 command: no operation_id or expected_revision. Rules in docs/contracts/http-api-owner-setup-v1.md: the route's own JSON scan row (section 2), success with the 8 recovery codes shown once and no session (section 3), and every refusal or unavailability as 503 unavailable, causes indistinguishable on purpose (section 4, advisor 974.1).",
+        "security": [],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"$ref": "#/components/schemas/OwnerSetupRequest"}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed initial owner. The recovery codes are shown once and never sent again; no Set-Cookie, session, account reference or username.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/OwnerSetupResult"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {
+            "description": "Only POST is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowPost"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
         }
       }
     }
@@ -893,7 +949,9 @@
         },
         "required": ["disposition"],
         "additionalProperties": false
-      }
+      },
+      "OwnerSetupRequest": {"not": {}},
+      "OwnerSetupResult": {"not": {}}
     },
     "parameters": {
       "CorrelationId": {
