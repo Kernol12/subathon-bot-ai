@@ -863,6 +863,16 @@ if(SUBATHON_BUILD_CONFIG_1305_TESTS)
     add_subdirectory(config_1305)
 endif()
 
+# CONFIG server-file revision 2 (#1417, default OFF; the CI qt job turns it on): F01-F15 and
+# the operator message rows M01-M03.
+option(SUBATHON_BUILD_CONFIG_1417_TESTS "Build the CONFIG server-file revision 2 suite" OFF)
+if(SUBATHON_BUILD_CONFIG_1417_TESTS)
+    if(NOT TARGET subathon_server_file_configuration OR NOT TARGET subathon_sqlite_v23_rebuild_support)
+        message(FATAL_ERROR "CONFIG-1417 tests need the Qt SQL account-session libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(config_1417)
+endif()
+
 # STREAMELEMENTS-004 (#374, default OFF; the CI qt job turns it on): row E32, the refusal of
 # the cut import and catch-up (#1303).
 option(SUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS "Build the STREAMELEMENTS-004 history refusal suite" OFF)
