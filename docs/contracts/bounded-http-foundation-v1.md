@@ -2,8 +2,9 @@
 
 Revision R4 comprises corrections 1–18, implemented in API-016 and reviewed in
 [PR #664](https://github.com/Kernol12/subathon-bot-ai/pull/664), correction 19
-(API-024, #685), correction 20 (SESSION-012, #606) and correction 21 (#1338,
-public reply profile and route pool, §3 and §5). The #664 record covers
+(API-024, #685), correction 20 (SESSION-012, #606), correction 21 (#1338,
+public reply profile and route pool, §3 and §5) and correction 22 (#1290,
+AUTH-route refusal reply, §5). The #664 record covers
 the source/interface, allocation inventory, artifact/recipe/gate and selected Linux
 CI evidence. First-party declarations and the reviewed baseline remain unchanged.
 This evidence establishes no release, platform or security verification.
@@ -1066,6 +1067,16 @@ route) gets one public reply: status 503, close, no_store, json and nosniff, bod
 `{"code":"unavailable","correlation_id":null}` (44 bytes), no correlation. If that
 reservation or its fill or commit fails, the host closes without output, as before.
 The four internal routes keep their close.
+
+Correction 22 (#1290), AUTH-route refusal. An AUTH (account) route is a host public
+route in the sense of the paragraph above. A request admitted on an AUTH route that
+host admission refuses, including a host-auth continuation that answers unavailable
+(host-auth-continuations-v1, changed or unknown policy), gets exactly that public
+reply: status 503, close, no_store, json and nosniff, body
+`{"code":"unavailable","correlation_id":null}` (44 bytes), no correlation. The host
+writes it in `ready`, and the connection closes. If that reservation or its fill or
+commit fails, the host closes without output. This is compatible growth: one more case
+of an existing reply, with no new status, header, profile or SDK function.
 
 Only SUCCESSFUL reserve_reply consumes its response right. reserve_reply atomically reserves one W slot plus 128 node metadata and the
 once-only response right before rendering the header. Body fill borrows precisely
