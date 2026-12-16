@@ -67,7 +67,8 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   builds use `make -j4`; the sealed recipe in `tools/native_websocket_ci.py` keeps its
   own `--parallel 2`. Every `ctest` call in the `qt` job runs four tests at a time
   (`CTEST_PARALLEL_LEVEL`, #1300).
-- Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0, ICU
+- Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0
+  (qtbase, qttools, qtdeclarative and the qtwebsockets add-on of the same build, #1347), ICU
   and libsodium archives and the Node.js 26.15.0 tarball by SHA-256, the `web` job's
   npm packages by `web/overlay/package-lock.json` (the Chromium headless shell is the
   build that the locked Playwright version names), Boost 1.83 headers by package version, and the

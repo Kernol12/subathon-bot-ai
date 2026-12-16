@@ -49,9 +49,12 @@ struct GuardedRegistration {
 };
 // API-014 (GE G4): the console invocation an admitted console original checks at every later
 // use, in place of a SESSION-010 pin. The console adapter ends it at invocation end, sink loss,
-// entitlement revocation or stop.
+// entitlement revocation or stop. Identity C4/C5 (#245): the adapter's sink, written at most
+// once through finish_console; null for the simulated scope, which never publishes.
 struct ConsoleInvocation {
     std::atomic<bool> live{true};
+    std::shared_ptr<ConsoleSink> sink;
+    std::atomic<bool> written{false};
 };
 // One registered purpose (C:144-156): its dispatcher, its compiled stage kinds read once at
 // binding (RC20), and its registration generation's revocation (C:183-191).
