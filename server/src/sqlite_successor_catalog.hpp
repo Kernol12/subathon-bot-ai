@@ -52,6 +52,10 @@ inline constexpr SuccessorIdentity rules007_v25_identity{
 inline constexpr SuccessorIdentity acct012_v26_identity{
     26, "contribution-settlement-admission-v1",
     "2a7009e5e3c586d44c409550d6c756455dae75d8eedd8501d6e0edb5dcbe3d9a"};
+// ACCESS-001a (#1387): the v27 entry, docs/contracts/identity-storage-v1.md (1387.1).
+inline constexpr SuccessorIdentity access001a_v27_identity{
+    27, "identity-enrollment-storage-v1",
+    "1dc0fef2b6428899c71bfa37d56135b22858591fb18581cb300bde62e851e61e"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.
