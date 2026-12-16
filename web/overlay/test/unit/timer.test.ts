@@ -118,6 +118,8 @@ describe('timer page', () => {
     ['lifecycle "paused"', body({ lifecycle: 'paused' })],
     ['phase null while active', body({ phase: null })],
     ['a duplicate pause reason', body({ pause_reasons: ['manual', 'manual'] })],
+    // TimerLifecycleState §2 lists the reasons in a fixed order; unique is not enough.
+    ['pause reasons out of contract order', body({ pause_reasons: ['schedule', 'manual'] })],
   ])('T10 a body with %s is visibly unavailable', async (_name, malformed) => {
     expect(parseTimer(malformed)).toBeNull();
     expect(shown(await pollTimer(malformed))).toBe('unavailable');

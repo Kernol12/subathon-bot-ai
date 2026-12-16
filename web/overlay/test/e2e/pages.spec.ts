@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The Playwright rows of 451.1: T02 and P01 (one render per built page), C01 (the 1 s
 // cadence), C02 (request shape and header), C06 (fragment read) and C08 (no subresource,
-// referrer meta). Each test serves a tracked output/ page and the fake poll answers on
+// referrer meta), plus C03 for a redirect, which only a real Fetch can show (R451-2).
+// Each test serves a tracked output/ page and the fake poll answers on
 // one synthetic origin through page.route; page.clock drives time.
-import { expect, test, type Page, type Request } from '@playwright/test';
+import { expect, test, type Page, type Request, type Route } from '@playwright/test';
 
 const origin = 'https://overlay.test';
 const fragment = '#credential=overlay-test-credential';
@@ -17,8 +18,8 @@ const pages = {
 };
 
 // Opens one built page with the fake clock paused (it moves only through runFor) and
-// returns every request the page makes.
-async function open(page: Page, name: keyof typeof pages, hash: string) {
+// returns every request the page makes. `answer` answers each poll (default: 200).
+async function open(page: Page, name: keyof typeof pages, hash: string, answer?: (route: Route) => Promise<void>) {
   const served = pages[name];
   const requests: Request[] = [];
   page.on('request', (request) => requests.push(request));
@@ -30,7 +31,7 @@ async function open(page: Page, name: keyof typeof pages, hash: string) {
     if (url === `${origin}/overlay/${name}`)
       return route.fulfill({ path: served.file, contentType: 'text/html; charset=utf-8' });
     if (url === `${origin}${served.read}`)
-      return route.fulfill({ status: 200, contentType: 'application/json', body: served.body });
+      return answer ? answer(route) : route.fulfill({ status: 200, contentType: 'application/json', body: served.body });
     return route.abort();
   });
   await page.goto(`${origin}/overlay/${name}${hash}`);
@@ -120,3 +121,21 @@ for (const name of ['timer', 'progress'] as const) {
     await expect(referrer).toHaveAttribute('content', 'no-referrer');
   });
 }
+
+test('C03 a redirect is unavailable at once and is never followed', async ({ page }) => {
+  let polls = 0;
+  const { requests } = await open(page, 'timer', fragment, (route) =>
+    ++polls === 1
+      ? route.fulfill({ status: 200, contentType: 'application/json', body: L02 })
+      : route.fulfill({ status: 302, headers: { location: `${origin}/elsewhere` } }),
+  );
+  await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
+  await page.clock.runFor(1000);
+  await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'unavailable');
+  await expect(page.locator('#digits')).toHaveText('');
+  expect(requests.map((r) => [r.resourceType(), r.url()])).toStrictEqual([
+    ['document', `${origin}/overlay/timer`],
+    ['fetch', `${origin}/api/v1/timer`],
+    ['fetch', `${origin}/api/v1/timer`],
+  ]);
+});

@@ -66,7 +66,7 @@ describe('poll', () => {
           headers: { Authorization: `Bearer ${credential}` },
           cache: 'no-store',
           credentials: 'omit',
-          redirect: 'error',
+          redirect: 'manual',
           referrerPolicy: 'no-referrer',
           signal: expect.any(AbortSignal),
         },
@@ -77,6 +77,7 @@ describe('poll', () => {
   test.each([
     ['503/unavailable', unavailable503],
     ['403', { status: 403, body: '{"code":"not_authorized","correlation_id":null}' }],
+    ['redirect', 'redirect' as const],
   ])('C03 a %s answer is unavailable at once and hides the last values', async (_name, answer) => {
     expect(await kinds([ok(L02), answer, ok(L02)])).toStrictEqual(['shown', 'unavailable', 'shown']);
   });
@@ -90,6 +91,21 @@ describe('poll', () => {
     const errors = Array<Answer>(4).fill('network-error');
     expect(await kinds([ok(L02), ...errors, ok(L02)])).toStrictEqual([
       'shown', 'shown', 'shown', 'shown', 'unavailable', 'shown',
+    ]);
+  });
+
+  // Q4: the display stays for 3000 ms after the last 200 while every later poll fails in
+  // transport, so it is shown up to 3000 ms and unavailable from 3001 ms, between polls
+  // too, until the 200 at 5000 ms. A hung request fails when the next tick aborts it.
+  test.each(['network-error', 'hang'] as const)('C05 %s: the grace ends at 3000 ms after the last 200, between polls', async (failure) => {
+    const { poller } = await timerPoll([ok(L02), ...Array<Answer>(4).fill(failure), ok(L02)]);
+    const seen = [];
+    for (const t of [1, 1500, 2999, 3000, 3001, 3500, 3999, 4001, 4999, 5000]) {
+      await vi.advanceTimersByTimeAsync(t - Date.now());
+      seen.push(poller?.state.kind);
+    }
+    expect(seen).toStrictEqual([
+      'shown', 'shown', 'shown', 'shown', 'unavailable', 'unavailable', 'unavailable', 'unavailable', 'unavailable', 'shown',
     ]);
   });
 

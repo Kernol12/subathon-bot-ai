@@ -7,9 +7,9 @@ import { startPolling, type Fetcher, type Poller } from '../../src/poll';
 export const credential = 'overlay-test-credential';
 export const fragment = `#credential=${credential}`;
 
-// One scripted answer per request: a status with a body, a network error, or no answer
-// until the request is aborted.
-export type Answer = { status: number; body: string } | 'network-error' | 'hang';
+// One scripted answer per request: a status with a body, a network error, no answer
+// until the request is aborted, or a 302 redirect elsewhere.
+export type Answer = { status: number; body: string } | 'network-error' | 'hang' | 'redirect';
 export const ok = (body: string): Answer => ({ status: 200, body });
 
 export interface Call {
@@ -23,6 +23,15 @@ export function fakeServer(answer: (request: number) => Answer) {
     calls.push({ path, init });
     const a = answer(calls.length);
     if (a === 'network-error') return Promise.reject(new TypeError('network error'));
+    // A redirect as Fetch reports it for the request's redirect mode: `error` rejects
+    // like a network error, `manual` resolves to an opaque-redirect response with
+    // status 0. Following it would send the credential elsewhere; the fake refuses that.
+    if (a === 'redirect') {
+      if (init.redirect === 'error') return Promise.reject(new TypeError('redirect'));
+      if (init.redirect === 'manual')
+        return Promise.resolve({ status: 0, text: () => Promise.resolve('') });
+      return Promise.reject(new Error('the poll followed a redirect'));
+    }
     if (a === 'hang')
       return new Promise((_, reject) =>
         init.signal?.addEventListener('abort', () => reject(new DOMException('aborted'))),
