@@ -21,7 +21,7 @@ struct Asset {
     std::span<const std::byte> bytes;
 };
 
-// The pages of this build, in `targets` order; empty when built without overlay output.
+// The pages of this build, in `targets` order: the tracked web/overlay/output pages (#451).
 std::span<const Asset> built() noexcept;
 
 // GET of one target (reference-http-v1 §1 GET rules: no body, no Content-Type, else

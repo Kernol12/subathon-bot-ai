@@ -48,4 +48,5 @@ marker, no correlation, and `F(code)` is `{"code":"<code>","correlation_id":null
 | S03 | stale | built without overlay output; GET `/overlay/timer` | 503 J, F(unavailable) |
 | S04 | ref §1, D2 cut | POST `/overlay/timer` through the host | Listener 400 and close |
 | S05 | D11 | GET `/overlay/timer?k=00` through the host | Listener 400 and close; no page bytes |
+| S06 | #451 | `built()` of this build | two pages in `targets` order; bytes equal the tracked `web/overlay/output/timer.html` and `progress.html` |
 | M01 | API-02 (doc) | `docs/compatibility.md` | one row: desktop 0.1.0, server 0.1.0, api.v1; reviewer-checked, no test |

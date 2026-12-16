@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // API-004 (#284) rows S01-S03 (EXAMPLES.md): the overlay page server, pure. Synthetic pages
 // P1 and P2 stand in for a build's overlay output (the test-only substitute of built()).
+// Row S06 (#451) checks built() itself against the tracked web/overlay/output pages.
 // Each test compares the whole Reply: status, the full ordered header list and the body.
+#include <QFile>
 #include <QtTest>
 #include <subathon/server/overlay_assets.hpp>
 
@@ -51,6 +53,22 @@ class OverlayAssetsTests : public QObject {
     void S03_page_not_built_is_unavailable() {
         QCOMPARE(get({}, "/overlay/timer"),
                  render(503, json, R"({"code":"unavailable","correlation_id":null})"));
+    }
+    void S06_built_pages_are_the_tracked_output() {
+        const std::array<const char *, 2> files{"timer.html", "progress.html"};
+        const auto pages = oa::built();
+        QCOMPARE(pages.size(), files.size());
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            QFile tracked(QStringLiteral(SUBATHON_OVERLAY_OUTPUT_DIR "/") + files[i]);
+            QVERIFY(tracked.open(QIODevice::ReadOnly));
+            const QByteArray expected = tracked.readAll();
+            QVERIFY(!expected.isEmpty());
+            QCOMPARE(QByteArray::fromStdString(std::string(pages[i].target)),
+                     QByteArray::fromStdString(std::string(oa::targets[i])));
+            QCOMPARE(QByteArray(reinterpret_cast<const char *>(pages[i].bytes.data()),
+                                qsizetype(pages[i].bytes.size())),
+                     expected);
+        }
     }
 };
 
