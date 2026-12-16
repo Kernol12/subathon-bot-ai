@@ -7,7 +7,7 @@
 // A Deliver frame goes to streamelements_astro::ingest (#369) with its connection as the
 // generation and with journal(); nothing here credits, replays or reconstructs a missing tip.
 // Durable gap rows belong to #1351 (advisor decision 1348.1 S5); this session keeps in-memory
-// records only. Import and catch-up are cut: streamelements_history_refusal.hpp refuses them.
+// records only. Import and catch-up are cut: streamelements_intake_profile.hpp refuses them.
 // Contract: this header and tests/streamelements_004/EXAMPLES.md (advisor decisions 374.1 to
 // 374.3).
 //
