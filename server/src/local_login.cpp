@@ -92,6 +92,14 @@ Category category_of(PasswordHashingError e) {
         return Category::resource_refusal;
     return Category::unavailable;
 }
+// An ended Q by its cause: a cancel (no cause), disconnect or host stop is cancelled; any
+// other cause (a failed comparison, a gate) is unavailable.
+Category ended_as(const std::optional<auth::AuthFailure> &cause) {
+    return !cause || *cause == auth::AuthFailure::disconnected ||
+                   *cause == auth::AuthFailure::stopping
+               ? Category::cancelled
+               : Category::unavailable;
+}
 std::optional<std::int64_t> utc_now(auth::AuthExecution &e) {
     const auto clock = e.clock();
     if (!clock)
@@ -443,7 +451,7 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
                 continue;
             const auto now = sample(f->elapsed);
             if (!live(*f))
-                end(*f, Category::cancelled);
+                end(*f, f->q ? ended_as(f->q->status().cause) : Category::cancelled);
             else if (!now || *now < f->admitted_ns ||
                      *now - f->admitted_ns >= options.deadline_ms * ns_per_ms)
                 end(*f, Category::unavailable); // LA l.293, LA31
