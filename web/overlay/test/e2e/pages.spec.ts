@@ -243,6 +243,11 @@ test('K06 after a change no request carries a credential in its URL, referer or 
 // before the change, the document response is held for 1500 ms (a real polling tick)
 // and old-credential reads are answered 403. Playwright cannot evaluate in a page whose
 // reload is pending, so the old page reports its display through the console.
+// One common end of observation (R455-5, 455.3): after the release, the replacement
+// shows Running and then logs `K07 end`. Console events arrive in order, so every report
+// of the old page is in by then. The request and report lists are taken together at that
+// end and checked whole from the change on: no later snapshot exists for a request or
+// report to fall between.
 test('K07 timer: while the reload is held, the old page sends nothing and stays shown', async ({ page }) => {
   let changed = false;
   const { requests } = await open(page, 'timer', fragment, async (route) => {
@@ -272,18 +277,30 @@ test('K07 timer: while the reload is held, the old page sends nothing and stays 
   changed = true;
   const after = await changeFragment(page, requests, replaced);
   await page.waitForTimeout(1500);
-  // Every request since the change, whole: only the reload's document request.
+  // Within the held window, every request since the change: only the reload's document request.
   const sent = await Promise.all(after().map(async (r) => [r.resourceType(), r.method(), r.url(), (await r.allHeaders())['authorization']]));
   expect.soft(sent).toStrictEqual([['document', 'GET', `${origin}/overlay/timer`, undefined]]);
   expect(shown.length).toBeGreaterThanOrEqual(1);
   expect.soft(shown).toStrictEqual(shown.map(() => 'K07 shown Running'));
-  const from = after().length;
   release();
-  const reads = () => after().slice(from).filter((r) => r.resourceType() === 'fetch');
-  await expect.poll(() => reads().length).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => after().filter((r) => r.resourceType() === 'fetch').length).toBeGreaterThanOrEqual(1);
   await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
   await expect(page.locator('#label')).toHaveText('Running');
   expect((await page.evaluate(() => Date.now())) - start).toBeGreaterThanOrEqual(1500);
-  const authorizations = await Promise.all(reads().map(async (r) => [r.url(), (await r.allHeaders())['authorization']]));
-  expect(authorizations).toStrictEqual(authorizations.map(() => [`${origin}/api/v1/timer`, 'Bearer overlay-test-credential-2']));
+  // The end of observation: both lists are taken together once the marker is in.
+  await page.evaluate(() => console.log('K07 end'));
+  await expect.poll(() => shown.at(-1)).toBe('K07 end');
+  const ended = after();
+  const reports = shown.slice(0, -1);
+  // Every report of the old page up to the end: never `Unavailable`.
+  expect(reports.length).toBeGreaterThanOrEqual(1);
+  expect.soft(reports).toStrictEqual(reports.map(() => 'K07 shown Running'));
+  // Every request from the change to the end, whole: the reload's document request, then
+  // only reads with credential 2; none of any URL, method or query with credential 1.
+  const all = await Promise.all(ended.map(async (r) => [r.resourceType(), r.method(), r.url(), (await r.allHeaders())['authorization']]));
+  expect.soft(all.filter((request) => request[3] === 'Bearer overlay-test-credential')).toStrictEqual([]);
+  expect(all).toStrictEqual([
+    ['document', 'GET', `${origin}/overlay/timer`, undefined],
+    ...all.slice(1).map(() => ['fetch', 'GET', `${origin}/api/v1/timer`, 'Bearer overlay-test-credential-2']),
+  ]);
 });
