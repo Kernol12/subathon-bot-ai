@@ -93,6 +93,22 @@ never read as a missing slot: the affected roles stay `uncertain`, and the load 
 - The thread pre-check (`AuthorityPort::current`, same binding) only avoids needless I/O.
 - The binding is internal: it is never logged, returned or sent to Twitch.
 
+**Console authority** (#977; advisor 977.4 points 1 and 4, owner decision DR Part 2 A). This is a second authority
+kind beside the session path above, which is unchanged:
+- A console caller holds a `ConsoleOperator` (`console_operator.hpp`, #1375). A console adapter mints one only for an
+  invocation whose peer passed the IE C2 entitlement (`identity-enrollment-v1.md` §8: the peer's `SO_PEERCRED` uid
+  equals the server's effective uid), checked once per invocation before any request byte is read. It ends with the
+  invocation.
+- `submit_application` and the broadcaster `begin_authorization` have overloads that take it in place of a
+  `SessionBinding`. For them that entitlement is the authority: no `AuthorityPort` call, account, session or §10
+  decision is involved, and a console caller is never `denied`. #1303 cuts freshness, so the entitlement also takes
+  the place of fresh authentication in first setup and credential change (§4).
+- A console unit is staged without a `UnitAuthority` while the caller holds its `ConsoleOperator` for the whole call.
+  Its `committed` result carries no decision, as for every unit without authority (C333-STAGE).
+- Its audit fact names the fixed nonsecret `principal_ref` `console-operator` and `decision_ref`
+  `console-entitlement` (header `console_principal_ref` and `console_decision_ref`).
+- Everything else, including the refusal precedence without its `denied` step, is the session overload's.
+
 **Writer outcomes** (writer outcome matrix; 333.23 as clarified by 333.24 and refined by 333.26):
 
 | Writer completion | Result | Effect |
@@ -150,6 +166,9 @@ none for `stale`, `denied`, `not_started`, `rolled_back`, `writer_unavailable` o
   so none are checked. `submit_application` checks the callback before the probe (C333P2A-2).
 - **Single-flow admission.** A management flow refuses `store_failed` before any I/O while another flow is in flight, while a
   service unit is held, or while store-unavailable; its `AuthorityPort` pre-check comes first (`denied` before `store_failed`; PR §4; C333-5). Callbacks are admitted by §7 steps 3 and 5.
+- **Console caller** (#977). In first setup and credential change below, a console caller's authority is the
+  entitlement of §3 "Console authority" in place of fresh authentication, and it has no pre-check. Its callback URL
+  is the server file's `providers.twitch.installation_callback_url` (#1417), passed in the context by composition.
 
 **Probe.** Every submission first runs one probe of the submitted pair (spec l.486):
 1. **Client credentials** with the submitted pair (D2). A 200 must have a JSON object body with `access_token` a
@@ -243,6 +262,14 @@ single-use. Each attempt records the `SessionBinding`, operation, role, `Authori
 bound to a browser, because the desktop's system browser holds no application session (l.484). Remaining risk: a
 leaked authorize URL can link an attacker's account while the role is absent or under `replace_account`; the
 linked login is shown, and the identity and session checks apply.
+
+**Console-begun attempts** (#977; owner decision DR Parts 1 A and 2 A). An attempt begun through the console overload
+records the console authority (§3) in place of a `SessionBinding`, and it supersedes or is superseded like any other
+attempt of its role. The one-argument `complete_callback` is unchanged and decides from the attempt's recorded
+authority: at step 10 a recorded console authority passes without an `AuthorityPort` call, and at step 16 the unit is
+staged without a `UnitAuthority` and audited as in §3 "Console authority". An attempt with a recorded binding keeps
+steps 10 and 16 as written. The callback carries no caller authority of its own, so the TTL, the single-use state and
+the remaining risk above bound a console-begun attempt as they bound any other.
 
 **`complete_callback` order:**
 1. bounds;

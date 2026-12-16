@@ -7,6 +7,8 @@
 // twitch_authorization_records.hpp). The app-token lifecycle and sign-in are #965 (TWITCH-001b):
 // docs/contracts/twitch-authorization-app-token-sign-in-v1.md. Its members below are additive
 // declarations (965.2 C6); no slice-1 signature changes.
+// #977 (owner decision DR Part 2 A) adds the console-authority overloads and constants (state §3
+// "Console authority"), also additive.
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -17,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <subathon/server/connector_lifecycle.hpp>
+#include <subathon/server/console_operator.hpp>
 #include <subathon/server/session_resolution.hpp>
 #include <utility>
 #include <variant>
@@ -333,6 +336,9 @@ struct AuditFact {
     std::optional<GrantRole> role;
     AuditOutcome outcome{AuditOutcome::application_configured};
 };
+// #977 (state §3 "Console authority"): the fixed nonsecret references of a console unit's fact.
+inline constexpr std::string_view console_principal_ref = "console-operator";
+inline constexpr std::string_view console_decision_ref = "console-entitlement";
 class AuditPort {
   public:
     virtual ~AuditPort() = default;
@@ -400,6 +406,19 @@ class Authorization final {
     Outcome<CallbackResult>
     complete_callback(const CallbackQuery &,
                       std::optional<std::span<const unsigned char>> browser_binding);
+
+    // --- #977 console authority (state §3 "Console authority", §4, §7; owner DR Part 2 A) ---
+    // As the SessionBinding overloads above, with the invocation's ConsoleOperator as the
+    // authority: no AuthorityPort call and no freshness, never denied; the unit is staged
+    // without a UnitAuthority and its audit fact names console_principal_ref.
+    Outcome<ApplicationGuidance> submit_application(const ConsoleOperator &,
+                                                    std::string_view client_id,
+                                                    std::span<const unsigned char> secret,
+                                                    const ConnectorSetupContext &);
+    // The broadcaster role only (#1303 cuts the bot grant). The one-argument complete_callback
+    // completes this attempt under its recorded console authority (state §7).
+    Outcome<std::string> begin_authorization(const ConsoleOperator &, AuthorizationIntent,
+                                             const ConnectorSetupContext &);
 
   private:
     struct State;

@@ -1,10 +1,11 @@
-# HTTP API — v1, revision 7
+# HTTP API — v1, revision 8
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A, contract stage. Revision 1 (#987): K1, K3.
 Revision 2 (#995): K2 (§4.1). Revision 3 (#999): the K4 rows in §6 and §8 only. Revision 5 (#284, decision 284.1):
 §6 "Supported combinations", the §8 static web asset row and one §1 sentence. Revision 6 (#988, decision 988.1):
 the §6 `api.timer-lifecycle.v1` row and the §8 timer lifecycle row. Revision 7 (#974, decision 974.1): the §4 503
 row, the §6 `api.owner-setup.v1` row and the §8 owner setup row. Decisions 158.1–158.3. Identity `subathon.http-api.v1`.
+Revision 8 (#977, decision 977.4 point 9): the §8 console Twitch row under "Required surfaces that are not api.v1 HTTP families".
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -295,6 +296,7 @@ Required surfaces that are not api.v1 HTTP families:
 | Surface | Spec | Owner | Why not in api.v1 |
 | --- | --- | --- | --- |
 | Console issuance of the initial-owner setup code and of the owner-recovery reset | §10 | Server console (`issue_setup`, `issue_console_reset` in [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md)); network redemption is #974 and #975 | Host-only console issuer scope, never an HTTP route |
+| Console Twitch application setup and broadcaster link | §14 | Server console (`server/src/twitch_console.hpp`, #977); the HTTP family, browser callback route and bot or sign-in flows are its `after-mvp` follow-up | Host-only console authority (`twitch-authorization-state-v1.md` §3 "Console authority"), never an HTTP route in the MVP (#1303) |
 | Backup restoration | §16 | Server console, while the server is stopped (#989 records it) | No running HTTP server |
 | Inbound provider webhooks | §2, §14 | Each integration task | Provider-defined bodies; outside the client OpenAPI document |
 | Live state and resynchronization | §2 | CONTRACT-007 [#159](https://github.com/Kernol12/subathon-bot-ai/issues/159) | Separately versioned WebSocket schemas |
