@@ -9,14 +9,15 @@
 // a changed file needs a restart. Nothing here edits the file, and no client or connector
 // supplies or changes any value.
 //
-// FILE (revision 1): strict RFC 8259 JSON, UTF-8 without BOM, at most 262,144 bytes, nesting
-// depth at most 16 (the top-level object is depth 1). Every key below is required at its
-// level; every other key at any level is unknown_key. `null` is a value, not absence. No
-// default is filled in. Integers are JSON integer tokens (no fraction or exponent) within
-// the stated range. Decimals are JSON strings in core::parse_decimal grammar. Enum values are
-// the exact lower-case spellings listed.
+// FILE (revisions 1 and 2): strict RFC 8259 JSON, UTF-8 without BOM, at most 262,144 bytes,
+// nesting depth at most 16 (the top-level object is depth 1). Every key below is required at
+// its level unless marked "(revision 2, optional)": such a key may be absent in revision 2
+// and is unknown_key in revision 1. Every other key at any level is unknown_key. `null` is a
+// value, not absence. No default is filled in. Integers are JSON integer tokens (no fraction
+// or exponent) within the stated range. Decimals are JSON strings in core::parse_decimal
+// grammar. Enum values are the exact lower-case spellings listed.
 //   format            "subathon-server-file"
-//   revision          1
+//   revision          1 or 2
 //   currency          three letters A-Z: the subathon's one currency (S3)
 //   timer.timer_ref           string, 1-256 bytes
 //   timer.initial_main_ms     integer, 1 .. 2^63-1: absolute Main at the first Start
@@ -28,6 +29,17 @@
 //   providers.streamelements.settlement_policy
 //                             "accept_provider_settlement" | "require_settlement_review" |
 //                             "record_only"   (CY = A: the owner's file sets the first one)
+//   providers.streamelements.channel_id   (revision 2, optional)
+//                             string, 1-256 bytes, kept byte-exactly (no trimming, case
+//                             folding or shape check). Absent: StreamElements intake has no
+//                             configured channel (streamelements_astro_session.hpp l.163-164,
+//                             l.196)
+//   providers.twitch          (revision 2, optional) object; its only key is the one below.
+//                             Absent: as if installation_callback_url were absent
+//   providers.twitch.installation_callback_url   (revision 2, optional)
+//                             string, 1-2048 bytes, each byte 0x21-0x7E, "https://" and at
+//                             least one byte after it. #977 owns its meaning. Absent: #333's
+//                             callback_unconfigured (977.4 point 5)
 //   milestones.track_ref      string, 1-256 bytes
 //   milestones.targets[]      at most 4096 of { "milestone_ref": string 1-256 bytes,
 //                             "target_points": decimal string whose value times 1,000,000 is
@@ -67,11 +79,12 @@
 // NOT IN THE FILE: credentials, exchange rates, modifiers, chat, announcements, schedules,
 // downtime and disconnect policies, refund policies. Their keys are unknown_key.
 //
-// VERSION. digest = lower-case hex SHA-256 of the exact file bytes.
-//   R  = "server-file/1/" + digest            the configuration version: retained kind
-//        configuration, document = RCF1 of the rules with configuration_ref R
-//   R2 = "server-file/1/" + digest + "/file"  retained kind configuration, document = the
-//        exact file bytes; the per-source settings (#1103) resolve here
+// VERSION. digest = lower-case hex SHA-256 of the exact file bytes; n = the file's revision
+// (1 or 2).
+//   R  = "server-file/" + n + "/" + digest            the configuration version: retained
+//        kind configuration, document = RCF1 of the rules with configuration_ref R
+//   R2 = "server-file/" + n + "/" + digest + "/file"  retained kind configuration, document =
+//        the exact file bytes; the per-source settings (#1103) resolve here
 // Both are retained in ONE writer work the caller owns and commits (#1306 composes it).
 // Until that commit, and after a conflict or any writer failure, the file is unresolved:
 // Start finds no R. A credit keeps R as its receipt's arrival configuration_ref and as the
@@ -121,6 +134,8 @@ struct ServerFileConfiguration {
     core::SettlementPolicy streamelements_settlement;
     ServerFileMilestones milestones;
     core::RuleConfiguration rules;
+    std::optional<std::string> streamelements_channel_id;        // revision 2; absent: none
+    std::optional<std::string> twitch_installation_callback_url; // revision 2; absent: none
 };
 
 enum class ServerFileRefusal : std::uint8_t {
@@ -132,8 +147,8 @@ enum class ServerFileRefusal : std::uint8_t {
     missing_key = 4,       // a required key is absent
     invalid_value = 5,     // wrong type, unknown enum spelling, out of range, nonascending or
                            // duplicate targets, a delta target, a rule core refuses
-    unsupported_value = 6, // a known value this revision cuts: revision != 1, end_mode
-                           // "confirmation", a non-delta action, a calculation delta
+    unsupported_value = 6, // a known value this revision cuts: revision other than 1 or 2,
+                           // end_mode "confirmation", a non-delta action, a calculation delta
     retention_conflict = 7 // R or R2 already retained with other bytes
 };
 // Check order, the first failing step wins:
@@ -141,7 +156,7 @@ enum class ServerFileRefusal : std::uint8_t {
 //   3. syntax, where depth > 16 is resource_limit and every other fault invalid_syntax, the
 //      first in the bytes wins (empty path); 4. the top level is an object (else invalid_value,
 //      empty path), then format (missing_key, invalid_value), then revision (missing_key,
-//      invalid_value for a non-integer, unsupported_value for an integer other than 1);
+//      invalid_value for a non-integer, unsupported_value for an integer other than 1 or 2);
 //   5. unknown_key, 6. missing_key, 7. invalid_value (more than 4096 targets is
 //      resource_limit here), 8. unsupported_value: each over the whole file, keys taken in
 //      the order of the key table above, an object's own unknown and missing keys before its
@@ -175,6 +190,7 @@ retain_server_file(const SqliteWorkSession &session, const ServerFileConfigurati
 // its state was started with. nullopt: R equals `started_configuration_ref`, the policy
 // binds R. Otherwise ApplicationUnavailable{"configuration.changed-after-start"}: the file
 // changed after the first Start, and the input stays on the existing unavailable path.
+// #1417 (owner DR part 3, 1417.2): the reason `configuration.changed-after-start` is shown to operators as message id `configuration.changed_after_start`.
 [[nodiscard]] std::optional<ApplicationUnavailable>
 server_file_policy_check(const ServerFileConfiguration &file,
                          std::string_view started_configuration_ref);
@@ -216,7 +232,8 @@ class ServerFileTimerStartSource final : public TimerStartSource {
 //                                                              -> configuration_unavailable
 //   3. origin.provider is not byte-exactly "streamelements"   -> source_not_configured
 //   otherwise {providers.streamelements.settlement_policy, policy_ref = R2}.
-// origin.source_account is not consulted: revision 1 holds one StreamElements setting.
+// origin.source_account is not consulted: revisions 1 and 2 hold one StreamElements
+// settlement setting.
 // No provider other than StreamElements has a setting in revision 1, and none gets a default;
 // Twitch answers source_not_configured, and the Twitch caller does not consult this.
 // There is no started_configuration_ref check: D11 (server_file_policy_check above) already
