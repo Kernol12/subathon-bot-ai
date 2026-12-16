@@ -325,6 +325,7 @@ struct Execution final : AuthExecution, AuthDirectory, AuthCredentials {
                                    const CompleteLocalCredentialFacts &) override;
     std::optional<AuthFailure> guard();
     bool compare(const StoredInstallationFacts &);
+    bool compare_installation();
     AuthFailure fail();
 };
 // The supplied completion's publication scope: valid only inside complete (RC4).
@@ -690,6 +691,12 @@ AuthResult<DirectoryAnswer> Execution::resolve_original_username() {
         if (!same(*st.q->entry, *entry))
             return fail();
         account = entry->account_ref;
+    } else if (std::get<AccountSessionReadFailure>(answer) == AccountSessionReadFailure::missing) {
+        // RC7 item 6 (G1): a directory `missing` compares the installation as item 4 does.
+        st.compared = true;
+        if (!compare_installation())
+            return AuthFailure::unavailable;
+        st.installation_comparing = true;
     }
     return answer;
 }
@@ -709,7 +716,15 @@ AuthResult<BoundRead> Execution::read_bound_local_credential() {
     }
     if (std::get<AccountSessionReadFailure>(read) != AccountSessionReadFailure::missing)
         return fail(); // RC7, RC18: invalid_data/unavailable/resource_limit expose nothing
-    // RC7 item 4: the facade's own installation read in the same transaction (RC16).
+    if (!compare_installation()) // RC7 item 4
+        return AuthFailure::unavailable;
+    st.installation_comparing = true;
+    return BoundRead{AccountSessionReadFailure::missing};
+}
+// RC7 items 4 and 6: the facade's own installation read in the same transaction (RC16),
+// never exposed to the consumer. A non-value read or different facts fail Q (false); a throw
+// fails Q and propagates.
+bool Execution::compare_installation() {
     AccountSessionRead<StoredInstallationFacts> installation = AccountSessionReadFailure::missing;
     try {
         installation = unit.read_installation(st.s->installation);
@@ -718,10 +733,11 @@ AuthResult<BoundRead> Execution::read_bound_local_credential() {
         throw;
     }
     const auto *facts = std::get_if<StoredInstallationFacts>(&installation);
-    if (!facts || !compare(*facts))
-        return fail();
-    st.installation_comparing = true;
-    return BoundRead{AccountSessionReadFailure::missing};
+    if (!facts || !compare(*facts)) {
+        (void)fail();
+        return false;
+    }
+    return true;
 }
 AuthResult<LifecycleWriteResult>
 Execution::replace_bound_password_upgrade(const PasswordReplacement &proposal,
