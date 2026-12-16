@@ -1,7 +1,9 @@
-# HTTP API — owner setup v1, revision 1
+# HTTP API — owner setup v1, revision 2
 
 CONTRACT-006b ([#974](https://github.com/Kernol12/subathon-bot-ai/issues/974)), class
 careful, contract only, narrowed under #1303 (l.41, S2) and advisor decision 974.1.
+Revision 2 (#1414, advisor decision 1414.2): l.36, l.54, §5's first row and S06 follow
+http-api-v1 §1 (l.42–44) until #1339.
 Identity `subathon.http-api.owner-setup.v1`, a family of the api.v1 package
 ([manifest](../../schemas/http/api-v1/manifest.json),
 [OpenAPI document](../../schemas/http/api-v1/api.json)). Authority: specification v0.45
@@ -33,7 +35,7 @@ composes the program.
 roles and delegation (AUTH-07), invitation expiry and the invitation token, a distinct
 owner-exists refusal (974.1 Q1-B), a public owner-exists read (Q1-C), a distinct 403
 "setup refused" (Q2-B) and the http-api-v1 trim. No route is registered for them; an
-unlisted path is 404 (http-api-v1 §1).
+unlisted path is 404 (http-api-v1 §1); until #1339 the listener's fixed 400 and close.
 
 ## 1. Route, security and capability
 
@@ -51,8 +53,9 @@ unlisted path is 404 (http-api-v1 §1).
   (auth-route-lost-answers-v1 l.23; GE T4).
 - Capability `api.owner-setup.v1` (http-api-v1 §6). A server advertises it only after this
   family's implementation is accepted and while it is enabled. Disabled: 503/unavailable.
-- Other methods: 405/invalid_primitive with `Allow: POST`. HEAD and OPTIONS are not
-  handlers. No Set-Cookie, CORS permission or redirect is produced.
+- Other methods: 405/invalid_primitive with `Allow: POST`; until #1339 the listener's
+  fixed 400 and close (http-api-v1 §1). HEAD and OPTIONS are not handlers. No
+  Set-Cookie, CORS permission or redirect is produced.
 
 ## 2. Request: OwnerSetupRequest
 
@@ -156,7 +159,7 @@ the desktop does not ask whether an owner exists; it offers setup and login.
 
 | Observation | HTTP |
 | --- | --- |
-| Phases 1–3: unknown path, method, Accept, Content-Type or Encoding, correlation shape | http-api-v1 §4: 404/405/406/415/400 |
+| Phases 1–3: unknown path, method, Accept, Content-Type or Encoding, correlation shape | http-api-v1 §4: 404/405/406/415/400; until #1339 an unknown path or method gets the listener's fixed 400 and close (http-api-v1 §1) |
 | Header bounds; body over 4096 bytes; a token or decoded value over §2's bounds; any other reference scan bound | 431 or 413/resource_limit at the first excess, never a fitting prefix |
 | Invalid UTF-8, BOM or lone surrogate | 400/invalid_encoding |
 | JSON syntax, duplicate decoded key, trailing value | 400/invalid_json |
@@ -196,7 +199,7 @@ is the one §4 names. Code `0123456789abcdefghjkmnpqrs` is a valid lower-case se
 | S03 | Request missing `password`, or with an extra `trusted` member | 400/invalid_primitive (wire) |
 | S04 | Duplicate decoded key | 400/invalid_json (wire) |
 | S05 | JSON number as `setup_code`, or `null` as `username` | 400/invalid_primitive (wire) |
-| S06 | GET `/api/v1/owner-setup` | 405/invalid_primitive, `Allow: POST` (wire) |
+| S06 | GET `/api/v1/owner-setup` | 405/invalid_primitive, `Allow: POST` (wire); until #1339 the listener's fixed 400 and close (→1280) |
 | S07 | S01's body with `X-Subathon-CSRF: 2` | 403/not_authorized (wire) |
 | S08 | Password of 1025 decoded bytes (1025 × `a`, or 512 × `é` + `a`); `setup_code` of 257 bytes; `username` of 513 bytes | 413/resource_limit at the scan, before any job (GE ER15) (→1280) |
 | S09 | Code at `now = expiry` | 503/unavailable (IE E02; GE ER02) (→1280) |
