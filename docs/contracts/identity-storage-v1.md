@@ -88,6 +88,8 @@ Stored values that the #1401 producers generate (revision 1, advisor 1401.3 Q4):
 | --- | --- | --- |
 | D7 | Accounts, T1 | A new M1/M2 account's reference is P15's candidate: 64 lowercase hex characters (`0`–`9`, `a`–`f`) of 32 bytes from the system random source. |
 | D8 | T1 | P7 generates `binding_ref` and `revision_ref` for each row it inserts, each in D7's format and drawn separately. |
+| D9 | T2, T3, T5 | #1409: P9 draws a new T2 `revision_ref` at each transition and P13 one T3 `revision_ref`; P14 draws one `operation_ref` per bound execution (one stage body), shared by its appends. Each is in D7's format. |
+| D10 | T5 | #1409: `ordinal` is the installation's highest ordinal + 1 (1 for the first row); `utc_ms` is the stage UTC that the seam binds (1401.3 Q2); an empty actor, target or subject is stored as NULL. |
 
 ## 5. Schema objects and identity
 
