@@ -257,9 +257,10 @@ void is(const std::string &got, const std::string &want, const std::string &what
         if (probe != want)
             require(got != probe, (what + ": near miss '" + probe + "'").c_str());
 }
-// The five tables as whole text tokens; NULL reads as `NULL`.
+// The five tables as whole text tokens; NULL reads as `NULL` (hex(NULL) is '', hence the CASE).
 const QString t2_sql = "SELECT CAST(installation_ref AS TEXT),CAST(revision_ref AS TEXT),bootstrap,"
-                       "coalesce(hex(code_digest),'NULL'),coalesce(code_issued_utc_ms,'NULL'),"
+                       "CASE WHEN code_digest IS NULL THEN 'NULL' ELSE hex(code_digest) END,"
+                       "coalesce(code_issued_utc_ms,'NULL'),"
                        "coalesce(code_expires_utc_ms,'NULL') FROM "
                        "main.subathon_identity_enrollment_control";
 const QString t3_sql = "SELECT CAST(installation_ref AS TEXT),CAST(account_ref AS TEXT),generation,"
