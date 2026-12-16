@@ -159,6 +159,13 @@ if(BUILD_TESTING AND SUBATHON_BUILD_TWITCH_001C)
 elseif(TARGET Qt6::Core)
     find_package(Qt6 6.12 QUIET COMPONENTS Network)
 endif()
+# TWITCH-WS (#1347, owner decision DG = A): Qt WebSockets for the outbound WebSocket client port.
+# Required by its suite, optional otherwise.
+if(BUILD_TESTING AND SUBATHON_BUILD_TWITCH_WS)
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Core Network WebSockets)
+elseif(TARGET Qt6::Core)
+    find_package(Qt6 6.12 QUIET COMPONENTS WebSockets)
+endif()
 add_subdirectory(server EXCLUDE_FROM_ALL)
 # DESKTOP-001A: the desktop client and its Qt Quick shell build only for their own suite.
 if(BUILD_TESTING AND SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)

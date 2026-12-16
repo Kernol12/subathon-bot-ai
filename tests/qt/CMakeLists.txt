@@ -942,3 +942,12 @@ if(SUBATHON_BUILD_TWITCH_001C)
     endif()
     add_subdirectory(twitch_001c)
 endif()
+# TWITCH-WS (#1347, default OFF): the outbound TLS WebSocket client port's Qt WebSockets adapter
+# against an in-process TLS loopback peer; one CTest run per row of twitch_ws/EXAMPLES.md.
+option(SUBATHON_BUILD_TWITCH_WS "Build the TWITCH-WS WebSocket client suite" OFF)
+if(SUBATHON_BUILD_TWITCH_WS)
+    if(NOT TARGET subathon_websocket_client)
+        message(FATAL_ERROR "TWITCH-WS tests require Qt WebSockets (subathon_websocket_client)")
+    endif()
+    add_subdirectory(twitch_ws)
+endif()
