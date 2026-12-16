@@ -25,45 +25,45 @@ at a reason-1 key only that overflow's own replay matches.
 
 ## A. Live and history route and `AmountOverflow`
 
-For `AmountOverflow` and for a live or history `Item` with `facts.money`: `run_item` (`connector_intake_live.cpp:920–1030`);
+For `AmountOverflow` and for a live or history `Item` with `facts.money`: `run_item` (`connector_intake_live.cpp:922–1033`);
 history slots, which enter `run_item_units` directly (`connector_intake_history.cpp:593`); `run_phase(Phase::receipt)`
-(`connector_intake.hpp:206`), which reaches `receipt_unit` without `run_item`'s routing read (`connector_intake_live.cpp:650–651`),
+(`connector_intake.hpp:206`), which reaches `receipt_unit` without `run_item`'s routing read (`connector_intake_live.cpp:653–654`),
 so its probes are step 2b in `receipt_unit` and list B.3; and the overflow writer. The order is: route gates, owned-key
 probes, identity probe, cut and lane routing for a free key, then H4.
 
-1. Route gates, as today: live authority (`Action::live`, `connector_intake_live.cpp:927`, `denied`), source head and fence
-   (`:928–932`, `stale`), lane (`:933–935`, `stale`) and the profile/registry binding (`:966–977`, `stale`), all before
-   the bound-key branch (`:981`). An `AmountOverflow` passes the same authority, head/fence and lane read first
-   (`:927–935`: `denied`, `stale`, `stale` for a missing lane; R882C-37 (a)), then scope (`wrong_scope`; O12). History
+1. Route gates, as today: live authority (`Action::live`, `connector_intake_live.cpp:930`, `denied`), source head and fence
+   (`:931–935`, `stale`), lane (`:936–938`, `stale`) and the profile/registry binding (`:969–980`, `stale`), all before
+   the bound-key branch (`:984`). An `AmountOverflow` passes the same authority, head/fence and lane read first
+   (`:930–938`: `denied`, `stale`, `stale` for a missing lane; R882C-37 (a)), then scope (`wrong_scope`; O12). History
    slots pass their fence and lane checks inside `receipt_unit`.
-2. H6 owned-key probes, before any routing, so a replay survives a moved cut, a changed aggregate grant (`:997–1000`) and
-   any amount spelling (288.27, `connector_intake_live.cpp:978–980`); an admission that fails `same_admission` (A.2b) is
-   `conflict`, as shipped (`:433–441`; L7). Neither writes anything new:
+2. H6 owned-key probes, before any routing, so a replay survives a moved cut, a changed aggregate grant (`:1000–1003`) and
+   any amount spelling (288.27, `connector_intake_live.cpp:981–983`); an admission that fails `same_admission` (A.2b) is
+   `conflict`, as shipped (`:436–444`; L7). Neither writes anything new:
    a. A reason-1 row at the key: the same overflow identity with equal compared values → `exact_replay`; anything else
       (another identity, a differing value, a non-overflowing `Item`) → `conflict`, no write.
-   b. An intake entry at the key: an identified `Item` at a quarantine entry's key → `conflict` (`:981–983`, V288I-17).
+   b. An intake entry at the key: an identified `Item` at a quarantine entry's key → `conflict` (`:984–986`, V288I-17).
       Otherwise an `Item`, overflowing or not, leaves list A for `receipt_unit`'s retained-entry comparison
-      (`connector_intake_live.cpp:430–445`): every retained field byte for byte, and `same_admission` (`:433–435`): the
-      retained admission equals the current one from `classify` (`:414`), or the item is proof-dependent (`:421–422`) and
-      the retained admission is `audit_only`, as the proof guard's demotion (`:458–460`) retained it. Equal → its replay
+      (`connector_intake_live.cpp:433–448`): every retained field byte for byte, and `same_admission` (`:436–438`): the
+      retained admission equals the current one from `classify` (`:417`), or the item is proof-dependent (`:424–425`) and
+      the retained admission is `audit_only`, as the proof guard's demotion (`:461–463`) retained it. Equal → its replay
       with the original outcome and retained attempt (P9, P13, O15c, L6, L17); any other difference, including any other
       changed admission → `conflict`, no attempt or other write (P10, L7). An `AmountOverflow` → `conflict`, no write. No
       owned key opens a new write path.
 3. H6 identity probe, at a free key: the identity is held for overflow under another key → `conflict` for an `Item`
    (overflowing or not, whatever its routing would be) or an `AmountOverflow`; no receipt, credit or hold change (L4–L5).
-4. Free key only, the shipped routing (`connector_intake_live.cpp:997–1031`, `classify` `:179–198`, `:414`): an
-   aggregate-grant mismatch → `held`, no write (`:997–999`); a missing cut qualifier → `stale` (`:1009–1011`); before the
-   cut → `baseline_only`, an unknown relation → `unproved` (`:1024–1028`); a non-primary or aggregate lane, a
+4. Free key only, the shipped routing (`connector_intake_live.cpp:1000–1034`, `classify` `:179–198`, `:417`): an
+   aggregate-grant mismatch → `held`, no write (`:1000–1002`); a missing cut qualifier → `stale` (`:1012–1014`); before the
+   cut → `baseline_only`, an unknown relation → `unproved` (`:1027–1031`); a non-primary or aggregate lane, a
    non-individual award class, a non-member or unresolved history slot, or a confirmation → the existing audit-only,
-   confirmation-only or confirmation path, as shipped. Then, in `receipt_unit`: the live proof guard (`:446–461`), whose
+   confirmation-only or confirmation path, as shipped. Then, in `receipt_unit`: the live proof guard (`:449–464`), whose
    policy-revision mismatch is `held` with no write and whose verdict other than `proved` demotes to audit-only, as
-   shipped; and, for a creation-eligible item, `effective_conditions` (`:463–468`, `stale` or `unavailable`, no write).
+   shipped; and, for a creation-eligible item, `effective_conditions` (`:466–471`, `stale` or `unavailable`, no write).
    None of these gets a hold row, a registry key or a cap slot (spec l.150: only input that would have effects is held;
    L1–L3, L14; audit-only support skips H3, R882C-36 (b)). Only creation-eligible individual support continues.
    An `AmountOverflow` (R882C-37 (a); owner item I2: A, 882.14): a non-primary lane or an aggregate lane
-   (aggregate-grant mismatch) is refused, `held` without `hold`, no write, as `connector_intake_live.cpp:997–999`
+   (aggregate-grant mismatch) is refused, `held` without `hold`, no write, as `connector_intake_live.cpp:1000–1002`
    (L11–L12). A primary, non-aggregate lane continues with no cut check, a recorded exception: an `AmountOverflow`
-   carries no position, facts, evidence or normalized bytes for `qualify_live_item` (`:1009–1031`) and gains no provider
+   carries no position, facts, evidence or normalized bytes for `qualify_live_item` (`:1012–1034`) and gains no provider
    field, so it reaches step 5 whatever its relation to the cut and is held for review (H5), never credited
    automatically (L15–L16).
 5. H4 steps 1–4: raw amount bound (`limit_exceeded`), grammar over 512 bytes (`invalid_input`), overflow or not. A
@@ -132,14 +132,14 @@ Synthetic, as in main §6. "No hold" means no hold row, registry key or cap slot
 | L4 | main O1 (G held under K) | `Item` with G's identity before cut C, free key J | `conflict`, not `baseline_only`; no receipt | A.3 (882.9) |
 | L5 | main O1 (G held under K) | `Item` with G's identity on a non-primary lane, free key J | `conflict`, not audit-only; no receipt | A.3 (882.9) |
 | L6 | `Item` I admitted at K after cut C1; a new baseline moves the cut to C2 past I | I re-delivered identically at K | `exact_replay` with I's original outcome, not `baseline_only` | A.2b (288.27) |
-| L7 | `Item` I admitted at K on a primary lane as creation-eligible support (retained admission `creation_eligible_verified_support`); a policy revision makes that lane non-primary | I re-delivered identically at K | `conflict` (`classify` now gives `audit_only`, unequal to the retained admission, and I is not proof-dependent, `:421–422`); no attempt or write (`connector_intake_live.cpp:433–441`) | A.2b (R882C-38, V882C-12) |
+| L7 | `Item` I admitted at K on a primary lane as creation-eligible support (retained admission `creation_eligible_verified_support`); a policy revision makes that lane non-primary | I re-delivered identically at K | `conflict` (`classify` now gives `audit_only`, unequal to the retained admission, and I is not proof-dependent, `:424–425`); no attempt or write (`connector_intake_live.cpp:436–444`) | A.2b (R882C-38, V882C-12) |
 | L8 | a `recovery::admit` closure retained at K after the upgrade | the identical `recovery::admit` at K | `exact_replay` (`sqlite_connector_intake_receipt.cpp:597–611`); no hold or registry change | B.5 (R882C-35) |
 | L9 | an unidentified item quarantined at K after the upgrade | the identical `stage_quarantine` at K | `QuarantineStatus::exact_replay` (`sqlite_connector_intake.cpp:152–167`); no hold or registry change | C.5 (R882C-35) |
-| L10 | main P9's A at kA, its chain stopped after the receipt unit | the identical `Item` at kA | receipt `exact_replay`; the chain resumes its first unfinished unit as today (V288I-2, `connector_intake_live.cpp:750–757`) | A.2b (R882C-33) |
+| L10 | main P9's A at kA, its chain stopped after the receipt unit | the identical `Item` at kA | receipt `exact_replay`; the chain resumes its first unfinished unit as today (V288I-2, `connector_intake_live.cpp:753–760`) | A.2b (R882C-33) |
 | L11 | non-primary, non-aggregate live lane | `AmountOverflow` G (main O1's values), free key | `held` without `hold`; no hold row, registry key or cap slot | A.4 (R882C-37 (a)) |
 | L12 | aggregate live lane | `AmountOverflow` G (main O1's values), free key | `held` without `hold`; no hold row, registry key or cap slot | A.4 (R882C-37 (a)) |
 | L13 | main O1 (G held under K, primary lane); a policy revision makes that lane non-primary | G again under K, same values | `exact_replay`, `hold` overflow; one row | A.2a before A.4 |
-| L14 | live primary lane | individual support `Item`, no activity, non-empty disjointness proof, verdict `unproved`, valid 600-byte overflowing amount, ref (ns,"tx-7"), after the cut, free key | audit-only receipt (`held` without `hold`, `:458–460`, `:504–515`); no hold, no registry row | A.4 (R882C-39, R882C-36 (b)) |
+| L14 | live primary lane | individual support `Item`, no activity, non-empty disjointness proof, verdict `unproved`, valid 600-byte overflowing amount, ref (ns,"tx-7"), after the cut, free key | audit-only receipt (`held` without `hold`, `:461–463`, `:507–518`); no hold, no registry row | A.4 (R882C-39, R882C-36 (b)) |
 | L15 | primary, non-aggregate live lane, cut C; the profile's `qualify_live_item` answers `BeforeCut` for every input | `AmountOverflow` G (main O1's values), free key | `held`, `hold` overflow, as main O1; `qualify_live_item` is not called; no receipt; credit 0 | A.4 (I2: A, 882.14) |
 | L16 | primary, non-aggregate live lane; the profile has no `qualify_live_item` | `AmountOverflow` G (main O1's values), free key | `held`, `hold` overflow, as main O1, not `stale`; no receipt; credit 0 | A.4 (I2: A, 882.14) |
-| L17 | L14's `Item` retained at K with admission `audit_only` after the proof guard's demotion (`:458–460`) | the identical `Item` at K (`classify` again gives creation-eligible, proof-dependent, `:421–422`) | receipt `exact_replay` with the retained attempt (`same_admission`, `:433–435`, `:442–444`), not `conflict`; the validator is not called; no hold, registry row or other write | A.2b (V882C-12) |
+| L17 | L14's `Item` retained at K with admission `audit_only` after the proof guard's demotion (`:461–463`) | the identical `Item` at K (`classify` again gives creation-eligible, proof-dependent, `:424–425`) | receipt `exact_replay` with the retained attempt (`same_admission`, `:436–438`, `:445–447`), not `conflict`; the validator is not called; no hold, registry row or other write | A.2b (V882C-12) |

@@ -20,8 +20,8 @@ audit-only support is never held (H3). (b) Overflow of a final credited effect (
 production StreamElements `HoldOwner` wiring (`streamelements_astro.hpp:71–76`):
 [#1392](https://github.com/Kernol12/subathon-bot-ai/issues/1392), the first consumer (882.1 Q5 as amended by 371.6), mapping `submit` to `Item`,
 `retain_overflow` to `AmountOverflow`, and only `held` with `hold == numeric_overflow` (for `retain_overflow`) to `Status::held` (C882C-4).
-[#371](https://github.com/Kernol12/subathon-bot-ai/issues/371) supplies the pure capture it composes. (d) Step number, prefix, digest and budget (240.11): #882 joins the migration order after #240
-(882.1 Q0); a numbered rebind assigns them before the tests stage, and no tests or tracked SQL come before it.
+[#371](https://github.com/Kernol12/subathon-bot-ai/issues/371) supplies the pure capture it composes. (d) *Correction CD-3 (882.6 Q3):* step v28, ID `connector-intake-holds-v1` (draft name), on predecessor v27;
+owner DT = A (board.165) moved #882 ahead of #730, #221, #816, #240. The rebind is the PR's first commit; digest, prefix, seals and the fresh allowance are derived in code (successor-catalog K17).
 
 ## 2. Public header changes
 
@@ -46,11 +46,11 @@ using Command = std::variant<Baseline, OpenGap, BeginHistory, Item, Page, Inspec
 `sqlite_connector_intake.hpp`: `ManagedInput` gains a last member `ManagedKind kind`; `ManagedKind` wraps `{support, confirmation,
 readback_only}` and has no default constructor, so an omitted `kind` does not compile (never a silent `support`). Each construction's source:
 
-- `receipt_unit`, `connector_intake_live.cpp:470` (live and history items, creates receipts): `Item::kind`.
+- `receipt_unit`, `connector_intake_live.cpp:473` (live and history items, creates receipts): `Item::kind`.
 - `recovery::admit`'s caller (creates a receipt only on `missing`, `sqlite_connector_intake_receipt.cpp:616–617`, when no retained closure
   exists): the kind of the same observation it classified into `admission`, never a retained `recovery::Closure` or ARD1 detail (admission
   only, ambiguous for `audit_only`). A caller without that observation does not admit through recovery; storage never infers `kind`.
-- Rebuild sites `read_entry` (`connector_intake_live.cpp:274–284`) and the start attestation (`connector_intake_start.cpp:969–977`):
+- Rebuild sites `read_entry` (`connector_intake_live.cpp:274–284`) and the start attestation (`connector_intake_start.cpp:975–983`):
   `readback_only`. Their input reaches only `read_attempt`, `evidence_unit`, `select_evidence`, `stage_intake_disposition` and `Inspect`, none
   of which creates a receipt, so the registry never consults their kind.
 
@@ -73,7 +73,7 @@ same-receipt retry/conflict behavior applies").
 **H3 — registry and atomic hold.** `subathon_intake_payment_keys` holds one row per key: the first support intake carrying it after the step,
 a created receipt that is not audit-only or an overflow hold (882.1 Q2). Support is told from confirmation by `kind` at write time, never from
 `subathon_receipts` (no kind there). Audit-only support (`ManagedInput::admission == audit_only`, on every route, including the
-proof-guard demotion at `connector_intake_live.cpp:446–461`) skips H3 entirely: no registry probe, registry row or reason-0 hold row
+proof-guard demotion at `connector_intake_live.cpp:449–464`) skips H3 entirely: no registry probe, registry row or reason-0 hold row
 (owner item I, R882C-36 (b)); its reference neither holds a later receipt nor is held (PR examples E17, E18).
 
 - A created support receipt with a reference, unless audit-only, probes the registry by primary key (≤1 row): no row → insert the key row
@@ -82,10 +82,10 @@ proof-guard demotion at `connector_intake_live.cpp:446–461`) skips H3 entirely
 - B, a held receipt, keeps its own receipt ID. Creation-eligible without an anchored verified activity, it runs the units of any
   review-pending contribution whatever the catch-up mode: evidence creates its own contribution with review pending; capture retains its
   initial plan (spec l.135: "construct an inspectable plan"; l.140: "Arrival-time rules and modifiers govern pending contributions");
-  `review_pending` blocks dispatch (`connector_intake_live.cpp:621–622, 774–786`), so no application, applied effect or job follows (l.508:
+  `review_pending` blocks dispatch (`connector_intake_live.cpp:624–625, 777–789`), so no application, applied effect or job follows (l.508:
   "Automatic application still requires sufficient payment evidence, valuation, and duplicate checks"). The units, including a resumed
   `Phase::capture`, keep their statuses (`pending_review`, or `exact_replay` for a retained plan) with `hold` set; evidence never returns
-  `held`, or capture would be skipped (`:774–777`). Only the owner chain's final result reports `held`: after capture in place of
+  `held`, or capture would be skipped (`:777–780`). Only the owner chain's final result reports `held`: after capture in place of
   `pending_review` (R2), or after evidence in place of `linked` (R16; no capture runs). A `duplicate` replay stays `exact_replay` with `hold`
   set. Review (R15) decides B against the retained plan. The hold never links by payment reference: with an anchored activity the existing
   rule applies (`contribution_evidence.hpp:96`, `:114`: link or duplicate, no new contribution or credit) and B still gets the hold row.
@@ -93,7 +93,7 @@ proof-guard demotion at `connector_intake_live.cpp:446–461`) skips H3 entirely
 
 **H4 — overflow classification.** Steps 1–5 classify `AmountOverflow` and an `Item` with `facts.money`; their place among the other checks is
 list A of the [order file](connector-intake-holds-v1-order.md). No refusal writes. An `Item`'s arrival is `inputs.capture(item).arrival` (as
-`quarantine_live`, `connector_intake_live.cpp:884–886`; §2).
+`quarantine_live`, `connector_intake_live.cpp:887–889`; §2).
 
 1. More than 262144 bytes → `limit_exceeded`.
 2. Over 512 bytes only: the owner checks the exact-decimal-v1 l.46 grammar `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?` over every byte →
@@ -104,15 +104,15 @@ list A of the [order file](connector-intake-holds-v1-order.md). No refusal write
    there is no overflow. An `Item` continues on the ordinary path unchanged; an `AmountOverflow` is `invalid_input`.
 4. Only creation-eligible individual support and an `AmountOverflow` on a primary, non-aggregate lane get here; order list A.4 routes
    confirmation, aggregate, non-primary items as shipped (H2) and refuses an `AmountOverflow` on any other lane with no write
-   (`connector_intake_live.cpp:997–999`). *Exception (owner item I2: A, 882.14):* an `AmountOverflow` gets no cut check (it lacks the
+   (`connector_intake_live.cpp:1000–1002`). *Exception (owner item I2: A, 882.14):* an `AmountOverflow` gets no cut check (it lacks the
    inputs of `qualify_live_item`, and no provider field is added), so on a primary lane it is held for review (H5) even before the cut,
    never credited automatically; resolving it is #1132 (§1 (a)).
 5. A receipt already exists for the identity (receipts' unique identity index, ≤1 row). Under the receipt's own intake key, order list A.2b
    applies: a byte-identical input replays its original outcome (P9), any other `Item` is `conflict` with no attempt or write (P10), as today
-   (`connector_intake_live.cpp:430–445`). Under another key an `Item` takes the ordinary receipt path (a re-delivery there replays, O15c): a
+   (`connector_intake_live.cpp:433–448`). Under another key an `Item` takes the ordinary receipt path (a re-delivery there replays, O15c): a
    `conflict` attempt with the complete observation (receipt-intake-v1 ConflictRetains l.138) within `item_limit` 32768 and `document_limit`
    16384 (`sqlite_connector_intake_private.hpp:11–12`), else `ManagedStatus::intake_limit` (`sqlite_connector_intake_receipt.cpp:578–580`),
-   reported as `limit_exceeded` (`connector_intake_live.cpp:208–209`); it settles observed only, never valued (`:504–516`). An
+   reported as `limit_exceeded` (`connector_intake_live.cpp:208–209`); it settles observed only, never valued (`:507–519`). An
    `AmountOverflow` is `conflict`, no write. *Deviation:* it lacks normalized facts or capture for an attempt.
 
 **H5 — overflow row.** One row only: no receipt, contribution, plan, effect or job (l.150). It retains the identity, payment reference,
@@ -129,9 +129,9 @@ sites: (1) `stage_entry` (`sqlite_connector_intake_receipt.cpp:380`) in `admit_m
 history) and `recovery::admit`'s `missing` branch (`:616–617`); (2) the quarantine insert (`sqlite_connector_intake.cpp:238`) behind `prepare`
 (`:139`), for `stage_quarantine` (`:224`; `quarantine_live`, history `connector_intake_history.cpp:561`), `preflight_quarantine` (`:178`) and
 `detail::preflight_page_quarantines` (`:187`), each as `QuarantineStatus::conflict`. The UPDATEs (`sqlite_connector_intake.cpp:278`,
-`sqlite_connector_intake_receipt.cpp:929`) only change existing rows. Routing: `run_item`'s bound-key read (`connector_intake_live.cpp:942`)
+`sqlite_connector_intake_receipt.cpp:929`) only change existing rows. Routing: `run_item`'s bound-key read (`connector_intake_live.cpp:945`)
 probes in the same read; at a reason-1 key an overflowing `Item` takes the overflow path (replay or conflict below) and any other item ends
-`conflict`, no write, before the cut and unbound routes (`:1008–1031`). Its place in every writer's order is fixed by lists A–C of the [order
+`conflict`, no write, before the cut and unbound routes (`:1011–1034`). Its place in every writer's order is fixed by lists A–C of the [order
 file](connector-intake-holds-v1-order.md): an occupied key is `conflict` before any document limit (P6–P8). Overflow replay compares identity,
 payment reference, currency, `amount_length` and `amount_sha256`, never arrival (receipt-intake-v1 Reconnect, l.125–140, l.40–60): same key
 and equal values → `exact_replay` whatever the arrival, keeping the first arrival (holds have no attempt rows). Same key with another identity
@@ -152,16 +152,16 @@ The 512-byte head is a storage bound (H5), not a cap. Reason-0 rows (one per hel
 
 **H9 — results.** `IntakeResult::hold` is set on every result (unit, chain or `Inspect`) whose receipt has a reason-0 row (lookup by
 `receipt_id`) or whose key has a reason-1 row, except `denied` and `stale`; otherwise empty, also for today's other `held` results
-(audit-only, policy guard, quarantine). `Inspect { key }`, after its authority and fence checks (`connector_intake_live.cpp:1061–1068`),
-probes `subathon_intake_holds` first, in place of the `read_entry` at `:1069`: a reason-1 row returns `held`, `hold = numeric_overflow`, no
+(audit-only, policy guard, quarantine). `Inspect { key }`, after its authority and fence checks (`connector_intake_live.cpp:1064–1071`),
+probes `subathon_intake_holds` first, in place of the `read_entry` at `:1072`: a reason-1 row returns `held`, `hold = numeric_overflow`, no
 attempt, contribution or projection; otherwise today's entry result. B's `ContributionReview` preview shows `review_pending`; the reason in
 review is #1132 (882.2 point 2). The hold probe runs only after the path's authorization and fence checks pass, so no hold reaches an
-unauthorized reader; a later `run_phase` unit at a reason-1 key keeps today's `stale` (`connector_intake_live.cpp:656–658`) without `hold`.
+unauthorized reader; a later `run_phase` unit at a reason-1 key keeps today's `stale` (`connector_intake_live.cpp:659–661`) without `hold`.
 
 **H10 — upgrade, no retroactive hold.** The step adds empty tables and indexes only; no existing receipt is held or registered. The first
 support receipt with a key after the upgrade registers it; later repeats are held (882.1 Q4, 882.2 point 1; U2).
 
-## 4. Additive SQL design (no version number)
+## 4. Additive SQL design (step v28, CD-3)
 
 ```sql
 CREATE TABLE subathon_intake_holds(
@@ -222,21 +222,22 @@ CREATE TABLE subathon_intake_payment_keys(
 
 ## 5. Existing readers (first catalog review packet)
 
-R1–R16: [credential-removal-sql-v1.md](credential-removal-sql-v1.md) l.206–221; R17–R18: [repin-v26](credential-removal-repin-v26.md) D8. A head-gated
-reader appends the exact new head, never a range (`sqlite_successor_readers.hpp:8–13`); #730's v26, if first, is the base.
+R1–R16: [credential-removal-sql-v1.md](credential-removal-sql-v1.md) l.211–221; R17–R18: [repin-v26](credential-removal-repin-v26.md) D8. A head-gated reader appends
+the exact new head, never a range (`sqlite_successor_readers.hpp:8–13`). *Correction CD-1 (882.6 Q3):* the base is v27 (ACCESS-001a, #1387); the gates are those on main at the rebind, and two exact-head readers join (last row).
 
-| R | Reader | Gate on main | At the new head |
-| --- | --- | --- | --- |
-| R1 | `SqliteWriter::open` → `inspect_writer_catalog` | Sealed v22, v23 and list entries | New entry verified; forged row → `catalog_mismatch`; one past the list → `unsupported_version` |
-| R2 | Clock initial staging, `sqlite_application_bundle.cpp:92` | `verified_v22`, or routed heads 23–25 on an empty store (ruling 1296.1) | Unchanged: `invalid_statement`, no rows |
-| R3 | Plan finds and bundle audit, `sqlite_application_plans.cpp:444–446, 474–476`, `sqlite_application_bundle_access.cpp:305–307` | `verified_v23`, `verified_v24` or `verified_rules007` | The exact set gains the new head |
-| R4–R6 | `SqliteMigrationRunner::enqueue`; clock pre-open probe and guarded advance; `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` | Caller manifests above v22 refused; `clock_predecessor_version` 21; exact v22/v23 manifests | Unchanged refusals (`unsupported_version`, `invalid_manifest` as on main) |
-| R7 | `SqliteRateOverrideUnit`, `sqlite_rate_overrides.cpp:639–640` | `routed_successor`, `rate_sync_relation` | Both gain the new head (the step keeps the relation) |
-| R8–R13, R18 | Modifier `sqlite_modifier_activations.cpp:253`, refund `sqlite_financial_catalog.hpp:47`, milestone `sqlite_milestone_detail.hpp:188`, interruption `sqlite_milestone_interruption.cpp:126`, terminal `sqlite_terminal_partition.hpp:25`, review `contribution_review_journal.hpp:57`; R18 clock follow `sqlite_clock_follow.cpp:227` | `routed_successor` | Through `routed_successor`, as at the predecessor |
-| R14–R16 | API host start; credential repositories; account sessions and permission graph | v10 manifest exactly current; none | Unchanged refusal, results and bytes |
-| R17 | RULES-007 host, `rule_chain_host.cpp:638` | `verified_rules007` and RULES-007 step last | Set gains the new head; "last" accepts the new tail (as #730 D15–D17) |
-| — | Manifest readers `sqlite_contributions.cpp:483`, `contribution_review.cpp:135–157`, `contribution_review_journal.hpp:50–51` | Base-step expected schema | Unchanged; control proves extra objects are tolerated |
-| — | Direct SQL readers of receipt and intake tables (`sqlite_receipts.cpp`, `sqlite_connector_intake*.cpp`, `connector_intake_{live,history,start}.cpp`, `reference_intake.cpp`, `sqlite_reference_capture.cpp`, `sqlite_financial_refunds.cpp`) | Per their manifests | Unchanged SQL; one control each |
+| R | Reader (gate on main at the rebind) | At the new head |
+| --- | --- | --- |
+| R1 | `SqliteWriter::open` → `inspect_writer_catalog` | New entry verified; forged row → `catalog_mismatch`; one past the list → `unsupported_version` |
+| R2 | Clock initial staging, `sqlite_application_bundle.cpp:94–96` | *Correction CD-2 (882.6 Q3; sibling 1296.1 (c)):* through `routed_successor`: admitted on an empty store (1296.1 (b)), `invalid_statement` with no rows on a populated store |
+| R3 | Plan finds and bundle audit, set {23, 24, 25, 26, 27}: `sqlite_application_plans.cpp:448–452, 481–485`, `sqlite_application_bundle_access.cpp:306–310` | The exact set gains the new head |
+| R4–R6 | `SqliteMigrationRunner::enqueue`; clock pre-open probe and guarded advance; `inspect_v22_pre_open`, v23 donor inspection, `inspect_v23_pre_open` | Unchanged refusals (`unsupported_version`, `invalid_manifest` as on main) |
+| R7 | `SqliteRateOverrideUnit`, `sqlite_rate_overrides.cpp:639–640`: `routed_successor`, `rate_sync_relation` (`sqlite_successor_readers.hpp:14–21, 27–32`) | Both gain the new head (the step keeps the relation) |
+| R8–R13, R18 | Modifier `sqlite_modifier_activations.cpp:253`, refund `sqlite_financial_catalog.hpp:47`, milestone `sqlite_milestone_detail.hpp:188`, interruption `sqlite_milestone_interruption.cpp:126`, terminal `sqlite_terminal_partition.hpp:25`, review `contribution_review_journal.hpp:57`; R18 clock follow `sqlite_clock_follow.cpp:321` | Through `routed_successor`, as at the predecessor |
+| R14–R16 | API host start; credential repositories; account sessions and permission graph | Unchanged refusal, results and bytes |
+| R17 | RULES-007 host, `current_head` (`rule_chain_host.cpp:56–71`, a per-head branch; comment `rule_chain_state.hpp:397`) | Set gains the new head; "last" accepts the new tail (as #730 D15–D17) |
+| — | Manifest readers `sqlite_contributions.cpp:514`, `contribution_review.cpp:135–157`, `contribution_review_journal.hpp:50–51` | Unchanged; control proves extra objects are tolerated |
+| — | Direct SQL readers of receipt and intake tables (`sqlite_receipts.cpp`, `sqlite_connector_intake*.cpp`, `connector_intake_{live,history,start}.cpp`, `reference_intake.cpp`, `sqlite_reference_capture.cpp`, `sqlite_financial_refunds.cpp`) | Unchanged SQL; one control each |
+| CD-1 | `settlement_carriers` (`sqlite_row_values.cpp:251–255`, v26 side tables); the identity store's `v27()` gate (`identity_store.cpp:68–70`) | Each gains the new head exactly |
 
 ## 6. Examples
 
@@ -250,10 +251,10 @@ l.46). Results are intake statuses unless named attempts.
 | --- | --- | --- | --- | --- |
 | R1 | empty | A, ref (ns,"tx-1") | receipt `committed`, then the ordinary chain and its final status; registry row → A; no hold row | l.131–134 |
 | R2 | R1 | B, ref (ns,"tx-1") | `held`, hold r repeated; B has its own receipt ID and CID, review pending, initial plan retained; credit 0; A unchanged | 369.3, H3 |
-| R4 | R2 | B again under its own key, identical facts, new arrival | `exact_replay`, hold r repeated; retained attempt returned, no new attempt (`connector_intake_live.cpp:430–445`) | H6, H9 |
+| R4 | R2 | B again under its own key, identical facts, new arrival | `exact_replay`, hold r repeated; retained attempt returned, no new attempt (`connector_intake_live.cpp:433–448`) | H6, H9 |
 | R4b | R2 | B's identity and facts under a new key | `retry` attempt added; `exact_replay`, hold r repeated; still one hold row | H2, H9, receipt-intake-v1 |
 | R5 | R1 | A again, identical facts: own key; new key | own key: `exact_replay`, no new attempt; new key: `retry` attempt, `exact_replay`; no hold | H2 |
-| R6 | R1 | A with ref (ns,"tx-2"): own key; new key | own key: `conflict`, no attempt; new key: `conflict` attempt, settles observed only, `conflict`; no hold; registry unchanged | H2, `:504–516` |
+| R6 | R1 | A with ref (ns,"tx-2"): own key; new key | own key: `conflict`, no attempt; new key: `conflict` attempt, settles observed only, `conflict`; no hold; registry unchanged | H2, `:507–519` |
 | R7 | R1 | C in O′, ref (ns,"tx-1") | not held; registers its own key | 369.3, l.117 |
 | R9 | R1 | F, no ref | not held; no registry row | H1 |
 | R13 | R1 | confirmation X, ref (ns,"tx-1") | not held; existing confirmation path; registry unchanged | 882.1 Q1, l.129 |
@@ -287,7 +288,7 @@ l.46). Results are intake statuses unless named attempts.
 | O12 | empty | G's identity outside the selection's scope; G with no lane at the head's policy revision | `wrong_scope`; `stale`; no write | order list A.1 |
 | O15 | A received under kA | `Item` with A's identity, 600-byte overflowing amount: new key kZ; own key kA | kZ: `conflict` attempt with the complete observation, settles observed only; kA: `conflict`, no attempt; no hold row | H4 step 5, receipt-intake-v1 l.138 |
 | O15b | A received | `AmountOverflow` with A's identity | `conflict`; no write | H4 step 5 |
-| O15c | O15's kZ attempt retained | the identical `Item` re-delivered under kZ | `exact_replay` with the retained attempt; no new attempt, hold or registry change (`connector_intake_live.cpp:430–445`) | order list A.2b |
+| O15c | O15's kZ attempt retained | the identical `Item` re-delivered under kZ | `exact_replay` with the retained attempt; no new attempt, hold or registry change (`connector_intake_live.cpp:433–448`) | order list A.2b |
 | K1 | empty | `recovery::admit` (fresh), `audit_only`, kind `confirmation`, ref (ns,"tx-1"); then support A, same ref | receipt created, no registry row; A not held, registry → A | §2, H2 |
 | K2 | empty | `admit_managed` and `recovery::admit`, each with `readback_only`; `confirmation_only` + `support`; `creation_eligible_verified_support` + `confirmation` | each `conflict`; no write | §2 |
 | C1 | 256 overflow rows in the stream | another overflow | `quarantine_full`; no write | H7, 882.1 Q6 |
