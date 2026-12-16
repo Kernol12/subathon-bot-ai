@@ -1973,7 +1973,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-013$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 35694 || { echo "Expected exactly 35694 API-013 tests, found $count"; exit 1; }
+          test "$count" = 35699 || { echo "Expected exactly 35699 API-013 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success API-014 guarded enrollment acceptance (#603)
         # -j4: the runner's four cores, as API-013; one process per row.
