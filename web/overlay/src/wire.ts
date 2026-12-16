@@ -22,6 +22,9 @@ export interface ProgressState {
   deficitMicro: bigint;
   remainingMicro: bigint | null;
   interval: { earnedMicro: bigint; spanMicro: bigint } | null;
+  // Score and first target before the first completion (completed_count 0 with a next
+  // target), else null; scoreMicro < targetMicro always holds here.
+  beforeFirst: { scoreMicro: bigint; targetMicro: bigint } | null;
 }
 
 const signed64Max = (1n << 63n) - 1n;
@@ -136,14 +139,18 @@ export function parseProgress(body: string): ProgressState | null {
     'remaining_micro_points',
     'interval',
   ]);
-  if (o === null || !reference(o['track_ref']) || signed64(o['score_micro_points']) === null)
-    return null;
+  if (o === null || !reference(o['track_ref'])) return null;
+  const scoreMicro = signed64(o['score_micro_points']);
+  if (scoreMicro === null) return null;
   const milestones = o['milestones'];
   if (!Array.isArray(milestones) || milestones.length > 64) return null;
+  const targets: bigint[] = [];
   for (const m of milestones) {
     const entry = closed(m, ['milestone_ref', 'target_micro_points']);
     if (entry === null || !reference(entry['milestone_ref'])) return null;
-    if (signed64(entry['target_micro_points']) === null) return null;
+    const target = signed64(entry['target_micro_points']);
+    if (target === null) return null;
+    targets.push(target);
   }
   const count = integer(o['completed_count'], 0n, BigInt(milestones.length));
   const deficitMicro = unsigned64(o['deficit_micro_points']);
@@ -167,11 +174,20 @@ export function parseProgress(body: string): ProgressState | null {
     interval = { earnedMicro, spanMicro };
   }
   if ((completedCount > 0 && hasNext) !== (interval !== null)) return null;
+  // Before the first completion S < T: a valid state records the achievement first
+  // (milestone-progression-v1 §4, 451.4), so S >= T is refused like earned >= span.
+  let beforeFirst: ProgressState['beforeFirst'] = null;
+  const firstTarget = targets[0];
+  if (completedCount === 0 && firstTarget !== undefined) {
+    if (scoreMicro >= firstTarget) return null;
+    beforeFirst = { scoreMicro, targetMicro: firstTarget };
+  }
   return {
     milestoneCount: milestones.length,
     completedCount,
     deficitMicro,
     remainingMicro,
     interval,
+    beforeFirst,
   };
 }

@@ -187,17 +187,21 @@ function progressView(state) {
 		percentText: null,
 		remainingText: null
 	};
-	if (state.interval === null) return {
+	if (state.interval !== null) return intervalView(state.interval.earnedMicro, state.interval.spanMicro, remainingText);
+	const first = state.beforeFirst;
+	if (first !== null && first.targetMicro > 0n) return intervalView(first.scoreMicro > 0n ? first.scoreMicro : 0n, first.targetMicro, remainingText);
+	return {
 		layout: "no-origin",
 		fillPercent: null,
 		percentText: null,
 		remainingText
 	};
-	const { earnedMicro, spanMicro } = state.interval;
+}
+function intervalView(earned, span, remainingText) {
 	return {
 		layout: "interval",
-		fillPercent: fillWidth(earnedMicro, spanMicro),
-		percentText: formatPercent(earnedMicro, spanMicro),
+		fillPercent: fillWidth(earned, span),
+		percentText: formatPercent(earned, span),
 		remainingText
 	};
 }
@@ -245,13 +249,18 @@ function parseProgress(body) {
 		"remaining_micro_points",
 		"interval"
 	]);
-	if (o === null || !reference(o["track_ref"]) || signed64(o["score_micro_points"]) === null) return null;
+	if (o === null || !reference(o["track_ref"])) return null;
+	const scoreMicro = signed64(o["score_micro_points"]);
+	if (scoreMicro === null) return null;
 	const milestones = o["milestones"];
 	if (!Array.isArray(milestones) || milestones.length > 64) return null;
+	const targets = [];
 	for (const m of milestones) {
 		const entry = closed(m, ["milestone_ref", "target_micro_points"]);
 		if (entry === null || !reference(entry["milestone_ref"])) return null;
-		if (signed64(entry["target_micro_points"]) === null) return null;
+		const target = signed64(entry["target_micro_points"]);
+		if (target === null) return null;
+		targets.push(target);
 	}
 	const count = integer(o["completed_count"], 0n, BigInt(milestones.length));
 	const deficitMicro = unsigned64(o["deficit_micro_points"]);
@@ -275,12 +284,22 @@ function parseProgress(body) {
 		};
 	}
 	if ((completedCount > 0 && hasNext) !== (interval !== null)) return null;
+	let beforeFirst = null;
+	const firstTarget = targets[0];
+	if (completedCount === 0 && firstTarget !== void 0) {
+		if (scoreMicro >= firstTarget) return null;
+		beforeFirst = {
+			scoreMicro,
+			targetMicro: firstTarget
+		};
+	}
 	return {
 		milestoneCount: milestones.length,
 		completedCount,
 		deficitMicro,
 		remainingMicro,
-		interval
+		interval,
+		beforeFirst
 	};
 }
 // src/pages/progress.ts

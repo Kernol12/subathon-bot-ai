@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The progress page's view of one authoritative MilestoneProgress snapshot. Layouts
 // follow scene-bindings-conditions-timeline-v1 (interval, no-origin, empty, final);
-// the bar fills only from an exact interval fraction (spec l.273, l.294). Before the
-// first completion no fraction exists (milestone-progression-v1, "no numeric origin"),
-// so the bar stays empty and shows only the points still needed (451.1 Q5).
+// the bar fills from an exact interval fraction (spec l.273, l.294). Before the first
+// completion the core has no fraction; on this page only (owner decision DO,
+// milestone-progression-v1 §4) a first target T > 0 fills max(S,0)/T in the interval
+// layout, and T <= 0 keeps the no-origin layout with only the points still needed.
 import { formatPercent, formatPoints } from './format';
 import type { ProgressState } from './wire';
 
@@ -20,13 +21,23 @@ export function progressView(state: ProgressState): ProgressView {
     return { layout: 'empty', fillPercent: null, percentText: null, remainingText: null };
   if (state.completedCount === state.milestoneCount)
     return { layout: 'final', fillPercent: null, percentText: null, remainingText: null };
-  if (state.interval === null)
-    return { layout: 'no-origin', fillPercent: null, percentText: null, remainingText };
-  const { earnedMicro, spanMicro } = state.interval;
+  if (state.interval !== null)
+    return intervalView(state.interval.earnedMicro, state.interval.spanMicro, remainingText);
+  const first = state.beforeFirst;
+  if (first !== null && first.targetMicro > 0n) {
+    // S < T holds (wire refuses S >= T), so 0 <= max(S,0) < T.
+    const earned = first.scoreMicro > 0n ? first.scoreMicro : 0n;
+    return intervalView(earned, first.targetMicro, remainingText);
+  }
+  return { layout: 'no-origin', fillPercent: null, percentText: null, remainingText };
+}
+
+// The interval layout for 0 <= earned < span.
+function intervalView(earned: bigint, span: bigint, remainingText: string | null): ProgressView {
   return {
     layout: 'interval',
-    fillPercent: fillWidth(earnedMicro, spanMicro),
-    percentText: formatPercent(earnedMicro, spanMicro),
+    fillPercent: fillWidth(earned, span),
+    percentText: formatPercent(earned, span),
     remainingText,
   };
 }
