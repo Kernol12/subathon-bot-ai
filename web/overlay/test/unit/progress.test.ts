@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Rows P01-P09 (#451 scope report §4, 451.1). Bodies follow MilestoneProgress and its
-// examples M01-M05 (http-api-milestone-progress-v1 §2, §6: track 74, milestones 61 at
+// Rows P01-P15 (#451 scope report §4, 451.1, 451.4). Bodies follow MilestoneProgress and
+// its examples M01-M05 (http-api-milestone-progress-v1 §2, §6: track 74, milestones 61 at
 // 1000000000 and 62 at 2000000000 micro-points). Percent and points use 0 decimals,
 // half-to-even; points are micro-points / 1,000,000 (scene-bindings §"Permitted text
-// formats"). Before the first completion there is no fraction (milestone-progression-v1;
-// 451.1 Q5).
+// formats"). Before the first completion the page fills max(S,0)/T toward a first target
+// T > 0 and keeps the no-origin layout for T <= 0 (owner decision DO,
+// milestone-progression-v1 §4); a count-0 body with S >= T is refused (451.4).
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { PROGRESS_READ_PATH } from '../../src/constants';
 import { progressView } from '../../src/progress-view';
@@ -38,6 +39,15 @@ const M04 = body({
 const M05 = body({ score_micro_points: '0', milestones: [], completed_count: '0', remaining_micro_points: null, interval: null });
 const interval = (earned: string, span: string) =>
   body({ interval: { earned_micro_points: earned, span_micro_points: span } });
+// Before the first completion: first target `target`, second 2000000000, score `score`.
+const beforeFirst = (target: string, score: string, remaining: string) =>
+  body({
+    score_micro_points: score,
+    milestones: [{ milestone_ref: '61', target_micro_points: target }, two[1]],
+    completed_count: '0',
+    remaining_micro_points: remaining,
+    interval: null,
+  });
 
 function view(answer: string) {
   const state = parseProgress(answer);
@@ -53,8 +63,25 @@ describe('progress page', () => {
     expect(view(M04)).toStrictEqual({ layout: 'interval', fillPercent: '0', percentText: '0%', remainingText: '1200' });
   });
 
-  test('P03 M01 before the first completion: no fill, only the 750 points still needed', () => {
-    expect(view(M01)).toStrictEqual({ layout: 'no-origin', fillPercent: null, percentText: null, remainingText: '750' });
+  test('P03 M01 before the first completion fills 25% toward the first target', () => {
+    expect(view(M01)).toStrictEqual({ layout: 'interval', fillPercent: '25', percentText: '25%', remainingText: '750' });
+  });
+
+  // Before the first completion (owner decision DO): the fill is max(S,0)/T truncated to
+  // 4 decimals, the text half-to-even whole percent; T <= 0 keeps the no-origin layout.
+  test.each([
+    ['P10 a negative score fills 0', '1000000000', '-500000000', '1500000000', 'interval', '0', '0%', '1500'],
+    ['P11 a first target of 0 keeps no-origin', '0', '-250000000', '250000000', 'no-origin', null, null, '250'],
+    ['P12 a negative first target keeps no-origin', '-1000000000', '-1250000000', '250000000', 'no-origin', null, null, '250'],
+    ['P13 1/8 fills 12.5 and shows 12%', '1000000000', '125000000', '875000000', 'interval', '12.5', '12%', '875'],
+    ['P14 999999999/1000000000 is never full', '1000000000', '999999999', '1', 'interval', '99.9999', '100%', '0'],
+  ])('%s', (_name, target, score, remaining, layout, fill, text, points) => {
+    expect(view(beforeFirst(target, score, remaining))).toStrictEqual({
+      layout,
+      fillPercent: fill,
+      percentText: text,
+      remainingText: points,
+    });
   });
 
   test('P04 M03 all completed: final layout, no percentage', () => {
@@ -83,7 +110,13 @@ describe('progress page', () => {
   });
 
   test('P08 exact remaining points 9007199257', () => {
-    const answer = body({ completed_count: '0', remaining_micro_points: '9007199256500001', interval: null });
+    const answer = body({
+      score_micro_points: '0',
+      milestones: [{ milestone_ref: '61', target_micro_points: '9007199256500001' }],
+      completed_count: '0',
+      remaining_micro_points: '9007199256500001',
+      interval: null,
+    });
     expect(view(answer)?.remainingText).toBe('9007199257');
   });
 
@@ -106,6 +139,17 @@ describe('progress page', () => {
   ])('P09 a body with %s is visibly unavailable', async (_name, malformed) => {
     expect(parseProgress(malformed)).toBeNull();
     const poller = await poll(PROGRESS_READ_PATH, parseProgress, () => null, fakeServer(() => ok(malformed)).fetch);
+    expect(poller?.state).toStrictEqual({ kind: 'unavailable' });
+  });
+
+  // A valid state records the first achievement once S reaches T (451.4, O2).
+  test.each([
+    ['score equal to the first target', beforeFirst('1000000000', '1000000000', '0')],
+    ['score above the first target', beforeFirst('1000000000', '1500000000', '0')],
+    ['score equal to a first target of 0', beforeFirst('0', '0', '0')],
+  ])('P15 count 0 with %s is visibly unavailable', async (_name, refused) => {
+    expect(parseProgress(refused)).toBeNull();
+    const poller = await poll(PROGRESS_READ_PATH, parseProgress, () => null, fakeServer(() => ok(refused)).fetch);
     expect(poller?.state).toStrictEqual({ kind: 'unavailable' });
   });
 });
