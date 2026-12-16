@@ -52,6 +52,18 @@ bool reserved(const std::variant<ll::MintReservation, Category> &v) {
 bool refused_as(const std::variant<ll::MintReservation, Category> &v, Category c) {
     return std::holds_alternative<Category>(v) && std::get<Category>(v) == c;
 }
+// R585-1 rows (585.11, 585.13): one accepted login kept by the handoff port, its permit
+// released. Its pipeline ran at elapsed 1000, so it was accepted at elapsed 1000 ms.
+void accept_one(LoginRig &r, const host::PeerLease &p, const char *where) {
+    (void)run(r, p, where);
+    require(r.keep->taken.size() == 1 && r.view().accepted, where);
+    r.released(where);
+}
+// Moves elapsed to `age_ms` after that acceptance, with a fresh edge deadline for the next Q.
+void age(LoginRig &r, std::uint64_t age_ms) {
+    r.at(1000 + age_ms);
+    r.edge = (1000 + age_ms + 16000) * ms;
+}
 } // namespace
 
 class Access008Tests final : public QObject {
@@ -878,6 +890,87 @@ class Access008Tests final : public QObject {
             require(!reserved(r.reserve(0, 1, 2000)), "L46: an ended request has no member");
             require(r.view().accepted->validity == ll::Validity::invalidated,
                     "L46: request end invalidates the acceptance");
+        });
+    }
+    // L47 (R585-1 R1; LA l.201-203, l.417): at age 299999 ms the kept login is inside its
+    // retention; the one-slot registry refuses the next login with no eviction (585.13).
+    void L47_retention_299999() {
+        scenario([] {
+            LoginRig r;
+            r.options.slot_count = 1;
+            r.start_login();
+            auto p = r.peer();
+            accept_one(r, p, "L47: the first login is accepted and kept");
+            const auto first = r.view();
+            age(r, 299999);
+            auto p2 = r.peer();
+            require(r.login(p2) == Category::resource_refusal, "L47: the registry refuses");
+            require(r.views().size() == 1 && r.view().generation == first.generation &&
+                        r.view().accepted->validity == ll::Validity::live &&
+                        r.keep->taken.size() == 1 && r.replies().empty(),
+                    "L47: no new attempt, no eviction, no reply");
+        });
+    }
+    // L48 (R585-1 R2; LA l.201-203, l.417, l.423 "retention expiry includes equality"): at
+    // age 300000 ms the unreserved kept login is retired and the next login is admitted.
+    void L48_retention_300000() {
+        scenario([] {
+            LoginRig r;
+            r.options.slot_count = 1;
+            r.start_login();
+            auto p = r.peer();
+            accept_one(r, p, "L48: the first login is accepted and kept");
+            const auto first = r.view();
+            age(r, 300000);
+            auto p2 = r.peer();
+            require(!r.login(p2), "L48: the expired login is retired, the next one admitted");
+            require(r.view().generation != first.generation, "L48: the slot holds the new Q");
+            r.finished("L48: the new login's pipeline ends");
+            require(r.keep->taken.size() == 2 && r.view().accepted,
+                    "L48: the new login is accepted");
+        });
+    }
+    // L49 (R585-1 R3; LA l.201-202): a login with its mint reserved is never retired, even at
+    // the retention cutoff; the one-slot registry refuses the next login with no eviction.
+    void L49_reserved_not_retired() {
+        scenario([] {
+            LoginRig r;
+            r.options.slot_count = 1;
+            r.start_login();
+            auto p = r.peer();
+            accept_one(r, p, "L49: the first login is accepted and kept");
+            require(reserved(r.reserve(0, 7, 2000)), "L49: the kept login reserves its mint");
+            const auto first = r.view();
+            age(r, 300000);
+            auto p2 = r.peer();
+            require(r.login(p2) == Category::resource_refusal, "L49: a reserved login stays");
+            require(r.views().size() == 1 && r.view().generation == first.generation &&
+                        r.view().accepted->mint == ll::Mint::reserved && r.replies().empty(),
+                    "L49: no new attempt, no eviction, no reply");
+        });
+    }
+    // L50 (R585-1 R4; LA l.163 "Retained stale handles fail membership/generation checks",
+    // LA14 "No actual member exists/current; refuse"): the retired login's handle never
+    // reaches the slot's new occupant.
+    void L50_retired_handle() {
+        scenario([] {
+            LoginRig r;
+            r.options.slot_count = 1;
+            r.start_login();
+            auto p = r.peer();
+            accept_one(r, p, "L50: the first login is accepted and kept");
+            age(r, 300000);
+            auto p2 = r.peer();
+            require(!r.login(p2), "L50: the expired login is retired, the next one admitted");
+            r.finished("L50: the new login's pipeline ends");
+            require(r.keep->taken.size() == 2 && r.view().accepted,
+                    "L50: the new login is accepted");
+            require(!reserved(r.reserve(0, 1, 2000, 301000)),
+                    "L50: the retired login's handle reserves nothing");
+            require(r.view().accepted->mint == ll::Mint::available,
+                    "L50: the new login's entry is untouched");
+            require(reserved(r.reserve(1, 2, 2000, 301000)),
+                    "L50: the new login reserves through its own handle");
         });
     }
 };

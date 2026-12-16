@@ -36,7 +36,8 @@ set(access_008_cases L01_accept_empty L02_accept_hashcat L03_wrong_password L04_
     L41_refusal_sweep:stale_accept L41_refusal_sweep:stale_check
     L41_refusal_sweep:stale_save L43_stage_kinds L44_recovery_epoch L45_reservation:committed
     L45_reservation:rolled_back L45_reservation:not_started L45_reservation:outcome_unknown
-    L46_after_request_end:request_ended L46_after_request_end:other_owner)
+    L46_after_request_end:request_ended L46_after_request_end:other_owner L47_retention_299999
+    L48_retention_300000 L49_reserved_not_retired L50_retired_handle)
 foreach(access_008_case IN LISTS access_008_cases)
     add_test(NAME "access-008.${access_008_case}"
         COMMAND server_access_008_local_login "${access_008_case}")
