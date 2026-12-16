@@ -159,7 +159,7 @@ review is #1132 (882.2 point 2). The hold probe runs only after the path's autho
 unauthorized reader; a later `run_phase` unit at a reason-1 key keeps today's `stale` (`connector_intake_live.cpp:659–661`) without `hold`.
 
 **H10 — upgrade, no retroactive hold.** The step adds empty tables and indexes only; no existing receipt is held or registered. The first
-support receipt with a key after the upgrade registers it; later repeats are held (882.1 Q4, 882.2 point 1; U2).
+support receipt with a key after the upgrade registers it; later repeats are held (882.1 Q4, 882.2 point 1; U2). *Correction CD-4 (owner DV = A, 882.13):* Below the new head no hold or registry row can exist, so the H6 and H9 probes read nothing and run no SQL against the new tables. An input that would need the registry or a hold row there (a created creation-eligible support receipt with a payment reference, any `AmountOverflow`, an overflowing creation-eligible `Item`) is `unavailable` with no write.
 
 ## 4. Additive SQL design (step v28, CD-3)
 
