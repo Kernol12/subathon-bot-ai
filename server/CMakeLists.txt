@@ -387,6 +387,13 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         PRIVATE subathon_reference_capture_values subathon_modifier_capture)
     subathon_target_options(subathon_contribution_review)
 
+    # TWITCH-005b (#1348): the Twitch EventSub intake profile, disjointness validator and
+    # Event -> Item mapping; Qt intake types.
+    add_library(subathon_twitch_intake STATIC EXCLUDE_FROM_ALL src/twitch/intake_profile.cpp)
+    target_link_libraries(subathon_twitch_intake PUBLIC
+        subathon_contribution_review subathon_twitch_eventsub)
+    subathon_target_options(subathon_twitch_intake)
+
     # STREAMELEMENTS-004 (#374): the cut import and catch-up refuse (#1303); Qt intake types.
     add_library(subathon_streamelements_history_refusal STATIC EXCLUDE_FROM_ALL
         src/streamelements_history_refusal.cpp)
