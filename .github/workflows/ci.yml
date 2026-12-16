@@ -2039,6 +2039,20 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success ACCESS-001b identity producer acceptance (#1401)
+        # 14 rows, one process each: the SQL identity producers on a real v27 store and the
+        # writer-session seam in the API-013/014 stage bodies. Built with API-014's option; needs
+        # the subathon_sqlite_successor_advance target.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^access-001b$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 14 || { echo "Expected exactly 14 ACCESS-001b tests, found $count"; exit 1; }
+          run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and
         # 17 foundation cases, one process each.
