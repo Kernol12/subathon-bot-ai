@@ -5,4 +5,8 @@
 
 namespace subathon::server::streamelements_astro {
 SupportCapture capture_support(const Attempt &, SourceAuthority, std::string_view) { return {}; }
+core::SettlementAdmission settlement_admission(const Attempt &,
+                                               const std::optional<SettlementSetting> &) {
+    return {};
+}
 } // namespace subathon::server::streamelements_astro

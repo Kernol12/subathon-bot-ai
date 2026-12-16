@@ -12,3 +12,11 @@ foreach(row IN ITEMS authoritative-confirmed redelivery-same-key provider-label-
     add_test(NAME streamelements_payment.${row} COMMAND payment_contract_tests ${row})
     set_tests_properties(streamelements_payment.${row} PROPERTIES LABELS "streamelements-002;acceptance")
 endforeach()
+
+# Revision 2 rows (advisor 371.6): settlement admission and C002SE-1.
+foreach(row IN ITEMS settle-completed-accept settle-completed-review settle-completed-record
+        settle-unknown-accept settle-absent-status-accept settle-refused settle-empty-ref
+        settle-moderation-rejected varied-policy-ref-currency)
+    add_test(NAME streamelements_payment.${row} COMMAND payment_contract_tests ${row})
+    set_tests_properties(streamelements_payment.${row} PROPERTIES LABELS "streamelements-002;acceptance")
+endforeach()
