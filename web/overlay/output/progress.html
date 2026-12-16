@@ -49,7 +49,11 @@ var Poller = class {
 		this.credential = credential;
 	}
 	get state() {
+		if (this.#state.kind === "shown" && this.#stale()) this.#state = { kind: "unavailable" };
 		return this.#state;
+	}
+	#stale() {
+		return this.#lastOkMs === null || this.options.now() - this.#lastOkMs > 3e3;
 	}
 	start() {
 		this.#tick();
@@ -74,7 +78,7 @@ var Poller = class {
 				headers: { [CREDENTIAL_HEADER]: `${CREDENTIAL_SCHEME} ${this.credential}` },
 				cache: "no-store",
 				credentials: "omit",
-				redirect: "error",
+				redirect: "manual",
 				referrerPolicy: "no-referrer",
 				signal: controller.signal
 			});
@@ -90,8 +94,7 @@ var Poller = class {
 		this.#answer(status, body);
 	}
 	#transportFailure() {
-		const last = this.#lastOkMs;
-		if (last === null || this.options.now() - last > 3e3) this.#state = { kind: "unavailable" };
+		if (this.#stale()) this.#state = { kind: "unavailable" };
 		this.options.onChange?.();
 	}
 	#answer(status, body) {
@@ -193,10 +196,17 @@ function progressView(state) {
 	const { earnedMicro, spanMicro } = state.interval;
 	return {
 		layout: "interval",
-		fillPercent: Number(roundHalfEven(earnedMicro * 100n, spanMicro)),
+		fillPercent: fillWidth(earnedMicro, spanMicro),
 		percentText: formatPercent(earnedMicro, spanMicro),
 		remainingText
 	};
+}
+var FILL_DECIMALS = 4;
+var FILL_SCALE = 10n ** BigInt(FILL_DECIMALS);
+function fillWidth(earned, span) {
+	const scaled = earned * 100n * FILL_SCALE / span;
+	const fraction = String(scaled % FILL_SCALE).padStart(FILL_DECIMALS, "0").replace(/0+$/, "");
+	return fraction === "" ? `${scaled / FILL_SCALE}` : `${scaled / FILL_SCALE}.${fraction}`;
 }
 // src/wire.ts
 var signed64Max = (1n << 63n) - 1n;
@@ -250,6 +260,7 @@ function parseProgress(body) {
 	const hasNext = completedCount < milestones.length;
 	const remainingRaw = o["remaining_micro_points"];
 	const remainingMicro = remainingRaw === null ? null : unsigned64(remainingRaw);
+	if (remainingRaw !== null && remainingMicro === null) return null;
 	if (hasNext !== (remainingMicro !== null)) return null;
 	const rawInterval = o["interval"];
 	let interval = null;
@@ -283,7 +294,7 @@ runPage({
 		const layout = view?.layout ?? "";
 		if (root.dataset["layout"] !== layout) root.dataset["layout"] = layout;
 		const fill = root.querySelector("#fill");
-		const width = `${view?.fillPercent ?? 0}%`;
+		const width = `${view?.fillPercent ?? "0"}%`;
 		if (fill !== null && fill.style.width !== width) fill.style.width = width;
 		const unavailable = shown.kind === "unavailable" ? "Unavailable" : "";
 		setText(root, "#percent", view === null ? unavailable : view.percentText ?? "");

@@ -16,7 +16,7 @@ runPage<ProgressState, ProgressView>({
     const layout = view?.layout ?? '';
     if (root.dataset['layout'] !== layout) root.dataset['layout'] = layout;
     const fill = root.querySelector<HTMLElement>('#fill');
-    const width = `${view?.fillPercent ?? 0}%`;
+    const width = `${view?.fillPercent ?? '0'}%`;
     if (fill !== null && fill.style.width !== width) fill.style.width = width;
     const unavailable = shown.kind === 'unavailable' ? 'Unavailable' : '';
     setText(root, '#percent', view === null ? unavailable : (view.percentText ?? ''));

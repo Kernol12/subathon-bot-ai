@@ -47,7 +47,11 @@ var Poller = class {
 		this.credential = credential;
 	}
 	get state() {
+		if (this.#state.kind === "shown" && this.#stale()) this.#state = { kind: "unavailable" };
 		return this.#state;
+	}
+	#stale() {
+		return this.#lastOkMs === null || this.options.now() - this.#lastOkMs > 3e3;
 	}
 	start() {
 		this.#tick();
@@ -72,7 +76,7 @@ var Poller = class {
 				headers: { [CREDENTIAL_HEADER]: `${CREDENTIAL_SCHEME} ${this.credential}` },
 				cache: "no-store",
 				credentials: "omit",
-				redirect: "error",
+				redirect: "manual",
 				referrerPolicy: "no-referrer",
 				signal: controller.signal
 			});
@@ -88,8 +92,7 @@ var Poller = class {
 		this.#answer(status, body);
 	}
 	#transportFailure() {
-		const last = this.#lastOkMs;
-		if (last === null || this.options.now() - last > 3e3) this.#state = { kind: "unavailable" };
+		if (this.#stale()) this.#state = { kind: "unavailable" };
 		this.options.onChange?.();
 	}
 	#answer(status, body) {
@@ -229,8 +232,11 @@ function parseTimer(body) {
 	const reasons = o["pause_reasons"];
 	if (!Array.isArray(reasons) || reasons.length > pauseReasonOrder.length) return null;
 	const pauseReasons = [];
+	let previous = -1;
 	for (const r of reasons) {
-		if (typeof r !== "string" || !pauseReasonOrder.includes(r) || pauseReasons.includes(r)) return null;
+		const index = typeof r === "string" ? pauseReasonOrder.indexOf(r) : -1;
+		if (index <= previous) return null;
+		previous = index;
 		pauseReasons.push(r);
 	}
 	const awaiting = o["awaiting_confirmation"];

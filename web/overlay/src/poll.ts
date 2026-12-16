@@ -4,9 +4,12 @@
 // - The first GET goes out at once, then one per POLL_INTERVAL_MS. A request still open
 //   at the next tick is aborted first, so at most one is ever outstanding.
 // - A 200 with a valid body shows its value. A 403, a 503, any other status or a body
-//   that does not parse shows `unavailable` at once (451.1 Q4).
-// - A transport failure (network error, abort, redirect) keeps the last value for
-//   STALE_AFTER_MS after the last 200, then shows `unavailable` (451.1 Q4).
+//   that does not parse shows `unavailable` at once (451.1 Q4). A redirect is never
+//   followed (the credential stays on the intended request): redirect mode `manual`
+//   yields an opaque-redirect response with status 0, so it too is `unavailable` at once.
+// - A transport failure (network error, abort) keeps the last value until
+//   STALE_AFTER_MS after the last 200 and no longer (451.1 Q4): `state` checks the
+//   deadline on every read, so it holds between polls too, not only at the next failure.
 // - The animation anchor of a value is the monotonic time at which its observation key
 //   (the timer's `observed_utc_ms`) was first received (451.1 Q3), so repeated polls of
 //   one observation never make the display jump backwards.
@@ -69,7 +72,14 @@ export class Poller<T> {
   ) {}
 
   get state(): PollState<T> {
+    // Only transport failures can follow a shown 200 without replacing it, so a shown
+    // value older than STALE_AFTER_MS is past its grace.
+    if (this.#state.kind === 'shown' && this.#stale()) this.#state = { kind: 'unavailable' };
     return this.#state;
+  }
+
+  #stale(): boolean {
+    return this.#lastOkMs === null || this.options.now() - this.#lastOkMs > STALE_AFTER_MS;
   }
 
   start(): void {
@@ -98,7 +108,7 @@ export class Poller<T> {
         headers: { [CREDENTIAL_HEADER]: `${CREDENTIAL_SCHEME} ${this.credential}` },
         cache: 'no-store',
         credentials: 'omit',
-        redirect: 'error',
+        redirect: 'manual',
         referrerPolicy: 'no-referrer',
         signal: controller.signal,
       });
@@ -115,9 +125,7 @@ export class Poller<T> {
   }
 
   #transportFailure(): void {
-    const last = this.#lastOkMs;
-    if (last === null || this.options.now() - last > STALE_AFTER_MS)
-      this.#state = { kind: 'unavailable' };
+    if (this.#stale()) this.#state = { kind: 'unavailable' };
     this.options.onChange?.();
   }
 

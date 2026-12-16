@@ -74,7 +74,7 @@ describe('progress page', () => {
     ['1', '3', '33.3333', '33%'],
     ['2', '3', '66.6666', '67%'],
     ['999999999', '1000000000', '99.9999', '100%'],
-  ])('P06 earned %s / span %s fills %s%% and shows %s', (earned, span, fill, text) => {
+  ])('P06 earned %s / span %s fills %s percent and shows %s', (earned, span, fill, text) => {
     expect(view(interval(earned, span))).toStrictEqual({ layout: 'interval', fillPercent: fill, percentText: text, remainingText: '500' });
   });
 

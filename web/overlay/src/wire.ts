@@ -83,11 +83,14 @@ export function parseTimer(body: string): TimerState | null {
   if (o === null) return null;
   const reasons = o['pause_reasons'];
   if (!Array.isArray(reasons) || reasons.length > pauseReasonOrder.length) return null;
+  // Unique and in the order TimerLifecycleState §2 lists them: each index above the last.
   const pauseReasons: string[] = [];
+  let previous = -1;
   for (const r of reasons) {
-    if (typeof r !== 'string' || !pauseReasonOrder.includes(r) || pauseReasons.includes(r))
-      return null;
-    pauseReasons.push(r);
+    const index = typeof r === 'string' ? pauseReasonOrder.indexOf(r) : -1;
+    if (index <= previous) return null;
+    previous = index;
+    pauseReasons.push(r as string);
   }
   const awaiting = o['awaiting_confirmation'];
   if (typeof awaiting !== 'boolean') return null;
@@ -149,7 +152,8 @@ export function parseProgress(body: string): ProgressState | null {
   const hasNext = completedCount < milestones.length;
   const remainingRaw = o['remaining_micro_points'];
   const remainingMicro = remainingRaw === null ? null : unsigned64(remainingRaw);
-  // remaining is null exactly when no next target exists.
+  // remaining is Unsigned64 or null, and null exactly when no next target exists.
+  if (remainingRaw !== null && remainingMicro === null) return null;
   if (hasNext !== (remainingMicro !== null)) return null;
   // interval is present exactly when a previous and a next target both exist.
   const rawInterval = o['interval'];
