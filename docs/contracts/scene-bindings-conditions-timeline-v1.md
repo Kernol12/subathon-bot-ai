@@ -155,6 +155,10 @@ interval has origin P, span `N−P` and numerator `max(S−P,0)`, with S below N
 Use the exact ratio, widening before subtraction, including distances through
 `2^64−1`. Keep an unknown or undisclosed fraction unavailable in the admitted
 view. Before the first completion there is no P or numeric fraction.
+Owner decision DO (16 Dec 2026, milestone-progression-v1 §4) adds a fill from 0
+toward the first target to the MVP browser progress page only; it is page
+presentation, not an origin P, a binding value or a condition operand, so this
+paragraph and the synthetic-zero-origin rows stay in force for scenes.
 At final completion there is no next or interval, even with positive deficit.
 The authored final layout can show completion without inventing numeric progress.
 
