@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // DOM glue shared by both pages: reads the fragment, starts the poll and redraws on
-// every poll answer and every animation frame. The page element `#overlay` carries
+// every poll answer and every animation frame; a changed fragment reloads the page.
+// The page element `#overlay` carries
 // `data-state`: `pending` before the first answer, `shown`, or `unavailable` (values
 // hidden).
 import { startPolling, type PollOptions } from './poll';
@@ -22,6 +23,10 @@ export function setText(root: HTMLElement, selector: string, text: string): void
 }
 
 export function runPage<T, V>(page: PageOptions<T, V>): void {
+  // A replaced credential arrives as a new fragment, which a browser may apply without
+  // loading the page again (455.1 Q2). Reload, so that no running poller keeps the old
+  // credential and the new fragment is read on the load path like any other.
+  addEventListener('hashchange', () => location.reload());
   const root = document.getElementById('overlay');
   if (root === null) return;
   const options: PollOptions<T> = {
