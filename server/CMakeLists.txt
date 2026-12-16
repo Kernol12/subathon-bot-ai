@@ -164,6 +164,15 @@ if(TARGET Sodium::Sodium)
     endif()
 endif()
 
+# TWITCH-WS (#1347): the outbound TLS WebSocket client port on Qt WebSockets (owner decision
+# DG = A), TLS through Qt Network's OpenSSL backend. No Sodium, SQL or session code.
+if(TARGET Qt6::WebSockets AND TARGET Qt6::Network)
+    add_library(subathon_websocket_client STATIC EXCLUDE_FROM_ALL src/websocket_client.cpp)
+    target_include_directories(subathon_websocket_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_websocket_client PRIVATE Qt6::Core Qt6::Network Qt6::WebSockets)
+    subathon_target_options(subathon_websocket_client)
+endif()
+
 if(TARGET Qt6::Core AND TARGET Qt6::Sql)
     add_library(subathon_sqlite_v22_catalog STATIC src/sqlite_v22_catalog.cpp)
     subathon_target_options(subathon_sqlite_v22_catalog)

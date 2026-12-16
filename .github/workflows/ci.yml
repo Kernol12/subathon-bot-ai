@@ -531,17 +531,21 @@ jobs:
           curl --fail --location --retry 3 "$base/6.12.0-0-202609280346icu-linux-Rhel8.6-x86_64.7z" --output icu.7z
           curl --fail --location --retry 3 "$base/6.12.0-0-202609280346qttools-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z" --output qttools.7z
           curl --fail --location --retry 3 "$base/6.12.0-0-202609280346qtdeclarative-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z" --output qtdeclarative.7z
+          curl --fail --location --retry 3 "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtwebsockets.linux_gcc_64/6.12.0-0-202609280346qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z" --output qtwebsockets.7z
           echo '943023b929d0c08eafe7341700b5ed7601284410b7afd6093f950be291d1d7cd  qtbase.7z' | sha256sum --check --strict
           echo '1fdbcd67b1760f3a3f031c64637a9f19992aed2f35aa615e12a468f8c655d4da  icu.7z' | sha256sum --check --strict
           echo '5d6f90961df3a1e5a57fac69bbbe6983860bad11c419a49736b84914588b4334  qttools.7z' | sha256sum --check --strict
           echo '0c719e17ea9fbd37aa615595149dca2578985656433f27bf2846cffe4b687d3e  qtdeclarative.7z' | sha256sum --check --strict
+          echo '6a8b0e642db897ae50f892a496cfbf1865d61af55205ca9e69e0c5e0e3726d09  qtwebsockets.7z' | sha256sum --check --strict
           mkdir -p "$QT_PREFIX/lib"
           bsdtar -xf qtbase.7z -C "$QT_PREFIX"
           bsdtar -xf icu.7z -C "$QT_PREFIX/lib"
           bsdtar -xf qttools.7z -C "$QT_PREFIX"
           bsdtar -xf qtdeclarative.7z -C "$QT_PREFIX"
+          bsdtar -xf qtwebsockets.7z -C "$QT_PREFIX"
           test "$("$QT_PREFIX/bin/qtpaths" --qt-version)" = 6.12.0
           test -f "$QT_PREFIX/plugins/sqldrivers/libqsqlite.so"
+          test -f "$QT_PREFIX/lib/cmake/Qt6WebSockets/Qt6WebSocketsConfig.cmake"
       - name: Verify existing Linguist tool version and selected runtime closure
         run: |
           python3 - <<'PYTHON'
@@ -628,6 +632,7 @@ jobs:
           -DSUBATHON_BUILD_API_036_STAGE1=ON
           -DSUBATHON_BUILD_TWITCH_001_STAGE1=ON
           -DSUBATHON_BUILD_TWITCH_001C=ON
+          -DSUBATHON_BUILD_TWITCH_WS=ON
           -DSUBATHON_BUILD_PERM_1083_STAGE1=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
@@ -994,6 +999,13 @@ jobs:
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^twitch-001c$' -FA '.*' | sed -n 's/^Total Tests: //p')"
           test "$count" = 40 || { echo "Expected exactly 40 TWITCH-001c rows, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^twitch-001c$' --output-on-failure --no-tests=error
+      - name: Run and count the TWITCH-WS WebSocket client rows (#1347)
+        # One run per EXAMPLES.md row against an in-process TLS loopback peer; the certificate
+        # fixture is not counted (-FA) but runs first for every row.
+        run: |
+          count="$(ctest --preset sqlite-reference-capture-debug -N -L '^twitch-ws$' -FA '.*' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 23 || { echo "Expected exactly 23 TWITCH-WS rows, found $count"; exit 1; }
+          ctest --preset sqlite-reference-capture-debug -L '^twitch-ws$' --output-on-failure --no-tests=error
       - name: Run durable connector intake storage acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run command-bound award port acceptance
