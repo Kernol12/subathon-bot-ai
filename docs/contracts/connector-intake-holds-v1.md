@@ -3,7 +3,7 @@
 Task: API-882 ([#882](https://github.com/Kernol12/subathon-bot-ai/issues/882)). Tier A (writer and storage).
 Authority: [specification v0.45](../specification.md) §§3.2–3.5, 14, 18; advisor 369.3, 369.6, 369.25 (#369),
 882.1–882.14 and owner items I and I2 (#882); [receipt intake revision 1](receipt-intake-v1.md); [exact decimal](exact-decimal-v1.md).
-Status: contract stage; fixes R882C-1 to -41 (R882C-37 under owner item I2: A), Codex V882C-1 to -11, order lists (882.4–882.9) in the [order file](connector-intake-holds-v1-order.md); correction CD-6 (882.10). Planned; nothing authored or verified.
+Status: contract stage; fixes R882C-1 to -41 (R882C-37 under owner item I2: A), Codex V882C-1 to -11, order lists (882.4–882.9) in the [order file](connector-intake-holds-v1-order.md); correction CD-6 (882.10). Tests and implementation: #882's PR (`api-882` in the required Qt CI); P9, P10, P13, L10 and the history-slot A.2a replay (CD-8) go to #882's follow-up.
 
 ## 1. Boundary
 

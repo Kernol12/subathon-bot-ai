@@ -31,7 +31,9 @@ ctest --preset sqlite-reference-capture-debug -L api-882
 Below head 28 (CD-4, owner DV = A): B2 and B3 expect `unavailable` with no write. B1 is the
 api_006 suites themselves; their one row that sends a CD-4 input (`exactReceiptIdentityAndUnprovedOverlap`)
 runs on the production head with unchanged assertions (882.15). P9, P10, P13 and L10 need a
-receipt an earlier release wrote below 28 and wait on owner item DW.
+receipt an earlier release wrote below 28 and go to #882's follow-up (owner DW = A, 7785606413):
+"The four tests must be done before any database from an older version is upgraded, and before
+the first real subathon at the latest."
 
 ## Conventions
 
