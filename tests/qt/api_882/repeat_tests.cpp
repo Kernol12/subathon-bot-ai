@@ -319,9 +319,9 @@ class Api882RepeatTests final : public QObject {
             auto review = f.store.service();
             const auto preview = f.store.preview(review, entries);
             require(preview.size() == 1 && preview.front().facts &&
-                        preview.front().facts->blockers ==
-                            std::vector{core::ContributionBlocker::review_pending},
-                    "R15: the preview shows review_pending");
+                        preview.front().facts->may_decide &&
+                        preview.front().facts->blockers.empty(),
+                    "R15: the preview may decide B's pending review; no application blocker");
             const auto accepted =
                 f.store.execute(review, f.store.bind("accept-b", entries, preview));
             const auto &reply = f.store.reply(accepted);

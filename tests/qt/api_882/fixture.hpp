@@ -140,6 +140,10 @@ inline SqlRow hold1(const intake::AmountOverflow &o) {
             amount.first(std::min<qsizetype>(amount.size(), 512)),
             sha256(amount)};
 }
+// Read rows against expected rows: Qt returns typed NULLs (882.18 T2, api_006's rule).
+inline bool operator==(const std::optional<SqlRows> &read, const SqlRows &expected) {
+    return read && storage::matches_sql_rows(*read, expected);
+}
 // One whole registry row: naming a receipt, or a reason-1 hold's key.
 inline SqlRow key_receipt(const std::string &id, const QByteArray &receipt,
                           const std::string &space = ns, const QByteArray &account = "A") {
@@ -212,7 +216,7 @@ struct Holds : Fixture {
     bool has(const char *table) {
         return store.db.rows("SELECT count(*) FROM main.sqlite_schema WHERE type='table' AND "
                              "name=?",
-                             {QByteArray(table)}) == SqlRows{{1}};
+                             {QString::fromLatin1(table)}) == SqlRows{{1}};
     }
     // Every hold row, ordered by key; empty when the table is absent (below v28).
     std::optional<SqlRows> holds() {
