@@ -157,6 +157,7 @@ probes `subathon_intake_holds` first, in place of the `read_entry` at `:1072`: a
 attempt, contribution or projection; otherwise today's entry result. B's `ContributionReview` preview shows `review_pending`; the reason in
 review is #1132 (882.2 point 2). The hold probe runs only after the path's authorization and fence checks pass, so no hold reaches an
 unauthorized reader; a later `run_phase` unit at a reason-1 key keeps today's `stale` (`connector_intake_live.cpp:659–661`) without `hold`.
+*Correction CD-7 (882.18):* "preview shows `review_pending`" (here and R15) is the decision side of the preview, which gives "separate eligibility for the requested decision and its application" ([writer contract](contribution-review-writer-v1.md) l.25). For accept, `may_decide` requires `review == pending` (`contribution_review_domain.hpp:615`; `contribution_review_operation.hpp:190`), and the application `blockers` are computed after `review = accepted` (`:656–658`), so for B's ordinary accept they are empty (`can_apply` needs empty blockers, `:659`).
 
 **H10 — upgrade, no retroactive hold.** The step adds empty tables and indexes only; no existing receipt is held or registered. The first
 support receipt with a key after the upgrade registers it; later repeats are held (882.1 Q4, 882.2 point 1; U2). *Correction CD-4 (owner DV = A, 882.13):* Below the new head no hold or registry row can exist, so the H6 and H9 probes read nothing and run no SQL against the new tables. An input that would need the registry or a hold row there (a created creation-eligible support receipt with a payment reference, any `AmountOverflow`, an overflowing creation-eligible `Item`) is `unavailable` with no write.
@@ -259,7 +260,7 @@ l.46). Results are intake statuses unless named attempts.
 | R9 | R1 | F, no ref | not held; no registry row | H1 |
 | R13 | R1 | confirmation X, ref (ns,"tx-1") | not held; existing confirmation path; registry unchanged | 882.1 Q1, l.129 |
 | R14 | R1 | R2 with a `before_commit` veto | no receipt, hold or registry change; a retry gives R2 | l.131–137 |
-| R15 | R2 | authorized reviewer accepts B through `ContributionReview` | preview shows `review_pending`; ordinary accept outcome against B's retained plan | H3, H9, l.216–225 |
+| R15 | R2 | authorized reviewer accepts B through `ContributionReview` | preview shows `review_pending` (CD-7: `may_decide`, no `blockers`); ordinary accept outcome against B's retained plan | H3, H9, l.216–225 |
 | R16 | A carries verified activity V | B, same ref, same activity V | `held`, hold r repeated; B links under the activity rule, no new CID; credit 0 | H3, `contribution_evidence.hpp:96` |
 | P1 | A received under key K | `AmountOverflow` G (other identity) under K | `conflict`; no write; `Inspect{K}` returns A's entry result | H6 |
 | P2 | O1 (G under key K) | `Item` A (other identity) under K | `conflict`; no receipt, no write; `Inspect{K}` → `held`, hold r overflow | H6, H9 |
