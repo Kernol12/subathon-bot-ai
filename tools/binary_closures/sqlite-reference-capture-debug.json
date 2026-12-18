@@ -432,6 +432,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001/server_twitch_001_store_outcome": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001c/server_twitch_001c_adapter": "observed-a0e6aed91bd5",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_001c/server_twitch_001c_erasure": "observed-a0e6aed91bd5",
+    "build/sqlite-reference-capture-debug/tests/qt/twitch_console_977/server_twitch_console_977": "observed-03e58e2cfefd",
     "build/sqlite-reference-capture-debug/tests/qt/twitch_ws/server_twitch_ws_client": "observed-f00af72525c3",
     "build/sqlite-reference-capture-debug/tests/reference_capture_interface_link": "qt-sql",
     "build/sqlite-reference-capture-debug/tests/scaffold_contract_smoke": "c-runtime",
