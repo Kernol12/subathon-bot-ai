@@ -30,6 +30,8 @@ history slots, which enter `run_item_units` directly (`connector_intake_history.
 (`connector_intake.hpp:206`), which reaches `receipt_unit` without `run_item`'s routing read (`connector_intake_live.cpp:653–654`),
 so its probes are step 2b in `receipt_unit` and list B.3; and the overflow writer. The order is: route gates, owned-key
 probes, identity probe, cut and lane routing for a free key, then H4.
+*Correction CD-8 (882.21):* a history slot at a reason-1 key gets `conflict` + hold `numeric_overflow` (as B.3). The A.2a replay
+for history slots and the finalize and prefix of a page with a held slot (882.18 reading 4) are deferred to the #882 follow-up.
 
 1. Route gates, as today: live authority (`Action::live`, `connector_intake_live.cpp:930`, `denied`), source head and fence
    (`:931–935`, `stale`), lane (`:936–938`, `stale`) and the profile/registry binding (`:969–980`, `stale`), all before
