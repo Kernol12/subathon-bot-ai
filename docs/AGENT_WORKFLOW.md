@@ -72,7 +72,8 @@ their own work.
   rounds" in "Review tiers" do not apply. The initial reviewer checks the fixes, for
   both classes (owner decision, 2026-12-18), subject to
   the standing provider and refusal rules in
-  [the coordination page](COORDINATION.md). The assigned reviewer checks each submitted fix
+  [the coordination page](COORDINATION.md); "Codex side track" there keeps a
+  separate verifier for Careful side work. The assigned reviewer checks each submitted fix
   round once. Keep that reviewer across rounds unless those rules authorize a
   replacement. If a blocker remains
   after two fix rounds, the advisor decides whether to allow one more round or

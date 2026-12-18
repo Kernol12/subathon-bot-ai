@@ -519,8 +519,8 @@ fresh Claude review then takes the place of that Codex review, and the task is
 not parked for it. When OpenAI's filter refuses a Codex author or helper
 session started under "Codex authors and helpers" under the same heading, apply that
 item's takeover when its conditions are met: one fresh Claude session takes the
-same brief, and the task is not parked for it; for a task in the fourth slot,
-"Fourth slot" there applies before that session starts. Otherwise apply "Refused steps".
+same brief, and the task is not parked for it; a task in the fourth slot
+keeps it, as "Fourth slot" there says. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
 refusals by either provider, except a refused cleanup under the cleanup
 provision. For those refusals, "Refused steps" supersedes steps 2 to
@@ -846,7 +846,10 @@ governs the track until the owner ends it.
   its fourth slot, and Design exploration apply to their own assignments. Authors
   work on `gpt-6.3-astra` with high reasoning effort and reviewers on
   `gpt-6.2-sol`; record the actual provider, model and session. Keep the required
-  distinct reviewers and verifiers. Each required receipt identifies the commit it
+  distinct reviewers and verifiers. The owner's decisions of 2026-12-18 for the
+  main track change nothing for side work ("Side track: ok"): a Careful side
+  task keeps a separate Codex session for its fix checks, and the side track
+  keeps these models. Each required receipt identifies the commit it
   reviewed. Before merge, verify that all required approvals cover the current
   work and obtain a re-review for any subsequent material change. The coordinator
   and every session that authored or fixed the work are ineligible to approve it.
@@ -1051,16 +1054,18 @@ owner ends that item.
   own rules for who writes and who reviews.
 - **Reviews.** Since the owner's decision of 2026-12-18 ("no difference between
   normal and careful"), every review, verification, fix check and closing review
-  of product work goes to a fresh Claude session, in every tier and class, and
-  no Codex review is assigned for it. Where a rule of this page or of
+  of product work is done by a Claude session, in every tier and class, and no
+  Codex review is assigned for it. Where a rule of this page or of
   [the workflow](AGENT_WORKFLOW.md) names a Codex review or a Codex verification
-  of product work, a Claude session does that step. Tier A keeps its order: an
-  initial review, a verification and a closing review, each by a separate fresh
-  Claude session. Tier B is one Claude review. A Codex review that was running
-  or completed on that day stays valid, and when it still owes a re-check, the
-  same session does it; a review or fix check that had not started on that day
-  goes to Claude. A change to instructions for agents still requires its
-  independent Codex review.
+  of product work, a Claude session does that step. "Independence" below says
+  which of these assignments need a fresh session, and the workflow says which
+  reviewer checks the fixes. Tier A keeps its order: an initial review, a
+  verification and a closing review, each by a separate Claude session. Tier B
+  is one Claude review. One rule covers the change: a Codex review that
+  completed or started before that day stays valid, and that same Codex session
+  does every re-check its review still owes; every other review, verification
+  or fix check that has no reviewer session yet goes to Claude. A change to
+  instructions for agents still requires its independent Codex review.
 - **Independence.** Each new review assignment and each investigation goes to a
   fresh session that is neither the coordinator thread nor a session that authored
   or fixed the work under review. In tier B the same reviewer session re-checks
@@ -1247,9 +1252,10 @@ owner ends that item.
     A takeover or reassignment keeps that sequence. When the tier is
     raised under "Review tiers" in [the workflow](AGENT_WORKFLOW.md),
     the coordinator updates the assignment and obtains the reviews of the
-    higher tier. Fixes on a stage with a Codex author go to a Codex author, and
-    later fixes on a stage with
-    both a Codex and a Claude author go to a Claude author. A stage that a
+    higher tier. Fixes on a stage go to a Codex author. Only after a Claude
+    takeover or reassignment of the stage under this item do its later fixes go
+    to a Claude author; the coordinator's suite enrolment does not change who
+    fixes. A stage that a
     Claude author started before 2026-12-18 keeps a Claude author for its fix
     rounds. "Independence" applies unchanged:
     no session that authored, fixed or helped on the task reviews or verifies
@@ -1258,7 +1264,7 @@ owner ends that item.
     investigations and measurements; for a qualifying
     stage, the table of places the sweep rule asks for, a re-run of probes or
     mutants that already exist with their recorded commands, and a read-back of
-    CI results; and under the kind "cleanup planning", a read-only cleanup plan.
+    CI results; and a read-only cleanup plan.
     A helper inspects and reports. It changes no tracked file, deletes nothing,
     merges nothing, pushes nothing and decides nothing. The coordinator alone
     runs an authorized cleanup, as "Temporary files" in
@@ -1292,8 +1298,8 @@ owner ends that item.
       in ignored storage under `build/evidence/`. That patch is evidence and is
       not published.
     - The coordinator starts exactly one fresh Claude session with the refused
-      brief word for word, on the session's last local commit. For a task in
-      the fourth slot, "Fourth slot" applies before that session starts. That session
+      brief word for word, on the session's last local commit. A task in
+      the fourth slot keeps it, as "Fourth slot" says. That session
       has taken no other part in the task. It may read the patch and reuse
       what it judges correct; whatever it commits is its own work and is
       reviewed like any other part of the stage. For a helper, the fresh
@@ -1343,10 +1349,10 @@ owner ends that item.
       with a Codex author, so the fourth slot is open to every task whose
       current stage did, and the coordinator keeps four tasks In progress
       whenever four are eligible (owner decision, 2026-12-18: four work
-      places). A stage with a Claude
-      author may use the fourth slot only if the coordinator's suite
-      enrolment allowed under "When the slot is released" below is the only
-      part of the stage written by any Claude session.
+      places). A stage that starts with a Claude author, because of restricted
+      material or on the advisor's Claude track, does not use the fourth slot.
+      A stage that a Claude author takes over under "Claude takeover after a
+      filter-refused Codex author or helper" keeps it.
     - **Counting.** Each In progress task counts in exactly one slot. At most
       three tasks hold ordinary slots and at most one holds the fourth slot.
       The different-module limit applies across the ordinary slots and the
@@ -1375,20 +1381,21 @@ owner ends that item.
       - when the stage stops qualifying under "Which stages qualify". The
         coordinator checks eligibility again after any recorded refusal, before
         an otherwise authorized replacement starts;
-      - before any Claude session writes any part of the stage, including a
-        fix, a takeover under "Claude takeover after a filter-refused Codex
-        author or helper" and a shared-file edit written by the coordinator.
-        Integrating an existing edit, reviewing and read-only help follow
-        their existing role rules and do not by themselves release the slot.
-        One shared-file edit is excepted (owner decision, 2026-12-12): the
-        suite enrolment that "Kinds of work" above assigns to the coordinator
-        does not release the slot. The coordinator records the exact CI job
+      - before a Claude author to whom the stage is reassigned because of
+        restricted material writes any part of it. Since 2026-12-18 (owner
+        decision: four work places) nothing else that a Claude session writes
+        releases the slot: not a takeover under "Claude takeover after a
+        filter-refused Codex author or helper", not the fixes of that
+        takeover's Claude author and not a shared-file edit written by the
+        coordinator.
+        The suite enrolment that "Kinds of work" above assigns to the
+        coordinator keeps its procedure (owner decision, 2026-12-12): the
+        coordinator records the exact CI job
         and library-list lines in the assignment before writing them. Once
         the Codex author's work for the stage has been committed and checked,
         the coordinator adds only those lines in one separate final commit
         for the stage. The stage's existing review sequence covers that
-        commit too. Any other edit to the stage by the coordinator releases
-        the slot before the edit is made;
+        commit too;
       - when the task parks;
       - when the owner ends this item or the Claude trial, at that moment.
     - **Leaving the slot.** Apply the following in order whenever the task
@@ -1448,11 +1455,17 @@ owner ends that item.
       returns to Ready still applies, except for the move under "SL: A" with
       `owner-hold`; the question, the stop, the labels and the evidence are
       carried forward until the owner decides.
-  - **Report and end.** The advisor lists in every digest each filter refusal
-    and takeover of a Codex author or helper, with the counts of "Refusal
-    count". The trial's report of three working days after the merge of #1166
-    is past, and since 2026-12-18 the advisor no longer lists each use of the
-    fourth slot. The report does not end it; only the owner does. When the owner
+  - **Report and end.** The advisor lists in every digest the stages
+    started with a Codex author, each filter refusal and takeover with the
+    counts of "Refusal count", and the fix
+    rounds of each such stage. In each digest and in that report the advisor
+    also gives each use of the fourth slot by issue and stage, with the Ready
+    and start times, and states whether the slot let the stage start before it
+    could have taken an ordinary slot under the standing limits. Those results
+    stand beside the #1178 baseline of 4 hours 28 minutes in Ready, with the
+    release times and any delay on a move to an ordinary slot when known. Three working days after the merge of #1166 the
+    advisor puts the count to the owner with the options to keep, widen or end
+    this item, and asks the owner to judge the fourth slot with it. The report does not end it; only the owner does. When the owner
     ends this item, or the Claude trial as "Ending the trial" below says, the
     coordinator starts no new assignment under this item. Completed work and
     receipts stay valid, and each started stage keeps its recorded review
