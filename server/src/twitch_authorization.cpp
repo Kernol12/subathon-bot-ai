@@ -271,8 +271,18 @@ struct Authorization::State {
         std::string redirect_uri;
         std::string client_id;
         std::optional<std::uint64_t> started_ms;
+        bool console = false; // #977: begun under the console authority, not `binding`
     };
     std::array<std::optional<Attempt>, 2> attempts{};
+    // #977 (state §3 "Console authority"): set for the length of a console overload's call, which
+    // runs the session overload with the invocation's entitlement in place of the binding.
+    bool console_call = false;
+    // The unit authority of a management unit: none for a console caller.
+    std::optional<UnitAuthority> unit_authority(const SessionBinding &b, Operation op,
+                                                std::optional<GrantRole> role, bool fresh,
+                                                bool console) const {
+        return console ? std::nullopt : std::optional(UnitAuthority{b, op, role, fresh});
+    }
 
     Grant &grant(GrantRole role) { return grants[index_of(role)]; }
 
@@ -1029,7 +1039,8 @@ Outcome<ApplicationGuidance> Authorization::submit_application(
     std::span<const unsigned char> secret, const ConnectorSetupContext &context) {
     auto &s = *state_;
     // PR #960 §4 precedence; the pre-check comes before admission (C333-5) and is not I/O.
-    if (!s.authority.current(binding, Operation::configure_application, std::nullopt, true))
+    if (!s.console_call &&
+        !s.authority.current(binding, Operation::configure_application, std::nullopt, true))
         return Refusal::denied;
     if (client_id.size() > credential_bound || secret.size() > credential_bound)
         return Refusal::resource_limit;
@@ -1099,12 +1110,13 @@ Outcome<ApplicationGuidance> Authorization::submit_application(
         for (const auto role : roles)
             s.leave(role);
     }
-    const auto outcome = s.stage(guards, writes,
-                                 UnitAuthority{binding, Operation::configure_application,
-                                               std::nullopt, true});
+    const auto outcome =
+        s.stage(guards, writes,
+                s.unit_authority(binding, Operation::configure_application, std::nullopt, true,
+                                 s.console_call));
     switch (outcome.result) {
     case StageResult::committed:
-        if (!outcome.decision) { // C333-STAGE: a protocol-error completion
+        if (!s.console_call && !outcome.decision) { // C333-STAGE: a protocol-error completion
             s.enter_store_unavailable();
             return Refusal::store_failed;
         }
@@ -1117,9 +1129,11 @@ Outcome<ApplicationGuidance> Authorization::submit_application(
                 // A queued V11 unit stays queued; its guard now fails and it reconciles (§4).
                 s.install(role, std::move(*write));
             }
-        s.audit.record({Operation::configure_application, binding.account_ref,
-                        outcome.decision->decision_ref, std::nullopt,
-                        AuditOutcome::application_configured});
+        s.audit.record({Operation::configure_application,
+                        s.console_call ? std::string(console_principal_ref) : binding.account_ref,
+                        s.console_call ? std::string(console_decision_ref)
+                                       : outcome.decision->decision_ref,
+                        std::nullopt, AuditOutcome::application_configured});
         return guidance(context);
     case StageResult::stale:
         if (change) {
@@ -1149,7 +1163,7 @@ Outcome<std::string> Authorization::begin_authorization(const SessionBinding &bi
                                                         AuthorizationIntent intent,
                                                         const ConnectorSetupContext &context) {
     auto &s = *state_;
-    if (!s.authority.current(binding, Operation::link_grant, role, false))
+    if (!s.console_call && !s.authority.current(binding, Operation::link_grant, role, false))
         return Refusal::denied;
     if (!context.installation_callback_url)
         return Refusal::callback_unconfigured;
@@ -1171,6 +1185,7 @@ Outcome<std::string> Authorization::begin_authorization(const SessionBinding &bi
     State::Attempt attempt;
     attempt.state = wire::state_text(s.states.next()); // C333-STATE
     attempt.binding = binding;
+    attempt.console = s.console_call;
     attempt.intent = intent;
     attempt.scopes = s.registered_scopes(role);
     attempt.redirect_uri = *context.installation_callback_url;
@@ -1235,8 +1250,9 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
         return Refusal::store_failed;
     if (s.application != ApplicationState::validated || s.client_id != attempt.client_id)
         return Refusal::stale_application;
-    // Step 10: the pre-check with the recorded binding.
-    if (!s.authority.current(attempt.binding, Operation::link_grant, role, false))
+    // Step 10: the pre-check with the recorded binding; a recorded console authority passes (§7).
+    if (!attempt.console &&
+        !s.authority.current(attempt.binding, Operation::link_grant, role, false))
         return Refusal::denied;
     // C333-UNREAD (3): the unit's slots are read at admission, before the exchange; their exact
     // bytes are the step-16 guards, and their records serve steps 14 and 15.
@@ -1361,17 +1377,23 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
                                           guard(Slot::application)};
     const std::array<SlotWrite, 1> writes{SlotWrite{slot_of(role), encoded.bytes()}};
     const auto outcome =
-        s.stage(guards, writes, UnitAuthority{attempt.binding, Operation::link_grant, role, false});
+        s.stage(guards, writes,
+                s.unit_authority(attempt.binding, Operation::link_grant, role, false,
+                                 attempt.console));
     switch (outcome.result) {
     case StageResult::committed:
-        if (!outcome.decision) // C333-STAGE: a protocol-error completion
+        if (!attempt.console && !outcome.decision) // C333-STAGE: a protocol-error completion
             break;
         // Step 17: healthy g + 1 (the replaced generation ends), and audit.
         s.install(role, std::move(encoded));
         s.confirmed(role, checked.expires_utc_ms);
         s.grant(role).validated_at = requested;
-        s.audit.record({Operation::link_grant, attempt.binding.account_ref,
-                        outcome.decision->decision_ref, role,
+        s.audit.record({Operation::link_grant,
+                        attempt.console ? std::string(console_principal_ref)
+                                        : attempt.binding.account_ref,
+                        attempt.console ? std::string(console_decision_ref)
+                                        : outcome.decision->decision_ref,
+                        role,
                         attempt.intent == AuthorizationIntent::replace_account
                             ? AuditOutcome::grant_replaced
                             : AuditOutcome::grant_linked});
@@ -1471,6 +1493,32 @@ void Authorization::maintain() {
             s.turn(role, now[index_of(role)]);
     if (s.settled())
         s.cleanup_flow();
+}
+
+// #977 (state §3 "Console authority"): the session overloads run with the invocation's
+// entitlement in place of a binding, which they then never read; the flag ends with the call.
+// Nothing else runs on the authorization thread meanwhile: the store and HTTP ports block on
+// condition variables, and observers never call back (header, GrantObserver).
+namespace {
+struct ConsoleCall {
+    explicit ConsoleCall(bool &flag) : set(flag) { set = true; }
+    ~ConsoleCall() { set = false; }
+    ConsoleCall(const ConsoleCall &) = delete;
+    ConsoleCall &operator=(const ConsoleCall &) = delete;
+    bool &set;
+};
+} // namespace
+Outcome<ApplicationGuidance> Authorization::submit_application(
+    const ConsoleOperator &, std::string_view client_id, std::span<const unsigned char> secret,
+    const ConnectorSetupContext &context) {
+    const ConsoleCall call(state_->console_call);
+    return submit_application(SessionBinding{}, client_id, secret, context);
+}
+Outcome<std::string> Authorization::begin_authorization(const ConsoleOperator &,
+                                                        AuthorizationIntent intent,
+                                                        const ConnectorSetupContext &context) {
+    const ConsoleCall call(state_->console_call);
+    return begin_authorization(SessionBinding{}, GrantRole::broadcaster, intent, context);
 }
 
 Outcome<DisconnectReport> Authorization::disconnect(const SessionBinding &binding,
