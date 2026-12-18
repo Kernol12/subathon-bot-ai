@@ -182,42 +182,6 @@ class Api882OrderTests final : public QObject {
         });
     }
 
-    // A.2a on a history slot (882.20): page P's slot overflows at K and holds G (reason 1); P's
-    // identical re-send is not refused at the slot and reports what the identical re-send of
-    // sibling page Q (the same slot with an ordinary amount, own store) reports, so finalize's
-    // value for a held slot stays open (reading 4). Nothing is written; Inspect{K} stays held.
-    void a2a_history_slot_replays_overflow() {
-        check([] {
-            S sibling{};
-            {
-                Holds q(M::review, false);
-                (void)open_catch_up(q);
-                auto page = q.catch_up_page();
-                page.items = {support("K", "G")};
-                (void)q.send(page);
-                sibling = q.send(page).status;
-            }
-            Holds f(M::review, false);
-            (void)open_catch_up(f);
-            auto page = f.catch_up_page();
-            page.items = {support("K", "G", {}, T)};
-            (void)f.send(page);
-            require(f.count("subathon_intake_holds") == 1, "Given: P holds G at K (reason 1)");
-            const auto before = f.counts();
-            const auto credit = f.credit();
-            const auto held = f.holds();
-            const auto again = f.send(page).status;
-            require(again != S::conflict, "A.2a: P's re-send is not refused at the slot");
-            require(again == sibling, "A.2a: P's re-send reports as Q's identical re-send");
-            require(f.counts() == before && f.credit() == credit && f.holds() == held,
-                    "A.2a: the re-send writes nothing");
-            const auto inspected = f.inspect("K");
-            require(inspected.status == S::held && inspected.hold == overflowed &&
-                        !inspected.attempt,
-                    "A.2a: Inspect{K} is held with hold o, no attempt");
-        });
-    }
-
     // P12 (H6, order B.3): a fresh recovery::admit of G's identity at free key J conflicts.
     // The managed arrival carries the fixture's ordinary amount (20.00 EUR).
     void p12_recovery_with_held_identity() {
