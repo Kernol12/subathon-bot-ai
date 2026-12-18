@@ -52,10 +52,9 @@ their own work.
     For fix checks, follow "Two fix rounds".
   - When the class is unclear, the advisor decides and records the reason on the
     issue.
-  - Who reviews is unchanged. The review of a careful task follows the rules of
-    [the coordination page](COORDINATION.md) for a tier A initial review, its
-    verification follows those for a tier A verification, and the review of a
-    normal task follows those for a tier B review.
+  - Who reviews is the same for both classes (owner decision, 2026-12-18): a
+    fresh Claude session, as "Reviews" in "Roles and providers — Claude default"
+    in [the coordination page](COORDINATION.md) says.
 - **What blocks.** A finding blocks the merge only if it shows one of these, and
   the reviewer marks it with the letter:
   - (a) behaviour that a user of the product would see as wrong;
@@ -70,11 +69,10 @@ their own work.
   label; the coordinator creates that label when it first needs it.
 - **Two fix rounds.** A PR has at most two fix rounds. A re-check belongs to the
   round it checks. The approval steps of "Fix rounds", the "Sweep rule" and "Small
-  rounds" in "Review tiers" do not apply. The initial reviewer checks fixes for
-  Normal work. A separate Codex session checks fixes for Careful work, subject to
+  rounds" in "Review tiers" do not apply. The initial reviewer checks the fixes, for
+  both classes (owner decision, 2026-12-18), subject to
   the standing provider and refusal rules in
-  [the coordination page](COORDINATION.md), including "Claude review after a
-  filter-refused Codex review". The assigned reviewer checks each submitted fix
+  [the coordination page](COORDINATION.md). The assigned reviewer checks each submitted fix
   round once. Keep that reviewer across rounds unless those rules authorize a
   replacement. If a blocker remains
   after two fix rounds, the advisor decides whether to allow one more round or
@@ -375,11 +373,11 @@ implementation and gaps.
   combined diff to the reviewer. Send every other CI conflict to the owner.
 - An author never approves their own work. A reviewer who writes a fix cannot approve
   that fix.
-- Claude sessions author and Codex sessions review. This began as the Claude
-  trial and is the normal rule since the owner's decision of 6 December 2026. Its
-  details are in "Roles and providers — Claude default" in
-  [the coordination page](COORDINATION.md), with the exception in
-  its item "Codex authors and helpers" and the design exception under "Design
+- Codex sessions author and Claude sessions review (owner decision,
+  2026-12-18); a Claude author is the fallback after a refusal by OpenAI's
+  content filter. The details are in "Roles and providers — Claude default" in
+  [the coordination page](COORDINATION.md), in its items "Roles", "Reviews" and
+  "Codex authors and helpers", with the design exception under "Design
   exploration (owner decision, 2026-12-14)". The coordinator chooses the model for each
   review within these rules and records the actual provider/model in the review
   comment.
