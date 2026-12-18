@@ -90,7 +90,7 @@ detail::stage_clock_checkpoint_initial(const SqliteWorkSession &owner,
     const auto operation = bytes(checkpoint.operation.operation_ref);
 
     try {
-        // Head 22 admits W1 on any store. A routed successor head (23–26) admits it only on an
+        // Head 22 admits W1 on any store. A routed successor head (23–28) admits it only on an
         // empty store (STORAGE-049, ruling 1296.1 (b)); every other head refuses.
         const bool v22 = CatalogWriterAccess::verified_v22(owner);
         if (!v22 && !routed_successor(owner))

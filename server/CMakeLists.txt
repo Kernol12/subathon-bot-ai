@@ -389,6 +389,7 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
         src/sqlite_connector_intake_history.cpp
         src/sqlite_connector_intake_page.cpp
         src/sqlite_connector_intake_receipt.cpp
+        src/sqlite_connector_intake_holds.cpp
         src/sqlite_connector_intake_recovery.cpp
         src/intake_recovery_codec.cpp)
     target_link_libraries(subathon_contribution_review PUBLIC subathon_sqlite_milestone_target_edits

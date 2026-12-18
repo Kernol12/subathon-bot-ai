@@ -132,9 +132,7 @@ void route(const ChainPtr &chain, Command command) {
             else if constexpr (std::is_same_v<T, Page>)
                 run_page(chain, std::move(value));
             else if constexpr (std::is_same_v<T, AmountOverflow>)
-                // API-882 tests stage: a fail-closed stub; the code stage adds the overflow
-                // writer (connector-intake-holds-v1.md H4-H7, order list A).
-                chain->refuse(IntakeStatus::not_implemented);
+                run_overflow(chain, std::move(value));
             else
                 run_inspect(chain, std::move(value));
         },

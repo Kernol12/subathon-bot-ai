@@ -82,6 +82,12 @@ struct SelectedMetadata {
 [[nodiscard]] bool qualified_page_slot(const SqliteWorkSession &, const ManagedInput &,
                                        const Fence &current);
 
+// admit_managed that also reports whether the selected receipt carries an API-882 reason-0 hold
+// row (connector-intake-holds-v1.md H9), for the live receipt unit's result.
+[[nodiscard]] ManagedResult admit_managed_held(const SqliteWorkSession &, const ManagedInput &,
+                                               const std::function<bool()> &before_commit,
+                                               bool &held);
+
 [[nodiscard]] QuarantineStatus preflight_page_quarantines(const SqliteWorkSession &,
                                                           const PageAdmission &);
 [[nodiscard]] bool qualified_quarantine_slot(const SqliteWorkSession &, const QuarantineEntry &,

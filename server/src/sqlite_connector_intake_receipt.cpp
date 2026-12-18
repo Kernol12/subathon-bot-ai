@@ -4,6 +4,7 @@
 #include "intake_recovery_codec.hpp"
 #include "intake_recovery_writer_access.hpp"
 #include "sqlite_connection.hpp"
+#include "sqlite_connector_intake_holds.hpp"
 #include "sqlite_guarded_projection.hpp"
 #include "sqlite_receipt_read.hpp"
 
@@ -565,16 +566,30 @@ ManagedResult read_attempt(const SqliteWorkSession &session, const ManagedInput 
     return {Status::exact_replay, locator, actual};
 }
 
+// `held` (API-882 H9) receives whether the selected receipt carries a reason-0 hold row.
 static ManagedResult admit_managed_impl(const SqliteWorkSession &session, const ManagedInput &input,
                                         const RetainedDocument *intake_detail,
                                         const std::function<bool()> &before_commit,
-                                        bool *fresh = nullptr) {
+                                        bool *fresh = nullptr, bool *held = nullptr) {
     const auto refuse = [&](ManagedStatus status) {
         session.rollback();
         return ManagedResult{status};
     };
+    // API-882 §2 (order list B.1): a read-back input never admits, and kind and admission agree.
+    const auto kind = input.kind.value;
+    if (kind == ManagedKind::readback_only ||
+        (kind == ManagedKind::support && input.admission == IntakeAdmission::confirmation_only) ||
+        (kind == ManagedKind::confirmation &&
+         input.admission == IntakeAdmission::creation_eligible_verified_support))
+        return refuse(Status::conflict);
     if (!local_scope(session, input))
         return refuse(Status::wrong_scope);
+    // H6 (B.3): a reason-1 row owns the key, or the identity is held for overflow under any key.
+    const bool v28 = holds::available(session);
+    if (v28 && (holds::overflow_at(session, input.scope, input.intake_ref, nullptr) !=
+                    holds::AtKey::free ||
+                holds::identity_held(session, input.receipt.identity)))
+        return refuse(Status::conflict);
     if (!bounded(input.intake_ref, reference_limit) || !bounded(input.normalized, item_limit) ||
         !bounded(input.capture, document_limit) ||
         !valid_activity(input.receipt.identity.origin, input.activity))
@@ -662,6 +677,8 @@ static ManagedResult admit_managed_impl(const SqliteWorkSession &session, const 
             if (!retained->attempt || retained->input != input.normalized)
                 return refuse(Status::conflict);
             const auto selected = read_attempt(session, input, *retained->attempt);
+            if (held && v28 && selected.attempt)
+                *held = holds::repeated(session, selected.attempt->receipt);
             session.rollback();
             return selected;
         }
@@ -709,9 +726,24 @@ static ManagedResult admit_managed_impl(const SqliteWorkSession &session, const 
         }
         return true;
     };
+    bool held_receipt = false;
     const auto stage = [&](const SqliteWorkSession &owner, core::ReceiptId receipt, qint64 ordinal,
                            core::ReceiptDisposition disposition) {
         stage_entry(owner, input, *current, receipt, ordinal, disposition, prepared_basis);
+        // H3: a created support receipt with a reference that is not audit-only registers its
+        // payment key or is held (reason 0). Below v28 it is unavailable with no write (CD-4).
+        const auto &payment = input.receipt.facts.payment_reference;
+        if (disposition == core::ReceiptDisposition::created && kind == ManagedKind::support &&
+            input.admission == IntakeAdmission::creation_eligible_verified_support && payment) {
+            if (!v28) {
+                stopped = Status::known_rollback; // reported as unavailable
+                return false;
+            }
+            held_receipt = holds::register_receipt(owner, input.scope, input.intake_ref, receipt,
+                                                   input.receipt.identity.origin, *payment);
+        } else if (v28) {
+            held_receipt = holds::repeated(owner, receipt);
+        }
         // API-036 r5 rule 3: never admit what inspect(exact) would refuse at startup.
         if (!detail::exact_closure_fits(owner, input.scope, input.intake_ref)) {
             stopped = Status::intake_limit;
@@ -722,6 +754,8 @@ static ManagedResult admit_managed_impl(const SqliteWorkSession &session, const 
     const auto written = write_managed_receipt(session, input.receipt, prepare, stage);
     switch (written.status) {
     case ManagedReceiptStatus::committed:
+        if (held)
+            *held = held_receipt;
         return {Status::committed, AttemptLocator{*written.receipt, written.ordinal}};
     case ManagedReceiptStatus::ordinal_limit:
         return {Status::intake_limit};
@@ -738,6 +772,13 @@ bool recovery::detail::matches_scope(const Scope &scope, const core::ReceiptIden
 ManagedResult admit_managed(const SqliteWorkSession &session, const ManagedInput &input,
                             const std::function<bool()> &before_commit) {
     return admit_managed_impl(session, input, nullptr, before_commit);
+}
+
+ManagedResult detail::admit_managed_held(const SqliteWorkSession &session,
+                                         const ManagedInput &input,
+                                         const std::function<bool()> &before_commit, bool &held) {
+    held = false;
+    return admit_managed_impl(session, input, nullptr, before_commit, nullptr, &held);
 }
 
 ManagedResult recovery::admit(const SqliteWorkSession &session, const ManagedInput &input,

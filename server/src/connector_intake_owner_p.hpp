@@ -107,6 +107,7 @@ void run_item_units(const ChainPtr &, Item, PhaseInput receipt, bool aggregate, 
 // authority for the command's action on the selected scope, and ends the chain.
 void run_item(const ChainPtr &, Item);            // connector_intake_live.cpp
 void run_inspect(const ChainPtr &, Inspect);      // connector_intake_live.cpp
+void run_overflow(const ChainPtr &, AmountOverflow); // connector_intake_live.cpp (API-882)
 void run_page(const ChainPtr &, Page);            // connector_intake_history.cpp
 void run_history(const ChainPtr &, BeginHistory); // connector_intake_history.cpp
 void run_gap(const ChainPtr &, OpenGap);          // connector_intake_history.cpp

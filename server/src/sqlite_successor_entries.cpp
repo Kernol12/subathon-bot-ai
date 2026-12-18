@@ -197,6 +197,67 @@ constexpr V23SchemaObject v27_objects[]{
     {"index", "sqlite_autoindex_subathon_identity_security_audit_1", "subathon_identity_security_audit", std::nullopt},
 };
 // clang-format on
+
+// v28, API-882 (#882): docs/contracts/connector-intake-holds-v1.md §4, the review holds of both
+// reasons and the payment-key registry, with the holds primary-key and UNIQUE(receipt_id)
+// autoindexes, the registry primary-key autoindex and the two named partial indexes.
+// clang-format off
+constexpr std::string_view v28_statements[]{
+    R"sql(CREATE TABLE subathon_intake_holds(
+ installation BLOB NOT NULL, provider BLOB NOT NULL, account BLOB NOT NULL, stream BLOB NOT NULL,
+ intake_ref BLOB NOT NULL CHECK(typeof(intake_ref)='blob' AND length(intake_ref) BETWEEN 1 AND 4096),
+ reason INTEGER NOT NULL CHECK(typeof(reason)='integer' AND reason IN (0,1)),
+ receipt_id BLOB REFERENCES subathon_receipts(receipt_id),
+ origin_provider BLOB, origin_account BLOB, identifier_namespace BLOB, opaque_id BLOB, payment_namespace BLOB, payment_opaque_id BLOB,
+ arrival_ms INTEGER, connection_ref BLOB,
+ configuration_ref BLOB REFERENCES subathon_retained_configurations(reference), modifier_context_ref BLOB REFERENCES subathon_retained_contexts(reference),
+ currency BLOB, amount_length INTEGER, amount_head BLOB, amount_sha256 BLOB,
+ PRIMARY KEY(installation,provider,account,stream,intake_ref), UNIQUE(receipt_id),
+ FOREIGN KEY(installation,provider,account,stream) REFERENCES subathon_intake_sources(installation,provider,account,stream),
+ CHECK((payment_namespace IS NULL AND payment_opaque_id IS NULL) OR
+  (typeof(payment_namespace)='blob' AND length(payment_namespace) BETWEEN 1 AND 4096 AND
+   typeof(payment_opaque_id)='blob' AND length(payment_opaque_id) BETWEEN 1 AND 4096)),
+ CHECK((reason=0 AND typeof(receipt_id)='blob' AND length(receipt_id)=8 AND receipt_id<>X'0000000000000000'
+   AND origin_provider IS NULL AND origin_account IS NULL AND identifier_namespace IS NULL AND opaque_id IS NULL AND payment_namespace IS NULL
+   AND arrival_ms IS NULL AND connection_ref IS NULL AND configuration_ref IS NULL AND modifier_context_ref IS NULL AND currency IS NULL
+   AND amount_length IS NULL AND amount_head IS NULL AND amount_sha256 IS NULL) OR
+  (reason=1 AND receipt_id IS NULL
+   AND typeof(origin_provider)='blob' AND length(origin_provider) BETWEEN 1 AND 4096 AND typeof(origin_account)='blob'
+   AND length(origin_account) BETWEEN 1 AND 4096 AND typeof(identifier_namespace)='blob'
+   AND length(identifier_namespace) BETWEEN 1 AND 4096 AND typeof(opaque_id)='blob' AND length(opaque_id) BETWEEN 1 AND 4096
+   AND typeof(arrival_ms)='integer' AND typeof(connection_ref)='blob' AND length(connection_ref)<=4096
+   AND typeof(configuration_ref)='blob' AND length(configuration_ref) BETWEEN 1 AND 4096 AND typeof(modifier_context_ref)='blob'
+   AND length(modifier_context_ref) BETWEEN 1 AND 4096 AND typeof(currency)='blob' AND length(currency) BETWEEN 1 AND 4096
+   AND typeof(amount_length)='integer' AND amount_length BETWEEN 1 AND 262144
+   AND typeof(amount_head)='blob' AND length(amount_head)=min(amount_length,512)
+   AND typeof(amount_sha256)='blob' AND length(amount_sha256)=32))))sql",
+    R"sql(CREATE UNIQUE INDEX subathon_intake_hold_identity ON subathon_intake_holds(
+  origin_provider,origin_account,identifier_namespace,opaque_id) WHERE reason=1)sql",
+    R"sql(CREATE INDEX subathon_intake_hold_budget ON subathon_intake_holds(installation,provider,account,stream) WHERE reason=1)sql",
+    R"sql(CREATE TABLE subathon_intake_payment_keys(
+ origin_provider BLOB NOT NULL CHECK(typeof(origin_provider)='blob' AND length(origin_provider) BETWEEN 1 AND 4096),
+ origin_account BLOB NOT NULL CHECK(typeof(origin_account)='blob' AND length(origin_account) BETWEEN 1 AND 4096),
+ payment_namespace BLOB NOT NULL CHECK(typeof(payment_namespace)='blob' AND length(payment_namespace) BETWEEN 1 AND 4096),
+ payment_opaque_id BLOB NOT NULL CHECK(typeof(payment_opaque_id)='blob' AND length(payment_opaque_id) BETWEEN 1 AND 4096),
+ receipt_id BLOB REFERENCES subathon_receipts(receipt_id),
+ installation BLOB, provider BLOB, account BLOB, stream BLOB, intake_ref BLOB,
+ PRIMARY KEY(origin_provider,origin_account,payment_namespace,payment_opaque_id),
+ FOREIGN KEY(installation,provider,account,stream,intake_ref)
+   REFERENCES subathon_intake_holds(installation,provider,account,stream,intake_ref),
+ CHECK((typeof(receipt_id)='blob' AND length(receipt_id)=8 AND receipt_id<>X'0000000000000000'
+   AND installation IS NULL AND provider IS NULL AND account IS NULL AND stream IS NULL AND intake_ref IS NULL) OR
+  (receipt_id IS NULL AND installation IS NOT NULL AND provider IS NOT NULL AND account IS NOT NULL AND stream IS NOT NULL AND intake_ref IS NOT NULL))))sql",
+};
+constexpr V23SchemaObject v28_objects[]{
+    {"table", "subathon_intake_holds", "subathon_intake_holds", v28_statements[0]},
+    {"index", "sqlite_autoindex_subathon_intake_holds_1", "subathon_intake_holds", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_intake_holds_2", "subathon_intake_holds", std::nullopt},
+    {"index", "subathon_intake_hold_identity", "subathon_intake_holds", v28_statements[1]},
+    {"index", "subathon_intake_hold_budget", "subathon_intake_holds", v28_statements[2]},
+    {"table", "subathon_intake_payment_keys", "subathon_intake_payment_keys", v28_statements[3]},
+    {"index", "sqlite_autoindex_subathon_intake_payment_keys_1", "subathon_intake_payment_keys", std::nullopt},
+};
+// clang-format on
 #endif
 
 constexpr std::string_view reserved_prefix = "fixture-";
@@ -310,14 +371,24 @@ std::array<V23SchemaObject, 357> v27_projection(const std::array<V23SchemaObject
     return projection;
 }
 
-// The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012) and v27 (ACCESS-001a),
-// placed by L2. Its `sealed` limits and allowance are the re-sealed values at N = 27 (#943 §4,
-// §5; K17), and `fresh` is §8a's.
+// L1 for v28: the full v27 projection plus v28_objects in canonical order (L4).
+std::array<V23SchemaObject, 364> v28_projection(const std::array<V23SchemaObject, 357> &p27) {
+    std::array<V23SchemaObject, 364> projection{};
+    const auto rest = std::ranges::copy(p27, projection.begin()).out;
+    std::ranges::copy(v28_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
+// The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a) and
+// v28 (API-882), placed by L2. Its `sealed` limits and allowance are the re-sealed values at
+// N = 28 (#943 §4, §5; K17), and `fresh` is §8a's.
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
     static const auto p26 = v26_projection(p25);
     static const auto p27 = v27_projection(p26);
+    static const auto p28 = v28_projection(p27);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -330,13 +401,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "3d80a364d8bb6f7f5a3d6c488ca43f7e6f4cc2557cae3aacfc4a2a6fb7b977e3"},
         {access001a_v27_identity.version, access001a_v27_identity.id, v27_statements, p27,
          access001a_v27_identity.step_sha256_hex,
-         "4755fcaba7a47bada4c0735f3ddb8ae8a930602ea5b09bc204cc7918fbf9d0c0"}};
-    // #1304 §8a FS6: the fresh-store allowance at N = 27, the 609.16 empty-store profile
-    // (advisor 1304.1): statements 4 + 3 + (173 + 27) + 6, width 8,804 (the widest v6
-    // statement), rows 2 + (357 + 27 + 3), value bytes 23 + 417,592.
+         "4755fcaba7a47bada4c0735f3ddb8ae8a930602ea5b09bc204cc7918fbf9d0c0"},
+        {api882_v28_identity.version, api882_v28_identity.id, v28_statements, p28,
+         api882_v28_identity.step_sha256_hex,
+         "6598fc36dd4d996b563f96570b613705f2e65877985f176af61433c5192faec1"}};
+    // #1304 §8a FS6: the fresh-store allowance at N = 28, the 609.16 empty-store profile
+    // (advisor 1304.1): statements 4 + 3 + (177 + 28) + 6, width 8,804 (the widest v6
+    // statement), rows 2 + (364 + 28 + 3), value bytes 23 + 427,743.
     static const SuccessorCatalog catalog{entries,
-                                          {{27, 55, 357, 2'801'882}, {48, 3'564, 2'045, 2'323'928}},
-                                          SuccessorAllowance{213, 8'804, 389, 417'615}};
+                                          {{28, 55, 364, 2'997'324}, {54, 3'564, 2'417, 2'757'373}},
+                                          SuccessorAllowance{218, 8'804, 397, 427'766}};
     return catalog;
 }
 #endif
