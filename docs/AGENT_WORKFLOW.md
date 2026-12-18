@@ -788,8 +788,11 @@ cleanup.
     removal, and no other worktree, running session, open or parked pull request
     or pending stage uses the target. A branch was never pushed and is not the
     head branch of a pull request.
-  - **A worktree.** Every commit named by its HEAD, its private refs (for example
-    `refs/worktree/`) and their reflogs is in `origin/main`. No tracked file has a
+  - **A worktree.** Every object named by its HEAD, its private refs (for example
+    `refs/worktree/`) and their reflogs is a commit in `origin/main`. A worktree
+    in which one of them names anything else, such as a tag, a tree, a file
+    object or a commit outside `origin/main`, does not qualify: it is kept and
+    reported. No tracked file has a
     staged or unstaged edit, also not one hidden by `assume-unchanged` or
     `skip-worktree`. Every untracked or ignored file is identical by SHA-256 to a
     saved copy or is build output that "Save first" does not save.
