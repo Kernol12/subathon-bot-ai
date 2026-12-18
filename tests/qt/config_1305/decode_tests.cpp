@@ -254,15 +254,15 @@ class Config1305DecodeTests final : public QObject {
         });
     }
 
-    // R5: a wrong format is invalid_value and revision 2 unsupported_value, both checked
+    // R5: a wrong format is invalid_value and revision 3 unsupported_value, both checked
     // right after syntax (before an unknown key elsewhere).
     void r5FormatAndRevision() {
         row([] {
             expect_unresolved(decode(edit(f(), R"("subathon-server-file")", R"("other")")),
                               Refusal::invalid_value, "format");
-            const auto revision_2 = edit(f(), R"("revision": 1)", R"("revision": 2)");
-            expect_unresolved(decode(revision_2), Refusal::unsupported_value, "revision");
-            expect_unresolved(decode(edit(revision_2, R"("currency": "EUR",)",
+            const auto revision_3 = edit(f(), R"("revision": 1)", R"("revision": 3)");
+            expect_unresolved(decode(revision_3), Refusal::unsupported_value, "revision");
+            expect_unresolved(decode(edit(revision_3, R"("currency": "EUR",)",
                                           R"("currency": "EUR", "rates": {},)")),
                               Refusal::unsupported_value, "revision");
         });

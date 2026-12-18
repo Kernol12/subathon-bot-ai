@@ -303,6 +303,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/api_882/server_api_882_sweep": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/config_1305/server_config_1305_decode": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/config_1305/server_config_1305_store": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/config_1417/server_config_1417": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_client_models": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_client_quick": "observed-386aa706d9f3",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_contribution_tests": "qt-test",

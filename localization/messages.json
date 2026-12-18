@@ -65,6 +65,16 @@
       }
     },
     {
+      "id": "configuration.changed_after_start",
+      "description": "Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names both entries that must be in the file before the first Start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start."},
+        "de": {"text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Kanal-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein."}
+      }
+    },
+    {
       "id": "connection.guidance.upgrade",
       "description": "Guidance shown with an incompatible server: the client and server releases do not support each other.",
       "parameters": {},

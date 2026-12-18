@@ -621,6 +621,7 @@ jobs:
           -DSUBATHON_BUILD_API_882_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1305_TESTS=ON
           -DSUBATHON_BUILD_SE_SETUP_1375_TESTS=ON
+          -DSUBATHON_BUILD_CONFIG_1417_TESTS=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_041_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_836_TESTS=ON
@@ -905,6 +906,32 @@ jobs:
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
               raise SystemExit(f"SE-SETUP-1375 ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every row and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
+      - name: Run and verify the CONFIG server-file revision 2 acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^config-1417$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/config-1417-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # #1417: the suite exactly once, each row (F01-F15, M01-M03) plus both Qt hooks.
+          expected = {"config-1417.suite": "20"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/config-1417-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"CONFIG-1417 ran {sorted(names)}, expected {sorted(expected)}")
           for case in cases:
               name = case.get("name")
               if case.find("failure") is not None or case.find("skipped") is not None:
@@ -1975,6 +2002,7 @@ jobs:
             -DSUBATHON_BUILD_API_040_STAGE1=ON \
             -DSUBATHON_BUILD_API_013_STAGE1=ON \
             -DSUBATHON_BUILD_API_014_STAGE1=ON \
+            -DSUBATHON_BUILD_ACCESS_008_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
             -DSUBATHON_BUILD_SESSION_012_STAGE1=ON \
@@ -2108,6 +2136,19 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 36 || { echo "Expected exactly 36 ACCESS-001b tests, found $count"; exit 1; }
+          run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success ACCESS-008 local-login acceptance (#585)
+        # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013
+        # host rig. Built with SUBATHON_BUILD_ACCESS_008_TESTS and API-013's option.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^access-008$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 64 || { echo "Expected exactly 64 ACCESS-008 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and

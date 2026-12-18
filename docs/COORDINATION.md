@@ -504,7 +504,8 @@ when they are otherwise eligible.
 ### Security-blocked tasks
 
 For any refused cleanup command under "Temporary files" in
-[the workflow](AGENT_WORKFLOW.md), stop that cleanup, leave its target in place,
+[the workflow](AGENT_WORKFLOW.md), except a refusal by Git that "Leftovers of
+finished reviews" there covers, stop that cleanup, leave its target in place,
 record the exact refusal, preserve the evidence and escalate in the next digest.
 No session retries or takes over the command. Continue otherwise authorized work
 without parking the task for this refusal.
@@ -518,8 +519,8 @@ fresh Claude review then takes the place of that Codex review, and the task is
 not parked for it. When OpenAI's filter refuses a Codex author or helper
 session started under "Codex authors and helpers" under the same heading, apply that
 item's takeover when its conditions are met: one fresh Claude session takes the
-same brief, and the task is not parked for it; for a task in the fourth slot,
-"Fourth slot" there applies before that session starts. Otherwise apply "Refused steps".
+same brief, and the task is not parked for it; a task in the fourth slot
+keeps it, as "Fourth slot" there says. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
 refusals by either provider, except a refused cleanup under the cleanup
 provision. For those refusals, "Refused steps" supersedes steps 2 to
@@ -845,7 +846,10 @@ governs the track until the owner ends it.
   its fourth slot, and Design exploration apply to their own assignments. Authors
   work on `gpt-6.3-astra` with high reasoning effort and reviewers on
   `gpt-6.2-sol`; record the actual provider, model and session. Keep the required
-  distinct reviewers and verifiers. Each required receipt identifies the commit it
+  distinct reviewers and verifiers. The owner's decisions of 2026-12-18 for the
+  main track change nothing for side work ("Side track: ok"): a Careful side
+  task keeps a separate Codex session for its fix checks, and the side track
+  keeps these models. Each required receipt identifies the commit it
   reviewed. Before merge, verify that all required approvals cover the current
   work and obtain a re-review for any subsequent material change. The coordinator
   and every session that authored or fixed the work are ineligible to approve it.
@@ -1027,7 +1031,9 @@ paragraph stands, it replaces the three paragraphs above ("Provider flags", "Rol
 and providers — default restored" and "Codex model") wherever they differ from it.
 By the owner's decision of 6 December 2026 this paragraph is the normal rule and
 no longer a trial, and the three paragraphs above stay replaced. Its item "Codex
-authors and helpers", with the fourth slot, remains a trial with its own report.
+authors and helpers", with the fourth slot, was a trial until the owner's decision
+of 18 December 2026 made a Codex author the default for every stage; only the
+owner ends that item.
 
 - **Transition.** The owner's handover instruction in the former coordinator's
   thread stops that thread. The merge of the pull request that added this
@@ -1039,27 +1045,44 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   the transition, and reviews completed or running at the transition, stay valid
   and are not redone. "Provider flags" above still applies to a Codex author
   session that is still running then.
-- **Roles.** The coordinator is a Claude thread. Claude sessions author, fix,
-  investigate and measure. Codex sessions only review, except as "Codex authors
-  and helpers (trial, owner decision, 2026-12-04)" and "Design exploration
-  (owner decision, 2026-12-14)" allow.
-- **Reviews.** Tier A keeps its order: a Claude initial review, a Codex
-  verification and a Claude closing review, with the fixes written by a Claude
-  author. Tier B is one Codex review.
+- **Roles.** The coordinator is a Claude thread. Since the owner's decision of
+  2026-12-18, Codex sessions author, fix, investigate, measure and do scope
+  checks, as "Codex authors and helpers (trial, owner decision, 2026-12-04)"
+  below says, and Claude sessions review. A Claude session writes part of a
+  stage only in the cases that item names. "Design exploration (owner decision,
+  2026-12-14)" and "Codex side track (owner decision, 2026-12-14)" keep their
+  own rules for who writes and who reviews.
+- **Reviews.** Since the owner's decision of 2026-12-18 ("no difference between
+  normal and careful"), every review, verification, fix check and closing review
+  of product work is done by a Claude session, in every tier and class, and no
+  Codex review is assigned for it. Where a rule of this page or of
+  [the workflow](AGENT_WORKFLOW.md) names a Codex review or a Codex verification
+  of product work, a Claude session does that step. "Independence" below says
+  which of these assignments need a fresh session, and the workflow says which
+  reviewer checks the fixes. Tier A keeps its order: an initial review, a
+  verification and a closing review, each by a separate Claude session. Tier B
+  is one Claude review. One rule covers the change: a Codex review that
+  completed or started before that day stays valid, and that same Codex session
+  does every re-check its review still owes; every other review, verification
+  or fix check that has no reviewer session yet goes to Claude. A change to
+  instructions for agents still requires its independent Codex review.
 - **Independence.** Each new review assignment and each investigation goes to a
   fresh session that is neither the coordinator thread nor a session that authored
   or fixed the work under review. In tier B the same reviewer session re-checks
   the fixes. In tier A the closing review goes to a separate fresh session. In
   tier A, the pull request lists as authors every session that wrote any part of
   the stage, including the coordinator thread when it wrote part of it.
-- **Models.** Starting with the owner's decision of 2026-11-30 ("Sol for all
-  reviews", after the review-cost test of five review pairs), every new Codex
-  review assignment uses `gpt-6.2-sol`, as "Codex model" above says. This covers
-  tier B reviews and tier A verifications. A review that started on
-  `gpt-6.2-astra` before that decision stays valid and needs no rerun because of
-  the model change alone. When such a review still owes a re-check, the same
-  reviewer session does it on its original model. The owner has named no Claude
-  model.
+- **Models.** Since the owner's decision of 2026-12-18 ("Astra 6.3 fallback
+  opus", "Your process-rules Review: astra 6.3"), every new Codex author, helper
+  and investigation session, and every new Codex review of a change to
+  instructions for agents, uses `gpt-6.3-astra` with high reasoning effort. For
+  new sessions this replaces "Codex model" above and the owner's decision of
+  2026-11-30 ("Sol for all reviews"). A review that started on `gpt-6.2-sol` or
+  `gpt-6.2-astra` stays valid and needs no rerun because of the model change
+  alone. When such a review still owes a re-check, the same reviewer session
+  does it on its original model. The owner has named no Claude model, and these
+  rules name none. "Design exploration" and "Codex side track" keep the models
+  that their sections name.
   The coordinator records the actual provider and model of every author and
   reviewer session, as before.
 - **A Codex review at a usage limit.** The review waits and other authorized work
@@ -1070,6 +1093,11 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   reviews of tasks in ordinary slots. The Codex gate stays pending, and this paragraph gives no
   permission to replace it with a Claude review. If the owner decides otherwise
   for one tier A review, the pull request links that decision.
+- **A Codex author at a usage limit (owner decision, 2026-12-18).** The stage
+  waits for Codex, whether it has started or not, and "Provider usage limits" in
+  [the advisor part](#advisor) applies. No Claude author starts or takes over a
+  stage because of a usage limit. Claude reviews and other work that needs no
+  Codex session continue.
 - **Refused steps.** One rule covers both providers and every role. When a
   provider's safeguard, approval review or permission check refuses an otherwise
   authorized step, no session retries it, rewords it, works around it or moves it
@@ -1081,7 +1109,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   in [the advisor part](#advisor) says, and the advisor escalates the step
   to the owner under its digest rules. For cleanups, the cleanup provision
   applies in place of parking: for any refused cleanup command under "Temporary
-  files", stop that cleanup, leave its target in place, record the exact refusal,
+  files", except a refusal by Git that "Leftovers of finished reviews" in
+  [the workflow](AGENT_WORKFLOW.md) covers, stop that cleanup, leave its target in place, record the exact refusal,
   preserve the evidence and escalate in the next digest. No session retries or
   takes over the command. Continue otherwise authorized work without parking the
   task for this refusal. A refused
@@ -1175,31 +1204,43 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   starts when that pull request is merged. Until then OpenAI's filter had refused
   Codex work on the HTTP host and its sockets, account ingress, sessions, storage
   migrations and recovery, and the persisted rule chain (#288, #588, #609, #684,
-  #685, #765, #776, #834, #837, #893). This item opens Codex authoring only where
-  no such refusal is on record.
-  - **Kinds of work.** The trial knows five kinds: (1) calculations in `core/`
-    and their tests; (2) exchange rates and valuations; (3) the desktop shell and
-    its screens; (4) documentation and contract wording; (5) cleanup planning.
-    Build and CI files are not a kind: process, CI and `tools/` changes keep the
+  #685, #765, #776, #834, #837, #893). The trial opened Codex authoring only where
+  no such refusal was on record. By the owner's decision of 2026-12-18 ("Astra
+  6.3 fallback opus", "no pre filter just trying") a Codex author is the default
+  for every stage, nothing is excluded in advance because of earlier refusals,
+  and a Claude author is the fallback only after a refusal by OpenAI's content
+  filter, as "Claude takeover after a filter-refused Codex author or helper"
+  below says.
+  - **Kinds of work.** Since 2026-12-18 the five kinds of the trial no longer
+    limit Codex work. Codex authors write product code, tests, fixes,
+    documentation and contract wording in every module, and Codex helpers do the
+    read-only work under "Helpers".
+    Build and CI files stay as before: process, CI and `tools/` changes keep the
     owner rule in [AGENTS.md](../AGENTS.md), and the coordinator keeps the shared
     CMake, CI, acceptance map and checkpoint, as "Parallel work" above says. One
-    narrow exception to the kinds check exists: adding the stage's suite to its
+    narrow exception exists: adding the stage's suite to its
     existing CI job with its library-list entry. The assignment records the suite-enrolment paths. The coordinator writes the
     shared CI edit, including the suite's existing-job entry, and records the
-    library-list entry in the assignment. Every other CI or `tools/` change in a stage means
-    the stage does not qualify.
+    library-list entry in the assignment. Every other CI or `tools/` change stays
+    under the owner rule and is not part of an author's assignment.
   - **Which stages qualify.** Before assigning a stage, the coordinator lists in
     the assignment on the issue the files the stage changes, the files and
     behaviour the author must understand to do it (tests, fixtures and build
-    files included), every kind above that applies, the tier and the reviewers.
-    The stage qualifies only when all of that, apart from the recorded CI
-    enrolment paths named above, lies in kinds 1 to 4 and none of it touches: authentication, sessions, credentials, tokens or permissions;
-    the HTTP host, its sockets, parsing or lifecycle; ingress or the proxy; SQL
-    migrations, recovery or the single writer; the persisted rule chain; a
-    provider connector; restricted material; a task or file with a recorded
-    refusal. When in doubt the stage does not qualify. When the author finds
+    files included), the tier or class and the reviewers.
+    Every stage qualifies and starts with a Codex author, also when it touches
+    authentication, sessions, credentials, tokens or permissions, the HTTP host,
+    ingress or the proxy, SQL migrations, recovery or the single writer, the
+    persisted rule chain or a provider connector. An earlier recorded refusal on
+    a task, a file or one of these areas does not by itself exclude a new stage.
+    Three exceptions remain. A stage that touches restricted material does not
+    qualify: "Restricted material" in [the advisor part](#advisor) keeps Codex
+    authors and helpers away from it, and it goes to a Claude author. A task
+    handled on the advisor's Claude track stays there. A step with an open
+    refusal stays stopped under "Refused steps" until the owner's disposition.
+    When the author finds
     that it needs a file or behaviour outside the recorded list, it stops and
-    reports, and the coordinator reassesses before any further work (for a task
+    reports, and the coordinator reassesses and updates the list before any
+    further work (for a task
     in the fourth slot, "Fourth slot" applies before a replacement author
     starts); a stage
     that no longer qualifies goes to a fresh Claude author as an ordinary
@@ -1207,26 +1248,26 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
     session that wrote any part of the stage is listed as an author, in tier A
     also in the pull request.
   - **Reviews.** The assignment records the review sequence for the stage's
-    tier. A takeover or reassignment keeps that sequence. When the tier is
+    tier or class. Every review in it goes to Claude, as "Reviews" above says.
+    A takeover or reassignment keeps that sequence. When the tier is
     raised under "Review tiers" in [the workflow](AGENT_WORKFLOW.md),
     the coordinator updates the assignment and obtains the reviews of the
-    higher tier. A stage started with a Codex author follows the default split
-    under "Roles and providers — default restored": tier A is a Claude initial
-    review, a Codex verification and a Claude closing review; tier B is one
-    Claude review; tier C keeps its checks-only rule. It keeps that sequence
-    after a Claude takeover or reassignment, and later fixes on a stage with
-    both a Codex and a Claude author go to a Claude author. A stage started
-    with a Claude author follows the Claude trial unchanged, also when it would
-    have qualified, and its fix rounds stay with a Claude author.
-    "Independence" applies unchanged: a tier A verification goes to a fresh
-    Codex session that did no authoring, fixing or helper work on the task, and
+    higher tier. Fixes on a stage that a Codex author started go to a Codex
+    author. Only after a Claude
+    takeover or reassignment of the stage under this item do its later fixes go
+    to a Claude author; the coordinator's suite enrolment does not change who
+    fixes. A stage that starts with a Claude author under the exceptions in
+    "Which stages qualify", because of restricted material or on the advisor's
+    Claude track, keeps a Claude author for its fix rounds, and so does a stage
+    that a
+    Claude author started before 2026-12-18. "Independence" applies unchanged:
     no session that authored, fixed or helped on the task reviews or verifies
-    it. "Claude review after a filter-refused Codex review" applies unchanged
-    to a refused Codex verification.
-  - **Helpers.** A Codex session may do read-only helper work: for a qualifying
+    it.
+  - **Helpers.** A Codex session may do read-only helper work: scope checks,
+    investigations and measurements; for a qualifying
     stage, the table of places the sweep rule asks for, a re-run of probes or
     mutants that already exist with their recorded commands, and a read-back of
-    CI results; and under the kind "cleanup planning", a read-only cleanup plan.
+    CI results; and a read-only cleanup plan.
     A helper inspects and reports. It changes no tracked file, deletes nothing,
     merges nothing, pushes nothing and decides nothing. The coordinator alone
     runs an authorized cleanup, as "Temporary files" in
@@ -1246,7 +1287,7 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
     item the takeover takes the place of the stop in "Provider flags" above.
     That stop stays in every other case: when the signal cannot be classified
     as OpenAI's content filter, when the session had gone outside its recorded
-    list, or when the refusal shows that the stage holds excluded work. Then
+    list, or when the refusal shows that the stage holds restricted material. Then
     "Refused steps" applies, the work is saved as "Provider flags" says, and
     the step goes to the owner. Otherwise:
     - No session retries the Codex session, and no session rewords its brief.
@@ -1260,8 +1301,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
       in ignored storage under `build/evidence/`. That patch is evidence and is
       not published.
     - The coordinator starts exactly one fresh Claude session with the refused
-      brief word for word, on the session's last local commit. For a task in
-      the fourth slot, "Fourth slot" applies before that session starts. That session
+      brief word for word, on the session's last local commit. A task in
+      the fourth slot keeps it, as "Fourth slot" says. That session
       has taken no other part in the task. It may read the patch and reuse
       what it judges correct; whatever it commits is its own work and is
       reviewed like any other part of the stage. For a helper, the fresh
@@ -1273,14 +1314,13 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
       "Refused steps" applies and the step goes to the owner. "Plain second
       attempt" stays what it is, a rule for a refused command of a Claude
       runner; it never covers a refusal of the task's content.
-  - **Two refusals close a kind.** Each refusal by OpenAI's content filter of a
-    Codex author or helper session under this item counts once for every kind
-    recorded in that session's assignment; a cleanup-only helper is recorded
-    under cleanup planning. A refused Codex review or verification and a
-    refusal of a Claude session do not count here. When a kind has two, the
-    coordinator starts no further Codex author or helper in an assignment that
-    records that kind, and the advisor says so in the owner's next digest. Only
-    the owner reopens a kind.
+  - **Refusal count (owner decision, 2026-12-18).** This replaces the earlier
+    rule "Two refusals close a kind": no refusal closes a kind of work or an
+    area for Codex, and a kind closed under that rule is open again. The advisor
+    counts each refusal by OpenAI's content filter of a Codex author or helper
+    session, by module and by what the stage touched, and gives the counts in
+    every digest. Only the owner limits Codex work because of them ("if we get
+    too many refusal we can make additional changes later").
   - **Reviews come first.** A waiting Codex review can not be replaced by
     Claude because of a usage limit, as "A Codex review at a usage limit" says.
     So the coordinator starts every ready Codex review before any new Codex
@@ -1293,8 +1333,9 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
     that session continues only if the attempt shows that the limit has
     cleared. A new Codex author or helper starts only after the limit has
     cleared and the ready reviews have finished. A review held by a refusal is not waiting on capacity and
-    does not block this. Meanwhile a stage that has not started may be assigned
-    to a Claude author, recorded before it starts; a stage already started with
+    does not block this. Meanwhile no stage is assigned to a Claude author
+    because of the limit, as "A Codex author at a usage limit" above says: a
+    stage that has not started waits to start, and a stage already started with
     a Codex author waits and is not moved.
   - **Fourth slot (owner decision, 2026-12-06).** The owner approved "a fourth
     slot that only a Codex-authored stage may use, as part of the trial, to be
@@ -1307,10 +1348,14 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
     - **Who may use it.** The task's current stage qualifies under "Which
       stages qualify" and was started with a Codex author under this item, with
       the assignment recorded on the issue before the start; "Record" below
-      says what is recorded for the slot. A stage with a Claude
-      author may use the fourth slot only if the coordinator's suite
-      enrolment allowed under "When the slot is released" below is the only
-      part of the stage written by any Claude session.
+      says what is recorded for the slot. Since 2026-12-18 every stage starts
+      with a Codex author, so the fourth slot is open to every task whose
+      current stage did, and the coordinator keeps four tasks In progress
+      whenever four are eligible (owner decision, 2026-12-18: four work
+      places). A stage that starts with a Claude author, because of restricted
+      material or on the advisor's Claude track, does not use the fourth slot.
+      A stage that a Claude author takes over under "Claude takeover after a
+      filter-refused Codex author or helper" keeps it.
     - **Counting.** Each In progress task counts in exactly one slot. At most
       three tasks hold ordinary slots and at most one holds the fourth slot.
       The different-module limit applies across the ordinary slots and the
@@ -1339,20 +1384,21 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
       - when the stage stops qualifying under "Which stages qualify". The
         coordinator checks eligibility again after any recorded refusal, before
         an otherwise authorized replacement starts;
-      - before any Claude session writes any part of the stage, including a
-        fix, a takeover under "Claude takeover after a filter-refused Codex
-        author or helper" and a shared-file edit written by the coordinator.
-        Integrating an existing edit, reviewing and read-only help follow
-        their existing role rules and do not by themselves release the slot.
-        One shared-file edit is excepted (owner decision, 2026-12-12): the
-        suite enrolment that "Kinds of work" above assigns to the coordinator
-        does not release the slot. The coordinator records the exact CI job
+      - before a Claude author to whom the stage is reassigned because of
+        restricted material writes any part of it. Since 2026-12-18 (owner
+        decision: four work places) nothing else that a Claude session writes
+        releases the slot: not a takeover under "Claude takeover after a
+        filter-refused Codex author or helper", not the fixes of that
+        takeover's Claude author and not a shared-file edit written by the
+        coordinator.
+        The suite enrolment that "Kinds of work" above assigns to the
+        coordinator keeps its procedure (owner decision, 2026-12-12): the
+        coordinator records the exact CI job
         and library-list lines in the assignment before writing them. Once
         the Codex author's work for the stage has been committed and checked,
         the coordinator adds only those lines in one separate final commit
         for the stage. The stage's existing review sequence covers that
-        commit too. Any other edit to the stage by the coordinator releases
-        the slot before the edit is made;
+        commit too;
       - when the task parks;
       - when the owner ends this item or the Claude trial, at that moment.
     - **Leaving the slot.** Apply the following in order whenever the task
@@ -1412,8 +1458,9 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
       returns to Ready still applies, except for the move under "SL: A" with
       `owner-hold`; the question, the stop, the labels and the evidence are
       carried forward until the owner decides.
-  - **Report and end.** The advisor lists in every digest, by kind, the stages
-    started with a Codex author, each filter refusal and takeover, and the fix
+  - **Report and end.** The advisor lists in every digest the stages
+    started with a Codex author, each filter refusal and takeover with the
+    counts of "Refusal count", and the fix
     rounds of each such stage. In each digest and in that report the advisor
     also gives each use of the fourth slot by issue and stage, with the Ready
     and start times, and states whether the slot let the stage start before it
@@ -1478,7 +1525,8 @@ authors and helpers", with the fourth slot, remains a trial with its own report.
   below where those rules permit."
   Before removing this paragraph, move the cleanup provision into a section
   under "Standing owner rules" titled "Refused cleanups". That section keeps the rule that
-  no session retries or takes over a refused cleanup. Keep the cleanup exception
+  no session retries or takes over a refused cleanup, and its exception for
+  "Leftovers of finished reviews". Keep the cleanup exception
   at the head of "Security-blocked tasks" in the advisor part and link it to that
   section. In "Refusal" under "Temporary files" in the workflow, replace
   the references to "Refused steps" and "Plain second attempt" with a link to

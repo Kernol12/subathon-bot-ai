@@ -112,6 +112,12 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     if(SUBATHON_BUILD_API_013_STAGE1)
         add_subdirectory(api_013)
     endif()
+    # ACCESS-008 (#585): the local-login owner on the API-013 rig, default OFF (native job).
+    option(SUBATHON_BUILD_ACCESS_008_TESTS "Build the ACCESS-008 local-login tests" OFF)
+    if(SUBATHON_BUILD_ACCESS_008_TESTS AND SUBATHON_BUILD_API_013_STAGE1 AND
+       TARGET subathon_local_login)
+        add_subdirectory(access_008)
+    endif()
     if(SUBATHON_BUILD_SESSION_012_STAGE1)
         add_subdirectory(session_012)
     endif()
@@ -861,6 +867,16 @@ if(SUBATHON_BUILD_CONFIG_1305_TESTS)
         message(FATAL_ERROR "CONFIG-1305 tests need the Qt SQL account-session libraries (for example sqlite-reference-capture-debug)")
     endif()
     add_subdirectory(config_1305)
+endif()
+
+# CONFIG server-file revision 2 (#1417, default OFF; the CI qt job turns it on): F01-F15 and
+# the operator message rows M01-M03.
+option(SUBATHON_BUILD_CONFIG_1417_TESTS "Build the CONFIG server-file revision 2 suite" OFF)
+if(SUBATHON_BUILD_CONFIG_1417_TESTS)
+    if(NOT TARGET subathon_server_file_configuration OR NOT TARGET subathon_sqlite_v23_rebuild_support)
+        message(FATAL_ERROR "CONFIG-1417 tests need the Qt SQL account-session libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(config_1417)
 endif()
 
 # STREAMELEMENTS-004 (#374, default OFF; the CI qt job turns it on): row E32, the refusal of
