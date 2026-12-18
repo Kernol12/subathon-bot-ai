@@ -615,7 +615,8 @@ cleanup.
     unstaged and untracked paths first. Save the remaining staged and unstaged
     edits and untracked files as a patch that includes binary changes. Record the base commit and
     verify that restoring the patch there reproduces the saved changes. If Git
-    refuses ordinary worktree removal, keep the worktree and record why.
+    refuses ordinary worktree removal, keep the worktree and record why, unless
+    "Leftovers of finished reviews" applies.
   - *Commits that exist only locally:* Save local-only commits in a
     self-contained bundle. Verify the bundle and check that its advertised ref
     names the exact saved tip.
@@ -686,10 +687,11 @@ cleanup.
   `<build tree>/review.git/objects/`. List them on the folder line, then run the removal or clean
   as usual, with no force option and no permission change. If the removal or
   clean fails, record and report the exact error or refusal. Do not retry with
-  force. For a refused cleanup command, follow "Refusal" below. Read-only files
+  force, except as "Leftovers of finished reviews" allows. For a refused cleanup command, follow "Refusal" below. Read-only files
   anywhere else remain write-protected content.
 - **How.** Remove a worktree with `git worktree remove` and its exact path, one
-  per command, with no glob and no force option. Clean build output in a worktree
+  per command, with no glob and no force option, except as "Leftovers of finished
+  reviews" allows. Clean build output in a worktree
   that stays with the build tool's own clean command, for example
   `ninja -C <exact build tree> -t clean`, one tree per command. Before a build
   clean, preview its exact targets and verify each is a regenerable build product
@@ -747,7 +749,8 @@ cleanup.
     session, open or parked PR or pending stage uses it. Exclude concurrent ref
     writers from that final tip check through `git branch -d`. Use no force
     option. If a check cannot be completed or Git refuses either command, keep
-    and report what remains and follow "Refusal" below.
+    and report what remains and follow "Refusal" below, unless "Leftovers of
+    finished reviews" applies.
 
   For every other unregistered worktree, keep and report it if its HEAD is on
   the first-parent history of local `main`. Otherwise, find every PR in this
@@ -771,13 +774,60 @@ cleanup.
   that commit as the expected value in the delete command. Fast-forward local `main`
   first. After verifying that the local branch still belongs to the merged PR,
   run `git branch -d` from the primary checkout on `main`, with concurrent ref
-  writers excluded from the final tip check through deletion. Keep and report the branch if this cannot be verified or Git refuses.
+  writers excluded from the final tip check through deletion. Keep and report the branch if this cannot be verified or Git refuses, unless
+  "Leftovers of finished reviews" applies.
+- **Leftovers of finished reviews** (owner decision of 16 December 2026). A
+  finished review can leave its own worktree or its own never-pushed local branch
+  behind, which Git removes only by force because of the review's saved records.
+  The coordinator removes such a leftover when all of these hold:
+  - **Finished.** The folder list or the review's receipt names the target as the
+    reviewer's own, its path or branch was not reused, the review is finished as
+    "When a folder goes" defines it, and the issue of the reviewed task is closed
+    on GitHub.
+  - **Unused.** "Save first", "Write-protected content" and "What stays" allow the
+    removal, and no other worktree, running session, open or parked pull request
+    or pending stage uses the target. A branch was never pushed and is not the
+    head branch of a pull request.
+  - **A worktree.** Every object named by its HEAD, its private refs (for example
+    `refs/worktree/`) and their reflogs is a commit in `origin/main`. A worktree
+    in which one of them names anything else, such as a tag, a tree, a file
+    object or a commit outside `origin/main`, does not qualify: it is kept and
+    reported. No tracked file has a
+    staged or unstaged edit, also not one hidden by `assume-unchanged` or
+    `skip-worktree`. Every untracked or ignored file is identical by SHA-256 to a
+    saved copy or is build output that "Save first" does not save.
+  - **A local branch.** Take every commit that the branch and its reflog name and
+    that is not in `origin/main`, with its ancestors outside `origin/main`. Every
+    file version that these commits add is identical by SHA-256 to a saved copy,
+    and a saved text file lists the ID, parents, author, date, full message and
+    changed paths of each commit. For such a branch the owner accepts these copies
+    in place of the bundle that "Save first" asks for, and accepts that the commits
+    themselves can then not be restored.
+
+  For a target that meets these conditions, this item takes precedence over
+  "Unregistered worktrees" and "Branches". For every other target the other rules
+  of this section apply unchanged, without force.
+
+  First arrange that no session starts in the target, and exclude file and ref
+  writers from the last check through the removal. After these checks, run the
+  ordinary command: `git worktree remove <exact path>` or
+  `git branch -d <exact name>`. If Git itself refuses it, and only because of the
+  saved untracked files or because the branch is not merged, repeat the checks and
+  run `git worktree remove --force <exact path>` or `git branch -D <exact name>`
+  once. Run every command from the primary checkout, with one target and no glob.
+  Give `--force` only once per command, so that a locked worktree stays. Record
+  the target, its commit, the saved copies and the result on the issue's folder
+  list. Keep and report the target if a check fails or is uncertain, if Git
+  refuses for another reason, or if the forced command is refused. "Refusal"
+  below applies to every refusal by a permission check. This section allows force
+  for nothing else, and never for an author's worktree or branch.
 - **Local `main`.** After every merge, fetch `origin`. In the primary checkout,
   verify that `main` is checked out, the checkout is clean and local `main` is an
   ancestor of `origin/main`. Run `git merge --ff-only origin/main`. If a check or
   command fails, leave it in place and report the reason.
 - **Refusal.** Every cleanup command runs through the normal permission check. A
-  refused one follows the cleanup provision in "Refused steps" in
+  refused one, except a refusal by Git that "Leftovers of finished reviews"
+  covers, follows the cleanup provision in "Refused steps" in
   [the coordination page](COORDINATION.md) and is excluded from
   "Plain second attempt".
 - **Checked.** Every advisor turn, perform the cleanup check in step 5 of
