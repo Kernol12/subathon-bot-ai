@@ -8,6 +8,10 @@ ACCESSTEST-008; no header, test, native call, login, HTTP route, schema or publi
 proof. Review/check receipts are recorded in [PR113](https://github.com/Kernol12/subathon-bot-ai/pull/113)
 and the [task brief](https://github.com/Kernol12/subathon-bot-ai/blob/f674131464b5907be0ec390b40bd1d1436e36c7e/docs/tasks/EPIC-006/ACCESSCONTRACT-001.md).
 
+Status (ACCESS-008, #585): the sign_in owner is implemented in `server/src/local_login.hpp`
+and `.cpp`; its rows are `tests/qt/access_008` (CI label `access-008`). The
+[host-reference map](#host-boundary-references) below names the shipped host surfaces.
+
 Import [password logical/API v1](password-hashing-api-v1.md), including the
 [logical byte/cost rules](password-hashing-v1.md), [supplier v1](session-resolution-v1.md)
 §§3–4, [lifecycle v1](session-lifecycle-v1.md),
@@ -37,6 +41,26 @@ their composition belongs to ACCESS-008 and its API-013 prerequisite. The
 rules and LA examples of this file are unchanged by this pointer update.
 Other imports and their own authority, secret, outcome and resource rules
 remain unchanged.
+
+**Host-reference map (ACCESS-008, #585; advisor 585.2 Q6).** Each line pairs one
+historical host reference of this file (lines as at `be6bc25e`, before this map) with
+the shipped surface that replaces it.
+`H:` is `server/src/api_host_auth.hpp`, `R`/`R2`/`R3` the three
+[host-auth rebase](host-auth-continuations-v1-rebase.md) files, `LL:`
+`server/src/local_login.hpp`. No rule or LA example changes.
+
+| Historical reference (lines) | Shipped surface |
+| --- | --- |
+| `try_admit` at the pre-queue admission point (l.125) | `AuthHost::try_begin_auth` (H:511, R3 §R5), then `LocalLoginOwner::start` (LL) |
+| Original request/continuation and installation generation (l.99–101, l.328–329) | `AuthRequestHandle` (H:473) with Q's stored installation facts and SESSION-010 Pin (R2 §R3, §R4) |
+| New host execution binding and its facades per stage (l.240–245, l.254–256) | One auth stage record per `try_stage` (H:481), `AuthExecution` facades (H:127–136; R §R1) |
+| Finalization wrapper and its precommit installation read (l.242–243, l.609–611) | STORAGE-020's in-statement fence and same-transaction facts (R2 §R3) |
+| Host private envelope (l.355, l.365–367) | The stage envelope returned by `execute` (H:137, H:167–168) |
+| Fresh matched completion and publication membership (l.359–363, l.474–476) | `settle`, then `complete` after the host's fresh checks (H:139–162; R §R1) |
+| Accepted waiting wrappers and stop fence (l.288–304) | Host stop, cancellation and `RequestStatus` (H:467–471, H:486–488) |
+| Elapsed domain of the pipeline deadline (l.269–273) | `AuthElapsed` (H:454–466) |
+| Installation password-work permit (l.163–166) | The host reservation port and `end_password_work` (H:485–486, H:512–518) |
+| Lifecycle's private `with_accepted` binding (l.129–130) | `LocalLoginOwner::with_accepted` and `settle_mint` (LL) |
 
 The multi-stage composition below is a consumer REQUIREMENT, not a capability of
 API-001's accepted single-dispatch boundary. Its explicit host-owned prerequisite

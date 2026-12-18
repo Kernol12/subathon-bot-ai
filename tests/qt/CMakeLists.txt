@@ -112,6 +112,12 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     if(SUBATHON_BUILD_API_013_STAGE1)
         add_subdirectory(api_013)
     endif()
+    # ACCESS-008 (#585): the local-login owner on the API-013 rig, default OFF (native job).
+    option(SUBATHON_BUILD_ACCESS_008_TESTS "Build the ACCESS-008 local-login tests" OFF)
+    if(SUBATHON_BUILD_ACCESS_008_TESTS AND SUBATHON_BUILD_API_013_STAGE1 AND
+       TARGET subathon_local_login)
+        add_subdirectory(access_008)
+    endif()
     if(SUBATHON_BUILD_SESSION_012_STAGE1)
         add_subdirectory(session_012)
     endif()

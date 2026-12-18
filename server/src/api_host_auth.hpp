@@ -95,7 +95,8 @@ class DirectoryPort {
     virtual ~DirectoryPort() = default;
     virtual DirectoryAnswer resolve(std::string_view installation, std::string_view selection) = 0;
 };
-// RC18: a value or `missing` only when the host comparison passes; otherwise unavailable.
+// RC18: a value or `missing` or a directory `missing` only when the host comparison passes;
+// otherwise unavailable.
 using BoundRead = std::variant<CompleteLocalCredentialFacts, AccountSessionReadFailure>;
 
 // Host-only, noncopyable synchronous borrows, valid only inside execute (C:351-354).
