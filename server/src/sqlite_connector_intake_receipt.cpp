@@ -736,7 +736,9 @@ static ManagedResult admit_managed_impl(const SqliteWorkSession &session, const 
         if (disposition == core::ReceiptDisposition::created && kind == ManagedKind::support &&
             input.admission == IntakeAdmission::creation_eligible_verified_support && payment) {
             if (!v28) {
-                stopped = Status::known_rollback; // reported as unavailable
+                // Direct admit_managed and recovery::admit callers read known_rollback; the
+                // live, history and phase routes refuse before admission (receipt_unit).
+                stopped = Status::known_rollback;
                 return false;
             }
             held_receipt = holds::register_receipt(owner, input.scope, input.intake_ref, receipt,

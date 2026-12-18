@@ -537,6 +537,12 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
                 return {Status::held, {}, {}, {}, {}, {}, overflow_hold};
             }
         }
+        // CD-4: below head 28 a new support receipt with a payment reference would need the
+        // registry. It is unavailable before admission writes anything, so the chain reports
+        // it; a refusal in the extension stage would roll the unit back without a result.
+        if (!v28 && item.kind == ContributionObservationKind::support &&
+            item.facts.payment_reference && !holds::received(session, identity))
+            return refused(session, Status::unavailable);
     }
     RetainedCapture capture{captured_item(item), std::move(support)};
     const ManagedInput input{scope,
