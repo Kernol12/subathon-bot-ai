@@ -1252,12 +1252,15 @@ owner ends that item.
     A takeover or reassignment keeps that sequence. When the tier is
     raised under "Review tiers" in [the workflow](AGENT_WORKFLOW.md),
     the coordinator updates the assignment and obtains the reviews of the
-    higher tier. Fixes on a stage go to a Codex author. Only after a Claude
+    higher tier. Fixes on a stage that a Codex author started go to a Codex
+    author. Only after a Claude
     takeover or reassignment of the stage under this item do its later fixes go
     to a Claude author; the coordinator's suite enrolment does not change who
-    fixes. A stage that a
-    Claude author started before 2026-12-18 keeps a Claude author for its fix
-    rounds. "Independence" applies unchanged:
+    fixes. A stage that starts with a Claude author under the exceptions in
+    "Which stages qualify", because of restricted material or on the advisor's
+    Claude track, keeps a Claude author for its fix rounds, and so does a stage
+    that a
+    Claude author started before 2026-12-18. "Independence" applies unchanged:
     no session that authored, fixed or helped on the task reviews or verifies
     it.
   - **Helpers.** A Codex session may do read-only helper work: scope checks,
