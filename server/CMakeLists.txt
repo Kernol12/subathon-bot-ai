@@ -298,7 +298,8 @@ if(TARGET subathon_sqlite_contributions AND TARGET subathon_application_plan)
     if(TARGET subathon_session_resolution)
         add_library(subathon_session_lifecycle STATIC EXCLUDE_FROM_ALL src/session_lifecycle.cpp)
         target_link_libraries(subathon_session_lifecycle PUBLIC
-            subathon_sqlite_account_sessions subathon_session_resolution subathon_core)
+            subathon_sqlite_account_sessions subathon_session_resolution subathon_core
+            PRIVATE Sodium::Sodium)
         subathon_target_options(subathon_session_lifecycle)
     endif()
 
