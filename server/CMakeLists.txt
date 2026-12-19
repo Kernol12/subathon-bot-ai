@@ -491,11 +491,8 @@ if(TARGET subathon_sqlite_permission_graph AND TARGET subathon_session_resolutio
         src/reference_configuration.cpp src/reference_runtime.cpp src/reference_intake.cpp)
     target_link_libraries(subathon_reference_intake PUBLIC subathon_reference_application)
     subathon_target_options(subathon_reference_intake)
-    # API-010 (#560): the protected_route command codec and in-flight gate, and the reference.v1
-    # negotiate processor, snapshot encoder and reply mapping; pure, no host or network.
-    add_library(subathon_protected_route STATIC EXCLUDE_FROM_ALL src/protected_route.cpp)
-    target_link_libraries(subathon_protected_route PUBLIC subathon_api_negotiation)
-    subathon_target_options(subathon_protected_route)
+    # API-010 (#560): the reference.v1 negotiate processor, snapshot encoder and reply mapping;
+    # pure, no host or network. The protected_route codec is defined with the API-004 libraries.
     add_library(subathon_reference_http STATIC EXCLUDE_FROM_ALL
         src/reference_negotiation.cpp src/reference_snapshot_http.cpp)
     target_link_libraries(subathon_reference_http PUBLIC subathon_reference_intake
@@ -672,6 +669,11 @@ if(TARGET Qt6::Core)
         PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(subathon_api_negotiation PRIVATE subathon_server_file_json)
     subathon_target_options(subathon_api_negotiation)
+    # API-010 (#560): the protected_route command codec and in-flight gate; pure. The Drogon
+    # transport uses it for composed command routes.
+    add_library(subathon_protected_route STATIC EXCLUDE_FROM_ALL src/protected_route.cpp)
+    target_link_libraries(subathon_protected_route PUBLIC subathon_api_negotiation)
+    subathon_target_options(subathon_protected_route)
 endif()
 
 # APITEST-001 contains explicit unimplemented production pieces. The Qt baseline
@@ -778,10 +780,8 @@ if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
     target_compile_definitions(subathon_api_host_drogon PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_api_host_drogon)
     # API-010 (#560): composed protected command routes (protected_commands.hpp).
-    if(TARGET subathon_protected_route)
-        target_sources(subathon_api_host_drogon PRIVATE src/protected_commands.cpp)
-        target_link_libraries(subathon_api_host_drogon PUBLIC subathon_protected_route)
-    endif()
+    target_sources(subathon_api_host_drogon PRIVATE src/protected_commands.cpp)
+    target_link_libraries(subathon_api_host_drogon PUBLIC subathon_protected_route)
 endif()
 
 if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)

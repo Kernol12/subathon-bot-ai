@@ -6,9 +6,11 @@
 // RouteId::protected_route Host command whose reply is the route's HTTP reply. Private header.
 #include "session_access.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <subathon/server/protected_route.hpp>
+#include <variant>
 #include <vector>
 
 namespace subathon::server::protected_commands {
@@ -30,8 +32,21 @@ struct Composition {
 };
 
 // The shipping transport with both route kinds. invalid_options as the #264 factory, and for an
-// empty command target or a zero `in_flight`. Defined in protected_commands.cpp.
+// empty command target or a zero `in_flight`. Defined with the transport (api_host_drogon.cpp).
 api_host::Result<std::unique_ptr<api_host::Transport>>
     make_drogon_transport(api_host::DrogonOptions, api_host::ListenersObserver, Composition);
+
+// What one access step gives the transport: the reply to write (a refusal; status 0 closes
+// without output) or the protected_route command input (protected_route::encode_command).
+using Access = std::variant<api_negotiation::Reply, std::vector<std::byte>>;
+
+// Qt policy owner thread (advisor 560.7 O7): the #264 access step of session_access::execute for
+// command route `route` of the transport composed with `composition`. Through the S4 entry it
+// refuses a pin that is no longer current, then authorizes with session_egress::authorize
+// unchanged; a resolved session becomes the command {route, {installation, the request's original
+// digest}}, whose unit resolves the session again in its own transaction. Defined in
+// protected_commands.cpp.
+Access access(const session_access::Composition &composition, std::uint32_t route,
+              bool require_fresh, const session_ingress::Handoff &);
 
 } // namespace subathon::server::protected_commands
