@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "account_capture_erasure.hpp"
 #include "account_capture_identity.hpp"
+#include "bounded_http_auth_credits.hpp"
 #include "session_ingress_fence.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
@@ -1980,6 +1981,11 @@ ingress::Disposition ingress::retire(Request &request) noexcept {
                        !(p.has_end && p.end != End::drained);
     return {p.capture_facts.connection, s->sequence, clean};
 }
+// #1127 fail-closed stubs (tests stage): no credit is taken or refused yet.
+Result<Done> auth_credits::install(Foundation &, std::span<const std::uint32_t>) noexcept {
+    return Done{};
+}
+U64 auth_credits::held(Foundation &) noexcept { return 0; }
 } // namespace subathon::server::bounded_http
 
 namespace subathon::server::account_capture::testing {

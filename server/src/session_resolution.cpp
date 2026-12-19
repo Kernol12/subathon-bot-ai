@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <subathon/server/session_resolution.hpp>
 
+#include "session_scratch_observer.hpp"
+
 #include <sodium.h>
 
 #include <algorithm>
@@ -231,3 +233,8 @@ AccountSessionResolution resolve_current_account_session(const SessionLookupRequ
 }
 
 } // namespace subathon::server
+
+namespace subathon::server::session_scratch::testing {
+// #1127 fail-closed stub (tests stage): accepts and never calls the observer yet.
+bool install_scratch_observer(ScratchObserver) noexcept { return true; }
+} // namespace subathon::server::session_scratch::testing
