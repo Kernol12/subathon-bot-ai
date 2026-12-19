@@ -890,6 +890,16 @@ if(SUBATHON_BUILD_CONFIG_1417_TESTS)
     add_subdirectory(config_1417)
 endif()
 
+# API-013-DEC (#1452, default OFF): the pure login and owner-setup body decoders, rows DA01-DA20
+# and DS01-DS07.
+option(SUBATHON_BUILD_API_013_DEC_TESTS "Build the API-013-DEC body decoder suite" OFF)
+if(SUBATHON_BUILD_API_013_DEC_TESTS)
+    if(NOT TARGET subathon_auth_body_decoders)
+        message(FATAL_ERROR "API-013-DEC tests need the subathon_auth_body_decoders library")
+    endif()
+    add_subdirectory(api_013_dec)
+endif()
+
 # STREAMELEMENTS-004 (#374, default OFF; the CI qt job turns it on): row E32, the refusal of
 # the cut import and catch-up (#1303).
 option(SUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS "Build the STREAMELEMENTS-004 history refusal suite" OFF)
