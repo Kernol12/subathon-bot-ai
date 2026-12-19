@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 4,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 9,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
-http-api-timer-lifecycle-v1 revision 1 and http-api-owner-setup-v1 revision 1).
+http-api-timer-lifecycle-v1 revision 1, http-api-owner-setup-v1 revision 1 and
+http-api-login-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -29,6 +30,9 @@ _PAUSED = {"lifecycle": "active", "phase": "main", "main_ms": "3598000",
 _SETUP = {"setup_code": "0123456789abcdefghjkmnpqrs", "username": "streamer",
           "password": "aaaaaaaa"}
 _CODES = [digit * 26 for digit in "01234567"]
+_LOGIN = {"username": "streamer", "password": "aaaaaaaa"}
+_TOKEN = "0" * 64
+_LOGIN_RESULT = {"session_token": _TOKEN}
 
 
 def _failure(code, correlation=None):
@@ -448,4 +452,76 @@ API_V1_CASES = (
     ("owner_setup_result.session", "OwnerSetupResult",
      {"recovery_codes": _CODES, "session": "00"}, False),
     ("owner_setup_result.missing_codes", "OwnerSetupResult", {}, False),
+) + (
+    # http-api-login-v1 §§2–4. Shape precedes the directory, password check and
+    # retention decision. The decoder also enforces byte limits (L13–L15).
+    ("login.l01", "LoginRequest", _LOGIN, True),
+    ("login.l02_wrong_password", "LoginRequest", {**_LOGIN, "password": "aaaaaaab"}, True),
+    ("login.l03_unknown", "LoginRequest", {**_LOGIN, "username": "nobody"}, True),
+    ("login.l06_short", "LoginRequest", {**_LOGIN, "username": "ab"}, True),
+    ("login.l07_folded", "LoginRequest", {**_LOGIN, "username": "Streamer"}, True),
+    ("login.l08_missing_password", "LoginRequest", {"username": "streamer"}, False),
+    ("login.l08_missing_username", "LoginRequest", {"password": "aaaaaaaa"}, False),
+    ("login.l08_empty", "LoginRequest", {}, False),
+    ("login.array", "LoginRequest", [_LOGIN], False),
+    ("login.l09_trusted", "LoginRequest", {**_LOGIN, "trusted": True}, False),
+    ("login.x03_session_token", "LoginRequest", {**_LOGIN, "session_token": _TOKEN}, False),
+    ("login.x03_token", "LoginRequest", {**_LOGIN, "token": _TOKEN}, False),
+    ("login.l10_remember", "LoginRequest", {**_LOGIN, "remember": True}, True),
+    ("login.l10_normal", "LoginRequest", {**_LOGIN, "remember": False}, True),
+    ("login.l10_number", "LoginRequest", {**_LOGIN, "remember": 1}, False),
+    ("login.l10_string", "LoginRequest", {**_LOGIN, "remember": "true"}, False),
+    ("login.l10_null", "LoginRequest", {**_LOGIN, "remember": None}, False),
+    ("login.l12_number", "LoginRequest", {**_LOGIN, "username": 123}, False),
+    ("login.l12_null", "LoginRequest", {**_LOGIN, "password": None}, False),
+    ("login.l12_array", "LoginRequest", {**_LOGIN, "password": []}, False),
+    ("login.l13_maximum", "LoginRequest", {**_LOGIN, "password": "a" * 1024}, True),
+    ("login.l13_multibyte", "LoginRequest", {**_LOGIN, "password": "\u00e9" * 512}, True),
+    ("login.l14_over", "LoginRequest", {**_LOGIN, "password": "a" * 1025}, False),
+    ("login.l14_over_bytes_only", "LoginRequest",
+     {**_LOGIN, "password": "\u00e9" * 512 + "a"}, True),
+    ("login.l15_maximum", "LoginRequest", {**_LOGIN, "username": "a" * 512}, True),
+    ("login.l15_over", "LoginRequest", {**_LOGIN, "username": "a" * 513}, False),
+    ("login.x08_empty_strings", "LoginRequest", {"username": "", "password": ""}, True),
+    # Only the token is returned (973.3 Q8). Compare the entire 64-character
+    # lowercase hex value, including the final character (session-transport §2).
+    ("login_result.x01", "LoginResult", _LOGIN_RESULT, True),
+    ("login_result.x01_password", "LoginResult",
+     {**_LOGIN_RESULT, "password": "aaaaaaaa"}, False),
+    ("login_result.x01_username", "LoginResult",
+     {**_LOGIN_RESULT, "username": "streamer"}, False),
+    ("login_result.x01_account", "LoginResult", {**_LOGIN_RESULT, "account_ref": "01"}, False),
+    ("login_result.x01_session", "LoginResult", {**_LOGIN_RESULT, "session_ref": "02"}, False),
+    ("login_result.x01_expiry", "LoginResult",
+     {**_LOGIN_RESULT, "expires_utc_ms": "86400000"}, False),
+    ("login_result.missing", "LoginResult", {}, False),
+    ("login_result.bare", "LoginResult", _TOKEN, False),
+    ("login_result.x02_letters", "LoginResult", {"session_token": "f" * 64}, True),
+    ("login_result.x02_short", "LoginResult", {"session_token": "0" * 63}, False),
+    ("login_result.x02_long", "LoginResult", {"session_token": "0" * 65}, False),
+    ("login_result.x02_upper", "LoginResult", {"session_token": "F" * 64}, False),
+    ("login_result.x02_non_hex", "LoginResult", {"session_token": "0" * 63 + "g"}, False),
+    ("login_result.x02_newline", "LoginResult", {"session_token": _TOKEN + "\n"}, False),
+    ("login_result.x02_scheme", "LoginResult", {"session_token": "Bearer " + _TOKEN}, False),
+    ("login_result.x02_empty", "LoginResult", {"session_token": ""}, False),
+    ("login_result.x02_number", "LoginResult", {"session_token": 0}, False),
+    ("login_refused.x06_message", "NotAuthorizedFailure",
+     {**_failure("not_authorized"), "message": "denied"}, False),
+    ("login_refused.x06_username", "NotAuthorizedFailure",
+     {**_failure("not_authorized"), "username": "streamer"}, False),
+    ("login_refused.x06_password", "NotAuthorizedFailure",
+     {**_failure("not_authorized"), "password": "aaaaaaaa"}, False),
+    ("login_refused.x06_token", "NotAuthorizedFailure",
+     {**_failure("not_authorized"), "session_token": _TOKEN}, False),
+    # X07 binds the synthetic examples in the manifest, including login-refused.
+    ("logout.o01", "LogoutRequest", {}, True),
+    ("logout.o10_token", "LogoutRequest", {"session_token": _TOKEN}, False),
+    ("logout.o10_array", "LogoutRequest", [], False),
+    ("logout.x04_null", "LogoutRequest", None, False),
+    ("logout.password", "LogoutRequest", {"password": "aaaaaaaa"}, False),
+    ("logout_result.o01", "LogoutResult", {}, True),
+    ("logout_result.x05_token", "LogoutResult", {"session_token": _TOKEN}, False),
+    ("logout_result.x05_revoked", "LogoutResult", {"revoked": True}, False),
+    ("logout_result.password", "LogoutResult", {"password": "aaaaaaaa"}, False),
+    ("logout_result.null", "LogoutResult", None, False),
 )
