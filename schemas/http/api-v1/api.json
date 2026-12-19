@@ -1142,10 +1142,52 @@
         "required": ["recovery_codes"],
         "additionalProperties": false
       },
-      "LoginRequest": {"not": {}},
-      "LoginResult": {"not": {}},
-      "LogoutRequest": {"not": {}},
-      "LogoutResult": {"not": {}}
+      "LoginRequest": {
+        "type": "object",
+        "description": "Desktop local login (http-api-login-v1 section 2). Empty strings pass shape validation. maxLength counts characters. The decoder enforces the UTF-8 byte limits and the 4096-byte body limit.",
+        "properties": {
+          "username": {
+            "type": "string",
+            "maxLength": 512,
+            "description": "Original username before directory lookup. At most 512 decoded bytes and 1024 bytes including quotes and escapes."
+          },
+          "password": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "Exact decoded UTF-8 bytes without trimming or normalization. At most 1024 decoded bytes and 3074 bytes including quotes and escapes. Never echoed."
+          },
+          "remember": {
+            "type": "boolean",
+            "description": "Omit or set to false for normal retention. True requests a remembered session and returns 503 unavailable."
+          }
+        },
+        "required": ["username", "password"],
+        "additionalProperties": false
+      },
+      "LoginResult": {
+        "type": "object",
+        "description": "Desktop session token published once after committed issuance (http-api-login-v1 section 3). The compact UTF-8 body is exactly 84 bytes with no trailing newline.",
+        "properties": {
+          "session_token": {
+            "type": "string",
+            "minLength": 64,
+            "maxLength": 64,
+            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+          }
+        },
+        "required": ["session_token"],
+        "additionalProperties": false
+      },
+      "LogoutRequest": {
+        "type": "object",
+        "description": "Required empty object for self-logout (http-api-login-v1 section 2). The desktop session credential travels in the Authorization header.",
+        "additionalProperties": false
+      },
+      "LogoutResult": {
+        "type": "object",
+        "description": "Empty object acknowledging committed revocation of the requesting session (http-api-login-v1 section 3).",
+        "additionalProperties": false
+      }
     },
     "parameters": {
       "CorrelationId": {
