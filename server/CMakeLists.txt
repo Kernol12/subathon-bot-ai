@@ -754,7 +754,8 @@ endif()
 
 if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
     add_library(subathon_api_host_drogon STATIC src/api_host_drogon.cpp src/session_access.cpp)
-    target_link_libraries(subathon_api_host_drogon PUBLIC subathon_api_host PRIVATE Drogon::Drogon subathon_bounded_http_development subathon_session_host)
+    target_link_libraries(subathon_api_host_drogon PUBLIC subathon_api_host PRIVATE Drogon::Drogon subathon_bounded_http_development subathon_session_host
+        subathon_session_resolution)
     target_compile_definitions(subathon_api_host_drogon PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_api_host_drogon)
 endif()

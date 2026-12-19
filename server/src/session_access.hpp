@@ -43,8 +43,16 @@ struct Composition {
 };
 
 // The shipping Drogon transport with account ingress composed only through the S4 entry. The
-// plain factory in api_host_drogon.hpp stays unchanged.
+// plain factory in api_host_drogon.hpp stays unchanged. Defined with the transport
+// (api_host_drogon.cpp); invalid_options when `policy`, `publish` or a route handler is missing.
 api_host::Result<std::unique_ptr<api_host::Transport>>
     make_drogon_transport(api_host::DrogonOptions, api_host::ListenersObserver, Composition);
+
+// Qt policy owner thread: the access step for one released handoff of `routes[route]`. Through
+// the S4 entry (session_host::execute) it refuses a pin that is no longer current, then
+// authorizes (session_egress::authorize) and runs the route's handler only for a resolved
+// session. Returns the reply to write; status 0 closes without output.
+api_negotiation::Reply execute(const Composition &, std::size_t route,
+                               const session_ingress::Handoff &);
 
 } // namespace subathon::server::session_access
