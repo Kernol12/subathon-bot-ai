@@ -18,6 +18,12 @@
 namespace subathon::server {
 class SessionLifecyclePreparedWork;
 }
+// SESSION-002 Z1 (262.11): the lifecycle composition types the Z1 declarations below name.
+namespace subathon::server {
+class SessionLifecyclePorts;
+class SessionLifecycleUnit;
+struct SessionLifecycleLimits;
+} // namespace subathon::server
 namespace subathon::server::api_host {
 namespace auth {
 class AuthHost;
@@ -195,9 +201,38 @@ class WriterSessionSeam {
   protected:
     ~WriterSessionSeam() = default;
 };
+// SESSION-002 Z1 (262.11): composition's lifecycle dependencies (sources, identity producer,
+// settings) given to the real host. Only the host's Q-bound binding calls them; composition
+// never sees the command handle, an execution facade or take_work.
+struct LifecycleWorkIdentity {
+    std::uint64_t request = 0, work = 0; // Q's correlation and its lifecycle work ordinal
+};
+class LifecycleUnitSource {
+  public:
+    virtual ~LifecycleUnitSource() = default;
+    // Writer thread, inside the body of Q's matching lifecycle work after begin and the host's
+    // comparison (R:255-257): one unit on that session with a fresh read scope, the validated
+    // limits and the host's execution clock. The host revokes it at body exit. Null: unavailable.
+    virtual std::unique_ptr<SessionLifecycleUnit>
+    bind_unit(const SqliteWorkContext &, const SqliteWorkSession &, const SessionLifecycleLimits &,
+              std::shared_ptr<CurrentSessionClock> execution, const LifecycleWorkIdentity &) = 0;
+    // Qt owner, once per admitted work, from its actual matching result even when completion
+    // is withheld, before any eligible emission (R:262-263, LA:447).
+    virtual void settle(const LifecycleWorkIdentity &, const SqliteWorkResult &) noexcept = 0;
+};
+// SESSION-002 Z1: Q's host-owned lifecycle binding. `ports` is the host's private
+// SessionLifecyclePorts implementation bound to this Q only; its methods stay private to
+// SessionLifecycleService and the host is the only caller of take_work (LC:136-137). Pass it
+// to SessionLifecycleService and the prepared work back to this Q's try_lifecycle; a work made
+// on another binding is refused unavailable. After Q ends it binds nothing (unavailable).
+struct LifecycleBinding {
+    std::shared_ptr<SessionLifecyclePorts> ports;
+    std::uint64_t request = 0; // the value LifecycleWorkIdentity::request carries for this Q
+};
 struct AuthPorts {
     std::map<AuthPurpose, std::shared_ptr<AuthStageDispatcher>> dispatchers;
     std::shared_ptr<DirectoryPort> directory; // null: unavailable before lookup (C:358)
+    std::shared_ptr<LifecycleUnitSource> lifecycle{}; // SESSION-002 Z1; null: unavailable
 };
 
 // API-014 (#603): guarded enrollment and recovery, docs/contracts/
@@ -493,6 +528,9 @@ class AuthRequestHandle final {
     AuthResult<std::uint64_t> try_lifecycle(SessionLifecyclePreparedWork);
     // Checked host nanoseconds inside this Q's active lifecycle work only, independent of AuthJob.
     AuthResult<std::uint64_t> lifecycle_elapsed(std::uint64_t work) const;
+    // SESSION-002 Z1 (262.11): Q's lifecycle binding, only after password work and all borrows
+    // drained (R:243). Unavailable before drain, after Q ended or with no AuthPorts::lifecycle.
+    AuthResult<LifecycleBinding> lifecycle_binding();
     void cancel();
     RequestStatus status() const;
 
