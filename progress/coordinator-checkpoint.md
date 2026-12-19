@@ -74,13 +74,11 @@ or the local test-binary admission, the current rules in [AGENTS.md](../AGENTS.m
 
 ## Desktop target
 
-Owner decisions of 2026-12-03. The desktop target for the pick
-order in [AGENTS.md](../AGENTS.md) is
-[#412](https://github.com/Kernol12/subathon-bot-ai/issues/412). Its first slice,
-the desktop shell without login,
-[#1154](https://github.com/Kernol12/subathon-bot-ai/issues/1154), is one of its
-prerequisites; finishing #1154 does not end the priority for the other tasks that
-#412 depends on.
+Owner decision of 2026-12-19, 18:23 CET (owner item EJ, process thread, quoted
+verbatim): "EJ: A, #430." The desktop target for the pick order in
+[AGENTS.md](../AGENTS.md) is now
+[#430 DESKTOP-010](https://github.com/Kernol12/subathon-bot-ai/issues/430)
+(advisor board.182, #430 comment 7871434937). It replaces #412, which is closed.
 
 ## Cache folder
 
