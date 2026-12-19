@@ -52,6 +52,20 @@
         "text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Kanal-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein."
       }
     },
+    "connection.action.connect": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verbinden"
+      }
+    },
+    "connection.action.retry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erneut versuchen"
+      }
+    },
     "connection.guidance.upgrade": {
       "parameters": {},
       "plural": null,
@@ -92,6 +106,139 @@
       "plural": null,
       "forms": {
         "text": "Verbindung wird wiederhergestellt"
+      }
+    },
+    "login.action.sign_in": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anmelden"
+      }
+    },
+    "login.action.twitch": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Mit Twitch anmelden"
+      }
+    },
+    "login.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Anmeldung wurde nicht abgeschlossen. Bitte erneut versuchen."
+      }
+    },
+    "login.password": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Passwort"
+      }
+    },
+    "login.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anmeldung abgelehnt. Bitte Benutzernamen und Passwort prüfen."
+      }
+    },
+    "login.signed_in": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Angemeldet"
+      }
+    },
+    "login.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Lokale Anmeldung"
+      }
+    },
+    "login.twitch.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Anmeldung mit Twitch ist noch nicht verfügbar."
+      }
+    },
+    "login.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Anmeldung ist auf diesem Server derzeit nicht verfügbar."
+      }
+    },
+    "login.username": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Benutzername"
+      }
+    },
+    "owner_setup.action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eigentümer anlegen"
+      }
+    },
+    "owner_setup.code": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtungscode"
+      }
+    },
+    "owner_setup.codes": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eigentümer angelegt. Diese Wiederherstellungscodes jetzt notieren; sie werden nur einmal angezeigt."
+      }
+    },
+    "owner_setup.codes_saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ich habe die Codes notiert"
+      }
+    },
+    "owner_setup.completed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eigentümer angelegt. Mit dem neuen Benutzernamen und Passwort anmelden."
+      }
+    },
+    "owner_setup.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Einrichtung wurde nicht abgeschlossen. Anmelden, falls der Eigentümer angelegt wurde, oder an der Serverkonsole einen neuen Code ausgeben."
+      }
+    },
+    "owner_setup.no_answer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat nicht geantwortet. Der Code ist möglicherweise schon verbraucht: Anmeldung versuchen oder an der Serverkonsole einen neuen Code ausgeben."
+      }
+    },
+    "owner_setup.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ersteinrichtung des Eigentümers"
+      }
+    },
+    "owner_setup.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben."
       }
     },
     "scene.modifier.active.false": {
@@ -289,6 +436,20 @@
       "plural": null,
       "forms": {
         "text": "Keine Ziele"
+      }
+    },
+    "server.address": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Serveradresse"
+      }
+    },
+    "server.address.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bitte eine gültige Serveradresse eingeben. Für entfernte Server HTTPS verwenden."
       }
     },
     "timer.remaining": {

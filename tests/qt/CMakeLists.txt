@@ -18,13 +18,29 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     target_compile_definitions(desktop_client_models PRIVATE
         SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
 
+    foreach(suite login transport)
+        subathon_add_qt_suite(desktop_${suite}_tests
+            NAME desktop-client.${suite} SOURCES desktop_${suite}_tests.cpp
+            LIBRARIES subathon_desktop_runtime
+            LABELS "desktop-client;acceptance;qt;desktop")
+        target_compile_definitions(desktop_${suite}_tests PRIVATE
+            SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
+    endforeach()
+    # DESKTOP-001B (#1187): the owner-setup model rows D01-D09.
+    subathon_add_qt_suite(desktop_owner_setup_tests
+        NAME desktop-client.owner-setup SOURCES desktop_owner_setup_tests.cpp
+        LIBRARIES subathon_desktop_runtime
+        LABELS "desktop-client;acceptance;qt;desktop")
+    target_compile_definitions(desktop_owner_setup_tests PRIVATE
+        SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
+
     add_executable(desktop_client_quick desktop_client_quick_tests.cpp)
     set_target_properties(desktop_client_quick PROPERTIES AUTOMOC ON)
     target_compile_definitions(desktop_client_quick PRIVATE
         QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/desktop_client_qml"
         SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
     target_link_libraries(desktop_client_quick PRIVATE
-        subathon_desktop_shell subathon_desktop_shellplugin Qt6::QuickTest)
+        subathon_desktop_shell subathon_desktop_shellplugin Qt6::QuickTest subathon_desktop_runtime)
     subathon_target_options(desktop_client_quick)
     add_test(NAME desktop-client.quick.suite COMMAND desktop_client_quick)
     set_tests_properties(desktop-client.quick.suite PROPERTIES
@@ -896,6 +912,16 @@ if(SUBATHON_BUILD_CONFIG_1417_TESTS)
         message(FATAL_ERROR "CONFIG-1417 tests need the Qt SQL account-session libraries (for example sqlite-reference-capture-debug)")
     endif()
     add_subdirectory(config_1417)
+endif()
+
+# API-013-DEC (#1452, default OFF): the pure login and owner-setup body decoders, rows DA01-DA20
+# and DS01-DS07.
+option(SUBATHON_BUILD_API_013_DEC_TESTS "Build the API-013-DEC body decoder suite" OFF)
+if(SUBATHON_BUILD_API_013_DEC_TESTS)
+    if(NOT TARGET subathon_auth_body_decoders)
+        message(FATAL_ERROR "API-013-DEC tests need the subathon_auth_body_decoders library")
+    endif()
+    add_subdirectory(api_013_dec)
 endif()
 
 # STREAMELEMENTS-004 (#374, default OFF; the CI qt job turns it on): row E32, the refusal of

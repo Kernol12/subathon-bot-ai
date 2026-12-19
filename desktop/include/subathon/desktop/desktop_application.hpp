@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "subathon/desktop/appearance_model.hpp"
+#include "subathon/desktop/language_model.hpp"
+#include "subathon/desktop/login_model.hpp"
+#include "subathon/desktop/owner_setup_model.hpp"
+
+#include <memory>
+
+class QQmlApplicationEngine;
+
+namespace subathon::desktop {
+
+// The application outlives the shell. The injected transport and clock are borrowed.
+class DesktopApplication final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(ConnectionModel *connection READ connection NOTIFY modelsChanged)
+    Q_PROPERTY(LoginModel *login READ login NOTIFY modelsChanged)
+    Q_PROPERTY(OwnerSetupModel *ownerSetup READ ownerSetup NOTIFY modelsChanged)
+
+  public:
+    explicit DesktopApplication(QObject *parent = nullptr);
+    DesktopApplication(NegotiateTransport &transport, Clock &clock, QObject *parent = nullptr);
+    ~DesktopApplication() override;
+
+    bool loadShell(QQmlApplicationEngine &engine);
+    // False rejects the address before sending anything. An accepted address starts negotiation.
+    Q_INVOKABLE bool connectToServer(const QString &address);
+    ConnectionModel *connection() const;
+    LoginModel *login() const;
+    // Offered next to login on the same connection (#1187).
+    OwnerSetupModel *ownerSetup() const;
+    const Clock *clock() const;
+    RetryPolicy retryPolicy() const;
+
+  signals:
+    void modelsChanged();
+
+  private:
+    struct Models;
+    std::unique_ptr<Models> models_;
+};
+
+} // namespace subathon::desktop
