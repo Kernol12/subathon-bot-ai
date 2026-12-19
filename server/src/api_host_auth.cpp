@@ -10,6 +10,7 @@
 // (Engine::mutex), the same lock as the RC15 admission latch.
 #include "api_host_auth_state.hpp"
 #include "session_clock_host_internal.hpp"
+#include "session_lifecycle_p.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -19,6 +20,29 @@
 #include <subathon/server/session_lifecycle.hpp>
 
 namespace subathon::server::api_host::auth {
+namespace detail {
+// SESSION-002 Z1 (R:241-270): Q's private lifecycle ports, bound to this Q only. Only the
+// body of Q's active lifecycle work binds execution; only that work's completion, with fresh
+// gates, binds the publication clock. Fields are [host lock] unless marked.
+struct LifecycleHost final : SessionLifecyclePorts {
+    std::weak_ptr<State> s;
+    std::weak_ptr<Request> q;
+    U64 body = 0;                                        // the work whose body runs now
+    const api_host::CommandHandle *completing = nullptr; // [Qt] its completion's private handle
+    // The host is the only caller of take_work (LC:136-137); a pair made on another binding
+    // comes back empty.
+    std::pair<SqliteWriter::Work, SqliteWriter::WorkCompletion>
+    take(SessionLifecyclePreparedWork prepared) {
+        return take_work(std::move(prepared));
+    }
+
+  private:
+    std::pair<std::unique_ptr<SessionLifecycleUnit>, std::shared_ptr<CurrentSessionClock>>
+    bind_execution(const SqliteWorkContext &, const SqliteWorkSession &,
+                   const SessionLifecycleLimits &) override;
+    std::shared_ptr<CurrentSessionClock> bind_publication() override;
+};
+} // namespace detail
 namespace {
 using namespace detail;
 constexpr U64 never = std::numeric_limits<U64>::max();
@@ -633,6 +657,76 @@ void Stage::complete(SqliteWorkResult w) {
         c.live = false;
     }
     std::lock_guard lock(e->host_mutex());
+    resolve_locked(*e);
+}
+
+// SESSION-002 (R:241-270): one lifecycle work on Q, entering like a stage record (StageCore:
+// same entry gates, writer admission and accounting) and forwarding the prepared pair once.
+struct LifecycleRecord final : StageCore {
+    std::shared_ptr<LifecycleHost> host;
+    SqliteWriter::Work work;
+    SqliteWriter::WorkCompletion done;
+    QVariant body(SqliteWorkContext) override;
+    void complete(SqliteWorkResult) override;
+};
+QVariant LifecycleRecord::body(SqliteWorkContext c) {
+    const auto e = s->engine.lock();
+    if (!e)
+        return {};
+    {
+        // C:248-251 as for stages: a cancelled, stopped or disconnected Q returns before
+        // binding or BEGIN (missing_transaction).
+        std::lock_guard lock(e->host_mutex());
+        if (q->state != RequestState::live || q->revoke || e->host_stopping() ||
+            !e->peer_live(q->peer))
+            return {};
+        host->body = id; // bind_execution and lifecycle_elapsed accept this work only
+    }
+    struct Leave {
+        Engine &e;
+        LifecycleHost &h;
+        ~Leave() {
+            std::lock_guard lock(e.host_mutex());
+            h.body = 0;
+        }
+    } leave{*e, *host};
+    return work(std::move(c));
+}
+void LifecycleRecord::complete(SqliteWorkResult w) {
+    const auto e = s->engine.lock();
+    if (!e || std::exchange(settled, true))
+        return;
+    const bool committed = w.transaction == TransactionOutcome::committed &&
+                           w.error == WorkError::none && w.value.has_value();
+    {
+        std::lock_guard lock(e->host_mutex());
+        q->stage_open = false;
+        // An unknown outcome ends Q (C:395); the attempt is never replayed (LC §7).
+        if (w.transaction == TransactionOutcome::outcome_unknown) {
+            q->failed = true;
+            end_locked(*q, AuthFailure::unavailable);
+        }
+    }
+    // R:262-263: settle once from the actual matching result, even when completion is
+    // withheld, before any eligible emission.
+    if (s->lifecycle)
+        s->lifecycle->settle({q->id, id}, w);
+    host->completing = &*handle; // bind_publication only inside this completion (R2 l.18)
+    try {
+        done(std::move(w));
+    } catch (...) {
+        host->completing = nullptr;
+        std::lock_guard lock(e->host_mutex());
+        end_locked(*q, AuthFailure::unavailable);
+        resolve_locked(*e);
+        throw;
+    }
+    host->completing = nullptr;
+    std::lock_guard lock(e->host_mutex());
+    // A committed work is Q's final decision: Q ends and drains (R:268-269). A known
+    // rollback keeps Q live for an explicit new work (R:259, LA l.453-460).
+    if (committed)
+        end_locked(*q, std::nullopt, RequestState::finished);
     resolve_locked(*e);
 }
 
@@ -2127,6 +2221,7 @@ AuthHost::AuthHost(Host &host, session_policy::Policy &policy, AuthPorts ports)
     s->store_limits = o.store_limits;
     s->installation = o.installation;
     s->directory = std::move(ports.directory);
+    s->lifecycle = std::move(ports.lifecycle); // SESSION-002 Z1: null leaves lifecycle unavailable
     // RC20: each dispatcher's compiled kinds are read once, here, and kept.
     for (auto &[purpose, dispatcher] : ports.dispatchers) {
         Purpose p;
@@ -2517,15 +2612,173 @@ AuthResult<std::uint64_t> AuthElapsed::read() const {
     return AuthFailure::elapsed_unavailable;
 }
 
-// SESSION-002 (#262) T2 fail-closed stubs (262.7 edit 1, 262.12): refuse unavailable, change
-// nothing, forward nothing (262.9). The code stage replaces them (R:241-270, Z1 in H).
-AuthResult<std::uint64_t> AuthRequestHandle::try_lifecycle(SessionLifecyclePreparedWork) {
-    return AuthFailure::unavailable;
-}
-AuthResult<std::uint64_t> AuthRequestHandle::lifecycle_elapsed(std::uint64_t) const {
-    return AuthFailure::unavailable;
-}
+// SESSION-002 Z1 (R:243, H l.531-533): Q's binding, made once, only while Q is live and its
+// password work and every borrow have drained.
 AuthResult<LifecycleBinding> AuthRequestHandle::lifecycle_binding() {
-    return AuthFailure::unavailable;
+    if (!impl_)
+        return AuthFailure::unavailable;
+    if (!on(impl_->owner))
+        return AuthFailure::wrong_thread;
+    const auto s = impl_->state.lock();
+    const auto e = s ? s->engine.lock() : nullptr;
+    const auto &q = impl_->request;
+    if (!e || !s->lifecycle || q->guarded || q->console)
+        return AuthFailure::unavailable;
+    std::lock_guard lock(e->host_mutex());
+    if (q->state != RequestState::live || q->revoke || !q->work_ended || q->borrows || q->permit ||
+        q->job)
+        return AuthFailure::unavailable;
+    if (!q->lifecycle) {
+        auto h = std::make_shared<LifecycleHost>();
+        h->s = s;
+        h->q = q;
+        q->lifecycle = std::move(h);
+    }
+    return LifecycleBinding{q->lifecycle, q->id};
 }
+// R:243-253: after drain, one matching prepared pair enters as Q's next record, charged like a
+// stage (attempt, record, copy, entry deadline) before posting. Every refusal here uses an
+// existing AuthFailure value (262.14). Writer admission happens later, at entry: a refused
+// admission invokes no body or completion (LC l.145-146) and is not observable here; only the
+// record unwinds and Q stays live (StageCore::enter).
+AuthResult<std::uint64_t> AuthRequestHandle::try_lifecycle(SessionLifecyclePreparedWork prepared) {
+    if (!impl_)
+        return AuthFailure::unavailable;
+    if (!on(impl_->owner))
+        return AuthFailure::wrong_thread;
+    const auto s = impl_->state.lock();
+    const auto e = s ? s->engine.lock() : nullptr;
+    const auto &q = impl_->request;
+    if (!e || !s->lifecycle || !q->lifecycle)
+        return AuthFailure::unavailable;
+    auto [work, done] = q->lifecycle->take(std::move(prepared));
+    if (!work || !done) // not made on this Q's binding, or already consumed
+        return AuthFailure::unavailable;
+    {
+        std::lock_guard lock(e->host_mutex());
+        if (q->state == RequestState::live && (!q->work_ended || q->borrows || q->permit || q->job))
+            return AuthFailure::unavailable;
+    }
+    auto record = std::make_shared<LifecycleRecord>();
+    record->host = q->lifecycle;
+    record->work = std::move(work);
+    record->done = std::move(done);
+    auto posted = post_record(s, q, record, {});
+    if (std::holds_alternative<AuthFailure>(posted))
+        e->host_wake(); // a gate that ended Q drains it promptly (R:268-269)
+    return posted;
+}
+// R2 l.22-24: inside this Q's active lifecycle work only, one read of the host's elapsed
+// source on the Qt owner with its nonregression; unavailability or regression cancels Q.
+AuthResult<std::uint64_t> AuthRequestHandle::lifecycle_elapsed(std::uint64_t work) const {
+    if (!impl_ || !on(impl_->owner))
+        return AuthFailure::elapsed_unavailable;
+    const auto s = impl_->state.lock();
+    const auto e = s ? s->engine.lock() : nullptr;
+    const auto &q = impl_->request;
+    if (!e)
+        return AuthFailure::elapsed_unavailable;
+    {
+        std::lock_guard lock(e->host_mutex());
+        if (q->state != RequestState::live || q->revoke || !q->lifecycle || !work ||
+            q->lifecycle->body != work)
+            return AuthFailure::elapsed_unavailable;
+    }
+    if (const auto now = sample_qt(*s, *e))
+        return *now;
+    {
+        std::lock_guard lock(e->host_mutex());
+        if (q->state == RequestState::live && !q->revoke)
+            q->revoke = AuthFailure::elapsed_unavailable;
+    }
+    e->host_wake();
+    return AuthFailure::elapsed_unavailable;
+}
+namespace detail {
+namespace {
+// An inert clock: no binding, no sample (R2 l.19-20 suppression).
+struct InertClock final : CurrentSessionClock {
+    SessionClockResolution sample_current() override { return SessionSourceUnavailable{}; }
+};
+} // namespace
+// R:255-259: inside the body of Q's active work, after BEGIN: compare Q's original directory
+// binding and installation facts in this transaction, then one unit with the body's clock. A
+// failed comparison ends Q unavailable and binds nothing.
+std::pair<std::unique_ptr<SessionLifecycleUnit>, std::shared_ptr<CurrentSessionClock>>
+LifecycleHost::bind_execution(const SqliteWorkContext &c, const SqliteWorkSession &session,
+                              const SessionLifecycleLimits &limits) {
+    const auto st = s.lock();
+    const auto r = q.lock();
+    const auto e = st ? st->engine.lock() : nullptr;
+    if (!e || !r || !on(st->owner) || !st->lifecycle)
+        return {};
+    U64 work = 0;
+    {
+        std::lock_guard lock(e->host_mutex());
+        if (r->state != RequestState::live || r->revoke)
+            return {};
+        work = body;
+    }
+    if (!work)
+        return {};
+    const auto fail = [&] {
+        std::lock_guard lock(e->host_mutex());
+        r->failed = true;
+        end_locked(*r, AuthFailure::unavailable);
+    };
+    try {
+        bool same_binding = false;
+        if (st->directory) {
+            const SeamBinding seams(
+                session, [&] { return session_clock::detail::bind_body(e->clock_binding(), c); },
+                st->directory);
+            const auto answer = st->directory->resolve(st->installation, r->selection);
+            const auto *entry = std::get_if<DirectoryEntry>(&answer);
+            std::lock_guard lock(e->host_mutex());
+            same_binding = entry && r->entry && same(*r->entry, *entry);
+        }
+        bool same_facts = false;
+        if (same_binding) {
+            SqliteAccountSessionUnit unit(session, {}, st->store_limits);
+            const auto read = unit.read_installation(st->installation);
+            const auto *facts = std::get_if<StoredInstallationFacts>(&read);
+            std::lock_guard lock(e->host_mutex());
+            same_facts = facts && r->facts && same(*r->facts, *facts);
+        }
+        if (!same_facts) {
+            fail();
+            return {};
+        }
+        auto clock = session_clock::detail::bind_body(e->clock_binding(), c);
+        auto unit = st->lifecycle->bind_unit(c, session, limits, clock, {r->id, work});
+        return {std::move(unit), std::move(clock)};
+    } catch (const SqliteWorkFailure &) {
+        fail(); // writer truth propagates
+        throw;
+    } catch (...) {
+        fail();
+        return {};
+    }
+}
+// R:264-266, R2 l.16-20: only during the matching work's completion, with fresh gates in the
+// same turn: claims Q's once-only reply latch, then one independent publication clock on the
+// private command handle. Otherwise inert.
+std::shared_ptr<CurrentSessionClock> LifecycleHost::bind_publication() {
+    const auto st = s.lock();
+    const auto r = q.lock();
+    const auto e = st ? st->engine.lock() : nullptr;
+    if (!e || !r || !on(st->owner) || !completing)
+        return std::make_shared<InertClock>();
+    e->consume_host_stop();
+    const bool is_current = current(*st, *r);
+    const auto now = sample_qt(*st, *e);
+    {
+        std::lock_guard lock(e->host_mutex());
+        if (gates_locked(*st, *e, *r, is_current, now) || r->failed)
+            return std::make_shared<InertClock>();
+        end_locked(*r, std::nullopt, RequestState::finished);
+    }
+    return session_clock::detail::bind_completion(e->clock_binding(), *completing);
+}
+} // namespace detail
 } // namespace subathon::server::api_host::auth

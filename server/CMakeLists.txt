@@ -681,7 +681,7 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
             src/auth_budget_foundation.cpp)
         target_link_libraries(subathon_api_host_auth PUBLIC
             subathon_api_host subathon_session_clock subathon_session_resolution
-            PRIVATE Sodium::Sodium)
+            PRIVATE Sodium::Sodium subathon_session_lifecycle) # SESSION-002 Z1 take_work
         subathon_target_options(subathon_api_host_auth)
         # ACCESS-001 (#245): the M4 setup-code issuer, the M1 initial-owner pipeline and the
         # console adapter (docs/contracts/identity-enrollment-v1.md); #1306 composes them.

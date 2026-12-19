@@ -481,6 +481,8 @@ class Execution final {
                 facts.acceptance_revision_ref, facts.snapshot_ref});
         if (!b.fits(st_.limits.source_bytes))
             refuse(F::resource_limit);
+        // The acceptance snapshot identifies a read only (LA l.180); it is neither a binding nor
+        // a revision checked here (LC §4 step 4), so it may be empty.
         if ((a.method != AcceptedSignInMethod::local_password &&
              a.method != AcceptedSignInMethod::verified_twitch) ||
             any_empty({a.installation_ref, a.account_ref, a.attempt_ref, a.installation_epoch_ref,
@@ -489,7 +491,7 @@ class Execution final {
                        facts.account.account_ref, facts.account.session_epoch_ref,
                        facts.installation.installation_ref, facts.installation.session_epoch_ref,
                        facts.account_revision_ref, facts.authenticator_revision_ref,
-                       facts.acceptance_revision_ref, facts.snapshot_ref}) ||
+                       facts.acceptance_revision_ref}) ||
             facts.account.installation_ref != a.installation_ref ||
             facts.account.account_ref != a.account_ref ||
             facts.installation.installation_ref != a.installation_ref)
@@ -867,6 +869,7 @@ LifecycleFailure SessionLifecycleInputFailure::code() const noexcept { return co
 struct SessionLifecyclePreparedWork::Impl {
     SqliteWriter::Work body;
     SqliteWriter::WorkCompletion completion;
+    const SessionLifecyclePorts *ports = nullptr; // the binding the pair was made on
 };
 SessionLifecyclePreparedWork::SessionLifecyclePreparedWork(std::unique_ptr<Impl> impl)
     : impl_(std::move(impl)) {}
@@ -907,6 +910,7 @@ SessionLifecycleService::make_work(const SessionLifecycleCommand &command,
             [&ports] { return ports.bind_publication(); }, limits_, command, emitter,
             std::move(completion), std::nullopt, 0, false});
         auto impl = std::make_unique<SessionLifecyclePreparedWork::Impl>();
+        impl->ports = &ports_;
         impl->body = [state](SqliteWorkContext context) { return body(state, context); };
         impl->completion = [state](SqliteWorkResult result) {
             complete(*state, std::move(result));
@@ -917,10 +921,11 @@ SessionLifecycleService::make_work(const SessionLifecycleCommand &command,
     }
 }
 
-// The matching host consumes the pair once for its real writer (LC 129–136).
+// The matching host consumes the pair once for its real writer (LC 129–136); a pair made on
+// another binding comes back empty (H: refused unavailable).
 std::pair<SqliteWriter::Work, SqliteWriter::WorkCompletion>
 SessionLifecyclePorts::take_work(SessionLifecyclePreparedWork prepared) {
-    if (!prepared.impl_)
+    if (!prepared.impl_ || prepared.impl_->ports != this)
         return {};
     auto impl = std::move(prepared.impl_);
     return {std::move(impl->body), std::move(impl->completion)};

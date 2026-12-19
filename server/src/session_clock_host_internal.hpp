@@ -32,4 +32,9 @@ struct BindingState {
 // that is not the running unit's: a nonnull inert unavailable clock.
 std::shared_ptr<CurrentSessionClock> bind_body(const std::shared_ptr<BindingState> &,
                                                const SqliteWorkContext &);
+// SESSION-002 (R2 l.16-19): HostClock::bind_completion for the lifecycle unit's publication
+// sample, through the same binding, on the host's private command handle. Outside the eligible
+// matching last-unit completion: a nonnull inert unavailable clock.
+std::shared_ptr<CurrentSessionClock> bind_completion(const std::shared_ptr<BindingState> &,
+                                                     const api_host::CommandHandle &);
 } // namespace subathon::server::session_clock::detail

@@ -66,6 +66,7 @@ struct Purpose {
 struct Request;
 struct State;
 struct ElapsedControl;
+struct LifecycleHost; // SESSION-002: Q's host-owned lifecycle ports (api_host_auth.cpp)
 // One worker thread's nonregression floor for one job (600.27 F7). It lives in that worker's
 // own thread storage (api_host_auth.cpp), not in the job's control, so the control stays one
 // fixed record whatever the number of workers (C:78, V600P-2). It is linked into its job's
@@ -169,6 +170,9 @@ struct Request {
     std::optional<std::string> recovery_target;    // [host lock] M3: named by the first P12 answer
     unsigned guarded_stages = 0;                   // [host lock] G6 stages posted: select, final
     std::optional<AuthFailure> closing; // [host lock] G7: ends once its outstanding stage drained
+    // SESSION-002 Z1 (R:241-270): Q's lifecycle binding, made at the first lifecycle_binding
+    // after drain and kept for Q's life. [host lock]
+    std::shared_ptr<LifecycleHost> lifecycle;
     explicit Request(std::optional<PeerLease> l) : lease(std::move(l)) {}
     // Wipes and frees a job still held when the host itself goes away, and retires the job's
     // worker floors.
@@ -184,6 +188,8 @@ struct State final : api_host::detail::AuthTurn, std::enable_shared_from_this<St
     // API-014 (GE G1, P15): the guarded composition, bound once at construction.
     std::map<GuardedPurpose, GuardedRegistration> guarded;
     std::shared_ptr<CandidateKeyPort> candidate_keys; // null: M1/M2 admission unavailable
+    // SESSION-002 Z1: composition's lifecycle dependencies, bound once (null: unavailable).
+    std::shared_ptr<LifecycleUnitSource> lifecycle;
     AuthLimits limits;
     AccountSessionStoreLimits store_limits;
     std::string installation;
