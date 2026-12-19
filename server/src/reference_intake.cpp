@@ -519,11 +519,14 @@ ReferenceIntake::make_snapshot_work(const SessionLookupRequest &r,
 
 // API-010 (#560, advisor 560.2 Q2 C, 560.7 O6): the typed snapshot read behind
 // reference_http::SnapshotRead. The same checks as make_snapshot_work, reusing the helpers above
-// in place; which step refused gives the type: session resolution -> unauthenticated (missing,
-// revoked, expired, invalid input) or unavailable (supplier or clock outage); permission ->
-// forbidden; every other refusal (readiness, configuration, result limit) stays untyped (503).
+// in place, except the order: the permission is checked on the trusted `timer_ref` before any
+// head, configuration, readiness or existence lookup (RH l.193, l.186-188; advisor 560.19), and
+// the head configuration's timer must then equal it. Which step refused gives the type: session
+// resolution -> unauthenticated (missing, revoked, expired, invalid input) or unavailable
+// (supplier or clock outage); permission -> forbidden; every other refusal (timer mismatch,
+// readiness, configuration, result limit) stays untyped (503).
 ReferencePreparedWork reference_http::make_snapshot_read(
-    ReferenceConfigurationSource &configuration, std::string /*timer_ref*/, UnitClock clock,
+    ReferenceConfigurationSource &configuration, std::string timer_ref, UnitClock clock,
     const ReferenceRuntimeLimits &limits, std::shared_ptr<std::atomic<std::uint64_t>> pending,
     const SessionLookupRequest &r, std::function<void(SnapshotReadCompletion)> callback) try {
     runtime_limits(limits);
@@ -548,8 +551,8 @@ ReferencePreparedWork reference_http::make_snapshot_read(
                 unit->clock.reset();
                 callback(std::move(out));
             }),
-        [&configuration, limits, r, unit](const SqliteWorkSession &s, auto project,
-                                          Cleanup &cleanup) -> QVariant {
+        [&configuration, timer = std::move(timer_ref), limits, r,
+         unit](const SqliteWorkSession &s, auto project, Cleanup &cleanup) -> QVariant {
             (void)cleanup;
             require(bool(unit->clock), Error::invalid_binding);
             const auto actor = [&] {
@@ -566,14 +569,15 @@ ReferencePreparedWork reference_http::make_snapshot_read(
                     throw;
                 }
             }();
-            auto ref = head_configuration(s, limits);
-            auto cfg = admitted_config(configuration, ref, limits);
             try {
-                authorize(s, r, false, actor, cfg.rule.timer_ref, limits);
+                authorize(s, r, false, actor, timer, limits);
             } catch (const Refuse &) {
                 unit->refusal = SnapshotRefusal::forbidden;
                 throw;
             }
+            auto ref = head_configuration(s, limits);
+            auto cfg = admitted_config(configuration, ref, limits);
+            data(cfg.rule.timer_ref == timer); // a head for another timer: 503
             auto head = SqliteApplicationBundleStore(s, bundle_limits(limits)).read_state();
             data(bool(head) && head->configuration_ref == ref);
             (void)retained_config(s, configuration, ref, limits);
