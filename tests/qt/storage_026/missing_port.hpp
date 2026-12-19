@@ -82,7 +82,10 @@ inline connector_intake::ManagedInput managed_input(const ManagedInput &input) {
             input.history ? std::optional{connector_intake::PageSlot{
                                 input.history->operation, input.history->page, input.history->item}}
                           : std::nullopt,
-            {}, {}, {1, 9, 1, QByteArray("g3")}};
+            {}, {}, {1, 9, 1, QByteArray("g3")}, {},
+            input.admission == ManagedInput::Admission::confirmation_only
+                ? connector_intake::ManagedKind::confirmation
+                : connector_intake::ManagedKind::support};
 }
 inline ManagedResult managed_result(const connector_intake::ManagedResult &result) {
     using Status = connector_intake::ManagedStatus;

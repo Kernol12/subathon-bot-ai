@@ -90,8 +90,8 @@ Action action_for(const Command &command) {
                 return Action::gap;
             else if constexpr (std::is_same_v<T, BeginHistory>)
                 return value.purpose == HistoryPurpose::import ? Action::import : Action::catch_up;
-            else if constexpr (std::is_same_v<T, Item>)
-                return Action::live;
+            else if constexpr (std::is_same_v<T, Item> || std::is_same_v<T, AmountOverflow>)
+                return Action::live; // order list A.1: an overflow passes live authority
             else if constexpr (std::is_same_v<T, Page>)
                 return Action::page;
             else
@@ -131,6 +131,8 @@ void route(const ChainPtr &chain, Command command) {
                 run_item(chain, std::move(value));
             else if constexpr (std::is_same_v<T, Page>)
                 run_page(chain, std::move(value));
+            else if constexpr (std::is_same_v<T, AmountOverflow>)
+                run_overflow(chain, std::move(value));
             else
                 run_inspect(chain, std::move(value));
         },

@@ -5,6 +5,8 @@
 // them in order and the original application service applies an eligible capture.
 #include "connector_intake_owner_p.hpp"
 
+#include "sqlite_connector_intake_holds.hpp"
+#include "sqlite_connector_intake_private.hpp"
 #include "sqlite_receipt_read.hpp"
 
 #include <QDataStream>
@@ -39,6 +41,24 @@ core::ReceiptIdentity receipt_identity(const Scope &scope, const Item &item) {
         {scope.provider.toStdString(), scope.account.toStdString()},
         (frame(scope.stream) + frame(item.role) + frame(item.identifier_namespace)).toStdString(),
         item.identifier.value_or(QByteArray{}).toStdString()};
+}
+
+// API-882 H9: a result's hold from its receipt's reason-0 row, read in the unit's transaction.
+// Below v28 there is none and no SQL runs (CD-4).
+std::optional<HoldReason> receipt_hold(const SqliteWorkSession &session, core::ReceiptId receipt) {
+    if (holds::available(session) && holds::repeated(session, receipt))
+        return HoldReason::repeated_payment_reference;
+    return {};
+}
+
+// The H6-compared values of an identified Item with an amount, at `arrival` (H4: the capture's).
+std::optional<holds::Overflow> item_overflow(const Scope &scope, const Item &item,
+                                             const core::ReceiptArrival &arrival = {}) {
+    if (!item.identifier || !item.facts.money)
+        return {};
+    return holds::Overflow{receipt_identity(scope, item), item.facts.payment_reference,
+                           QByteArray::fromStdString(item.facts.money->currency),
+                           QByteArray::fromStdString(item.facts.money->original_decimal), arrival};
 }
 
 Status authorized(const OwnerInputs &inputs, Action action, const Scope &scope) {
@@ -281,7 +301,9 @@ std::optional<Entry> read_entry(const SqliteWorkSession &session, const Scope &s
                   slot,
                   {},
                   {},
-                  current},
+                  current,
+                  {},
+                  ManagedKind::readback_only}, // §2: a rebuild site only reads back
                  attempt,
                  observed->attempt.disposition,
                  r[10].isNull() ? std::nullopt
@@ -373,6 +395,12 @@ IntakeResult aborted(const SqliteWorkSession &session, Status status) {
     session.rollback();
     return {status};
 }
+// A result with its H9 hold.
+IntakeResult with_hold(IntakeResult result, std::optional<HoldReason> hold) {
+    result.hold = hold;
+    return result;
+}
+constexpr HoldReason overflow_hold = HoldReason::numeric_overflow;
 
 // The newest earlier total this aggregate lane retained for the same metric, read inside
 // the receipt turn that admits the next one (bounded pages, newest first).
@@ -436,16 +464,25 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
         const bool same_admission =
             kept.admission == admission ||
             (proof_dependent && kept.admission == IntakeAdmission::audit_only);
+        const auto hold = receipt_hold(session, retained->attempt.receipt);
         if (!capture || capture->item != captured_item(item) ||
             kept.normalized != item.normalized ||
             kept.receipt.identity != receipt_identity(scope, item) ||
             kept.receipt.facts != item.facts || kept.activity != item.activity ||
             kept.history != request.slot || !same_admission)
-            return refused(session, Status::conflict);
+            return with_hold(refused(session, Status::conflict), hold);
         const auto replay = read_attempt(session, kept, retained->attempt);
         session.commit();
-        return {managed_status(replay.status), retained->attempt};
+        return {managed_status(replay.status), retained->attempt, {}, {}, {}, {}, hold};
     }
+    // API-882 H6 for the routes without run_item's routing read (history slots, run_phase,
+    // order list A and B.3): a reason-1 hold owns the key, or the identity is held for overflow.
+    const bool v28 = holds::available(session);
+    const auto identity = receipt_identity(scope, item);
+    if (v28 && holds::overflow_at(session, scope, request.key, nullptr) != holds::AtKey::free)
+        return with_hold(refused(session, Status::conflict), overflow_hold);
+    if (v28 && holds::identity_held(session, identity))
+        return refused(session, Status::conflict);
     if (proof_dependent) {
         // C-13 (288.19): live disjoint support without verified activity is admitted only
         // for the overlap set's current registered primary source under the installation's
@@ -468,6 +505,44 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
                 effective_conditions(session, scope, *head, request.slot, support.conditions);
             status != Status::committed)
             return refused(session, status);
+        // API-882 H4 (order list A.5-A.9): only creation-eligible individual support is
+        // classified; an overflow of an identity without a receipt is held (H5).
+        if (const auto overflow = item_overflow(scope, item, support.arrival)) {
+            switch (holds::classify(overflow->amount)) {
+            case holds::Amount::too_long:
+                return refused(session, Status::limit_exceeded);
+            case holds::Amount::malformed:
+                return refused(session, Status::invalid_input);
+            case holds::Amount::ordinary:
+                break;
+            case holds::Amount::overflow:
+                // Step 5: a received identity takes the ordinary conflict attempt below.
+                if (holds::received(session, identity))
+                    break;
+                if (!v28)
+                    return refused(session, Status::unavailable); // CD-4
+                switch (holds::write_overflow(session, scope, request.key, *overflow)) {
+                case holds::Write::limit:
+                    return refused(session, Status::limit_exceeded);
+                case holds::Write::conflict:
+                    return refused(session, Status::conflict);
+                case holds::Write::full:
+                    return refused(session, Status::quarantine_full);
+                case holds::Write::held:
+                    break;
+                }
+                if (request.before_commit && !request.before_commit())
+                    return aborted(session, Status::unavailable);
+                session.commit();
+                return {Status::held, {}, {}, {}, {}, {}, overflow_hold};
+            }
+        }
+        // CD-4: below head 28 a new support receipt with a payment reference would need the
+        // registry. It is unavailable before admission writes anything, so the chain reports
+        // it; a refusal in the extension stage would roll the unit back without a result.
+        if (!v28 && item.kind == ContributionObservationKind::support &&
+            item.facts.payment_reference && !holds::received(session, identity))
+            return refused(session, Status::unavailable);
     }
     RetainedCapture capture{captured_item(item), std::move(support)};
     const ManagedInput input{scope,
@@ -480,15 +555,28 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
                              request.slot,
                              {},
                              {},
-                             head->fence};
+                             head->fence,
+                             {},
+                             item.kind == ContributionObservationKind::confirmation
+                                 ? ManagedKind::confirmation
+                                 : ManagedKind::support}; // §2: Item::kind
     if (request.prior && lane->aggregate && item.award_class == "aggregate")
         *request.prior = prior_total(session, scope, item);
-    const auto managed = admit_managed(session, input, request.before_commit);
-    return {managed_status(managed.status), managed.attempt};
+    bool held = false;
+    const auto managed = detail::admit_managed_held(session, input, request.before_commit, held);
+    return {managed_status(managed.status),
+            managed.attempt,
+            {},
+            {},
+            {},
+            {},
+            held ? std::optional{HoldReason::repeated_payment_reference} : std::nullopt};
 }
 
+// A held receipt (API-882 H3) creates its own contribution with review pending whatever the
+// catch-up mode, so review blocks dispatch.
 IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
-                           const std::function<bool()> &before_commit) {
+                           const std::function<bool()> &before_commit, bool held) {
     const auto &input = entry.input;
     const auto stage = [&](IntakeDisposition disposition) {
         const auto staged = stage_intake_disposition(session, input, entry.attempt, disposition);
@@ -534,13 +622,16 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
         }
     }
     const auto &receipt = input.receipt;
+    auto conditions = capture->support.conditions;
+    if (held)
+        conditions.review = core::ContributionReview::pending;
     const ContributionObservation observation{
         {entry.attempt.receipt, receipt.identity, receipt.facts, receipt.arrival},
         confirmation ? ContributionObservationKind::confirmation
                      : ContributionObservationKind::support,
         capture->item.evidence,
         input.activity,
-        confirmation ? std::nullopt : std::optional{capture->support.conditions}};
+        confirmation ? std::nullopt : std::optional{conditions}};
     UnitContributions contributions(session);
     const auto linked = ContributionEvidenceService(contributions).observe(observation);
     if (!stage(IntakeDisposition::evidence_committed))
@@ -548,7 +639,7 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
     IntakeResult result{Status::linked, entry.attempt, linked.contribution_id};
     switch (linked.disposition) {
     case ContributionLinkDisposition::created:
-        result.status = state_status({observation.evidence, capture->support.conditions});
+        result.status = state_status({observation.evidence, conditions});
         break;
     case ContributionLinkDisposition::linked:
         break;
@@ -659,25 +750,33 @@ IntakeResult run_unit(const SqliteWorkContext &context, const OwnerInputs &input
     const auto entry = read_entry(session, scope, request.key, head->fence);
     if (!entry)
         return refused(session, Status::stale);
+    // H9: every unit result past these checks carries its receipt's hold, except stale.
+    const auto hold = receipt_hold(session, entry->attempt.receipt);
+    IntakeResult result;
     switch (phase) {
     case Phase::evidence:
-        return evidence_unit(session, *entry, request.before_commit);
+        result = evidence_unit(session, *entry, request.before_commit, hold.has_value());
+        break;
     case Phase::capture:
-        return capture_unit(session, *entry, request);
+        result = capture_unit(session, *entry, request);
+        break;
     case Phase::application:
         // The original application service runs as its own unit of the owner chain; this
         // phase only confirms that the selected entry can supply its award subject.
-        return refused(session, entry->input.admission == IntakeAdmission::audit_only
-                                    ? Status::held
-                                    : Status::unavailable);
-    case Phase::reconcile: {
-        session.rollback();
-        return {Status::exact_replay, entry->attempt, entry->contribution};
-    }
-    case Phase::receipt:
+        result = refused(session, entry->input.admission == IntakeAdmission::audit_only
+                                      ? Status::held
+                                      : Status::unavailable);
         break;
+    case Phase::reconcile:
+        session.rollback();
+        result = {Status::exact_replay, entry->attempt, entry->contribution};
+        break;
+    case Phase::receipt:
+        return refused(session, Status::invalid_input);
     }
-    return refused(session, Status::invalid_input);
+    if (result.status != Status::stale)
+        result.hold = hold;
+    return result;
 }
 
 namespace {
@@ -723,6 +822,10 @@ struct LiveFacts {
     std::optional<CapturedSupport> retained;
     // A bound key: whether its stored input is an identified receipt or a quarantine slot.
     std::optional<bool> bound_identified;
+    // API-882 H6: a reason-1 hold at the key (same: this Item's own overflow values) and the
+    // item's identity held for overflow under any key.
+    holds::AtKey held_key{holds::AtKey::free};
+    bool held_identity{};
 };
 
 } // namespace
@@ -762,6 +865,11 @@ void run_item_units(const ChainPtr &chain, Item item, PhaseInput receipt, bool a
         const auto done_item = [done, replayed](IntakeResult result, IntakeTerminal terminal) {
             if (replayed && result.status == Status::linked)
                 result.status = Status::exact_replay;
+            // API-882 H3: only the chain's final result reports a held receipt as held, after
+            // capture in place of pending_review or after evidence in place of linked.
+            if (result.hold == HoldReason::repeated_payment_reference &&
+                (result.status == Status::pending_review || result.status == Status::linked))
+                result.status = Status::held;
             done(std::move(result), std::move(terminal));
         };
         chain->turn(unit(Phase::evidence, selected), [=](SqliteWorkResult evidence_work) {
@@ -951,6 +1059,14 @@ void run_item(const ChainPtr &chain, Item item) {
                 if (rows.size() == 1 && rows.front()[1].toBool())
                     if (const auto capture = decode_capture(rows.front().front().toByteArray()))
                         facts->retained = capture->support;
+                if (holds::available(session)) {
+                    const auto overflow = item_overflow(scope, item);
+                    facts->held_key = holds::overflow_at(session, scope, item.key,
+                                                         overflow ? &*overflow : nullptr);
+                    facts->held_identity =
+                        item.identifier &&
+                        holds::identity_held(session, receipt_identity(scope, item));
+                }
             }
             session.commit();
             return true;
@@ -978,6 +1094,20 @@ void run_item(const ChainPtr &chain, Item item) {
                 chain->finish({Status::stale}, std::move(work));
                 return;
             }
+            // API-882 H6 (order list A.2a): a reason-1 hold owns the key. Only that overflow's
+            // own identical Item replays; anything else conflicts, before any routing.
+            if (facts->held_key != holds::AtKey::free) {
+                chain->finish({facts->held_key == holds::AtKey::same ? Status::exact_replay
+                                                                     : Status::conflict,
+                               {},
+                               {},
+                               {},
+                               {},
+                               {},
+                               overflow_hold},
+                              std::move(work));
+                return;
+            }
             // A bound key compares with its stored input before any lane, aggregate, proof
             // or cut classification (288.27). Identified against quarantined input, or the
             // reverse, is a changed field: an acknowledged read-only conflict (V288I-17).
@@ -994,6 +1124,12 @@ void run_item(const ChainPtr &chain, Item item) {
                                        chain->finish(std::move(result), std::move(terminal));
                                    });
                 }
+                return;
+            }
+            // API-882 H6 (A.3): at a free key an identity held for overflow conflicts, whatever
+            // its routing would be.
+            if (facts->held_identity) {
+                chain->finish({Status::conflict}, std::move(work));
                 return;
             }
             // An aggregate total needs the lane's own aggregate grant (r3 L20, S5).
@@ -1043,6 +1179,68 @@ void run_item(const ChainPtr &chain, Item item) {
 }
 
 namespace {
+// API-882 (connector-intake-holds-v1.md H4-H7, order list A): one AmountOverflow in one writer
+// unit. No refusal writes; only the reason-1 row (H5) and its registry row commit.
+IntakeResult overflow_unit(const SqliteWorkSession &session, const OwnerInputs &inputs,
+                           const Selection &selection, const AmountOverflow &input) {
+    const auto &scope = selection.scope;
+    // A.1: live authority, source head and fence, lane, then scope (reported as conflict).
+    if (const auto status = authorized(inputs, Action::live, scope); status != Status::committed)
+        return refused(session, status);
+    const auto head = read_head(session, scope);
+    if (!head || head->fence != selection.fence)
+        return refused(session, Status::stale);
+    const auto lane = read_lane(session, scope, head->fence.policy_revision);
+    if (!lane)
+        return refused(session, Status::stale);
+    if (!recovery::detail::matches_scope(scope, input.identity))
+        return refused(session, Status::conflict);
+    if (!holds::available(session))
+        return refused(session, Status::unavailable); // CD-4: no hold below v28
+    const holds::Overflow overflow{input.identity, input.payment, input.currency, input.amount,
+                                   input.arrival};
+    // A.2: key ownership; only this overflow's equal values replay, keeping the first arrival.
+    switch (holds::overflow_at(session, scope, input.key, &overflow)) {
+    case holds::AtKey::free:
+        break;
+    case holds::AtKey::same:
+        return with_hold(refused(session, Status::exact_replay), overflow_hold);
+    case holds::AtKey::other:
+        return with_hold(refused(session, Status::conflict), overflow_hold);
+    }
+    // A.2b, A.3: an entry owns the key, or the identity is held under another key.
+    if (holds::entry_at(session, scope, input.key) || holds::identity_held(session, input.identity))
+        return refused(session, Status::conflict);
+    // A.4 (owner item I2: A): a non-primary or aggregate lane refuses as held, no cut check.
+    if (!lane->primary || lane->aggregate)
+        return refused(session, Status::held);
+    // A.5: H4 steps 1-3; an AmountOverflow that does not overflow is invalid input.
+    switch (holds::classify(input.amount)) {
+    case holds::Amount::too_long:
+        return refused(session, Status::limit_exceeded);
+    case holds::Amount::malformed:
+    case holds::Amount::ordinary:
+        return refused(session, Status::invalid_input);
+    case holds::Amount::overflow:
+        break;
+    }
+    // A.6: H4 step 5, a received identity.
+    if (holds::received(session, input.identity))
+        return refused(session, Status::conflict);
+    switch (holds::write_overflow(session, scope, input.key, overflow)) {
+    case holds::Write::limit:
+        return refused(session, Status::limit_exceeded);
+    case holds::Write::conflict:
+        return refused(session, Status::conflict);
+    case holds::Write::full:
+        return refused(session, Status::quarantine_full);
+    case holds::Write::held:
+        break;
+    }
+    session.commit();
+    return {Status::held, {}, {}, {}, {}, {}, overflow_hold};
+}
+
 // Authoritative verified record-only (r3 L228-231): the effective record-only policy with
 // confirmed evidence, or proved nonpayment support with legitimately not-applicable
 // evidence; unknown or unconfirmed evidence never qualifies.
@@ -1053,6 +1251,17 @@ bool verified_record_only(core::PaymentEvidence evidence, int policy, bool monet
 }
 
 } // namespace
+
+void run_overflow(const ChainPtr &chain, AmountOverflow overflow) {
+    auto result = std::make_shared<IntakeResult>();
+    chain->turn(
+        [chain, overflow, result](SqliteWorkContext context) -> QVariant {
+            *result =
+                overflow_unit(context.begin(), chain->owner.inputs, chain->selection, overflow);
+            return true;
+        },
+        [chain, result](SqliteWorkResult work) { chain->finish(*result, std::move(work)); });
+}
 
 void run_inspect(const ChainPtr &chain, Inspect inspect) {
     auto result = std::make_shared<IntakeResult>(IntakeResult{Status::committed});
@@ -1068,6 +1277,12 @@ void run_inspect(const ChainPtr &chain, Inspect inspect) {
                 result->status = access;
             } else if (!head || head->fence != chain->selection.fence) {
                 result->status = Status::stale;
+            } else if (inspect.intake_key && holds::available(session) &&
+                       holds::overflow_at(session, scope, *inspect.intake_key, nullptr) !=
+                           holds::AtKey::free) {
+                // API-882 H9: a reason-1 hold answers held with its reason and nothing else.
+                result->status = Status::held;
+                result->hold = overflow_hold;
             } else if (inspect.intake_key) {
                 const auto entry = read_entry(session, scope, *inspect.intake_key, head->fence);
                 if (entry && entry->contribution)
@@ -1120,6 +1335,7 @@ void run_inspect(const ChainPtr &chain, Inspect inspect) {
                 if (entry) {
                     result->attempt = entry->attempt;
                     result->contribution = entry->contribution;
+                    result->hold = receipt_hold(session, entry->attempt.receipt);
                 }
             }
             session.commit();

@@ -56,6 +56,10 @@ inline constexpr SuccessorIdentity acct012_v26_identity{
 inline constexpr SuccessorIdentity access001a_v27_identity{
     27, "identity-enrollment-storage-v1",
     "1dc0fef2b6428899c71bfa37d56135b22858591fb18581cb300bde62e851e61e"};
+// API-882 (#882): the v28 entry, docs/contracts/connector-intake-holds-v1.md §4 (CD-3, 882.6).
+inline constexpr SuccessorIdentity api882_v28_identity{
+    28, "connector-intake-holds-v1",
+    "37393d14150f9891ec0418a2af4301499e0b6be9139cabe2a63dfa36191976f4"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.

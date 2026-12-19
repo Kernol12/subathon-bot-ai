@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sqlite_connector_intake_private.hpp"
 
+#include "sqlite_connector_intake_holds.hpp"
+
 #include <QSet>
 
 namespace subathon::server::connector_intake {
@@ -140,6 +142,10 @@ Admission prepare(const SqliteWorkSession &session, const QuarantineEntry &entry
                   bool planning = false) {
     if (!authorized_scope(session, entry.scope))
         return {Status::wrong_scope};
+    // API-882 H6 (order list C.2): a reason-1 hold owns the key, before any bound.
+    if (holds::available(session) &&
+        holds::overflow_at(session, entry.scope, entry.key, nullptr) != holds::AtKey::free)
+        return {Status::conflict};
     if (!detail::bounded(entry.key, detail::reference_limit))
         return {Status::intake_limit};
     const auto charge = charged_size(entry);

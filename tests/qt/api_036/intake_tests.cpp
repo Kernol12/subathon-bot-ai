@@ -104,7 +104,9 @@ Arrival arrival(const Spec &s) {
          std::nullopt,
          RetainedDocument{{RetainedKind::configuration, s.config}, s.document, {}},
          std::get<PreparedModifierArrival>(observed).retained,
-         {1, 9, 1, "g3"}},
+         {1, 9, 1, "g3"},
+         {},
+         intake::ManagedKind::support},
         {{RetainedKind::arrival_context, detail_key}, detail, ConfigurationReference{s.config}}};
 }
 

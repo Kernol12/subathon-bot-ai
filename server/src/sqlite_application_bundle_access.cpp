@@ -301,13 +301,14 @@ Access::selected_scalar(const std::string &ref, std::uint64_t revision, const He
 std::optional<CapturedPlanRevision> Access::audit(const std::string &ref, const Header &h,
                                                   std::uint64_t wanted, bool owning_read) {
     summary(ref, h);
-    // The v23 plan schema, at exactly the authenticated heads {23, 24, 25, 26, 27} (C4, 872.6,
-    // K19, 1046.14, #1387).
+    // The v23 plan schema, at exactly the authenticated heads {23, 24, 25, 26, 27, 28} (C4,
+    // 872.6, K19, 1046.14, #1387, #882).
     const bool v23 = owning_read && (detail::CatalogWriterAccess::verified_v23(session_) ||
                                      detail::CatalogWriterAccess::verified_v24(session_) ||
                                      detail::CatalogWriterAccess::verified_rules007(session_) ||
                                      detail::CatalogWriterAccess::verified_v26(session_) ||
-                                     detail::CatalogWriterAccess::verified_v27(session_));
+                                     detail::CatalogWriterAccess::verified_v27(session_) ||
+                                     detail::CatalogWriterAccess::verified_v28(session_));
     auto p = projection();
     const auto e = revision_entries(p, v23);
     std::optional<CapturedPlanRevision> result;

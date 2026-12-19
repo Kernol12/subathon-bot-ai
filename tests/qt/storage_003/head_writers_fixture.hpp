@@ -282,7 +282,7 @@ struct Family {
         SqliteWriter writer;
         require(writer.open(u25->path(), s3::setup_profile) == StorageError::none,
                 "Open the v23 copy");
-        s3::expect_current(s35::advance(writer), 27, 4);
+        s3::expect_current(s35::advance(writer), 28, 5);
         s3::shutdown_writer(writer);
     }
 
@@ -380,7 +380,7 @@ struct RefundFamily : Family {
         SqliteWriter writer;
         require(writer.open(u25->path(), s3::setup_profile) == StorageError::none,
                 "Open the v23 copy");
-        s3::expect_current(s35::advance(writer), 27, 4);
+        s3::expect_current(s35::advance(writer), 28, 5);
         s3::shutdown_writer(writer);
     }
 

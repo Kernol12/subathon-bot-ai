@@ -230,6 +230,16 @@ struct AttemptLocator {
 // Admission is already classified against the current policy and connector proof.
 enum class IntakeAdmission { creation_eligible_verified_support, audit_only, confirmation_only };
 
+// API-882 (connector-intake-holds-v1.md §2): the observation kind of a managed input. It has no
+// default constructor, so an omitted kind does not compile (never a silent support). Receipt
+// creation takes the item's kind; rebuild sites that only read back pass readback_only.
+struct ManagedKind {
+    enum Value { support, confirmation, readback_only };
+    constexpr ManagedKind(Value kind) : value(kind) {}
+    Value value;
+    bool operator==(const ManagedKind &) const = default;
+};
+
 struct ManagedInput {
     Scope scope;
     QByteArray intake_ref, normalized, capture;
@@ -240,6 +250,7 @@ struct ManagedInput {
     std::optional<RetainedDocument> configuration{}, context{};
     Fence expected_source{};
     QByteArray page_reconnect{};
+    ManagedKind kind;
 };
 
 enum class ManagedStatus {

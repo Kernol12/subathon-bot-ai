@@ -13,6 +13,8 @@ function(add_api_006_suite suite)
 endfunction()
 
 add_api_006_suite(policy)
+target_include_directories(server_api_006_policy PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+target_link_libraries(server_api_006_policy PRIVATE subathon_sqlite_successor_advance)
 add_api_006_suite(phase)
 # #1002: the D1-D11 disjointness rows of the PR #1080 contract.
 add_api_006_suite(disjointness)
