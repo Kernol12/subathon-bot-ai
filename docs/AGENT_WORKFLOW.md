@@ -814,9 +814,12 @@ cleanup.
   - **The bundle check.** It applies to every commit accepted as a saved review
     commit. Verify from the review's session records that the review made the
     commit; a commit by an author or of uncertain origin is not a review commit.
-    Then restore the saved bundle into a fresh, empty Git repository with no
-    alternate object store, in a new folder under the task's saved records in
-    the primary checkout. Verify there that the bundle needs no prerequisite
+    Then restore the saved bundle into a fresh, empty bare Git repository with
+    no alternate object store, in a new registered scratch folder under
+    `build/TASK-ID/<session>/` in the checking session's assigned worktree,
+    outside the removal target and outside the saved evidence. Keep the bundle,
+    record the result of the check with the task's saved records, and apply
+    the ordinary rules of this section to the scratch folder. Verify there that the bundle needs no prerequisite
     commits, that its advertised ref restores the exact saved tip, that every
     commit accepted through this bundle is that tip or an ancestor of it in the
     restored repository, and that `git fsck --full` succeeds. A passing
