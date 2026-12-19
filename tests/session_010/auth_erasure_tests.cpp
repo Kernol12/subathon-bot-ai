@@ -476,6 +476,10 @@ TEST(Api013NativeHC37, Row37_2OtherRouteAdmitted) {
 TEST(Api013NativeHC37, Row37_3FreedCreditAdmitsNext) {
     Rig f;
     eight_live(f);
+    // IO0 takes the eighth credit at that peer's head parse, after its read sample; the credit
+    // take notifies nothing, so the bounded wait may end at its bound with the predicate rechecked.
+    ASSERT_TRUE(f.wait([&] { return f.held() == 8U; }))
+        << "the eighth AUTH credit was not taken within the wait bound";
     EXPECT_EQ(f.held(), 8U) << "eight live AUTH scopes hold eight credits";
     end_peer(f, 0);
     EXPECT_EQ(f.held(), 7U) << "the ended scope's credit did not return";
