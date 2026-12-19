@@ -789,8 +789,9 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #882: each suite exactly once, every reviewed invocation plus both Qt hooks.
-          expected = {"api-882-step.suite": "9", "api-882-repeat.suite": "25", "api-882-overflow.suite": "35",
+          # #882: each suite exactly once, every reviewed invocation plus both Qt hooks. #963 adds
+          # the step suite's rows M1 and M2 (four invocations).
+          expected = {"api-882-step.suite": "13", "api-882-repeat.suite": "25", "api-882-overflow.suite": "35",
                       "api-882-order.suite": "28", "api-882-sweep.suite": "55"}
           cases = ET.parse("build/sqlite-reference-capture-debug/api-882-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
@@ -928,8 +929,9 @@ jobs:
           import xml.etree.ElementTree as ET
 
           # #977: the suite exactly once, rows W01-W25 as 49 invocations (data rows for the
-          # refusal sweeps and the CLI, and the whole-token control) plus both Qt hooks.
-          expected = {"twitch-console-977.suite": "51"}
+          # refusal sweeps and the CLI, and the whole-token control), the #963 rows W26 (two data
+          # rows) and W27, plus both Qt hooks.
+          expected = {"twitch-console-977.suite": "54"}
           cases = ET.parse("build/sqlite-reference-capture-debug/twitch-console-977-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1111,9 +1113,9 @@ jobs:
           # reviewed totals (invocations plus both Qt hooks) and no Qt warning. Each I-PR adds
           # the suites it turns green; the others stay intentional-red and are not run here.
           expected = {"twitch-001.controls.suite": "4", "twitch-001.records.suite": "29",
-                      "twitch-001.store-outcome.suite": "41", "twitch-001.sqlite-store.suite": "30",
+                      "twitch-001.store-outcome.suite": "41", "twitch-001.sqlite-store.suite": "180",
                       "twitch-001.setup.suite": "32", "twitch-001.callback.suite": "29",
-                      "twitch-001.management.suite": "21", "twitch-001.erasure.suite": "14",
+                      "twitch-001.management.suite": "44", "twitch-001.erasure.suite": "14",
                       "twitch-001.refresh.suite": "32", "twitch-001.health.suite": "77"}
           cases = ET.parse("build/sqlite-reference-capture-debug/twitch-001-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
