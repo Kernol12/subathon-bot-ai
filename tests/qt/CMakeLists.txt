@@ -573,6 +573,14 @@ if(SUBATHON_BUILD_API_004_TESTS)
     add_subdirectory(api_004)
 endif()
 
+# API-010 (#560): the reference HTTP profile rows, default OFF; the host rows also need the
+# native host selection (api_010/CMakeLists.txt).
+option(SUBATHON_BUILD_API_010_TESTS "Build the API-010 pure rows" OFF)
+option(SUBATHON_BUILD_API_010_HOST_TESTS "Build the API-010 host and wire rows" OFF)
+if(SUBATHON_BUILD_API_010_TESTS OR SUBATHON_BUILD_API_010_HOST_TESTS)
+    add_subdirectory(api_010)
+endif()
+
 if(SUBATHON_BUILD_STORAGE_027_STAGE1)
     add_subdirectory(storage_027)
 endif()
