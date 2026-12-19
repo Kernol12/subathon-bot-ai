@@ -15,7 +15,8 @@ enum class Phase : std::uint8_t { before_wipe, after_wipe };
 struct ScratchObserver {
     void *owner;
     // The calling thread, synchronous borrow only, once per buffer and phase when the scratch
-    // unwinds (every return or exception). No payload or pointer retention.
+    // unwinds (every return or exception). No payload or pointer retention; it must not install
+    // or remove an observer (the installation lock is held).
     void (*visit)(void *, Buffer, Phase, std::span<const std::byte>) noexcept;
 };
 // Process-wide, at most one. A null owner or visit removes the installed observer. false: one

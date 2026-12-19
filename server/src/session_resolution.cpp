@@ -7,22 +7,46 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <span>
 #include <string_view>
 
 namespace subathon::server {
 namespace {
+namespace ss = session_scratch::testing;
 
+// The #1127 scratch observer (HC40). `observed` keeps the uninstalled path to one load; the
+// mutex orders installation against a wipe on another thread.
+std::atomic<bool> observed{false};
+std::mutex observer_mutex;
+ss::ScratchObserver observer{};
+
+// Wipes one scratch buffer whole; an installed observer borrows it before and after.
+void wipe_scratch(ss::Buffer buffer, std::span<unsigned char> bytes) noexcept {
+    std::unique_lock lock(observer_mutex, std::defer_lock);
+    if (observed.load(std::memory_order_acquire))
+        lock.lock();
+    const bool visit = lock.owns_lock() && observer.visit;
+    if (visit)
+        observer.visit(observer.owner, buffer, ss::Phase::before_wipe, std::as_bytes(bytes));
+    sodium_memzero(bytes.data(), bytes.size());
+    if (visit)
+        observer.visit(observer.owner, buffer, ss::Phase::after_wipe, std::as_bytes(bytes));
+}
+
+// The ONE 32-byte raw token and ONE 60-byte framed buffer (C:482), wiped whole on every
+// return or exception of prepare_account_session.
 struct TokenScratch final {
     std::array<unsigned char, 32> raw{};
     std::array<unsigned char, 60> frame{};
 
     ~TokenScratch() {
-        sodium_memzero(raw.data(), raw.size());
-        sodium_memzero(frame.data(), frame.size());
+        wipe_scratch(ss::Buffer::raw_token, raw);
+        wipe_scratch(ss::Buffer::framed, frame);
     }
 };
 
@@ -235,6 +259,17 @@ AccountSessionResolution resolve_current_account_session(const SessionLookupRequ
 } // namespace subathon::server
 
 namespace subathon::server::session_scratch::testing {
-// #1127 fail-closed stub (tests stage): accepts and never calls the observer yet.
-bool install_scratch_observer(ScratchObserver) noexcept { return true; }
+bool install_scratch_observer(ScratchObserver next) noexcept {
+    std::lock_guard lock(observer_mutex);
+    if (!next.owner || !next.visit) {
+        observer = {};
+        observed.store(false, std::memory_order_release);
+        return true;
+    }
+    if (observed.load(std::memory_order_relaxed))
+        return false;
+    observer = next;
+    observed.store(true, std::memory_order_release);
+    return true;
+}
 } // namespace subathon::server::session_scratch::testing
