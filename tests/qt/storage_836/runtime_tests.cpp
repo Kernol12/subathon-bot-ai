@@ -425,6 +425,47 @@ inline void stage_w1(Process &p, const QByteArray &lineage, const QByteArray &ob
     require(result.transaction == TransactionOutcome::committed, "W1 commits");
 }
 
+// R988-4 (TL G2, P10): a pause whose prerequisite resync (reread, live_clock.cpp:433) fails
+// completes exactly once and writes no pause. Setup as RT9: head B moved by the clock's
+// observation E3, then project(B) adopts B (reread). `on` switches the configuration port.
+inline QByteArray adopt(Process &p, Entropy &entropy, const std::shared_ptr<bool> &on) {
+    p.clock = std::make_unique<sd::LiveClock>(
+        p.writer, sd::LiveClockPorts{p.sampler, entropy, p.scheduler,
+                                     [on](const std::string &ref) -> std::optional<sd::LiveConfig> {
+                                         if (!*on || ref != "K")
+                                             return std::nullopt;
+                                         return sd::LiveConfig{"K", config()};
+                                     }});
+    const auto n0 = r0(p, "R988-4");
+    p.sampler.at(400, 400);
+    require(std::holds_alternative<sd::LiveCut>(p.clock->project(current(p))),
+            "R988-4: project(n0) issues E3");
+    stage_command(p, n0, E(3), 400, "R988-4 stage");
+    const auto b = current(p);
+    require(b.token == "B", "R988-4: head B");
+    p.sampler.at(500, 500);
+    require(std::holds_alternative<sd::LiveCut>(p.clock->project(b)),
+            "R988-4: project(B) adopts B");
+    return QByteArray::fromStdString(b.token);
+}
+// The pause's done calls, counted. A wait that expires is the row's own failure.
+inline Live counted_pause(Process &p, bool on, const QString &what) {
+    auto calls = std::make_shared<int>(0);
+    auto out = std::make_shared<std::optional<Live>>();
+    p.clock->set_manual_pause(on, [calls, out](Live o) {
+        ++*calls;
+        out->emplace(std::move(o));
+    });
+    const bool completed = QTest::qWaitFor([calls] { return *calls > 0; }, clock_wait_ms);
+    settle(p);
+    require(completed, what + ": the pause completes");
+    require(*calls == 1, what + QString(": done runs exactly once, got %1").arg(*calls));
+    require(out->has_value() && (*out)->transaction != TransactionOutcome::committed &&
+                (*out)->write == Write::none,
+            what + ": not committed, nothing written");
+    return std::move(**out);
+}
+
 class Storage836RuntimeTests final : public QObject {
     Q_OBJECT
 
@@ -870,6 +911,48 @@ class Storage836RuntimeTests final : public QObject {
             expect_slot(p, 2, 1, 9'000, 3'000, slot_doc(E(3), E(1), 1'000, 1'000),
                         "RT20 heartbeat");
             expect_armed(p, 1'000, "RT20 heartbeat");
+        });
+    }
+
+    // ---- #280 (API-002) live-clock rows: TL G2 (http-api-timer-lifecycle-v1 l.194-201) ----
+    // S2 (TL P05): RT12's Finished head; a Manual pause the store refuses as finished writes
+    // nothing and latches nothing, and the clock keeps answering.
+    void s2_finished_pause_keeps_the_clock() {
+        row([] {
+            s41::Store store(f0());
+            s11(store);
+            Entropy entropy;
+            Process p(store.file().path(), entropy, {0, 60'000});
+            p.clock->enter();
+            settle(p);
+            const auto n = current(p);
+            require(n.timer.lifecycle == L::Finished, "S2: RT12's anchored Finished head");
+            const auto before = closure(p);
+            const auto o = pause(p, true);
+            require(o.refused == sd::LiveRefusal::finished && o.write == Write::none,
+                    "S2: the store refuses finished, nothing written");
+            require(closure(p) == before, "S2: nothing written");
+            require(!p.clock->unavailable(),
+                    "S2: the clock keeps serving, got unavailable " + name(p.clock->unavailable()));
+            // The anchor took E1 and E2, the pause's observation E3; the projection takes E4.
+            p.sampler.at(10, 60'010);
+            expect_cut(p.clock->project(current(p)),
+                       {n.token, e(1), e(4), utc(60'010), {}, n.timer, {}, false}, "S2 project");
+        });
+    }
+    void r988_4_resync_failing_otherwise() {
+        row([] {
+            s41::Store store(f0());
+            seed_sources(store);
+            Entropy entropy;
+            Process p(store.file().path(), entropy, {0, 0}, config(), w2::service_writer_limits);
+            const auto on = std::make_shared<bool>(true);
+            const auto b = adopt(p, entropy, on);
+            *on = false; // the resync finds no LiveConfig for B's configuration K
+            const auto before = closure(p);
+            (void)counted_pause(p, true, "R988-4 failed resync");
+            require(closure(p) == before && current(p).token == str(b),
+                    "R988-4 failed resync: no pause write");
         });
     }
 };

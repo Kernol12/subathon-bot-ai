@@ -597,6 +597,16 @@ if(SUBATHON_BUILD_API_010_TESTS OR SUBATHON_BUILD_API_010_HOST_TESTS)
     add_subdirectory(api_010)
 endif()
 
+# API-002 (#280): the timer lifecycle routes, default OFF until the implementation enrols the
+# suite in the qt job (tests/qt/api_002/CMakeLists.txt).
+option(SUBATHON_BUILD_API_002_TESTS "Build the API-002 timer lifecycle route rows" OFF)
+if(SUBATHON_BUILD_API_002_TESTS)
+    if(NOT TARGET subathon_timer_lifecycle_routes OR NOT TARGET subathon_sqlite_v23_rebuild_support)
+        message(FATAL_ERROR "API-002 tests need the Qt SQL timer libraries (for example sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(api_002)
+endif()
+
 if(SUBATHON_BUILD_STORAGE_027_STAGE1)
     add_subdirectory(storage_027)
 endif()
