@@ -7,6 +7,7 @@
 // and hands off only on a clean disposition.
 #include "session_ingress.hpp"
 
+#include "bounded_http_auth_credits.hpp"
 #include "session_ingress_fence.hpp"
 
 #include <algorithm>
@@ -181,11 +182,26 @@ std::unique_ptr<Binding> Binding::install(bh::Foundation &foundation,
     } catch (...) {
         return {};
     }
+    // #1127 (C:84): the AUTH capture credits count this binding's AUTH and guarded routes,
+    // which install_auth fills before listener registration (none until then).
+    const auto auth_route = [](const void *owner, std::uint32_t route) noexcept {
+        const auto &b = *static_cast<const Binding *>(owner);
+        const auto listed = [&](const std::vector<std::uint32_t> &list) {
+            return std::ranges::find(list, route) != list.end();
+        };
+        return b.auth_.has_value() && (listed(b.auth_routes_) || listed(b.guarded_routes_));
+    };
     if (!std::holds_alternative<bh::Done>(
             bh::ingress::install_fence(foundation, {binding.get(), start, retired})))
         return {};
-    if (!std::holds_alternative<bh::Done>(ac::install(foundation, {binding.get(), capture}))) {
+    if (!std::holds_alternative<bh::Done>(
+            bh::auth_credits::install(foundation, {binding.get(), auth_route}))) {
         (void)bh::ingress::install_fence(foundation, {}); // cold unwind, nothing dangles
+        return {};
+    }
+    if (!std::holds_alternative<bh::Done>(ac::install(foundation, {binding.get(), capture}))) {
+        (void)bh::auth_credits::install(foundation, {}); // cold unwind, nothing dangles
+        (void)bh::ingress::install_fence(foundation, {});
         return {};
     }
     return binding;
