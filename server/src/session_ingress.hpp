@@ -282,7 +282,8 @@ inline AuthJobHandle AuthHook::run(const session_policy::Pin &scope,
     return out;
 }
 
-// The binding must outlive the Foundation's finish: both installed callbacks keep
+// The binding must outlive the Foundation's finish: its three installed callbacks
+// (request-start fence, AUTH capture-credit route set, account capture) keep
 // pointing at it until then.
 class Binding {
   public:
@@ -297,7 +298,8 @@ class Binding {
     // guarded routes, which install_auth fills before listener registration.
     // `routes` is the exact table given to bh::create; the native route index is
     // interpreted only in it. `registry` is retained for every request-start check.
-    // Returns null if either installation is refused.
+    // Returns null if any of the three installations is refused, after a cold unwind
+    // of the ones already made.
     static std::unique_ptr<Binding> install(bh::Foundation &foundation,
                                             std::span<const bh::Route> routes,
                                             AdmittedRegistry registry);
