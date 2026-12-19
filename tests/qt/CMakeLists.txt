@@ -18,13 +18,22 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     target_compile_definitions(desktop_client_models PRIVATE
         SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
 
+    foreach(suite login transport)
+        subathon_add_qt_suite(desktop_${suite}_tests
+            NAME desktop-client.${suite} SOURCES desktop_${suite}_tests.cpp
+            LIBRARIES subathon_desktop_runtime
+            LABELS "desktop-client;acceptance;qt;desktop")
+        target_compile_definitions(desktop_${suite}_tests PRIVATE
+            SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
+    endforeach()
+
     add_executable(desktop_client_quick desktop_client_quick_tests.cpp)
     set_target_properties(desktop_client_quick PROPERTIES AUTOMOC ON)
     target_compile_definitions(desktop_client_quick PRIVATE
         QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/desktop_client_qml"
         SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
     target_link_libraries(desktop_client_quick PRIVATE
-        subathon_desktop_shell subathon_desktop_shellplugin Qt6::QuickTest)
+        subathon_desktop_shell subathon_desktop_shellplugin Qt6::QuickTest subathon_desktop_runtime)
     subathon_target_options(desktop_client_quick)
     add_test(NAME desktop-client.quick.suite COMMAND desktop_client_quick)
     set_tests_properties(desktop-client.quick.suite PROPERTIES

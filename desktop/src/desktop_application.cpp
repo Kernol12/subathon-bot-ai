@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "subathon/desktop/desktop_application.hpp"
+#include "subathon/desktop/http_transport.hpp"
+
+#include <QGuiApplication>
+#include <QLocale>
+#include <QQmlApplicationEngine>
+#include <QStyleHints>
+
+namespace subathon::desktop {
+
+struct DesktopApplication::Models {
+    std::unique_ptr<LanguageModel> language;
+    std::unique_ptr<AppearanceModel> appearance;
+    std::unique_ptr<QTimerClock> timer;
+    Clock *clock = nullptr;
+    NegotiateTransport *injected = nullptr;
+    std::unique_ptr<QtHttpTransport> http;
+    std::unique_ptr<ConnectionModel> connection;
+    std::unique_ptr<LoginModel> login;
+};
+
+DesktopApplication::DesktopApplication(QObject *parent)
+    : QObject(parent), models_(std::make_unique<Models>()) {
+    models_->timer = std::make_unique<QTimerClock>();
+    models_->clock = models_->timer.get();
+}
+
+DesktopApplication::DesktopApplication(NegotiateTransport &transport, Clock &clock, QObject *parent)
+    : QObject(parent), models_(std::make_unique<Models>()) {
+    models_->injected = &transport;
+    models_->clock = &clock;
+}
+
+DesktopApplication::~DesktopApplication() = default;
+
+bool DesktopApplication::loadShell(QQmlApplicationEngine &engine) {
+    auto *hints = QGuiApplication::styleHints();
+    models_->appearance =
+        std::make_unique<AppearanceModel>(hints->colorScheme() == Qt::ColorScheme::Dark);
+    auto *appearance = models_->appearance.get();
+    connect(hints, &QStyleHints::colorSchemeChanged, appearance,
+            [appearance](Qt::ColorScheme scheme) {
+                appearance->setSystemDark(scheme == Qt::ColorScheme::Dark);
+            });
+    models_->language = std::make_unique<LanguageModel>(QLocale::system().name(), std::nullopt);
+    engine.setInitialProperties({{"desktop", QVariant::fromValue(this)},
+                                 {"appearance", QVariant::fromValue(appearance)},
+                                 {"language", QVariant::fromValue(models_->language.get())},
+                                 {"visible", true}});
+    engine.loadFromModule("Subathon.Desktop", "ShellWindow");
+    return !engine.rootObjects().isEmpty();
+}
+
+bool DesktopApplication::connectToServer(const QString &address) {
+    const QUrl origin(address, QUrl::StrictMode);
+    if (!QtHttpTransport::acceptsOrigin(origin))
+        return false;
+
+    // Only replace a failed connection. An in-flight request can be running a
+    // nested event loop, and a connected session belongs to its original server.
+    if (connection()) {
+        const auto state = connection()->state();
+        if (state != ConnectionState::Offline && state != ConnectionState::Incompatible)
+            return false;
+        models_->clock->cancel();
+        models_->login.reset();
+        models_->connection.reset();
+    }
+
+    auto *transport = models_->injected;
+    if (!transport) {
+        models_->http = std::make_unique<QtHttpTransport>(origin);
+        transport = models_->http.get();
+    }
+    models_->connection = std::make_unique<ConnectionModel>(*transport, QStringList{},
+                                                            retryPolicy(), *models_->clock);
+    models_->login = std::make_unique<LoginModel>(*connection(), *transport);
+    emit modelsChanged();
+    connection()->start();
+    return true;
+}
+
+ConnectionModel *DesktopApplication::connection() const { return models_->connection.get(); }
+LoginModel *DesktopApplication::login() const { return models_->login.get(); }
+const Clock *DesktopApplication::clock() const { return models_->clock; }
+RetryPolicy DesktopApplication::retryPolicy() const { return default_retry_policy(); }
+
+} // namespace subathon::desktop

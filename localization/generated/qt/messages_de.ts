@@ -37,6 +37,16 @@
       <extracomment>Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names both entries that must be in the file before the first Start.</extracomment>
       <translation>Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Kanal-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein.</translation>
     </message>
+    <message id="connection.action.connect">
+      <source>Connect</source>
+      <extracomment>Connect to the entered server address.</extracomment>
+      <translation>Verbinden</translation>
+    </message>
+    <message id="connection.action.retry">
+      <source>Retry</source>
+      <extracomment>Retry after the connection was lost.</extracomment>
+      <translation>Erneut versuchen</translation>
+    </message>
     <message id="connection.guidance.upgrade">
       <source>Use a client and server release that support each other.</source>
       <extracomment>Guidance shown with an incompatible server: the client and server releases do not support each other.</extracomment>
@@ -66,6 +76,56 @@
       <source>Reconnecting</source>
       <extracomment>Status label while a lost connection is being re-established.</extracomment>
       <translation>Verbindung wird wiederhergestellt</translation>
+    </message>
+    <message id="login.action.sign_in">
+      <source>Sign in</source>
+      <extracomment>Submit the local sign-in form.</extracomment>
+      <translation>Anmelden</translation>
+    </message>
+    <message id="login.action.twitch">
+      <source>Sign in with Twitch</source>
+      <extracomment>Select the Twitch sign-in option.</extracomment>
+      <translation>Mit Twitch anmelden</translation>
+    </message>
+    <message id="login.failed">
+      <source>Sign-in did not complete. Try again.</source>
+      <extracomment>An unexpected reply or a lost connection left sign-in unconfirmed.</extracomment>
+      <translation>Die Anmeldung wurde nicht abgeschlossen. Bitte erneut versuchen.</translation>
+    </message>
+    <message id="login.password">
+      <source>Password</source>
+      <extracomment>Label for the local password field.</extracomment>
+      <translation>Passwort</translation>
+    </message>
+    <message id="login.refused">
+      <source>Sign-in refused. Check the username and password.</source>
+      <extracomment>Use the same message for every local sign-in refusal.</extracomment>
+      <translation>Anmeldung abgelehnt. Bitte Benutzernamen und Passwort prüfen.</translation>
+    </message>
+    <message id="login.signed_in">
+      <source>Signed in</source>
+      <extracomment>The server confirmed local sign-in.</extracomment>
+      <translation>Angemeldet</translation>
+    </message>
+    <message id="login.title">
+      <source>Local sign-in</source>
+      <extracomment>Heading for local sign-in.</extracomment>
+      <translation>Lokale Anmeldung</translation>
+    </message>
+    <message id="login.twitch.unavailable">
+      <source>Twitch sign-in is not available yet.</source>
+      <extracomment>The desktop client cannot sign in with Twitch yet.</extracomment>
+      <translation>Die Anmeldung mit Twitch ist noch nicht verfügbar.</translation>
+    </message>
+    <message id="login.unavailable">
+      <source>Sign-in is not available on this server right now.</source>
+      <extracomment>Local sign-in is unavailable on this server.</extracomment>
+      <translation>Die Anmeldung ist auf diesem Server derzeit nicht verfügbar.</translation>
+    </message>
+    <message id="login.username">
+      <source>Username</source>
+      <extracomment>Label for the local username field.</extracomment>
+      <translation>Benutzername</translation>
     </message>
     <message id="scene.modifier.active.false">
       <source>Modifier inactive</source>
@@ -207,6 +267,16 @@
       <source>No targets</source>
       <extracomment>Milestone track with no targets.</extracomment>
       <translation>Keine Ziele</translation>
+    </message>
+    <message id="server.address">
+      <source>Server address</source>
+      <extracomment>Address of the server to connect to.</extracomment>
+      <translation>Serveradresse</translation>
+    </message>
+    <message id="server.address.invalid">
+      <source>Enter a valid server address. Use HTTPS for remote servers.</source>
+      <extracomment>The entered address is not an allowed server origin.</extracomment>
+      <translation>Bitte eine gültige Serveradresse eingeben. Für entfernte Server HTTPS verwenden.</translation>
     </message>
     <message id="timer.remaining">
       <source>Remaining: {duration}</source>

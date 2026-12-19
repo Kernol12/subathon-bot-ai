@@ -12,5 +12,6 @@ server (the handshake is simulated, not live):
 - The catalogs are compiled at build time from `localization/generated/qt/*.ts` and
   embedded under `:/i18n`.
 
-Login, sessions, the live transport and the application entry point follow in later
-tasks; follow GitHub Issues/Projects and the full specification.
+DESKTOP-001 (#412) adds a Qt Network client and local sign-in when the server advertises
+`api.login.v1`. The address and session stay in memory. Build `subathon_desktop` in the
+`sqlite-reference-capture-debug` test tree with `-DSUBATHON_ACCEPTANCE_SUITES=desktop-client`.
