@@ -681,6 +681,20 @@ if(TARGET Qt6::Core)
     subathon_target_options(subathon_protected_route)
 endif()
 
+# API-002 (#280): the timer lifecycle routes' dispatcher and the Start admission with the work's
+# own observation (gate G5); private header in src. #1306 composes them into the host.
+if(TARGET subathon_clock_start_checkpoint AND TARGET subathon_server_file_configuration
+   AND TARGET subathon_api_negotiation)
+    add_library(subathon_timer_lifecycle_routes STATIC EXCLUDE_FROM_ALL
+        src/timer_lifecycle_routes.cpp)
+    target_include_directories(subathon_timer_lifecycle_routes PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(subathon_timer_lifecycle_routes PUBLIC subathon_clock_start_checkpoint
+        subathon_server_file_configuration subathon_api_negotiation
+        PRIVATE subathon_auth_body_decoders)
+    subathon_target_options(subathon_timer_lifecycle_routes)
+endif()
+
 # APITEST-001 contains explicit unimplemented production pieces. The Qt baseline
 # uses fake transport; the native child links the separate shipped Drogon adapter.
 if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
