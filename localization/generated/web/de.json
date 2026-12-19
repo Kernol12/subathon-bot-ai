@@ -178,6 +178,69 @@
         "text": "Benutzername"
       }
     },
+    "owner_setup.action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eigentümer anlegen"
+      }
+    },
+    "owner_setup.code": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtungscode"
+      }
+    },
+    "owner_setup.codes": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eigentümer angelegt. Diese Wiederherstellungscodes jetzt notieren; sie werden nur einmal angezeigt."
+      }
+    },
+    "owner_setup.codes_saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ich habe die Codes notiert"
+      }
+    },
+    "owner_setup.completed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eigentümer angelegt. Mit dem neuen Benutzernamen und Passwort anmelden."
+      }
+    },
+    "owner_setup.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Einrichtung wurde nicht abgeschlossen. Anmelden, falls der Eigentümer angelegt wurde, oder an der Serverkonsole einen neuen Code ausgeben."
+      }
+    },
+    "owner_setup.no_answer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat nicht geantwortet. Der Code ist möglicherweise schon verbraucht: Anmeldung versuchen oder an der Serverkonsole einen neuen Code ausgeben."
+      }
+    },
+    "owner_setup.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ersteinrichtung des Eigentümers"
+      }
+    },
+    "owner_setup.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben."
+      }
+    },
     "scene.modifier.active.false": {
       "parameters": {},
       "plural": null,

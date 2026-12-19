@@ -7,6 +7,7 @@ Column {
     property var application: null
     property var connection: null
     property var login: null
+    property var ownerSetup: null
 
     readonly property bool offline: !!connection && connection.state === Connection.Offline
     readonly property bool canConnect: !!application && (!application.connection
@@ -14,6 +15,11 @@ Column {
         || application.connection.state === Connection.Incompatible)
     readonly property bool connected: !!connection && connection.state === Connection.Connected
     readonly property bool available: connected && connection.capabilities.includes("api.login.v1")
+    readonly property bool setupAvailable: connected && !!ownerSetup
+        && connection.capabilities.includes("api.owner-setup.v1")
+    // A completed setup is not offered again; sign-in follows.
+    readonly property bool setupCompleted: !!ownerSetup
+        && ["owner_setup.codes", "owner_setup.completed"].includes(ownerSetup.labelId)
     property bool invalidAddress: false
     property string server: ""
 
@@ -40,6 +46,23 @@ Column {
         }
     }
 
+    // The code and password leave the fields with every submit; the username stays for sign-in.
+    // The outcome changes which sections show, so they are positioned at once (Column
+    // otherwise waits for the next frame and input could hit the old positions).
+    function submitSetup() {
+        if (setUp.enabled) {
+            ownerSetup.submit(setupCode.text, setupUsername.text, setupPassword.text)
+            setupCode.clear()
+            setupPassword.clear()
+            forceLayout()
+        }
+    }
+
+    function acknowledgeCodes() {
+        ownerSetup.acknowledgeCodes()
+        forceLayout()
+    }
+
     // An automatic retry always negotiates the previously accepted origin.
     onCanConnectChanged: {
         if (!canConnect && server.length) {
@@ -50,6 +73,11 @@ Column {
     onLoginChanged: {
         username?.clear()
         password?.clear()
+    }
+    onOwnerSetupChanged: {
+        setupCode?.clear()
+        setupUsername?.clear()
+        setupPassword?.clear()
     }
 
     Label { objectName: "addressLabel"; text: qsTrId("server.address") }
@@ -113,6 +141,71 @@ Column {
             text: qsTrId("login.action.sign_in")
             onClicked: form.submit()
         }
+    }
+    // #1187: initial-owner setup next to sign-in, offered whenever the server advertises
+    // api.owner-setup.v1; the client never asks whether an owner exists (owner-setup l.156).
+    Column {
+        objectName: "setupForm"
+        visible: form.setupAvailable && form.login?.labelId !== "login.signed_in"
+            && !form.setupCompleted
+        spacing: 6
+        Label { objectName: "setupTitle"; text: qsTrId("owner_setup.title"); font.bold: true }
+        Label { objectName: "setupCodeLabel"; text: qsTrId("owner_setup.code") }
+        TextField {
+            id: setupCode
+            objectName: "setupCode"
+            width: form.width
+            enabled: setUp.enabled
+            echoMode: TextInput.Password
+            onAccepted: setupUsername.forceActiveFocus()
+        }
+        Label { objectName: "setupUsernameLabel"; text: qsTrId("login.username") }
+        TextField {
+            id: setupUsername
+            objectName: "setupUsername"
+            width: form.width
+            enabled: setUp.enabled
+            onAccepted: setupPassword.forceActiveFocus()
+        }
+        Label { objectName: "setupPasswordLabel"; text: qsTrId("login.password") }
+        TextField {
+            id: setupPassword
+            objectName: "setupPassword"
+            width: form.width
+            enabled: setUp.enabled
+            echoMode: TextInput.Password
+            onAccepted: form.submitSetup()
+        }
+        Button {
+            id: setUp
+            objectName: "setUp"
+            enabled: form.setupAvailable && form.ownerSetup.canSetUp
+            text: qsTrId("owner_setup.action")
+            onClicked: form.submitSetup()
+        }
+    }
+    Label {
+        objectName: "setupMessage"
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: form.ownerSetup && form.ownerSetup.labelId ? qsTrId(form.ownerSetup.labelId) : ""
+        visible: text.length > 0
+    }
+    // The recovery codes are shown once: confirming wipes them from the model.
+    Column {
+        objectName: "recoveryCodes"
+        visible: !!form.ownerSetup && form.ownerSetup.recoveryCodes.length > 0
+        Repeater {
+            model: form.ownerSetup ? form.ownerSetup.recoveryCodes : []
+            Label { objectName: "recoveryCode"; text: modelData; font.family: "monospace" }
+        }
+    }
+    Button {
+        objectName: "codesSaved"
+        visible: !!form.ownerSetup && form.ownerSetup.recoveryCodes.length > 0
+        enabled: visible
+        text: qsTrId("owner_setup.codes_saved")
+        onClicked: form.acknowledgeCodes()
     }
     Label {
         objectName: "message"

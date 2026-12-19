@@ -7,6 +7,7 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/negotiate_client.hpp
     include/subathon/desktop/connection_model.hpp
     include/subathon/desktop/login_model.hpp
+    include/subathon/desktop/owner_setup_model.hpp
     include/subathon/desktop/contribution_list_model.hpp
     include/subathon/desktop/contribution_command_preview_model.hpp
     include/subathon/desktop/appearance_model.hpp
@@ -24,6 +25,7 @@ add_library(subathon_desktop_client STATIC
     src/negotiate_client.cpp
     src/connection_model.cpp
     src/login_model.cpp
+    src/owner_setup_model.cpp
     src/contribution_list_model.cpp
     src/contribution_command_preview_model.cpp
     src/appearance_model.cpp

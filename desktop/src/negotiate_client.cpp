@@ -20,7 +20,8 @@ constexpr qsizetype kMaxFailureBytes = 1024; // CommonFailure bound, http-api-v1
 
 // Capabilities this client understands: the http-api-v1 §6 registry. Others are ignored.
 const QStringList kKnownCapabilities = {QStringLiteral("api.timer-editorial.v1"),
-                                        QStringLiteral("api.login.v1")};
+                                        QStringLiteral("api.login.v1"),
+                                        QStringLiteral("api.owner-setup.v1")};
 
 // Common ProtocolIdentifier grammar, applied to the decoded value (reference §2).
 bool isIdentifier(const QString &value) {
