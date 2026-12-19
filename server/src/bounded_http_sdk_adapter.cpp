@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "account_capture_erasure.hpp"
 #include "account_capture_identity.hpp"
+#include "bounded_http_auth_credits.hpp"
 #include "session_ingress_fence.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
@@ -61,6 +62,7 @@ struct PeerRecord final : io::PeerStorage {
         native{}, native_established{}, native_open_notified{}, terminal_wiped{}, native_retired_seen{}, retiring_charge{},
         native_retiring_charge{}, control{}, request_started{}, has_end{};
     bool capture_scope{}, capture_failed{};
+    bool credit{}; // #1127 (C:84): this sequence holds an AUTH capture credit
     End end{End::cancelled};
     unsigned mailbox{}, executing{};
     int desired{-1};
@@ -105,6 +107,9 @@ struct Core final : io::Producer, sdk::Sink {
     account_capture::detail::SecureErasure account_erasure;
     account_capture::Callbacks account_callbacks{};
     ingress::Fence fence{}; // SESSION-010 S3: private request-start fence, cold only
+    // #1127 (C:84): the AUTH route set, cold only; the credits held, written on IO0 only.
+    auth_credits::Routes credit_routes{};
+    std::atomic<U64> credits_held{0};
     U64 connection_counter{}, http_listener_id{};
     Observation observation{};
     // R4 correction 21 (§3, #1338): at most 24 routes, every target in one shared 4096-byte
@@ -332,6 +337,12 @@ struct Core final : io::Producer, sdk::Sink {
                 observation.current.metadata_charge -= 128;
                 p.input = none;
             }
+        }
+        // #1127 (C:84): the AUTH credit returns only after every slot and body wipe above
+        // succeeded; a failed wipe (quarantine) keeps it held.
+        if (p.credit && !p.quarantined) {
+            p.credit = false;
+            credits_held.fetch_sub(1, std::memory_order_release);
         }
         if (owned)
             ++observation.raw_releases;
@@ -993,6 +1004,19 @@ sdk::Decision Core::head(io::PeerStorage &value, sdk::Head h) noexcept {
             route_index = i;
             break;
         }
+    // #1127 (C:84, C:269-270): a line that binds an AUTH route takes one of the eight credits
+    // before any check below, so a request refused later still holds it until its wipes. With
+    // none free the peer closes before method/target/field/body copy, with no reply.
+    if (route_index != none && !p.credit && credit_routes.auth &&
+        credit_routes.auth(credit_routes.owner, static_cast<std::uint32_t>(route_index))) {
+        const auto held = credits_held.load(std::memory_order_relaxed);
+        if (held >= auth_credits::limit) {
+            terminate(p, End::cancelled);
+            return {503, 0};
+        }
+        credits_held.store(held + 1, std::memory_order_release);
+        p.credit = true;
+    }
     const U64 header = h.method.size() + h.target.size() + 12 + h.semantic_bytes;
     if (route_index != none && routes[route_index].header_semantic_ceiling &&
         header > routes[route_index].header_semantic_ceiling)
@@ -1979,6 +2003,19 @@ ingress::Disposition ingress::retire(Request &request) noexcept {
                        !c.stopping.load(std::memory_order_acquire) && !p.capture_failed &&
                        !(p.has_end && p.end != End::drained);
     return {p.capture_facts.connection, s->sequence, clean};
+}
+Result<Done> auth_credits::install(Foundation &f, Routes routes) noexcept {
+    auto &c = Factory::core(f);
+    if (std::this_thread::get_id() != c.creator)
+        return Error::wrong_thread;
+    const bool set = routes.owner && routes.auth;
+    if (c.registered || (set && c.credit_routes.owner))
+        return Error::invalid_state;
+    c.credit_routes = set ? routes : Routes{};
+    return Done{};
+}
+U64 auth_credits::held(Foundation &f) noexcept {
+    return Factory::core(f).credits_held.load(std::memory_order_acquire);
 }
 } // namespace subathon::server::bounded_http
 
