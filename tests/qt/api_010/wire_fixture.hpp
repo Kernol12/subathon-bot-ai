@@ -128,7 +128,7 @@ struct WireHost {
             std::make_unique<Composite>(production, hooks),
             {{}, [l = log](const auto &e) { l->add(e); }});
         host_clock = session_clock::testing::HostClockAccess::create(*instance, clock);
-        read = std::make_unique<rh::SnapshotRead>(configuration, *host_clock);
+        read = std::make_unique<rh::SnapshotRead>(configuration, *host_clock, "T");
         production->bind(*read);
         success(instance->start([](auto) {}), "FIXTURE: Host::start");
         require(QTest::qWaitFor([&] { return instance->inspect().storage_active; }, wait_ms),
