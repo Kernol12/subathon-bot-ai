@@ -658,7 +658,6 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             }}, scratch_);
         std::array<char, 46> address{};
         std::copy(options_.address.begin(), options_.address.end(), address.begin());
-        sdk::Endpoint native_endpoint{address, options_.port}, http_endpoint{address, options_.http_port};
         if (!sdk::Runtime::before_listen(app, [life, identity = startup_id_](io::Role role, int fd) {
                 auto *s = life->target.load(std::memory_order_acquire);
                 if (!s || (role != io::Role::native && role != io::Role::http))
@@ -680,15 +679,11 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                         });
             }))
             throw std::runtime_error("Host bounded listener callback registration refused");
-        // API-024 Correction 1: seal the cold arm windows before the first SDK call.
-        if (!ok(bh::seal_listener_registration(*foundation_)))
-            throw std::runtime_error("Host listener registration refused");
-        const bool registered =
-            native_first_ ? (sdk::Runtime::listener(app, native_endpoint, io::Role::native) &&
-                             sdk::Runtime::listener(app, http_endpoint, io::Role::http))
-                          : (sdk::Runtime::listener(app, http_endpoint, io::Role::http) &&
-                             sdk::Runtime::listener(app, native_endpoint, io::Role::native));
-        if (!registered)
+        // API-024 Correction 1: the foundation's helper seals the cold arm windows before the
+        // first SDK call, registers in the native_first_ order and records the HTTP listener
+        // registration that the SESSION-010 account capture requires (#264, advisor 264.10).
+        if (!ok(bh::register_listeners(*foundation_, app,
+                                       bh::Endpoints{address, options_.http_port, options_.port})))
             throw std::runtime_error("Host listener registration refused");
         app.registerBeginningAdvice([life, identity = startup_id_] {
             if (auto *s = life->target.load(); s && s->custody_->offer(identity))
