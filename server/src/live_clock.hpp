@@ -62,7 +62,7 @@ enum class LiveUnavailable : std::uint8_t {
     unqualified,       // the sampler failed, or its monotonic reading decreased
     reanchor_required, // the head moved by an observation this clock did not issue (N4)
     configuration,     // no LiveConfig for the head's configuration_ref
-    stopped,           // unknown COMMIT outcome, writer failure or any other store refusal
+    stopped,           // unknown COMMIT outcome, writer failure, other refusal but a pause finished
 };
 
 // What a writer applies to `head` to reach now (D5): its observation and segments, in order.
