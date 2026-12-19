@@ -295,6 +295,14 @@ if(TARGET subathon_sqlite_contributions AND TARGET subathon_application_plan)
     target_link_libraries(subathon_sqlite_account_sessions PUBLIC subathon_sqlite_reference_capture)
     subathon_target_options(subathon_sqlite_account_sessions)
 
+    if(TARGET subathon_session_resolution)
+        add_library(subathon_session_lifecycle STATIC EXCLUDE_FROM_ALL src/session_lifecycle.cpp)
+        target_link_libraries(subathon_session_lifecycle PUBLIC
+            subathon_sqlite_account_sessions subathon_session_resolution subathon_core
+            PRIVATE Sodium::Sodium)
+        subathon_target_options(subathon_session_lifecycle)
+    endif()
+
     add_library(subathon_current_catalog STATIC src/sqlite_permission_catalog.cpp src/sqlite_reference_catalog.cpp)
     target_link_libraries(subathon_current_catalog PUBLIC subathon_sqlite_account_sessions)
     subathon_target_options(subathon_current_catalog)
@@ -676,7 +684,7 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
             src/auth_budget_foundation.cpp)
         target_link_libraries(subathon_api_host_auth PUBLIC
             subathon_api_host subathon_session_clock subathon_session_resolution
-            PRIVATE Sodium::Sodium)
+            PRIVATE Sodium::Sodium subathon_session_lifecycle) # SESSION-002 Z1 take_work
         subathon_target_options(subathon_api_host_auth)
         # ACCESS-001 (#245): the M4 setup-code issuer, the M1 initial-owner pipeline and the
         # console adapter (docs/contracts/identity-enrollment-v1.md); #1306 composes them.

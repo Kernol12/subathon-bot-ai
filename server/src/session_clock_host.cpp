@@ -69,6 +69,17 @@ std::shared_ptr<CurrentSessionClock> bind_body(const std::shared_ptr<BindingStat
         return unavailable_clock();
     }
 }
+std::shared_ptr<CurrentSessionClock> bind_completion(const std::shared_ptr<BindingState> &state,
+                                                     const api_host::CommandHandle &command) {
+    if (!state || state->owner != std::this_thread::get_id() || !state->alive.load() ||
+        state->sampling)
+        return unavailable_clock();
+    try {
+        return session_clock::bind(state, HostBindingAccess::completion(*state, command));
+    } catch (...) {
+        return unavailable_clock();
+    }
+}
 } // namespace detail
 struct HostClock::Impl {
     std::weak_ptr<detail::BindingState> state;
@@ -87,15 +98,7 @@ std::shared_ptr<CurrentSessionClock> HostClock::bind(const SqliteWorkContext &co
 }
 std::shared_ptr<CurrentSessionClock>
 HostClock::bind_completion(const api_host::CommandHandle &command) {
-    auto state = impl_->state.lock();
-    if (!state || state->owner != std::this_thread::get_id() || !state->alive.load() ||
-        state->sampling)
-        return unavailable_clock();
-    try {
-        return session_clock::bind(state, detail::HostBindingAccess::completion(*state, command));
-    } catch (...) {
-        return unavailable_clock();
-    }
+    return detail::bind_completion(impl_->state.lock(), command); // shared with SESSION-002
 }
 } // namespace subathon::server::session_clock
 namespace subathon::server::session_clock::testing {

@@ -118,6 +118,12 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
        TARGET subathon_local_login)
         add_subdirectory(access_008)
     endif()
+    # SESSION-002 (#262) T2: the host lifecycle rows on the same rig, default OFF.
+    option(SUBATHON_BUILD_SESSION_002_HOST_TESTS "Build the SESSION-002 host lifecycle rows" OFF)
+    if(SUBATHON_BUILD_SESSION_002_HOST_TESTS AND SUBATHON_BUILD_API_013_STAGE1 AND
+       TARGET subathon_local_login)
+        add_subdirectory(session_002/host)
+    endif()
     if(SUBATHON_BUILD_SESSION_012_STAGE1)
         add_subdirectory(session_012)
     endif()

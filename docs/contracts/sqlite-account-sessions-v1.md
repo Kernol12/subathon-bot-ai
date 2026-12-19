@@ -388,6 +388,10 @@ acceptance revision. For local acceptance, exact current full credential/source
 lineage is additionally rechecked by authentication owner; verified Twitch uses its
 actual provider owner, unavailable until implemented. Session insert stores only
 passed digest/format1/metadata and cannot infer acceptance from a reference.
+For both insert and accepted replacement require new lifetime start equal to
+authenticated execution UTC. Original accepted UTC must be no later, with exact
+ordered full-domain age at most 300000 ms. Preserve all current fences and
+original metadata. Never rewrite the tuple to satisfy a store comparison.
 
 Rotation CAS compares ALL supplied SessionRecordFacts fields: install/account/session,
 captured epochs, revision, digest_format1, digest, state and three times. Persisted

@@ -270,8 +270,10 @@ Configured positive lifetimes are represented exactly, and issued expiry must be
 representable in int64; refuse invalid configuration/overflow without saturation.
 Lifetime configuration uses positive Unsigned64 milliseconds; compute the signed
 start plus unsigned duration without a narrowing cast or intermediate overflow.
-Set lifetime_started=authenticated=trusted now and expires=now+lifetime. Persist
-immutable installation/account bindings and current epochs. Configuration changes
+For issue or renewal retain the original acceptance. Require ordered fresh acceptance
+at execution. Set lifetime_started=authenticated=trusted execution now and
+expires=now+lifetime.
+Persist immutable installation/account bindings and current epochs. Configuration changes
 affect new sign-ins; existing sessions keep their recorded maximum unless explicitly
 revoked. Existing access never extends a recorded maximum or fresh-auth age.
 

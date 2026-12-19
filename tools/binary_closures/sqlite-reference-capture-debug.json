@@ -475,6 +475,8 @@
     "build/sqlite-reference-capture-debug/tests/server_frankfurter_rates_acceptance": "qt-core",
     "build/sqlite-reference-capture-debug/tests/server_reference_application_adapter_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/server_reference_intake_acceptance": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/server_session_002_lifecycle": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/server_session_002_store": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/server_session_installation_epoch_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/server_session_installation_epoch_rates_acceptance": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/server_sqlite_account_sessions_acceptance": "qt-sql-test"

@@ -771,6 +771,9 @@ bool current(const Session &s) {
            s.record.installation_epoch_ref == s.installation.current.session_epoch_ref &&
            s.record.account_epoch_ref == s.account.current.session_epoch_ref;
 }
+// AS 385–394: the new start equals the authenticated execution time, and the original
+// acceptance is no later and at most 300000 ms older (ordered full-domain difference). The
+// accepted tuple is compared as stored; it is never rewritten to pass this check.
 bool accepted(const SessionRecordFacts &r, const StoredAccountFacts &a,
               const StoredInstallationFacts &i, const AcceptedSessionAuthentication &v) {
     return a.current.application_access_enabled && r.installation_ref == v.installation_ref &&
@@ -778,7 +781,12 @@ bool accepted(const SessionRecordFacts &r, const StoredAccountFacts &a,
            r.account_epoch_ref == v.account_epoch_ref &&
            i.current.session_epoch_ref == v.installation_epoch_ref &&
            a.current.session_epoch_ref == v.account_epoch_ref &&
-           a.revision_ref == v.account_revision_ref && r.authenticated_utc_ms == v.accepted_utc_ms;
+           a.revision_ref == v.account_revision_ref &&
+           r.lifetime_started_utc_ms == r.authenticated_utc_ms &&
+           v.accepted_utc_ms <= r.authenticated_utc_ms &&
+           static_cast<std::uint64_t>(r.authenticated_utc_ms) -
+                   static_cast<std::uint64_t>(v.accepted_utc_ms) <=
+               300000;
 }
 // Full current parents are rechecked by the statement, using one bounded copy.
 const QString fence_cte = "f(installation_ref,account_ref,account_epoch,enabled,account_revision,"
@@ -1338,9 +1346,7 @@ MutationResult SqliteAccountSessionUnit::replace_session(
          (expected.lifetime_started_utc_ms != replacement.lifetime_started_utc_ms ||
           expected.authenticated_utc_ms != replacement.authenticated_utc_ms ||
           expected.expires_utc_ms != replacement.expires_utc_ms)) ||
-        (authentication &&
-         (replacement.lifetime_started_utc_ms != replacement.authenticated_utc_ms ||
-          replacement.authenticated_utc_ms != authentication->accepted_utc_ms)))
+        (authentication && replacement.lifetime_started_utc_ms != replacement.authenticated_utc_ms))
         input(InputError::invalid_input);
     return writing([&] {
         Access a(session_, limits_, scope_, read_ordinal_, read_ordinal_exhausted_);

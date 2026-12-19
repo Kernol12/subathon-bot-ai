@@ -408,8 +408,14 @@ attempt_ref is merely an equality check AFTER this binding. Verify actual regist
 membership, object generation, method local_password, request identity/liveness,
 current host generation/readiness, all captured fences and current full credential
 lineage.
-[Host reference](#host-boundary-references). The `CurrentAcceptanceFacts` tuple is then projected under both owners'
-limits, never fabricated from a DTO provided to physical storage.
+[Host reference](#host-boundary-references). For lifecycle, the private owner checks
+this membership and full lineage before sampling execution UTC and checked host
+elapsed time. It reserves the eligible attempt once and projects `CurrentAcceptanceFacts`
+within both owners' limits, including the original §2 tuple with only §7's legitimate
+rehash lineage advances, current account, installation, revisions and read snapshot.
+The full verifier stays private. Neither a storage DTO nor an observation supplies
+acceptance. Both the login pipeline and mint checks order UTC endpoints before
+taking the exact full-domain unsigned difference.
 
 Sample the real current clock in the same work: now before accepted time is
 unavailable; otherwise ordered full-domain age<=300000ms is fresh, inclusive.
@@ -434,8 +440,13 @@ completion, including thrown bodies, rejected candidates and publication failure
 This lifecycle binding uses the ALREADY active host work/guarded transaction;
 it never queues a source callback, waits on the worker or begins nested work.
 Physical store DTOs are comparison data; `insert_session` cannot reserve an attempt.
-Current fences/full source are checked again in lifecycle's nonyielding conditional
-mutation scope. Its own freshness/revision/ingress/clock/policy checks remain intact.
+Immediately before writing, revalidate the exact owner, Q, slot, generation and
+work reservation against fresh full source and fences. Repeat eligibility checks
+with the work's fixed execution UTC and checked current elapsed time, without a
+second reservation or refreshing acceptance. Preserve ingress and policy checks.
+Settle that exact work once from the real result even when completion is withheld.
+Invalidate on unproved release eligibility after known noncommit. Never retry
+automatically or redispatch except explicitly on surviving Q with fresh checks.
 
 | Actual matching work outcome | Owner settlement |
 | --- | --- |

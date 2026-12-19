@@ -126,46 +126,24 @@ host/transport, including the pre-session guard for browser sign-in. Native sign
 retains its owning route's actual ingress checks. No password or raw bearer is
 captured by these commands. Optional cursor absent differs from present-empty.
 
-The final service proposal is:
-
-```cpp
-class SessionCredentialEmitter {
-public:
-    virtual ~SessionCredentialEmitter() = default;
-    // Synchronous borrow, at most once; no queue, retained view or secret logging.
-    virtual CredentialPublication emit(
-        std::span<const char, 64> token_hex,
-        const SessionCredentialMetadata&, SessionClockSample publication_time) = 0;
-};
-struct SessionLifecyclePreparedWork {
-    SqliteWriter::Work body;
-    SqliteWriter::WorkCompletion completion;
-};
-class SessionLifecycleService final {
-public:
-    using Completion = std::function<void(SessionLifecycleCompletion)>;
-    SessionLifecycleService(SqliteWriter&, SessionLifecyclePorts&,
-                            SessionLifecycleLimits = {});
-    SessionLifecyclePreparedWork make_work(
-        const SessionLifecycleCommand&, SessionCredentialEmitter*, Completion) const;
-    StorageError enqueue(
-        const SessionLifecycleCommand&, SessionCredentialEmitter*, Completion);
-};
-```
-
-The constructor is inert. `SessionLifecyclePorts` is the trusted, owned dependency
-bundle in §2; emitter is required exactly for issue/rotate/reauthenticate and absent
-for the other commands. Body/completion form one matching pair, submitted once to
-the real writer. Host, service, writer, ports, emitter and completion dependencies
-outlive every prepared pair, including unsubmitted pairs, through completion or
-destruction. Foreign calls reject `wrong_thread` before copying input or touching
-ports/SQL. Missing completion or invalid emitter presence rejects `invalid_work`.
-`make_work` throws fixed `SessionLifecyclePreparationFailure(StorageError)` for
-these rejections; `enqueue` returns that error. Owner-thread input/limit errors
-throw fixed `SessionLifecycleInputFailure(LifecycleFailure)` before admission.
-Neither exception carries input bytes. Rejected admission invokes no body or
-completion. Accepted admission means queued only; no automatic replay occurs.
-Preparation allocation failure is `SessionLifecycleInputFailure(unavailable)`.
+The service and preparation declarations are in
+[session_lifecycle.hpp](../../server/include/subathon/server/session_lifecycle.hpp).
+Construction is inert. Prepare one matching body/completion pair for one actual
+host work. The original login Q consumes it through the separate post-drain
+[dispatch](host-auth-continuations-v1-rebase.md#session-002-lifecycle-dispatch-on-q).
+Other protected operations use the same prepared-unit boundary on their own
+actual request. No free-standing enqueue, unrelated command or caller-supplied
+body can substitute. The host alone forwards once to its real writer.
+The trusted composition owns the ports. Require an emitter exactly for issue, rotate and reauthenticate.
+Host, writer, service, ports, handoff, emitter and completion dependencies outlive preparation
+through completion or destruction, including unsubmitted work.
+Foreign calls throw SessionLifecyclePreparationFailure(wrong_thread) before
+copying input or touching ports/SQL. Missing completion or invalid emitter presence
+throws SessionLifecyclePreparationFailure(invalid_work). Owner-thread input/limit
+errors throw SessionLifecycleInputFailure with the fixed lifecycle failure before
+admission. Allocation failure uses the same exception with unavailable. Neither exception carries input.
+Rejected admission invokes no body or completion. Admission means queued only.
+No automatic replay occurs.
 
 ## 2. Trusted current sources and conditional persistence
 
@@ -218,26 +196,19 @@ enum class LifecycleSourceFailure : std::uint8_t {
 template<class T> using LifecycleRead = std::variant<T, LifecycleSourceFailure>;
 enum class LifecycleWriteResult : std::uint8_t { staged, stale, collision };
 class SessionLifecycleUnit;
-class SessionLifecyclePorts {
-public:
-    virtual ~SessionLifecyclePorts() = default;
-    virtual std::unique_ptr<SessionLifecycleUnit> bind(
-        const SqliteWorkSession&, const SessionLifecycleLimits&) = 0;
-    virtual CurrentSessionClock& clock() = 0;
-};
+class SessionLifecyclePorts; // Private composition dependencies of the prepared unit.
 ```
 
-Forward declarations may order these document declarations in a future header;
-all proposed wrappers have public destructors and no secret accessor. The actual
-clock returned by ports is bound to this authoritative execution/publication
-scope, not a supplied timestamp or a client trust flag.
+The host binds the prepared unit's execution and publication clocks separately
+under §R2 of the host-auth rebase. No supplied timestamp, client trust flag or
+execution handle can confer publication authority.
 LifecycleAccessRequest is a synchronous borrow of the already-owned command/
 resolved references, never a captured/queued DTO or an extra owning input clone.
 
 Proposed `SessionLifecycleUnit` methods below borrow arguments until return and
-return one owned bounded value, or fixed failure. `SessionLifecyclePorts::bind(
-const SqliteWorkSession&, const SessionLifecycleLimits&)` supplies one owner-thread
-RAII `unique_ptr<SessionLifecycleUnit>`.
+return one owned bounded value, or fixed failure. Inside the prepared body the host
+binds one owner-thread RAII unit to the active transaction with the validated
+limits and a fresh account-session read scope.
 The unit cannot call begin/commit itself; destruction releases borrows, while actual
 session cleanup/finalization remains §7. Type names in method arguments above are
 fully defined; the method table is part of the C++ proposal, not arbitrary SQL.
@@ -414,10 +385,10 @@ unknown/sticky errors supersede any local intended refusal under §7.
    installation/attempt, disabled account, unequal account/installation epochs,
    account/authenticator/acceptance revisions, or a different reauth account →
    stale_authentication. An actual valid login for B cannot refresh A. For issue
-   sample trusted current clock once here; reauth uses stage3's same sample.
-   now<accepted_utc_ms → unavailable; age>300000 → stale_authentication. The
-   acceptance source must establish actual fresh sign-in, not relabel a cached
-   password result with a newer time. Reserve current acceptance through §7/8.
+   sample trusted execution UTC once here after owner membership and lineage
+   checks. Reauth uses stage3's same sample. Preserve original accepted_utc_ms.
+   Earlier execution → unavailable, ordered age over 300000 → stale_authentication.
+   Reserve actual fresh acceptance through §7/8. Never redate cached verification.
 5. For revoke/inspect, resolve target authority BEFORE any selected-session/page
    lookup. Exact target_account==resolved actor.account permits the intrinsic
    self operation. Others require current check_access for this exact account
@@ -458,8 +429,9 @@ schema or new public mapping for lifecycle conflicts/unknown writes.
 Issue: create one distinct session with immutable installation/account identity,
 current epochs, fresh identity/revision, new random credential and digest-only
 record. Set lifetime_started=authenticated=execution now and expires=now+chosen
-duration. Default durations are exactly86400000 and2592000000ms; owner configuration
-is positive U64. Existing sessions keep recorded maximums when configuration changes.
+duration. Acceptance at 1000 and execution at 1001 give normal default expiry
+86401001. The original acceptance stays at 1000. Defaults are 86400000 and
+2592000000 ms, configurable as positive U64. Existing maximums do not change.
 Unrelated sessions remain active; multiple intentional sign-ins create individually
 inspectable/revocable sessions. No permission, ownership or recovery state changes.
 
@@ -474,8 +446,9 @@ Reauthenticate: require the current original session AND a separately accepted f
 sign-in to that same account. A stale/expired/revoked original session instead uses
 ordinary new sign-in/issue; it is not revived through its identity. CAS replacement
 keeps this session's identity/account/installation and current epochs, replaces
-digest/revision and retention, and sets all three lifetime/authentication times from
-this accepted sign-in exactly as issue does. No second active old credential remains.
+digest/revision and retention, and sets start, authentication and expiry from
+execution exactly as issue does. Preserve original acceptance metadata. No old
+credential remains active.
 This is the explicit fresh-sign-in renewal; token-only rotation cannot invoke it.
 Other sensitive operations still require current permission and their own workflow,
 local credentials where required, and single-use/expiry/two-party conditions.
