@@ -69,7 +69,6 @@ struct Seed {
     const char *state = "standard"; // a named literal state, or nullptr for no head
     bool grant = true;              // A's current ordinary timer.snapshot.read on T
     std::vector<QString> sql;       // further literal statements, after the seed
-    QStringList corrupt;            // constraint-free literal updates before the Host opens
 };
 inline void seed(const QString &path, const Seed &s) {
     SqliteWriter w;
@@ -164,8 +163,6 @@ struct HostRig {
                      std::function<void(host::Options &)> configure = {})
         : production(std::make_shared<rh::Dispatcher>(timer_enabled)) {
         seed(store.path, s);
-        if (!s.corrupt.isEmpty())
-            account_sessions_fixture::corrupt(store.path, s.corrupt);
         transport->retain_replies = true;
         host::Options o;
         o.store_path = store.path.toStdString();

@@ -61,7 +61,10 @@ class HostTests final : public QObject {
     // R06 (Archive l.119–122): the stored head names a state that does not exist, so the read
     // fails inside the unit before commit → 503, never 200.
     void r06_failing_read_is_503() {
-        HostRig rig({"standard", true, {}, {"UPDATE subathon_app_head SET token=X'7a'"}});
+        HostRig rig;
+        // While the writer is idle, outside the writer and without constraints.
+        account_sessions_fixture::corrupt(rig.store.path,
+                                          {"UPDATE subathon_app_head SET token=X'7a'"});
         const auto p = rig.peer();
         QCOMPARE(rig.get(p), unavailable);
     }
@@ -118,7 +121,11 @@ class HostTests final : public QObject {
     // production execute fills the writer queue; the snapshot unit's forward is refused and
     // the command ends without a reply.
     void r12_refused_forward_has_no_reply() {
-        HostRig rig({}, true, [](host::Options &o) { o.writer_limits.pending_batches = 1; });
+        HostRig rig({}, true, [](host::Options &o) {
+            o.limits.associations = o.limits.per_peer = 1;
+            o.writer_limits.pending_batches = 1;
+            o.auth.requests = 1; // within associations (api_host.cpp start validation)
+        });
         rig.hooks->before_protected = [](host::CommandHandle &h) {
             (void)h.forward([](SqliteWorkContext) -> QVariant { return 1; },
                             [](SqliteWorkResult) {});

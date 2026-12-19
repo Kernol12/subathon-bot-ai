@@ -186,7 +186,7 @@ class WireTests final : public QObject {
         WireHost live;
         const auto admitted = live.log->count(K::command_admitted);
         {
-            Socket control(live.http_port);
+            Socket control(live.native_port);
             control.write(ws_upgrade());
             std::string head;
             require(QTest::qWaitFor(
@@ -196,12 +196,13 @@ class WireTests final : public QObject {
                         },
                         wait_ms),
                     "FIXTURE: upgrade answered");
-            require(head.rfind("HTTP/1.1 101 ", 0) == 0, "FIXTURE: actual upgrade");
+            require(head.rfind("HTTP/1.1 101 ", 0) == 0,
+                    ("FIXTURE: actual upgrade, got " + head.substr(0, head.find("\r\n"))).c_str());
             control.write(ws_frame(1));
             QVERIFY(QTest::qWaitFor(
                 [&] { return live.log->count(K::command_admitted) == admitted + 1; }, wait_ms));
         }
-        Socket raw(live.http_port);
+        Socket raw(live.native_port);
         raw.write(ws_upgrade());
         std::string head;
         require(
@@ -209,7 +210,8 @@ class WireTests final : public QObject {
                 [&] { return (void)raw.drain(head), head.find("\r\n\r\n") != std::string::npos; },
                 wait_ms),
             "FIXTURE: upgrade answered");
-        require(head.rfind("HTTP/1.1 101 ", 0) == 0, "FIXTURE: actual upgrade");
+        require(head.rfind("HTTP/1.1 101 ", 0) == 0,
+                ("FIXTURE: actual upgrade, got " + head.substr(0, head.find("\r\n"))).c_str());
         const auto before = live.log->count(K::command_admitted);
         raw.write(ws_frame(4));
         std::string rest;

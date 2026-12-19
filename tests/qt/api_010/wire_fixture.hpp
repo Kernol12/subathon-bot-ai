@@ -83,7 +83,7 @@ struct WireHost {
     std::unique_ptr<host::Host> instance;
     std::unique_ptr<session_clock::HostClock> host_clock;
     std::unique_ptr<rh::SnapshotRead> read;
-    std::uint16_t http_port = 0;
+    std::uint16_t http_port = 0, native_port = 0; // native: the internal WebSocket listener
 
     explicit WireHost(Setup setup = {})
         : production(std::make_shared<rh::Dispatcher>(setup.timer_enabled)) {
@@ -115,7 +115,11 @@ struct WireHost {
         };
         c.commands = {{std::string(timer), false}};
         auto transport = pc::make_drogon_transport(
-            network, [this](const host::ListenerEndpoints &e) { http_port = e.http_port; },
+            network,
+            [this](const host::ListenerEndpoints &e) {
+                http_port = e.http_port;
+                native_port = e.port;
+            },
             std::move(c));
         require(std::holds_alternative<std::unique_ptr<host::Transport>>(transport),
                 "FIXTURE: composed Drogon transport");
