@@ -9,6 +9,7 @@ Window {
     property var language: null
     property var connection: desktop ? desktop.connection : null
     property var login: desktop ? desktop.login : null
+    property var ownerSetup: desktop ? desktop.ownerSetup : null
 
     readonly property bool dark: appearance !== null && appearance.dark
     readonly property color textColor: dark ? "#ececec" : "#1c1c1c"
@@ -61,6 +62,7 @@ Window {
                 application: window.desktop
                 connection: window.connection
                 login: window.login
+                ownerSetup: window.ownerSetup
             }
         }
     }
