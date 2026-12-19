@@ -92,6 +92,10 @@ class CatalogWriterAccess final {
     // api882_v28_identity, API-882's v28 step (connector-intake-holds-v1.md). Defined in
     // sqlite_writer.cpp.
     [[nodiscard]] static bool verified_v28(const SqliteWorkSession &);
+    // The exact v29 witness (#943 L5): the verified head's list entry carries
+    // twitch963_v29_identity, #963's v29 step (twitch-management-audit-v1.md §7). Defined in
+    // sqlite_writer.cpp.
+    [[nodiscard]] static bool verified_v29(const SqliteWorkSession &);
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);
 

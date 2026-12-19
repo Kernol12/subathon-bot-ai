@@ -54,9 +54,9 @@ Rules007Step rules007_step() {
 }
 
 // [65] §6 step 1: the verified head is in the exact set verified_rules007 || verified_v26 ||
-// verified_v27 || verified_v28 and is the successor list's last entry, so it is current. Each
-// later step appends its own witness here, in its own change; never a range (ACCT-012's v26,
-// 1046.14 Q4; ACCESS-001a's v27, #1387; API-882's v28, #882).
+// verified_v27 || verified_v28 || verified_v29 and is the successor list's last entry, so it is
+// current. Each later step appends its own witness here, in its own change; never a range
+// (ACCT-012's v26, 1046.14 Q4; ACCESS-001a's v27, #1387; API-882's v28, #882; #963's v29).
 bool current_head(const SqliteWorkSession &session) {
     if (sd::CatalogWriterAccess::verified_rules007(session))
         return rules007_step().last;
@@ -67,6 +67,8 @@ bool current_head(const SqliteWorkSession &session) {
         head = &sd::access001a_v27_identity;
     else if (sd::CatalogWriterAccess::verified_v28(session))
         head = &sd::api882_v28_identity;
+    else if (sd::CatalogWriterAccess::verified_v29(session))
+        head = &sd::twitch963_v29_identity;
     else
         return false;
     const auto entries = sd::sqlite_successor_catalog().entries;

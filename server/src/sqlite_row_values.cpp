@@ -248,12 +248,13 @@ bool default_settlement(const core::SettlementAdmission &a) {
     return a == core::SettlementAdmission{};
 }
 
-// The v26 side tables exist at exactly the heads {26, 27, 28}: ACCESS-001a's v27 and API-882's
-// v28 keep them (#1387, #882).
+// The v26 side tables exist at exactly the heads {26, 27, 28, 29}: ACCESS-001a's v27, API-882's
+// v28 and #963's v29 keep them (#1387, #882, #963).
 bool settlement_carriers(const SqliteWorkSession &session) {
     return detail::CatalogWriterAccess::verified_v26(session) ||
            detail::CatalogWriterAccess::verified_v27(session) ||
-           detail::CatalogWriterAccess::verified_v28(session);
+           detail::CatalogWriterAccess::verified_v28(session) ||
+           detail::CatalogWriterAccess::verified_v29(session);
 }
 
 void require_settlement_carrier(const SqliteWorkSession &session,
