@@ -201,6 +201,31 @@
       "path": "examples/owner-setup-refused.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/UnavailableFailure"
+    },
+    {
+      "path": "examples/login-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/LoginRequest"
+    },
+    {
+      "path": "examples/login-result.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/LoginResult"
+    },
+    {
+      "path": "examples/login-refused.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/NotAuthorizedFailure"
+    },
+    {
+      "path": "examples/logout-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/LogoutRequest"
+    },
+    {
+      "path": "examples/logout-result.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/LogoutResult"
     }
   ]
 }
