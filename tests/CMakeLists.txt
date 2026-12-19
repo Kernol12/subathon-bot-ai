@@ -162,6 +162,12 @@ if(SUBATHON_BUILD_SESSION_RESOLUTION_TESTS)
         endif()
         target_include_directories(server_session_resolution_acceptance PRIVATE "${CMAKE_SOURCE_DIR}/server/src")
     endif()
+    # SESSION-003 (#264): auth failure replies and the execution-time access step, default OFF.
+    option(SUBATHON_BUILD_SESSION_003_TESTS "Build the SESSION-003 pure rows" OFF)
+    if(SUBATHON_BUILD_SESSION_003_TESTS)
+        target_sources(server_session_resolution_acceptance PRIVATE acceptance/session_egress_tests.cpp)
+        target_include_directories(server_session_resolution_acceptance PRIVATE "${CMAKE_SOURCE_DIR}/server/src")
+    endif()
     target_link_libraries(server_session_resolution_acceptance PRIVATE
         subathon_session_resolution Sodium::Sodium GTest::gtest_main)
     subathon_target_options(server_session_resolution_acceptance)

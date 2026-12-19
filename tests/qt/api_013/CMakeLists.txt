@@ -61,7 +61,7 @@ foreach(api_013_case IN ITEMS
         B17_foreign_phase:completion_upgrade_read B17_foreign_phase:completion_upgrade_check_before
         B17_foreign_phase:completion_upgrade_check_after B17_foreign_phase:completion_save_upgrade
         B17_foreign_phase:completion_value_6 B17_foreign_phase:completion_value_255
-        B18_registered_phase)
+        B18_registered_phase B19_reauthentication_unregistered)
     add_test(NAME "api-013.${api_013_case}" COMMAND server_api_013_settlement "${api_013_case}")
     set_tests_properties("api-013.${api_013_case}" PROPERTIES
         LABELS "api-013;acceptance;qt;server" TIMEOUT 180

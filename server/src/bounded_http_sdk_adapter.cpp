@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "account_capture_erasure.hpp"
 #include "account_capture_identity.hpp"
+#include "bounded_http_auth_credits.hpp"
 #include "session_ingress_fence.hpp"
 #include <algorithm>
 #include <arpa/inet.h>
@@ -61,6 +62,7 @@ struct PeerRecord final : io::PeerStorage {
         native{}, native_established{}, native_open_notified{}, terminal_wiped{}, native_retired_seen{}, retiring_charge{},
         native_retiring_charge{}, control{}, request_started{}, has_end{};
     bool capture_scope{}, capture_failed{};
+    bool credit{}; // #1127 (C:84): this sequence holds an AUTH capture credit
     End end{End::cancelled};
     unsigned mailbox{}, executing{};
     int desired{-1};
@@ -105,6 +107,9 @@ struct Core final : io::Producer, sdk::Sink {
     account_capture::detail::SecureErasure account_erasure;
     account_capture::Callbacks account_callbacks{};
     ingress::Fence fence{}; // SESSION-010 S3: private request-start fence, cold only
+    // #1127 (C:84): the AUTH route set, cold only; the credits held, written on IO0 only.
+    auth_credits::Routes credit_routes{};
+    std::atomic<U64> credits_held{0};
     U64 connection_counter{}, http_listener_id{};
     Observation observation{};
     // R4 correction 21 (§3, #1338): at most 24 routes, every target in one shared 4096-byte
@@ -332,6 +337,12 @@ struct Core final : io::Producer, sdk::Sink {
                 observation.current.metadata_charge -= 128;
                 p.input = none;
             }
+        }
+        // #1127 (C:84): the AUTH credit returns only after every slot and body wipe above
+        // succeeded; a failed wipe (quarantine) keeps it held.
+        if (p.credit && !p.quarantined) {
+            p.credit = false;
+            credits_held.fetch_sub(1, std::memory_order_release);
         }
         if (owned)
             ++observation.raw_releases;
@@ -993,6 +1004,19 @@ sdk::Decision Core::head(io::PeerStorage &value, sdk::Head h) noexcept {
             route_index = i;
             break;
         }
+    // #1127 (C:84, C:269-270): a line that binds an AUTH route takes one of the eight credits
+    // before any check below, so a request refused later still holds it until its wipes. With
+    // none free the peer closes before method/target/field/body copy, with no reply.
+    if (route_index != none && !p.credit && credit_routes.auth &&
+        credit_routes.auth(credit_routes.owner, static_cast<std::uint32_t>(route_index))) {
+        const auto held = credits_held.load(std::memory_order_relaxed);
+        if (held >= auth_credits::limit) {
+            terminate(p, End::cancelled);
+            return {503, 0};
+        }
+        credits_held.store(held + 1, std::memory_order_release);
+        p.credit = true;
+    }
     const U64 header = h.method.size() + h.target.size() + 12 + h.semantic_bytes;
     if (route_index != none && routes[route_index].header_semantic_ceiling &&
         header > routes[route_index].header_semantic_ceiling)
@@ -1378,7 +1402,7 @@ namespace {
 bool plain_profile(const ReplySize &size) noexcept {
     const auto &h = size.headers;
     return size.status == 200 && !h.no_store && !h.json && !h.html && !h.nosniff && !h.upgrade &&
-           size.correlation.empty();
+           !h.challenge && !h.reauthenticate && size.correlation.empty();
 }
 // The closed status set and its status lines; empty outside the set.
 std::string_view public_status_line(std::uint16_t status) noexcept {
@@ -1387,6 +1411,8 @@ std::string_view public_status_line(std::uint16_t status) noexcept {
         return "HTTP/1.1 200 OK\r\n";
     case 400:
         return "HTTP/1.1 400 Bad Request\r\n";
+    case 401: // correction 23 (#264)
+        return "HTTP/1.1 401 Unauthorized\r\n";
     case 403:
         return "HTTP/1.1 403 Forbidden\r\n";
     case 406:
@@ -1415,12 +1441,14 @@ bool valid_correlation(std::string_view value) noexcept {
 }
 // Writes the public head (status line, framing, connection, the closed table in its fixed
 // order, CRLF) to `out`, or only counts it when `out` is null. Returns the head size, or 0
-// when the ReplySize is outside the profile (status, json with html, or correlation).
+// when the ReplySize is outside the profile (status, json with html, correlation, or the
+// correction 23 rules: challenge exactly on 401, reauthenticate only on 403).
 U64 public_head(const ReplySize &size, bool close, std::byte *out) noexcept {
     const auto status = public_status_line(size.status);
     const auto &h = size.headers;
     if (status.empty() || (h.json && h.html) ||
-        (!size.correlation.empty() && !valid_correlation(size.correlation)))
+        (!size.correlation.empty() && !valid_correlation(size.correlation)) ||
+        h.challenge != (size.status == 401) || (h.reauthenticate && size.status != 403))
         return 0;
     std::array<char, 20> digits{};
     std::size_t length = 0;
@@ -1453,6 +1481,10 @@ U64 public_head(const ReplySize &size, bool close, std::byte *out) noexcept {
         put(size.correlation);
         put("\r\n");
     }
+    if (h.challenge)
+        put("WWW-Authenticate: Bearer realm=\"subathon\"\r\n");
+    if (h.reauthenticate)
+        put("X-Subathon-Reauthenticate: 1\r\n");
     put("\r\n");
     return used;
 }
@@ -1749,8 +1781,13 @@ Result<Done> register_listeners(Foundation &f, drogon::HttpAppFramework &app,
         return Error::invalid_state;
     if (auto sealed = seal_listener_registration(f); !std::holds_alternative<Done>(sealed))
         return sealed;
-    if (!sdk::Runtime::listener(app, {e.address, e.http_port}, io::Role::http) ||
-        !sdk::Runtime::listener(app, {e.address, e.port}, io::Role::native))
+    // api-host-listeners-v1: fixed endpoints before ephemeral ones, HTTP first when tied.
+    const bool native_first = e.port && !e.http_port;
+    const sdk::Endpoint http{e.address, e.http_port}, native{e.address, e.port};
+    if (!(native_first ? sdk::Runtime::listener(app, native, io::Role::native) &&
+                             sdk::Runtime::listener(app, http, io::Role::http)
+                       : sdk::Runtime::listener(app, http, io::Role::http) &&
+                             sdk::Runtime::listener(app, native, io::Role::native)))
         return Error::invalid_config;
     c.http_listener_id = 1; // identifier of this actual successful HTTP role registration
     c.registered = true;
@@ -1979,6 +2016,19 @@ ingress::Disposition ingress::retire(Request &request) noexcept {
                        !c.stopping.load(std::memory_order_acquire) && !p.capture_failed &&
                        !(p.has_end && p.end != End::drained);
     return {p.capture_facts.connection, s->sequence, clean};
+}
+Result<Done> auth_credits::install(Foundation &f, Routes routes) noexcept {
+    auto &c = Factory::core(f);
+    if (std::this_thread::get_id() != c.creator)
+        return Error::wrong_thread;
+    const bool set = routes.owner && routes.auth;
+    if (c.registered || (set && c.credit_routes.owner))
+        return Error::invalid_state;
+    c.credit_routes = set ? routes : Routes{};
+    return Done{};
+}
+U64 auth_credits::held(Foundation &f) noexcept {
+    return Factory::core(f).credits_held.load(std::memory_order_acquire);
 }
 } // namespace subathon::server::bounded_http
 

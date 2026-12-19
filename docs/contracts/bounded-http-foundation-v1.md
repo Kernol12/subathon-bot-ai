@@ -4,7 +4,8 @@ Revision R4 comprises corrections 1–18, implemented in API-016 and reviewed in
 [PR #664](https://github.com/Kernol12/subathon-bot-ai/pull/664), correction 19
 (API-024, #685), correction 20 (SESSION-012, #606), correction 21 (#1338,
 public reply profile and route pool, §3 and §5) and correction 22 (#1290,
-AUTH-route refusal reply, §5). The #664 record covers
+AUTH-route refusal reply, §5) and correction 23 (#264, account auth replies, §2 and §5).
+The #664 record covers
 the source/interface, allocation inventory, artifact/recipe/gate and selected Linux
 CI evidence. First-party declarations and the reviewed baseline remain unchanged.
 This evidence establishes no release, platform or security verification.
@@ -301,7 +302,7 @@ struct RequestView { std::uint32_t route_index;
     std::span<const Field> fields;
     std::span<const std::byte> arena, body; };
 // Correction 21 (§5): closed public header table; false = line absent.
-struct PublicHeaders { bool no_store, json, html, nosniff, upgrade; };
+struct PublicHeaders { bool no_store, json, html, nosniff, upgrade, challenge, reauthenticate; };
 struct ReplySize { std::uint16_t status; U64 bytes; bool close;
     PublicHeaders headers{}; std::string_view correlation{}; }; // empty = none
 class Peer; class Request; class Reply; class Wake;
@@ -1026,12 +1027,13 @@ flag and an empty correlation is the plain profile above, rendered by the SDK
 hook exactly as before. Every other ReplySize is a public-profile reply. First-party
 code renders its head into the start of the same reserved W slot and does not call
 the SDK hook. The closed status set and status lines:
-200 `HTTP/1.1 200 OK`, 400 `HTTP/1.1 400 Bad Request`, 403 `HTTP/1.1 403 Forbidden`,
+200 `HTTP/1.1 200 OK`, 400 `HTTP/1.1 400 Bad Request`, 401 `HTTP/1.1 401 Unauthorized`
+(correction 23), 403 `HTTP/1.1 403 Forbidden`,
 406 `HTTP/1.1 406 Not Acceptable`, 409 `HTTP/1.1 409 Conflict`,
 413 `HTTP/1.1 413 Payload Too Large`, 415 `HTTP/1.1 415 Unsupported Media Type`,
 422 `HTTP/1.1 422 Unprocessable Content`,
 431 `HTTP/1.1 431 Request Header Fields Too Large`,
-503 `HTTP/1.1 503 Service Unavailable`. No other status (401, 404 and 405 included)
+503 `HTTP/1.1 503 Service Unavailable`. No other status (404 and 405 included)
 is in the set; a later task adds a status together with any header it needs, as
 its own contract change.
 
@@ -1044,18 +1046,22 @@ lines of this closed table in this fixed order, each ending in CRLF, then CRLF:
 3. nosniff: `X-Content-Type-Options: nosniff`
 4. upgrade: `X-Subathon-Upgrade: compatible-client-or-server`
 5. nonempty correlation: `X-Subathon-Correlation-Id: ` + the checked value
+6. challenge: `WWW-Authenticate: Bearer realm="subathon"` (correction 23)
+7. reauthenticate: `X-Subathon-Reauthenticate: 1` (correction 23)
 Every value is a fixed literal except the correlation. The correlation is copied
 only after it passes the reference-http-v1 §1 check: even lowercase hex `0-9a-f`,
 2..512 characters. No other header exists: no Set-Cookie, Authorization or other
-credential-bearing header, WWW-Authenticate, X-Subathon-Reauthenticate, Allow,
-Location, Date, Server, ETag or CORS header.
+credential-bearing header, Allow, Location, Date, Server, ETag or CORS header.
 
 reserve_reply returns invalid_size for a status outside the set, json and html
 together, a correlation that fails the check (CR, LF, uppercase, other non-hex
-byte, odd or over-length), bytes > E, or head + bytes > W. These checks run before
+byte, odd or over-length), a 401 without challenge, challenge on another status,
+reauthenticate on a status other than 403 (correction 23), bytes > E, or
+head + bytes > W. These checks run before
 the reservation: nothing is reserved, rendered or written and the response right
 is not consumed. The head takes its room from the same W slot (head + bytes ≤ W);
-the largest head is 793 bytes. W=E+128, the slot counts, F11 and the SDK's
+the largest head is 817 bytes (correction 23; 793 before it). W=E+128, the slot
+counts, F11 and the SDK's
 resource record are unchanged. fill, commit, deadlines and wire release are those
 of the plain profile. A public 400, 413 or 431 is an ordinary reply to an admitted
 request; no head-decision refusal or control literal below changes.
@@ -1077,6 +1083,22 @@ reply: status 503, close, no_store, json and nosniff, body
 writes it in `ready`, and the connection closes. If that reservation or its fill or
 commit fails, the host closes without output. This is compatible growth: one more case
 of an existing reply, with no new status, header, profile or SDK function.
+
+Correction 23 (#264), account auth replies — C1 (owner decision EA: A, 264.3). The
+closed status set adds 401 `HTTP/1.1 401 Unauthorized`. The closed header table adds
+two lines after line 5, in this order: 6. challenge:
+`WWW-Authenticate: Bearer realm="subathon"`; 7. reauthenticate:
+`X-Subathon-Reauthenticate: 1`. Both are fixed literals. `challenge` is set on every 401
+and on no other status; `reauthenticate` only on a 403 that follows an actual current
+valid-session resolution requiring freshness (session-transport §4). They are never set
+together. `reserve_reply` returns invalid_size for a 401 without `challenge`, `challenge`
+on another status, or `reauthenticate` on a status other than 403. Line 6 is 43 bytes
+with CRLF, line 7 is 30; the 401 status line is 25 bytes, 19 fewer than the 431 line,
+so the largest head becomes 817 bytes (793 − 19 + 43). W=E+128 and the slot counts are
+unchanged. `PublicHeaders` gains `challenge` and `reauthenticate`, last, default false,
+so existing initialisations keep their meaning. Every other rule of this section is
+unchanged: still no Set-Cookie, Authorization or other credential-bearing header, Allow,
+Location, Date, Server, ETag or CORS header.
 
 Only SUCCESSFUL reserve_reply consumes its response right. reserve_reply atomically reserves one W slot plus 128 node metadata and the
 once-only response right before rendering the header. Body fill borrows precisely

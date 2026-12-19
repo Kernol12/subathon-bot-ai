@@ -574,6 +574,27 @@ class Api013SettlementTests final : public QObject {
                     "Each body sees the posted kind");
         });
     }
+    // #1127 HC40 row 40.6 (C:630; local_login.hpp: the stock MVP composition registers only
+    // sign_in, reauthentication moved to #1436 under advisor 1127.2 Q3 = A), characterisation: a
+    // reauthentication begin refuses unavailable and reserves nothing. Control on the same rig:
+    // a sign_in begin is admitted.
+    void B19_reauthentication_unregistered() {
+        scenario([] {
+            AuthRig r;
+            r.registered = {auth::AuthPurpose::sign_in};
+            r.start_auth();
+            auto p = r.peer();
+            const auto before = r.instance->inspect();
+            auto token = r.transport->on_io(
+                [&] { return success(r.transport->ingress->auth_peer(p), "IO auth peer token"); });
+            refused(r.auth_host->try_begin_auth(std::move(token), r.handoff(),
+                                                auth::AuthPurpose::reauthentication),
+                    AuthFailure::unavailable, "Reauthentication is not registered");
+            r.nothing_reserved(before, "The refusal reserves nothing");
+            auto control = r.peer();
+            (void)r.admit(control);
+        });
+    }
     // HC44 (C:183-191, C:634): settle throws once; actual outcome kept, the consumer
     // registration generation revoked for this and new requests; drain continues.
     void B14_settle_throws() {

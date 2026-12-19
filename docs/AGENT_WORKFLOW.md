@@ -775,7 +775,7 @@ cleanup.
   run `git branch -d` from the primary checkout on `main`, with concurrent ref
   writers excluded from the final tip check through deletion. Keep and report the branch if this cannot be verified or Git refuses, unless
   "Leftovers of finished reviews" applies.
-- **Leftovers of finished reviews** (owner decision of 16 December 2026). A
+- **Leftovers of finished reviews** (owner decisions of 16 and 19 December 2026). A
   finished review can leave its own worktree or its own never-pushed local branch
   behind, which Git removes only by force because of the review's saved records.
   The coordinator removes such a leftover when all of these hold:
@@ -788,10 +788,15 @@ cleanup.
     or pending stage uses the target. A branch was never pushed and is not the
     head branch of a pull request.
   - **A worktree.** Every object named by its HEAD, its private refs (for example
-    `refs/worktree/`) and their reflogs is a commit in `origin/main`. A worktree
+    `refs/worktree/`) and their reflogs is a commit. Each of these commits is in
+    `origin/main` or is a saved review commit (owner decision of 19 December
+    2026): a commit that the review itself made, that "Save first" saved in a
+    self-contained bundle, and that is the commit the bundle's advertised ref
+    names or an ancestor of it. "The bundle check" below passed immediately
+    before the removal. A worktree
     in which one of them names anything else, such as a tag, a tree, a file
-    object or a commit outside `origin/main`, does not qualify: it is kept and
-    reported. No tracked file has a
+    object or a commit that is neither in `origin/main` nor a saved review
+    commit, does not qualify: it is kept and reported. No tracked file has a
     staged or unstaged edit, also not one hidden by `assume-unchanged` or
     `skip-worktree`. Every untracked or ignored file is identical by SHA-256 to a
     saved copy or is build output that "Save first" does not save.
@@ -802,6 +807,25 @@ cleanup.
     changed paths of each commit. For such a branch the owner accepts these copies
     in place of the bundle that "Save first" asks for, and accepts that the commits
     themselves can then not be restored.
+    Alternatively, every such commit is a saved review commit as "A worktree"
+    defines it, the bundle's advertised ref names the exact current branch tip,
+    and "The bundle check" below passed immediately before the deletion (owner
+    decision of 19 December 2026).
+  - **The bundle check.** It applies to every commit accepted as a saved review
+    commit. Verify from the review's session records that the review made the
+    commit; a commit by an author or of uncertain origin is not a review commit.
+    Then restore the saved bundle into a fresh, empty bare Git repository with
+    no alternate object store, in a new registered scratch folder under
+    `build/TASK-ID/<session>/` in the checking session's assigned worktree,
+    outside the removal target and outside the saved evidence. Keep the bundle,
+    record the result of the check with the task's saved records, and apply
+    the ordinary rules of this section to the scratch folder. Verify there that the bundle needs no prerequisite
+    commits, that its advertised ref restores the exact saved tip, that every
+    commit accepted through this bundle is that tip or an ancestor of it in the
+    restored repository, and that `git fsck --full` succeeds. A passing
+    `git bundle verify` alone is not enough, because it does not prove that the
+    bundle holds the objects. Keep and report the target if any part fails or
+    cannot be completed.
 
   For a target that meets these conditions, this item takes precedence over
   "Unregistered worktrees" and "Branches". For every other target the other rules
