@@ -500,6 +500,7 @@ if(TARGET subathon_sqlite_permission_graph AND TARGET subathon_session_resolutio
         src/reference_negotiation.cpp src/reference_snapshot_http.cpp)
     target_link_libraries(subathon_reference_http PUBLIC subathon_reference_intake
         subathon_api_negotiation)
+    target_link_libraries(subathon_reference_http PRIVATE subathon_server_file_json)
     subathon_target_options(subathon_reference_http)
 endif()
 
