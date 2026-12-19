@@ -295,6 +295,13 @@ if(TARGET subathon_sqlite_contributions AND TARGET subathon_application_plan)
     target_link_libraries(subathon_sqlite_account_sessions PUBLIC subathon_sqlite_reference_capture)
     subathon_target_options(subathon_sqlite_account_sessions)
 
+    if(TARGET subathon_session_resolution)
+        add_library(subathon_session_lifecycle STATIC EXCLUDE_FROM_ALL src/session_lifecycle.cpp)
+        target_link_libraries(subathon_session_lifecycle PUBLIC
+            subathon_sqlite_account_sessions subathon_session_resolution subathon_core)
+        subathon_target_options(subathon_session_lifecycle)
+    endif()
+
     add_library(subathon_current_catalog STATIC src/sqlite_permission_catalog.cpp src/sqlite_reference_catalog.cpp)
     target_link_libraries(subathon_current_catalog PUBLIC subathon_sqlite_account_sessions)
     subathon_target_options(subathon_current_catalog)

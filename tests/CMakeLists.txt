@@ -606,6 +606,22 @@ if(SUBATHON_BUILD_SQLITE_ACCOUNT_SESSION_TESTS)
         LABELS "sqlite-account-sessions;acceptance;qt;server")
 endif()
 
+option(SUBATHON_BUILD_SESSION_002_TESTS "Build SESSION-002 store and lifecycle tests" OFF)
+if(SUBATHON_BUILD_SESSION_002_TESTS)
+    subathon_add_qt_suite(server_session_002_store
+        NAME session-002-store SOURCES qt/session_002/store.cpp
+        LIBRARIES subathon_sqlite_account_sessions subathon_sqlite_migrations subathon_session_resolution
+        LABELS "session-002;acceptance;qt;server")
+    subathon_add_qt_suite(server_session_002_lifecycle
+        NAME session-002-lifecycle SOURCES qt/session_002/lifecycle.cpp
+        LIBRARIES subathon_session_lifecycle subathon_sqlite_migrations Sodium::Sodium
+        LABELS "session-002;acceptance;qt;server")
+    target_include_directories(server_session_002_lifecycle PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    foreach(symbol IN ITEMS sodium_init randombytes_buf crypto_generichash sodium_memzero)
+        target_link_options(server_session_002_lifecycle PRIVATE "LINKER:--wrap=${symbol}")
+    endforeach()
+endif()
+
 if(SUBATHON_BUILD_REFERENCE_RULE_TESTS)
     add_executable(core_reference_rule_acceptance acceptance/reference_rule_tests.cpp)
     target_link_libraries(core_reference_rule_acceptance PRIVATE
