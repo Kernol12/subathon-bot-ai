@@ -640,6 +640,7 @@ jobs:
           -DSUBATHON_BUILD_TWITCH_WS=ON
           -DSUBATHON_BUILD_PERM_1083_STAGE1=ON
           -DSUBATHON_BUILD_SESSION_002_TESTS=ON
+          -DSUBATHON_BUILD_API_010_TESTS=ON
           -DSUBATHON_FETCH_GOOGLETEST=ON -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
@@ -700,6 +701,8 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^application-service$' --no-tests=error
       - name: Run SESSION-002 store and lifecycle acceptance (#262)
         run: ctest --preset sqlite-reference-capture-debug -L '^session-002$' --output-on-failure --no-tests=error
+      - name: Run API-010 reference HTTP profile acceptance (#560)
+        run: ctest --preset sqlite-reference-capture-debug -L '^api-010$' --output-on-failure --no-tests=error
       - name: Run reviewed delivery catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-delivery-catalog$' --no-tests=error
       - name: Run reviewed durable delivery acceptance
@@ -2046,6 +2049,7 @@ jobs:
             -DSUBATHON_BUILD_ACCESS_008_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_002_HOST_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_003_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_API_010_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
             -DSUBATHON_BUILD_SESSION_012_STAGE1=ON \
@@ -2219,6 +2223,20 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 29 || { echo "Expected exactly 29 SESSION-003 host tests, found $count"; exit 1; }
+          run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success API-010 reference HTTP host acceptance (#560)
+        # 35 rows, one process each: the reference GET and negotiate POST on the real Host and
+        # the shipping transport, the typed snapshot read and the per-route in-flight gate.
+        # Built with SUBATHON_BUILD_API_010_HOST_TESTS.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-010-host$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 35 || { echo "Expected exactly 35 API-010 host tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and
