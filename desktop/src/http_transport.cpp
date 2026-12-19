@@ -51,6 +51,10 @@ QtHttpTransport::QtHttpTransport(const QUrl &origin, std::chrono::milliseconds t
 QtHttpTransport::~QtHttpTransport() = default;
 
 TransportResult QtHttpTransport::post(const QString &path, const QByteArray &body) {
+    // Owner setup is a public POST: its guard wants X-Subathon-CSRF `1`, and no Origin is
+    // sent (owner-setup l.47-49). Login and negotiation keep both absent (login l.68).
+    if (path == u"/api/v1/owner-setup")
+        return send("POST", path, {{"X-Subathon-CSRF", "1"}}, body);
     return send("POST", path, {}, body);
 }
 

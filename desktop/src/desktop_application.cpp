@@ -18,6 +18,7 @@ struct DesktopApplication::Models {
     std::unique_ptr<QtHttpTransport> http;
     std::unique_ptr<ConnectionModel> connection;
     std::unique_ptr<LoginModel> login;
+    std::unique_ptr<OwnerSetupModel> setup; // destroyed before login and connection
 };
 
 DesktopApplication::DesktopApplication(QObject *parent)
@@ -64,6 +65,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
         if (state != ConnectionState::Offline && state != ConnectionState::Incompatible)
             return false;
         models_->clock->cancel();
+        models_->setup.reset();
         models_->login.reset();
         models_->connection.reset();
     }
@@ -76,6 +78,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     models_->connection = std::make_unique<ConnectionModel>(*transport, QStringList{},
                                                             retryPolicy(), *models_->clock);
     models_->login = std::make_unique<LoginModel>(*connection(), *transport);
+    models_->setup = std::make_unique<OwnerSetupModel>(*connection(), *transport);
     emit modelsChanged();
     connection()->start();
     return true;
@@ -83,8 +86,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
 
 ConnectionModel *DesktopApplication::connection() const { return models_->connection.get(); }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
-// #1187 phase T stub: no setup is composed.
-OwnerSetupModel *DesktopApplication::ownerSetup() const { return nullptr; }
+OwnerSetupModel *DesktopApplication::ownerSetup() const { return models_->setup.get(); }
 const Clock *DesktopApplication::clock() const { return models_->clock; }
 RetryPolicy DesktopApplication::retryPolicy() const { return default_retry_policy(); }
 

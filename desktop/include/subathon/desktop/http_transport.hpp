@@ -24,6 +24,7 @@ class QtHttpTransport final : public NegotiateTransport {
                              std::chrono::milliseconds timeout = kRequestTimeout);
     ~QtHttpTransport() override;
 
+    // Adds X-Subathon-CSRF: 1 for /api/v1/owner-setup only; never an Origin.
     TransportResult post(const QString &path, const QByteArray &body) override;
     TransportResult send(const QByteArray &method, const QString &path,
                          const QList<std::pair<QByteArray, QByteArray>> &headers,
