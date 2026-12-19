@@ -775,7 +775,7 @@ cleanup.
   run `git branch -d` from the primary checkout on `main`, with concurrent ref
   writers excluded from the final tip check through deletion. Keep and report the branch if this cannot be verified or Git refuses, unless
   "Leftovers of finished reviews" applies.
-- **Leftovers of finished reviews** (owner decision of 16 December 2026). A
+- **Leftovers of finished reviews** (owner decisions of 16 and 19 December 2026). A
   finished review can leave its own worktree or its own never-pushed local branch
   behind, which Git removes only by force because of the review's saved records.
   The coordinator removes such a leftover when all of these hold:
@@ -792,8 +792,8 @@ cleanup.
     `origin/main` or is a saved review commit (owner decision of 19 December
     2026): a commit that the review itself made, that "Save first" saved in a
     self-contained bundle, and that is the commit the bundle's advertised ref
-    names or an ancestor of it. Immediately before the removal, verify the
-    bundle again from the primary checkout and compare the commit IDs. A worktree
+    names or an ancestor of it. "The bundle check" below passed immediately
+    before the removal. A worktree
     in which one of them names anything else, such as a tag, a tree, a file
     object or a commit that is neither in `origin/main` nor a saved review
     commit, does not qualify: it is kept and reported. No tracked file has a
@@ -807,9 +807,22 @@ cleanup.
     changed paths of each commit. For such a branch the owner accepts these copies
     in place of the bundle that "Save first" asks for, and accepts that the commits
     themselves can then not be restored.
-    A verified bundle from "Save first" whose advertised ref names the branch
-    tip meets this condition as well, when every such commit is that tip or an
-    ancestor of it (owner decision of 19 December 2026).
+    Alternatively, every such commit is a saved review commit as "A worktree"
+    defines it, the bundle's advertised ref names the exact current branch tip,
+    and "The bundle check" below passed immediately before the deletion (owner
+    decision of 19 December 2026).
+  - **The bundle check.** It applies to every commit accepted as a saved review
+    commit. Verify from the review's session records that the review made the
+    commit; a commit by an author or of uncertain origin is not a review commit.
+    Then restore the saved bundle into a fresh, empty Git repository with no
+    alternate object store, in a new folder under the task's saved records in
+    the primary checkout. Verify there that the bundle needs no prerequisite
+    commits, that its advertised ref restores the exact saved tip, that every
+    commit accepted through this bundle is that tip or an ancestor of it in the
+    restored repository, and that `git fsck --full` succeeds. A passing
+    `git bundle verify` alone is not enough, because it does not prove that the
+    bundle holds the objects. Keep and report the target if any part fails or
+    cannot be completed.
 
   For a target that meets these conditions, this item takes precedence over
   "Unregistered worktrees" and "Branches". For every other target the other rules
