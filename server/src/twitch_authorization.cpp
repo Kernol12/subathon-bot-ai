@@ -277,11 +277,16 @@ struct Authorization::State {
     // #977 (state §3 "Console authority"): set for the length of a console overload's call, which
     // runs the session overload with the invocation's entitlement in place of the binding.
     bool console_call = false;
-    // The unit authority of a management unit: none for a console caller.
-    std::optional<UnitAuthority> unit_authority(const SessionBinding &b, Operation op,
+    // #963 C2 (management-audit §4 "Authorization builds the context"): the context of a
+    // management unit: the session's UnitAuthority, or a ConsoleUnit for a console caller, with
+    // the recorded intent of a link (absent otherwise).
+    static ManagementContext management_context(const SessionBinding &b, Operation op,
                                                 std::optional<GrantRole> role, bool fresh,
-                                                bool console) const {
-        return console ? std::nullopt : std::optional(UnitAuthority{b, op, role, fresh});
+                                                bool console,
+                                                std::optional<AuthorizationIntent> intent = {}) {
+        if (console)
+            return {ConsoleUnit{op, role}, intent};
+        return {UnitAuthority{b, op, role, fresh}, intent};
     }
 
     Grant &grant(GrantRole role) { return grants[index_of(role)]; }
@@ -299,6 +304,17 @@ struct Authorization::State {
                        const std::optional<UnitAuthority> &unit) {
         try {
             return store.stage(guards, writes, unit);
+        } catch (...) {
+            return {StageResult::writer_terminal, std::nullopt};
+        }
+    }
+    // #963 C2: every management unit (setup and change, link or replace, disconnect) stages
+    // through this call, never stage().
+    StageOutcome stage_management(std::span<const SlotGuard> guards,
+                                  std::span<const SlotWrite> writes,
+                                  const ManagementContext &context) {
+        try {
+            return store.stage_management(guards, writes, context);
         } catch (...) {
             return {StageResult::writer_terminal, std::nullopt};
         }
@@ -1111,9 +1127,9 @@ Outcome<ApplicationGuidance> Authorization::submit_application(
             s.leave(role);
     }
     const auto outcome =
-        s.stage(guards, writes,
-                s.unit_authority(binding, Operation::configure_application, std::nullopt, true,
-                                 s.console_call));
+        s.stage_management(guards, writes,
+                           State::management_context(binding, Operation::configure_application,
+                                                     std::nullopt, true, s.console_call));
     switch (outcome.result) {
     case StageResult::committed:
         if (!s.console_call && !outcome.decision) { // C333-STAGE: a protocol-error completion
@@ -1377,9 +1393,9 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
                                           guard(Slot::application)};
     const std::array<SlotWrite, 1> writes{SlotWrite{slot_of(role), encoded.bytes()}};
     const auto outcome =
-        s.stage(guards, writes,
-                s.unit_authority(attempt.binding, Operation::link_grant, role, false,
-                                 attempt.console));
+        s.stage_management(guards, writes,
+                           State::management_context(attempt.binding, Operation::link_grant, role,
+                                                     false, attempt.console, attempt.intent));
     switch (outcome.result) {
     case StageResult::committed:
         if (!attempt.console && !outcome.decision) // C333-STAGE: a protocol-error completion
@@ -1557,8 +1573,9 @@ Outcome<DisconnectReport> Authorization::disconnect(const SessionBinding &bindin
     const std::array<SlotGuard, 1> guards{
         SlotGuard{slot_of(role), g.stored ? std::optional(g.stored->bytes()) : std::nullopt}};
     const std::array<SlotWrite, 1> writes{SlotWrite{slot_of(role), encoded.bytes()}};
-    const auto outcome = s.stage(guards, writes,
-                                 UnitAuthority{binding, Operation::disconnect_grant, role, false});
+    const auto outcome = s.stage_management(
+        guards, writes,
+        State::management_context(binding, Operation::disconnect_grant, role, false, false));
     switch (outcome.result) {
     case StageResult::committed: {
         if (!outcome.decision) // C333-STAGE: a protocol-error completion
