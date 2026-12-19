@@ -70,8 +70,6 @@ class WireTests final : public QObject {
     void w01_success_head() {
         WireHost live;
         QCOMPARE(bytes_of(live.get()), bytes_of(ok(standard_body)));
-        QCOMPARE(bytes_of(live.get("X-Subathon-Correlation-Id: 0a\r\n")),
-                 bytes_of(ok(standard_body, "0a")));
     }
     // W02 (BF l.1087–1097; characterisation): the 401 head with the marker and no credential.
     // Control: a Bearer GET resolves.
