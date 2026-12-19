@@ -935,4 +935,17 @@ void LocalLoginOwner::pause(Pause p) {
     impl_->pause = std::move(p);
 }
 void LocalLoginOwner::release() { impl_->release(); }
+
+// SESSION-002 (#262) T2 fail-closed stubs (262.7 edit 1): refuse unavailable, change nothing.
+// The code stage replaces them (LA l.405-463).
+std::variant<ReservedLogin, Category>
+LocalLoginOwner::reserve_mint(AcceptedLogin &, std::uint64_t, std::string_view,
+                              const CompleteLocalCredentialFacts &, CurrentSessionClock &,
+                              const SessionLifecycleLimits &) {
+    return Category::unavailable;
+}
+std::optional<Category> LocalLoginOwner::revalidate_mint(AcceptedLogin &, const ReservedLogin &,
+                                                         const CompleteLocalCredentialFacts &) {
+    return Category::unavailable;
+}
 } // namespace subathon::server::local_login

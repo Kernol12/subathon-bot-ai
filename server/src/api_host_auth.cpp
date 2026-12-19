@@ -16,6 +16,7 @@
 #include <limits>
 #include <list>
 #include <sodium.h>
+#include <subathon/server/session_lifecycle.hpp>
 
 namespace subathon::server::api_host::auth {
 namespace {
@@ -2514,5 +2515,17 @@ AuthResult<std::uint64_t> AuthElapsed::read() const {
     }
     e->host_wake();
     return AuthFailure::elapsed_unavailable;
+}
+
+// SESSION-002 (#262) T2 fail-closed stubs (262.7 edit 1, 262.12): refuse unavailable, change
+// nothing, forward nothing (262.9). The code stage replaces them (R:241-270, Z1 in H).
+AuthResult<std::uint64_t> AuthRequestHandle::try_lifecycle(SessionLifecyclePreparedWork) {
+    return AuthFailure::unavailable;
+}
+AuthResult<std::uint64_t> AuthRequestHandle::lifecycle_elapsed(std::uint64_t) const {
+    return AuthFailure::unavailable;
+}
+AuthResult<LifecycleBinding> AuthRequestHandle::lifecycle_binding() {
+    return AuthFailure::unavailable;
 }
 } // namespace subathon::server::api_host::auth
