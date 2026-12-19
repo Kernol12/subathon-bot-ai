@@ -292,7 +292,9 @@ class Binding {
     // composition (#894) must pair them with this binding or refuse.
     //
     // Cold only, on the creator thread before bh::register_listeners. Installs the
-    // #591 account capture and a private request-start fence on the same Foundation.
+    // #591 account capture and a private request-start fence on the same Foundation,
+    // and (#1127, C:84) the AUTH capture-credit route set: this binding's AUTH and
+    // guarded routes, which install_auth fills before listener registration.
     // `routes` is the exact table given to bh::create; the native route index is
     // interpreted only in it. `registry` is retained for every request-start check.
     // Returns null if either installation is refused.
