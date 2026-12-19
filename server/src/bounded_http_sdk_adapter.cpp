@@ -1402,7 +1402,7 @@ namespace {
 bool plain_profile(const ReplySize &size) noexcept {
     const auto &h = size.headers;
     return size.status == 200 && !h.no_store && !h.json && !h.html && !h.nosniff && !h.upgrade &&
-           size.correlation.empty();
+           !h.challenge && !h.reauthenticate && size.correlation.empty();
 }
 // The closed status set and its status lines; empty outside the set.
 std::string_view public_status_line(std::uint16_t status) noexcept {
@@ -1411,6 +1411,8 @@ std::string_view public_status_line(std::uint16_t status) noexcept {
         return "HTTP/1.1 200 OK\r\n";
     case 400:
         return "HTTP/1.1 400 Bad Request\r\n";
+    case 401: // correction 23 (#264)
+        return "HTTP/1.1 401 Unauthorized\r\n";
     case 403:
         return "HTTP/1.1 403 Forbidden\r\n";
     case 406:
@@ -1439,12 +1441,14 @@ bool valid_correlation(std::string_view value) noexcept {
 }
 // Writes the public head (status line, framing, connection, the closed table in its fixed
 // order, CRLF) to `out`, or only counts it when `out` is null. Returns the head size, or 0
-// when the ReplySize is outside the profile (status, json with html, or correlation).
+// when the ReplySize is outside the profile (status, json with html, correlation, or the
+// correction 23 rules: challenge exactly on 401, reauthenticate only on 403).
 U64 public_head(const ReplySize &size, bool close, std::byte *out) noexcept {
     const auto status = public_status_line(size.status);
     const auto &h = size.headers;
     if (status.empty() || (h.json && h.html) ||
-        (!size.correlation.empty() && !valid_correlation(size.correlation)))
+        (!size.correlation.empty() && !valid_correlation(size.correlation)) ||
+        h.challenge != (size.status == 401) || (h.reauthenticate && size.status != 403))
         return 0;
     std::array<char, 20> digits{};
     std::size_t length = 0;
@@ -1477,6 +1481,10 @@ U64 public_head(const ReplySize &size, bool close, std::byte *out) noexcept {
         put(size.correlation);
         put("\r\n");
     }
+    if (h.challenge)
+        put("WWW-Authenticate: Bearer realm=\"subathon\"\r\n");
+    if (h.reauthenticate)
+        put("X-Subathon-Reauthenticate: 1\r\n");
     put("\r\n");
     return used;
 }
@@ -1773,8 +1781,13 @@ Result<Done> register_listeners(Foundation &f, drogon::HttpAppFramework &app,
         return Error::invalid_state;
     if (auto sealed = seal_listener_registration(f); !std::holds_alternative<Done>(sealed))
         return sealed;
-    if (!sdk::Runtime::listener(app, {e.address, e.http_port}, io::Role::http) ||
-        !sdk::Runtime::listener(app, {e.address, e.port}, io::Role::native))
+    // api-host-listeners-v1: fixed endpoints before ephemeral ones, HTTP first when tied.
+    const bool native_first = e.port && !e.http_port;
+    const sdk::Endpoint http{e.address, e.http_port}, native{e.address, e.port};
+    if (!(native_first ? sdk::Runtime::listener(app, native, io::Role::native) &&
+                             sdk::Runtime::listener(app, http, io::Role::http)
+                       : sdk::Runtime::listener(app, http, io::Role::http) &&
+                             sdk::Runtime::listener(app, native, io::Role::native)))
         return Error::invalid_config;
     c.http_listener_id = 1; // identifier of this actual successful HTTP role registration
     c.registered = true;
