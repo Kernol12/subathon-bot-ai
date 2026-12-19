@@ -788,10 +788,15 @@ cleanup.
     or pending stage uses the target. A branch was never pushed and is not the
     head branch of a pull request.
   - **A worktree.** Every object named by its HEAD, its private refs (for example
-    `refs/worktree/`) and their reflogs is a commit in `origin/main`. A worktree
+    `refs/worktree/`) and their reflogs is a commit. Each of these commits is in
+    `origin/main` or is a saved review commit (owner decision of 19 December
+    2026): a commit that the review itself made, that "Save first" saved in a
+    self-contained bundle, and that is the commit the bundle's advertised ref
+    names or an ancestor of it. Immediately before the removal, verify the
+    bundle again from the primary checkout and compare the commit IDs. A worktree
     in which one of them names anything else, such as a tag, a tree, a file
-    object or a commit outside `origin/main`, does not qualify: it is kept and
-    reported. No tracked file has a
+    object or a commit that is neither in `origin/main` nor a saved review
+    commit, does not qualify: it is kept and reported. No tracked file has a
     staged or unstaged edit, also not one hidden by `assume-unchanged` or
     `skip-worktree`. Every untracked or ignored file is identical by SHA-256 to a
     saved copy or is build output that "Save first" does not save.
@@ -802,6 +807,9 @@ cleanup.
     changed paths of each commit. For such a branch the owner accepts these copies
     in place of the bundle that "Save first" asks for, and accepts that the commits
     themselves can then not be restored.
+    A verified bundle from "Save first" whose advertised ref names the branch
+    tip meets this condition as well, when every such commit is that tip or an
+    ancestor of it (owner decision of 19 December 2026).
 
   For a target that meets these conditions, this item takes precedence over
   "Unregistered worktrees" and "Branches". For every other target the other rules
