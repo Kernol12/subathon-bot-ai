@@ -523,7 +523,7 @@ ReferenceIntake::make_snapshot_work(const SessionLookupRequest &r,
 // revoked, expired, invalid input) or unavailable (supplier or clock outage); permission ->
 // forbidden; every other refusal (readiness, configuration, result limit) stays untyped (503).
 ReferencePreparedWork reference_http::make_snapshot_read(
-    ReferenceConfigurationSource &configuration, UnitClock clock,
+    ReferenceConfigurationSource &configuration, std::string /*timer_ref*/, UnitClock clock,
     const ReferenceRuntimeLimits &limits, std::shared_ptr<std::atomic<std::uint64_t>> pending,
     const SessionLookupRequest &r, std::function<void(SnapshotReadCompletion)> callback) try {
     runtime_limits(limits);

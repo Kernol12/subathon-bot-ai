@@ -54,12 +54,14 @@ struct SnapshotReadCompletion {
 std::optional<api_negotiation::Reply> snapshot_reply(const SnapshotReadCompletion &);
 
 // The typed snapshot read unit behind SnapshotRead (reference_http_host.hpp), defined in
-// reference_intake.cpp next to the intake helpers it reuses (advisor 560.7 O6). `clock` binds
-// the session clock to the context of the unit that enters; `pending` counts this reader's
-// prepared units against `limits.pending_reservations`. Qt owner only.
+// reference_intake.cpp next to the intake helpers it reuses (advisor 560.7 O6). `timer_ref` is
+// the trusted timer binding the permission check uses before any head lookup (advisor 560.19);
+// `clock` binds the session clock to the context of the unit that enters; `pending` counts this
+// reader's prepared units against `limits.pending_reservations`. Qt owner only.
 using UnitClock = std::function<std::shared_ptr<CurrentSessionClock>(const SqliteWorkContext &)>;
 [[nodiscard]] ReferencePreparedWork
-make_snapshot_read(ReferenceConfigurationSource &, UnitClock, const ReferenceRuntimeLimits &,
+make_snapshot_read(ReferenceConfigurationSource &, std::string timer_ref, UnitClock,
+                   const ReferenceRuntimeLimits &,
                    std::shared_ptr<std::atomic<std::uint64_t>> pending,
                    const SessionLookupRequest &, std::function<void(SnapshotReadCompletion)>);
 

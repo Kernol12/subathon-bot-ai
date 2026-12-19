@@ -5,6 +5,7 @@
 // the reference GET. A test or product composition builds the Host with the Dispatcher, then
 // the HostClock and the SnapshotRead, then binds them before Host::start.
 #include <functional>
+#include <string>
 #include <subathon/server/api_host.hpp>
 #include <subathon/server/protected_route.hpp>
 #include <subathon/server/reference_http.hpp>
@@ -13,12 +14,15 @@
 namespace subathon::server::reference_http {
 
 // The GET's one writer unit: in one transaction, resolve the session (require_fresh=false),
-// check current `timer.snapshot.read` on slot `timer`, then read the coherent committed head,
-// SAS1 and admitted configuration (the API-011 snapshot unit's checks, with a typed refusal).
-// The session clock is the HostClock bound to the running unit. Qt owner only.
+// check current `timer.snapshot.read` on slot `timer` bound to `timer_ref`, then read the
+// coherent committed head, SAS1 and admitted configuration (the API-011 snapshot unit's checks,
+// with a typed refusal). `timer_ref` is the installation's trusted timer binding from the
+// composition (in the product, the server file's `timer.timer_ref`); it has no default, and a
+// head configuration for another timer answers 503. The session clock is the HostClock bound to
+// the running unit. Qt owner only.
 class SnapshotRead final {
   public:
-    SnapshotRead(ReferenceConfigurationSource &, session_clock::HostClock &,
+    SnapshotRead(ReferenceConfigurationSource &, session_clock::HostClock &, std::string timer_ref,
                  ReferenceRuntimeLimits = {});
     [[nodiscard]] ReferencePreparedWork
     make_work(const SessionLookupRequest &, std::function<void(SnapshotReadCompletion)>) const;
@@ -26,6 +30,7 @@ class SnapshotRead final {
   private:
     ReferenceConfigurationSource &configuration_;
     session_clock::HostClock &clock_;
+    std::string timer_ref_;
     ReferenceRuntimeLimits limits_;
     std::shared_ptr<std::atomic<std::uint64_t>> pending_ =
         std::make_shared<std::atomic<std::uint64_t>>(0);

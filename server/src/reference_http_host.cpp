@@ -23,14 +23,16 @@ void finish(api_host::CommandHandle &handle, const std::optional<api_negotiation
 } // namespace
 
 SnapshotRead::SnapshotRead(ReferenceConfigurationSource &configuration,
-                           session_clock::HostClock &clock, ReferenceRuntimeLimits limits)
-    : configuration_(configuration), clock_(clock), limits_(limits) {}
+                           session_clock::HostClock &clock, std::string timer_ref,
+                           ReferenceRuntimeLimits limits)
+    : configuration_(configuration), clock_(clock), timer_ref_(std::move(timer_ref)),
+      limits_(limits) {}
 
 ReferencePreparedWork
 SnapshotRead::make_work(const SessionLookupRequest &lookup,
                         std::function<void(SnapshotReadCompletion)> callback) const {
     return make_snapshot_read(
-        configuration_,
+        configuration_, timer_ref_,
         [&clock = clock_](const SqliteWorkContext &context) { return clock.bind(context); },
         limits_, pending_, lookup, std::move(callback));
 }
