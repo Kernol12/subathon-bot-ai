@@ -27,6 +27,8 @@ class SnapshotRead final {
     ReferenceConfigurationSource &configuration_;
     session_clock::HostClock &clock_;
     ReferenceRuntimeLimits limits_;
+    std::shared_ptr<std::atomic<std::uint64_t>> pending_ =
+        std::make_shared<std::atomic<std::uint64_t>>(0);
 };
 
 // The production dispatcher for the composed reference GET (command route index `route`).

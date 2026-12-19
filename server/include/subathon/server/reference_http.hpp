@@ -4,6 +4,9 @@
 // public POST negotiate processor, the TimerSnapshot projection and the reply rule of the
 // protected GET (api-host-lifecycle-boundary-v1 l.110-126). Pure: no Host, transport, event loop
 // or SQL. The Host-bound parts are in reference_http_host.hpp.
+#include <atomic>
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -49,5 +52,15 @@ struct SnapshotReadCompletion {
 // (outcome unknown, or a commit without a normal value). A 200 only for a committed normal
 // completion with a snapshot the projection accepts.
 std::optional<api_negotiation::Reply> snapshot_reply(const SnapshotReadCompletion &);
+
+// The typed snapshot read unit behind SnapshotRead (reference_http_host.hpp), defined in
+// reference_intake.cpp next to the intake helpers it reuses (advisor 560.7 O6). `clock` binds
+// the session clock to the context of the unit that enters; `pending` counts this reader's
+// prepared units against `limits.pending_reservations`. Qt owner only.
+using UnitClock = std::function<std::shared_ptr<CurrentSessionClock>(const SqliteWorkContext &)>;
+[[nodiscard]] ReferencePreparedWork
+make_snapshot_read(ReferenceConfigurationSource &, UnitClock, const ReferenceRuntimeLimits &,
+                   std::shared_ptr<std::atomic<std::uint64_t>> pending,
+                   const SessionLookupRequest &, std::function<void(SnapshotReadCompletion)>);
 
 } // namespace subathon::server::reference_http
