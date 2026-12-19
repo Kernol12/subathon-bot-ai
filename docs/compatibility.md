@@ -7,4 +7,4 @@ server releases it was checked against ([http-api-v1](contracts/http-api-v1.md) 
 
 | Desktop release | Server release | Protocol | Capabilities the desktop requires | Checked by |
 | --- | --- | --- | --- | --- |
-| 0.1.0 | 0.1.0 | api.v1 | none required; uses `api.timer-editorial.v1` when advertised | api-004 host rows H01 and H04 and the desktop-client rows (simulated); the live check is #537 |
+| 0.1.0 | 0.1.0 | api.v1 | none required; uses `api.timer-editorial.v1` and `api.login.v1` when advertised | api-004 host rows H01 and H04 and the desktop-client rows (simulated); the live check is #537 |

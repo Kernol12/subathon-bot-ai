@@ -3,12 +3,14 @@
 
 #include "subathon/desktop/negotiate_client.hpp"
 
+#include <QPointer>
 #include <QUrl>
 
 #include <chrono>
 #include <memory>
 
 class QNetworkAccessManager;
+class QNetworkReply;
 
 namespace subathon::desktop {
 
@@ -17,6 +19,7 @@ class QtHttpTransport final : public NegotiateTransport {
   public:
     static constexpr auto kRequestTimeout = std::chrono::seconds(10);
 
+    static bool acceptsOrigin(const QUrl &origin);
     explicit QtHttpTransport(const QUrl &origin,
                              std::chrono::milliseconds timeout = kRequestTimeout);
     ~QtHttpTransport() override;
@@ -30,6 +33,7 @@ class QtHttpTransport final : public NegotiateTransport {
     QUrl origin_;
     std::chrono::milliseconds timeout_;
     std::unique_ptr<QNetworkAccessManager> network_;
+    QPointer<QNetworkReply> active_;
 };
 
 } // namespace subathon::desktop

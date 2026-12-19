@@ -1,24 +1,135 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic
 
-// Inert controls for the tests-first build. No credentials are sent.
 Column {
+    id: form
     property var application: null
     property var connection: null
     property var login: null
 
-    Text { objectName: "addressLabel" }
-    TextInput { objectName: "address"; width: 240 }
-    Text { objectName: "connectButton"; width: 120; height: 24 }
-    Text { objectName: "addressError" }
-    Text { objectName: "title" }
-    Text { objectName: "usernameLabel" }
-    TextInput { objectName: "username"; width: 240 }
-    Text { objectName: "passwordLabel" }
-    TextInput { objectName: "password"; width: 240; echoMode: TextInput.Password }
-    Text { objectName: "signIn"; enabled: false; width: 120; height: 24 }
-    Text { objectName: "twitch"; width: 160; height: 24 }
-    Text { objectName: "message" }
-    Text { objectName: "twitchMessage" }
-    Text { objectName: "retry"; width: 120; height: 24 }
+    readonly property bool offline: !!connection && connection.state === Connection.Offline
+    readonly property bool canConnect: !!application && (!application.connection
+        || application.connection.state === Connection.Offline
+        || application.connection.state === Connection.Incompatible)
+    readonly property bool connected: !!connection && connection.state === Connection.Connected
+    readonly property bool available: connected && connection.capabilities.includes("api.login.v1")
+    property bool invalidAddress: false
+    property string server: ""
+
+    width: 460
+    spacing: 8
+    Retranslation {}
+
+    function connectServer() {
+        if (!application || !canConnect)
+            return
+        const previous = server
+        server = address.text
+        invalidAddress = !application.connectToServer(server)
+        if (invalidAddress)
+            server = previous
+    }
+
+    function submit() {
+        if (signIn.enabled) {
+            login.signIn(username.text, password.text)
+            password.clear()
+            if (login && !login.canSignIn)
+                username.clear()
+        }
+    }
+
+    // An automatic retry always negotiates the previously accepted origin.
+    onCanConnectChanged: {
+        if (!canConnect && server.length) {
+            address.text = server
+            invalidAddress = false
+        }
+    }
+    onLoginChanged: {
+        username?.clear()
+        password?.clear()
+    }
+
+    Label { objectName: "addressLabel"; text: qsTrId("server.address") }
+    Row {
+        spacing: 8
+        TextField {
+            id: address
+            objectName: "address"
+            width: form.width - connectButton.width - parent.spacing
+            readOnly: !form.canConnect
+            onTextEdited: form.invalidAddress = false
+            onAccepted: form.connectServer()
+        }
+        Button {
+            id: connectButton
+            objectName: "connectButton"
+            text: qsTrId("connection.action.connect")
+            enabled: form.canConnect
+            onClicked: form.connectServer()
+        }
+    }
+    Label {
+        objectName: "addressError"
+        visible: form.invalidAddress
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: qsTrId("server.address.invalid")
+    }
+    Button {
+        objectName: "retry"
+        visible: form.offline
+        text: qsTrId("connection.action.retry")
+        onClicked: form.connection.retry()
+    }
+
+    Column {
+        visible: form.available && form.login?.labelId !== "login.signed_in"
+        spacing: 6
+        Label { objectName: "title"; text: qsTrId("login.title"); font.bold: true }
+        Label { objectName: "usernameLabel"; text: qsTrId("login.username") }
+        TextField {
+            id: username
+            objectName: "username"
+            width: form.width
+            enabled: signIn.enabled
+            onAccepted: password.forceActiveFocus()
+        }
+        Label { objectName: "passwordLabel"; text: qsTrId("login.password") }
+        TextField {
+            id: password
+            objectName: "password"
+            width: form.width
+            enabled: signIn.enabled
+            echoMode: TextInput.Password
+            onAccepted: form.submit()
+        }
+        Button {
+            id: signIn
+            objectName: "signIn"
+            enabled: form.available && !!form.login && form.login.canSignIn
+            text: qsTrId("login.action.sign_in")
+            onClicked: form.submit()
+        }
+    }
+    Label {
+        objectName: "message"
+        width: parent.width
+        wrapMode: Text.WordWrap
+        text: form.login && form.login.labelId ? qsTrId(form.login.labelId) : ""
+        visible: text.length > 0
+    }
+    Button {
+        objectName: "twitch"
+        text: qsTrId("login.action.twitch")
+        visible: !!form.login
+        onClicked: form.login.signInWithTwitch()
+    }
+    Label {
+        objectName: "twitchMessage"
+        visible: !!form.login && form.login.twitchUnavailable
+        text: qsTrId("login.twitch.unavailable")
+    }
 }

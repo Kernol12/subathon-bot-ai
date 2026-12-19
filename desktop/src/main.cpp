@@ -9,6 +9,7 @@ Q_IMPORT_QML_PLUGIN(Subathon_DesktopPlugin)
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("Subathon"));
     subathon::desktop::DesktopApplication desktop;
     QQmlApplicationEngine engine;
     if (!desktop.loadShell(engine))

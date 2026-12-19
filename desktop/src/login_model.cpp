@@ -1,23 +1,179 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/login_model.hpp"
 
-namespace subathon::desktop {
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPointer>
 
-SessionToken::~SessionToken() = default;
-void SessionToken::clear() {}
-void SessionToken::set(QByteArray) {}
-QByteArray SessionToken::authorizationValue() const { return {}; }
+#include <algorithm>
+
+namespace subathon::desktop {
+namespace {
+
+using State = LoginModel::State;
+
+// The wire limits apply both before and after JSON escaping (§2). Reject invalid
+// UTF-16 instead of silently changing the password during UTF-8 conversion.
+QByteArray loginRequest(const QString &username, const QString &password) {
+    if (username.size() > 512 || password.size() > 1024 || !username.isValidUtf16() ||
+        !password.isValidUtf16() || username.toUtf8().size() > 512)
+        return {};
+    auto bytes = password.toUtf8();
+    const bool tooLong = bytes.size() > 1024;
+    bytes.fill('\0');
+    if (tooLong)
+        return {};
+
+    const auto user = QJsonValue(username).toJson(QJsonValue::JsonFormat::Compact);
+    auto secret = QJsonValue(password).toJson(QJsonValue::JsonFormat::Compact);
+    constexpr QByteArrayView userKey = R"({"username":)";
+    constexpr QByteArrayView passwordKey = R"(,"password":)";
+    const auto size = userKey.size() + user.size() + passwordKey.size() + secret.size() + 1;
+    QByteArray body;
+    if (user.size() <= 1024 && secret.size() <= 3074 && size <= 4096) {
+        body.reserve(size);
+        body.append(userKey).append(user);
+        body.append(passwordKey).append(secret).append('}');
+    }
+    secret.fill('\0');
+    return body;
+}
+
+bool jsonReply(const HttpReply &reply) {
+    bool found = false;
+    for (const auto &[name, value] : reply.headers) {
+        if (name.compare("Content-Type", Qt::CaseInsensitive) != 0)
+            continue;
+        if (found || value.trimmed().compare("application/json", Qt::CaseInsensitive) != 0)
+            return false;
+        found = true;
+    }
+    return found;
+}
+
+// We send no correlation. The refusal has one fixed representation (§4).
+// Allow either member order and JSON whitespace in a general 503 CommonFailure.
+State classify(const HttpReply &reply, SessionToken &token) {
+    if (!jsonReply(reply))
+        return State::Failed;
+    const QByteArray &body = reply.body;
+    if (reply.status == 403 && body == R"({"code":"not_authorized","correlation_id":null})")
+        return State::Refused;
+    // Neither of these two keys or values can contain a colon. An extra
+    // separator would mean an extra member, even if Qt folded a duplicate.
+    if (reply.status == 503 && body.size() <= 1024 && !body.startsWith("\xEF\xBB\xBF") &&
+        body.count(':') == 2) {
+        const auto failure = QJsonDocument::fromJson(body).object();
+        if (failure.value("code").toString() == u"unavailable" &&
+            failure.value("correlation_id").isNull())
+            return State::Unavailable;
+    }
+
+    // LoginResult is byte-exact (§3). Parsing into a map would lose duplicate
+    // members and accept other encodings of the token.
+    constexpr QByteArrayView prefix = R"({"session_token":")";
+    constexpr qsizetype length = 64;
+    if (reply.status != 200 || body.size() != prefix.size() + length + 2 ||
+        !QByteArrayView(body).startsWith(prefix) || !body.endsWith("\"}"))
+        return State::Failed;
+    const auto value = QByteArrayView(body).sliced(prefix.size(), length);
+    if (!std::all_of(value.begin(), value.end(),
+                     [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
+        return State::Failed;
+    token.set(value.toByteArray());
+    return State::SignedIn;
+}
+
+} // namespace
+
+SessionToken::~SessionToken() { clear(); }
+
+void SessionToken::clear() {
+    token_.fill('\0');
+    token_.clear();
+}
+
+void SessionToken::set(QByteArray token) {
+    clear();
+    token_ = std::move(token);
+}
+
+QByteArray SessionToken::authorizationValue() const {
+    return token_.isEmpty() ? QByteArray{} : "Bearer " + token_;
+}
 
 LoginModel::LoginModel(ConnectionModel &connection, NegotiateTransport &transport, QObject *parent)
-    : QObject(parent), connection_(connection), transport_(transport) {}
+    : QObject(parent), connection_(connection), transport_(transport) {
+    connect(&connection_, &ConnectionModel::stateChanged, this, &LoginModel::changed);
+}
 
 LoginModel::State LoginModel::state() const { return state_; }
-bool LoginModel::canSignIn() const { return false; }
-QString LoginModel::labelId() const { return QStringLiteral("login.unavailable"); }
-bool LoginModel::twitchUnavailable() const { return false; }
-QByteArray LoginModel::authorizationValue() const { return {}; }
 
-void LoginModel::signIn(const QString &, QString) {}
-void LoginModel::signInWithTwitch() {}
+bool LoginModel::canSignIn() const {
+    return !busy_ && state_ != State::SignedIn && connection_.hasCapability("api.login.v1");
+}
+
+QString LoginModel::labelId() const {
+    switch (state_) {
+    case State::SignedIn:
+        return QStringLiteral("login.signed_in");
+    case State::Refused:
+        return QStringLiteral("login.refused");
+    case State::Failed:
+        return QStringLiteral("login.failed");
+    case State::SignedOut:
+        if (connection_.hasCapability("api.login.v1"))
+            return {};
+        break;
+    case State::Unavailable:
+        break;
+    }
+    return QStringLiteral("login.unavailable");
+}
+
+bool LoginModel::twitchUnavailable() const { return twitchUnavailable_; }
+QByteArray LoginModel::authorizationValue() const { return token_.authorizationValue(); }
+
+void LoginModel::signIn(const QString &username, QString password) {
+    if (!canSignIn())
+        return;
+
+    auto body = loginRequest(username, password);
+    password.fill(QChar::Null);
+    if (body.isEmpty()) {
+        state_ = State::Failed;
+        emit changed();
+        return;
+    }
+
+    // Both notifications and the transport can re-enter the event loop. Keep
+    // the attempt gated until recovery finishes and never retain its password.
+    QPointer<LoginModel> self(this);
+    busy_ = true;
+    emit changed();
+    if (!self) {
+        body.fill('\0');
+        return;
+    }
+    auto result = transport_.post(QStringLiteral("/api/v1/login"), body);
+    body.fill('\0');
+    if (auto *reply = std::get_if<HttpReply>(&result)) {
+        if (self)
+            state_ = classify(*reply, token_);
+        reply->body.fill('\0');
+    } else if (self) {
+        state_ = State::Failed;
+        connection_.transportLost();
+    }
+    if (self) {
+        busy_ = false;
+        emit changed();
+    }
+}
+
+void LoginModel::signInWithTwitch() {
+    twitchUnavailable_ = true;
+    emit changed();
+}
 
 } // namespace subathon::desktop
