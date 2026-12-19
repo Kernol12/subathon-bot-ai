@@ -1757,8 +1757,13 @@ Result<Done> register_listeners(Foundation &f, drogon::HttpAppFramework &app,
         return Error::invalid_state;
     if (auto sealed = seal_listener_registration(f); !std::holds_alternative<Done>(sealed))
         return sealed;
-    if (!sdk::Runtime::listener(app, {e.address, e.http_port}, io::Role::http) ||
-        !sdk::Runtime::listener(app, {e.address, e.port}, io::Role::native))
+    // api-host-listeners-v1: fixed endpoints before ephemeral ones, HTTP first when tied.
+    const bool native_first = e.port && !e.http_port;
+    const sdk::Endpoint http{e.address, e.http_port}, native{e.address, e.port};
+    if (!(native_first ? sdk::Runtime::listener(app, native, io::Role::native) &&
+                             sdk::Runtime::listener(app, http, io::Role::http)
+                       : sdk::Runtime::listener(app, http, io::Role::http) &&
+                             sdk::Runtime::listener(app, native, io::Role::native)))
         return Error::invalid_config;
     c.http_listener_id = 1; // identifier of this actual successful HTTP role registration
     c.registered = true;
