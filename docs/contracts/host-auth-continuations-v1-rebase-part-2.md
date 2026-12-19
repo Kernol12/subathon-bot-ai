@@ -11,9 +11,17 @@ running stage's `SqliteWorkContext`. The stage body runs inside the shipped wrap
 `HostBindingAccess::enter_body` (`api_host.cpp:682`) opened the scope for this record and
 unit: the SAME SESSION-009 binding ordinary units get (`session_clock.hpp:61–64` "bind
 accepts ONLY the context currently entering this Host's actual prepared unit"). It
-expires at body exit and cannot cross a worker wait (C:236–239 kept). `AuthCompletion` has no clock: `bind_completion` takes a
-`CommandHandle`, which a stage does not have, and no completion rule in v1 needs UTC
-(C:447–450 leaves publication UTC to lifecycle). A completion that needs UTC refuses.
+expires at body exit and cannot cross a worker wait (C:236–239 kept). Auth stages
+still have no completion UTC. Only the separate lifecycle unit uses both host
+bindings (`session_clock.hpp:80–85`) inside the host. Bind its actual body context
+for execution. At eligible matching last-unit completion use `bind_completion` on
+the host's private command handle for one independent publication UTC sample.
+Suppress unless time is available, at least execution, authentication and start,
+and strictly before committed expiry. The command handle stays private.
+No execution facade is restored.
+After drain, `lifecycle_elapsed` checks the live Q and current work and reads the
+same host elapsed source with its thread, nonregression and cancellation checks,
+without retaining password work or extending its reader.
 
 ## R3. Installation truth without a host generation
 

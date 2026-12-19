@@ -237,3 +237,35 @@ off; separately, `finish_auth(refusal)` is accepted and one lease is handed off.
   later completion and "before any new admission/publication" only. Because every finish
   point, refusal or success, is a stage that compared the installation facts in its own
   transaction, the argument covers refusals as well, and C:394 holds by construction.
+
+### SESSION-002 lifecycle dispatch on Q
+
+After password work and all borrows drain, `AuthRequestHandle::try_lifecycle` on Qt
+admits only the compiled lifecycle operation for that original handoff. It is
+separate from auth stages. RC20, stage mutation rules and `finish_auth` are unchanged.
+Use Q's next nonwrapping ordinal and charge its existing attempt, record,
+payload, writer and response budgets
+before posting or copying. Carry its actual identity, original deadlines, Pin,
+installation facts, cancellation, settlement and reply latches through drain.
+Apply the same entry, readiness, elapsed, stop, peer and policy gates throughout,
+with the queue-entry cutoff applying only at entry.
+Refused entry or admission without a writer result unwinds unaccepted resources
+without fabricated settlement, completion or retry.
+
+Forward one matched prepared unit through this host's real writer wrapper. In its
+one transaction bind a fresh account-session read scope and compare Q's original
+directory selection, binding and revision and §R3 installation facts before use.
+The lifecycle service rechecks the exact login reservation at mutation.
+Failed comparison (including compared rollback) still ends Q unavailable. The
+unit may roll back a domain refusal. On success commit synchronously and return
+the exact private [lifecycle §7](session-lifecycle-v1.md) typed envelope.
+Settle once from the actual matching SqliteWorkResult even under withholding,
+before any eligible emission. Preserve writer truth and the original success bar.
+
+Only normal, committed, error-free exact completion with fresh gates in the same
+uninterrupted turn may claim Q's once-only reply latch for the synchronous private
+emitter. Apply §R2 and lifecycle §8 immediately before emission. Keep the bearer
+out of OwnedReply. Suppress and erase on gate failure, erase after use even on
+throw, and never retry a lost or uncertain delivery or undo its commit. End or
+cancel Q promptly on final decision or abandonment and drain outstanding charges.
+Wire encoding remains with #264/#973.

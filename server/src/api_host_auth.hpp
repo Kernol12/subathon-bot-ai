@@ -15,6 +15,9 @@
 #include <subathon/server/session_lifecycle_values.hpp>
 #include <subathon/server/session_resolution.hpp>
 
+namespace subathon::server {
+class SessionLifecyclePreparedWork;
+}
 namespace subathon::server::api_host {
 namespace auth {
 class AuthHost;
@@ -485,6 +488,11 @@ class AuthRequestHandle final {
     AuthResult<AuthJob> job();
     // Declares the password pipeline done; the permit releases after the last borrow.
     void end_password_work();
+    // After password drain, consume one matching lifecycle unit on Q and return its ordinal.
+    // Separate from try_stage and RC20. Refused entry without a writer result has no settle.
+    AuthResult<std::uint64_t> try_lifecycle(SessionLifecyclePreparedWork);
+    // Checked host nanoseconds inside this Q's active lifecycle work only, independent of AuthJob.
+    AuthResult<std::uint64_t> lifecycle_elapsed(std::uint64_t work) const;
     void cancel();
     RequestStatus status() const;
 

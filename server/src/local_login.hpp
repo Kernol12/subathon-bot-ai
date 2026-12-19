@@ -19,6 +19,7 @@
 //   which waits for one bridge cell at a time with a bounded wake (LA §3, Q5).
 #pragma once
 #include "api_host_auth.hpp"
+#include <subathon/server/session_lifecycle.hpp>
 
 #include <chrono>
 #include <cstdint>
@@ -98,6 +99,12 @@ struct MintReservation {
     std::size_t slot = 0;
     std::uint64_t generation = 0, work = 0;
 };
+// Private projection for this work only. The verifier remains with the login owner.
+struct ReservedLogin {
+    MintReservation reservation;
+    CurrentAcceptanceFacts facts;
+    SessionClockSample execution;
+};
 
 // Test-only views (LocalLoginAccess). Nothing here is a reply or an authority.
 struct AcceptanceView {
@@ -143,9 +150,18 @@ class LocalLoginOwner final : public auth::AuthStageDispatcher {
     with_accepted(AcceptedLogin &login, std::uint64_t work, std::string_view attempt_ref,
                   const CompleteLocalCredentialFacts &current, std::optional<std::int64_t> utc_ms,
                   std::optional<std::uint64_t> elapsed_ns);
-    // LA l.154, settlement table l.440-446: committed consumes, outcome_unknown poisons, a known
-    // rollback or not_started releases only while the request is live. A stale or foreign
-    // reservation settles nothing.
+    // Lifecycle only. Check the active work on login's original Q and full lineage before
+    // sampling its clock and elapsed time. Reserve once and project within both owners' limits.
+    std::variant<ReservedLogin, Category>
+    reserve_mint(AcceptedLogin &login, std::uint64_t work, std::string_view attempt_ref,
+                 const CompleteLocalCredentialFacts &current, CurrentSessionClock &clock,
+                 const SessionLifecycleLimits &limits);
+    // At mutation, repeat checks for that reservation with fresh facts and the same execution UTC.
+    std::optional<Category> revalidate_mint(AcceptedLogin &, const ReservedLogin &,
+                                            const CompleteLocalCredentialFacts &current);
+    // Settle once even if completion is withheld. Commit consumes, unknown poisons. Invalidate
+    // on known noncommit unless current, fresh eligibility on live Q is proved. Ignore foreign
+    // or stale reservations. Only explicit redispatch on surviving Q can try again.
     void settle_mint(const MintReservation &, const SqliteWorkResult &);
 
     // AuthStageDispatcher (H:164-175).

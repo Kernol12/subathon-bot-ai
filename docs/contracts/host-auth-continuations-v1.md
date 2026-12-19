@@ -89,9 +89,9 @@ own300000ms retention cutoff, which starts at acceptance. It never extends that
 retention or inclusive UTC freshness. A pending response uses bounded capacity
 reservation/control only, not a preallocated password/raw-body copy. Ordinary
 API-001 requests keep their frozen deadlines; the new finite original lease applies
-only to this extension. Downstream lifecycle dispatch after plaintext drain still
-uses this ORIGINAL membership/lease, its own current checks and remaining stage
-credits. No session service is needed to hold or cancel the association.
+only to this extension. After password drain, `try_lifecycle` (§R1) is a separate
+compiled dispatch on this ORIGINAL Q using its remaining credits, lease and gates.
+No session service is needed to hold or cancel the association.
 
 Admission projects whole values using lifecycle's B (string length, tag/bool1,
 u64/i64=8, optional1+content, variant1+selected, structs sum), including hidden
@@ -217,8 +217,8 @@ caller boolean never substitutes for this registered synchronous consumer body.
 Each stage carries actual host/original object, generation, ordinal, kind, job/source
 identity and expected phase through private control storage. Legal login stages
 are initial_read, accept_verified, upgrade_read, upgrade_check_before,
-upgrade_check_after and save_upgrade (at most SIX real works). Named lifecycle
-handoff uses remaining credits; setup/reset require the separately planned API-014 surface (§9);
+upgrade_check_after and save_upgrade (at most SIX real works). Lifecycle dispatch
+is outside StageKind and preserves RC20. Setup/reset require API-014 (§9), and
 no generic callback/SQL route is exposed. The helper's checks are separate works,
 not suspended executions. Before posting, at actual entry, at every facade call
 and at matching completion, check actual request/phase membership, current policy,
