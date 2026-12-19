@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "subathon/desktop/negotiate_client.hpp"
+
+#include <QUrl>
+
+#include <chrono>
+#include <memory>
+
+class QNetworkAccessManager;
+
+namespace subathon::desktop {
+
+// One configured origin. A synchronous request may run a nested event loop.
+class QtHttpTransport final : public NegotiateTransport {
+  public:
+    static constexpr auto kRequestTimeout = std::chrono::seconds(10);
+
+    explicit QtHttpTransport(const QUrl &origin,
+                             std::chrono::milliseconds timeout = kRequestTimeout);
+    ~QtHttpTransport() override;
+
+    TransportResult post(const QString &path, const QByteArray &body) override;
+    TransportResult send(const QByteArray &method, const QString &path,
+                         const QList<std::pair<QByteArray, QByteArray>> &headers,
+                         const QByteArray &body);
+
+  private:
+    QUrl origin_;
+    std::chrono::milliseconds timeout_;
+    std::unique_ptr<QNetworkAccessManager> network_;
+};
+
+} // namespace subathon::desktop

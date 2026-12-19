@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// DESKTOP-001. A synthetic HTTP/1.1 peer on the test thread, driven by the transport's
+// nested event loop. Each connection carries one request and one complete reply.
+#include "desktop_client_fake_server.hpp"
+#include "subathon/desktop/desktop_application.hpp"
+#include "subathon/desktop/http_transport.hpp"
+
+#include <QElapsedTimer>
+#include <QHostAddress>
+#include <QMultiMap>
+#include <QPointer>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QTest>
+
+using namespace subathon::desktop;
+using namespace subathon::desktop::test;
+using namespace std::chrono_literals;
+
+namespace {
+
+struct Request {
+    QByteArray line;
+    QMultiMap<QByteArray, QByteArray> fields;
+    QByteArray body;
+};
+
+QByteArray response(const HttpReply &reply) {
+    QByteArray bytes = "HTTP/1.1 " + QByteArray::number(reply.status) + " Test\r\n";
+    for (const auto &[name, value] : reply.headers)
+        bytes += name + ": " + value + "\r\n";
+    return bytes + "Connection: close\r\nContent-Length: " + QByteArray::number(reply.body.size()) +
+           "\r\n\r\n" + reply.body;
+}
+
+class Peer : public QTcpServer {
+  public:
+    QList<Request> requests;
+    QList<HttpReply> answers; // no answer keeps the connection open
+    std::function<void()> beforeAnswer;
+
+    Peer() {
+        connect(this, &QTcpServer::newConnection, this, [this] {
+            while (hasPendingConnections()) {
+                auto *socket = nextPendingConnection();
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket] { read(socket); });
+                read(socket);
+            }
+        });
+    }
+
+    bool start() { return listen(QHostAddress::LocalHost, 0); }
+    QUrl origin() const {
+        return QUrl(QStringLiteral("http://127.0.0.1:%1").arg(serverPort()));
+    }
+
+  private:
+    void read(QTcpSocket *socket) {
+        const auto bytes = socket->peek(socket->bytesAvailable());
+        const auto end = bytes.indexOf("\r\n\r\n");
+        if (end < 0)
+            return;
+        auto lines = bytes.left(end).split('\n');
+        Request request;
+        request.line = lines.takeFirst().chopped(1);
+        for (const auto &line : std::as_const(lines)) {
+            const auto colon = line.indexOf(':');
+            request.fields.insert(line.left(colon).toLower(), line.mid(colon + 1).trimmed());
+        }
+        const auto length = request.fields.value("content-length").toLongLong();
+        if (bytes.size() - end - 4 < length)
+            return;
+        request.body = socket->readAll().mid(end + 4);
+        requests.append(request);
+        if (beforeAnswer)
+            beforeAnswer();
+        if (!answers.isEmpty()) {
+            socket->write(response(answers.takeFirst()));
+            socket->disconnectFromHost();
+        }
+    }
+};
+
+void checkPost(const Request &request, const QByteArray &path) {
+    QCOMPARE(request.line, "POST " + path + " HTTP/1.1");
+    const QByteArrayList json{"application/json"};
+    QCOMPARE(request.fields.values("content-type"), json);
+    if (request.fields.contains("accept"))
+        QCOMPARE(request.fields.values("accept"), json);
+    for (const auto &name : {"origin", "x-subathon-csrf", "cookie", "authorization", "range"})
+        QVERIFY2(!request.fields.contains(name), name);
+    for (const auto &name : request.fields.keys())
+        QVERIFY(!name.startsWith("if-"));
+}
+
+QByteArray loginBody() { return compactExample("login-request.json"); }
+
+} // namespace
+
+class DesktopTransportTests : public QObject {
+    Q_OBJECT
+
+  private slots:
+    void D13_destroyDuringLogin() {
+        FakeServer server;
+        FakeClock clock;
+        server.replies = {negotiatedLogin()};
+        ConnectionModel connection(server, {}, {2s, 15}, clock);
+        connection.start();
+        const bool advertised = connection.hasCapability("api.login.v1");
+        Peer peer;
+        if (advertised)
+            QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {loginSuccess()};
+        QtHttpTransport transport(advertised ? peer.origin() : QUrl{});
+        auto model = std::make_unique<LoginModel>(connection, transport);
+        QPointer<LoginModel> guard(model.get());
+        peer.beforeAnswer = [&] { model.reset(); };
+        model->signIn(QString(8, 'u'), QString(8, 'a'));
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), advertised ? 1 : 0);
+        QCOMPARE(guard.isNull(), advertised);
+    }
+
+    void D14_negotiateEnvelope() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {negotiatedEmpty()};
+        QtHttpTransport transport(peer.origin());
+        NegotiateClient(transport, {}).negotiate();
+        QCOMPARE(peer.requests.size(), 1);
+        checkPost(peer.requests.first(), "/api/v1/negotiate");
+        QCOMPARE(QJsonDocument::fromJson(peer.requests.first().body),
+                 QJsonDocument::fromJson(example("negotiate-minimum.json")));
+    }
+
+    void D15_loginEnvelope() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {loginSuccess()};
+        QtHttpTransport transport(peer.origin());
+        transport.post("/api/v1/login", loginBody());
+        QCOMPARE(peer.requests.size(), 1);
+        checkPost(peer.requests.first(), "/api/v1/login");
+        QVERIFY(peer.requests.first().body == loginBody());
+    }
+
+    void D16_noCookieReplay() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        auto first = negotiatedLogin();
+        first.headers.emplaceBack("Set-Cookie", "probe=1; Path=/");
+        peer.answers = {first, loginSuccess()};
+        QtHttpTransport transport(peer.origin());
+        NegotiateClient(transport, {}).negotiate();
+        transport.post("/api/v1/login", loginBody());
+        QCOMPARE(peer.requests.size(), 2);
+        checkPost(peer.requests.last(), "/api/v1/login");
+    }
+
+    void D17_noRedirect() {
+        Peer peer;
+        Peer other;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        QVERIFY2(other.start(), qPrintable(other.errorString()));
+        other.answers = {loginSuccess()};
+        peer.answers = {reply(302, example("failure-not-found.json"), "application/json",
+                              {"Location: " + other.origin().toEncoded() + "/api/v1/login"})};
+        QtHttpTransport transport(peer.origin());
+        const auto result = transport.post("/api/v1/login", loginBody());
+        QCOMPARE(peer.requests.size(), 1);
+        QVERIFY(other.requests.isEmpty());
+        QVERIFY(std::holds_alternative<HttpReply>(result));
+        QCOMPARE(std::get<HttpReply>(result).status, 302); // D06 rejects this status
+    }
+
+    void D18_connected() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {negotiatedEmpty()};
+        QtHttpTransport transport(peer.origin());
+        QCOMPARE(NegotiateClient(transport, {}).negotiate().state, ConnectionState::Connected);
+        QCOMPARE(peer.requests.size(), 1);
+    }
+
+    void D19_incompatible() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {reply(409, example("failure-incompatible-version.json"),
+                              "application/json", {"X-Subathon-Upgrade: compatible-client-or-server"})};
+        QtHttpTransport transport(peer.origin());
+        const auto outcome = NegotiateClient(transport, {}).negotiate();
+        QCOMPARE(outcome.state, ConnectionState::Incompatible);
+        QVERIFY(outcome.reason == IncompatibleReason::NoMutualVersion);
+        QCOMPARE(peer.requests.size(), 1);
+    }
+
+    void D20_transferTimeout() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        QtHttpTransport transport(peer.origin(), 200ms);
+        QElapsedTimer timer;
+        timer.start();
+        const auto result = transport.post("/api/v1/login", loginBody());
+        QVERIFY(std::holds_alternative<TransportFailure>(result));
+        QVERIFY(timer.elapsed() < 5000);
+        if (!peer.requests.isEmpty()) {
+            QCOMPARE(peer.requests.size(), 1);
+            QVERIFY(timer.elapsed() >= 100);
+        }
+    }
+
+    void D21_connectionRefused() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        const auto address = peer.origin();
+        peer.close();
+        QtHttpTransport transport(address);
+        QVERIFY(std::holds_alternative<TransportFailure>(
+            transport.post("/api/v1/negotiate", example("negotiate-minimum.json"))));
+        FakeClock clock;
+        ConnectionModel connection(transport, {}, {2s, 15}, clock);
+        connection.start();
+        QCOMPARE(connection.state(), ConnectionState::Offline);
+        clock.advance(2s);
+        QCOMPARE(connection.state(), ConnectionState::Reconnecting);
+    }
+
+    void D24_composedLogin() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {negotiatedLogin(), loginSuccess()};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        QVERIFY(desktop.connection() && desktop.login());
+        QCOMPARE(desktop.connection()->state(), ConnectionState::Connected);
+        const auto fields = QJsonDocument::fromJson(loginBody()).object();
+        desktop.login()->signIn(fields.value("username").toString(), fields.value("password").toString());
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        QCOMPARE(peer.requests.size(), 2);
+        checkPost(peer.requests[0], "/api/v1/negotiate");
+        checkPost(peer.requests[1], "/api/v1/login");
+        QVERIFY(QJsonDocument::fromJson(peer.requests[1].body).object() == fields);
+    }
+};
+
+QTEST_GUILESS_MAIN(DesktopTransportTests)
+#include "desktop_transport_tests.moc"

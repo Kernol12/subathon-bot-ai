@@ -6,6 +6,7 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/connection_state.hpp
     include/subathon/desktop/negotiate_client.hpp
     include/subathon/desktop/connection_model.hpp
+    include/subathon/desktop/login_model.hpp
     include/subathon/desktop/contribution_list_model.hpp
     include/subathon/desktop/contribution_command_preview_model.hpp
     include/subathon/desktop/appearance_model.hpp
@@ -22,6 +23,7 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/rule_simulation_inspector_model.hpp
     src/negotiate_client.cpp
     src/connection_model.cpp
+    src/login_model.cpp
     src/contribution_list_model.cpp
     src/contribution_command_preview_model.cpp
     src/appearance_model.cpp
@@ -62,7 +64,7 @@ qt_add_resources(subathon_desktop_client subathon_desktop_catalogs
 
 # Static QML module; consumers link subathon_desktop_shellplugin and import the plugin. The QML
 # files are aliased to the module root so they see the module's C++ types (Connection).
-foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector)
+foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView)
     set_source_files_properties(qml/${sbt_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${sbt_qml}.qml)
 endforeach()
 qt_add_library(subathon_desktop_shell STATIC)
@@ -71,8 +73,24 @@ qt_add_qml_module(subathon_desktop_shell
     URI Subathon.Desktop
     VERSION 1.0
     RESOURCE_PREFIX /qt/qml
-    QML_FILES qml/ShellWindow.qml qml/ConnectionStatus.qml qml/AppearanceSelector.qml
+    QML_FILES qml/ShellWindow.qml qml/ConnectionStatus.qml qml/AppearanceSelector.qml qml/LoginView.qml
     SOURCES src/qml_registration.hpp src/retranslation.hpp src/retranslation.cpp)
 target_include_directories(subathon_desktop_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(subathon_desktop_shell PUBLIC subathon_desktop_client Qt6::Gui Qt6::Qml Qt6::Quick)
 subathon_target_options(subathon_desktop_shell)
+
+# DESKTOP-001 keeps Qt Network and application composition outside the Core models.
+find_package(Qt6 6.12 REQUIRED COMPONENTS Network)
+add_library(subathon_desktop_runtime STATIC
+    include/subathon/desktop/desktop_application.hpp
+    include/subathon/desktop/http_transport.hpp
+    src/desktop_application.cpp
+    src/http_transport.cpp)
+set_target_properties(subathon_desktop_runtime PROPERTIES AUTOMOC ON)
+target_link_libraries(subathon_desktop_runtime PUBLIC subathon_desktop_shell Qt6::Network)
+subathon_target_options(subathon_desktop_runtime)
+
+add_executable(subathon_desktop src/main.cpp)
+set_target_properties(subathon_desktop PROPERTIES EXCLUDE_FROM_ALL FALSE)
+target_link_libraries(subathon_desktop PRIVATE subathon_desktop_runtime subathon_desktop_shellplugin)
+subathon_target_options(subathon_desktop)

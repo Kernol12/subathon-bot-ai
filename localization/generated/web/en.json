@@ -52,6 +52,20 @@
         "text": "The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start."
       }
     },
+    "connection.action.connect": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Connect"
+      }
+    },
+    "connection.action.retry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Retry"
+      }
+    },
     "connection.guidance.upgrade": {
       "parameters": {},
       "plural": null,
@@ -92,6 +106,76 @@
       "plural": null,
       "forms": {
         "text": "Reconnecting"
+      }
+    },
+    "login.action.sign_in": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sign in"
+      }
+    },
+    "login.action.twitch": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sign in with Twitch"
+      }
+    },
+    "login.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sign-in did not complete. Try again."
+      }
+    },
+    "login.password": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Password"
+      }
+    },
+    "login.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sign-in refused. Check the username and password."
+      }
+    },
+    "login.signed_in": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Signed in"
+      }
+    },
+    "login.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Local sign-in"
+      }
+    },
+    "login.twitch.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch sign-in is not available yet."
+      }
+    },
+    "login.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sign-in is not available on this server right now."
+      }
+    },
+    "login.username": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Username"
       }
     },
     "scene.modifier.active.false": {
@@ -289,6 +373,20 @@
       "plural": null,
       "forms": {
         "text": "No targets"
+      }
+    },
+    "server.address": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Server address"
+      }
+    },
+    "server.address.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a valid server address. Use HTTPS for remote servers."
       }
     },
     "timer.remaining": {
