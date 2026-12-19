@@ -1247,6 +1247,39 @@ owner ends that item.
     reassignment. Both assignments are recorded in the handoff, and every
     session that wrote any part of the stage is listed as an author, in tier A
     also in the pull request.
+  - **Author line (owner decision, 2026-12-20).** On 2026-12-19 three stages
+    (#1452, #1187 and #280) started with Claude authors although no exception
+    applied, and no record showed it for ten hours. So the choice of the author
+    is written down where the stage starts. Before each author assignment the
+    coordinator writes one line of its own on the issue:
+    `Author: <provider> <model>, <reasoning effort>`, with `not applicable`
+    where the provider offers no such setting. For
+    a Claude author the same line also names the provision of this item that
+    allows it: restricted material; the advisor's Claude track; a takeover
+    after a filter refusal, with a link to the refusal comment; a reassignment
+    of a stage that no longer qualifies; or a fix round that "Reviews" below
+    assigns to a Claude author, with the provision under which Claude keeps
+    the stage. The line names the provision only and quotes no restricted
+    material.
+    The coordinator then checks that the provider, model and effort of the
+    session it is about to start match the line and that the rules of this
+    item allow the assignment. A missing, invalid or mismatched line stops the
+    assignment until it is corrected; it never by itself moves a stage to
+    another provider. Every existing stop and exclusion stays in force, among
+    them "Restricted material", the advisor's Claude track and "Refused
+    steps". That holds for the first author of a stage, for every fix round,
+    and for a takeover or reassignment, which gets a new line.
+    The coordinator gives the author session the line word for word alongside
+    the brief. The line is separate from the brief, so a takeover keeps the
+    refused brief unchanged.
+    The advisor checks the line whenever it rules on a brief, a plan or a
+    report of the stage. When the line is missing, invalid or mismatched, the
+    advisor says so in that ruling, and no further author session of the stage
+    starts until the line is corrected. Work that an author session has already
+    committed is kept and reviewed as usual; the next author session of the
+    stage follows the corrected line. The advisor names each such case in the
+    owner's next digest. This paragraph does not change "Codex side track" or
+    "Design exploration", whose authors are fixed by their own sections.
   - **Reviews.** The assignment records the review sequence for the stage's
     tier or class. Every review in it goes to Claude, as "Reviews" above says.
     A takeover or reassignment keeps that sequence. When the tier is
@@ -1461,7 +1494,21 @@ owner ends that item.
   - **Report and end.** The advisor lists in every digest the stages
     started with a Codex author, each filter refusal and takeover with the
     counts of "Refusal count", and the fix
-    rounds of each such stage. In each digest and in that report the advisor
+    rounds of each such stage. Since the owner's decision of 2026-12-20 every
+    digest also gives the author count: the number of stages started since the
+    previous digest with a Codex author and the number started with a Claude
+    author, and for each Claude-authored stage its issue and the provision its
+    "Author line" names. Each stage counts once, when its first author session
+    starts, under the provider that actually started it. A fix round, a
+    takeover, a reassignment or a resumed session does not start another
+    stage. The advisor does not count from memory: it checks the author
+    sessions that the coordinator recorded as started against the author lines
+    on the issues. A start with a missing, invalid or mismatched line counts
+    under the provider that actually ran and is listed as a slip, and a
+    provider that cannot be established is reported as unknown. When no stage
+    started with a provider, the digest says "none" for that provider, and it
+    says so too when no stage started at all. The refusal and takeover counts
+    above stay separate. In each digest and in that report the advisor
     also gives each use of the fourth slot by issue and stage, with the Ready
     and start times, and states whether the slot let the stage start before it
     could have taken an ordinary slot under the standing limits. Those results
