@@ -71,6 +71,12 @@ bool same(const CompleteLocalCredentialFacts &a, const CompleteLocalCredentialFa
            a.installation.current.session_epoch_ref == b.installation.current.session_epoch_ref &&
            a.installation.revision_ref == b.installation.revision_ref;
 }
+// LA l.417-423, LC l.351-355: with now >= accepted already checked, the exact ordered full-domain
+// UTC age (INT64_MIN through INT64_MAX fits U64). Over the inclusive limit is stale.
+bool too_old(std::int64_t now, std::int64_t accepted, std::int64_t limit) {
+    return limit < 0 || static_cast<std::uint64_t>(now) - static_cast<std::uint64_t>(accepted) >
+                            static_cast<std::uint64_t>(limit);
+}
 // A fresh nonsecret reference: 32 random bytes as lowercase hex.
 std::optional<std::string> fresh_ref() {
     if (sodium_init() < 0)
@@ -258,6 +264,9 @@ struct AcceptedLogin::Binding {
     std::weak_ptr<void> owner;
     std::size_t slot = 0;
     std::uint64_t generation = 0;
+    // SESSION-002: the AcceptedLogin object that holds Q now (it moves; null once dropped), so
+    // the owner can see Q's termination after the handoff (LA l.427-428). Qt owner only.
+    mutable const AcceptedLogin *login = nullptr;
 };
 
 struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
@@ -272,6 +281,9 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
         AttemptView view;
         std::optional<CompleteLocalCredentialFacts> original, lineage, candidate;
         std::optional<std::uint64_t> work; // the reserved mint's work identity
+        // SESSION-002: the handed-off login's binding; Q's termination invalidates the entry.
+        std::weak_ptr<const AcceptedLogin::Binding> handed;
+        bool handed_off = false;
         std::optional<PasswordReplacement> proposal;
         std::optional<std::uint64_t> stage;
         Tag tag{};
@@ -351,6 +363,18 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
         if (accepted_live(f))
             f.view.accepted->validity = Validity::invalidated;
     }
+    // LA l.427-428: Q of a handed-off login is still live (its login object holds a live Q).
+    static bool handed_live(const Frame &f) {
+        const auto b = f.handed.lock();
+        return b && b->login && b->login->request_ &&
+               b->login->request_->status().state == auth::RequestState::live;
+    }
+    // Request termination invalidates a retained entry, also after the handoff.
+    void refresh() {
+        for (const auto &f : frames)
+            if (f && f->handed_off && !handed_live(*f))
+                invalidate(*f);
+    }
     // The pipeline is done once it ended and the worker returned: the job is released here.
     static void maybe_done(Frame &f) {
         if (!f.over || f.busy)
@@ -428,6 +452,7 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
                 elapsed.emplace(*x);
         }
         const auto now = sample(elapsed);
+        refresh(); // ended requests of handed-off logins free their entries first
         // Bounded slot inspection: a free slot, or one whose entry expired by this Q's elapsed
         // sample. A failed sample retires nothing.
         const auto free = std::find_if(frames.begin(), frames.end(), [&](const auto &f) {
@@ -573,6 +598,8 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
         auto login = LocalLoginOwner::make_login(std::move(*f.q), weak_from_this(), f.slot,
                                                  f.generation, f.view.accepted->attempt_ref);
         f.q.reset();
+        f.handed = login.binding_;
+        f.handed_off = true;
         f.over = true;
         f.bridge->abandon();
         maybe_done(f);
@@ -646,7 +673,7 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
             const auto now = utc_now(e);
             if (!now || *now < accepted_utc)
                 return Category::unavailable;
-            if (*now - accepted_utc > options.freshness_ms)
+            if (too_old(*now, accepted_utc, options.freshness_ms))
                 return Category::stale;
             return std::nullopt;
         };
@@ -820,12 +847,35 @@ struct LocalLoginOwner::Impl : std::enable_shared_from_this<Impl> {
     }
 };
 
+// The binding names the object that holds Q now, through moves, until it is dropped.
 AcceptedLogin::AcceptedLogin(auth::AuthRequestHandle q, std::shared_ptr<const Binding> b,
                              std::string attempt)
-    : request_(std::move(q)), binding_(std::move(b)), attempt_(std::move(attempt)) {}
-AcceptedLogin::AcceptedLogin(AcceptedLogin &&) noexcept = default;
-AcceptedLogin &AcceptedLogin::operator=(AcceptedLogin &&) noexcept = default;
-AcceptedLogin::~AcceptedLogin() = default;
+    : request_(std::move(q)), binding_(std::move(b)), attempt_(std::move(attempt)) {
+    if (binding_)
+        binding_->login = this;
+}
+AcceptedLogin::AcceptedLogin(AcceptedLogin &&o) noexcept
+    : request_(std::move(o.request_)), binding_(std::move(o.binding_)),
+      attempt_(std::move(o.attempt_)) {
+    if (binding_)
+        binding_->login = this;
+}
+AcceptedLogin &AcceptedLogin::operator=(AcceptedLogin &&o) noexcept {
+    if (this == &o)
+        return *this;
+    if (binding_ && binding_->login == this)
+        binding_->login = nullptr;
+    request_ = std::move(o.request_);
+    binding_ = std::move(o.binding_);
+    attempt_ = std::move(o.attempt_);
+    if (binding_)
+        binding_->login = this;
+    return *this;
+}
+AcceptedLogin::~AcceptedLogin() {
+    if (binding_ && binding_->login == this)
+        binding_->login = nullptr;
+}
 auth::AuthRequestHandle &AcceptedLogin::request() noexcept { return *request_; }
 std::string_view AcceptedLogin::attempt_ref() const noexcept { return attempt_; }
 
@@ -876,7 +926,7 @@ LocalLoginOwner::with_accepted(AcceptedLogin &login, std::uint64_t work, std::st
         return Category::stale;
     if (!utc_ms || *utc_ms < a.accepted_utc_ms)
         return Category::unavailable; // LA27: now before the accepted time
-    if (*utc_ms - a.accepted_utc_ms > i.options.freshness_ms)
+    if (too_old(*utc_ms, a.accepted_utc_ms, i.options.freshness_ms))
         return Category::stale;
     if (!elapsed_ns || *elapsed_ns < f->accepted_ns)
         return Category::unavailable;
@@ -901,8 +951,11 @@ void LocalLoginOwner::settle_mint(const MintReservation &r, const SqliteWorkResu
     } else if (w.transaction == TransactionOutcome::outcome_unknown) {
         a.validity = Validity::poisoned;
     } else {
-        a.mint = Mint::available; // LA l.443-444: released only while the entry stays live
-        if (a.validity != Validity::live)
+        // LA l.453-455: known noncommit releases only while the entry stays live and, for a
+        // handed-off login, its original Q is still live; otherwise it is invalidated. The
+        // next reservation re-proves freshness with its own sample (no automatic retry).
+        a.mint = Mint::available;
+        if (a.validity != Validity::live || (f->handed_off && !Impl::handed_live(*f)))
             Impl::invalidate(*f);
     }
 }
@@ -922,6 +975,7 @@ void LocalLoginOwner::complete(auth::AuthCompletion &c, const auth::StageResultV
 std::span<const auth::StageKind> LocalLoginOwner::stage_kinds() const noexcept { return kinds; }
 std::vector<AttemptView> LocalLoginOwner::observe() const {
     Lock lock(impl_->mutex);
+    impl_->refresh(); // a handed-off entry whose Q ended is invalid (LA l.427-428)
     std::vector<AttemptView> out;
     for (const auto &f : impl_->frames)
         if (f) {
@@ -936,16 +990,134 @@ void LocalLoginOwner::pause(Pause p) {
 }
 void LocalLoginOwner::release() { impl_->release(); }
 
-// SESSION-002 (#262) T2 fail-closed stubs (262.7 edit 1): refuse unavailable, change nothing.
-// The code stage replaces them (LA l.405-463).
-std::variant<ReservedLogin, Category>
-LocalLoginOwner::reserve_mint(AcceptedLogin &, std::uint64_t, std::string_view,
-                              const CompleteLocalCredentialFacts &, CurrentSessionClock &,
-                              const SessionLifecycleLimits &) {
-    return Category::unavailable;
+// SESSION-002 (#262): the lifecycle mint of one handed-off acceptance (LA l.405-463, Q1).
+namespace {
+// Project the reservation within both owners' limits (LA l.413-415, LC §3 source budget).
+bool fits(const CurrentAcceptanceFacts &f, const SessionLifecycleLimits &l) {
+    const auto &a = f.accepted;
+    const std::array<std::string_view, 17> refs{a.installation_ref,
+                                                a.account_ref,
+                                                a.attempt_ref,
+                                                a.installation_epoch_ref,
+                                                a.account_epoch_ref,
+                                                a.account_revision_ref,
+                                                a.authenticator_revision_ref,
+                                                a.acceptance_revision_ref,
+                                                f.account.installation_ref,
+                                                f.account.account_ref,
+                                                f.account.session_epoch_ref,
+                                                f.installation.installation_ref,
+                                                f.installation.session_epoch_ref,
+                                                f.account_revision_ref,
+                                                f.authenticator_revision_ref,
+                                                f.acceptance_revision_ref,
+                                                f.snapshot_ref};
+    std::uint64_t total = 1 + 1 + 8 + 1; // variant tag, method, accepted UTC, access flag
+    for (const auto r : refs) {
+        if (r.size() > l.reference_bytes || total > l.source_bytes ||
+            r.size() > l.source_bytes - total)
+            return false;
+        total += r.size();
+    }
+    return total <= l.source_bytes;
 }
-std::optional<Category> LocalLoginOwner::revalidate_mint(AcceptedLogin &, const ReservedLogin &,
-                                                         const CompleteLocalCredentialFacts &) {
-    return Category::unavailable;
+} // namespace
+// Membership, request, attempt and full lineage first; then the work on Q's own elapsed read
+// (which checks that `work` is Q's active lifecycle work before sampling), then UTC.
+std::variant<ReservedLogin, Category>
+LocalLoginOwner::reserve_mint(AcceptedLogin &login, std::uint64_t work, std::string_view attempt,
+                              const CompleteLocalCredentialFacts &current,
+                              CurrentSessionClock &clock, const SessionLifecycleLimits &limits) {
+    auto &i = *impl_;
+    Lock lock(i.mutex);
+    const auto *b = login.binding_.get();
+    const auto f =
+        b && b->owner.lock().get() == impl_.get() ? i.find(b->slot, b->generation) : nullptr;
+    if (!f || !f->view.accepted || !f->lineage || !login.request_)
+        return Category::unavailable; // LA14: no member
+    auto &a = *f->view.accepted;
+    if (login.request_->status().state != auth::RequestState::live) {
+        Impl::invalidate(*f); // request termination invalidates the entry
+        return Category::unavailable;
+    }
+    if (a.validity != Validity::live)
+        return a.validity == Validity::poisoned ? Category::unavailable : Category::stale;
+    if (attempt != a.attempt_ref || login.attempt_ref() != a.attempt_ref)
+        return Category::denied;
+    if (a.mint != Mint::available)
+        return Category::unavailable; // at most one work per available attempt (LA10)
+    if (!same(*f->lineage, current) || !current.account.current.application_access_enabled)
+        return Category::stale;
+    const auto elapsed = login.request_->lifecycle_elapsed(work);
+    const auto *ns = std::get_if<std::uint64_t>(&elapsed);
+    if (!ns || *ns < f->accepted_ns)
+        return Category::unavailable; // not Q's active work, or no checked elapsed time
+    if (*ns - f->accepted_ns >= i.options.retention_ms * ns_per_ms)
+        return Category::stale; // retention expiry includes equality
+    SessionClockResolution sampled = SessionSourceUnavailable{};
+    try {
+        sampled = clock.sample_current();
+    } catch (...) {
+    }
+    const auto *now = std::get_if<SessionClockSample>(&sampled);
+    if (!now || now->now_utc_ms < a.accepted_utc_ms)
+        return Category::unavailable; // LA27: now before the accepted time
+    if (too_old(now->now_utc_ms, a.accepted_utc_ms, i.options.freshness_ms))
+        return Category::stale;
+    // The original tuple with only the legitimate rehash lineage advances (LA §7), current
+    // facts and the read snapshot. The verifier stays here.
+    const auto &l = *f->lineage;
+    CurrentAcceptanceFacts facts{
+        {l.installation.current.installation_ref, l.account.current.account_ref, a.attempt_ref,
+         l.installation.current.session_epoch_ref, l.account.current.session_epoch_ref,
+         l.account.revision_ref, l.local.credential.revision_ref, a.acceptance_revision_ref,
+         AcceptedSignInMethod::local_password, a.accepted_utc_ms},
+        current.account.current,
+        current.installation.current,
+        current.account.revision_ref,
+        current.local.credential.revision_ref,
+        a.acceptance_revision_ref,
+        current.snapshot_ref};
+    if (!fits(facts, limits))
+        return Category::resource_refusal;
+    a.mint = Mint::reserved;
+    f->work = work;
+    return ReservedLogin{{f->slot, f->generation, work}, std::move(facts), *now};
+}
+// LA l.443-446: the same reservation, fresh full facts, the work's fixed execution UTC and a
+// checked current elapsed read; no second reservation and no refreshed acceptance.
+std::optional<Category>
+LocalLoginOwner::revalidate_mint(AcceptedLogin &login, const ReservedLogin &held,
+                                 const CompleteLocalCredentialFacts &current) {
+    auto &i = *impl_;
+    Lock lock(i.mutex);
+    const auto &r = held.reservation;
+    const auto *b = login.binding_.get();
+    const auto f = b && b->owner.lock().get() == impl_.get() && b->slot == r.slot &&
+                           b->generation == r.generation
+                       ? i.find(r.slot, r.generation)
+                       : nullptr;
+    if (!f || !f->view.accepted || !f->lineage || !login.request_ ||
+        f->view.accepted->mint != Mint::reserved || f->work != r.work)
+        return Category::unavailable;
+    const auto &a = *f->view.accepted;
+    if (login.request_->status().state != auth::RequestState::live || a.validity != Validity::live)
+        return Category::unavailable;
+    if (login.attempt_ref() != a.attempt_ref || held.facts.accepted.attempt_ref != a.attempt_ref)
+        return Category::denied;
+    if (!same(*f->lineage, current) || !current.account.current.application_access_enabled)
+        return Category::stale;
+    const auto elapsed = login.request_->lifecycle_elapsed(r.work);
+    const auto *ns = std::get_if<std::uint64_t>(&elapsed);
+    if (!ns || *ns < f->accepted_ns)
+        return Category::unavailable;
+    if (*ns - f->accepted_ns >= i.options.retention_ms * ns_per_ms)
+        return Category::stale;
+    const auto utc = held.execution.now_utc_ms;
+    if (utc < a.accepted_utc_ms)
+        return Category::unavailable;
+    if (too_old(utc, a.accepted_utc_ms, i.options.freshness_ms))
+        return Category::stale;
+    return std::nullopt;
 }
 } // namespace subathon::server::local_login
