@@ -624,6 +624,7 @@ jobs:
           -DSUBATHON_BUILD_TWITCH_CONSOLE_977_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1417_TESTS=ON
           -DSUBATHON_BUILD_API_013_DEC_TESTS=ON
+          -DSUBATHON_BUILD_API_002_TESTS=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_041_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_836_TESTS=ON
@@ -1007,6 +1008,33 @@ jobs:
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
+      - name: Run and verify the API-002 timer lifecycle route acceptance
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^api-002$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/api-002-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          # #280: the suite exactly once, its 31 rows (dispatcher, registry G3, admission G5)
+          # plus both Qt hooks.
+          expected = {"api-002-routes.suite": "33"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/api-002-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"API-002 ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every row and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run and verify the STREAMELEMENTS-004 history refusal acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^streamelements-004$' \
@@ -1069,8 +1097,8 @@ jobs:
           import xml.etree.ElementTree as ET
 
           # #836, #1328 and #318: each suite exactly once, its rows of EXAMPLES.md (store 42,
-          # runtime 20, start 11) and both Qt hooks.
-          expected = {"storage-836-store.suite": "44", "storage-836-runtime.suite": "22",
+          # runtime 22, start 11) and both Qt hooks.
+          expected = {"storage-836-store.suite": "44", "storage-836-runtime.suite": "24",
                       "storage-836-start.suite": "13"}
           cases = ET.parse("build/sqlite-reference-capture-debug/storage-836-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
