@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #977: one method per row W01-W25 of the Twitch console (server/src/twitch_console.hpp, rows
-// T1-T9; state-v1 §3 "Console authority", §7 "Console-begun attempts"). Expected values come
+// T1-T9; state-v1 §3 "Console authority", §7 "Console-begun attempts"); W26-W27 are #963 C2
+// (twitch-management-audit-v1.md §4). Expected values come
 // from the contract text, never from the code. Case table:
 // build/evidence/977/author-85524ff3/case-table.md.
 #include "support.hpp"
@@ -541,6 +542,44 @@ class TwitchConsole977 : public QObject {
         script_link(r.h, "synthetic login");
         QCOMPARE(exchange(r.socket, complete_req(url_of(state))),
                  QByteArray("linked: synthetic?login\n"));
+    }
+    // #963 C2 (twitch-management-audit-v1.md §4 table; 963.4 point 1): console setup and change
+    // stage ConsoleUnit{configure_application, none} with no intent through stage_management,
+    // never stage().
+    void W26_console_application_uses_stage_management_data() {
+        QTest::addColumn<bool>("stored");
+        QTest::newRow("first_setup") << false;
+        QTest::newRow("credential_change") << true;
+    }
+    void W26_console_application_uses_stage_management() {
+        QFETCH(bool, stored);
+        Rig r({.stored_app = stored});
+        script_probe(r.h);
+        QCOMPARE(exchange(r.socket, application_req(client_id, stored ? "synthetic-client-secret-b"
+                                                                      : client_secret)),
+                 validated);
+        QCOMPARE(r.h.store.management_calls, 1);
+        QCOMPARE(r.h.store.stage_calls, 0);
+        QCOMPARE(r.h.store.staged.size(), 1u);
+        QVERIFY(console_unit(r.h.store.staged[0], Operation::configure_application, std::nullopt,
+                             std::nullopt));
+        QCOMPARE(r.h.audit.facts.size(), 1u);
+    }
+    // #963 C2: a console-begun link stages ConsoleUnit{link_grant, broadcaster} with the recorded
+    // intent link through stage_management, never stage().
+    void W27_console_link_uses_stage_management() {
+        Rig r({.stored_app = true});
+        const auto state = link(r);
+        QCOMPARE(r.h.store.management_calls, 0); // begin stages nothing
+        script_link(r.h);
+        QCOMPARE(exchange(r.socket, complete_req(url_of(state))),
+                 QByteArray("linked: synthetic_login\n"));
+        QCOMPARE(r.h.store.management_calls, 1);
+        QCOMPARE(r.h.store.stage_calls, 0);
+        QCOMPARE(r.h.store.staged.size(), 1u);
+        QVERIFY(console_unit(r.h.store.staged[0], Operation::link_grant, GrantRole::broadcaster,
+                             AuthorizationIntent::link));
+        QCOMPARE(r.h.audit.facts.size(), 1u);
     }
 
   private:

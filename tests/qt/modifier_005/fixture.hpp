@@ -148,7 +148,7 @@ struct Case {
     // v26 (#1046, 1046.19): the fresh store on an empty file (fresh_head_fixture.hpp), then the
     // writer reopen; the caller's first write is W1, in place of initial_main().
     explicit Case(const finance::FreshHead &fresh) : db(review::CatalogFile::Empty{}) {
-        require(fresh.store(db.writer()) == 28, "The fresh store reaches head 28");
+        require(fresh.store(db.writer()) == 29, "The fresh store reaches head 29");
         db.reopen();
     }
 

@@ -218,13 +218,16 @@ struct FakeAuthority final : AuthorityPort {
 };
 
 // In-memory GrantStore that behaves as state §3 "Units": guards compared to the exact stored
-// bytes (stale), then the in-unit authority (denied), then the writes.
+// bytes (stale), then the in-unit authority (denied), then the writes. #963 C2: stage() and
+// stage_management() run the same unit and both append to `staged`; each call is counted, and a
+// management unit records its context (a ConsoleUnit resolves no authority).
 struct FakeStore final : GrantStore {
     struct Staged {
         std::vector<std::pair<Slot, std::optional<Bytes>>> guards;
         std::vector<std::pair<Slot, Bytes>> writes;
         std::optional<UnitAuthority> authority;
         StageOutcome outcome;
+        std::optional<ManagementContext> context; // set by stage_management only
     };
     explicit FakeStore(FakeAuthority &a) : authority(a) {}
     FakeAuthority &authority;
@@ -248,8 +251,28 @@ struct FakeStore final : GrantStore {
     std::vector<std::string> *log = nullptr;
     // C333-STAGE row: a committed unit whose outcome carries no decision.
     bool drop_decision = false;
+    // #963 C2 counts: calls of stage() and of stage_management(). With `default_management` the
+    // store keeps GrantStore's default stage_management (no durable audit: not_started, no unit).
+    int stage_calls = 0, management_calls = 0;
+    bool default_management = false;
     StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
                        const std::optional<UnitAuthority> &unit) override {
+        ++stage_calls;
+        return run_unit(guards, writes, unit, std::nullopt);
+    }
+    StageOutcome stage_management(std::span<const SlotGuard> guards,
+                                  std::span<const SlotWrite> writes,
+                                  const ManagementContext &context) override {
+        ++management_calls;
+        if (default_management)
+            return GrantStore::stage_management(guards, writes, context);
+        const auto *session = std::get_if<UnitAuthority>(&context.unit);
+        return run_unit(guards, writes,
+                        session ? std::optional<UnitAuthority>(*session) : std::nullopt, context);
+    }
+    StageOutcome run_unit(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
+                          const std::optional<UnitAuthority> &unit,
+                          const std::optional<ManagementContext> &context) {
         if (on_unit_entry)
             on_unit_entry();
         Staged s;
@@ -259,6 +282,7 @@ struct FakeStore final : GrantStore {
         for (const auto &w : writes)
             s.writes.emplace_back(w.slot, bytes_of(w.bytes));
         s.authority = unit;
+        s.context = context;
         if (!stage_script.empty()) {
             auto next = stage_script.front();
             stage_script.pop_front();
@@ -343,6 +367,27 @@ inline subathon::server::ConnectorSetupContext context(bool with_callback = true
     if (with_callback)
         c.installation_callback_url = callback_url;
     return c;
+}
+// #963 C2 (management-audit §4 "Authorization builds the context"): staged unit `s` came from
+// stage_management with a session context of exactly these fields and the binding of `session`.
+inline bool session_unit(const FakeStore::Staged &s, Operation op, std::optional<GrantRole> role,
+                         bool fresh, std::optional<AuthorizationIntent> intent,
+                         std::string_view session = "S1") {
+    if (!s.context || s.context->intent != intent)
+        return false;
+    const auto *u = std::get_if<UnitAuthority>(&s.context->unit);
+    const auto b = binding(session);
+    return u && u->operation == op && u->role == role && u->require_fresh == fresh &&
+           u->binding.installation_ref == b.installation_ref && u->binding.digest == b.digest &&
+           u->binding.session_ref == b.session_ref && u->binding.account_ref == b.account_ref;
+}
+// The same for a console unit (state §3 "Console authority").
+inline bool console_unit(const FakeStore::Staged &s, Operation op, std::optional<GrantRole> role,
+                         std::optional<AuthorizationIntent> intent) {
+    if (!s.context || s.context->intent != intent)
+        return false;
+    const auto *c = std::get_if<ConsoleUnit>(&s.context->unit);
+    return c && c->operation == op && c->role == role;
 }
 
 // Raw JSON body from ordered key/raw-value pairs ("null", "[]", "\"x\"", "5011271").

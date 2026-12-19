@@ -19,12 +19,13 @@ contract, never from a run.
 **Stores.** The fresh store comes from the production fresh-store entry on an empty file.
 The v26 store is built outside the writer (776.95): the empty-v22 route of
 `storage_035/w1_heads.hpp`, the private v23 rebuild, then `build_v24`, `build_v25` and
-`build_v26` on the stopped file. The v27 store is the v26 store plus api_882's `build_v27`.
+`build_v26` on the stopped file. The v27 store is the v26 store plus api_882's `build_v27`,
+and the v28 store the v27 store plus #963's `build_v28` (twitch_001/v29_entry.hpp).
 No donor is needed.
 
-**Head N.** The production head N is 28 since #882 (K17, advisor decision 882.11). A1 checks
-the v27 entry by its index, and api_882's S1 pins the v28 tail. Head-27 coverage stays
-through the built v27 store.
+**Head N.** The production head N is 29 since #963 (K17; it was 28 since #882, advisor
+decision 882.11). A1 checks the v27 entry by its index, and api_882's M1 pins the v29 tail.
+Head-27 and head-28 coverage stays through the built v27 and v28 stores.
 
 **Comparisons.** SQL text, names and version tokens are compared whole. Each compared name has
 three near-miss probes (suffix, upper case, empty), and the version has v26 and v28.

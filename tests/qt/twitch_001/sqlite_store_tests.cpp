@@ -4,6 +4,7 @@
 // outcomes); clarifications C333-STAGE, C333-ADM, C333-ADAPTER, C333-ORDER, C333-AEAD, C333-PUT;
 // writer-transactions-v1.md l.76-85 (admission). Expected values come from those texts and the
 // records contract vectors; landed bytes are read back through an independent #270 unit.
+#include "audit_rows.hpp"
 #include "sqlite_store_fixture.hpp"
 #include <QSqlDatabase>
 #include <QSqlQuery>
@@ -35,6 +36,7 @@ class TwitchSqliteStore : public QObject {
     Q_OBJECT
     QTemporaryDir templates;
     QString migrated;
+    QString head; // #963: the production fresh-store entry at its head (audit_fixture.hpp)
 
     // A committed service unit through the adapter: the setup step of every row whose own
     // expected value is writer_terminal (the stub answers writer_terminal to everything).
@@ -72,6 +74,8 @@ class TwitchSqliteStore : public QObject {
         auto stopped = std::make_shared<bool>(false);
         QCOMPARE(writer.shutdown([stopped] { *stopped = true; }), srv::StorageError::none);
         QVERIFY(QTest::qWaitFor([stopped] { return *stopped; }, timeout));
+        head = templates.filePath("head.sqlite");
+        (void)twitch_audit::fresh_head(head);
     }
 
     // Control: the copy, key and #270 repository round-trip a value under the contract scope.
@@ -449,6 +453,65 @@ class TwitchSqliteStore : public QObject {
         QCOMPARE(s.stage({}, {put(Slot::bot, bot_at(4))}).result, StageResult::writer_terminal);
         QCOMPARE(s.table(), before);
     }
+
+    // #963 rows (twitch-management-audit-v1.md; bodies and their row comments in audit_rows.hpp).
+    void AU_x1_session_configure() { twitch_audit_rows::x1_session_configure(head); }
+    void AU_x5_session_grant_rows_data() { twitch_audit_rows::x5_session_grant_rows_data(); }
+    void AU_x5_session_grant_rows() { twitch_audit_rows::x5_session_grant_rows(head); }
+    void AU_x11_console_rows_data() { twitch_audit_rows::x11_console_rows_data(); }
+    void AU_x11_console_rows() { twitch_audit_rows::x11_console_rows(head); }
+    void AU_x9_equal_units_and_scopes() { twitch_audit_rows::x9_equal_units_and_scopes(head); }
+    void AU_x16_ordinal_edges_data() { twitch_audit_rows::x16_ordinal_edges_data(); }
+    void AU_x16_ordinal_edges() { twitch_audit_rows::x16_ordinal_edges(head); }
+    void AU_x17_insert_failure_data() { twitch_audit_rows::x17_insert_failure_data(); }
+    void AU_x17_insert_failure() { twitch_audit_rows::x17_insert_failure(head); }
+    void AU_b13_put_budget() { twitch_audit_rows::b13_put_budget(head); }
+    void AU_b16_lost_acknowledgements_data() {
+        twitch_audit_rows::b16_lost_acknowledgements_data();
+    }
+    void AU_b16_lost_acknowledgements() { twitch_audit_rows::b16_lost_acknowledgements(head); }
+    void AU_b12_refusals_data() { twitch_audit_rows::b12_refusals_data(); }
+    void AU_b12_refusals() { twitch_audit_rows::b12_refusals(head); }
+    void AU_b12_queue_full() { twitch_audit_rows::b12_queue_full(head); }
+    void AU_b11_stale_and_denied_data() { twitch_audit_rows::b11_stale_and_denied_data(); }
+    void AU_b11_stale_and_denied() { twitch_audit_rows::b11_stale_and_denied(head); }
+    void AU_b19_decision_shape_data() { twitch_audit_rows::b19_decision_shape_data(); }
+    void AU_b19_decision_shape() { twitch_audit_rows::b19_decision_shape(head); }
+    void AU_b19_decision_bounds_accepted_data() {
+        twitch_audit_rows::b19_decision_bounds_accepted_data();
+    }
+    void AU_b19_decision_bounds_accepted() {
+        twitch_audit_rows::b19_decision_bounds_accepted(head);
+    }
+    void AU_b19_adapter_refs_data() { twitch_audit_rows::b19_adapter_refs_data(); }
+    void AU_b19_adapter_refs() { twitch_audit_rows::b19_adapter_refs(head); }
+    void AU_sweep_context_shape_data() { twitch_audit_rows::sweep_context_shape_data(); }
+    void AU_sweep_context_shape() { twitch_audit_rows::sweep_context_shape(head); }
+    void AU_m5_relation_checks_data() { twitch_audit_rows::m5_relation_checks_data(); }
+    void AU_m5_relation_checks() { twitch_audit_rows::m5_relation_checks(head); }
+    void AU_m5_duplicate_key() { twitch_audit_rows::m5_duplicate_key(head); }
+    void AU_m6_below_head() { twitch_audit_rows::m6_below_head(migrated); }
+    void AU_a1_composed_first_setup() { twitch_audit_rows::a1_composed_first_setup(head); }
+    void AU_a4_composed_change_data() { twitch_audit_rows::a4_composed_change_data(); }
+    void AU_a4_composed_change() { twitch_audit_rows::a4_composed_change(head); }
+    void AU_a5_composed_zero_rows_data() { twitch_audit_rows::a5_composed_zero_rows_data(); }
+    void AU_a5_composed_zero_rows() { twitch_audit_rows::a5_composed_zero_rows(head); }
+    void AU_a7_composed_link_data() { twitch_audit_rows::a7_composed_link_data(); }
+    void AU_a7_composed_link() { twitch_audit_rows::a7_composed_link(head); }
+    void AU_a9_composed_link_zero_data() { twitch_audit_rows::a9_composed_link_zero_data(); }
+    void AU_a9_composed_link_zero() { twitch_audit_rows::a9_composed_link_zero(head); }
+    void AU_a11_composed_disconnect_data() { twitch_audit_rows::a11_composed_disconnect_data(); }
+    void AU_a11_composed_disconnect() { twitch_audit_rows::a11_composed_disconnect(head); }
+    void AU_a12_composed_two_disconnects() {
+        twitch_audit_rows::a12_composed_two_disconnects(head);
+    }
+    void AU_a13_composed_disconnect_refused() {
+        twitch_audit_rows::a13_composed_disconnect_refused(head);
+    }
+    void AU_a14_composed_lost_commit() { twitch_audit_rows::a14_composed_lost_commit(head); }
+    void AU_a17_composed_service_no_row() { twitch_audit_rows::a17_composed_service_no_row(head); }
+    void AU_b17_canaries() { twitch_audit_rows::b17_canaries(head); }
+    void AU_m6_composed_below_head() { twitch_audit_rows::m6_composed_below_head(migrated); }
 };
 
 QTEST_GUILESS_MAIN(TwitchSqliteStore)
