@@ -231,3 +231,7 @@ storage they govern is [twitch-management-audit-v1.md](twitch-management-audit-v
   the four refusing results only. New: a missing audit capability or an out-of-shape context, decision or row is
   refused before anything changes, through the existing matrix as the audit contract §5 maps it; no truncation and no
   client text.
+- **C4 (963.6, #963 comment 7859250867): the v29 statement.** [The audit contract](twitch-management-audit-v1.md) §7
+  gains "*Correction C4 …*" with the exact `CREATE TABLE subathon_twitch_management_audit` statement. Old: "no SQL
+  text here" and the statement left to the implementation commit. New: the statement is contract text, and the
+  K17 values are derived from it.

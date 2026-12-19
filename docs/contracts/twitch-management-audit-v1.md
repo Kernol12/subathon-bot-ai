@@ -147,7 +147,7 @@ The references come only from the adapter's construction, the in-unit decision a
 are trusted for the nonsecrecy of their opaque references (scope report §2); tests use canaries with a positive
 detector control. #270 records still hold encrypted credentials by design; this relation adds no secret.
 
-## 7. Step v29 (963.2 Q4; no SQL text here)
+## 7. Step v29 (963.2 Q4; statement: Correction C4 below)
 
 - **Identity:** version 29, ID `twitch-management-audit-v1`, on predecessor v28 `connector-intake-holds-v1`
   (`api882_v28_identity`), placed next free after 28 (catalog L2). Constant `twitch963_v29_identity` beside the
@@ -161,7 +161,27 @@ detector control. #270 records still hold encrypted credentials by design; this 
 - **Fresh stores and advance:** the catalog's existing rules (guarded advance, verification at N, fresh allowance).
 - **Unchanged:** #333's v16 component controls and their manifest (963.2 Q4). Anything that would make an existing
   test easier to pass, or change `stage` beyond C2, is a STOP for the owner.
-- The SQL statement, projection and sealed values belong to the implementation commit of the PR.
+- The SQL statement is Correction C4 below; the projection and sealed values are derived from it.
+
+*Correction C4 (963.6, #963 comment 7859250867).* The v29 statement, exactly these bytes. It adds two schema objects,
+the table and `sqlite_autoindex_subathon_twitch_management_audit_1`. References are BLOB and tags TEXT; the §3
+console-provenance rule is enforced by the writer only; an ordinary rowid table with no index beyond the key.
+
+```sql
+CREATE TABLE subathon_twitch_management_audit(
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ connector_ref BLOB NOT NULL CHECK(typeof(connector_ref)='blob' AND length(connector_ref) BETWEEN 1 AND 4096),
+ ordinal INTEGER NOT NULL CHECK(typeof(ordinal)='integer' AND ordinal>=1),
+ operation TEXT NOT NULL CHECK(typeof(operation)='text' AND operation IN ('configure_application','link_grant','disconnect_grant')),
+ principal_ref BLOB NOT NULL CHECK(typeof(principal_ref)='blob' AND length(principal_ref) BETWEEN 1 AND 4096),
+ decision_ref BLOB NOT NULL CHECK(typeof(decision_ref)='blob' AND length(decision_ref) BETWEEN 1 AND 4096),
+ role TEXT CHECK(role IS NULL OR (typeof(role)='text' AND role IN ('broadcaster','bot'))),
+ outcome TEXT NOT NULL CHECK(typeof(outcome)='text' AND outcome IN ('application_configured','grant_linked','grant_replaced','grant_disconnected')),
+ PRIMARY KEY(installation_ref,connector_ref,ordinal),
+ CHECK((operation='configure_application' AND role IS NULL AND outcome='application_configured') OR
+  (operation='link_grant' AND role IS NOT NULL AND outcome IN ('grant_linked','grant_replaced')) OR
+  (operation='disconnect_grant' AND role IS NOT NULL AND outcome='grant_disconnected')))
+```
 
 ## 8. Reader inventory method
 
