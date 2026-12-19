@@ -178,6 +178,69 @@
         "text": "Username"
       }
     },
+    "owner_setup.action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Create owner"
+      }
+    },
+    "owner_setup.code": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Setup code"
+      }
+    },
+    "owner_setup.codes": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Owner created. Write down these recovery codes now; they are shown only once."
+      }
+    },
+    "owner_setup.codes_saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "I have written down the codes"
+      }
+    },
+    "owner_setup.completed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Owner created. Sign in with the new username and password."
+      }
+    },
+    "owner_setup.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Setup did not complete. Sign in if the owner was created, or issue a new code on the server console."
+      }
+    },
+    "owner_setup.no_answer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not answer. The code may already be used: try to sign in, or issue a new code on the server console."
+      }
+    },
+    "owner_setup.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Initial owner setup"
+      }
+    },
+    "owner_setup.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Setup not possible: check the code, or issue a new one on the server console."
+      }
+    },
     "scene.modifier.active.false": {
       "parameters": {},
       "plural": null,

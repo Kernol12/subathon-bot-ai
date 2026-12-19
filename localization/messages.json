@@ -255,6 +255,96 @@
       }
     },
     {
+      "id": "owner_setup.action",
+      "description": "Submit the initial-owner setup form.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Create owner"},
+        "de": {"text": "Eigentümer anlegen"}
+      }
+    },
+    {
+      "id": "owner_setup.code",
+      "description": "Label for the setup code field; the code is issued on the server console.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup code"},
+        "de": {"text": "Einrichtungscode"}
+      }
+    },
+    {
+      "id": "owner_setup.codes",
+      "description": "Initial-owner setup succeeded; the recovery codes below are shown only this once.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Owner created. Write down these recovery codes now; they are shown only once."},
+        "de": {"text": "Eigentümer angelegt. Diese Wiederherstellungscodes jetzt notieren; sie werden nur einmal angezeigt."}
+      }
+    },
+    {
+      "id": "owner_setup.codes_saved",
+      "description": "Confirm that the recovery codes were written down; they are then removed from the screen.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "I have written down the codes"},
+        "de": {"text": "Ich habe die Codes notiert"}
+      }
+    },
+    {
+      "id": "owner_setup.completed",
+      "description": "Initial-owner setup succeeded and the recovery codes were confirmed; sign-in follows.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Owner created. Sign in with the new username and password."},
+        "de": {"text": "Eigentümer angelegt. Mit dem neuen Benutzernamen und Passwort anmelden."}
+      }
+    },
+    {
+      "id": "owner_setup.failed",
+      "description": "An unexpected reply left initial-owner setup unconfirmed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup did not complete. Sign in if the owner was created, or issue a new code on the server console."},
+        "de": {"text": "Die Einrichtung wurde nicht abgeschlossen. Anmelden, falls der Eigentümer angelegt wurde, oder an der Serverkonsole einen neuen Code ausgeben."}
+      }
+    },
+    {
+      "id": "owner_setup.no_answer",
+      "description": "The server did not answer the setup request; the code may already be used.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server did not answer. The code may already be used: try to sign in, or issue a new code on the server console."},
+        "de": {"text": "Der Server hat nicht geantwortet. Der Code ist möglicherweise schon verbraucht: Anmeldung versuchen oder an der Serverkonsole einen neuen Code ausgeben."}
+      }
+    },
+    {
+      "id": "owner_setup.title",
+      "description": "Heading for the initial-owner setup next to local sign-in.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Initial owner setup"},
+        "de": {"text": "Ersteinrichtung des Eigentümers"}
+      }
+    },
+    {
+      "id": "owner_setup.unavailable",
+      "description": "Use the same message for every setup refusal; it names no cause (http-api-owner-setup-v1 §4).",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup not possible: check the code, or issue a new one on the server console."},
+        "de": {"text": "Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben."}
+      }
+    },
+    {
       "id": "scene.modifier.active.false",
       "description": "Known inactive state of the selected modifier instance.",
       "parameters": {},

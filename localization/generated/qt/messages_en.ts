@@ -127,6 +127,51 @@
       <extracomment>Label for the local username field.</extracomment>
       <translation>Username</translation>
     </message>
+    <message id="owner_setup.action">
+      <source>Create owner</source>
+      <extracomment>Submit the initial-owner setup form.</extracomment>
+      <translation>Create owner</translation>
+    </message>
+    <message id="owner_setup.code">
+      <source>Setup code</source>
+      <extracomment>Label for the setup code field; the code is issued on the server console.</extracomment>
+      <translation>Setup code</translation>
+    </message>
+    <message id="owner_setup.codes">
+      <source>Owner created. Write down these recovery codes now; they are shown only once.</source>
+      <extracomment>Initial-owner setup succeeded; the recovery codes below are shown only this once.</extracomment>
+      <translation>Owner created. Write down these recovery codes now; they are shown only once.</translation>
+    </message>
+    <message id="owner_setup.codes_saved">
+      <source>I have written down the codes</source>
+      <extracomment>Confirm that the recovery codes were written down; they are then removed from the screen.</extracomment>
+      <translation>I have written down the codes</translation>
+    </message>
+    <message id="owner_setup.completed">
+      <source>Owner created. Sign in with the new username and password.</source>
+      <extracomment>Initial-owner setup succeeded and the recovery codes were confirmed; sign-in follows.</extracomment>
+      <translation>Owner created. Sign in with the new username and password.</translation>
+    </message>
+    <message id="owner_setup.failed">
+      <source>Setup did not complete. Sign in if the owner was created, or issue a new code on the server console.</source>
+      <extracomment>An unexpected reply left initial-owner setup unconfirmed.</extracomment>
+      <translation>Setup did not complete. Sign in if the owner was created, or issue a new code on the server console.</translation>
+    </message>
+    <message id="owner_setup.no_answer">
+      <source>The server did not answer. The code may already be used: try to sign in, or issue a new code on the server console.</source>
+      <extracomment>The server did not answer the setup request; the code may already be used.</extracomment>
+      <translation>The server did not answer. The code may already be used: try to sign in, or issue a new code on the server console.</translation>
+    </message>
+    <message id="owner_setup.title">
+      <source>Initial owner setup</source>
+      <extracomment>Heading for the initial-owner setup next to local sign-in.</extracomment>
+      <translation>Initial owner setup</translation>
+    </message>
+    <message id="owner_setup.unavailable">
+      <source>Setup not possible: check the code, or issue a new one on the server console.</source>
+      <extracomment>Use the same message for every setup refusal; it names no cause (http-api-owner-setup-v1 §4).</extracomment>
+      <translation>Setup not possible: check the code, or issue a new one on the server console.</translation>
+    </message>
     <message id="scene.modifier.active.false">
       <source>Modifier inactive</source>
       <extracomment>Known inactive state of the selected modifier instance.</extracomment>
