@@ -419,7 +419,7 @@ class StreamElementsHoldTests final : public QObject {
                     g.currency += "C";
                 QVERIFY(direct(f, g).matches(S::limit_exceeded, {}));
                 g.identity = identity("tip-2", "B");
-                QVERIFY(direct(f, g).matches(S::conflict, {}));
+                QVERIFY(direct(f, g).matches(S::conflict, A::conflict));
                 QVERIFY(snapshot(f) == saved);
             }
             Holds f(M::review, false);
@@ -430,7 +430,7 @@ class StreamElementsHoldTests final : public QObject {
                                    &core::ReceiptArrival::modifier_context_ref}) {
                     s.ctx.arrival = early;
                     s.ctx.arrival.*field = ref;
-                    QVERIFY(s.send(giant).matches(S::conflict, {}));
+                    QVERIFY(s.send(giant).matches(S::conflict, A::conflict));
                     QVERIFY(snapshot(f) == before);
                 }
             }
