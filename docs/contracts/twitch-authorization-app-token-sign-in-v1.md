@@ -225,8 +225,9 @@ and the store is available. Budget: 2 requests (client credentials, validate); n
   the ended watermark and is not leased again. Whether Twitch still accepts it is unknown (G-3 #342). This holds
   because an app token carries no authority beyond the client ID and secret it was issued under, which the
   digest binds.
-- G-4 #963: no audit fact is defined for sign-in or the app token (no management unit, §§3–4); audit is not yet
-  durable.
+- G-4 #963: no audit fact is defined for sign-in or the app token (no management unit, §§3–4). The durable
+  management audit (#963, step v29, [twitch-management-audit-v1.md](twitch-management-audit-v1.md) §1) stores one
+  row per management unit only and lists the app token and sign-in as not recorded.
 
 ## 6. Examples
 

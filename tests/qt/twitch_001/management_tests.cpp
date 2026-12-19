@@ -5,6 +5,7 @@
 // grant (C333-UNREAD), and the I4 rows R333I4-2, I333-RETRY (333.50, 333.51) and V333I4-2.
 // State §3-§6, §7; PR §4; C333-V11Q.
 #include "flows.hpp"
+#include <limits>
 
 using namespace twitch_test;
 
@@ -605,6 +606,263 @@ class TwitchManagement : public QObject {
         const auto revoke_event =
             std::size_t(std::ranges::find(h.events, std::string("http:revoke")) - h.events.begin());
         QVERIFY(nth_stage_event(h, committed) < revoke_event);
+    }
+
+    // #963 C2 (twitch-management-audit-v1.md §4 table; 963.4 point 1): each of the four
+    // management mutations reaches the store through stage_management with exactly the table's
+    // context, never through stage(); the one fact follows the committed unit.
+    // AUD01 (X1, A1): first setup: UnitAuthority{S1, configure_application, none, fresh}, no
+    // intent.
+    void AUD01_setup_uses_stage_management() {
+        Harness h;
+        h.auth->start();
+        probe(h);
+        QVERIFY(std::holds_alternative<ApplicationGuidance>(change(h, "cid-A", "sec-1")));
+        QCOMPARE(h.store.management_calls, 1);
+        QCOMPARE(h.store.stage_calls, 0);
+        QCOMPARE(h.store.staged.size(), 1u);
+        QVERIFY(session_unit(h.store.staged[0], Operation::configure_application, std::nullopt,
+                             true, std::nullopt));
+        QCOMPARE(h.store.values.at(Slot::application), application_bytes("cid-A", "sec-1"));
+        QCOMPARE(h.audit.facts.size(), 1u);
+        QCOMPARE(h.audit.facts[0].decision_ref, std::string("unit-1"));
+    }
+    // AUD02 (X2, A4): a credential change that rewrites both grants is one management unit.
+    void AUD02_change_uses_stage_management() {
+        Harness h;
+        h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        h.start_healthy(Slot::bot, bot_u200);
+        ready(h);
+        settle(h);
+        const auto stages = h.store.stage_calls;
+        probe(h);
+        QVERIFY(std::holds_alternative<ApplicationGuidance>(change(h, "cid-A", "sec-2")));
+        QCOMPARE(h.store.management_calls, 1);
+        QCOMPARE(h.store.stage_calls, stages);
+        QVERIFY(session_unit(h.store.staged.back(), Operation::configure_application, std::nullopt,
+                             true, std::nullopt));
+        QCOMPARE(h.store.staged.back().writes.size(), 3u);
+        QCOMPARE(h.audit.facts.size(), 1u);
+    }
+    // AUD03 (X5, X6, A7, A8): a callback stages link_grant with the recorded binding, the role,
+    // no freshness and the recorded intent.
+    void AUD03_link_uses_stage_management_data() {
+        QTest::addColumn<int>("role");
+        QTest::addColumn<int>("intent");
+        QTest::newRow("link_broadcaster") << 1 << 0;
+        QTest::newRow("link_bot") << 2 << 0;
+        QTest::newRow("replace_broadcaster") << 1 << 1;
+    }
+    void AUD03_link_uses_stage_management() {
+        QFETCH(int, role);
+        QFETCH(int, intent);
+        const auto r = static_cast<GrantRole>(role);
+        const auto i = static_cast<AuthorizationIntent>(intent);
+        Harness h;
+        ready(h);
+        settle(h);
+        const auto stages = h.store.stage_calls;
+        const auto state = begin(h, r, i);
+        QVERIFY(!state.empty());
+        QCOMPARE(h.store.management_calls, 0); // begin stages nothing
+        if (r == GrantRole::bot)
+            link_ok(h, "u-200", "[]", "botty");
+        else
+            link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(std::holds_alternative<GrantHealth>(cb(h, state)));
+        QCOMPARE(h.store.management_calls, 1);
+        QCOMPARE(h.store.stage_calls, stages);
+        QVERIFY(session_unit(h.store.staged.back(), Operation::link_grant, r, false, i));
+        QCOMPARE(h.audit.facts.size(), 1u);
+        QCOMPARE(h.audit.facts[0].outcome,
+                 intent == 1 ? AuditOutcome::grant_replaced : AuditOutcome::grant_linked);
+    }
+    // AUD04 (X8, A11): disconnect stages disconnect_grant with S1, the role, no freshness and no
+    // intent, and that unit precedes the revoke request.
+    void AUD04_disconnect_uses_stage_management() {
+        Harness h;
+        h.start_healthy(Slot::bot, bot_u200);
+        ready(h);
+        settle(h);
+        const auto stages = h.store.stage_calls;
+        h.http.reply(Endpoint::revoke, 200, "");
+        QVERIFY(std::holds_alternative<DisconnectReport>(
+            h.auth->disconnect(binding(), GrantRole::bot)));
+        QCOMPARE(h.store.management_calls, 1);
+        QCOMPARE(h.store.stage_calls, stages);
+        QVERIFY(session_unit(h.store.staged.back(), Operation::disconnect_grant, GrantRole::bot,
+                             false, std::nullopt));
+        const auto revoke_event =
+            std::size_t(std::ranges::find(h.events, std::string("http:revoke")) - h.events.begin());
+        QVERIFY(revoke_event < h.events.size());
+        QVERIFY(nth_stage_event(h, h.store.staged.size() - 1) < revoke_event);
+        QCOMPARE(h.audit.facts.size(), 1u);
+    }
+    // AUD05 (X3, X4, X10; A2, A5, A13), control: a resubmitted pair and pre-check refusals stage
+    // no unit of either kind.
+    void AUD05_zero_paths_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("identical_pair") << 0;
+        QTest::newRow("setup_precheck_denied") << 1;
+        QTest::newRow("disconnect_precheck_denied") << 2;
+    }
+    void AUD05_zero_paths() {
+        QFETCH(int, variant);
+        Harness h;
+        h.start_healthy(Slot::bot, bot_u200);
+        ready(h);
+        settle(h);
+        const auto stages = h.store.stage_calls;
+        if (variant > 0)
+            h.authority.sessions["S1"].rights.clear();
+        if (variant < 2) {
+            probe(h);
+            (void)change(h, "cid-A", "sec-1");
+        } else {
+            QVERIFY(refused_with(h.auth->disconnect(binding(), GrantRole::bot), Refusal::denied));
+            QCOMPARE(h.http.count(Endpoint::revoke), 0);
+        }
+        QCOMPARE(h.store.management_calls, 0);
+        QCOMPARE(h.store.stage_calls, stages);
+        QVERIFY(h.audit.facts.empty());
+    }
+    // AUD06 (X7, A9): a link denied in the unit after the exchange: one management unit, denied,
+    // no fact.
+    void AUD06_in_unit_denial() {
+        Harness h;
+        ready(h);
+        settle(h);
+        const auto stages = h.store.stage_calls;
+        const auto state = begin(h, GrantRole::broadcaster);
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        h.store.on_unit_entry = [&h] { h.authority.sessions["S1"].rights.clear(); };
+        QVERIFY(refused_with(cb(h, state), Refusal::denied));
+        QCOMPARE(h.store.management_calls, 1);
+        QCOMPARE(h.store.stage_calls, stages);
+        QCOMPARE(h.store.staged.back().outcome.result, StageResult::denied);
+        QVERIFY(h.audit.facts.empty());
+    }
+    // AUD07 (X18, A17), control: service units (start-up, refresh) stay on stage().
+    void AUD07_service_units_stay_on_stage() {
+        Harness h;
+        near_margin(h);
+        refresh_ok(h, "at-1", "rt-1");
+        turns_until(h, [&] { return refresh_sends(h, "rt-0") >= 1; });
+        settle(h);
+        QVERIFY(h.store.stage_calls >= 1);
+        QCOMPARE(h.store.management_calls, 0);
+        QVERIFY(h.audit.facts.empty());
+    }
+    // AUD08 (X13, M6; 963.4 accepted choice "default GrantStore → not_started"): over a store that
+    // keeps GrantStore's default stage_management, setup is store_failed with no write and no
+    // fact, and a later refresh unit still commits.
+    void AUD08_default_store_fails_closed() {
+        Harness h;
+        h.store.default_management = true;
+        near_margin(h);
+        const auto stored = h.store.values.at(Slot::application);
+        probe(h);
+        QVERIFY(refused_with(change(h, "cid-A", "sec-2"), Refusal::store_failed));
+        QCOMPARE(h.store.management_calls, 1);
+        QCOMPARE(h.store.values.at(Slot::application), stored);
+        QVERIFY(h.audit.facts.empty());
+        refresh_ok(h, "at-1", "rt-1");
+        turns_until(h, [&] { return refresh_sends(h, "rt-0") >= 1; });
+        settle(h);
+        const auto bot = parse_grant(h.store.values.at(Slot::bot));
+        QVERIFY(bot && bot->access == "at-1" && bot->refresh == "rt-1");
+    }
+    // AUD09 (B1-B9; drivability "FS (refused before unit)"), control: management refused before
+    // any unit stages neither kind of unit and records no fact. The refusal kinds themselves are
+    // pinned by the existing setup, callback, management and health rows.
+    void AUD09_refused_before_unit_data() {
+        QTest::addColumn<int>("variant");
+        QTest::newRow("B1_empty_client_id") << 0;
+        QTest::newRow("B1_client_id_257") << 1;
+        QTest::newRow("B1_callback_missing") << 2;
+        QTest::newRow("B2_begin_application_missing") << 3;
+        QTest::newRow("B3_store_unavailable") << 4;
+        QTest::newRow("B4_probe_token_400") << 5;
+        QTest::newRow("B5_probe_other_client") << 6;
+        QTest::newRow("B6_callback_over_bound") << 7;
+        QTest::newRow("B7_unknown_state") << 8;
+        QTest::newRow("B8_bot_is_broadcaster") << 9;
+        QTest::newRow("B9_generation_at_maximum") << 10;
+    }
+    void AUD09_refused_before_unit() {
+        QFETCH(int, variant);
+        Harness h;
+        if (variant == 4)
+            h.store.load_hook = [] { return std::optional(LoadFailure::writer_unavailable); };
+        if (variant == 9)
+            h.start_healthy(Slot::broadcaster, broadcaster_u100);
+        if (variant == 10) {
+            auto g = broadcaster_u100;
+            g.generation = std::numeric_limits<std::uint64_t>::max();
+            h.start_healthy(Slot::broadcaster, g);
+        }
+        if (variant >= 7)
+            ready(h);
+        else
+            h.auth->start();
+        settle(h);
+        const auto stages = h.store.stage_calls;
+        bool refused = false;
+        switch (variant) {
+        case 0:
+            probe(h);
+            refused = std::holds_alternative<Refusal>(change(h, "", "sec-1"));
+            break;
+        case 1:
+            probe(h);
+            refused = std::holds_alternative<Refusal>(change(h, std::string(257, 'a'), "sec-1"));
+            break;
+        case 2:
+            probe(h);
+            refused = std::holds_alternative<Refusal>(
+                h.auth->submit_application(binding(), "cid-A", bytes_of("sec-1"), context(false)));
+            break;
+        case 3:
+            refused = std::holds_alternative<Refusal>(h.auth->begin_authorization(
+                binding(), GrantRole::broadcaster, AuthorizationIntent::link, context()));
+            break;
+        case 4:
+        case 6:
+            probe(h, variant == 6 ? "\"cid-Z\"" : "\"cid-A\"");
+            refused = std::holds_alternative<Refusal>(change(h, "cid-A", "sec-1"));
+            break;
+        case 5:
+            h.http.reply(Endpoint::token, 400, "{}");
+            refused = std::holds_alternative<Refusal>(change(h, "cid-A", "sec-1"));
+            break;
+        case 7: {
+            const auto state = begin(h, GrantRole::broadcaster);
+            refused =
+                std::holds_alternative<Refusal>(cb(h, state, "code=" + std::string(8200, 'c')));
+            break;
+        }
+        case 8:
+            (void)begin(h, GrantRole::broadcaster);
+            refused = std::holds_alternative<Refusal>(cb(h, "synthetic-unknown-state"));
+            break;
+        case 9: {
+            const auto state = begin(h, GrantRole::bot);
+            link_ok(h, "u-100", "[]");
+            refused = std::holds_alternative<Refusal>(cb(h, state));
+            break;
+        }
+        default: {
+            const auto state =
+                begin(h, GrantRole::broadcaster, AuthorizationIntent::replace_account);
+            link_ok(h, "u-100", "[\"chat:read\"]");
+            refused = std::holds_alternative<Refusal>(cb(h, state));
+            break;
+        }
+        }
+        QVERIFY(refused);
+        QCOMPARE(h.store.management_calls, 0);
+        QCOMPARE(h.store.stage_calls, stages);
+        QVERIFY(h.audit.facts.empty());
     }
 };
 

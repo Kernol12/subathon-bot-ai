@@ -2,9 +2,13 @@
 // API-882 (#882): the step v28 rows S1-S4, S6, U1 and U3 of the PR case table
 // (connector-intake-holds-v1.md §1 (d), §4, §5; successor-catalog K17). S5 is the revised-baseline
 // commit itself. Expected values come from the contract and v28_entry.hpp's independently derived
-// literals, never from a run. Stores: the production fresh-store entry on an empty file, and a v27
-// head built outside the writer on an empty v23 store (776.95: build_v24 to build_v27). SQL text,
-// names and version tokens are compared as whole tokens, with near-miss probes.
+// literals, never from a run. Stores: the production fresh-store entry on an empty file, and v27
+// and v28 heads built outside the writer on an empty v23 store (776.95: build_v24 to build_v28).
+// SQL text, names and version tokens are compared as whole tokens, with near-miss probes. K17
+// (#963): the v28 rows follow the production head N (29 since #963) and hold v28 as the fifth
+// entry; the #963 rows M1, M2 and M4 (twitch-management-audit-v1.md §7, Correction C4) pin the
+// v29 tail with twitch_001/v29_entry.hpp's independently derived literals.
+#include "../twitch_001/v29_entry.hpp"
 #include "v28_entry.hpp"
 #include "w1_heads.hpp"
 
@@ -24,6 +28,7 @@
 namespace {
 using namespace storage_035_fixture;
 namespace v28 = api_882_v28;
+namespace v29 = twitch_963_v29;
 namespace core = subathon::core;
 namespace rc = subathon::server::rule_chain_state;
 
@@ -107,6 +112,14 @@ QList<QStringList> without_v28(QList<QStringList> rows) {
 }
 QList<QStringList> only_v28(QList<QStringList> rows) {
     rows.removeIf([](const QStringList &r) { return !v28::v28_table(r[2].mid(2)); });
+    return rows;
+}
+QList<QStringList> without_v29(QList<QStringList> rows) {
+    rows.removeIf([](const QStringList &r) { return v29::v29_table(r[2].mid(2)); });
+    return rows;
+}
+QList<QStringList> only_v29(QList<QStringList> rows) {
+    rows.removeIf([](const QStringList &r) { return !v29::v29_table(r[2].mid(2)); });
     return rows;
 }
 // A name's near misses (suffix, upper case, empty) are no schema object, one assertion each.
@@ -210,11 +223,18 @@ const QString attempts_query =
 class Api882StepTests final : public QObject {
     Q_OBJECT
 
-    s3::DisposableFile empty_v22_, empty_v23_, v27_;
+    s3::DisposableFile empty_v22_, empty_v23_, v27_, v28_;
 
     std::unique_ptr<Store> open_v27() {
         auto s = std::make_unique<Store>();
         v27_.copy_to(s->file);
+        s->open();
+        return s;
+    }
+    // K17 (#963): head-28 coverage through the built v28 store.
+    std::unique_ptr<Store> open_v28() {
+        auto s = std::make_unique<Store>();
+        v28_.copy_to(s->file);
         s->open();
         return s;
     }
@@ -230,19 +250,23 @@ class Api882StepTests final : public QObject {
             acct_012_v26::build_v25(v27_);
             access_001a_v27::build_v26(v27_);
             v28::build_v27(v27_);
+            v27_.copy_to(v28_);
+            v29::build_v28(v28_);
         });
     }
 
-    // S1: the production list holds v24-v28; its last entry is v28 with the #882 ID, the
-    // derived digest and prefix and the four §4 statements byte for byte.
+    // S1: the production list holds v24-v29; its fifth entry is v28 with the #882 ID, the
+    // derived digest and prefix and the four §4 statements byte for byte (index-based since #963;
+    // M1 pins the v29 tail).
     void s1_production_entry_is_v28() {
         row([] {
             const auto &entries = production().entries;
-            require(entries.size() == 5, "The production list holds v24, v25, v26, v27 and v28");
-            const auto &e = entries.back();
-            require(e.version == 28, "The last entry is version 28");
-            require(e.version != 27, "Near miss: the last entry is not version 27");
-            require(e.version != 29, "Near miss: the last entry is not version 29");
+            require(entries.size() == 6,
+                    "The production list holds v24, v25, v26, v27, v28 and v29");
+            const auto &e = entries[4];
+            require(e.version == 28, "The fifth entry is version 28");
+            require(e.version != 27, "Near miss: the fifth entry is not version 27");
+            require(e.version != 29, "Near miss: the fifth entry is not version 29");
             const auto id = q(e.id);
             require(id == q(v28::id), "The entry ID is connector-intake-holds-v1");
             require(id != q(v28::id) + "_x", "Near miss: the ID is not the suffixed ID");
@@ -257,17 +281,18 @@ class Api882StepTests final : public QObject {
         });
     }
 
-    // S2: the fresh store reaches 28 with history 1-28 and seven new objects: the two §4 tables
-    // and two named indexes with their statements as stored SQL, and three autoindexes.
+    // S2: the fresh store reaches N (29 since #963) with history 1-N and the seven v28 objects:
+    // the two §4 tables and two named indexes with their statements as stored SQL, and three
+    // autoindexes.
     void s2_fresh_store_at_28() {
         row([] {
             Store s;
             const auto result = fresh(s);
             require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 28 && result.report->applied == 28,
-                    "The fresh-store entry takes the empty file to head 28 with 28 applied");
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 29), v28::history28(),
-                            "History rows 1-28, row 28 the #882 ID and digest, no row 29");
+                        result.report->version == 29 && result.report->applied == 29,
+                    "The fresh-store entry takes the empty file to head 29 with 29 applied");
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 30), v29::history29(),
+                            "History rows 1-29, row 28 the #882 ID and digest, no row 30");
             Raw raw(s.path());
             const QList<std::pair<std::string_view, std::string_view>> named{
                 {v28::tables[0], v28::statements[0]},
@@ -297,15 +322,15 @@ class Api882StepTests final : public QObject {
         });
     }
 
-    // S3: W1, the clock initial staging, is admitted on an empty fresh store at 28 (1296.1 (b),
-    // CD-2: through routed_successor).
+    // S3: W1, the clock initial staging, is admitted on an empty fresh store at N (29 since #963;
+    // 1296.1 (b), CD-2: through routed_successor).
     void s3_w1_on_fresh_28() {
         row([] {
             Store s;
             const auto result = fresh(s);
             require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 28,
-                    "The fresh store is at head 28");
+                        result.report->version == 29,
+                    "The fresh store is at head 29");
             s.open();
             in_session(s.writer, [](const auto &session) {
                 fresh_head_fixture::initial(
@@ -322,20 +347,29 @@ class Api882StepTests final : public QObject {
         });
     }
 
-    // S4: the exact-head gates hold at 28 as at 27 (§5 R2, R7-R13, R17-R18, CD-1).
+    // S4: the exact-head gates hold at a built 28 as at 27 (§5 R2, R7-R13, R17-R18, CD-1), and
+    // M4 (#963 §7 "Witness and routing", §8): they hold at the fresh N = 29 too, where the
+    // RULES-007 host starts.
     void s4_exact_head_gates_at_28() {
-        row([] {
-            Store s;
-            (void)fresh(s);
-            s.open();
-            require(head(s.writer) == 28, "The fresh store is at head 28");
-            const auto at28 = gates(s.writer);
+        row([this] {
+            const auto built = open_v28();
+            require(head(built->writer) == 28, "The built v28 store is at head 28");
+            const auto at28 = gates(built->writer);
             require(at28.routed, "routed_successor holds at 28");
             require(at28.rate_sync, "rate_sync_relation holds at 28");
             require(at28.carriers, "settlement_carriers holds at 28");
+            s3::shutdown_writer(built->writer);
+            Store s;
+            (void)fresh(s);
+            s.open();
+            require(head(s.writer) == 29, "The fresh store is at head 29");
+            const auto at29 = gates(s.writer);
+            require(at29.routed, "routed_successor holds at 29");
+            require(at29.rate_sync, "rate_sync_relation holds at 29");
+            require(at29.carriers, "settlement_carriers holds at 29");
             const auto started = host_start(s.writer);
             require(started == rc::ChainRefusal::none,
-                    QString("RULES-007 start() at 28 answers none (got %1)")
+                    QString("RULES-007 start() at 29 answers none (got %1)")
                         .arg(static_cast<int>(started)));
             s3::shutdown_writer(s.writer);
         });
@@ -364,15 +398,16 @@ class Api882StepTests final : public QObject {
                        [&](auto done) { return Fixture::enqueue(forged.writer, {}, done); });
                 s3::shutdown_writer(forged.writer);
             }
+            // K17 (#963): the list now ends at 29, so the row one past it is 30, on the sealed v28
+            // and v29 objects and history rows.
             Store past;
-            v27_.copy_to(past.file);
+            v28_.copy_to(past.file);
             {
                 Raw raw(past.path());
-                for (const auto statement : v28::statements)
-                    require(raw.exec(q(statement)), "Apply one v28 statement");
+                require(raw.exec(q(v29::statement)), "Apply the v29 statement");
             }
-            seed(past.path(), 28, q(v28::id), QByteArray(v28::digest.data()));
-            seed(past.path(), 29, "successor-past-list-v1", QByteArray(64, 'a'));
+            seed(past.path(), 29, q(v29::id), QByteArray(v29::digest.data()));
+            seed(past.path(), 30, "successor-past-list-v1", QByteArray(64, 'a'));
             past.open();
             refuse(past.path(),
                    {StorageError::invalid_options, MigrationReason::unsupported_version},
@@ -382,8 +417,9 @@ class Api882StepTests final : public QObject {
     }
 
     // U1 (§4 l.219-220, H10): a v27 store with two support receipts sharing a payment
-    // reference advances once to 28 with zero rows in both new tables; every existing object
-    // and row keeps its bytes. U3: the shipped receipt reader then reads each receipt as written.
+    // reference advances to N (29 since #963, the v28 and v29 entries) with zero rows in both v28
+    // tables and the v29 table; every existing object and row keeps its bytes. U3: the shipped
+    // receipt reader then reads each receipt as written.
     void u1_upgrade_adds_empty_tables() {
         row([this] {
             const auto s = open_v27();
@@ -401,8 +437,8 @@ class Api882StepTests final : public QObject {
                     "Precondition: two pre-upgrade receipts, one attempt each");
             const auto result = advance(s->writer);
             require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 28 && result.report->applied == 1,
-                    "The v27 store advances to 28, applying one entry");
+                        result.report->version == 29 && result.report->applied == 2,
+                    "The v27 store advances to 29, applying the v28 and v29 entries");
             Raw raw(s->path());
             require(raw.rows("SELECT count(*) FROM subathon_intake_holds") ==
                         QList<QStringList>{{"i:0"}},
@@ -415,8 +451,13 @@ class Api882StepTests final : public QObject {
             require(raw.rows(attempts_query) == attempts_before,
                     "Every attempt row keeps its bytes");
             const auto after = catalog(s->path());
-            require(without_v28(after) == schema_before, "Every v27 schema object keeps its bytes");
+            require(without_v29(without_v28(after)) == schema_before,
+                    "Every v27 schema object keeps its bytes");
             require(only_v28(after).size() == v28::objects, "The seven v28 objects were added");
+            require(only_v29(after).size() == v29::objects, "The two v29 objects were added");
+            require(raw.rows("SELECT count(*) FROM subathon_twitch_management_audit") ==
+                        QList<QStringList>{{"i:0"}},
+                    "The upgrade writes no audit row");
         });
     }
 
@@ -426,10 +467,10 @@ class Api882StepTests final : public QObject {
             seed_legacy(s->writer);
             const auto result = advance(s->writer);
             require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 28,
-                    "The v27 store advances to 28");
+                        result.report->version == 29,
+                    "The v27 store advances to 29");
             s->open();
-            require(head(s->writer) == 28, "The reopened store is at head 28");
+            require(head(s->writer) == 29, "The reopened store is at head 29");
             for (const auto *id : {"P1", "P2"}) {
                 const auto input = legacy(id);
                 std::optional<core::ReceiptRecord> found;
@@ -450,6 +491,138 @@ class Api882StepTests final : public QObject {
             require(at28.routed && at28.rate_sync && at28.carriers,
                     "The exact-head gates hold on the upgraded store");
             s3::shutdown_writer(s->writer);
+        });
+    }
+
+    // M1 (#963 §7, Correction C4; K17): the production list's last entry is v29 with the #963
+    // ID, the derived digest and prefix and the C4 statement byte for byte, and the list carries
+    // the derived v29 seal and fresh allowance (storage_035 E01 and X06 recompute both).
+    void m1_production_entry_is_v29() {
+        row([] {
+            const auto &entries = production().entries;
+            require(entries.size() == 6,
+                    "The production list holds v24, v25, v26, v27, v28 and v29");
+            const auto &e = entries.back();
+            require(e.version == 29, "The last entry is version 29");
+            require(e.version != 28, "Near miss: the last entry is not version 28");
+            require(e.version != 30, "Near miss: the last entry is not version 30");
+            const auto id = q(e.id);
+            require(id == q(v29::id), "The entry ID is twitch-management-audit-v1");
+            require(id != q(v29::id) + "_x", "Near miss: the ID is not the suffixed ID");
+            require(id != q(v29::id).toUpper(), "Near miss: the ID is not the upper-case ID");
+            require(!id.isEmpty(), "Near miss: the ID is not empty");
+            require(q(e.step_sha256_hex) == q(v29::digest), "The step digest is the derived one");
+            require(q(e.prefix_sha256_hex) == q(v29::prefix), "The prefix is the derived one");
+            require(e.statements.size() == 1, "The entry has the one C4 statement");
+            require(q(e.statements[0]) == q(v29::statement),
+                    "The statement is C4's, byte for byte");
+            const auto &m = production().sealed.migration;
+            const auto &a = production().sealed.allowance;
+            const auto &ms = v29::seal.migration;
+            const auto &as = v29::seal.allowance;
+            require(m.versions == ms.versions && m.id_bytes == ms.id_bytes &&
+                        m.schema_objects == ms.schema_objects &&
+                        m.manifest_utf8_bytes == ms.manifest_utf8_bytes,
+                    "The sealed limits are {29, 55, 366, 3,191,318}");
+            require(a.statements == as.statements &&
+                        a.statement_utf8_bytes == as.statement_utf8_bytes &&
+                        a.result_rows == as.result_rows &&
+                        a.result_value_bytes == as.result_value_bytes,
+                    "The sealed allowance is {57, 3,564, 2,786, 3,187,046}");
+            const auto &f = production().fresh;
+            require(f && f->statements == v29::fresh.statements &&
+                        f->statement_utf8_bytes == v29::fresh.statement_utf8_bytes &&
+                        f->result_rows == v29::fresh.result_rows &&
+                        f->result_value_bytes == v29::fresh.result_value_bytes,
+                    "The fresh allowance is {220, 8,804, 400, 431,033}");
+        });
+    }
+
+    // M2 (#963 §7 "Fresh stores and advance", X20): the fresh store at 29 holds the empty audit
+    // relation with C4 as its stored SQL and its key's autoindex with NULL SQL, two objects.
+    void m2_fresh_store_at_29() {
+        row([] {
+            Store s;
+            const auto result = fresh(s);
+            require(result.reason == MigrationReason::none && result.report &&
+                        result.report->version == 29 && result.report->applied == 29,
+                    "The fresh-store entry takes the empty file to head 29 with 29 applied");
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 30), v29::history29(),
+                            "History rows 1-29, row 29 the #963 ID and digest, no row 30");
+            Raw raw(s.path());
+            require(raw.rows("SELECT type,tbl_name,sql FROM sqlite_schema WHERE name='" +
+                             q(v29::table) + "'") ==
+                        QList<QStringList>{{"t:table", "t:" + q(v29::table), lit(v29::statement)}},
+                    "The audit relation stores the C4 statement byte for byte");
+            name_probes(raw, q(v29::table));
+            require(raw.rows("SELECT type,tbl_name,sql FROM sqlite_schema WHERE name='" +
+                             q(v29::autoindex) + "'") ==
+                        QList<QStringList>{{"t:index", "t:" + q(v29::table), "null"}},
+                    "The key's autoindex has NULL SQL");
+            name_probes(raw, q(v29::autoindex));
+            require(only_v29(catalog(s.path())).size() == v29::objects,
+                    "Two schema objects belong to the audit relation");
+            require(raw.rows("SELECT count(*) FROM subathon_twitch_management_audit") ==
+                        QList<QStringList>{{"i:0"}},
+                    "The fresh relation is empty");
+        });
+    }
+
+    // M2 (X20): a populated built v28 store advances once to 29; every v28 object and row keeps
+    // its bytes, the relation is empty, and the reopened store verifies 29 with history 1-29.
+    void m2_v28_advances_to_29() {
+        row([this] {
+            const auto s = open_v28();
+            seed_legacy(s->writer);
+            const auto schema_before = catalog(s->path());
+            QList<QStringList> receipts_before;
+            {
+                Raw raw(s->path());
+                receipts_before = raw.rows(receipts_query);
+            }
+            require(receipts_before.size() == 2, "Precondition: two pre-upgrade receipts");
+            const auto result = advance(s->writer);
+            require(result.reason == MigrationReason::none && result.report &&
+                        result.report->version == 29 && result.report->applied == 1,
+                    "The v28 store advances to 29, applying one entry");
+            {
+                Raw raw(s->path());
+                require(raw.rows("SELECT count(*) FROM subathon_twitch_management_audit") ==
+                            QList<QStringList>{{"i:0"}},
+                        "The upgrade writes no audit row");
+                require(raw.rows(receipts_query) == receipts_before,
+                        "Every receipt row keeps its bytes");
+            }
+            const auto after = catalog(s->path());
+            require(without_v29(after) == schema_before, "Every v28 schema object keeps its bytes");
+            require(only_v29(after).size() == v29::objects, "The two v29 objects were added");
+            s->open();
+            require(head(s->writer) == 29, "The reopened store is at head 29");
+            s3::shutdown_writer(s->writer);
+            s3::expect_rows(s3::read_stopped(s->file, s3::select_history, 30), v29::history29(),
+                            "History rows 1-29 after the advance, no row 30");
+        });
+    }
+
+    // M2 (§7, catalog §5 R1): a v29 history row whose digest is not the derived one, on the v29
+    // objects, is catalog_mismatch (S6 moves the one-past-the-list row to 30).
+    void m2_forged_v29_row() {
+        row([this] {
+            Store forged;
+            v28_.copy_to(forged.file);
+            {
+                Raw raw(forged.path());
+                require(raw.exec(q(v29::statement)), "Apply the v29 statement");
+                require(raw.exec(QString("INSERT INTO subathon_migration_history(version,"
+                                         "migration_id,content_sha256) VALUES (29,'%1',X'%2')")
+                                     .arg(q(v29::id), QString::fromLatin1(v28::digest.data()))),
+                        "Seed a forged v29 history row on the stopped store");
+            }
+            forged.open();
+            refuse(forged.path(),
+                   {StorageError::invalid_options, MigrationReason::catalog_mismatch},
+                   [&](auto done) { return Fixture::enqueue(forged.writer, {}, done); });
+            s3::shutdown_writer(forged.writer);
         });
     }
 };

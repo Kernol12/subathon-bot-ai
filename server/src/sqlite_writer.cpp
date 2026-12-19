@@ -1722,6 +1722,13 @@ bool detail::CatalogWriterAccess::verified_v28(const SqliteWorkSession &session)
                           api882_v28_identity);
 }
 
+// #963: the exact v29 witness, the verified head's list entry carries the ID and step digest of
+// twitch963_v29_identity.
+bool detail::CatalogWriterAccess::verified_v29(const SqliteWorkSession &session) {
+    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
+                          twitch963_v29_identity);
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

@@ -4,8 +4,8 @@
 implementation stages. Numbered clarifications of contract r11 (PR #960 §2 and
 [the state contract](twitch-authorization-state-v1.md)), decided by advisors 333.29 to 333.53. Each one makes an
 implied header entry, or a case that the contract leaves unmapped, explicit. C333-UNREAD and C333-UNLOADED each
-add one header value, `ApplicationState::unreadable` and `ApplicationState::unknown`. The last section lists the
-numbered corrections of the contract texts.
+add one header value, `ApplicationState::unreadable` and `ApplicationState::unknown`. The last two sections list the
+numbered corrections of the contract texts: #333's (1–9) and #963's (C1–C3, owner item DZ).
 
 ## C333-REG: registered scopes per consumer
 
@@ -21,6 +21,10 @@ instead of a bare `StageResult`, so the audit fact's `decision_ref` comes from t
 R333-P3, advisor 333.29; state §3: the pre-check "only avoids needless I/O").
 
 `decision` is present exactly when a management unit with an authority check returns `committed`; it is absent for loads, for units without authority, and for every non-`committed` result. A `committed` management unit without a decision is a protocol-error completion and maps to `writer_terminal` (§3 matrix), because the service could not emit a correct audit fact.
+
+*Correction C2 (owner item DZ, #963 comment 7858987159):* `GrantStore::stage_management` returns the same
+`StageOutcome` under the same rule. A session unit's decision comes from its `UnitAuthority`; a console unit has no
+authority check and carries no decision.
 
 ## C333-CB: `submit_application` takes the setup context
 
@@ -78,6 +82,10 @@ without its construction or its calling thread.
 - **A call on the owner thread** admits no unit (it could only wait for itself) and returns `writer_terminal`
   (loads: `writer_terminal`), under the matrix's protocol-error row.
 - The writer, the key and the authority port outlive the adapter.
+- *Correction C2 (owner item DZ, #963 comment 7858987159):* the adapter also implements `stage_management`, with
+  the same threads and the same unit plus the audit-head check and the audit row of
+  [twitch-management-audit-v1.md](twitch-management-audit-v1.md) §4–§5, scoped by its `installation_ref` and
+  `connector_ref`.
 
 ## C333-ORDER: authority before a stale guard
 
@@ -202,3 +210,28 @@ Numbered for the review packets. Each quotes the old and the new text.
    C333-EMPTY, advisors 333.29–333.53)". This file's preamble, old: "decided by advisors 333.29 to 333.47". New:
    "decided by advisors 333.29 to 333.53". I4 should have applied this correction: it was the first I-PR to edit this
    file after I3 carried it; I5 applies it (333.53).
+
+## Corrections by #963 (durable management audit)
+
+Owner item DZ, answered "DZ: 1 A. 2 A. 3 A." and recorded in advisor decision 963.2 (#963 comment 7858987159). The
+storage they govern is [twitch-management-audit-v1.md](twitch-management-audit-v1.md). Each is applied in place.
+
+- **C1 (DZ 1 A): the row commits with the credentials.** State §3 "Audit" gains the paragraph "*Correction C1 …*":
+  the emitted fact stays clean-only; the durable row is written in the same transaction as the credential writes, so
+  a landed COMMIT holds both and a rollback neither; no second insert and no replay; "no audit" in an example means
+  no emitted fact. Old text: the "Audit" paragraph alone, unchanged.
+- **C2 (DZ 2 A): one management staging call.** State §3 "Units" gains the paragraph "*Correction C2 …*", and
+  C333-STAGE and C333-ADAPTER above each gain one C2 sentence. Old: "A write is `GrantStore::stage(guards, writes,
+  authority)`" for every unit. New: every management unit, session or console, goes through
+  `GrantStore::stage_management` with a typed `ManagementContext`; the store derives the row's references; the
+  `AuditPort` fact stays separate; `stage` keeps its contract for service units and component controls. Header:
+  `ConsoleUnit`, `ManagementContext` and `GrantStore::stage_management` (default `not_started`) in
+  `twitch_authorization.hpp`, the override in `detail/twitch_sqlite_grant_store.hpp`; no existing signature changes.
+- **C3 (DZ 3 A): refusal before any change.** State §3 "Management units" gains the paragraph "*Correction C3 …*". Old:
+  the four refusing results only. New: a missing audit capability or an out-of-shape context, decision or row is
+  refused before anything changes, through the existing matrix as the audit contract §5 maps it; no truncation and no
+  client text.
+- **C4 (963.6, #963 comment 7859250867): the v29 statement.** [The audit contract](twitch-management-audit-v1.md) §7
+  gains "*Correction C4 …*" with the exact `CREATE TABLE subathon_twitch_management_audit` statement. Old: "no SQL
+  text here" and the statement left to the implementation commit. New: the statement is contract text, and the
+  K17 values are derived from it.

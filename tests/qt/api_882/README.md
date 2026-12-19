@@ -21,7 +21,7 @@ ctest --preset sqlite-reference-capture-debug -L api-882
 | File | Rows |
 | --- | --- |
 | `v28_entry.hpp` | The §4 statements as independent literals, the v28 digest, prefix and sealed and fresh budgets (derived by script from the contract text, not from the code) |
-| `step_tests.cpp` | Step v28: S1–S4, S6 (catalog entry, fresh store, W1, head gates, forged row, one past the list), U1 and U3 (upgrade of a v27 store) |
+| `step_tests.cpp` | Step v28: S1–S4, S6 (catalog entry, fresh store, W1, head gates, forged row, one past the list), U1 and U3 (upgrade of a v27 store); since #963 they follow head N = 29, and the #963 rows M1 and M2 pin the v29 tail (`../twitch_001/v29_entry.hpp`) |
 | `fixture.hpp` | api_006's intake fixture on the production fresh head (`Holds`; `Holds::Below` keeps api_006's default store below 28), whole-row builders for both tables, storage-level managed arrivals (api_036 shape), lanes, catch-up, seeding |
 | `repeat_tests.cpp` | Half 1: R1–R16, E3, E8, E10–E13b, E17, E18, K1, U2; B2 |
 | `overflow_tests.cpp` | Half 2: O1–O15c, C1–C4, E9, E13, E14a–E14i; B3 |
@@ -62,7 +62,7 @@ Provisional readings (882.10): each is a named review check and changes no expec
 - L6: the cut moved past I is O's profile answering `BeforeCut` (the #1348 outside-profile seam).
 - U2 (accepted by 882.10): the pre-upgrade receipt P is written through
   `SqliteReceiptRepository` on the intake fixture's store, so P has no registry row. That is
-  the post-upgrade state U1 pins: `step_tests.cpp:384` upgrades a real v27 store with such
-  receipts to v28 and requires zero rows in both new tables.
+  the post-upgrade state U1 pins: `step_tests.cpp:419` upgrades a real v27 store with such
+  receipts to v29 (since #963) and requires zero rows in both v28 tables and the v29 table.
 - P3, P7, P12: G's identity uses the storage-level namespace so a managed arrival can name it;
   P12's managed arrival carries the fixture's ordinary amount.

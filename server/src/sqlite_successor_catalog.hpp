@@ -60,6 +60,11 @@ inline constexpr SuccessorIdentity access001a_v27_identity{
 inline constexpr SuccessorIdentity api882_v28_identity{
     28, "connector-intake-holds-v1",
     "37393d14150f9891ec0418a2af4301499e0b6be9139cabe2a63dfa36191976f4"};
+// TWITCH management audit (#963): the v29 entry, docs/contracts/twitch-management-audit-v1.md §7
+// (Correction C4, 963.6).
+inline constexpr SuccessorIdentity twitch963_v29_identity{
+    29, "twitch-management-audit-v1",
+    "4e1a959ba1c7e9f2105d4e6a2c0ece79e862fa89729f7675e1ff572af497ec4d"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.

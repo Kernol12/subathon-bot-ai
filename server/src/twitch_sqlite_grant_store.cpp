@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // TWITCH-001 (#333): the #270-backed GrantStore of state contract §3 and the clarifications
-// C333-ADAPTER, -STAGE, -WB, -ADM, -FENCE, -ORDER, -AEAD and -PUT. Each stage() or load() call
-// runs at most one writer unit on the writer's owner thread (exactly one when admitted), through
-// the #270 repository, and blocks the calling (authorization) thread until the call is released.
-// The writer's result is read only through detail::classify_completion and
-// classify_admission_refusal.
+// C333-ADAPTER, -STAGE, -WB, -ADM, -FENCE, -ORDER, -AEAD and -PUT. Each stage(),
+// stage_management() or load() call runs at most one writer unit on the writer's owner thread
+// (exactly one when admitted), through the #270 repository, and blocks the calling
+// (authorization) thread until the call is released. The writer's result is read only through
+// detail::classify_completion and classify_admission_refusal. #963: stage_management() also
+// writes the unit's durable audit row (docs/contracts/twitch-management-audit-v1.md).
+#include "sqlite_migration_inspection.hpp"
 #include <QMetaObject>
 #include <QObject>
 #include <QThread>
 #include <algorithm>
 #include <condition_variable>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <subathon/server/detail/twitch_sqlite_grant_store.hpp>
@@ -101,6 +104,71 @@ class StagePutRefused final : public std::runtime_error {
   public:
     StagePutRefused() : std::runtime_error("credential stage_put refused") {}
 };
+
+// #963 management-audit §4 step 4: an in-unit decision out of shape ends the unit with a work
+// exception before any write (writer_terminal).
+class DecisionOutOfShape final : public std::runtime_error {
+  public:
+    DecisionOutOfShape() : std::runtime_error("management decision out of shape") {}
+};
+
+// management-audit §2 bound: nonempty and at most 4096 bytes, compared as exact bytes.
+bool bounded_ref(std::string_view ref) { return !ref.empty() && ref.size() <= 4096; }
+
+// management-audit §3 tags: the contract's fixed ASCII strings, never the numeric values.
+struct AuditShape {
+    std::string_view operation;
+    std::optional<std::string_view> role;
+    std::string_view outcome;
+};
+
+// management-audit §3 table and console rule, §4 step 0: the row that a context's operation, role
+// and intent stand for, or nullopt when they form no allowed row (a value no enumerator names
+// included). A console unit is allowed only for configure_application and the broadcaster link.
+std::optional<AuditShape> audit_shape(Operation operation, std::optional<GrantRole> role,
+                                      std::optional<AuthorizationIntent> intent, bool console) {
+    std::optional<std::string_view> role_tag;
+    if (role) {
+        if (*role == GrantRole::broadcaster)
+            role_tag = "broadcaster";
+        else if (*role == GrantRole::bot)
+            role_tag = "bot";
+        else
+            return std::nullopt;
+    }
+    switch (operation) {
+    case Operation::configure_application:
+        if (role || intent)
+            return std::nullopt;
+        return AuditShape{"configure_application", std::nullopt, "application_configured"};
+    case Operation::link_grant:
+        if (!role || !intent || (console && *role != GrantRole::broadcaster))
+            return std::nullopt;
+        if (*intent == AuthorizationIntent::link)
+            return AuditShape{"link_grant", role_tag, "grant_linked"};
+        if (*intent == AuthorizationIntent::replace_account)
+            return AuditShape{"link_grant", role_tag, "grant_replaced"};
+        return std::nullopt;
+    case Operation::disconnect_grant:
+        if (console || !role || intent)
+            return std::nullopt;
+        return AuditShape{"disconnect_grant", role_tag, "grant_disconnected"};
+    }
+    return std::nullopt;
+}
+
+// management-audit §4 step 4: the in-unit decision names the unit's binding (account and
+// session), operation and role, and its account_ref and decision_ref meet the §2 bound and are
+// neither console constant (§3 collision rule).
+bool decision_in_shape(const ManagementDecision &d, const UnitAuthority &unit) {
+    const auto console_constant = [](std::string_view ref) {
+        return ref == console_principal_ref || ref == console_decision_ref;
+    };
+    return d.operation == unit.operation && d.role == unit.role &&
+           d.account_ref == unit.binding.account_ref && d.session_ref == unit.binding.session_ref &&
+           bounded_ref(d.account_ref) && bounded_ref(d.decision_ref) &&
+           !console_constant(d.account_ref) && !console_constant(d.decision_ref);
+}
 } // namespace
 
 struct SqliteGrantStore::State {
@@ -289,5 +357,128 @@ LoadResult SqliteGrantStore::load(std::span<const Slot> wanted) {
     if (pending->outcome.load)
         return *pending->outcome.load;
     return std::move(pending->records);
+}
+
+// #963 (management-audit §4 steps 0-9, §5; C1-C3). Step 0 runs on the calling thread before any
+// unit; steps 1-9 are one writer unit, so the credential writes and the audit row commit together
+// or not at all. The row is derived here: the adapter's scope, the next ordinal of that scope,
+// the context's operation, role and intent, and the in-unit decision's references (a console
+// unit: the two console constants). There is no second insert and no replay.
+StageOutcome SqliteGrantStore::stage_management(std::span<const SlotGuard> guards,
+                                                std::span<const SlotWrite> writes,
+                                                const ManagementContext &context) {
+    auto &state = *state_;
+    // Step 0: stage()'s caller errors, the §3 shape of the context and the §2 bound of the
+    // adapter's scope references, all before any unit (writer_terminal, as R333I1-2).
+    const auto unnamed = [](auto &&item) { return !slot_ref(item.slot); };
+    const auto *session_unit = std::get_if<UnitAuthority>(&context.unit);
+    const auto *console_unit = std::get_if<ConsoleUnit>(&context.unit);
+    const auto operation = session_unit ? session_unit->operation : console_unit->operation;
+    const auto role = session_unit ? session_unit->role : console_unit->role;
+    const auto row = audit_shape(operation, role, context.intent, console_unit != nullptr);
+    if (state.on_owner_thread() || std::ranges::any_of(guards, unnamed) ||
+        std::ranges::any_of(writes, unnamed) ||
+        std::ranges::any_of(writes, [](const SlotWrite &w) { return w.bytes.empty(); }) || !row ||
+        !bounded_ref(state.installation_ref) || !bounded_ref(state.connector_ref))
+        return {StageResult::writer_terminal, std::nullopt};
+
+    auto pending = std::make_shared<Pending>();
+    // The caller blocks until completion, so the spans and `session_unit` outlive the unit.
+    auto work = [&state, pending, guards, writes, session_unit, row](SqliteWorkContext unit) {
+        const auto session = unit.begin();
+        // Step 1: the audit head. Below the exact v29 head the relation may be absent: the unit
+        // rolls back before any statement (963.4 accepted choice).
+        if (!server::detail::CatalogWriterAccess::verified_v29(session)) {
+            session.rollback();
+            return QVariant(1);
+        }
+        const CredentialRepository repository(session, state.key);
+        // Step 2: the guards, exactly as stage() (C333-AEAD).
+        bool differs = false;
+        for (const auto &guard : guards) {
+            const auto loaded = repository.load(state.scope(guard.slot));
+            if (const auto *value = std::get_if<CredentialValue>(&loaded))
+                differs =
+                    differs || !guard.bytes || !std::ranges::equal(value->bytes(), *guard.bytes);
+            else if (std::holds_alternative<CredentialMissing>(loaded))
+                differs = differs || guard.bytes.has_value();
+            else
+                differs = true;
+        }
+        // Step 3: the in-unit authority of a session unit; denied wins over stale (C333-ORDER).
+        // A console unit makes no call.
+        if (session_unit) {
+            pending->decision =
+                state.authority.in_unit(session, session_unit->binding, session_unit->operation,
+                                        session_unit->role, session_unit->require_fresh);
+            if (!pending->decision) {
+                pending->logical = detail::UnitLogical::denied;
+                session.commit();
+                return QVariant(1);
+            }
+            // Step 4: the decision names this binding, operation and role, and its references
+            // meet the §2 bound and the §3 collision rule; otherwise a work exception.
+            if (!decision_in_shape(*pending->decision, *session_unit)) {
+                pending->decision.reset();
+                throw DecisionOutOfShape();
+            }
+        }
+        // Step 5: stale.
+        if (differs) {
+            pending->logical = detail::UnitLogical::stale;
+            session.commit();
+            return QVariant(1);
+        }
+        // Step 6: the scope's next ordinal; at the maximum the unit rolls back (never wraps).
+        const auto inst = QByteArray::fromStdString(state.installation_ref);
+        const auto conn = QByteArray::fromStdString(state.connector_ref);
+        const auto highest =
+            session.execute({"SELECT max(ordinal) FROM main.subathon_twitch_management_audit "
+                             "WHERE installation_ref=? AND connector_ref=?",
+                             {inst, conn}});
+        const auto &top = highest.front().front();
+        if (!top.isNull() && top.toLongLong() == std::numeric_limits<qint64>::max()) {
+            session.rollback();
+            return QVariant(1);
+        }
+        const qint64 ordinal = top.isNull() ? 1 : top.toLongLong() + 1;
+        // Step 7: the writes, exactly as stage() (C333-PUT).
+        for (const auto &write : writes) {
+            const auto put = repository.stage_put(state.scope(write.slot), write.bytes);
+            if (const auto *error = std::get_if<CredentialError>(&put)) {
+                if (*error != CredentialError::resource_limit)
+                    throw StagePutRefused();
+                session.rollback();
+                return QVariant(1);
+            }
+        }
+        // Step 8: the row. A statement or constraint error, a key collision included, propagates
+        // as SqliteWorkFailure and the writer rolls the whole unit back.
+        const auto principal =
+            session_unit ? pending->decision->account_ref : std::string(console_principal_ref);
+        const auto decision =
+            session_unit ? pending->decision->decision_ref : std::string(console_decision_ref);
+        (void)session.execute(
+            {"INSERT INTO main.subathon_twitch_management_audit(installation_ref,connector_ref,"
+             "ordinal,operation,principal_ref,decision_ref,role,outcome) VALUES(?,?,?,?,?,?,?,?)",
+             {inst, conn, ordinal, QString::fromLatin1(row->operation),
+              QByteArray::fromStdString(principal), QByteArray::fromStdString(decision),
+              row->role ? QVariant(QString::fromLatin1(*row->role))
+                        : QVariant(QMetaType::fromType<QString>()),
+              QString::fromLatin1(row->outcome)}});
+        // Step 9.
+        pending->logical = detail::UnitLogical::committed;
+        session.commit();
+        return QVariant(1);
+    };
+    state.run(pending, std::move(work), [pending, session_unit](const SqliteWorkResult &result) {
+        pending->outcome = detail::classify_completion(result, pending->logical);
+        // C333-STAGE: a committed session unit carries its in-unit decision.
+        if (pending->outcome.stage == StageResult::committed && session_unit && !pending->decision)
+            pending->outcome = terminal;
+    });
+    if (pending->outcome.stage == StageResult::committed && session_unit)
+        return {StageResult::committed, std::move(pending->decision)};
+    return {pending->outcome.stage, std::nullopt};
 }
 } // namespace subathon::server::twitch

@@ -258,6 +258,30 @@ constexpr V23SchemaObject v28_objects[]{
     {"index", "sqlite_autoindex_subathon_intake_payment_keys_1", "subathon_intake_payment_keys", std::nullopt},
 };
 // clang-format on
+
+// v29, #963: docs/contracts/twitch-management-audit-v1.md §7, the Correction C4 statement byte for
+// byte (963.6): the management audit relation and its primary-key autoindex.
+// clang-format off
+constexpr std::string_view v29_statements[]{
+    R"sql(CREATE TABLE subathon_twitch_management_audit(
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ connector_ref BLOB NOT NULL CHECK(typeof(connector_ref)='blob' AND length(connector_ref) BETWEEN 1 AND 4096),
+ ordinal INTEGER NOT NULL CHECK(typeof(ordinal)='integer' AND ordinal>=1),
+ operation TEXT NOT NULL CHECK(typeof(operation)='text' AND operation IN ('configure_application','link_grant','disconnect_grant')),
+ principal_ref BLOB NOT NULL CHECK(typeof(principal_ref)='blob' AND length(principal_ref) BETWEEN 1 AND 4096),
+ decision_ref BLOB NOT NULL CHECK(typeof(decision_ref)='blob' AND length(decision_ref) BETWEEN 1 AND 4096),
+ role TEXT CHECK(role IS NULL OR (typeof(role)='text' AND role IN ('broadcaster','bot'))),
+ outcome TEXT NOT NULL CHECK(typeof(outcome)='text' AND outcome IN ('application_configured','grant_linked','grant_replaced','grant_disconnected')),
+ PRIMARY KEY(installation_ref,connector_ref,ordinal),
+ CHECK((operation='configure_application' AND role IS NULL AND outcome='application_configured') OR
+  (operation='link_grant' AND role IS NOT NULL AND outcome IN ('grant_linked','grant_replaced')) OR
+  (operation='disconnect_grant' AND role IS NOT NULL AND outcome='grant_disconnected'))))sql",
+};
+constexpr V23SchemaObject v29_objects[]{
+    {"table", "subathon_twitch_management_audit", "subathon_twitch_management_audit", v29_statements[0]},
+    {"index", "sqlite_autoindex_subathon_twitch_management_audit_1", "subathon_twitch_management_audit", std::nullopt},
+};
+// clang-format on
 #endif
 
 constexpr std::string_view reserved_prefix = "fixture-";
@@ -380,15 +404,25 @@ std::array<V23SchemaObject, 364> v28_projection(const std::array<V23SchemaObject
     return projection;
 }
 
-// The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a) and
-// v28 (API-882), placed by L2. Its `sealed` limits and allowance are the re-sealed values at
-// N = 28 (#943 §4, §5; K17), and `fresh` is §8a's.
+// L1 for v29: the full v28 projection plus v29_objects in canonical order (L4).
+std::array<V23SchemaObject, 366> v29_projection(const std::array<V23SchemaObject, 364> &p28) {
+    std::array<V23SchemaObject, 366> projection{};
+    const auto rest = std::ranges::copy(p28, projection.begin()).out;
+    std::ranges::copy(v29_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
+// The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a), v28
+// (API-882) and v29 (#963), placed by L2. Its `sealed` limits and allowance are the re-sealed
+// values at N = 29 (#943 §4, §5; K17), and `fresh` is §8a's.
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
     static const auto p26 = v26_projection(p25);
     static const auto p27 = v27_projection(p26);
     static const auto p28 = v28_projection(p27);
+    static const auto p29 = v29_projection(p28);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -404,13 +438,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "4755fcaba7a47bada4c0735f3ddb8ae8a930602ea5b09bc204cc7918fbf9d0c0"},
         {api882_v28_identity.version, api882_v28_identity.id, v28_statements, p28,
          api882_v28_identity.step_sha256_hex,
-         "6598fc36dd4d996b563f96570b613705f2e65877985f176af61433c5192faec1"}};
-    // #1304 §8a FS6: the fresh-store allowance at N = 28, the 609.16 empty-store profile
-    // (advisor 1304.1): statements 4 + 3 + (177 + 28) + 6, width 8,804 (the widest v6
-    // statement), rows 2 + (364 + 28 + 3), value bytes 23 + 427,743.
+         "6598fc36dd4d996b563f96570b613705f2e65877985f176af61433c5192faec1"},
+        {twitch963_v29_identity.version, twitch963_v29_identity.id, v29_statements, p29,
+         twitch963_v29_identity.step_sha256_hex,
+         "e1b98581dadc550dc88f390eeecf726a0becd62c46c316e750acda208e4e54d5"}};
+    // #1304 §8a FS6: the fresh-store allowance at N = 29, the 609.16 empty-store profile
+    // (advisor 1304.1): statements 4 + 3 + (178 + 29) + 6, width 8,804 (the widest v6
+    // statement), rows 2 + (366 + 29 + 3), value bytes 23 + 431,010.
     static const SuccessorCatalog catalog{entries,
-                                          {{28, 55, 364, 2'997'324}, {54, 3'564, 2'417, 2'757'373}},
-                                          SuccessorAllowance{218, 8'804, 397, 427'766}};
+                                          {{29, 55, 366, 3'191'318}, {57, 3'564, 2'786, 3'187'046}},
+                                          SuccessorAllowance{220, 8'804, 400, 431'033}};
     return catalog;
 }
 #endif

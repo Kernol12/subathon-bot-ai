@@ -235,6 +235,18 @@ struct ErasingStore final : GrantStore {
             values[w.slot] = Kept(w.bytes);
         return {StageResult::committed, decision};
     }
+    // #963 C2 (advisor 963.8 (a)): a management unit is stage()'s unit. A UnitAuthority context
+    // takes stage()'s in-unit authority path, a ConsoleUnit context runs as stage(..., nullopt).
+    // Each context is recorded for inspection, as FakeStore does; no audit storage.
+    std::vector<ManagementContext> contexts;
+    StageOutcome stage_management(std::span<const SlotGuard> guards,
+                                  std::span<const SlotWrite> writes,
+                                  const ManagementContext &context) override {
+        contexts.push_back(context);
+        const auto *session = std::get_if<UnitAuthority>(&context.unit);
+        return stage(guards, writes,
+                     session ? std::optional<UnitAuthority>(*session) : std::nullopt);
+    }
     LoadResult load(std::span<const Slot> wanted) override {
         std::vector<LoadedSlot> out;
         for (auto slot : wanted)

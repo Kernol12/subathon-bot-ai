@@ -41,6 +41,9 @@ endif()
 subathon_add_qt_suite(server_twitch_001_sqlite_store NAME twitch-001.sqlite-store
     SOURCES sqlite_store_tests.cpp
     LIBRARIES subathon_twitch_grant_store subathon_credential_storage
-        subathon_sqlite_credential_catalog Sodium::Sodium
+        subathon_sqlite_credential_catalog subathon_sqlite_successor_advance Sodium::Sodium
         Qt6::Core Qt6::Sql
     LABELS "twitch-001;acceptance;qt;server;sqlite" TIMEOUT 300)
+# #963: the audit rows take a store to the catalog head through the production fresh-store entry
+# (server/src/sqlite_successor_catalog.hpp).
+target_include_directories(server_twitch_001_sqlite_store PRIVATE "${PROJECT_SOURCE_DIR}/server/src")

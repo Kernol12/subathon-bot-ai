@@ -10,6 +10,7 @@ authorize URL, projection, budget, examples and gates; the persisted bytes are i
 [twitch-authorization-records-v1.md](twitch-authorization-records-v1.md). **Evidence:** every Twitch fact is
 *documented, not observed*; D1–D5 are cited as in the PR body §0.
 **Clarifications and corrections** (C333-REG to C333-EMPTY, advisors 333.29–333.53): [twitch-authorization-clarifications-v1.md](twitch-authorization-clarifications-v1.md).
+**Durable audit** (#963 corrections C1–C3, owner item DZ, §3): [twitch-management-audit-v1.md](twitch-management-audit-v1.md).
 
 ## 1. Validation classifier
 
@@ -75,6 +76,16 @@ Response fields not named in this contract are ignored and never mapped to a val
 A clean committed unit's written slots hold its writes, and its guard-only slots still equal their guards, because
 the unit is atomic. No readback is needed.
 
+*Correction C2 (owner item DZ, #963 comment 7858987159).* Every management unit (setup, credential change, link or
+replace, disconnect), for a session or a console caller, is staged through
+`GrantStore::stage_management(guards, writes, ManagementContext)`, never through `stage`. The context is typed: the
+unit's `UnitAuthority` or a `ConsoleUnit` (operation and role), and for a link the recorded `AuthorizationIntent`.
+The unit runs the order above after C3's audit-head check; inside it the store derives the audit row's references (the in-unit decision, or the
+console constants) and inserts the row after step 4's writes, before the commit
+([twitch-management-audit-v1.md](twitch-management-audit-v1.md) §4). The `AuditPort` fact stays separate (C1). No
+operation, outcome, permission or caller-supplied reference is added. `stage` keeps its contract for service units
+and the component controls; the service has no other path to a management write.
+
 **Loads.** `GrantStore::load(slots)` is a read-only unit. It returns the decoded records (a missing slot is
 #270 `CredentialMissing` in a clean committed unit), `load_failed` (writer busy or rolled back), `writer_unavailable` (writer closed) or `writer_terminal`, mapped as below. A loaded
 credential is released only after clean committed completion (#270 `finish_credential_load`). `load_failed` is
@@ -127,6 +138,13 @@ Each writer completion has exactly one row (`rolled_back / work_exception` is te
 retried and release the single-flow admission at once; `stale` then reconciles the guarded slots (below); roles
 that ended on entry stay ended.
 
+*Correction C3 (owner item DZ, #963 comment 7858987159).* A management unit is refused before anything changes when
+the store has no durable audit capability (a `GrantStore` that keeps the default `stage_management`, or a store
+below the audit head) or when its context, its in-unit decision or its row is out of shape. Nothing is truncated and no client text
+is stored. Each case maps through the matrix above as
+[twitch-management-audit-v1.md](twitch-management-audit-v1.md) §5 states, refuses the request as above and leaves no
+row and no fact.
+
 **Service units** (a refresh result, a marker clear, `03` writes, the `04` rewrite):
 - `not_started` or `rolled_back` → held in memory and re-staged with the same guards on each `maintain` turn while
   the store is available. The affected role is `uncertain`, with `ended(g)` if it was leasable.
@@ -159,6 +177,13 @@ is `credential_unreadable`.
 
 **Audit** (l.349; PR body §2): one `AuditFact` only after a management unit returns a clean `committed`. There is
 none for `stale`, `denied`, `not_started`, `rolled_back`, `writer_unavailable` or `writer_terminal` (333.23), or for refused work.
+
+*Correction C1 (owner item DZ, #963 comment 7858987159).* The paragraph above governs the emitted `AuditPort` fact,
+which stays clean-only. The durable audit row is written by the management unit itself, in the same transaction as
+its credential writes (C2): a COMMIT that landed holds both, also when the service sees `writer_terminal` and emits no
+fact; a rollback holds neither. The service never inserts a second row, never replays one and never reads the relation.
+"No audit" in this contract and in the PR body's examples means no emitted fact; the
+stored row follows the landed COMMIT.
 
 ## 4. Setup and credential changes (333.22)
 

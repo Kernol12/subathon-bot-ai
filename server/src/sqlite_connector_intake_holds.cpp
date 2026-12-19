@@ -102,7 +102,8 @@ bool bounded_ref(const std::string &value) {
 } // namespace
 
 bool available(const SqliteWorkSession &session) {
-    return server::detail::CatalogWriterAccess::verified_v28(session);
+    return server::detail::CatalogWriterAccess::verified_v28(session) ||
+           server::detail::CatalogWriterAccess::verified_v29(session);
 }
 
 Amount classify(const QByteArray &token) {
