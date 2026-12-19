@@ -26,6 +26,13 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         target_compile_definitions(desktop_${suite}_tests PRIVATE
             SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
     endforeach()
+    # DESKTOP-001B (#1187): the owner-setup model rows D01-D09.
+    subathon_add_qt_suite(desktop_owner_setup_tests
+        NAME desktop-client.owner-setup SOURCES desktop_owner_setup_tests.cpp
+        LIBRARIES subathon_desktop_runtime
+        LABELS "desktop-client;acceptance;qt;desktop")
+    target_compile_definitions(desktop_owner_setup_tests PRIVATE
+        SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
 
     add_executable(desktop_client_quick desktop_client_quick_tests.cpp)
     set_target_properties(desktop_client_quick PROPERTIES AUTOMOC ON)

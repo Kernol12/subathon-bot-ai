@@ -12,7 +12,7 @@
 
 #include <functional>
 
-// In-process fake api.v1 server. Only the exact negotiate and login paths are served.
+// In-process fake api.v1 server. Only the exact negotiate, login and owner-setup paths are served.
 // Other paths get 404/invalid_primitive from the committed example.
 namespace subathon::desktop::test {
 
@@ -58,6 +58,32 @@ inline QByteArray compactExample(const char *name) {
 inline HttpReply loginSuccess() { return reply(200, compactExample("login-result.json")); }
 inline HttpReply loginRefused() { return reply(403, compactExample("login-refused.json")); }
 
+// #1187: a negotiated reply that lists exactly `capabilities`.
+inline HttpReply negotiatedWith(const QStringList &capabilities) {
+    auto body = QJsonDocument::fromJson(example("negotiated-empty.json")).object();
+    body.insert("capabilities", QJsonArray::fromStringList(capabilities));
+    return reply(200, QJsonDocument(body).toJson(QJsonDocument::Compact));
+}
+
+// Synthetic recovery codes 26 x '0' ... 26 x '7' (owner-setup §7), built at run time.
+inline QList<QByteArray> recoveryCodes() {
+    QList<QByteArray> codes;
+    for (char symbol = '0'; symbol <= '7'; ++symbol)
+        codes.append(QByteArray(26, symbol));
+    return codes;
+}
+
+// Compact OwnerSetupResult bytes for the given codes, in order.
+inline QByteArray setupResult(const QList<QByteArray> &codes) {
+    QJsonArray list;
+    for (const auto &code : codes)
+        list.append(QString::fromLatin1(code));
+    return QJsonDocument(QJsonObject{{"recovery_codes", list}}).toJson(QJsonDocument::Compact);
+}
+
+inline HttpReply setupSuccess() { return reply(200, setupResult(recoveryCodes())); }
+inline HttpReply setupRefused() { return reply(503, compactExample("owner-setup-refused.json")); }
+
 class FakeServer : public NegotiateTransport {
   public:
     struct Call {
@@ -68,6 +94,7 @@ class FakeServer : public NegotiateTransport {
     // Answers in order; the last queued reply repeats. An empty queue is a transport failure.
     QList<TransportResult> replies;
     QList<TransportResult> loginReplies;
+    QList<TransportResult> setupReplies; // #1187: answers for /api/v1/owner-setup
     QList<Call> calls;
     std::function<void()> onPost; // runs inside post(), e.g. to observe the caller's state
 
@@ -79,6 +106,11 @@ class FakeServer : public NegotiateTransport {
             if (loginReplies.isEmpty())
                 return TransportFailure{};
             return loginReplies.size() > 1 ? loginReplies.takeFirst() : loginReplies.first();
+        }
+        if (path == QStringLiteral("/api/v1/owner-setup")) {
+            if (setupReplies.isEmpty())
+                return TransportFailure{};
+            return setupReplies.size() > 1 ? setupReplies.takeFirst() : setupReplies.first();
         }
         if (path != QStringLiteral("/api/v1/negotiate"))
             return reply(404, example("failure-not-found.json"));

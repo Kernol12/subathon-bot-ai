@@ -4,15 +4,17 @@
 #include "desktop_client_fake_server.hpp"
 
 #include "subathon/desktop/appearance_model.hpp"
-#include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/connection_model.hpp"
+#include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/language_model.hpp"
+#include "subathon/desktop/owner_setup_model.hpp"
 
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtQuickTest>
 
+#include <algorithm>
 #include <memory>
 
 Q_IMPORT_QML_PLUGIN(Subathon_DesktopPlugin)
@@ -25,16 +27,24 @@ class LoginFixture : public QObject {
     Q_PROPERTY(QObject *connection READ connection NOTIFY prepared)
     Q_PROPERTY(QObject *login READ login NOTIFY prepared)
     Q_PROPERTY(QObject *desktop READ desktop NOTIFY prepared)
+    Q_PROPERTY(QObject *ownerSetup READ ownerSetup NOTIFY prepared)
 
   public:
     QObject *connection() const { return connection_.get(); }
     QObject *login() const { return login_.get(); }
     QObject *desktop() const { return desktop_.get(); }
+    QObject *ownerSetup() const { return setup_.get(); }
 
     Q_INVOKABLE int calls() const { return static_cast<int>(server_.calls.size()); }
+    Q_INVOKABLE int setupCalls() const {
+        return static_cast<int>(
+            std::count_if(server_.calls.begin(), server_.calls.end(),
+                          [](const auto &call) { return call.path == u"/api/v1/owner-setup"; }));
+    }
 
     Q_INVOKABLE void prepare(const QString &scenario) {
         using namespace std::chrono_literals;
+        setup_.reset();
         login_.reset();
         connection_.reset();
         desktop_.reset();
@@ -42,6 +52,12 @@ class LoginFixture : public QObject {
         server_.calls.clear();
         server_.replies = {test::negotiatedLogin()};
         server_.loginReplies = {test::loginSuccess()};
+        server_.setupReplies = {test::setupSuccess()};
+        // #1187: "setup" advertises login and owner setup; "setup-absent" login only.
+        if (scenario.startsWith(u"setup") && scenario != u"setup-absent")
+            server_.replies = {test::negotiatedWith({"api.login.v1", "api.owner-setup.v1"})};
+        if (scenario == u"setup-unavailable")
+            server_.setupReplies = {test::setupRefused()};
         if (scenario == u"409" || scenario == u"422") {
             const auto *file = scenario == u"409" ? "failure-incompatible-version.json"
                                                   : "failure-unsupported-capability.json";
@@ -62,6 +78,7 @@ class LoginFixture : public QObject {
         connection_ = std::make_unique<ConnectionModel>(server_, QStringList{}, RetryPolicy{2s, 2},
                                                         clock_);
         login_ = std::make_unique<LoginModel>(*connection_, server_);
+        setup_ = std::make_unique<OwnerSetupModel>(*connection_, server_);
         if (scenario != u"connecting")
             connection_->start();
         if (scenario == u"offline" || scenario == u"reconnecting")
@@ -80,6 +97,7 @@ class LoginFixture : public QObject {
     std::unique_ptr<DesktopApplication> desktop_;
     std::unique_ptr<ConnectionModel> connection_;
     std::unique_ptr<LoginModel> login_;
+    std::unique_ptr<OwnerSetupModel> setup_;
 };
 
 // Supplies the application models as context properties: languageModel (detected en_US,

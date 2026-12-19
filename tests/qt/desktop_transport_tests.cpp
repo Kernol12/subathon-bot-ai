@@ -4,6 +4,7 @@
 #include "desktop_client_fake_server.hpp"
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
+#include "subathon/desktop/owner_setup_model.hpp"
 
 #include <QElapsedTimer>
 #include <QHostAddress>
@@ -94,6 +95,22 @@ void checkPost(const Request &request, const QByteArray &path) {
 }
 
 QByteArray loginBody() { return compactExample("login-request.json"); }
+
+// #1187 D03: the owner-setup public guard (OS l.47-49): X-Subathon-CSRF exactly one `1`,
+// no Origin, and no credential of any kind.
+void checkSetupPost(const Request &request) {
+    QCOMPARE(request.line, QByteArray("POST /api/v1/owner-setup HTTP/1.1"));
+    QCOMPARE(request.fields.values("content-type"), QByteArrayList{"application/json"});
+    QCOMPARE(request.fields.values("x-subathon-csrf"), QByteArrayList{"1"});
+    for (const auto &name : {"origin", "cookie", "authorization"})
+        QVERIFY2(!request.fields.contains(name), name);
+}
+
+// Connects a composed application to the peer, which advertises login and owner setup.
+bool connectWithSetup(DesktopApplication &desktop, Peer &peer) {
+    return desktop.connectToServer(peer.origin().toString()) && desktop.ownerSetup() &&
+           desktop.ownerSetup()->canSetUp();
+}
 
 } // namespace
 
@@ -241,6 +258,37 @@ class DesktopTransportTests : public QObject {
         checkPost(peer.requests[0], "/api/v1/negotiate");
         checkPost(peer.requests[1], "/api/v1/login");
         QVERIFY(QJsonDocument::fromJson(peer.requests[1].body).object() == fields);
+    }
+
+    // #1187 D03 on the wire, through the composed application.
+    void setupD03_wire() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {negotiatedWith({"api.login.v1", "api.owner-setup.v1"}), setupSuccess()};
+        DesktopApplication desktop;
+        QVERIFY(connectWithSetup(desktop, peer));
+        desktop.ownerSetup()->submit(QString(26, '0'), QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(peer.requests.size(), 2);
+        checkPost(peer.requests[0], "/api/v1/negotiate");
+        checkSetupPost(peer.requests[1]);
+        QCOMPARE(desktop.ownerSetup()->recoveryCodes().size(), 8);
+    }
+
+    // #1187 D10: login after setup keeps Origin and X-Subathon-CSRF absent (login l.68).
+    void setupD10_loginAfterSetup() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {negotiatedWith({"api.login.v1", "api.owner-setup.v1"}), setupSuccess(),
+                        loginSuccess()};
+        DesktopApplication desktop;
+        QVERIFY(connectWithSetup(desktop, peer));
+        desktop.ownerSetup()->submit(QString(26, '0'), QString(8, 'u'), QString(8, 'p'));
+        desktop.ownerSetup()->acknowledgeCodes();
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(peer.requests.size(), 3);
+        checkSetupPost(peer.requests[1]);
+        checkPost(peer.requests[2], "/api/v1/login");
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
     }
 };
 
