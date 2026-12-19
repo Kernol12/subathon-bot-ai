@@ -50,7 +50,7 @@ struct LifecycleActor {
     LifecycleIngressBinding ingress;
     AccountSessionDigest original_digest;
 };
-// Issue only on the actual accepted login's Q. MVP sign-in is owner only.
+// Issue only on the actual accepted login's Q.
 struct IssueAccountSession {
     LifecycleIngressBinding ingress;
     std::string accepted_attempt_ref;
