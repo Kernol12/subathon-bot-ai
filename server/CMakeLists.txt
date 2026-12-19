@@ -129,7 +129,8 @@ endif()
 
 if(TARGET Sodium::Sodium)
     add_library(subathon_session_resolution STATIC
-        src/session_resolution.cpp src/session_transport.cpp src/session_policy.cpp)
+        src/session_resolution.cpp src/session_transport.cpp src/session_policy.cpp
+        src/session_egress.cpp)
     target_include_directories(subathon_session_resolution PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_session_resolution PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_session_resolution)
@@ -752,7 +753,7 @@ if(TARGET Qt6::Core AND TARGET subathon_bounded_http_development)
 endif()
 
 if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
-    add_library(subathon_api_host_drogon STATIC src/api_host_drogon.cpp)
+    add_library(subathon_api_host_drogon STATIC src/api_host_drogon.cpp src/session_access.cpp)
     target_link_libraries(subathon_api_host_drogon PUBLIC subathon_api_host PRIVATE Drogon::Drogon subathon_bounded_http_development subathon_session_host)
     target_compile_definitions(subathon_api_host_drogon PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_api_host_drogon)
