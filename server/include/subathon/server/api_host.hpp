@@ -63,9 +63,14 @@ struct NetworkBarrier {
 };
 using StartupObserver = std::function<void(Result<StartAccepted>)>;
 using NetworkBarrierObserver = std::function<void(NetworkBarrier)>;
-// Finite trusted table. The last two routes require unavailable downstream owners;
+// Finite trusted table. credential and account require unavailable downstream owners;
 // their IDs cannot establish account authority or trusted publication UTC.
-enum class RouteId { diagnostic, installation, credential, account };
+// H1 (owner decision EE: A, 560.5): protected_route is one composed protected route's
+// command. The transport submits it only after that route's current access step on the
+// Qt policy owner; its input names the route and the session lookup (reference_http.hpp).
+// Admitted, like installation, only while storage is active; the reply is the route's
+// HTTP reply.
+enum class RouteId { diagnostic, installation, credential, account, protected_route };
 struct CommandView {
     RouteId route;
     std::span<const std::byte> correlation, bytes;

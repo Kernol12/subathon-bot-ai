@@ -1151,8 +1151,9 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
             } else if (*now >= r->deadline)
                 denied = Failure::expired;
             else if (!r->wake && r->route != RouteId::diagnostic &&
-                     (!snapshot.storage_active || r->route != RouteId::installation))
-                denied = Failure::unavailable;
+                     (!snapshot.storage_active ||
+                      (r->route != RouteId::installation && r->route != RouteId::protected_route)))
+                denied = Failure::unavailable; // H1: protected_route as installation (#560)
             if (!deferred && !denied) {
                 r->entered = true;
                 if (r->route == RouteId::diagnostic && !r->wake)
@@ -1926,8 +1927,9 @@ Result<Admitted> Ingress::try_submit(const PeerLease &p, std::span<const std::by
             refusal = Failure::disconnected;
         else if (e.snapshot.state != State::serving ||
                  (route != RouteId::diagnostic &&
-                  (!e.snapshot.storage_active || route != RouteId::installation)))
-            refusal = Failure::unavailable;
+                  (!e.snapshot.storage_active ||
+                   (route != RouteId::installation && route != RouteId::protected_route))))
+            refusal = Failure::unavailable; // H1: protected_route as installation (#560)
         else if (correlation.size() > 256 || bytes.size() > l.envelope_bytes ||
                  bytes.size() > l.input_capacity - e.snapshot.input.capacity ||
                  e.snapshot.input.copies >= l.input_slots ||

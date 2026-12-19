@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "reference_intake_p.hpp"
+#include <subathon/server/reference_http.hpp>
 namespace subathon::server {
 using namespace reference_intake_detail;
 namespace {
@@ -45,36 +46,52 @@ std::string head_configuration(const SqliteWorkSession &s, const ReferenceRuntim
     data(row.size() == 1);
     return row[0][0].toByteArray().toStdString();
 }
+// `failure`, when given, receives the resolution's failure before the refusal (API-010's typed
+// snapshot read tells an unauthenticated session from a supplier or clock outage).
 ResolvedAccountSession authenticate_session(const SqliteWorkSession &s,
                                             const SessionLookupRequest &r, bool initial,
                                             CurrentSessionClock &clock,
-                                            const ReferenceRuntimeLimits &l) {
+                                            const ReferenceRuntimeLimits &l,
+                                            SessionFailure *failure = nullptr) {
     SqliteAccountSessionUnit accounts(s, {{}}, l.authority.accounts);
     SessionBridge bridge(accounts, clock);
     auto resolved =
         resolve_current_account_session(r, initial, bridge, bridge, l.authority.sessions);
     if (bridge.failure)
         std::rethrow_exception(bridge.failure);
-    if (!std::holds_alternative<ResolvedAccountSession>(resolved))
+    if (!std::holds_alternative<ResolvedAccountSession>(resolved)) {
+        if (failure)
+            *failure = std::get<SessionFailure>(resolved);
         refuse(l, ReferenceGate::denied, "reference.access-denied.v1");
+    }
     return std::get<ResolvedAccountSession>(std::move(resolved));
 }
+// `denied`, when given, is set before a refusal that is a permission denial (missing graph =
+// missing authority, owner mismatch, evaluator deny: RH l.190, l.286-287). Every other refusal
+// (invalid stored graph, graph source unavailable, graph resource limit) leaves it false: API-010's
+// typed snapshot read answers those 503 (RH l.287-289). The refusal itself is unchanged.
 void authorize(const SqliteWorkSession &s, const SessionLookupRequest &r, bool initial,
                const ResolvedAccountSession &actor, const std::string &timer,
-               const ReferenceRuntimeLimits &l) {
+               const ReferenceRuntimeLimits &l, bool *denied = nullptr) {
     auto trust = reference_permission_graph_trust();
     auto graph_limits = l.authority.graph;
     graph_limits.selected_bytes = std::min(graph_limits.selected_bytes, l.values.value_owned_bytes);
     graph_limits.items = std::min(graph_limits.items, l.values.value_items);
     SqlitePermissionGraphUnit graph(s, r.installation_ref, trust, graph_limits);
     auto result = graph.load();
-    if (!std::holds_alternative<StoredPermissionGraph>(result))
+    if (!std::holds_alternative<StoredPermissionGraph>(result)) {
+        if (denied)
+            *denied = std::get<PermissionGraphFailure>(result) == PermissionGraphFailure::missing;
         refuse(l, ReferenceGate::denied, "reference.access-denied.v1");
+    }
     const auto &g = std::get<StoredPermissionGraph>(result);
     auto m = runtime_measure(l, Error::result_limit);
     m(g);
-    if (initial && (!g.owner.account || *g.owner.account != actor.account_ref))
+    if (initial && (!g.owner.account || *g.owner.account != actor.account_ref)) {
+        if (denied)
+            *denied = true;
         refuse(l, ReferenceGate::denied, "reference.access-denied.v1");
+    }
     auto found = std::find_if(g.use.accounts.begin(), g.use.accounts.end(),
                               [&](const auto &a) { return a.account == actor.account_ref; });
     data(found != g.use.accounts.end());
@@ -97,8 +114,11 @@ void authorize(const SqliteWorkSession &s, const SessionLookupRequest &r, bool i
     auto p = runtime_measure(l, Error::result_limit);
     p(input);
     if (core::evaluate_effective_permission(input, l.authority.permissions).data().outcome !=
-        core::PermissionOutcome::permit)
+        core::PermissionOutcome::permit) {
+        if (denied)
+            *denied = true;
         refuse(l, ReferenceGate::denied, "reference.access-denied.v1");
+    }
 }
 void authenticate(const SqliteWorkSession &s, const SessionLookupRequest &r, bool initial,
                   CurrentSessionClock &clock, const std::string &timer,
@@ -504,6 +524,95 @@ ReferenceIntake::make_snapshot_work(const SessionLookupRequest &r,
             return QVariant::fromValue(snapshot);
         },
         [](auto &out, const auto &v) { out.snapshot = v; }, 2, runtime_);
+} catch (const std::bad_alloc &) {
+    fail(Error::allocation_failure);
+} catch (const std::length_error &) {
+    fail(Error::allocation_failure);
+}
+
+// API-010 (#560, advisor 560.2 Q2 C, 560.7 O6): the typed snapshot read behind
+// reference_http::SnapshotRead. The same checks as make_snapshot_work, reusing the helpers above
+// in place, except the order: the permission is checked on the trusted `timer_ref` before any
+// head, configuration, readiness or existence lookup (RH l.193, l.186-188; advisor 560.19), and
+// the head configuration's timer must then equal it. Which step refused gives the type: session
+// resolution -> unauthenticated (missing, revoked, expired, invalid input) or unavailable
+// (supplier or clock outage); permission denial (missing graph or evaluator deny) -> forbidden;
+// every other refusal (invalid, unavailable or over-limit graph, timer mismatch, readiness,
+// configuration, result limit) stays untyped (503).
+ReferencePreparedWork reference_http::make_snapshot_read(
+    ReferenceConfigurationSource &configuration, std::string timer_ref, UnitClock clock,
+    const ReferenceRuntimeLimits &limits, std::shared_ptr<std::atomic<std::uint64_t>> pending,
+    const SessionLookupRequest &r, std::function<void(SnapshotReadCompletion)> callback) try {
+    runtime_limits(limits);
+    auto p = runtime_measure(limits);
+    p(r);
+    session_input(r);
+    require(bool(clock) && bool(callback), Error::invalid_binding);
+    struct Unit {
+        std::shared_ptr<CurrentSessionClock> clock; // bound to the entering unit's context
+        std::optional<SnapshotRefusal> refusal;
+    };
+    auto unit = std::make_shared<Unit>();
+    auto work = pair<ReferenceSnapshot, ReferenceSnapshotCompletion>(
+        limits, std::move(pending),
+        std::function<void(ReferenceSnapshotCompletion)>(
+            [unit, callback = std::move(callback)](ReferenceSnapshotCompletion c) {
+                SnapshotReadCompletion out{c.work, std::move(c.snapshot), {}};
+                // The same known-refusal condition as pair's own diagnosis.
+                if (c.work.transaction == TransactionOutcome::rolled_back &&
+                    c.work.error == WorkError::not_committed && !c.work.value)
+                    out.refusal = unit->refusal;
+                unit->clock.reset();
+                callback(std::move(out));
+            }),
+        [&configuration, timer = std::move(timer_ref), limits, r,
+         unit](const SqliteWorkSession &s, auto project, Cleanup &cleanup) -> QVariant {
+            (void)cleanup;
+            require(bool(unit->clock), Error::invalid_binding);
+            const auto actor = [&] {
+                auto failure = SessionFailure::unavailable;
+                try {
+                    return authenticate_session(s, r, false, *unit->clock, limits, &failure);
+                } catch (const Refuse &) {
+                    const bool unauthenticated = failure == SessionFailure::missing ||
+                                                 failure == SessionFailure::revoked ||
+                                                 failure == SessionFailure::expired ||
+                                                 failure == SessionFailure::invalid_input;
+                    unit->refusal = unauthenticated ? SnapshotRefusal::unauthenticated
+                                                    : SnapshotRefusal::unavailable;
+                    throw;
+                }
+            }();
+            bool denied = false;
+            try {
+                authorize(s, r, false, actor, timer, limits, &denied);
+            } catch (const Refuse &) {
+                if (denied) // a graph that is invalid, unavailable or over a limit stays 503
+                    unit->refusal = SnapshotRefusal::forbidden;
+                throw;
+            }
+            auto ref = head_configuration(s, limits);
+            auto cfg = admitted_config(configuration, ref, limits);
+            data(cfg.rule.timer_ref == timer); // a head for another timer: 503
+            auto head = SqliteApplicationBundleStore(s, bundle_limits(limits)).read_state();
+            data(bool(head) && head->configuration_ref == ref);
+            (void)retained_config(s, configuration, ref, limits);
+            auto decoded = decode_reference_state(*head, limits.values);
+            if (!active(*head))
+                refuse(limits, ReferenceGate::not_ready, "reference.runtime-unavailable.v1");
+            ReferenceSnapshot snapshot{std::move(decoded), cfg.maximum_main_ms};
+            project(snapshot);
+            s.commit();
+            return QVariant::fromValue(snapshot);
+        },
+        [](auto &out, const auto &v) { out.snapshot = v; }, 2);
+    // Bind the session clock to the context of the unit that actually enters (HostClock::bind).
+    work.body = [unit, clock = std::move(clock),
+                 body = std::move(work.body)](SqliteWorkContext context) -> QVariant {
+        unit->clock = clock(context);
+        return body(std::move(context));
+    };
+    return work;
 } catch (const std::bad_alloc &) {
     fail(Error::allocation_failure);
 } catch (const std::length_error &) {

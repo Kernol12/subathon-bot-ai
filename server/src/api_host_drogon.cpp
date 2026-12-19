@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "api_host_internal.hpp"
+#include "protected_commands.hpp"
+#include "public_reply.hpp"
 #include "session_access.hpp"
 #include "session_host.hpp"
 #include "startup_custody.hpp"
@@ -28,6 +30,7 @@ namespace fs = std::filesystem;
 namespace sc = startup_custody;
 namespace sa = session_access;
 namespace si = session_ingress;
+namespace pc = protected_commands;
 // #264: the identity of the foundation's one HTTP listener registration, which the binding
 // compares with the deployment facts.
 constexpr session_policy::Identity http_listener = 1;
@@ -69,9 +72,12 @@ struct ConnectionRecord {
     native_ws::Connection native;
     std::vector<std::optional<ResponseLease>> mail;
     // #264: the one protected request awaiting its access reply from the Qt owner. The ticket
-    // names that request; a reply for another ticket is dropped. Guarded by mutex_.
+    // names that request; a reply for another ticket is dropped. Guarded by mutex_. #560: on a
+    // command route the access step gives the Host command's input instead of a reply.
     std::uint64_t access_ticket = 0;
-    std::optional<api_negotiation::Reply> access_reply;
+    std::optional<pc::Access> access_reply;
+    // #560: the command route whose in-flight place this request holds. IO owner only.
+    std::optional<std::size_t> gate;
     bool live = false;
 };
 class DrogonTransport final : public Transport, public detail::TransportComposition {
@@ -83,6 +89,9 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     // #264: the account-ingress composition (none from the plain factory) and the SESSION-010
     // binding installed over the whole route table. The binding outlives the foundation.
     std::optional<sa::Composition> composition_;
+    // #560: the composed command routes, after composition_->routes, and one in-flight gate each.
+    std::vector<pc::CommandRoute> commands_;
+    std::vector<std::unique_ptr<protected_route::InFlight>> gates_;
     std::unique_ptr<si::Binding> binding_;
     std::uint64_t access_tickets_ = 0; // guarded by mutex_
     std::shared_ptr<const native_ws::ElapsedSource> elapsed_;
@@ -170,6 +179,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             bool accepted = false, published = false, failed = false;
             std::optional<api_negotiation::Reply> reply; // a composed handler's (API-004)
             std::optional<std::size_t> protected_route{}; // #264: index into the composition
+            std::uint64_t semantic = 0; // #560: method + target + 12 + H + body (RH section 4)
         } visit{s, p};
         const auto result = p.request->visit(&visit, [](void *data, bh::RequestView v) {
             auto &x = *static_cast<Visit *>(data);
@@ -179,6 +189,9 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                 const auto index = std::size_t(v.route_index - 4);
                 if (index >= x.s.public_routes_.size()) {
                     x.protected_route = index - x.s.public_routes_.size();
+                    x.semantic = v.method.size() + v.escaped_target.size() + 12 + 2 + v.body.size();
+                    for (const auto &f : v.fields)
+                        x.semantic += std::uint64_t(f.name_size) + f.value_size + 4;
                     return;
                 }
                 x.published = true;
@@ -248,8 +261,10 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         else
             p.request->release_raw();
         if (ok(result) && visit.protected_route) {
-            if (!handoff || !s.queue_access(p, *visit.protected_route, std::move(*handoff)))
+            if (!handoff)
                 s.close(p);
+            else
+                s.queue_protected(p, *visit.protected_route, visit.semantic, std::move(*handoff));
         } else if (ok(result) && visit.published && visit.reply)
             s.respond(p, *visit.reply);
         else if (ok(result) && visit.published && !visit.failed)
@@ -339,14 +354,47 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             return r.method == method && r.target == target;
         });
     }
-    // #264: a composed protected route, GET only.
+    // #264: a composed protected route, GET only; #560: or a composed command route.
     bool protected_route(std::string_view method, std::string_view target) const {
         return composition_ && method == "GET" &&
-               std::any_of(composition_->routes.begin(), composition_->routes.end(),
-                           [&](const sa::ProtectedRoute &r) { return r.target == target; });
+               (std::any_of(composition_->routes.begin(), composition_->routes.end(),
+                            [&](const sa::ProtectedRoute &r) { return r.target == target; }) ||
+                std::any_of(commands_.begin(), commands_.end(),
+                            [&](const pc::CommandRoute &r) { return r.target == target; }));
+    }
+    // #560, IO0: one released protected request. On a command route, reference-http-v1
+    // section 4 phase 1 comes first: a complete semantic request over 4096 bytes answers 431
+    // resource_limit. Then the request takes a place of its route's in-flight gate (l.221): the
+    // 65th concurrent request answers 503 at once.
+    void queue_protected(ConnectionRecord &p, std::size_t route, std::uint64_t semantic,
+                         si::Handoff handoff) {
+        const auto synchronous = composition_->routes.size();
+        if (route >= synchronous) {
+            if (semantic > 4096) {
+                respond(p, public_reply::failure(431, "resource_limit"));
+                return;
+            }
+            const auto command = route - synchronous;
+            if (!gates_[command]->try_acquire()) {
+                respond(p, public_reply::failure(503, "unavailable"));
+                return;
+            }
+            p.gate = command;
+        }
+        if (!queue_access(p, route, std::move(handoff))) {
+            release_gate(p);
+            close(p);
+        }
+    }
+    // #560, IO0: returns the request's in-flight place, once.
+    void release_gate(ConnectionRecord &p) {
+        if (p.gate)
+            gates_[*p.gate]->release();
+        p.gate.reset();
     }
     // #264, IO0: hands one protected request's handoff to the Qt policy owner, which runs the
-    // access step and answers through `answer`. false: nothing was queued.
+    // access step and answers through `answer`. false: nothing was queued. #560: `route` past
+    // the synchronous routes names a command route, whose access step gives a command.
     bool queue_access(ConnectionRecord &p, std::size_t route, si::Handoff handoff) {
         std::uint64_t ticket = 0;
         {
@@ -358,14 +406,21 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             &owner_,
             [life = life_, record = &p, ticket, route, handoff = std::move(handoff)] {
                 auto *s = life->target.load();
-                if (s && s->composition_)
+                if (!s || !s->composition_)
+                    return;
+                const auto synchronous = s->composition_->routes.size();
+                if (route < synchronous)
                     s->answer(*record, ticket, sa::execute(*s->composition_, route, handoff));
+                else
+                    s->answer(*record, ticket,
+                              pc::access(*s->composition_, std::uint32_t(route - synchronous),
+                                         s->commands_[route - synchronous].require_fresh, handoff));
             },
             Qt::QueuedConnection);
     }
     // #264, Qt owner: stores the access reply for its request's IO owner and wakes it; dropped
     // when the peer is gone or now serves another request.
-    void answer(ConnectionRecord &p, std::uint64_t ticket, api_negotiation::Reply reply) {
+    void answer(ConnectionRecord &p, std::uint64_t ticket, pc::Access reply) {
         std::lock_guard lock(mutex_);
         if (!foundation_ || !p.live || p.access_ticket != ticket || !p.wake)
             return;
@@ -376,17 +431,23 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         auto &s = self(owner);
         auto &p = peer(context);
         // #264: the access reply of a protected request, written as a composed reply; status 0
-        // closes without output.
-        std::optional<api_negotiation::Reply> access;
+        // closes without output. #560: a command route's command goes to the Host instead.
+        std::optional<pc::Access> access;
         {
             std::lock_guard lock(s.mutex_);
             access.swap(p.access_reply);
         }
         if (access) {
-            if (p.request && access->status)
-                s.respond(p, *access);
-            else
-                s.close(p);
+            if (auto *command = std::get_if<std::vector<std::byte>>(&*access))
+                s.submit_command(p, *command);
+            else {
+                const auto &reply = std::get<api_negotiation::Reply>(*access);
+                if (p.request && reply.status)
+                    s.respond(p, reply);
+                else
+                    s.close(p);
+                s.release_gate(p);
+            }
         }
         // Each mailbox slot was reserved at startup. Moving a lease transfers its
         // host charge; the response borrow is used only on this IO owner.
@@ -414,6 +475,15 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                                                      {s.wire_.data(), v->bytes.size() + 1});
                     if (!std::holds_alternative<native_ws::Admitted>(sent))
                         s.close(p);
+                } else if (p.request && v->route == RouteId::protected_route) {
+                    // #560: a command route's reply, written as a composed reply. An
+                    // undecodable reply or status 0 closes without output.
+                    const auto reply = protected_route::decode_reply(v->bytes);
+                    if (reply && reply->status)
+                        s.respond(p, *reply);
+                    else
+                        s.close(p);
+                    s.release_gate(p);
                 } else if (p.request) {
                     auto reserved = p.request->reserve_reply({200, v->bytes.size(), false});
                     if (!std::holds_alternative<bh::Reply>(reserved)) {
@@ -440,7 +510,24 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                 s.close(p);
         }
     }
-    static void ended(void *, void *context, bh::End) { peer(context).request.reset(); }
+    // #560, IO0: a command route's admitted command. A Host refusal answers 503 unavailable.
+    void submit_command(ConnectionRecord &p, std::span<const std::byte> command) {
+        if (!p.request || !p.host) {
+            close(p);
+            release_gate(p);
+            return;
+        }
+        if (!std::holds_alternative<Admitted>(
+                ingress_->try_submit(*p.host, {}, RouteId::protected_route, command))) {
+            respond(p, public_reply::failure(503, "unavailable"));
+            release_gate(p);
+        }
+    }
+    static void ended(void *owner, void *context, bh::End) {
+        auto &p = peer(context);
+        p.request.reset();
+        self(owner).release_gate(p); // #560: a request ended without its reply (560.7 O1)
+    }
     void retire_native(ConnectionRecord &p) {
         if (p.native) {
             p.native.reset();
@@ -454,6 +541,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             s.ingress_->disconnected(*p.host);
         p.host.reset();
         p.request.reset();
+        s.release_gate(p);
         s.retire_native(p);
         p.peer.reset();
         {
@@ -722,6 +810,13 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         : DrogonTransport(std::move(o), std::move(observer)) {
         composition_.emplace(std::move(composition));
     }
+    // #560: with composed command routes, each with its own in-flight gate.
+    DrogonTransport(DrogonOptions o, ListenersObserver observer, pc::Composition composition)
+        : DrogonTransport(std::move(o), std::move(observer), std::move(composition.access)) {
+        commands_ = std::move(composition.commands);
+        for (std::size_t i = 0; i < commands_.size(); ++i)
+            gates_.push_back(std::make_unique<protected_route::InFlight>(composition.in_flight));
+    }
     ~DrogonTransport() override {
         life_->target.store(nullptr);
         if (framework_.joinable())
@@ -776,9 +871,12 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                 {"POST", "/api-host/account", limits_.envelope_bytes, 0, 0}};
             for (const auto &r : public_routes_)
                 routes.push_back({r.method, r.target, limits_.envelope_bytes, 0, 0});
-            if (composition_) // #264: the protected GET routes, after the public ones
+            if (composition_) { // #264: the protected GET routes, after the public ones
                 for (const auto &r : composition_->routes)
                     routes.push_back({"GET", r.target, limits_.envelope_bytes, 0, 0});
+                for (const auto &r : commands_) // #560: then the command routes
+                    routes.push_back({"GET", r.target, limits_.envelope_bytes, 0, 0});
+            }
             auto foundation =
                 bh::create(limits, routes, {"/api-host/ws", opened, message, closed}, elapsed_,
                            {this, connected, request, ready, ended, removed, drained, nullptr});
@@ -974,3 +1072,23 @@ make_drogon_transport(api_host::DrogonOptions options, api_host::ListenersObserv
         std::move(options), std::move(observer), std::move(composition)));
 }
 } // namespace subathon::server::session_access
+
+namespace subathon::server::protected_commands {
+api_host::Result<std::unique_ptr<api_host::Transport>>
+make_drogon_transport(api_host::DrogonOptions options, api_host::ListenersObserver observer,
+                      Composition composition) {
+    const auto &access = composition.access;
+    if (!access.policy || !access.publish || composition.in_flight == 0 ||
+        std::any_of(access.routes.begin(), access.routes.end(),
+                    [](const session_access::ProtectedRoute &r) {
+                        return !r.handler || r.target.empty();
+                    }) ||
+        std::any_of(composition.commands.begin(), composition.commands.end(),
+                    [](const CommandRoute &r) { return r.target.empty(); }))
+        return api_host::Failure::invalid_options;
+    if (const auto failure = api_host::canonical_options(options))
+        return *failure;
+    return std::unique_ptr<api_host::Transport>(std::make_unique<api_host::DrogonTransport>(
+        std::move(options), std::move(observer), std::move(composition)));
+}
+} // namespace subathon::server::protected_commands
