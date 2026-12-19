@@ -481,8 +481,6 @@ class Execution final {
                 facts.acceptance_revision_ref, facts.snapshot_ref});
         if (!b.fits(st_.limits.source_bytes))
             refuse(F::resource_limit);
-        // The acceptance snapshot identifies a read only (LA l.180); it is neither a binding nor
-        // a revision checked here (LC §4 step 4), so it may be empty.
         if ((a.method != AcceptedSignInMethod::local_password &&
              a.method != AcceptedSignInMethod::verified_twitch) ||
             any_empty({a.installation_ref, a.account_ref, a.attempt_ref, a.installation_epoch_ref,
@@ -491,7 +489,7 @@ class Execution final {
                        facts.account.account_ref, facts.account.session_epoch_ref,
                        facts.installation.installation_ref, facts.installation.session_epoch_ref,
                        facts.account_revision_ref, facts.authenticator_revision_ref,
-                       facts.acceptance_revision_ref}) ||
+                       facts.acceptance_revision_ref, facts.snapshot_ref}) ||
             facts.account.installation_ref != a.installation_ref ||
             facts.account.account_ref != a.account_ref ||
             facts.installation.installation_ref != a.installation_ref)
