@@ -31,29 +31,41 @@ class HostTests final : public QObject {
         const auto p = rig.peer();
         QCOMPARE(rig.get(p), forbidden);
     }
-    // R04 (RH l.331 H05; 560.2 Q2 C): a revoked session, then an expired one (clock at the
-    // stored expiry 86401000) → typed unauthenticated → 401 + challenge.
-    void r04_revoked_or_expired_session_is_401() {
-        {
-            HostRig rig({"standard",
-                         true,
-                         {"UPDATE subathon_account_sessions SET state=1 WHERE session_ref=X'53'"}});
-            const auto p = rig.peer();
-            QCOMPARE(rig.get(p), unauthorized);
-        }
+    // R03b (RH l.193: "Check current disclosure BEFORE protected state/readiness/existence
+    // lookup"; l.186–188: the timer binding comes from the trusted current permission
+    // catalog/policy; 560.13): a session without the grant on a store with no head → the
+    // permission check still runs first → 403 not_authorized, never 503.
+    void r03b_missing_grant_without_head_is_403() {
+        HostRig rig({nullptr, false});
+        const auto p = rig.peer();
+        QCOMPARE(rig.get(p), forbidden);
+    }
+    // R04a (RH l.331 H05; 560.2 Q2 C): a revoked session → typed unauthenticated → 401 +
+    // challenge. One rig per row (560.13): the native profile installs once per process.
+    void r04a_revoked_session_is_401() {
+        HostRig rig({"standard",
+                     true,
+                     {"UPDATE subathon_account_sessions SET state=1 WHERE session_ref=X'53'"}});
+        const auto p = rig.peer();
+        QCOMPARE(rig.get(p), unauthorized);
+    }
+    // R04b (RH l.331 H05; 560.2 Q2 C): an expired session (clock at the stored expiry
+    // 86401000) → typed unauthenticated → 401 + challenge.
+    void r04b_expired_session_is_401() {
         HostRig rig;
         const auto p = rig.peer();
         QCOMPARE(rig.get(p), standard_ok); // control: the same session before expiry
         rig.clock->now = 86401000;
         QCOMPARE(rig.get(p), unauthorized);
     }
-    // R05 (RH l.338 H12, l.198–200): no head, then a finished head → not_ready → 503.
-    void r05_not_ready_is_503() {
-        {
-            HostRig rig({nullptr});
-            const auto p = rig.peer();
-            QCOMPARE(rig.get(p), unavailable);
-        }
+    // R05a (RH l.338 H12, l.198–200): no head → not_ready → 503. One rig per row (560.13).
+    void r05a_no_head_is_503() {
+        HostRig rig({nullptr});
+        const auto p = rig.peer();
+        QCOMPARE(rig.get(p), unavailable);
+    }
+    // R05b (RH l.338 H12, l.198–200): a finished head → not_ready → 503.
+    void r05b_finished_head_is_503() {
         HostRig rig({"finished"});
         const auto p = rig.peer();
         QCOMPARE(rig.get(p), unavailable);

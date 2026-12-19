@@ -53,8 +53,10 @@ if(SUBATHON_BUILD_API_010_HOST_TESTS)
         endforeach()
     endfunction()
     api_010_host_suite(host_tests r01_committed_snapshot_is_200 r02_encoder_refusal_is_503
-        r03_missing_grant_is_403 r04_revoked_or_expired_session_is_401 r05_not_ready_is_503
-        r06_failing_read_is_503 r07_busy_begin_is_503 r09_unknown_outcome_has_no_reply
+        r03_missing_grant_is_403 r03b_missing_grant_without_head_is_403
+        r04a_revoked_session_is_401 r04b_expired_session_is_401 r05a_no_head_is_503
+        r05b_finished_head_is_503 r06_failing_read_is_503 r07_busy_begin_is_503
+        r09_unknown_outcome_has_no_reply
         r10_epoch_rotation_refuses_old_session r12_refused_forward_has_no_reply
         p02_old_session_has_no_reauthentication_header p04_clock_unavailable_is_503
         p05_capability_off_is_503_without_state b1_undecodable_input_has_no_reply)
