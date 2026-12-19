@@ -92,9 +92,10 @@ struct RequestView {
     std::span<const Field> fields;
     std::span<const std::byte> arena, body;
 };
-// Correction 21 (§5, #1338): closed public header table; false = line absent.
+// Correction 21 (§5, #1338): closed public header table; false = line absent. Correction 23
+// (§5, #264): challenge and reauthenticate, last, default false.
 struct PublicHeaders {
-    bool no_store, json, html, nosniff, upgrade;
+    bool no_store, json, html, nosniff, upgrade, challenge, reauthenticate;
 };
 // {200, n, close} with no header and no correlation is the plain profile; any other
 // value is a public-profile reply (§5).
