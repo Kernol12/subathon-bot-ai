@@ -4,6 +4,7 @@
 #include "subathon/desktop/appearance_model.hpp"
 #include "subathon/desktop/language_model.hpp"
 #include "subathon/desktop/login_model.hpp"
+#include "subathon/desktop/owner_setup_model.hpp"
 
 #include <memory>
 
@@ -16,6 +17,7 @@ class DesktopApplication final : public QObject {
     Q_OBJECT
     Q_PROPERTY(ConnectionModel *connection READ connection NOTIFY modelsChanged)
     Q_PROPERTY(LoginModel *login READ login NOTIFY modelsChanged)
+    Q_PROPERTY(OwnerSetupModel *ownerSetup READ ownerSetup NOTIFY modelsChanged)
 
   public:
     explicit DesktopApplication(QObject *parent = nullptr);
@@ -27,6 +29,8 @@ class DesktopApplication final : public QObject {
     Q_INVOKABLE bool connectToServer(const QString &address);
     ConnectionModel *connection() const;
     LoginModel *login() const;
+    // Offered next to login on the same connection (#1187).
+    OwnerSetupModel *ownerSetup() const;
     const Clock *clock() const;
     RetryPolicy retryPolicy() const;
 

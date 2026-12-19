@@ -7,6 +7,7 @@ Column {
     property var application: null
     property var connection: null
     property var login: null
+    property var ownerSetup: null
 
     readonly property bool offline: !!connection && connection.state === Connection.Offline
     readonly property bool canConnect: !!application && (!application.connection
@@ -113,6 +114,55 @@ Column {
             text: qsTrId("login.action.sign_in")
             onClicked: form.submit()
         }
+    }
+    // #1187: initial-owner setup next to sign-in. Phase T stub: never shown.
+    Column {
+        objectName: "setupForm"
+        visible: false
+        spacing: 6
+        TextField {
+            id: setupCode
+            objectName: "setupCode"
+            width: form.width
+            enabled: false
+            echoMode: TextInput.Password
+        }
+        TextField {
+            id: setupUsername
+            objectName: "setupUsername"
+            width: form.width
+            enabled: false
+        }
+        TextField {
+            id: setupPassword
+            objectName: "setupPassword"
+            width: form.width
+            enabled: false
+            echoMode: TextInput.Password
+        }
+        Button {
+            objectName: "setUp"
+            enabled: false
+        }
+    }
+    Label {
+        objectName: "setupMessage"
+        width: parent.width
+        wrapMode: Text.WordWrap
+        visible: false
+    }
+    Column {
+        objectName: "recoveryCodes"
+        visible: false
+        Repeater {
+            model: []
+            Label { objectName: "recoveryCode"; text: modelData }
+        }
+    }
+    Button {
+        objectName: "codesSaved"
+        visible: false
+        enabled: false
     }
     Label {
         objectName: "message"

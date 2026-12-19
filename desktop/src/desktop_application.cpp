@@ -83,6 +83,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
 
 ConnectionModel *DesktopApplication::connection() const { return models_->connection.get(); }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
+// #1187 phase T stub: no setup is composed.
+OwnerSetupModel *DesktopApplication::ownerSetup() const { return nullptr; }
 const Clock *DesktopApplication::clock() const { return models_->clock; }
 RetryPolicy DesktopApplication::retryPolicy() const { return default_retry_policy(); }
 
