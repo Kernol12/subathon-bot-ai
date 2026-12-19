@@ -27,3 +27,9 @@ add_api_006_suite(streamelements_intake)
 target_link_libraries(server_api_006_streamelements_intake PRIVATE subathon_streamelements_intake
     subathon_streamelements_history_refusal subathon_twitch_intake)
 set_property(TEST api-006-streamelements_intake.suite APPEND PROPERTY LABELS streamelements-intake)
+# #1392: Astro delivery and hold projection on the production SQLite head.
+add_api_006_suite(streamelements_hold)
+target_include_directories(server_api_006_streamelements_hold PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+target_link_libraries(server_api_006_streamelements_hold PRIVATE subathon_streamelements_intake
+    subathon_sqlite_successor_advance)
+set_property(TEST api-006-streamelements_hold.suite APPEND PROPERTY LABELS streamelements-hold)

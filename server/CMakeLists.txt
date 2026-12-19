@@ -414,6 +414,8 @@ if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permissi
     # (1078.1-1078.3); Qt intake types.
     add_library(subathon_streamelements_intake STATIC EXCLUDE_FROM_ALL
         src/streamelements/intake_profile.cpp)
+    # #1392: delivery and capture at the connector intake boundary.
+    target_sources(subathon_streamelements_intake PRIVATE src/streamelements/hold_owner.cpp)
     target_link_libraries(subathon_streamelements_intake PUBLIC
         subathon_contribution_review subathon_streamelements_astro)
     subathon_target_options(subathon_streamelements_intake)
