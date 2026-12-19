@@ -9,6 +9,8 @@
 // declarations (965.2 C6); no slice-1 signature changes.
 // #977 (owner decision DR Part 2 A) adds the console-authority overloads and constants (state §3
 // "Console authority"), also additive.
+// #963 (owner item DZ, corrections C1-C3; docs/contracts/twitch-management-audit-v1.md) adds
+// ConsoleUnit, ManagementContext and GrantStore::stage_management, also additive.
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -248,6 +250,21 @@ struct UnitAuthority {
     std::optional<GrantRole> role;
     bool require_fresh{false};
 };
+// #963 C2 (management-audit §4): the operation and role of a console unit. Authorization builds
+// one only inside a console overload's call or for a console-begun attempt (state §3, §7). The
+// store resolves no authority for it and records console_principal_ref and console_decision_ref.
+struct ConsoleUnit {
+    Operation operation{Operation::configure_application};
+    std::optional<GrantRole> role;
+};
+// #963 C2 (management-audit §4): the typed context of a management unit. `unit` is the session
+// authority the store resolves inside the unit (state §3) or a console unit; `intent` is the
+// recorded intent of a link and absent otherwise. The store derives every audit reference and
+// the outcome from it inside the unit; the caller supplies no reference.
+struct ManagementContext {
+    std::variant<UnitAuthority, ConsoleUnit> unit;
+    std::optional<AuthorizationIntent> intent;
+};
 
 enum class StageResult : std::uint8_t {
     committed,
@@ -288,6 +305,15 @@ class GrantStore {
     virtual StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
                                const std::optional<UnitAuthority> &authority) = 0;
     virtual LoadResult load(std::span<const Slot> slots) = 0;
+    // #963 C2, C3 (management-audit §4, §5): the only call that stages a management unit
+    // (setup, credential change, link or replace, disconnect). It is stage()'s unit with the
+    // context's authority, and it writes the unit's durable audit row in the same transaction.
+    // This default has no durable audit: it admits no unit and returns not_started (C3).
+    virtual StageOutcome stage_management(std::span<const SlotGuard> /*guards*/,
+                                          std::span<const SlotWrite> /*writes*/,
+                                          const ManagementContext & /*context*/) {
+        return {StageResult::not_started, std::nullopt};
+    }
 };
 
 // G-1 (#961). current(): the thread pre-check, which only avoids needless I/O.

@@ -4,7 +4,8 @@
 // GrantStore of docs/contracts/twitch-authorization-state-v1.md §3 (units, loads, authority,
 // writer outcomes) and docs/contracts/twitch-authorization-clarifications-v1.md (C333-STAGE,
 // C333-WB, C333-ADM, C333-ORDER, C333-AEAD, C333-PUT). The host composes it with Authorization;
-// it is not a consumer interface.
+// it is not a consumer interface. #963 (corrections C1-C3) adds stage_management and the durable
+// audit relation of docs/contracts/twitch-management-audit-v1.md.
 #include <memory>
 #include <string>
 #include <subathon/server/credential_storage.hpp>
@@ -36,6 +37,14 @@ class SqliteGrantStore final : public GrantStore {
     StageOutcome stage(std::span<const SlotGuard> guards, std::span<const SlotWrite> writes,
                        const std::optional<UnitAuthority> &authority) override;
     LoadResult load(std::span<const Slot> slots) override;
+    // #963 C2, C3 (management-audit §4, §5): stage()'s unit for a management context. It checks
+    // the audit head first, derives the row from the context and the in-unit decision, and
+    // inserts it after the writes, before the commit, scoped by this adapter's installation_ref
+    // and connector_ref. A context or scope reference out of shape is refused before any unit
+    // with writer_terminal, as an unnamed slot is.
+    StageOutcome stage_management(std::span<const SlotGuard> guards,
+                                  std::span<const SlotWrite> writes,
+                                  const ManagementContext &context) override;
 
   private:
     struct State;
