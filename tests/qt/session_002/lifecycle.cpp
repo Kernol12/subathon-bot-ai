@@ -546,6 +546,13 @@ class LifecycleTests final : public QObject {
                                                          : F::stale_authentication;
                 QVERIFY(h.refused(h.issue, f) && h.accepted == 1 && !h.exec->calls && !h.settings);
             });
+        // LC 32,382–384,387–388,399 (262.17 B1). An empty acceptance snapshot is empty data,
+        // refused before the execution sample and the policy read.
+        row("empty-snapshot", [](Host &h) {
+            h.facts.snapshot_ref.clear();
+            QVERIFY(h.refused(h.issue, F::invalid_stored_data) && h.accepted == 1 &&
+                    !h.exec->calls && !h.settings);
+        });
         for (bool actor : {false, true})
             QTest::addRow("waiting-%d", int(actor)) << Check([=](Host &h) {
                 auto before = h.image();

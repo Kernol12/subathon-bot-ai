@@ -32,7 +32,8 @@ inline CompleteLocalCredentialFacts current_in(const SqliteWorkSession &s) {
     return {{inst, {key, text(c[0][0]), text(c[0][1])}},
             {{inst, key, text(a[0][2]), a[0][1].toInt() == 1}, text(a[0][3])},
             {{inst, text(i[0][1])}, text(i[0][2])},
-            {}};
+            // LC l.32 nonempty references; LC l.610-612 base actor's synthetic snapshot `p`.
+            "p"};
 }
 // Counts every UTC sample the owner takes through the host's execution clock (LA l.411-413).
 struct Counted final : CurrentSessionClock {
