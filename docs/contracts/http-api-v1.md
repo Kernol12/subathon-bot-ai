@@ -1,4 +1,4 @@
-# HTTP API — v1, revision 8
+# HTTP API — v1, revision 9
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A, contract stage. Revision 1 (#987): K1, K3.
 Revision 2 (#995): K2 (§4.1). Revision 3 (#999): the K4 rows in §6 and §8 only. Revision 5 (#284, decision 284.1):
@@ -6,6 +6,8 @@ Revision 2 (#995): K2 (§4.1). Revision 3 (#999): the K4 rows in §6 and §8 onl
 the §6 `api.timer-lifecycle.v1` row and the §8 timer lifecycle row. Revision 7 (#974, decision 974.1): the §4 503
 row, the §6 `api.owner-setup.v1` row and the §8 owner setup row. Decisions 158.1–158.3. Identity `subathon.http-api.v1`.
 Revision 8 (#977, decision 977.4 point 9): the §8 console Twitch row under "Required surfaces that are not api.v1 HTTP families".
+Revision 9 (#973, decision 973.3) corrects §4.1 to allow the desktop login success body (C1) and the §4
+403 and 503 rows for local login and unavailable paths (C2). It adds the §6 `api.login.v1` row and updates §8.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -104,13 +106,13 @@ Failures use the closed CommonFailure body (≤1024 UTF-8 bytes), restricted per
 | --- | --- | --- | --- |
 | 400 | InvalidRequestFailure | invalid_encoding, invalid_json, invalid_primitive | Encoding, JSON, primitive, query, conditional or correlation errors |
 | 401 | NotAuthorizedFailure | not_authorized | Account credential missing, malformed, duplicate, mixed, or not a current session (§4.1) |
-| 403 | NotAuthorizedFailure | not_authorized | Public Origin/marker refusal; account Origin/CSRF refusal; fresh authentication required; permission denied (§4.1) |
+| 403 | NotAuthorizedFailure | not_authorized | Public Origin/marker refusal; account Origin/CSRF refusal; fresh authentication required; permission denied (§4.1); every local login refusal (#585 RC13, 973.3 Q1) |
 | 404, 405, 406, 415 | InvalidPrimitiveFailure | invalid_primitive | Route, method, Accept, Content-Type/Encoding |
 | 409 (negotiate) | IncompatibleVersionFailure | incompatible_version | No mutual version |
 | 409 (command) | ConflictFailure | conflict | The owning family's conflict, such as a stale expected revision |
 | 413, 431 | ResourceLimitFailure | resource_limit | Body, JSON or header bounds |
 | 422 | UnsupportedCapabilityFailure | unsupported_capability | Required capability unknown or not enabled |
-| 503 (negotiate, reads, owner setup) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability; every owner setup refusal (974.1 Q2) |
+| 503 (negotiate, reads, owner setup, login, logout, re-authentication) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability; every owner setup refusal (974.1 Q2); a cut login, logout or re-authentication part (#973) |
 | 503 (command) | CommandUnavailableFailure | unavailable, outcome_unknown | Command not served, or its outcome is not known |
 
 No failure body carries a message, request echo, path, credential, supporter field
@@ -159,8 +161,10 @@ permission rows cover the raw permission results only.
   permits; a negotiated capability, open page, preview, stored operation or client
   claim grants nothing. A family names its fresh-authentication routes; the
   reauthenticate header follows only actual current valid-session resolution.
-- Disclosure: no credential in a URL, query, body or response; no route in this
-  revision sets a cookie (sign-in, issuance and rotation are #973). 401 and 403
+- Disclosure: no credential in a URL, query, body or response, except the desktop
+  session token in the 200 body of POST `/api/v1/login` ([http-api-login-v1](http-api-login-v1.md)
+  §3, session-transport-v1 l.473–475). No route sets a cookie. Browser sign-in,
+  cookie deletion and fresh re-authentication go to #973's follow-up. 401 and 403
   bodies do not distinguish expired, revoked, unknown or denied. Viewer and overlay
   link credentials are not account credentials (gap C1, #982 and #984).
 
@@ -201,6 +205,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.milestone-progress.v1` | Milestone progress read, [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.timer-lifecycle.v1` | Timer lifecycle, [http-api-timer-lifecycle-v1](http-api-timer-lifecycle-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.owner-setup.v1` | Owner setup, [http-api-owner-setup-v1](http-api-owner-setup-v1.md) | Registered; advertised only once implemented and enabled |
+| `api.login.v1` | Login and logout, [http-api-login-v1](http-api-login-v1.md) | Registered; advertised only once implemented and enabled |
 
 Supported combinations:
 
@@ -262,7 +267,7 @@ and imports §§1–6 unchanged.
 | Account credential transport, authorization results (K2) | §10, AUTH-05/12 | #158, revision 2 | [session-transport](session-transport-v1.md), [session-resolution](session-resolution-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
 | Timer editorial commands (K4) | §4, §10 | #158, [http-api-timer-commands-v1](http-api-timer-commands-v1.md) | [timer-editorial-commands-api](timer-editorial-commands-api-v1.md) | mvp |
 | Reference negotiation and timer snapshot | §2, §17 | #555 (merged), #560 runtime | [reference-http](reference-http-v1.md); separate package `reference.v1` | mvp |
-| Login, logout, fresh re-authentication | §10 | [#973](https://github.com/Kernol12/subathon-bot-ai/issues/973) | [local-login-authority](local-login-authority-v1.md), [host-auth-continuations](host-auth-continuations-v1.md), [session-lifecycle](session-lifecycle-v1.md) | mvp |
+| Login, logout, fresh re-authentication | §10 | [#973](https://github.com/Kernol12/subathon-bot-ai/issues/973), [http-api-login-v1](http-api-login-v1.md) | [local-login-authority](local-login-authority-v1.md), [host-auth-continuations](host-auth-continuations-v1.md), [session-lifecycle](session-lifecycle-v1.md); partly: browser cookie sign-in and logout and fresh re-authentication are not part of the MVP (cut under #1303 l.44–45 and decision 973.1, to #973's follow-up) | mvp |
 | Owner setup, invitations, registration | §10 | [#974](https://github.com/Kernol12/subathon-bot-ai/issues/974), [http-api-owner-setup-v1](http-api-owner-setup-v1.md) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md), [identity-enrollment](identity-enrollment-v1.md); partly: invitations and registration are not part of the MVP (cut under #1303 S2 and decision 974.1, to #1406) | mvp |
 | Recovery and ownership transfer | §10 | [#975](https://github.com/Kernol12/subathon-bot-ai/issues/975) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: ownership transfer depends on open #255 | mvp |
 | Sessions, roles, delegation, audit | §10 | [#976](https://github.com/Kernol12/subathon-bot-ai/issues/976) | [session-lifecycle](session-lifecycle-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
