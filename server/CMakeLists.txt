@@ -27,6 +27,11 @@ target_include_directories(subathon_connector_lifecycle PUBLIC "${CMAKE_CURRENT_
 target_link_libraries(subathon_connector_lifecycle PUBLIC subathon_contribution)
 subathon_target_options(subathon_connector_lifecycle)
 
+# #1452: the pure login and owner-setup body decoders (std only; private headers in src).
+add_library(subathon_auth_body_decoders STATIC
+    src/auth_json_scan.cpp src/login_body_decoder.cpp src/owner_setup_body_decoder.cpp)
+subathon_target_options(subathon_auth_body_decoders)
+
 if(TARGET subathon_exact_numeric)
     # STREAMELEMENTS-001/-002 (#369, #371): pure Astro adapter and payment capture; no Qt.
     add_library(subathon_streamelements_astro STATIC EXCLUDE_FROM_ALL src/streamelements_astro.cpp
