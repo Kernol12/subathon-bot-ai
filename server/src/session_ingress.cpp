@@ -124,6 +124,13 @@ bool bound(const Facts &f, std::span<const std::pair<std::string, std::string>> 
 // route carries a body; the AUTH hook bounds it (route 1-A §R4 "Methods and bodies").
 std::optional<ReferenceRefusal> reference(const bh::RequestView &r, const Fields &fields,
                                           bool auth) noexcept {
+    // #560 (advisor 560.4, reference-http-v1 section 4 phase 3), GET only: no If-* or Range field.
+    for (std::size_t i = 0; !auth && i < fields.count; ++i) {
+        const auto name = fields.views[i].name;
+        if (ascii_equal(name, "range") ||
+            (name.size() >= 3 && ascii_equal(name.substr(0, 3), "if-")))
+            return ReferenceRefusal::invalid_primitive;
+    }
     unsigned encodings = 0;
     bool identity = true;
     for (std::size_t i = 0; i < fields.count; ++i)
@@ -131,8 +138,28 @@ std::optional<ReferenceRefusal> reference(const bh::RequestView &r, const Fields
             ++encodings, identity &= ascii_equal(fields.views[i].value, "identity");
     if (encodings > 1 || !identity)
         return ReferenceRefusal::unsupported_media;
+    // #560 (560.4): no Content-Type on the GET.
+    for (std::size_t i = 0; !auth && i < fields.count; ++i)
+        if (ascii_equal(fields.views[i].name, "content-type"))
+            return ReferenceRefusal::invalid_primitive;
     if (!auth && !r.body.empty())
         return ReferenceRefusal::invalid_primitive;
+    // #560 (560.4, reference-http-v1 section 1): at most one correlation field on the GET, its
+    // OWS-trimmed value even lowercase hex of 2..512 characters.
+    unsigned correlations = 0;
+    for (std::size_t i = 0; !auth && i < fields.count; ++i) {
+        if (!ascii_equal(fields.views[i].name, "x-subathon-correlation-id"))
+            continue;
+        auto value = fields.views[i].value;
+        while (!value.empty() && (value.front() == ' ' || value.front() == '\t'))
+            value.remove_prefix(1);
+        while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
+            value.remove_suffix(1);
+        if (++correlations > 1 || value.size() < 2 || value.size() > 512 || value.size() % 2 ||
+            !std::all_of(value.begin(), value.end(),
+                         [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
+            return ReferenceRefusal::invalid_primitive;
+    }
     return std::nullopt;
 }
 
