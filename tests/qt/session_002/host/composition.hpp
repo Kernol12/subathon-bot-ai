@@ -67,8 +67,10 @@ struct Unit final : SessionLifecycleUnit {
     LifecycleRead<SessionLifetimePolicy> load_lifetime_policy() override {
         return SessionLifetimePolicy{"P"};
     }
-    LifecycleRead<LifecycleRecordIdentity> new_record_identity(std::optional<std::string_view>) override {
-        return LifecycleRecordIdentity{"S" + std::to_string(id.work), "R" + std::to_string(id.work)};
+    LifecycleRead<LifecycleRecordIdentity>
+    new_record_identity(std::optional<std::string_view>) override {
+        return LifecycleRecordIdentity{"S" + std::to_string(id.work),
+                                       "R" + std::to_string(id.work)};
     }
     LifecycleRead<std::monostate> check_access(const LifecycleAccessRequest &) override {
         return Source::unavailable;
@@ -88,7 +90,9 @@ struct Unit final : SessionLifecycleUnit {
                           const AcceptedSessionAuthentication *) override {
         return Write::stale;
     }
-    Write revoke_session(const SessionRecordFacts &, std::string_view) override { return Write::stale; }
+    Write revoke_session(const SessionRecordFacts &, std::string_view) override {
+        return Write::stale;
+    }
 };
 // Test composition: logins by Q correlation (or by attempt, `by_attempt`), the owner to ask
 // (switchable for the restart row) and every observation the rows read.
@@ -104,15 +108,15 @@ struct Composition final : auth::LifecycleUnitSource {
     std::vector<std::optional<Category>> revalidated;
     std::map<std::uint64_t, ll::MintReservation> reservations; // work -> reservation
     std::vector<std::pair<std::uint64_t, TransactionOutcome>> settles;
-    std::unique_ptr<SessionLifecycleUnit> bind_unit(const SqliteWorkContext &,
-                                                    const SqliteWorkSession &s,
-                                                    const SessionLifecycleLimits &, Clock execution,
-                                                    const auth::LifecycleWorkIdentity &id) override {
+    std::unique_ptr<SessionLifecycleUnit>
+    bind_unit(const SqliteWorkContext &, const SqliteWorkSession &s, const SessionLifecycleLimits &,
+              Clock execution, const auth::LifecycleWorkIdentity &id) override {
         AccountSessionReadScope scope{};
         scope.read_scope_ref.fill(std::uint8_t(++units));
         return std::make_unique<Unit>(*this, s, scope, std::move(execution), id);
     }
-    void settle(const auth::LifecycleWorkIdentity &id, const SqliteWorkResult &w) noexcept override {
+    void settle(const auth::LifecycleWorkIdentity &id,
+                const SqliteWorkResult &w) noexcept override {
         settles.emplace_back(id.work, w.transaction);
         if (const auto f = reservations.find(id.work); f != reservations.end())
             owner->settle_mint(f->second, w);

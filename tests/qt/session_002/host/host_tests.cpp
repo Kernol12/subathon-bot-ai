@@ -70,15 +70,17 @@ struct HostRig : LoginRig {
         return b;
     }
     IssueAccountSession issue_cmd(std::size_t i) const {
-        const auto inst = text(rows("SELECT installation_ref FROM subathon_account_installation")[0][0]);
-        return {{inst, "P"}, std::string(keep->taken.at(i).attempt_ref()), SessionRetention::normal};
+        const auto inst =
+            text(rows("SELECT installation_ref FROM subathon_account_installation")[0][0]);
+        return {
+            {inst, "P"}, std::string(keep->taken.at(i).attempt_ref()), SessionRetention::normal};
     }
-    auth::AuthResult<std::uint64_t> submit(auth::AuthRequestHandle &q, const auth::LifecycleBinding &b,
+    auth::AuthResult<std::uint64_t> submit(auth::AuthRequestHandle &q,
+                                           const auth::LifecycleBinding &b,
                                            const IssueAccountSession &cmd) {
         auto &svc = services.emplace_back(std::make_unique<SessionLifecycleService>(*b.ports));
-        return q.try_lifecycle(svc->make_work(cmd, emitter.get(), [this](Result r) {
-            done.push_back(std::move(r));
-        }));
+        return q.try_lifecycle(
+            svc->make_work(cmd, emitter.get(), [this](Result r) { done.push_back(std::move(r)); }));
     }
     // One issue work on login i's own Q (binding taken now), waited to its settlement.
     std::uint64_t issue(std::size_t i, const char *where) {
@@ -149,7 +151,8 @@ class Session002HostTests final : public QObject {
             require(r.comp->reserved.size() == 1 && !reserved(r.comp->reserved[0]),
                     "65: no membership, no reservation");
             require(r.comp->samples == 0, "65: no execution sample before membership (LA l.412)");
-            require(r.everything() == before && r.emitter->calls == 0, "65: no session, no emission");
+            require(r.everything() == before && r.emitter->calls == 0,
+                    "65: no session, no emission");
             require(r.acc(0).mint == ll::Mint::available && r.acc(1).mint == ll::Mint::available,
                     "65: both mints untouched");
         });
@@ -181,7 +184,8 @@ class Session002HostTests final : public QObject {
                 r.resume();
                 r.finished("66: the rehash pipeline ends");
                 const auto v = r.view();
-                require(category_seen(v, Category::stale), "66: the rehash check is stale (LA l.422)");
+                require(category_seen(v, Category::stale),
+                        "66: the rehash check is stale (LA l.422)");
                 require(r.credential() == credential, "66: no replacement saved");
                 return require(v.accepted && v.accepted->accepted_utc_ms ==
                                                  std::numeric_limits<std::int64_t>::min(),
@@ -191,7 +195,8 @@ class Session002HostTests final : public QObject {
             r.utc->now = std::numeric_limits<std::int64_t>::max();
             const auto before = r.everything();
             (void)r.issue(0, "66: the mint work");
-            require(r.comp->reserved.size() == 1 && refused_as(r.comp->reserved[0], Category::stale),
+            require(r.comp->reserved.size() == 1 &&
+                        refused_as(r.comp->reserved[0], Category::stale),
                     "66: the mint check is stale (LA l.422)");
             require(r.acc(0).accepted_utc_ms == std::numeric_limits<std::int64_t>::min() &&
                         r.everything() == before && r.emitter->calls == 0,
@@ -312,7 +317,8 @@ class Session002HostTests final : public QObject {
             if (kind == "ended") {
                 r.keep->taken[0].request().cancel();
                 const auto again = r.submit(r.keep->taken[0].request(), b, r.issue_cmd(0));
-                return require(!admitted(again) && r.comp->units == 1 && r.store.sessions() == sessions,
+                return require(!admitted(again) && r.comp->units == 1 &&
+                                   r.store.sessions() == sessions,
                                "69: an ended Q cannot retry");
             }
             r.utc->now = kind == "300000" ? 301000 : 301001;
@@ -322,7 +328,8 @@ class Session002HostTests final : public QObject {
                                    r.store.sessions() == sessions,
                                "69: age 300001 is stale (LA l.422)");
             require(reserved(r.comp->reserved.back()) &&
-                        std::get<ll::ReservedLogin>(r.comp->reserved.back()).facts.accepted.accepted_utc_ms == 1000,
+                        std::get<ll::ReservedLogin>(r.comp->reserved.back())
+                                .facts.accepted.accepted_utc_ms == 1000,
                     "69: age 300000 reserves, acceptance time not refreshed");
             require(r.issued(301000) && r.emitter->sent->expires_utc_ms == 86701000,
                     "69: issued at 301000 (LC l.655)");
@@ -429,9 +436,10 @@ class Session002HostTests final : public QObject {
             require(r.comp->settles.at(0).second == Out::committed && r.issued(2000),
                     "72: committed, one handoff");
             require(r.acc(0).mint == ll::Mint::consumed, "72: consumed (LA l.456)");
-            require(r.done.size() == 1 && r.done[0].publication ==
-                                              (kind == "handed" ? CredentialPublication::handed_to_emitter
-                                                                : CredentialPublication::delivery_unknown),
+            require(r.done.size() == 1 &&
+                        r.done[0].publication == (kind == "handed"
+                                                      ? CredentialPublication::handed_to_emitter
+                                                      : CredentialPublication::delivery_unknown),
                     "72: publication truth (N l.188-190)");
             require(r.store.sessions().size() == sessions + 1, "72: one durable session");
             (void)r.submit(r.keep->taken[0].request(), b, r.issue_cmd(0));
@@ -522,7 +530,8 @@ class Session002HostTests final : public QObject {
             require(inside && admitted(*inside) &&
                         std::get<std::uint64_t>(*inside) == (1000 + std::uint64_t(age)) * ms,
                     "77: the host elapsed value inside the work (R2 l.22-24)");
-            require(other && !admitted(*other) && !admitted(r.keep->taken[0].request().lifecycle_elapsed(w)),
+            require(other && !admitted(*other) &&
+                        !admitted(r.keep->taken[0].request().lifecycle_elapsed(w)),
                     "77: no elapsed for another or ended work");
         });
     }
@@ -559,7 +568,8 @@ class Session002HostTests final : public QObject {
             if (kind != "admission")
                 return require(QTest::qWaitFor([&] { return r.live_requests() == 0; }, wait_ms),
                                "78: request capacity recovers");
-            require(r.acc(0).mint == ll::Mint::available && q.status().state == auth::RequestState::live,
+            require(r.acc(0).mint == ll::Mint::available &&
+                        q.status().state == auth::RequestState::live,
                     "78: no reservation, Q live");
             (void)r.dispatch(0, b, r.issue_cmd(0), "78: explicit W2");
             require(r.issued(2000), "78: the explicit work issues");
@@ -584,7 +594,8 @@ class Session002HostTests final : public QObject {
                     auto job = ok(q.job(), "79: password job borrowed");
                     refused(q.lifecycle_binding(), AuthFailure::unavailable, "79: before drain");
                     q.end_password_work();
-                    refused(q.lifecycle_binding(), AuthFailure::unavailable, "79: borrow outstanding");
+                    refused(q.lifecycle_binding(), AuthFailure::unavailable,
+                            "79: borrow outstanding");
                 }
                 r.released("79: drained");
                 return (void)ok(q.lifecycle_binding(), "79: the drained Q binds");
@@ -626,8 +637,8 @@ class Session002HostTests final : public QObject {
         scenario([kind, completion] {
             HostRig r;
             auto consumer = std::make_shared<Consumer>();
-            consumer->kinds = {StageKind::initial_read, StageKind::accept_verified,
-                               StageKind(6), StageKind(255)};
+            consumer->kinds = {StageKind::initial_read, StageKind::accept_verified, StageKind(6),
+                               StageKind(255)};
             r.start_host(consumer);
             auto p = r.peer();
             auto q = r.admit(p);
@@ -646,7 +657,8 @@ class Session002HostTests final : public QObject {
                 r.wait([&] { return inner.has_value(); }, "80: the completion ran");
                 require(*inner, "80: completion path refuses unavailable, nothing reserved");
                 r.wait([&] { return r.inspect_auth().stage_records == 0; }, "80: drained stage");
-                require(consumer->bodies == 1 && consumer->settled.size() == 1, "80: one stage only");
+                require(consumer->bodies == 1 && consumer->settled.size() == 1,
+                        "80: one stage only");
             }
             const auto before = r.inspect_auth();
             const auto attempts = r.leaves().attempts;
@@ -654,7 +666,8 @@ class Session002HostTests final : public QObject {
             const auto after = r.inspect_auth();
             require(after.stage_records == before.stage_records && after.jobs == before.jobs &&
                         after.stage_copy_bytes == before.stage_copy_bytes &&
-                        r.leaves().attempts == attempts && q.status().state == auth::RequestState::live,
+                        r.leaves().attempts == attempts &&
+                        q.status().state == auth::RequestState::live,
                     "80: no credit spent, Q live (R3 l.203)");
             (void)ok(q.lifecycle_binding(), "80: lifecycle binding on the same Q");
             refused(q.try_stage(k, payload("x")), AuthFailure::unavailable,

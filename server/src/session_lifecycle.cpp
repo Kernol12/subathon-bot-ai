@@ -13,8 +13,8 @@ LifecycleFailure SessionLifecycleInputFailure::code() const noexcept { return co
 struct SessionLifecyclePreparedWork::Impl {};
 SessionLifecyclePreparedWork::SessionLifecyclePreparedWork(std::unique_ptr<Impl> impl)
     : impl_(std::move(impl)) {}
-SessionLifecyclePreparedWork::SessionLifecyclePreparedWork(SessionLifecyclePreparedWork &&) noexcept =
-    default;
+SessionLifecyclePreparedWork::SessionLifecyclePreparedWork(
+    SessionLifecyclePreparedWork &&) noexcept = default;
 SessionLifecyclePreparedWork &
 SessionLifecyclePreparedWork::operator=(SessionLifecyclePreparedWork &&) noexcept = default;
 SessionLifecyclePreparedWork::~SessionLifecyclePreparedWork() = default;
@@ -24,8 +24,9 @@ SessionLifecycleService::SessionLifecycleService(SessionLifecyclePorts &ports,
     : ports_(ports), limits_(limits) {}
 
 // SESSION-002 baseline. No admission, execution, completion or publication.
-SessionLifecyclePreparedWork SessionLifecycleService::make_work(
-    const SessionLifecycleCommand &, SessionCredentialEmitter *, Completion) const {
+SessionLifecyclePreparedWork SessionLifecycleService::make_work(const SessionLifecycleCommand &,
+                                                                SessionCredentialEmitter *,
+                                                                Completion) const {
     throw SessionLifecycleInputFailure(LifecycleFailure::unavailable);
 }
 std::pair<SqliteWriter::Work, SqliteWriter::WorkCompletion>

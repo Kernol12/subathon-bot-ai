@@ -49,9 +49,10 @@ class SessionLifecycleUnit {
     virtual LifecycleRead<CompleteSessionFacts> load_selected(std::string_view installation,
                                                               std::string_view account,
                                                               std::string_view session) = 0;
-    virtual LifecycleRead<LifecyclePageFacts>
-    load_page(std::string_view installation, std::string_view account,
-              const std::optional<std::string> &after, std::uint64_t page_size) = 0;
+    virtual LifecycleRead<LifecyclePageFacts> load_page(std::string_view installation,
+                                                        std::string_view account,
+                                                        const std::optional<std::string> &after,
+                                                        std::uint64_t page_size) = 0;
     virtual LifecycleWriteResult insert_session(const SessionRecordFacts &, SessionRetention,
                                                 const AcceptedSessionAuthentication &) = 0;
     virtual LifecycleWriteResult replace_session(const SessionRecordFacts &expected,
@@ -70,7 +71,7 @@ class SessionLifecyclePorts {
   protected:
     // Only the matching host consumes the pair, once, for its real writer wrapper.
     [[nodiscard]] std::pair<SqliteWriter::Work, SqliteWriter::WorkCompletion>
-    take_work(SessionLifecyclePreparedWork);
+        take_work(SessionLifecyclePreparedWork);
 
   private:
     friend class SessionLifecycleService;
