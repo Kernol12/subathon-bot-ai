@@ -491,6 +491,16 @@ if(TARGET subathon_sqlite_permission_graph AND TARGET subathon_session_resolutio
         src/reference_configuration.cpp src/reference_runtime.cpp src/reference_intake.cpp)
     target_link_libraries(subathon_reference_intake PUBLIC subathon_reference_application)
     subathon_target_options(subathon_reference_intake)
+    # API-010 (#560): the protected_route command codec and in-flight gate, and the reference.v1
+    # negotiate processor, snapshot encoder and reply mapping; pure, no host or network.
+    add_library(subathon_protected_route STATIC EXCLUDE_FROM_ALL src/protected_route.cpp)
+    target_link_libraries(subathon_protected_route PUBLIC subathon_api_negotiation)
+    subathon_target_options(subathon_protected_route)
+    add_library(subathon_reference_http STATIC EXCLUDE_FROM_ALL
+        src/reference_negotiation.cpp src/reference_snapshot_http.cpp)
+    target_link_libraries(subathon_reference_http PUBLIC subathon_reference_intake
+        subathon_api_negotiation)
+    subathon_target_options(subathon_reference_http)
 endif()
 
 # SESSION-018 (#1297): the admitted timer Start producer and the keyed recovery review
@@ -677,6 +687,14 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
     add_library(subathon_session_clock STATIC src/session_clock.cpp src/session_clock_host.cpp)
     target_link_libraries(subathon_session_clock PUBLIC subathon_api_host)
     subathon_target_options(subathon_session_clock)
+    # API-010 (#560): the reference snapshot read unit and the protected_route dispatcher.
+    if(TARGET subathon_reference_http)
+        add_library(subathon_reference_http_host STATIC EXCLUDE_FROM_ALL
+            src/reference_http_host.cpp)
+        target_link_libraries(subathon_reference_http_host PUBLIC subathon_reference_http
+            subathon_protected_route subathon_session_clock)
+        subathon_target_options(subathon_reference_http_host)
+    endif()
     # API-013 (#600): the host auth continuation; production composition links it with the
     # SESSION-010 policy. No test seam is compiled here (rebase R4, R600C-3).
     if(TARGET subathon_session_resolution AND TARGET Sodium::Sodium)
@@ -758,6 +776,11 @@ if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
         subathon_session_resolution)
     target_compile_definitions(subathon_api_host_drogon PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_api_host_drogon)
+    # API-010 (#560): composed protected command routes (protected_commands.hpp).
+    if(TARGET subathon_protected_route)
+        target_sources(subathon_api_host_drogon PRIVATE src/protected_commands.cpp)
+        target_link_libraries(subathon_api_host_drogon PUBLIC subathon_protected_route)
+    endif()
 endif()
 
 if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)
