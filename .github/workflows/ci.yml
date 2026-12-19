@@ -1645,6 +1645,7 @@ jobs:
           cmake --preset session-resolution-debug -DSUBATHON_FETCH_GOOGLETEST=ON -DSUBATHON_BUILD_SESSION_TRANSPORT_STAGE1=ON \
             -DSUBATHON_BUILD_SESSION_POLICY_S2_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_POLICY_ZERO_CHANNEL_TESTS=ON \
+            -DSUBATHON_BUILD_SESSION_003_TESTS=ON \
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
           cmake --build --preset session-resolution-debug --parallel 4
       - name: Check session-resolution-debug test programs against their closure list
@@ -2037,6 +2038,7 @@ jobs:
             -DSUBATHON_BUILD_API_014_STAGE1=ON \
             -DSUBATHON_BUILD_ACCESS_008_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_002_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_SESSION_003_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
             -DSUBATHON_BUILD_SESSION_012_STAGE1=ON \
@@ -2196,6 +2198,20 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 37 || { echo "Expected exactly 37 SESSION-002 host tests, found $count"; exit 1; }
+          run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success SESSION-003 host authorization acceptance (#264)
+        # 29 rows, one process each: desktop authorization headers, rejection at execution and
+        # the BF correction 23 heads on the shipping transport. Built with
+        # SUBATHON_BUILD_SESSION_003_HOST_TESTS.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^session-003-host$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 29 || { echo "Expected exactly 29 SESSION-003 host tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-012 auth-route transport budget acceptance
         # #606: 92 Host rows (budget, dual, gap), 9 rows through the pinned edge and
