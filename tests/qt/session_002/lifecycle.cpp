@@ -246,7 +246,7 @@ class LifecycleTests final : public QObject {
                 QVERIFY(h.image()==before && !h.bindings && !native.draws && !h.emissions && ok);
             });
         // LC 230–240,251–275,359–391,419–421. No later producers after first refusal.
-        for (auto kind : {"ingress","clock","link","retention","large","revoked"}) row(kind,[=](Host &h){
+        for (auto kind : {"ingress","clock","link","retention","large","revoked"}) row(std::string_view(kind)=="revoked" ? "revoked-actor" : kind,[=](Host &h){
             h.fault=kind; h.exec->unavailable=true;
             if (h.fault!="clock") { h.base.state=SessionRecordState::revoked; h.seed({physical(h.base)}); }
             F f=h.fault=="large"?F::resource_limit:h.fault=="revoked"?F::authentication_required:
