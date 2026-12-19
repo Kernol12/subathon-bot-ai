@@ -290,4 +290,12 @@ LoadResult SqliteGrantStore::load(std::span<const Slot> wanted) {
         return *pending->outcome.load;
     return std::move(pending->records);
 }
+
+// #963 tests stage: a fail-closed stub until the implementation stage. It admits no unit, so no
+// write and no audit row can land.
+StageOutcome SqliteGrantStore::stage_management(std::span<const SlotGuard>,
+                                                std::span<const SlotWrite>,
+                                                const ManagementContext &) {
+    return {StageResult::not_started, std::nullopt};
+}
 } // namespace subathon::server::twitch
