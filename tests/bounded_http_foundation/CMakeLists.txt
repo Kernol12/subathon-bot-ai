@@ -183,6 +183,28 @@ if(SUBATHON_BUILD_ACCOUNT_CAPTURE_TESTS)
             LABELS "session-010-auth;server;loopback" TIMEOUT 40)
     endif()
 
+    # API-013-NATIVE (#1127): erasure and capture-credit rows (HC31, HC33, HC35, HC37, HC40) on
+    # the same capture lane with their own fixture. Two programs, one label: the second holds the
+    # restricted-material rows (advisor 1127.2 Q5 = A).
+    if(SUBATHON_BUILD_API_013_NATIVE_TESTS)
+        foreach(sbt_1127 IN ITEMS api_013_native_erasure api_013_native_heads)
+            set(sbt_1127_source auth_erasure_tests.cpp)
+            if(sbt_1127 STREQUAL "api_013_native_heads")
+                set(sbt_1127_source auth_erasure_head_rows.cpp)
+            endif()
+            add_executable(${sbt_1127} "${PROJECT_SOURCE_DIR}/tests/session_010/${sbt_1127_source}")
+            target_include_directories(${sbt_1127} PRIVATE "${sbt_account_private}"
+                "${PROJECT_SOURCE_DIR}/server/src")
+            target_link_libraries(${sbt_1127} PRIVATE ${sbt_bounded_http_producer}
+                subathon_session_resolution subathon_native_websocket_profile Sodium::Sodium
+                Drogon::Drogon Threads::Threads GTest::gtest_main)
+            target_link_options(${sbt_1127} PRIVATE "LINKER:--wrap=crypto_generichash")
+            subathon_target_options(${sbt_1127})
+            set_target_properties(${sbt_1127} PROPERTIES BUILD_RPATH "${sbt_drogon_root}/lib")
+            subathon_discover_gtests(${sbt_1127} LABELS "api-013-native;server;loopback" TIMEOUT 40)
+        endforeach()
+    endif()
+
     if(SUBATHON_BUILD_SESSION_012_STAGE1) # SESSION-012 (#606) T2, default OFF
         add_subdirectory("${PROJECT_SOURCE_DIR}/tests/session_012" session_012)
     endif()

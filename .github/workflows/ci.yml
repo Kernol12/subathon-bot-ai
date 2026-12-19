@@ -1846,6 +1846,7 @@ jobs:
             -DSUBATHON_BUILD_SESSION_INGRESS_S3_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_INGRESS_AUTH_TESTS=ON \
+            -DSUBATHON_BUILD_API_013_NATIVE_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
           cmake --build --preset bounded-http-foundation-debug --parallel 4
       - name: Record consumer commands without loading either observer
@@ -1931,6 +1932,12 @@ jobs:
           env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
             LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
             "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^account-capture$' --no-tests=error --output-on-failure
+      - name: Run required-success API-013-NATIVE erasure and capture-credit rows (#1127)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+            LD_LIBRARY_PATH="$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+            "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^api-013-native$' --no-tests=error --output-on-failure
       - name: Run required-success SESSION-010 edge capture through the pinned edge
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
@@ -2132,7 +2139,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-013$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 35699 || { echo "Expected exactly 35699 API-013 tests, found $count"; exit 1; }
+          test "$count" = 35700 || { echo "Expected exactly 35700 API-013 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success API-014 guarded enrollment acceptance (#603)
         # -j4: the runner's four cores, as API-013; one process per row.
