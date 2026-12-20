@@ -608,6 +608,13 @@ if(SUBATHON_BUILD_API_010_TESTS OR SUBATHON_BUILD_API_010_HOST_TESTS)
     add_subdirectory(api_010)
 endif()
 
+# #1463: desktop logout as a protected POST route, default OFF; needs the native host selection
+# (api_013_logout/CMakeLists.txt).
+option(SUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS "Build the #1463 logout host rows" OFF)
+if(SUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS)
+    add_subdirectory(api_013_logout)
+endif()
+
 # API-002 (#280): the timer lifecycle routes, default OFF until the implementation enrols the
 # suite in the qt job (tests/qt/api_002/CMakeLists.txt).
 option(SUBATHON_BUILD_API_002_TESTS "Build the API-002 timer lifecycle route rows" OFF)

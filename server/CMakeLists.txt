@@ -844,6 +844,18 @@ if(TARGET subathon_api_host_drogon AND TARGET subathon_identity_enrollment
     subathon_target_options(subathon_auth_routes)
 endif()
 
+# #1463: protected POST command routes and the logout route (protected_post.hpp,
+# logout_route.hpp); #1306 and #1429 compose them.
+if(TARGET subathon_auth_routes AND TARGET subathon_session_clock)
+    add_library(subathon_protected_post STATIC EXCLUDE_FROM_ALL src/protected_post.cpp
+        src/logout_route.cpp)
+    target_link_libraries(subathon_protected_post PUBLIC subathon_auth_routes
+        subathon_session_clock subathon_auth_body_decoders)
+    target_link_libraries(subathon_protected_post PRIVATE Sodium::Sodium) # logout revisions
+    target_compile_definitions(subathon_protected_post PRIVATE QT_NO_KEYWORDS)
+    subathon_target_options(subathon_protected_post)
+endif()
+
 # API-009a (#1464): Qt owner-loop composition, independent of the native Host.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
    AND TARGET subathon_sqlite_successor_advance AND TARGET subathon_reference_intake)
