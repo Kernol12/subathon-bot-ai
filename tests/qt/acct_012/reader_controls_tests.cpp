@@ -2,7 +2,7 @@
 // ACCT-012 (#1046) upgrade controls for catalog step v26 (docs/AGENT_WORKFLOW.md, "one upgrade
 // control per reader that exercises its normal entry point after advancing from the protected
 // catalog to the proposed version"; examples.md R13). Each STORAGE-036 populated store's S23
-// copy is advanced through the production list to N (29 since #963), and every existing
+// copy is advanced through the production list to N (30 since #1470), and every existing
 // reader's normal entry expects its reviewed result unchanged: no side row reads as the legacy
 // default.
 // - The #941 readers R7-R13 run the STORAGE-036 entries that exercise them, as #730's
@@ -35,7 +35,7 @@ struct CarrierValues {
     std::optional<core::ContributionState> intent, snapshot;
 };
 
-// The S23 store of each base, and its copy advanced through the production list to N = 29.
+// The S23 store of each base, and its copy advanced through the production list to N = 30.
 struct V26Stores : ReaderStores {
     std::array<Owned, base_count> v26;
     V26Stores() {
@@ -49,7 +49,7 @@ struct V26Stores : ReaderStores {
             SqliteWriter writer;
             require(writer.open(v26[base]->path(), s3::setup_profile) == StorageError::none,
                     "Open S23 for the production advance");
-            s3::expect_current(s35::advance(writer), 29, 6);
+            s3::expect_current(s35::advance(writer), 30, 7);
             s3::shutdown_writer(writer);
         }
     }

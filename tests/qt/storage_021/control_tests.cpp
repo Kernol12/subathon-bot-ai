@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "owning_port_fixture.hpp"
 #ifdef SUBATHON_RATES_015_V24
-#include "../twitch_001/v29_entry.hpp"
+#include "../storage_035/v30_entry.hpp"
 #endif
 
 namespace {
@@ -146,7 +146,7 @@ void owning_port_controls(Fixture &f) {
 // baseline 776.96 (K17, 872.18): since RULES-007's v25 the head-24 rows build the sealed v24
 // head (rates_015::build_v24) and the mechanism rows run the shipped v23 -> N advance through
 // SuccessorAdvanceAccess; since ACCT-012's v26 (1046.14) N = 26, since ACCESS-001a's v27
-// (#1387) N = 27, since API-882's v28 (#882, 882.11) N = 28, and since #963's v29 (K17) N = 29.
+// (#1387) N = 27, since API-882's v28 (#882, 882.11) N = 28, and since #1470 N = 30.
 // R7-R13 are storage_036's S24 cells.
 namespace v24 = rates_015;
 namespace v25 = rules_007_v25;
@@ -154,6 +154,7 @@ namespace v26 = acct_012_v26;
 namespace v27 = access_001a_v27;
 namespace v28 = api_882_v28;
 namespace v29 = twitch_963_v29;
+namespace v30 = rule_intake_v30;
 namespace s35 = storage_035_fixture;
 using RecognitionCharge = std::array<qsizetype, 5>;
 
@@ -166,14 +167,14 @@ void release(SqliteWriter &writer) {
 // Revised baseline (776.96, K17, 872.18): since RULES-007's v25 entry the production advance
 // from v23 applies v24 and v25. The head-24 rows build the sealed v24 head on the stopped v23
 // store (rates_015::build_v24) and keep their v24 history assertion; only the report of an
-// advance that stopped at 24 is gone. The mechanism rows run the shipped v23 -> v25 advance.
+// advance that stopped at 24 is gone. The mechanism rows run the shipped v23 -> N advance.
 void build_head24(Fixture &f) {
     commit_v23(f);
     shutdown_writer(f.writer);
     v24::build_v24(f.file);
 }
 
-// Commits f's v23 rebuild, then runs the successor advance on f's writer (v23 -> v29).
+// Commits f's v23 rebuild, then runs the successor advance on f's writer (v23 -> v30).
 MigrationResult to_v25(Fixture &f) {
     commit_v23(f);
     return s35::advance(f.writer);
@@ -185,9 +186,9 @@ void require_v24(const DisposableFile &file) {
 }
 
 void require_v25(const DisposableFile &file, const MigrationResult &advanced) {
-    expect_current(advanced, 29, 6);
-    expect_rows(read_stopped(file, select_history, 30), v29::history29(),
-                "History gains exactly the v24, v25, v26, v27, v28 and v29 rows");
+    expect_current(advanced, 30, 7);
+    expect_rows(read_stopped(file, select_history, 31), v30::history30(),
+                "History gains exactly the v24, v25, v26, v27, v28, v29 and v30 rows");
 }
 
 // Every table's rows by name, and the schema as (type, name, tbl_name, sql).
@@ -310,7 +311,8 @@ void populated_advance(Fixture &f) {
     const auto relation = after.find(table);
     const bool empty = relation != after.end() && relation->second.isEmpty();
     SqlRows schema;
-    qsizetype added = 0, added_v25 = 0, added_v26 = 0, added_v27 = 0, added_v28 = 0, added_v29 = 0;
+    qsizetype added = 0, added_v25 = 0, added_v26 = 0, added_v27 = 0, added_v28 = 0, added_v29 = 0,
+              added_v30 = 0;
     for (const auto &row : after.at("sqlite_schema")) {
         if (v25::v25_table(row[2].toString())) {
             ++added_v25;
@@ -326,6 +328,10 @@ void populated_advance(Fixture &f) {
         }
         if (v28::v28_table(row[2].toString())) {
             ++added_v28;
+            continue;
+        }
+        if (row[2].toString() == v24::qtext(v30::table)) {
+            ++added_v30;
             continue;
         }
         if (v29::v29_table(row[2].toString())) {
@@ -345,11 +351,11 @@ void populated_advance(Fixture &f) {
     for (auto it = after.begin(); it != after.end();) {
         if (!v25::v25_table(it->first) && !v26::v26_table(it->first) &&
             !v27::v27_table(it->first) && !v28::v28_table(it->first) &&
-            !v29::v29_table(it->first)) {
+            !v29::v29_table(it->first) && it->first != v24::qtext(v30::table)) {
             ++it;
             continue;
         }
-        require(it->second.isEmpty(), "Every v25, v26, v27, v28 and v29 table is empty");
+        require(it->second.isEmpty(), "Every v25, v26, v27, v28, v29 and v30 table is empty");
         it = after.erase(it);
     }
     for (auto *rows : {&before, &after})
@@ -371,6 +377,7 @@ void populated_advance(Fixture &f) {
     require(added_v26 == v26::objects, "v26 adds its 8 schema objects");
     require(added_v27 == v27::objects, "v27 adds its 11 schema objects");
     require(added_v28 == v28::objects, "v28 adds its 7 schema objects");
+    require(added_v30 == v30::objects, "v30 adds its 5 schema objects");
     require(added_v29 == v29::objects, "v29 adds its 2 schema objects");
     require_v25(f.file, advanced);
 }
@@ -407,27 +414,29 @@ void precommit_retry(Fixture &f) {
     for (const auto &row : after.at("sqlite_schema"))
         if (row[2].toString() != table && !v25::v25_table(row[2].toString()) &&
             !v26::v26_table(row[2].toString()) && !v27::v27_table(row[2].toString()) &&
-            !v28::v28_table(row[2].toString()) && !v29::v29_table(row[2].toString()))
+            !v28::v28_table(row[2].toString()) && !v29::v29_table(row[2].toString()) &&
+            row[2].toString() != v24::qtext(v30::table))
             schema.append(row);
-    require(
-        after.at("sqlite_schema").size() == schema.size() + 3 + v25::objects + v26::objects +
-                                                v27::objects + v28::objects + v29::objects &&
-            after.contains(table) && after.at(table).isEmpty(),
-        "The retry creates the empty table, its two autoindexes, the 41 v25 objects, the 8 "
-        "v26 objects, the 11 v27 objects, the 7 v28 objects and the 2 v29 objects exactly once");
+    require(after.at("sqlite_schema").size() == schema.size() + 3 + v25::objects + v26::objects +
+                                                    v27::objects + v28::objects + v29::objects +
+                                                    v30::objects &&
+                after.contains(table) && after.at(table).isEmpty(),
+            "The retry creates the empty table, its two autoindexes, the 41 v25 objects, the 8 "
+            "v26 objects, the 11 v27 objects, the 7 v28 objects and the 2 v29 and 5 v30 objects "
+            "exactly once");
     expect_rows(schema, before.at("sqlite_schema"), "Every earlier schema object is unchanged");
     require_v25(f.file, retried);
 }
 
 // Control (2), R2 and R3's gate: after the completion returns, the same SqliteWriter reopens
-// the store through the normal open path, verifies head 29, reads plans through the
-// {23, 24, 25, 26, 27, 28, 29} gate and refuses W1 staging without writing.
+// the store through the normal open path, verifies head 30, reads plans through the
+// {23, 24, 25, 26, 27, 28, 29, 30} gate and refuses W1 staging without writing.
 void same_writer_reopen(Fixture &f) {
     seed_owning_ports(f);
     const auto advanced = to_v25(f);
     require(f.writer.open(f.file.path(), setup_profile) == StorageError::none,
             "The writer that ran the advance reopens the store");
-    require(s35::head(f.writer) == 29, "The reopened writer verifies head 29");
+    require(s35::head(f.writer) == 30, "The reopened writer verifies head 30");
     committed_work(f.writer, [](auto s) { plan_port(s, 3, false); });
     const auto before = f.file_state();
     const auto staged = attempt_w1(f.writer);
@@ -435,7 +444,7 @@ void same_writer_reopen(Fixture &f) {
     shutdown_writer(f.writer);
     require(std::get_if<WorkError>(&staged) &&
                 std::get<WorkError>(staged) == WorkError::invalid_statement,
-            "R2: clock initial staging returns invalid_statement at v29");
+            "R2: clock initial staging returns invalid_statement at v30");
     require_v25(f.file, advanced);
 }
 
@@ -590,8 +599,8 @@ void full_find_budget(Fixture &f) {
     f.open(owner);
     const auto advanced = s35::advance(owner);
     release(owner);
-    // The plan gate now holds at the #963 head too (verified heads {23, 24, 25, 26, 27, 28, 29},
-    // K19, 1046.14, #1387, #882, #963); the label keeps its v25 name.
+    // The plan gate now holds at the #1470 head too (verified heads {23, 24, 25, 26, 27, 28, 29,
+    // 30}, K19, 1046.14, #1387, #882, #963); the label keeps its v25 name.
     full_find_at(f.file, "v25");
     require_v25(f.file, advanced);
 }
