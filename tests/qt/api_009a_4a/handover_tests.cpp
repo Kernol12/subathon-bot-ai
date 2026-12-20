@@ -88,9 +88,23 @@ struct Rig : RuleCreditClock, rs::MilestonePort, rs::AuthorityPort {
     ri::Arrivals arrivals{"install", current, 1};
     std::vector<std::string> authors;
 
-    Rig() {
+    tw::Registration second{{"install", "P", "B", "S"}, "tw.reg.b", source.profile, cursor, "g3"};
+    tw::History secondHistory{second};
+    tw::Live secondLive;
+
+    explicit Rig(bool twoScopes = false) {
         f.registry.bind(source.scope, tw::profile(reg, history, live));
         f.inputs.disjointness = tw::validator(reg);
+        auto cohort = baseline();
+        if (twoScopes) {
+            f.registry.bind(second.scope, tw::profile(second, secondHistory, secondLive));
+            cohort.members.append(
+                {second.scope, "individual", "main", "overlap-b", true, "lane-b"});
+            f.inputs.disjointness = [this, a = tw::validator(reg), b = tw::validator(second)](
+                                        const auto &selection, const auto &item) {
+                return (selection.scope == second.scope ? b : a)(selection, item);
+            };
+        }
         f.inputs.capture = [this](const auto &) {
             core::ContributionConditions c{};
             c.review = core::ContributionReview::not_required;
@@ -104,11 +118,11 @@ struct Rig : RuleCreditClock, rs::MilestonePort, rs::AuthorityPort {
                                            {},
                                            {}};
         };
-        require(f.activate(baseline()).status == Status::committed, "activate Twitch");
+        require(f.activate(cohort).status == Status::committed, "activate Twitch");
         f.store.db.reopen(limits);
     }
-    auto receive(int id = 1) {
-        auto selected = intake::Selection{source.scope, f.fence(source.scope), source.profile};
+    auto receive(int id = 1, const intake::Scope &scope = source.scope) {
+        auto selected = intake::Selection{scope, f.fence(scope), source.profile};
         return f
             .complete(f.execution_account,
                       [&](auto &owner, auto done) {
@@ -211,6 +225,165 @@ AND e.requested_units=q.requested_units AND q.ordinal=1)") ==
     }
 };
 
+struct Recovery final : Rig {
+    struct Original {
+        intake::Scope scope;
+        intake::Fence fence;
+        QByteArray key;
+        int phase{};
+        std::optional<core::ContributionId> cid{};
+    };
+    std::vector<Original> originals;
+    bool denyA{};
+    QList<intake::Scope> resumed;
+    SqlRows blocked;
+
+    explicit Recovery(int a = 1, int b = 1) : Rig(b != 0) {
+        for (int id = 1; id <= a + b; ++id) {
+            const auto &scope = id <= a ? source.scope : second.scope;
+            originals.push_back({scope, f.fence(scope), cheer(id).key});
+            receive(id, scope);
+            require(result(Status::committed, id) && custody(), "one original in phase zero");
+        }
+        f.inputs.current_authority = [this, grant = f.inputs.current_authority](
+                                         intake::Action action, const intake::Scope &scope) {
+            if (action == intake::Action::resume) {
+                resumed.append(scope);
+                if (denyA && scope == source.scope)
+                    return intake::Authorization::denied;
+            }
+            return grant(action, scope);
+        };
+    }
+
+    const SqliteWorkResult *terminal() const {
+        if (!f.last || f.last->admission != StorageError::none || !f.last->completion)
+            return nullptr;
+        return std::get_if<SqliteWorkResult>(&*f.last->completion);
+    }
+    bool result(Status expected, int id = 0) const {
+        const auto *work = terminal();
+        if (!work || work->transaction != TransactionOutcome::committed ||
+            work->error != WorkError::none || !work->value || !f.last->result)
+            return false;
+        const auto &out = *f.last->result;
+        if (out.status != expected || out.hold)
+            return false;
+        if (!id)
+            return !out.attempt && !out.contribution;
+        return out.attempt == intake::AttemptLocator{{static_cast<quint64>(id)}, 1} &&
+               out.contribution == originals.at(id - 1).cid;
+    }
+
+    // Keep the entire refused entry and custody marker for comparison on every turn.
+    SqlRows prefix(int n) {
+        return f.store.db.rows(R"(SELECT r.*,e.* FROM subathon_rule_intake r
+JOIN subathon_intake_entries e USING(receipt_id,attempt_ordinal,installation)
+ORDER BY receipt_id LIMIT ?)",
+                               {n});
+    }
+    void deny(int n = 1) {
+        denyA = true;
+        blocked = prefix(n);
+        require(blocked.size() == n, "denied prefix present");
+    }
+    void regrant() {
+        denyA = false;
+        blocked.clear();
+    }
+    bool custody() {
+        SqlRows expected;
+        int contributions = 0;
+        for (const auto &o : originals) {
+            const auto receipt = blob8(expected.size() + 1);
+            const auto cid = o.cid ? QVariant(blob8(o.cid->value)) : QVariant{};
+            contributions += o.cid.has_value();
+            expected.append({receipt, 1, o.scope.installation, o.scope.provider, o.scope.account,
+                             o.scope.stream, o.key, o.fence.epoch, o.fence.policy_revision,
+                             o.fence.generation, o.phase, cid, cid,
+                             o.cid ? QVariant(receipt) : QVariant{},
+                             o.cid ? QVariant(int(o.phase == 4)) : QVariant{}});
+        }
+        const auto actual = rows(R"(SELECT r.receipt_id,r.attempt_ordinal,r.installation,e.provider,
+e.account,e.stream,e.intake_ref,e.epoch,e.policy_revision,e.generation,r.phase,r.contribution_id,
+e.contribution_id,c.original_receipt_id,c.application FROM subathon_rule_intake r
+JOIN subathon_intake_entries e USING(receipt_id,attempt_ordinal,installation)
+LEFT JOIN subathon_contributions c ON c.contribution_id=r.contribution_id ORDER BY r.receipt_id)");
+        if (!storage::matches_sql_rows(actual, expected)) {
+            for (qsizetype i = 0; i < std::min(actual.size(), expected.size()); ++i) {
+                if (!storage::matches_sql_rows({actual[i]}, {expected[i]})) {
+                    qInfo() << "Receipt" << i + 1 << "phase and CID" << actual[i][10]
+                            << actual[i][11] << "expected" << expected[i][10] << expected[i][11];
+                    break;
+                }
+            }
+            return false;
+        }
+        return count("receipts") == expected.size() && count("contributions") == contributions &&
+               count("receipt_attempts") == expected.size() &&
+               (blocked.empty() || prefix(int(blocked.size())) == blocked);
+    }
+    bool progress(int id, int phase, quint64 cid) {
+        resumed.clear();
+        next();
+        auto &o = originals.at(id - 1);
+        o.phase = phase;
+        o.cid = core::ContributionId{cid};
+        const bool durable = custody();
+        const bool hasCredit =
+            std::ranges::any_of(originals, [](const auto &row) { return row.phase == 4; });
+        return result(Status::committed, id) && durable && resumed.contains(o.scope) &&
+               (!denyA || resumed.contains(source.scope)) &&
+               (hasCredit ? capped(false) : ledger(0));
+    }
+    bool probe(Status status) {
+        resumed.clear();
+        next();
+        return custody() && result(status) && ledger(0) &&
+               (status == Status::committed || resumed.contains(source.scope));
+    }
+
+    // One row per component, in credit order (CID 0 belongs to receipt 2).
+    bool capped(bool both) {
+        const int main = both ? 87000 : 85000;
+        const int n = both ? 2 : 1;
+        const auto head =
+            rows(R"(SELECT s.document,c.main_ms,time_debt_ms FROM subathon_app_states s
+JOIN subathon_app_head USING(token)
+JOIN subathon_clock_checkpoint c ON c.base_token=token AND c.main_ms=main_remaining_ms)");
+        if (head.size() != 1 || head[0][1].toLongLong() != main || head[0][2].toLongLong() != 0)
+            return false;
+        const auto state = sd::clock_head::decode_sas1(head[0][0].toByteArray());
+        if (!state || state->timer.main_remaining_ms != main || state->debt != 0)
+            return false;
+        for (auto table :
+             {"app_operations", "app_claims", "app_effects", "app_results", "rule_chain_units"})
+            if (count(table) != n)
+                return false;
+        SqlRows expected{{blob8(2), blob8(0), 5000, 0, 5000},
+                         {blob8(2), blob8(0), 5000, 1, 0},
+                         {blob8(2), blob8(0), 5000, 5, 0}};
+        if (both)
+            expected.append(SqlRows{{blob8(1), blob8(1), 5000, 0, 2000},
+                                    {blob8(1), blob8(1), 5000, 1, 0},
+                                    {blob8(1), blob8(1), 5000, 5, 3000}});
+        return rows(
+                   R"(SELECT o.receipt_id,o.contribution_id,q.requested_units,p.component_kind,p.units
+FROM subathon_app_operations o JOIN subathon_app_claims a USING(operation_scope,operation_ref,subject_kind)
+JOIN subathon_rule_chain_units u USING(operation_scope,operation_ref,receipt_id)
+JOIN subathon_app_results USING(operation_scope,operation_ref)
+JOIN subathon_contributions c ON c.contribution_id=o.contribution_id AND c.original_receipt_id=o.receipt_id
+JOIN subathon_app_effects e ON e.operation_scope=o.operation_scope AND e.operation_ref=o.operation_ref
+ AND e.plan_ref=o.plan_ref AND e.plan_revision=o.plan_revision
+JOIN subathon_plan_requests q ON q.plan_ref=o.plan_ref AND q.revision=o.plan_revision AND q.ordinal=e.request_ordinal
+JOIN subathon_app_components p ON p.operation_scope=o.operation_scope AND p.operation_ref=o.operation_ref
+ AND p.request_ordinal=e.request_ordinal
+WHERE o.operation_kind=0 AND o.subject_kind=0 AND a.subject_id=o.contribution_id AND c.application=1
+ AND u.pass_document IS NOT NULL AND q.unit=0 AND e.unit=q.unit AND e.requested_units=q.requested_units
+ORDER BY o.contribution_id,p.component_kind)") == expected;
+    }
+};
+
 struct RollbackRig final : Rig {
     bool fail{}, witnessed{};
 
@@ -232,6 +405,130 @@ class Handover final : public QObject {
     Q_OBJECT
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
+    void deniedAfterRestart() {
+        check([] {
+            Recovery r(1, 2);
+            r.deny();
+            r.restart();
+            QVERIFY2(r.progress(2, 1, 0), "D first B receipt gets CID 0");
+            QVERIFY(r.progress(3, 1, 1));
+            QVERIFY(r.progress(2, 2, 0));
+            QVERIFY(r.progress(3, 2, 1));
+            QVERIFY(r.probe(Status::denied));
+        });
+    }
+    void staleGeneration() {
+        check([] {
+            Recovery r;
+            QVERIFY(r.progress(1, 1, 0));
+            QVERIFY(r.progress(2, 1, 1));
+            const auto &a = source.scope;
+            auto moved = r.f.fence(a);
+            const auto other = r.f.fence(r.second.scope);
+            moved.generation = "g4";
+            r.f.store.db.write([&](const auto &s) {
+                (void)s.execute(
+                    {"UPDATE subathon_intake_sources SET generation=? WHERE "
+                     "installation=? AND provider=? AND account=? AND stream=? AND generation=?",
+                     {moved.generation, a.installation, a.provider, a.account, a.stream,
+                      QByteArray("g3")}});
+                require(s.execute({"SELECT changes()", {}}) == SqlRows{{1}}, "move A alone");
+            });
+            r.blocked = r.prefix(1);
+            require(r.f.fence(a) == moved && r.f.fence(r.second.scope) == other && r.custody(),
+                    "only A head moved, entries still original");
+            QVERIFY2(r.progress(2, 2, 1), "F B keeps CID 1 and becomes eligible");
+            QVERIFY(r.resumed.contains(a));
+            QVERIFY(r.probe(Status::stale));
+        });
+    }
+    void sameScopeConflict() {
+        check([] {
+            Recovery r(2, 0);
+            r.f.store.db.write([](const auto &s) {
+                (void)s.execute({"UPDATE subathon_intake_entries SET disposition=3 WHERE "
+                                 "receipt_id=? AND attempt_ordinal=1 AND disposition=0",
+                                 {blob8(1)}});
+                require(s.execute({"SELECT changes()", {}}) == SqlRows{{1}},
+                        "only first audit-only");
+            });
+            r.blocked = r.prefix(1);
+            require(r.rows("SELECT disposition FROM subathon_intake_entries ORDER BY receipt_id") ==
+                            SqlRows{{3}, {0}} &&
+                        r.custody(),
+                    "one conflicting admission");
+            QVERIFY2(r.progress(2, 1, 0), "K valid sibling in A gets CID 0");
+            QVERIFY(r.progress(2, 2, 0));
+            QVERIFY(r.probe(Status::conflict));
+        });
+    }
+    void regrantRestoresOrder() {
+        check([] {
+            Recovery r;
+            r.deny();
+            QVERIFY2(r.progress(2, 1, 0), "R B advances before A is regranted");
+            r.regrant();
+            QVERIFY(r.progress(1, 1, 1));
+            QVERIFY(r.progress(1, 2, 1));
+            QVERIFY(r.progress(2, 2, 0));
+            QVERIFY(r.probe(Status::committed));
+            r.f.store.db.write([&](const auto &s) {
+                const auto first = r.arrivals.pending(s);
+                const auto second = r.arrivals.page_after(s, {1});
+                require(first.size() == 1 && first.front().receipt == core::ReceiptId{1} &&
+                            second.size() == 1 && second.front().receipt == core::ReceiptId{2} &&
+                            r.arrivals.page_after(s, {2}).empty(),
+                        "phase two pages in receipt order");
+            });
+        });
+    }
+    void lostProgressAcknowledgement() {
+        check([] {
+            Recovery r(1, 2);
+            r.deny();
+            r.f.arm_loss();
+            r.next();
+            QVERIFY(r.terminal() && !r.f.last->result);
+            r.f.stopped(*r.terminal());
+            r.restart();
+            r.originals[1].phase = 1;
+            r.originals[1].cid = core::ContributionId{0};
+            QVERIFY2(r.custody() && r.ledger(0), "U only receipt 2 has durable evidence and CID 0");
+            QVERIFY(r.resumed.contains(source.scope) && r.resumed.contains(r.second.scope));
+        });
+    }
+    void capFollowsCreditOrder() {
+        check([] {
+            Recovery r;
+            std::get<ServerFileConfiguration>(r.file).timer.maximum_main_ms = 87000;
+            r.deny();
+            QVERIFY2(r.progress(2, 1, 0), "C B advances while A is denied");
+            QVERIFY(r.progress(2, 2, 0));
+            auto host = r.host();
+            QCOMPARE(host->step().outcome, rs::TurnOutcome::committed);
+            r.originals[1].phase = 4;
+            QVERIFY(r.custody() && r.capped(false));
+            r.regrant();
+            QVERIFY(r.progress(1, 1, 1));
+            QVERIFY(r.progress(1, 2, 1));
+            QCOMPARE(host->step().outcome, rs::TurnOutcome::committed);
+            r.originals[0].phase = 4;
+            QVERIFY(r.custody() && r.capped(true));
+            host.reset();
+            r.restart();
+            QCOMPARE(r.host()->step().outcome, rs::TurnOutcome::idle);
+            QVERIFY(r.custody() && r.capped(true));
+        });
+    }
+    void deniedPrefixWithinWriterLimits() {
+        check([] {
+            Recovery r(30, 1);
+            r.deny(30);
+            r.f.store.db.reopen(StorageLimits{});
+            QVERIFY2(r.progress(31, 1, 0),
+                     "N one committed turn passes 30 denials within default limits");
+        });
+    }
     void pausedAtReceipt() {
         check([] {
             Rig r;
