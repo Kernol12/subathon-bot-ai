@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fixture.hpp"
 #include <QCryptographicHash>
+#include <QSqlDatabase>
 
 using namespace api_009a;
 namespace {
@@ -259,6 +260,55 @@ class ProgramTests final : public QObject {
             r.stop();
             const int n = foreign ? 2 : 1;
             QCOMPARE(r.inspect(slotSql), (SqlRows{{n, n, 3600000, 120000}}));
+        });
+    }
+
+    void A11_drain() {
+        row([] {
+            Rig r;
+            r.started();
+            const auto before = QSqlDatabase::connectionNames();
+            QCOMPARE(r.launch().status, Status::ready);
+            QCOMPARE(QSqlDatabase::connectionNames().size(), before.size() + 1);
+            const auto stale = r.wake;
+            QVERIFY(stale);
+            QCOMPARE(r.delay, 1000);
+
+            struct Trace {
+                QStringList events, connections;
+                SqliteWorkResult result;
+            };
+            auto trace = std::make_shared<Trace>();
+            auto submit = [&](QString name) {
+                return r.program->enqueue(
+                    [trace, name](SqliteWorkContext c) -> QVariant {
+                        trace->events.append(name + ".body");
+                        c.begin().commit();
+                        return name;
+                    },
+                    [trace, name](SqliteWorkResult result) {
+                        trace->result = std::move(result);
+                        trace->events.append(name + ".done");
+                    });
+            };
+            QCOMPARE(submit("accepted"), StorageError::none);
+            QVERIFY(trace->events.isEmpty());
+            r.program->stop([trace] {
+                trace->connections = QSqlDatabase::connectionNames();
+                trace->events.append("drained");
+            });
+            QCOMPARE(submit("late"), StorageError::shutting_down);
+            QVERIFY(!r.wake);
+            stale();
+            QVERIFY(!r.wake);
+            QTRY_VERIFY(trace->events.contains("drained"));
+            QCOMPARE(trace->events, (QStringList{"accepted.body", "accepted.done", "drained"}));
+            QCOMPARE(trace->result.transaction, Tx::committed);
+            QCOMPARE(trace->result.error, WorkError::none);
+            QCOMPARE(trace->result.value, std::optional<QVariant>{QStringLiteral("accepted")});
+            QCOMPARE(trace->connections, before);
+            QVERIFY(!r.wake);
+            QCOMPARE(r.inspect(slotSql), (SqlRows{{2, 2, 3600000, 120000}}));
         });
     }
 };
