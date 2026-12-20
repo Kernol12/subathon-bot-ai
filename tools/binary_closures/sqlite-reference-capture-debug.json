@@ -435,6 +435,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/api_006/server_api_006_streamelements_intake": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_006/server_api_006_twitch_intake": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_3": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a_2a/server_api_009a_2a": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a_4a/server_api_009a_4a": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_010/server_api_010_negotiate": "qt-test",
