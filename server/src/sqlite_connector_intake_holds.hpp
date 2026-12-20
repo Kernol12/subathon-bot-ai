@@ -9,8 +9,8 @@
 
 namespace subathon::server::connector_intake::holds {
 
-// CD-4: the session's verified head is the v28 entry, which adds the two tables, or #963's v29
-// entry, which keeps them. Exact heads, never a range.
+// CD-4: v28 adds the two tables. The v29 and v30 entries keep both.
+// Accept these exact verified heads only.
 [[nodiscard]] bool available(const SqliteWorkSession &);
 
 // H4 steps 1-3 for a raw amount token: over 262144 bytes, over 512 bytes and outside the

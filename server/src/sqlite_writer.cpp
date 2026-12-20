@@ -1729,6 +1729,11 @@ bool detail::CatalogWriterAccess::verified_v29(const SqliteWorkSession &session)
                           twitch963_v29_identity);
 }
 
+bool detail::CatalogWriterAccess::verified_v30(const SqliteWorkSession &session) {
+    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
+                          rule_intake_v30_identity);
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

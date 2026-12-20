@@ -804,7 +804,7 @@ jobs:
 
           # #882: each suite exactly once, every reviewed invocation plus both Qt hooks. #963 adds
           # the step suite's rows M1 and M2 (four invocations).
-          expected = {"api-882-step.suite": "13", "api-882-repeat.suite": "25", "api-882-overflow.suite": "35",
+          expected = {"api-882-step.suite": "26", "api-882-repeat.suite": "25", "api-882-overflow.suite": "35",
                       "api-882-order.suite": "28", "api-882-sweep.suite": "55"}
           cases = ET.parse("build/sqlite-reference-capture-debug/api-882-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
@@ -2274,7 +2274,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 36 || { echo "Expected exactly 36 ACCESS-001b tests, found $count"; exit 1; }
+          test "$count" = 39 || { echo "Expected exactly 39 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013

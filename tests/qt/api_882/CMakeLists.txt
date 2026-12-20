@@ -24,3 +24,6 @@ subathon_add_qt_suite(server_api_882_step
     LABELS "api-882;acceptance;qt;server" TIMEOUT 300)
 target_include_directories(server_api_882_step PRIVATE
     "${PROJECT_SOURCE_DIR}/server/src" ../storage_021 ../storage_035)
+# #1470 tests exercise the retained hold and management audit readers after upgrade.
+target_link_libraries(server_api_882_step PRIVATE subathon_contribution_review
+    subathon_twitch_grant_store subathon_sqlite_credential_catalog subathon_sqlite_permission_graph Sodium::Sodium)
