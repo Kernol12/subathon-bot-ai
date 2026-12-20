@@ -488,8 +488,10 @@ when they are otherwise eligible.
     worktree rules do not authorize the reviewer to inspect restricted material
     through a checkout, diff, log, link or artifact.
   - Claude sessions may build and run the material locally, and CI runs it as
-    before. Codex authors and helpers stay excluded, as "Which stages qualify"
-    in "Codex authors and helpers" says.
+    before. Since 2026-12-20 (owner decision: "Codex authors: B") Codex authors
+    and helpers work on it too, as "Which stages qualify" in "Codex authors and
+    helpers" says, under every protection of this list. A change to the SDK or
+    its patches still needs the owner's admission, whoever the author is.
 - **Refusals.** Handle every refusal under "Security-blocked tasks" below and
   "Refused steps" under "Roles and providers — Claude default". The stop,
   cleanup and exception rules there govern the refused step. This section
@@ -1233,9 +1235,12 @@ owner ends that item.
     ingress or the proxy, SQL migrations, recovery or the single writer, the
     persisted rule chain or a provider connector. An earlier recorded refusal on
     a task, a file or one of these areas does not by itself exclude a new stage.
-    Three exceptions remain. A stage that touches restricted material does not
-    qualify: "Restricted material" in [the advisor part](#advisor) keeps Codex
-    authors and helpers away from it, and it goes to a Claude author. A task
+    Since 2026-12-20 (owner decision: "Codex authors: B") a stage that touches
+    restricted material qualifies too and starts with a Codex author; the
+    protections of "Restricted material" in [the advisor part](#advisor) apply
+    to that author unchanged, and a Claude author writes such a stage only
+    after a refusal, as "Claude takeover after a filter-refused Codex author or
+    helper" below says. Two exceptions remain. A task
     handled on the advisor's Claude track stays there. A step with an open
     refusal stays stopped under "Refused steps" until the owner's disposition.
     When the author finds
@@ -1256,7 +1261,7 @@ owner ends that item.
     `Author: <provider> <model>, <reasoning effort>`, with `not applicable`
     where the provider offers no such setting. For
     a Claude author the same line also names the provision of this item that
-    allows it: restricted material; the advisor's Claude track; a takeover
+    allows it: the advisor's Claude track; a takeover
     after a filter refusal, with a link to the refusal comment; a reassignment
     of a stage that no longer qualifies; or a fix round that "Reviews" below
     assigns to a Claude author, with the provision under which Claude keeps
@@ -1267,8 +1272,8 @@ owner ends that item.
     item allow the assignment. A missing, invalid or mismatched line stops the
     assignment until it is corrected; it never by itself moves a stage to
     another provider. Every existing stop and exclusion stays in force, among
-    them "Restricted material", the advisor's Claude track and "Refused
-    steps". That holds for the first author of a stage, for every fix round,
+    them the protections of "Restricted material", the advisor's Claude track
+    and "Refused steps". That holds for the first author of a stage, for every fix round,
     and for a takeover or reassignment, which gets a new line.
     The coordinator gives the author session the line word for word alongside
     the brief. The line is separate from the brief, so a takeover keeps the
@@ -1290,11 +1295,12 @@ owner ends that item.
     author. Only after a Claude
     takeover or reassignment of the stage under this item do its later fixes go
     to a Claude author; the coordinator's suite enrolment does not change who
-    fixes. A stage that starts with a Claude author under the exceptions in
-    "Which stages qualify", because of restricted material or on the advisor's
-    Claude track, keeps a Claude author for its fix rounds, and so does a stage
+    fixes. A stage that starts with a Claude author on the advisor's
+    Claude track keeps a Claude author for its fix rounds, and so does a stage
     that a
-    Claude author started before 2026-12-18. "Independence" applies unchanged:
+    Claude author started before 2026-12-18 or, because of restricted material,
+    before the owner decision of 2026-12-20 in "Which stages qualify" took
+    effect. "Independence" applies unchanged:
     no session that authored, fixed or helped on the task reviews or verifies
     it.
   - **Helpers.** A Codex session may do read-only helper work: scope checks,
@@ -1320,8 +1326,10 @@ owner ends that item.
     review after a filter-refused Codex review", and for a session under this
     item the takeover takes the place of the stop in "Provider flags" above.
     That stop stays in every other case: when the signal cannot be classified
-    as OpenAI's content filter, when the session had gone outside its recorded
-    list, or when the refusal shows that the stage holds restricted material. Then
+    as OpenAI's content filter, or when the session had gone outside its
+    recorded list. A stage that holds restricted material is no longer such a
+    case (owner decision, 2026-12-20): the takeover below applies to it, and the
+    fresh Claude session follows the protections of "Restricted material". Then
     "Refused steps" applies, the work is saved as "Provider flags" says, and
     the step goes to the owner. Otherwise:
     - No session retries the Codex session, and no session rewords its brief.
@@ -1386,8 +1394,10 @@ owner ends that item.
       with a Codex author, so the fourth slot is open to every task whose
       current stage did, and the coordinator keeps four tasks In progress
       whenever four are eligible (owner decision, 2026-12-18: four work
-      places). A stage that starts with a Claude author, because of restricted
-      material or on the advisor's Claude track, does not use the fourth slot.
+      places). A stage that starts with a Claude author on the advisor's Claude
+      track, or that a Claude author started because of restricted material
+      before the owner decision of 2026-12-20 in "Which stages qualify", does
+      not use the fourth slot.
       A stage that a Claude author takes over under "Claude takeover after a
       filter-refused Codex author or helper" keeps it.
     - **Counting.** Each In progress task counts in exactly one slot. At most
@@ -1418,8 +1428,8 @@ owner ends that item.
       - when the stage stops qualifying under "Which stages qualify". The
         coordinator checks eligibility again after any recorded refusal, before
         an otherwise authorized replacement starts;
-      - before a Claude author to whom the stage is reassigned because of
-        restricted material writes any part of it. Since 2026-12-18 (owner
+      - before a Claude author to whom the stage is reassigned because it
+        stopped qualifying writes any part of it. Since 2026-12-18 (owner
         decision: four work places) nothing else that a Claude session writes
         releases the slot: not a takeover under "Claude takeover after a
         filter-refused Codex author or helper", not the fixes of that
