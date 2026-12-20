@@ -54,10 +54,12 @@ class Program final {
     // is enqueued until proceed runs. proceed(true): clock entry, then ready as start();
     // proceed(false): `unavailable` with no clock entry. Ready thus means verified head,
     // acknowledged installation, activated Host, clock entry. `writer` and `drain` (stop) are
-    // lent only to this call, for api_host::ProductionStore; no getter exists.
+    // lent only to this call, for api_host::ProductionStore; no getter exists. `configuration`
+    // is the validated server file (the owner grant reads it).
     struct Bound {
         std::string installation;
         QString runtime_directory;
+        const ServerFileConfiguration &configuration;
         SqliteWriter &writer;
         std::function<void(std::function<void()> drained)> drain;
     };
@@ -78,6 +80,7 @@ class Program final {
     void open_store(bool verifying);
     void migrated(MigrationResult result, bool verifying);
     void bind(bool fresh);
+    void enter(bool bound);
     void await_entry();
     void finish(Status status);
 
@@ -88,6 +91,9 @@ class Program final {
     SqliteWriter writer_;
     QString database_;
     std::string installation_;
+    QString runtime_;
+    StorageLimits limits_{}; // the production entry's writer limits; start() opens with {}
+    Activate activate_;      // the production entry's activation, called once from bind()
     std::optional<ServerFileConfiguration> file_;
     std::unique_ptr<detail::LiveClock> clock_;
     std::function<void(Startup)> completion_;

@@ -49,6 +49,7 @@ struct Deployment {
     std::string origin;                // canonical HTTPS origin for api.v1 negotiate
     std::optional<EdgeDeployment> edge;
     bool network_auth = false; // network AUTH requested: without `edge` it refuses (A10)
+    bool stop_on_signal = false; // the process entry: StopSignalBridge before Host::start
 };
 // Named reasons (no secret): "" (serving with edge), "auth.unavailable" (no edge),
 // "auth.budget_unavailable" (budget registration refused), "host.invalid_options",

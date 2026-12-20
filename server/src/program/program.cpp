@@ -60,22 +60,13 @@ void Program::stop(std::function<void()> drained) {
         qFatal("Server writer shutdown was not admitted");
 }
 
-// #1467 phase T stub: the existing entry runs to ready (clock entry included, writer_limits
-// ignored), then activation runs once and its answer is ignored: startup stays as reported.
-void Program::start(QStringList arguments, StorageLimits, Activate activate,
+// #1467: the production entry (program.hpp). bind() calls `activate` before clock entry.
+void Program::start(QStringList arguments, StorageLimits writer_limits, Activate activate,
                     std::function<void(Startup)> done) {
-    QString runtime;
-    if (const auto at = arguments.indexOf("--runtime-directory");
-        at >= 0 && at + 1 < arguments.size())
-        runtime = arguments[at + 1];
-    start(std::move(arguments), [this, runtime, activate = std::move(activate),
-                                 done = std::move(done)](Startup s) mutable {
-        if (s.status != Status::ready || !activate)
-            return done(std::move(s));
-        auto reported = std::make_shared<Startup>(std::move(s));
-        activate(Bound{installation_, runtime, writer_,
-                       [this](std::function<void()> drained) { stop(std::move(drained)); }},
-                 [reported, done = std::move(done)](bool) mutable { done(std::move(*reported)); });
-    });
+    if (started_ || stopping_)
+        return done({});
+    limits_ = writer_limits;
+    activate_ = std::move(activate);
+    start(std::move(arguments), std::move(done));
 }
 } // namespace subathon::server::program

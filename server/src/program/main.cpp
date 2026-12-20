@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "program.hpp"
+#ifdef SUBATHON_SERVER_HOST
+#include "host.hpp"
+#include <QDir>
+#endif
 
 #include <QCoreApplication>
 #include <QTimer>
@@ -7,14 +11,36 @@
 
 using namespace subathon::server;
 
+#ifdef SUBATHON_SERVER_HOST
+namespace {
+// Q6 = B (1467.3): fixed loopback listeners on ephemeral ports (api_host_drogon.hpp defaults),
+// no edge facts (network AUTH off, Q2 = A). The canonical origin is a loopback placeholder
+// until #509 brings deployment arguments.
+program::Deployment deployment(const QString &runtime) {
+    program::Deployment d;
+    d.listeners.scratch_parent = QDir(runtime).canonicalPath().toStdString();
+    d.origin = "https://localhost";
+    d.stop_on_signal = true;
+    return d;
+}
+} // namespace
+#endif
+
 int main(int argc, char **argv) {
+    // The operator reads the startup lines (listening address, unavailable capabilities) on
+    // stderr, also when it is a pipe; Qt would otherwise send them to the system journal.
+    if (!qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING"))
+        qputenv("QT_FORCE_STDERR_LOGGING", "1");
     QCoreApplication app(argc, argv);
     SystemReferenceClockSampler sampler;
     OsReferenceEntropy entropy;
     detail::QtLiveScheduler scheduler;
     program::Program server(sampler, entropy, scheduler);
+#ifdef SUBATHON_SERVER_HOST
+    std::unique_ptr<program::Serving> serving;
+#endif
     QTimer::singleShot(0, &app, [&] {
-        server.start(app.arguments().mid(1), [&](program::Startup result) {
+        auto done = [&](program::Startup result) {
             using program::Status;
             switch (result.status) {
             case Status::ready:
@@ -22,9 +48,25 @@ int main(int argc, char **argv) {
                     qWarning("StreamElements setup unavailable (missing channel_id)");
                 if (!server.configuration()->twitch_installation_callback_url)
                     qWarning("Twitch setup unavailable (missing installation_callback_url)");
+#ifdef SUBATHON_SERVER_HOST
+                // Serving until a stop signal: the Host stops, then the program's drain.
+                {
+                    auto *watch = new QTimer(&app);
+                    QObject::connect(watch, &QTimer::timeout, &app, [&, watch] {
+                        const auto *host = serving->host();
+                        if (!host || host->inspect().state == api_host::State::serving)
+                            return;
+                        watch->stop();
+                        serving->stop([&app] { app.exit(EXIT_SUCCESS); });
+                    });
+                    watch->start(10);
+                }
+                return;
+#else
                 // Serving requires the native Host and edge profile (#1467).
                 qCritical("host.unavailable");
                 break;
+#endif
             case Status::invalid_arguments:
                 qCritical("Expected --configuration FILE --database FILE --installation ID "
                           "--runtime-directory DIR");
@@ -49,7 +91,25 @@ int main(int argc, char **argv) {
                 break;
             }
             server.stop([&app] { app.exit(EXIT_FAILURE); });
-        });
+        };
+#ifdef SUBATHON_SERVER_HOST
+        auto limits = api_host::Options{}.writer_limits;
+        limits.pending_batches += 8; // background reserve: program, clock and grant works
+        server.start(
+            app.arguments().mid(1), limits,
+            [&](const program::Program::Bound &bound, std::function<void(bool)> proceed) {
+                // The runtime directory exists once the program is bound.
+                serving = std::make_unique<program::Serving>(deployment(bound.runtime_directory));
+                serving->start(bound, [proceed](program::Serve s, std::string reason) {
+                    if (!reason.empty() && s != program::Serve::serving)
+                        qCritical("%s", reason.c_str());
+                    proceed(s == program::Serve::serving);
+                });
+            },
+            done);
+#else
+        server.start(app.arguments().mid(1), done);
+#endif
     });
     return app.exec();
 }
