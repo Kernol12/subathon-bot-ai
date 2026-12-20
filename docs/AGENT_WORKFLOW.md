@@ -878,9 +878,14 @@ cleanup.
     list for the owner's digest, and it gives that session no further run of
     these tests.
   - **Only test folders inside.** These tests leave folders in the run folder
-    that are named after their test program, `server_api_009a_host_host`,
-    `server_api_009a_host_wire` or `server_api_009a_host_signal`, then `-` and
-    six characters. Before the removal the coordinator lists the names and kinds
+    that are named after their test program, then `-` and six characters. The
+    test programs are the ones that `tests/qt/api_009a_host/CMakeLists.txt`
+    builds: each is named `server_api_009a_host_` followed by a program name
+    of lowercase letters, digits and underscores, for example
+    `server_api_009a_host_host`, `server_api_009a_host_wire`,
+    `server_api_009a_host_signal` or `server_api_009a_host_timer` (owner
+    decision of 20 December 2026, "FC: A": a new test program of that folder
+    needs no new decision). Before the removal the coordinator lists the names and kinds
     of the entries directly in the run folder, without opening any file. The
     run folder qualifies only if every such entry is a real directory with a
     name of that form that belongs to the user who runs the sessions. A run
