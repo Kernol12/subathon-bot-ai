@@ -439,6 +439,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/api_010/server_api_010_negotiate": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_010/server_api_010_snapshot": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_013_dec/server_api_013_dec": "qt-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_013_reg/server_api_013_reg": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_029/server_api_029_stage1": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_030/server_api_030_stage1": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_031/server_api_031_stage1": "qt-sql-test",

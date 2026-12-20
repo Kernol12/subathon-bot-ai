@@ -373,6 +373,24 @@ CSRF protection, and XSS/client-side CSRF remain separate UI security gates.
 [OWASP Origin/target checks](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#using-standard-headers-to-verify-origin),
 [Fetch Origin rules](https://fetch.spec.whatwg.org/#origin-header).
 
+desktop_sign_in (owner answer EI A, ruling 1280.5) is only for the explicitly bound
+pre-session desktop login route and requires POST with Origin and the browser marker both
+absent. A stray Authorization field or account cookie keeps its syntax check but is
+ignored: it is never resolved, adopted, replaced or revoked. The browser form (one marker
+`1` and the matching Origin) is not a desktop login and fails as authentication_required;
+every other Origin/marker combination is origin_or_csrf_rejected
+([login](http-api-login-v1.md) l.68–73). Its success is the same BrowserSignInGuard
+result, which grants nothing.
+
+public_pre_session (owner answer ET A, ruling 1280.9) is only for an explicitly bound
+public pre-session POST route such as [owner setup](http-api-owner-setup-v1.md) and
+carries exactly the public request rule of [reference-http](reference-http-v1.md)
+l.160–167: POST only; the browser marker absent or exactly one OWS-trimmed `1`; Origin
+absent, or present once and equal to the configured origin. A stray Authorization field
+or account cookie keeps its syntax check but is ignored: it is never resolved, adopted,
+replaced or revoked. Every other Origin/marker combination is origin_or_csrf_rejected.
+Its success is the same BrowserSignInGuard result, which grants nothing.
+
 browser_sign_in_guard is only for an explicitly bound pre-session browser sign-in
 route and requires POST, the browser marker and matching Origin. Authorization
 is forbidden in that guard request. Zero or one existing account cookie is allowed;
@@ -406,7 +424,10 @@ Stop at the FIRST applicable phase, without owning token/header input:
 4. Reject repeated Authorization, repeated account cookie or mixed forms →
    authentication_required. For protected_access require one credential; for the
    explicit browser sign-in guard forbid Authorization and require method POST
-   (one account cookie may be present, never adopted as authentication).
+   (one account cookie may be present, never adopted as authentication); for
+   desktop_sign_in require method POST, ignore every credential field and fail the
+   browser form (one marker `1` and the matching Origin); for public_pre_session
+   require method POST and ignore every credential field.
    Fail this shape as authentication_required. Presence of invalid alternate
    credentials never permits cookie fallback.
 5. Check exact Origin and marker multiplicity/value under the selected browser/

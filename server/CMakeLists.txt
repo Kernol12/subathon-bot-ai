@@ -32,6 +32,10 @@ add_library(subathon_auth_body_decoders STATIC
     src/auth_json_scan.cpp src/login_body_decoder.cpp src/owner_setup_body_decoder.cpp)
 subathon_target_options(subathon_auth_body_decoders)
 
+# #1280 (API-013-REG): the EG A1 server-private secret carrier (auth_secret_reply.hpp; std only).
+add_library(subathon_auth_secret_reply STATIC src/auth_secret_reply.cpp)
+subathon_target_options(subathon_auth_secret_reply)
+
 if(TARGET subathon_exact_numeric)
     # STREAMELEMENTS-001/-002 (#369, #371): pure Astro adapter and payment capture; no Qt.
     add_library(subathon_streamelements_astro STATIC EXCLUDE_FROM_ALL src/streamelements_astro.cpp
@@ -809,6 +813,23 @@ if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
     # API-010 (#560): composed protected command routes (protected_commands.hpp).
     target_sources(subathon_api_host_drogon PRIVATE src/protected_commands.cpp)
     target_link_libraries(subathon_api_host_drogon PUBLIC subathon_protected_route)
+    # #1280: the AUTH routes' secret carrier, written on the peer's IO owner (auth_transport.hpp).
+    target_link_libraries(subathon_api_host_drogon PRIVATE subathon_auth_secret_reply)
+endif()
+
+# #1280 (API-013-REG) part B: the AUTH routes, their decoders and the production login issue
+# parts (auth_routes.hpp, auth_route_decoders.hpp, auth_login_parts.hpp); #1429 composes them.
+if(TARGET subathon_api_host_drogon AND TARGET subathon_identity_enrollment
+        AND TARGET subathon_local_login AND TARGET subathon_session_lifecycle)
+    add_library(subathon_auth_routes STATIC EXCLUDE_FROM_ALL src/auth_routes.cpp
+        src/auth_route_decoders.cpp src/auth_login_parts.cpp)
+    target_include_directories(subathon_auth_routes PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(subathon_auth_routes PUBLIC subathon_api_host_drogon
+        subathon_api_host_auth subathon_identity_enrollment subathon_local_login
+        subathon_session_lifecycle subathon_sqlite_account_sessions
+        PRIVATE subathon_auth_body_decoders subathon_auth_secret_reply)
+    target_compile_definitions(subathon_auth_routes PRIVATE QT_NO_KEYWORDS)
+    subathon_target_options(subathon_auth_routes)
 endif()
 
 # API-009a (#1464): Qt owner-loop composition, independent of the native Host.

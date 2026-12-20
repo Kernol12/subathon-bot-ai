@@ -57,7 +57,9 @@ bool valid_route(const Route &route) {
            route.target.size() <= 2048 && route.target.find_first_of("?#") == route.target.npos &&
            std::ranges::all_of(route.target, [](unsigned char c) { return c > 32 && c != 127; }) &&
            (route.purpose == AccountTransportPurpose::protected_access ||
-            (route.purpose == AccountTransportPurpose::browser_sign_in_guard &&
+            ((route.purpose == AccountTransportPurpose::browser_sign_in_guard ||
+              route.purpose == AccountTransportPurpose::desktop_sign_in ||     // EI A (1280.5)
+              route.purpose == AccountTransportPurpose::public_pre_session) && // ET A (1280.9)
              route.method == "POST"));
 }
 

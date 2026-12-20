@@ -170,6 +170,7 @@ struct Request {
     std::optional<std::string> recovery_target;    // [host lock] M3: named by the first P12 answer
     unsigned guarded_stages = 0;                   // [host lock] G6 stages posted: select, final
     std::optional<AuthFailure> closing; // [host lock] G7: ends once its outstanding stage drained
+    std::function<void()> on_ended;     // [host lock] #1280: AuthRequestHandle::on_ended, or empty
     // SESSION-002 Z1 (R:241-270): Q's lifecycle binding, made at the first lifecycle_binding
     // after drain and kept for Q's life. [host lock]
     std::shared_ptr<LifecycleHost> lifecycle;
