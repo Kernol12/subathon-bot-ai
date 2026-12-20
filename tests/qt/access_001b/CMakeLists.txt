@@ -30,6 +30,7 @@ list(APPEND access_001b_cases R13_p8_fresh R14_p8_head_present R15_p8_t2_closed
     R25_issue_after_closure R26_p10_m1_witness R27_p11_initial_owner R28_p12_initial
     R29_p13_initial_set R30_p13_selector_collision R31_p14_setup_code_issued
     R32_p14_initial_owner_enrolled R33_p14_failure R36p_same_transaction)
+list(APPEND access_001b_cases R14_host_upgraded_v30 R20_upgraded_v30) # #1470 (1470.2, 1470.4)
 foreach(access_001b_case IN LISTS access_001b_cases)
     add_test(NAME "access-001b.${access_001b_case}"
         COMMAND server_access_001b_identity "${access_001b_case}")
