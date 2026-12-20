@@ -8,6 +8,7 @@
 #include <subathon/server/arrival_rule_configuration.hpp>
 #include <subathon/server/rule_action_owner.hpp>
 #include <subathon/server/rule_intake_handover.hpp>
+#include <subathon/server/testing/rule_chain_state_access.hpp>
 #include <subathon/server/twitch_intake_profile.hpp>
 
 namespace {
@@ -208,6 +209,24 @@ AND e.requested_units=q.requested_units AND q.ordinal=1)") ==
         require(host()->step().outcome == rs::TurnOutcome::committed && credited(), why);
     }
 };
+
+struct RollbackRig final : Rig {
+    bool fail{}, witnessed{};
+
+    std::vector<rs::StagedGroup> stage(const SqliteWorkSession &s,
+                                       const rs::chain::EventBinding &) override {
+        if (fail) {
+            witnessed = s.execute({R"(SELECT count(*) FROM subathon_rule_chain_units u
+JOIN subathon_app_operations o USING(operation_scope,operation_ref,receipt_id)
+JOIN subathon_contributions c USING(contribution_id)
+WHERE c.application=1 AND c.original_receipt_id=u.receipt_id AND u.pass_document IS NOT NULL)",
+                                   {}}) == SqlRows{{1}};
+            (void)s.execute({"SELECT * FROM main.no_such_table", {}});
+        }
+        return {};
+    }
+};
+
 class Handover final : public QObject {
     Q_OBJECT
   private slots:
@@ -363,6 +382,65 @@ class Handover final : public QObject {
                         h->step().outcome == rs::TurnOutcome::committed &&
                         h->step().outcome == rs::TurnOutcome::idle && r.ledger(4),
                     "C12-P four credits");
+        });
+    }
+    void openAttempt() {
+        check([] {
+            Rig r;
+            r.ready();
+            auto h = r.host();
+            r.f.arm_loss();
+            QVERIFY2(h->step().outcome == rs::TurnOutcome::stopped,
+                     "C12-A stop after attempt loss");
+            h.reset();
+            r.restart();
+            h = r.host();
+            auto held = h->review();
+            require(held && held->size() == 1 && held->front().receipt == core::ReceiptId{1} &&
+                        held->front().reason == rs::HoldReason::first_unit &&
+                        held->front().offers == std::vector{rs::Offer::resume} && r.ledger(0) &&
+                        r.phase(2) &&
+                        r.rows("SELECT application FROM subathon_contributions") == SqlRows{{0}} &&
+                        r.count("rule_chain_attempts") == 1 && r.count("rule_chain_closures") == 0,
+                    "C12-A first unit hold");
+            require(h->resume(held->front(), {"decision", "operator"}) == rs::ChainRefusal::none &&
+                        h->step().outcome == rs::TurnOutcome::committed && r.credited(),
+                    "C12-A authorized resume");
+        });
+    }
+    void rollbackUnit() {
+        check([] {
+            RollbackRig r;
+            r.ready();
+            auto h = r.host();
+            r.fail = true;
+            QVERIFY2(h->step().outcome == rs::TurnOutcome::rolled_back && r.witnessed,
+                     "C12-B rollback staged operation and pass");
+            require(r.phase(2) && r.ledger(0) &&
+                        r.rows("SELECT application FROM subathon_contributions") == SqlRows{{0}} &&
+                        r.rows("SELECT kind FROM subathon_rule_chain_closures") == SqlRows{{0}},
+                    "C12-B all or none");
+            r.fail = false;
+            require(h->step().outcome == rs::TurnOutcome::committed && r.credited(),
+                    "C12-B retry once");
+        });
+    }
+    void unknownCommit() {
+        check([] {
+            Rig r;
+            r.ready();
+            auto h = r.host();
+            require(rs::testing::ChainStoreAccess::arm_unit_fault(
+                        *h, subathon::server::testing::WorkControlFault::lose_next_commit_ack) ==
+                        rs::ChainRefusal::none,
+                    "arm commit loss");
+            QVERIFY2(h->step().outcome == rs::TurnOutcome::stopped, "C12-C stop on unknown commit");
+            h.reset();
+            r.restart();
+            require(r.credited() && r.host()->step().outcome == rs::TurnOutcome::idle &&
+                        r.credited() && r.count("rule_chain_attempts") == 1 &&
+                        r.count("rule_chain_closures") == 0,
+                    "C12-C reconcile without second pass");
         });
     }
 };
