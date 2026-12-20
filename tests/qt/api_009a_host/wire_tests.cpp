@@ -170,7 +170,8 @@ class Api009aWireTests : public QObject {
         QCOMPARE(r.startup->status, Status::unavailable);
         QVERIFY(!r.serving->endpoints());
     }
-    // D06a (H l.85, l.114, A04; TL disabled in this task): a required timer family is 422.
+    // D06a (H l.85, l.114, A04): without edge facts the timer family is not advertised (#1468
+    // advertises it with the AUTH families, D06d), so a required timer family is 422.
     void D06a_required_disabled_family_422() {
         Stack r;
         r.launch(r.deployment(false));
@@ -199,17 +200,19 @@ class Api009aWireTests : public QObject {
         QCOMPARE(bytes_of(r.send(negotiate("/api/reference/v1/negotiate", "reference.v1", ""))),
                  QByteArray(fixed_400.data(), qsizetype(fixed_400.size())));
     }
-    // D06d (H §6 registry order; 1280.7 Q6): with edge facts the two AUTH families only.
+    // D06d (H §6 registry order; 1280.7 Q6; #1468, 1468.2 Q3): with edge facts the timer family
+    // and the two AUTH families, in registry order.
     void D06d_edge_advertises_auth() {
         Stack r;
         r.launch(r.deployment(true));
         QCOMPARE(r.startup->status, Status::ready);
-        const std::vector<std::string> both{"api.owner-setup.v1", "api.login.v1"};
+        const std::vector<std::string> three{"api.timer-lifecycle.v1", "api.owner-setup.v1",
+                                             "api.login.v1"};
         QCOMPARE(
             bytes_of(r.send(negotiate("/api/v1/negotiate", "api.v1", ""))),
             QByteArray::fromStdString(ok_json(
-                R"({"selected_version":"api.v1","capabilities":["api.owner-setup.v1","api.login.v1"]})")));
-        QCOMPARE(r.serving->advertised(), both);
+                R"({"selected_version":"api.v1","capabilities":["api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1"]})")));
+        QCOMPARE(r.serving->advertised(), three);
     }
     // D07 (284.2; overlay_assets.hpp D10): both tracked pages, without credentials, byte for
     // byte. The missing-page 503 stays API-004's (case-table-map.md).
