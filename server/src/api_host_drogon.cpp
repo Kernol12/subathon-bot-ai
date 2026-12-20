@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "api_host_internal.hpp"
+#include "auth_transport.hpp"
 #include "protected_commands.hpp"
 #include "public_reply.hpp"
 #include "session_access.hpp"
@@ -31,6 +32,7 @@ namespace sc = startup_custody;
 namespace sa = session_access;
 namespace si = session_ingress;
 namespace pc = protected_commands;
+namespace at = auth_transport;
 // #264: the identity of the foundation's one HTTP listener registration, which the binding
 // compares with the deployment facts.
 constexpr session_policy::Identity http_listener = 1;
@@ -78,8 +80,46 @@ struct ConnectionRecord {
     std::optional<pc::Access> access_reply;
     // #560: the command route whose in-flight place this request holds. IO owner only.
     std::optional<std::size_t> gate;
+    // #1280: an AUTH request awaiting its reply. IO owner: `auth` and the admitted correlation
+    // (empty when the request had none). Guarded by mutex_: its ticket, and the admission
+    // refusal or the secret carrier from the Qt owner.
+    bool auth = false;
+    std::string auth_correlation;
+    std::uint64_t auth_ticket = 0;
+    bool auth_refused = false;
+    std::unique_ptr<auth_reply::SecretReply> auth_secret;
     bool live = false;
 };
+// #1280 (1280.7 Q5; reference-http-v1 l.94-100): the one X-Subathon-Correlation-Id field of a
+// request, OWS-trimmed, into `out`. false: repeated, or not 2..512 even lowercase hex.
+bool auth_correlation(const bounded_http::RequestView &v, std::string &out) {
+    constexpr std::string_view key = "x-subathon-correlation-id";
+    const auto *arena = reinterpret_cast<const char *>(v.arena.data());
+    bool seen = false;
+    for (const auto &f : v.fields) {
+        const std::string_view name(arena + f.name, f.name_size);
+        if (name.size() != key.size() || !std::equal(name.begin(), name.end(), key.begin(),
+                                                     [](unsigned char a, unsigned char b) {
+                                                         return (a >= 'A' && a <= 'Z' ? a + 32
+                                                                                      : a) == b;
+                                                     }))
+            continue;
+        if (seen)
+            return false;
+        seen = true;
+        std::string_view value(arena + f.value, f.value_size);
+        while (!value.empty() && (value.front() == ' ' || value.front() == '\t'))
+            value.remove_prefix(1);
+        while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
+            value.remove_suffix(1);
+        if (value.empty() || value.size() % 2 || value.size() > 512 ||
+            !std::all_of(value.begin(), value.end(),
+                         [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); }))
+            return false;
+        out.assign(value);
+    }
+    return true;
+}
 class DrogonTransport final : public Transport, public detail::TransportComposition {
     QObject owner_;
     DrogonOptions options_;
@@ -92,6 +132,12 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     // #560: the composed command routes, after composition_->routes, and one in-flight gate each.
     std::vector<pc::CommandRoute> commands_;
     std::vector<std::unique_ptr<protected_route::InFlight>> gates_;
+    // #1280: the AUTH routes after the command routes, the extension that admits their
+    // originals on the Qt owner (auth_transport.hpp) and the answers it gives back.
+    std::shared_ptr<at::Extension> auth_;
+    std::vector<at::Route> auth_routes_;
+    std::shared_ptr<at::Replies> auth_replies_;
+    std::uint64_t auth_tickets_ = 0; // guarded by mutex_
     std::unique_ptr<si::Binding> binding_;
     std::uint64_t access_tickets_ = 0; // guarded by mutex_
     std::shared_ptr<const native_ws::ElapsedSource> elapsed_;
@@ -180,7 +226,10 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             std::optional<api_negotiation::Reply> reply; // a composed handler's (API-004)
             std::optional<std::size_t> protected_route{}; // #264: index into the composition
             std::uint64_t semantic = 0; // #560: method + target + 12 + H + body (RH section 4)
+            std::optional<std::size_t> auth_route{}; // #1280: index into auth_routes_
+            bool correlation = true;                 // #1280: the correlation field is valid
         } visit{s, p};
+        p.auth_correlation.clear();
         const auto result = p.request->visit(&visit, [](void *data, bh::RequestView v) {
             auto &x = *static_cast<Visit *>(data);
             // #1338: routes after the four internal ones are public and never use ingress;
@@ -188,7 +237,15 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             if (v.route_index > 3) {
                 const auto index = std::size_t(v.route_index - 4);
                 if (index >= x.s.public_routes_.size()) {
-                    x.protected_route = index - x.s.public_routes_.size();
+                    const auto composed = index - x.s.public_routes_.size();
+                    // #1280: the AUTH routes follow the command routes; the request's
+                    // correlation is read here, while the request is borrowed.
+                    if (const auto first = x.s.first_auth_route(); composed >= first) {
+                        x.auth_route = composed - first;
+                        x.correlation = auth_correlation(v, x.p.auth_correlation);
+                        return;
+                    }
+                    x.protected_route = composed;
                     x.semantic = v.method.size() + v.escaped_target.size() + 12 + 2 + v.body.size();
                     for (const auto &f : v.fields)
                         x.semantic += std::uint64_t(f.name_size) + f.value_size + 4;
@@ -255,12 +312,14 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             session_host::release(
                 *p.request, [&s](bh::Request &r) { return s.binding_->release(r); },
                 [&](si::Handoff h) {
-                    if (visit.protected_route)
+                    if (visit.protected_route || visit.auth_route)
                         handoff.emplace(std::move(h));
                 });
         else
             p.request->release_raw();
-        if (ok(result) && visit.protected_route) {
+        if (ok(result) && visit.auth_route)
+            s.auth_request(p, *visit.auth_route, visit.correlation, std::move(handoff));
+        else if (ok(result) && visit.protected_route) {
             if (!handoff)
                 s.close(p);
             else
@@ -362,6 +421,158 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                 std::any_of(commands_.begin(), commands_.end(),
                             [&](const pc::CommandRoute &r) { return r.target == target; }));
     }
+    // #1280: the first AUTH route's index among the composed routes (synchronous, command,
+    // AUTH); past every route without AUTH routes.
+    std::size_t first_auth_route() const {
+        if (!composition_ || auth_routes_.empty())
+            return std::size_t(-1);
+        return composition_->routes.size() + commands_.size();
+    }
+    // #1280: an AUTH route, POST only.
+    bool auth_route(std::string_view method, std::string_view target) const {
+        return method == "POST" &&
+               std::any_of(auth_routes_.begin(), auth_routes_.end(),
+                           [&](const at::Route &r) { return r.target == target; });
+    }
+    // #1280, IO0, inside the request callback after the binding's release: one AUTH request.
+    // A repeated or malformed correlation is the fixed 503 (1280.7 Q5; EH = B2). A guard
+    // refusal is 403 not_authorized with the admitted correlation in the body (1280.7 Q2,
+    // http-api-login-v1 l.141); every other typed outcome and a body the decoder refused are
+    // the fixed 503 (EH = B2). Otherwise the extension admits the original on the Qt owner.
+    void auth_request(ConnectionRecord &p, std::size_t route, bool correlation,
+                      std::optional<si::Handoff> handoff) {
+        if (!handoff || !p.host || !p.request) {
+            close(p);
+            return;
+        }
+        if (!correlation) {
+            p.auth_correlation.clear();
+            unavailable(p);
+            return;
+        }
+        const auto *guard = std::get_if<AccountTransportResult>(&handoff->outcome);
+        const auto *failure = guard ? std::get_if<AccountTransportFailure>(guard) : nullptr;
+        if (failure && *failure == AccountTransportFailure::origin_or_csrf_rejected) {
+            respond(p, public_reply::failure(403, "not_authorized", p.auth_correlation));
+            p.auth_correlation.clear();
+            return;
+        }
+        if (!guard || failure || !handoff->job.pending()) {
+            p.auth_correlation.clear();
+            unavailable(p);
+            return;
+        }
+        std::uint64_t ticket = 0;
+        {
+            std::lock_guard lock(mutex_);
+            ticket = p.auth_ticket = ++auth_tickets_;
+            p.auth_refused = false;
+            p.auth_secret.reset();
+        }
+        p.auth = true;
+        if (!auth_->admit(*ingress_, *p.host, *p.request, std::move(*handoff), route, auth_replies_,
+                          ticket)) {
+            clear_auth(p);
+            unavailable(p);
+        }
+    }
+    // #1280, IO0: the request no longer awaits an AUTH reply; a carrier still held is wiped.
+    void clear_auth(ConnectionRecord &p) {
+        p.auth = false;
+        p.auth_correlation.clear();
+        std::lock_guard lock(mutex_);
+        p.auth_ticket = 0;
+        p.auth_refused = false;
+        p.auth_secret.reset();
+    }
+    // #1280 (LG §3, OS §3; EG A1), IO0: the 200 from the carrier with the K1 lines and the
+    // admitted correlation in the header. The carrier is wiped right after the fill, whether or
+    // not the reply commits; any failure closes without output.
+    void auth_secret_reply(ConnectionRecord &p, auth_reply::SecretReply &secret) {
+        const std::string correlation = std::move(p.auth_correlation);
+        clear_auth(p);
+        if (!p.request) {
+            secret.wipe();
+            close(p);
+            return;
+        }
+        auto reserved = p.request->reserve_reply({200,
+                                                  secret.size(),
+                                                  false,
+                                                  {true, true, false, true, false, false, false},
+                                                  correlation});
+        auto *reply = std::get_if<bh::Reply>(&reserved);
+        if (!reply) {
+            secret.wipe();
+            close(p);
+            return;
+        }
+        struct Bytes {
+            std::span<const std::byte> value;
+        } data{secret.bytes()};
+        const auto filled = reply->fill(&data, [](void *d, std::span<std::byte> into) -> bh::U64 {
+            const auto bytes = static_cast<Bytes *>(d)->value;
+            if (into.size() != bytes.size())
+                return 0;
+            std::copy(bytes.begin(), bytes.end(), into.begin());
+            return bytes.size();
+        });
+        secret.wipe();
+        if (!ok(filled) || !ok(reply->commit()))
+            close(p);
+    }
+    // #1280, Qt owner: the live request that still waits for the AUTH reply of `ticket`.
+    // Caller holds mutex_.
+    ConnectionRecord *auth_waiting(std::uint64_t ticket) {
+        if (!foundation_ || !ticket)
+            return nullptr;
+        for (std::size_t i = 0; i < peer_count_; ++i) {
+            auto &p = peers_[i];
+            if (p.live && p.wake && p.auth_ticket == ticket && !p.auth_refused && !p.auth_secret)
+                return &p;
+        }
+        return nullptr;
+    }
+    bool auth_refuse(std::uint64_t ticket) {
+        std::lock_guard lock(mutex_);
+        auto *p = auth_waiting(ticket);
+        if (!p)
+            return false;
+        p->auth_refused = true;
+        (void)foundation_->post(*p->wake, bh::Intent::owner_ready);
+        return true;
+    }
+    bool auth_deliver(std::uint64_t ticket, std::unique_ptr<auth_reply::SecretReply> &reply) {
+        std::lock_guard lock(mutex_);
+        auto *p = auth_waiting(ticket);
+        if (!p || !reply)
+            return false;
+        p->auth_secret = std::move(reply);
+        (void)foundation_->post(*p->wake, bh::Intent::owner_ready);
+        return true;
+    }
+    // #1280: the transport's Replies, valid while the transport lives (Qt owner only).
+    struct AuthReplies final : at::Replies {
+        std::shared_ptr<Life> life;
+        explicit AuthReplies(std::shared_ptr<Life> l) : life(std::move(l)) {}
+        bool refuse(std::uint64_t ticket) noexcept override {
+            auto *s = life->target.load();
+            try {
+                return s && s->auth_refuse(ticket);
+            } catch (...) {
+                return false;
+            }
+        }
+        bool deliver(std::uint64_t ticket,
+                     std::unique_ptr<auth_reply::SecretReply> &reply) noexcept override {
+            auto *s = life->target.load();
+            try {
+                return s && s->auth_deliver(ticket, reply);
+            } catch (...) {
+                return false;
+            }
+        }
+    };
     // #560, IO0: one released protected request. On a command route, reference-http-v1
     // section 4 phase 1 comes first: a complete semantic request over 4096 bytes answers 431
     // resource_limit. Then the request takes a place of its route's in-flight gate (l.221): the
@@ -433,9 +644,23 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         // #264: the access reply of a protected request, written as a composed reply; status 0
         // closes without output. #560: a command route's command goes to the Host instead.
         std::optional<pc::Access> access;
+        // #1280: an AUTH request's admission refusal or secret carrier from the Qt owner.
+        bool auth_refused = false;
+        std::unique_ptr<auth_reply::SecretReply> secret;
         {
             std::lock_guard lock(s.mutex_);
             access.swap(p.access_reply);
+            auth_refused = std::exchange(p.auth_refused, false);
+            secret = std::move(p.auth_secret);
+        }
+        if (secret)
+            s.auth_secret_reply(p, *secret);
+        else if (auth_refused) {
+            s.clear_auth(p);
+            if (p.request)
+                s.unavailable(p); // BF correction 22: the fixed 503 and close
+            else
+                s.close(p);
         }
         if (access) {
             if (auto *command = std::get_if<std::vector<std::byte>>(&*access))
@@ -475,6 +700,18 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                                                      {s.wire_.data(), v->bytes.size() + 1});
                     if (!std::holds_alternative<native_ws::Admitted>(sent))
                         s.close(p);
+                } else if (p.request && p.auth) {
+                    // #1280 (RC13, LG l.151-154): an AUTH original's OwnedReply is the refusal
+                    // set's one member, written as 403 not_authorized with the admitted
+                    // correlation in the body; any other bytes are the fixed 503.
+                    const std::string correlation = std::move(p.auth_correlation);
+                    s.clear_auth(p);
+                    const std::string_view bytes(reinterpret_cast<const char *>(v->bytes.data()),
+                                                 v->bytes.size());
+                    if (bytes == "not_authorized")
+                        s.respond(p, public_reply::failure(403, "not_authorized", correlation));
+                    else
+                        s.unavailable(p);
                 } else if (p.request && v->route == RouteId::protected_route) {
                     // #560: a command route's reply, written as a composed reply. An
                     // undecodable reply or status 0 closes without output.
@@ -527,6 +764,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         auto &p = peer(context);
         p.request.reset();
         self(owner).release_gate(p); // #560: a request ended without its reply (560.7 O1)
+        self(owner).clear_auth(p);   // #1280: no AUTH reply is written after the end
     }
     void retire_native(ConnectionRecord &p) {
         if (p.native) {
@@ -542,6 +780,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         p.host.reset();
         p.request.reset();
         s.release_gate(p);
+        s.clear_auth(p);
         s.retire_native(p);
         p.peer.reset();
         {
@@ -726,7 +965,8 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                 // #1338: the composed public routes, by exact method and path; #264: and the
                 // composed protected routes.
                 if (!internal && !transport->public_route(request->methodString(), path) &&
-                    !transport->protected_route(request->methodString(), path))
+                    !transport->protected_route(request->methodString(), path) &&
+                    !transport->auth_route(request->methodString(), path))
                     return refusal;
                 for (const auto *name : {"upgrade", "content-encoding", "transfer-encoding", "te",
                                          "trailer", "expect"})
@@ -785,20 +1025,38 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     // the whole route table before the listeners register (configure_app), then the Qt owner
     // publishes the deployment facts with that table, every route marked protected access, and
     // the HTTP listener identity. false refuses the start.
+    // #1280: the AUTH routes, last in the table, take their guard purpose, and the binding's
+    // one install_auth call (with the extension's hook) comes before listener registration.
     bool install_ingress(std::span<const bh::Route> routes) {
+        const auto first = routes.size() - auth_routes_.size();
         if (!session_host::install_then_register(*foundation_, routes, composition_->registry,
-                                                 binding_, [this] {
+                                                 binding_, [&] {
+                                                     if (auth_ && !install_auth(first))
+                                                         return false;
                                                      configure_app();
                                                      return true;
                                                  }))
             return false;
         auto facts = composition_->facts;
         facts.routes.clear();
-        for (const auto &r : routes)
-            facts.routes.push_back({std::string(r.target), std::string(r.method),
-                                    AccountTransportPurpose::protected_access});
+        for (std::size_t i = 0; i < routes.size(); ++i)
+            facts.routes.push_back({std::string(routes[i].target), std::string(routes[i].method),
+                                    i < first ? AccountTransportPurpose::protected_access
+                                              : auth_routes_[i - first].purpose});
         facts.listener = http_listener;
         return composition_->publish(*binding_, facts) != nullptr;
+    }
+
+    // #1280, Qt owner, cold: the binding's single install_auth with the extension's hook. The
+    // AUTH routes start at table index `first`; guarded ones go to the guarded list.
+    bool install_auth(std::size_t first) {
+        auto hook = auth_->hook();
+        if (!hook)
+            return false;
+        std::vector<std::uint32_t> login, guarded;
+        for (std::size_t i = 0; i < auth_routes_.size(); ++i)
+            (auth_routes_[i].guarded ? guarded : login).push_back(std::uint32_t(first + i));
+        return binding_->install_auth(std::move(login), std::move(*hook), std::move(guarded));
     }
 
   public:
@@ -816,6 +1074,14 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         commands_ = std::move(composition.commands);
         for (std::size_t i = 0; i < commands_.size(); ++i)
             gates_.push_back(std::make_unique<protected_route::InFlight>(composition.in_flight));
+    }
+    // #1280: with the AUTH routes of `auth` after the command routes.
+    DrogonTransport(DrogonOptions o, ListenersObserver observer, pc::Composition composition,
+                    std::shared_ptr<at::Extension> auth, std::vector<at::Route> routes)
+        : DrogonTransport(std::move(o), std::move(observer), std::move(composition)) {
+        auth_ = std::move(auth);
+        auth_routes_ = std::move(routes);
+        auth_replies_ = std::make_shared<AuthReplies>(life_);
     }
     ~DrogonTransport() override {
         life_->target.store(nullptr);
@@ -876,6 +1142,8 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                     routes.push_back({"GET", r.target, limits_.envelope_bytes, 0, 0});
                 for (const auto &r : commands_) // #560: then the command routes
                     routes.push_back({"GET", r.target, limits_.envelope_bytes, 0, 0});
+                for (const auto &r : auth_routes_) // #1280: then the AUTH POST routes
+                    routes.push_back({"POST", r.target, si::AuthHook::body_bytes, 0, 0});
             }
             auto foundation =
                 bh::create(limits, routes, {"/api-host/ws", opened, message, closed}, elapsed_,
@@ -1074,17 +1342,22 @@ make_drogon_transport(api_host::DrogonOptions options, api_host::ListenersObserv
 } // namespace subathon::server::session_access
 
 namespace subathon::server::protected_commands {
+namespace {
+bool valid(const Composition &composition) {
+    const auto &access = composition.access;
+    return access.policy && access.publish && composition.in_flight != 0 &&
+           std::none_of(access.routes.begin(), access.routes.end(),
+                        [](const session_access::ProtectedRoute &r) {
+                            return !r.handler || r.target.empty();
+                        }) &&
+           std::none_of(composition.commands.begin(), composition.commands.end(),
+                        [](const CommandRoute &r) { return r.target.empty(); });
+}
+} // namespace
 api_host::Result<std::unique_ptr<api_host::Transport>>
 make_drogon_transport(api_host::DrogonOptions options, api_host::ListenersObserver observer,
                       Composition composition) {
-    const auto &access = composition.access;
-    if (!access.policy || !access.publish || composition.in_flight == 0 ||
-        std::any_of(access.routes.begin(), access.routes.end(),
-                    [](const session_access::ProtectedRoute &r) {
-                        return !r.handler || r.target.empty();
-                    }) ||
-        std::any_of(composition.commands.begin(), composition.commands.end(),
-                    [](const CommandRoute &r) { return r.target.empty(); }))
+    if (!valid(composition))
         return api_host::Failure::invalid_options;
     if (const auto failure = api_host::canonical_options(options))
         return *failure;
@@ -1092,3 +1365,23 @@ make_drogon_transport(api_host::DrogonOptions options, api_host::ListenersObserv
         std::move(options), std::move(observer), std::move(composition)));
 }
 } // namespace subathon::server::protected_commands
+
+namespace subathon::server::auth_transport {
+api_host::Result<std::unique_ptr<api_host::Transport>>
+make_drogon_transport(api_host::DrogonOptions options, api_host::ListenersObserver observer,
+                      protected_commands::Composition composition,
+                      std::shared_ptr<Extension> auth) {
+    if (!auth || !protected_commands::valid(composition))
+        return api_host::Failure::invalid_options;
+    auto routes = auth->routes();
+    for (auto r = routes.begin(); r != routes.end(); ++r)
+        if (r->target.empty() || r->target.front() != '/' ||
+            std::any_of(routes.begin(), r, [&](const Route &o) { return o.target == r->target; }))
+            return api_host::Failure::invalid_options;
+    if (const auto failure = api_host::canonical_options(options))
+        return *failure;
+    return std::unique_ptr<api_host::Transport>(std::make_unique<api_host::DrogonTransport>(
+        std::move(options), std::move(observer), std::move(composition), std::move(auth),
+        std::move(routes)));
+}
+} // namespace subathon::server::auth_transport

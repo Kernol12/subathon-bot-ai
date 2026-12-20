@@ -55,7 +55,8 @@ class AuthBridge final {
     // OwnerSetupResult into a carrier and hands it to the peer; release() ends the binding.
     std::shared_ptr<identity::SecretOutput> secret_output();
 
-    // The transport's side of the bridge (defined with the transport).
+    // The bridge's state and the transport's extension (auth_transport.hpp), defined in
+    // auth_routes.cpp.
     struct Impl;
     const std::shared_ptr<Impl> &impl() const noexcept { return impl_; }
 

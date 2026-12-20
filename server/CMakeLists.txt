@@ -805,6 +805,8 @@ if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
     # API-010 (#560): composed protected command routes (protected_commands.hpp).
     target_sources(subathon_api_host_drogon PRIVATE src/protected_commands.cpp)
     target_link_libraries(subathon_api_host_drogon PUBLIC subathon_protected_route)
+    # #1280: the AUTH routes' secret carrier, written on the peer's IO owner (auth_transport.hpp).
+    target_link_libraries(subathon_api_host_drogon PRIVATE subathon_auth_secret_reply)
 endif()
 
 # #1280 (API-013-REG) part B: the AUTH routes, their decoders and the production login issue
