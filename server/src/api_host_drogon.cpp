@@ -88,6 +88,10 @@ struct ConnectionRecord {
     std::uint64_t auth_ticket = 0;
     bool auth_refused = false;
     std::unique_ptr<auth_reply::SecretReply> auth_secret;
+    // 1467.9 (OS S01): IO owner. This request's secret 200 is committed; the OwnedReply that
+    // ends its original writes nothing and does not close. Consumed by that reply, cleared at
+    // the next request and when the peer is removed.
+    bool auth_answered = false;
     bool live = false;
 };
 // #1280 (1280.7 Q5; reference-http-v1 l.94-100): the one X-Subathon-Correlation-Id field of a
@@ -219,6 +223,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         auto &s = self(owner);
         auto &p = peer(context);
         p.request.emplace(std::move(request));
+        p.auth_answered = false;
         struct Visit {
             DrogonTransport &s;
             ConnectionRecord &p;
@@ -520,6 +525,8 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         secret.wipe();
         if (!ok(filled) || !ok(reply->commit()))
             close(p);
+        else
+            p.auth_answered = true;
     }
     // #1280, Qt owner: the live request that still waits for the AUTH reply of `ticket`.
     // Caller holds mutex_.
@@ -700,6 +707,9 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
                                                      {s.wire_.data(), v->bytes.size() + 1});
                     if (!std::holds_alternative<native_ws::Admitted>(sent))
                         s.close(p);
+                } else if (std::exchange(p.auth_answered, false)) {
+                    // 1467.9 (OS S01): finish_auth(success) after the delivered secret; the
+                    // committed 200 stays the reply.
                 } else if (p.request && p.auth) {
                     // #1280 (RC13, LG l.151-154): an AUTH original's OwnedReply is the refusal
                     // set's one member, written as 403 not_authorized with the admitted
@@ -779,6 +789,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             s.ingress_->disconnected(*p.host);
         p.host.reset();
         p.request.reset();
+        p.auth_answered = false;
         s.release_gate(p);
         s.clear_auth(p);
         s.retire_native(p);
