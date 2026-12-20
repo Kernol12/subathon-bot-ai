@@ -296,12 +296,32 @@ struct Meta {
 };
 using RowMeta = std::vector<Meta>;
 using Metas = std::vector<RowMeta>;
+// The statement runner of one read: a writer work's session, or (#1468, 1468.2 Q2) a read-only
+// SqliteReader on its owning thread. Both run the same compiled statements; a reader failure
+// is the store's `unavailable`.
+class Runner {
+  public:
+    Runner(const SqliteWorkSession &s) : session_(&s) {} // implicit: every existing Access
+    explicit Runner(SqliteReader &r) : reader_(&r) {}
+    SqlRows execute(const SqlStatement &q) const {
+        if (session_)
+            return session_->execute(q);
+        auto result = reader_->read(q);
+        if (result.error != StorageError::none)
+            throw AccountSessionStorageFailure(AccountSessionReadFailure::unavailable);
+        return std::move(result.rows);
+    }
+
+  private:
+    const SqliteWorkSession *session_ = nullptr;
+    SqliteReader *reader_ = nullptr;
+};
 bool scalar(Kind k) {
     return k == Kind::flag || k == Kind::format || k == Kind::time || k == Kind::singleton;
 }
 // All identifiers are compiled descriptors. The metadata pass returns only
 // bounded SQL class names, lengths, fixed scalars and private rowid locators.
-Metas metadata(const SqliteWorkSession &s, std::span<const Table> tables, const char *from,
+Metas metadata(const Runner &s, std::span<const Table> tables, const char *from,
                const QString &tail, QList<QVariant> bindings) {
     QStringList columns;
     for (const auto &t : tables) {
@@ -411,8 +431,7 @@ void fields(Count &n, const Meta &m, std::initializer_list<int> indices) {
 }
 // The CTE holds only fixed-width metadata. One fixed guard per column is shared
 // across a page; admitted table payload is fetched only by these locators.
-SqlRows payload(const SqliteWorkSession &s, const Metas &selected, const char *from,
-                bool ordered = false) {
+SqlRows payload(const Runner &s, const Metas &selected, const char *from, bool ordered = false) {
     if (selected.empty())
         return {};
     QStringList names, projection, guards, tuples;
@@ -520,8 +539,8 @@ struct Session {
 // Borrows the caller ticket. Private reads never create public snapshots.
 class Access {
   public:
-    Access(const SqliteWorkSession &s, const AccountSessionStoreLimits &l,
-           const AccountSessionReadScope &scope, std::uint64_t &ordinal, bool &exhausted)
+    Access(Runner s, const AccountSessionStoreLimits &l, const AccountSessionReadScope &scope,
+           std::uint64_t &ordinal, bool &exhausted)
         : s_(s), l_(l), scope_(scope), ordinal_(ordinal), exhausted_(exhausted) {}
     std::optional<StoredInstallationFacts> install(std::string_view key, bool any = false) {
         const std::array tables{ti};
@@ -707,7 +726,7 @@ class Access {
     }
 
   private:
-    const SqliteWorkSession &s_;
+    Runner s_;
     const AccountSessionStoreLimits &l_;
     const AccountSessionReadScope &scope_;
     std::uint64_t &ordinal_;
@@ -1008,11 +1027,16 @@ SqliteAccountSessionUnit::read_lifecycle_actor(const SessionLookupRequest &q,
         return LifecycleCurrentSession{a.publish(std::move(*v)), r};
     });
 }
-SessionLookup SqliteAccountSessionUnit::load_current(const SessionLookupRequest &q,
-                                                     const SessionLimits &l) {
+namespace {
+// The current-session lookup of load_current (supplier §3), over either runner: one session row
+// with its account and installation, published under `scope` at the next read ordinal.
+SessionLookup lookup_current(Runner runner, const AccountSessionStoreLimits &limits,
+                             const AccountSessionReadScope &scope, std::uint64_t &ordinal,
+                             bool &exhausted, const SessionLookupRequest &q,
+                             const SessionLimits &l) {
     try {
         supplier_options(l);
-        Input bytes(limits_, false);
+        Input bytes(limits, false);
         bytes.ref(q.installation_ref);
         bytes.fixed(32);
         if (q.installation_ref.empty())
@@ -1020,7 +1044,7 @@ SessionLookup SqliteAccountSessionUnit::load_current(const SessionLookupRequest 
         if (q.installation_ref.size() > l.reference_bytes ||
             q.installation_ref.size() > l.owned_bytes)
             return SessionSourceResourceLimit{};
-        Access a(session_, limits_, scope_, read_ordinal_, read_ordinal_exhausted_);
+        Access a(runner, limits, scope, ordinal, exhausted);
         auto v = a.session_at("s.installation_ref=? AND s.digest=?",
                               {blob(q.installation_ref), blob(q.digest)}, true, false, &l);
         if (!v)
@@ -1043,6 +1067,12 @@ SessionLookup SqliteAccountSessionUnit::load_current(const SessionLookupRequest 
     } catch (...) {
         return SessionSourceUnavailable{};
     }
+}
+} // namespace
+
+SessionLookup SqliteAccountSessionUnit::load_current(const SessionLookupRequest &q,
+                                                     const SessionLimits &l) {
+    return lookup_current(session_, limits_, scope_, read_ordinal_, read_ordinal_exhausted_, q, l);
 }
 AccountSessionRead<LifecyclePageFacts>
 SqliteAccountSessionUnit::read_page(std::string_view i, std::string_view key,
@@ -1407,14 +1437,15 @@ MutationResult SqliteAccountSessionUnit::revoke_session(const SessionRecordFacts
     });
 }
 
-// #1468 (1468.2 Q2). STUB (phase T): compile-only; answers unavailable.
+// #1468 (1468.2 Q2): load_current's lookup over the caller's read-only reader.
 SqliteReaderAccountSessionSource::SqliteReaderAccountSessionSource(SqliteReader &reader,
                                                                    AccountSessionReadScope scope,
                                                                    AccountSessionStoreLimits limits)
     : reader_(reader), scope_(scope), limits_(limits) {}
 SqliteReaderAccountSessionSource::~SqliteReaderAccountSessionSource() = default;
-SessionLookup SqliteReaderAccountSessionSource::load_current(const SessionLookupRequest &,
-                                                             const SessionLimits &) {
-    return SessionSourceUnavailable{};
+SessionLookup SqliteReaderAccountSessionSource::load_current(const SessionLookupRequest &q,
+                                                             const SessionLimits &l) {
+    return lookup_current(Runner(reader_), limits_, scope_, read_ordinal_, read_ordinal_exhausted_,
+                          q, l);
 }
 } // namespace subathon::server

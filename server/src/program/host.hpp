@@ -5,7 +5,8 @@
 //   from Program::start's activation, so the Host verifies the head and reads the installation
 //   before clock entry (Q4 = B). Its writer barrier is the program's drain (Program::stop).
 // - Public routes: compose_public_routes with overlay_assets::built(); reference.v1 is not
-//   composed. The profile advertises api.owner-setup.v1 and api.login.v1 only with `edge`.
+//   composed. The profile advertises api.timer-lifecycle.v1, api.owner-setup.v1 and
+//   api.login.v1 only with `edge` (#1468, 1468.2 Q3).
 // - AUTH (#1280): with `edge`, auth_routes' transport, an AuthHost with SetupIssuer,
 //   InitialOwner, SqlIdentityProducers, random_candidate_keys() and LoginIssue, the budget of
 //   `edge.edge`, one elapsed source (the Host's). Without `edge` the network AUTH routes are not
@@ -16,6 +17,10 @@
 //   reply is handed on; the token is borrowed only for its digest and never kept or logged.
 //   already_provisioned is silent; any other refusal logs "permissions.provision_refused" and
 //   the next owner login tries again. No retry loop, no restore after T5.
+// - Timer family (#1468, TL): with `edge`, GET /api/v1/timer and the two POST routes as
+//   protected command routes. The access step resolves the session over a read-only reader of
+//   the store (1468.2 Q2); each command checks the route's permission in its own forwarded unit,
+//   then the program's TimerPorts answer through timer_lifecycle::Dispatcher.
 // - Internal POST paths and /api-host/ws stay on the loopback listener; the production
 //   dispatcher gives them no state effect and no reply payload (Q5 = A).
 #pragma once

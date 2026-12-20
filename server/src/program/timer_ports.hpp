@@ -73,8 +73,9 @@ class ProviderGate final {
     [[nodiscard]] bool is_open() const;
 
   private:
-    friend class Program;
-    void open(); // Program only
+    friend class Program;    // at startup (await_entry)
+    friend class TimerPorts; // after W1's acknowledged COMMIT
+    void open();
     bool open_{false};
     std::vector<Connect> waiting_;
 };
