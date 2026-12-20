@@ -851,6 +851,7 @@ if(TARGET subathon_auth_routes AND TARGET subathon_session_clock)
         src/logout_route.cpp)
     target_link_libraries(subathon_protected_post PUBLIC subathon_auth_routes
         subathon_session_clock subathon_auth_body_decoders)
+    target_link_libraries(subathon_protected_post PRIVATE Sodium::Sodium) # logout revisions
     target_compile_definitions(subathon_protected_post PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_protected_post)
 endif()

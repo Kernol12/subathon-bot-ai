@@ -80,14 +80,16 @@ bool numeric_address(std::string_view value) noexcept {
 }
 
 // Exact registration and trust facts of the pinned snapshot (r2 l.45-47). The method is GET,
-// or POST on an AUTH route (`auth`, route 1-A §R4 "Methods and bodies").
+// or POST on an AUTH route or a protected POST route (`post_method`, route 1-A §R4 and #1463
+// "Methods and bodies").
 bool bound(const Facts &f, std::span<const std::pair<std::string, std::string>> routes,
-           const ac::CaptureView &view, const Fields &fields, bool auth) noexcept {
+           const ac::CaptureView &view, const Fields &fields, bool post_method) noexcept {
     const auto &r = view.request;
     const auto &n = view.native;
     if (f.listener != n.listener || f.routes.size() != routes.size() ||
         r.route_index >= routes.size() || routes[r.route_index].first != r.method ||
-        routes[r.route_index].second != r.escaped_target || r.method != (auth ? "POST"sv : "GET"sv))
+        routes[r.route_index].second != r.escaped_target ||
+        r.method != (post_method ? "POST"sv : "GET"sv))
         return false;
     for (std::size_t i = 0; i < routes.size(); ++i)
         if (f.routes[i].method != routes[i].first || f.routes[i].target != routes[i].second)
@@ -121,9 +123,11 @@ bool bound(const Facts &f, std::span<const std::pair<std::string, std::string>> 
 }
 
 // Reference GET media then primitive checks (r2 l.111, R2 order 415 before 400). An AUTH
-// route carries a body; the AUTH hook bounds it (route 1-A §R4 "Methods and bodies").
-std::optional<ReferenceRefusal> reference(const bh::RequestView &r, const Fields &fields,
-                                          bool auth) noexcept {
+// route carries a body; the AUTH hook bounds it (route 1-A §R4 "Methods and bodies"). A
+// protected POST route (`post`, #1463) carries a body that the foundation bounds and the
+// transport reads, with exactly one Content-Type `application/json` (reference-http-v1 l.82-85).
+std::optional<ReferenceRefusal> reference(const bh::RequestView &r, const Fields &fields, bool auth,
+                                          bool post) noexcept {
     // #560 (advisor 560.4, reference-http-v1 section 4 phase 3), GET only: no If-* or Range field.
     for (std::size_t i = 0; !auth && i < fields.count; ++i) {
         const auto name = fields.views[i].name;
@@ -138,11 +142,25 @@ std::optional<ReferenceRefusal> reference(const bh::RequestView &r, const Fields
             ++encodings, identity &= ascii_equal(fields.views[i].value, "identity");
     if (encodings > 1 || !identity)
         return ReferenceRefusal::unsupported_media;
-    // #560 (560.4): no Content-Type on the GET.
-    for (std::size_t i = 0; !auth && i < fields.count; ++i)
-        if (ascii_equal(fields.views[i].name, "content-type"))
+    // #560 (560.4): no Content-Type on the GET. #1463: exactly one OWS-trimmed, case-insensitive
+    // `application/json` without parameters on a protected POST.
+    unsigned types = 0;
+    bool json = true;
+    for (std::size_t i = 0; !auth && i < fields.count; ++i) {
+        if (!ascii_equal(fields.views[i].name, "content-type"))
+            continue;
+        if (!post)
             return ReferenceRefusal::invalid_primitive;
-    if (!auth && !r.body.empty())
+        auto value = fields.views[i].value;
+        while (!value.empty() && (value.front() == ' ' || value.front() == '\t'))
+            value.remove_prefix(1);
+        while (!value.empty() && (value.back() == ' ' || value.back() == '\t'))
+            value.remove_suffix(1);
+        ++types, json &= ascii_equal(value, "application/json");
+    }
+    if (post && (types != 1 || !json))
+        return ReferenceRefusal::unsupported_media;
+    if (!auth && !post && !r.body.empty())
         return ReferenceRefusal::invalid_primitive;
     // #560 (560.4, reference-http-v1 section 1): at most one correlation field on the GET, its
     // OWS-trimmed value even lowercase hex of 2..512 characters.
@@ -289,8 +307,10 @@ void Binding::visit(void *owner, ac::CaptureView view) {
         };
         const bool guarded = b.auth_ && listed(b.guarded_routes_);
         const bool auth = b.auth_ && (guarded || listed(b.auth_routes_));
-        if (fields.valid && bound(f, b.routes_, view, fields, auth)) {
-            if (const auto refusal = reference(view.request, fields, auth)) {
+        // #1463: a protected POST route (never an AUTH route); no AUTH hook runs for it.
+        const bool post = !auth && listed(b.post_routes_);
+        if (fields.valid && bound(f, b.routes_, view, fields, auth || post)) {
+            if (const auto refusal = reference(view.request, fields, auth, post)) {
                 h.outcome = *refusal;
             } else {
                 Source source(f, pin->reference, view.request.method, fields);
@@ -319,6 +339,17 @@ bool Binding::install_auth(std::vector<std::uint32_t> routes, AuthHook hook,
     auth_routes_ = std::move(routes);
     guarded_routes_ = std::move(guarded_routes);
     auth_ = std::move(hook);
+    return true;
+}
+
+bool Binding::install_protected_post(std::vector<std::uint32_t> routes) {
+    const auto refused = [&](std::uint32_t r) {
+        return r >= routes_.size() || std::ranges::find(auth_routes_, r) != auth_routes_.end() ||
+               std::ranges::find(guarded_routes_, r) != guarded_routes_.end();
+    };
+    if (!post_routes_.empty() || routes.empty() || std::ranges::any_of(routes, refused))
+        return false;
+    post_routes_ = std::move(routes);
     return true;
 }
 

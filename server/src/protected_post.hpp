@@ -62,4 +62,15 @@ std::optional<Input> decode_input(std::span<const std::byte>);
 api_host::Result<std::unique_ptr<api_host::Transport>>
     make_drogon_transport(api_host::DrogonOptions, api_host::ListenersObserver, Composition);
 
+namespace detail {
+// How the transport forms a POST command's Host input (production: encode_input).
+using EncodeInput = std::vector<std::byte> (*)(const protected_route::Command &,
+                                               std::span<const std::byte>);
+// Defined with the transport (api_host_drogon.cpp); make_drogon_transport's second step. Appends
+// `posts` as POST command routes after the command routes and before any AUTH routes of
+// `transport`, which the #560 or #1280 factory built and which has not started. false: not
+// such a transport; nothing changes.
+bool add_posts(api_host::Transport &transport, std::vector<PostRoute> posts, EncodeInput encode);
+} // namespace detail
+
 } // namespace subathon::server::protected_post

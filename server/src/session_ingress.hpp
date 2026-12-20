@@ -359,6 +359,7 @@ class Binding {
     AdmittedRegistry registry_;
     std::vector<std::uint32_t> auth_routes_;    // route 1-A, cold
     std::vector<std::uint32_t> guarded_routes_; // #1266, cold
+    std::vector<std::uint32_t> post_routes_;    // #1463, cold
     std::optional<AuthHook> auth_;
     std::atomic<session_policy::Pin> current_;
     std::vector<Scope> scopes_; // IO0 only after install
