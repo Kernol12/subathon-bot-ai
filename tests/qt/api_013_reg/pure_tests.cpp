@@ -74,11 +74,11 @@ struct LiveReadiness final : sp::ReadinessProducer {
 bool route_validates(std::string method, Purpose purpose) {
     const auto readiness = std::make_shared<LiveReadiness>();
     const sp::Facts f = session_policy_candidate::Facts{};
-    auto policy = sp::Policy::seed_for_test(
-        {1, 1}, {8, 8, 8}, readiness, 1, f,
-        {{{1, 41}, 42}, 21, f.profile, f.listener, f.configuration, f.address});
+    // A fresh policy holds no snapshot, so no drain is required and only the facts' own
+    // validity (the route rule among them) decides.
+    auto policy = sp::Policy::construct({1, 1}, {8, 8, 8}, readiness);
     if (!policy)
-        qFatal("FIXTURE: seeded policy");
+        qFatal("FIXTURE: constructed policy");
     const auto attempt = policy->suspend();
     if (!attempt)
         qFatal("FIXTURE: suspend for a validation");

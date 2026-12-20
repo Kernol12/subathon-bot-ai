@@ -237,10 +237,13 @@ class Api013RegWireTests final : public QObject {
             require(r.closed && r.bytes == unavailable && h.logins.empty(), "HB15: remember");
         });
     }
-    // HB15 (LG l.29-31, R01): re-authentication answers 503 after phases 1-3, no session read.
+    // HB15 (LG l.29-31, R01; characterisation): re-authentication answers 503 after phases 1-3,
+    // no session read. Positive control: the composed probe route still answers.
     void HB15_reauthenticate_503() {
         scenario([] {
             LiveAuthHost h;
+            const auto control = h.send(request("GET", probe, bearer(token_z())));
+            require(control.closed && control.bytes == probe_ok, "HB15: control probe");
             const auto r = h.send(post(reauth_path, "{}", bearer(token_z())));
             require(r.closed && r.bytes == unavailable && h.resolves == 0, "HB15: reauthenticate");
         });
