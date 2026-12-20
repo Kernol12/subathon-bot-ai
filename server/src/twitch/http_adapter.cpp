@@ -10,7 +10,7 @@
 // returns, the adapter neither reads the caller's request any more nor holds a reply byte.
 //
 // Erasure (333.43, 333.45): every reply byte the adapter reads goes into one wire::Text (wiped
-// when it goes, also when it grows); the reader keeps only offsets into it. The request is written
+// on growth and before return). The reader keeps only offsets into it. The request is written
 // piecewise from the caller's strings. The response strings are built once at their final size
 // on the caller's thread, after the reply was classified complete.
 #include "wire.hpp"
@@ -334,7 +334,7 @@ struct Job {
     std::condition_variable changed;
     bool aborted = false, written = false, done = false;
     std::optional<TransportFailure> failure;
-    // Handed over on success.
+    // On success exchange takes the buffer because the shared job can outlive the call.
     wire::Text raw;
     Reader reader;
 };
@@ -546,10 +546,12 @@ struct TwitchHttpAdapter::State {
         QObject::disconnect(link->socket, nullptr, context, nullptr);
         link->socket->abort();
         link->socket->deleteLater();
+        if (failure)
+            link->raw = wire::Text{}; // The caller can return as soon as we unlock.
         auto &job = *link->job;
         std::lock_guard lock(job.lock);
         if (job.aborted || job.done)
-            return; // the caller already answered; `link` wipes the buffer
+            return;
         job.done = true;
         job.failure = failure;
         if (!failure)
@@ -616,7 +618,8 @@ TwitchHttpAdapter::exchange(const HttpRequest &request) {
     lock.unlock();
     if (job->failure)
         return *job->failure;
-    return std::variant<HttpResponse, TransportFailure>(response_of(job->raw.view(), job->reader));
+    wire::Text raw = std::move(job->raw);
+    return std::variant<HttpResponse, TransportFailure>(response_of(raw.view(), job->reader));
 }
 
 std::unique_ptr<TwitchHttpAdapter>
