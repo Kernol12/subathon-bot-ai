@@ -534,6 +534,14 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
+if(TARGET subathon_rule_action_authority AND TARGET subathon_server_file_configuration
+        AND TARGET subathon_sqlite_rate_overrides)
+    add_library(subathon_combined_permissions STATIC EXCLUDE_FROM_ALL src/combined_permissions.cpp)
+    target_link_libraries(subathon_combined_permissions PUBLIC subathon_rule_action_authority
+        subathon_server_file_configuration PRIVATE subathon_sqlite_rate_overrides)
+    subathon_target_options(subathon_combined_permissions)
+endif()
+
 # STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution
 # on the v22 slot), run as keyed-recovery works on the controlled writer.
 if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_application_service)
@@ -822,6 +830,24 @@ if(TARGET subathon_api_host_drogon AND TARGET subathon_identity_enrollment
         PRIVATE subathon_auth_body_decoders subathon_auth_secret_reply)
     target_compile_definitions(subathon_auth_routes PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_auth_routes)
+endif()
+
+# API-009a (#1464): Qt owner-loop composition, independent of the native Host.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
+   AND TARGET subathon_sqlite_successor_advance AND TARGET subathon_reference_intake)
+    add_library(subathon_server_program STATIC EXCLUDE_FROM_ALL src/program/program.cpp)
+    target_include_directories(subathon_server_program PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(subathon_server_program PUBLIC subathon_live_clock
+        subathon_server_file_configuration subathon_sqlite_successor_advance
+        subathon_sqlite_account_sessions subathon_reference_intake)
+    target_sources(subathon_server_program PRIVATE src/program/startup.cpp)
+    target_link_libraries(subathon_server_program PRIVATE Sodium::Sodium)
+    subathon_target_options(subathon_server_program)
+
+    add_executable(subathon_server EXCLUDE_FROM_ALL src/program/main.cpp)
+    target_link_libraries(subathon_server PRIVATE subathon_server_program)
+    set_target_properties(subathon_server PROPERTIES OUTPUT_NAME subathon-server)
+    subathon_target_options(subathon_server)
 endif()
 
 if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)

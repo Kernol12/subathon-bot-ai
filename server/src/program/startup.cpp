@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "program.hpp"
+#include "sqlite_successor_catalog.hpp"
+
+#include <QDir>
+#include <QFileInfo>
+#include <QMap>
+#include <sodium.h>
+#include <subathon/server/sqlite_account_sessions.hpp>
+#include <subathon/server/sqlite_application_bundle.hpp>
+
+namespace subathon::server::program {
+namespace {
+struct Arguments {
+    QString file, database;
+    std::string installation;
+};
+
+std::optional<Arguments> parse(const QStringList &args) {
+    if (args.size() != 8)
+        return {};
+    QMap<QString, QString> values;
+    for (int i = 0; i < 8; i += 2) {
+        const auto &value = args[i + 1];
+        if (value.isEmpty() || value.contains(QChar::Null) || value.startsWith("--"))
+            return {};
+        values.insert(args[i], value);
+    }
+    const auto file = values.value("--configuration");
+    const QFileInfo db(values.value("--database"));
+    const QFileInfo runtime(values.value("--runtime-directory"));
+    const auto id = values.value("--installation").toStdString();
+    if (file.isEmpty() || id.empty() || id.size() > AccountSessionStoreLimits{}.reference_bytes ||
+        db.fileName().isEmpty() || db.filePath() == ":memory:" || !db.dir().exists() ||
+        (db.exists() && (!db.isFile() || db == QFileInfo(file))) || !runtime.isDir() ||
+        !runtime.isWritable())
+        return {};
+    return Arguments{file, db.absoluteFilePath(), id};
+}
+
+std::string fresh_ref() {
+    std::string ref(32, '\0');
+    randombytes_buf(ref.data(), ref.size());
+    return ref;
+}
+
+bool committed(const SqliteWorkResult &work) {
+    return work.transaction == TransactionOutcome::committed && work.error == WorkError::none &&
+           work.value.has_value();
+}
+
+bool retained(const SqliteWorkSession &session, const ServerFileConfiguration &file) {
+    SqliteRetainedContextStore store(session);
+    auto matches = [&](const std::string &ref, const QByteArray &bytes) {
+        auto doc = store.find({RetainedKind::configuration, ref});
+        return doc && !doc->configuration && doc->document == bytes;
+    };
+    return matches(file.configuration_ref, file.rules_document) &&
+           matches(file.file_ref, file.file_document);
+}
+} // namespace
+
+void Program::start(QStringList arguments, std::function<void(Startup)> done) {
+    if (started_ || stopping_)
+        return done({});
+    started_ = true;
+    completion_ = std::move(done);
+    auto args = parse(arguments);
+    if (!args)
+        return finish(Status::invalid_arguments);
+    auto resolved = read_server_file(args->file);
+    if (auto *error = std::get_if<ServerFileUnresolved>(&resolved)) {
+        startup_.file_error = error->refusal;
+        return finish(Status::invalid_file);
+    }
+    file_.emplace(std::get<ServerFileConfiguration>(std::move(resolved)));
+    database_ = args->database;
+    installation_ = std::move(args->installation);
+    if (sodium_init() < 0)
+        return finish(Status::unavailable);
+    open_store(false);
+}
+
+void Program::open_store(bool verifying) {
+    if (writer_.open(database_) != StorageError::none)
+        return finish(Status::store_refused);
+
+    auto completed = [this, verifying](MigrationResult result) {
+        // The fresh-store fence still owns the writer through this callback.
+        QMetaObject::invokeMethod(
+            &writer_,
+            [this, verifying, result = std::move(result)]() mutable {
+                migrated(std::move(result), verifying);
+            },
+            Qt::QueuedConnection);
+    };
+    // The sealed entry verifies at N. If the path now points at an empty store,
+    // cancel and roll back before the first migration step instead of creating it again.
+    auto cancel = [verifying](const MigrationProgress &progress) {
+        return verifying && progress.checkpoint == MigrationCheckpoint::before_statement;
+    };
+    const auto admission = !verifying && fresh_store_
+                               ? fresh_store_(writer_, completed)
+                               : detail::enqueue_fresh_store(writer_, cancel, completed);
+    if (admission.error != StorageError::none) {
+        startup_.reason = admission.reason;
+        finish(Status::store_refused);
+    }
+}
+
+void Program::migrated(MigrationResult result, bool verifying) {
+    startup_.transaction = result.work.transaction;
+    startup_.reason = result.reason;
+    if (stopping_ || !committed(result.work) || result.reason != MigrationReason::none ||
+        !result.report)
+        return finish(Status::store_refused);
+    const auto &catalog =
+        std::get<detail::CompiledSuccessorCatalog>(detail::compiled_successor_catalog());
+    const auto target = catalog.manifest.steps.size();
+    const auto &report = *result.report;
+    if (report.state != CatalogState::current || report.version != target ||
+        report.target_version != target ||
+        (report.applied != 0 && (verifying || report.applied != target))) {
+        startup_.reason = MigrationReason::catalog_mismatch;
+        return finish(Status::store_refused);
+    }
+    if (verifying)
+        return bind(true);
+    startup_.report = report;
+    if (!report.applied)
+        return bind(false);
+
+    // A successful fresh application closed the connection.
+    open_store(true);
+}
+
+void Program::bind(bool fresh) {
+    bool bound = false;
+    auto status = Status::store_refused;
+    auto work = writer_.run_idle_owner_work([&](SqliteWorkContext context) -> QVariant {
+        auto session = context.begin();
+        AccountSessionReadScope scope;
+        randombytes_buf(scope.read_scope_ref.data(), scope.read_scope_ref.size());
+        SqliteAccountSessionUnit accounts(session, scope);
+        // A previous process may have stopped after migration but before this commit.
+        // Never seed an identity on that restart, even if the installation table is empty.
+        if (fresh && accounts.insert_installation({{installation_, fresh_ref()}, fresh_ref()}) !=
+                         LifecycleWriteResult::staged)
+            return {};
+        const auto identity = accounts.read_installation(installation_);
+        if (auto *failure = std::get_if<AccountSessionReadFailure>(&identity)) {
+            if (!fresh && *failure == AccountSessionReadFailure::missing)
+                status = Status::installation_missing;
+        } else {
+            status = Status::ready;
+            if (auto head = SqliteApplicationBundleStore(session).read_state()) {
+                if (auto mismatch = server_file_policy_check(*file_, head->configuration_ref)) {
+                    status = Status::configuration_changed;
+                    startup_.operator_reason = mismatch->reason_ref;
+                    startup_.message_id = "configuration.changed_after_start";
+                } else {
+                    bound = retained(session, *file_);
+                }
+            }
+        }
+        session.commit();
+        return 1;
+    });
+    if (!committed(work))
+        return finish(Status::store_refused);
+    if (status != Status::ready)
+        return finish(status);
+    clock_ = std::make_unique<detail::LiveClock>(
+        writer_, detail::LiveClockPorts{
+                     sampler_, entropy_, scheduler_,
+                     [this, bound](const std::string &ref) -> std::optional<detail::LiveConfig> {
+                         if (!bound || ref != file_->configuration_ref)
+                             return {};
+                         return detail::LiveConfig{ref, file_->timer.config};
+                     }});
+    clock_->enter();
+    await_entry();
+}
+} // namespace subathon::server::program

@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "program.hpp"
+
+#include <QTimer>
+#include <utility>
+
+namespace subathon::server::program {
+Program::Program(ReferenceClockSampler &sampler, ReferenceEntropy &entropy,
+                 detail::LiveScheduler &scheduler, FreshStore fresh)
+    : sampler_(sampler), entropy_(entropy), scheduler_(scheduler), fresh_store_(std::move(fresh)) {}
+
+Program::~Program() = default;
+
+void Program::finish(Status status) {
+    startup_.status = status;
+    auto done = std::move(completion_);
+    done(std::move(startup_));
+}
+
+// enter() can span a read, the Freeze commit and a resync. Only the clock's actual
+// state establishes readiness. Yield to the owner loop while those works are pending.
+void Program::await_entry() {
+    using detail::LiveUnavailable;
+    const auto reason = unavailable();
+    if (reason == LiveUnavailable::entering) {
+        QTimer::singleShot(1, &writer_, [this] { await_entry(); });
+        return;
+    }
+    finish(!reason || reason == LiveUnavailable::not_started ? Status::ready
+                                                             : Status::clock_unavailable);
+}
+
+const ServerFileConfiguration *Program::configuration() const { return file_ ? &*file_ : nullptr; }
+
+std::optional<detail::LiveUnavailable> Program::unavailable() const {
+    if (!clock_)
+        return detail::LiveUnavailable::stopped;
+    return clock_->unavailable();
+}
+
+std::variant<detail::LiveCut, detail::LiveUnavailable>
+Program::project(const ApplicationStateSnapshot &head) {
+    if (!clock_)
+        return detail::LiveUnavailable::stopped;
+    return clock_->project(head);
+}
+
+StorageError Program::enqueue(SqliteWriter::Work work, SqliteWriter::WorkCompletion completion) {
+    if (stopping_)
+        return StorageError::shutting_down;
+    return writer_.enqueue_work(std::move(work), std::move(completion));
+}
+
+void Program::stop(std::function<void()> drained) {
+    // Close admission before cancelling the wake, even if cancellation calls back into us.
+    stopping_ = true;
+    clock_.reset();
+    // The writer delivers accepted completions and removes its connection before drained.
+    if (writer_.shutdown(std::move(drained)) != StorageError::none)
+        qFatal("Server writer shutdown was not admitted");
+}
+} // namespace subathon::server::program

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // RULES (#1113): the permission-graph rule authority adapter. Contract:
 // rule_action_authority.hpp and the examples table of the #1113 PR.
+#include "combined_permissions_internal.hpp"
 #include <subathon/server/rule_action_authority.hpp>
 
 #include <QByteArray>
@@ -17,7 +18,7 @@ using core::PermissionFactsState;
 using core::PermissionPolicyFacts;
 using core::PermissionQuantityDefinition;
 
-// The one catalog revision this adapter answers for [D1, 1113.1].
+// Original D1 profile. #1465 also admits the combined revision.
 constexpr std::string_view rules_revision = "permission-rules-v1";
 
 void add(PermissionGraphTrust &t, std::string operation, std::vector<std::string> resources,
@@ -26,10 +27,13 @@ void add(PermissionGraphTrust &t, std::string operation, std::vector<std::string
                                     std::move(resources), std::move(quantities), std::nullopt});
 }
 
+} // namespace
+
 // One channel of the author, unchanged: individual entries, then each assigned role's entries
 // in assigned_roles order. An absent role or more than `items` entries is no answer (step 4).
-std::optional<PermissionPolicyFacts> expand(const core::PermissionEditableState &graph,
-                                            std::string_view author, std::uint64_t items) {
+std::optional<PermissionPolicyFacts>
+detail::expand_permission_policy(const core::PermissionEditableState &graph,
+                                 std::string_view author, std::uint64_t items) {
     const auto account =
         std::ranges::find_if(graph.accounts, [&](const core::PermissionEditableAccount &a) {
             return a.account == author;
@@ -50,6 +54,7 @@ std::optional<PermissionPolicyFacts> expand(const core::PermissionEditableState 
     return out;
 }
 
+namespace {
 // [D5] "rule-authority/1/" + hex SHA-256 over the u32 BE length-prefixed strings, the graph
 // revision as u64 BE and the enabled byte.
 std::string snapshot(const StoredPermissionGraph &graph, std::string_view author,
@@ -77,6 +82,11 @@ std::string snapshot(const StoredPermissionGraph &graph, std::string_view author
 PermissionGraphTrust rule_permission_graph_trust() {
     auto t = reference_permission_graph_trust();
     t.catalog.revision = std::string(rules_revision);
+    detail::append_rule_operations(t);
+    return t;
+}
+
+void detail::append_rule_operations(PermissionGraphTrust &t) {
     const auto rational = core::PermissionNumberKind::rational;
     const auto integer = core::PermissionNumberKind::integer;
     constexpr std::uint8_t signed_modes = 13; // any | closed_interval | magnitude_at_most [D7]
@@ -97,7 +107,6 @@ PermissionGraphTrust rule_permission_graph_trust() {
     add(t, "rule.timer", {"timer", "command"});
     add(t, "rule.emit", {"name"});
     add(t, "rule.connector", {"connection", "operation"});
-    return t;
 }
 
 PermissionGraphRuleAuthority::PermissionGraphRuleAuthority(std::string installation_ref,
@@ -112,7 +121,8 @@ PermissionGraphRuleAuthority::facts(const SqliteWorkSession &session, std::strin
     // Step 1. A SqliteWorkFailure from load() propagates unchanged [D6].
     auto read = SqlitePermissionGraphUnit(session, installation_, trust_, limits_).load();
     auto *graph = std::get_if<StoredPermissionGraph>(&read);
-    if (!graph || graph->catalog.revision != rules_revision)
+    if (!graph || (graph->catalog.revision != rules_revision &&
+                   graph->catalog.revision != detail::combined_revision))
         return std::nullopt;
     // Step 2.
     if (graph->installation != installation_)
@@ -123,8 +133,8 @@ PermissionGraphRuleAuthority::facts(const SqliteWorkSession &session, std::strin
     if (account == graph->current_accounts.end() || !account->current.application_access_enabled)
         return std::nullopt;
     // Step 4.
-    auto use = expand(graph->use, author, limits_.items);
-    auto grant = expand(graph->grant, author, limits_.items);
+    auto use = detail::expand_permission_policy(graph->use, author, limits_.items);
+    auto grant = detail::expand_permission_policy(graph->grant, author, limits_.items);
     if (!use || !grant)
         return std::nullopt;
     return core::RuleActionAuthorityFacts{snapshot(*graph, author, *account),

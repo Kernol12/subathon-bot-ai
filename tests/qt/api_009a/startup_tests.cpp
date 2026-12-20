@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "fixture.hpp"
+#include <QCryptographicHash>
+#include <QSqlDatabase>
+
+using namespace api_009a;
+namespace {
+constexpr auto slotSql =
+    "SELECT generation,revision,main_ms,grace_ms FROM subathon_clock_checkpoint";
+constexpr auto identitySql =
+    "SELECT installation_ref,session_epoch_ref,revision_ref FROM subathon_account_installation";
+
+class ProgramTests final : public QObject {
+    Q_OBJECT
+  private slots:
+    void init() { qt_test_support::fail_on_sql_warnings(); }
+
+    void A01_sample() {
+        row([] {
+            Rig control;
+            QCOMPARE(control.launch().status, Status::ready);
+            control.stop();
+            Rig r;
+            r.file = API_009A_SAMPLE;
+            QCOMPARE(r.launch().status, Status::ready);
+            auto p = r.program->configuration();
+            QVERIFY(p);
+            QFile sample(r.file);
+            QVERIFY(sample.open(QIODevice::ReadOnly));
+            const auto bytes = sample.readAll();
+            const auto ref =
+                "server-file/2/" +
+                QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString();
+            QCOMPARE(p->file_document, bytes);
+            QCOMPARE(p->configuration_ref, ref);
+            QCOMPARE(p->file_ref, ref + "/file");
+            QCOMPARE(p->currency, "EUR");
+            QCOMPARE(p->timer.timer_ref, "main");
+            QCOMPARE(p->timer.initial_main_ms, 3600000);
+            QVERIFY(!p->timer.maximum_main_ms && same_config(p->timer.config, f_config()));
+            QCOMPARE(p->streamelements_settlement,
+                     core::SettlementPolicy::accept_provider_settlement);
+            QCOMPARE(p->milestones.track_ref, "track");
+            std::vector<std::pair<std::string, qint64>> targets;
+            for (const auto &t : p->milestones.targets)
+                targets.emplace_back(t.milestone_ref, t.target_micro_points);
+            QCOMPARE(targets, (decltype(targets){{"m1", 100000000}, {"m2", 250500000}}));
+            using namespace core;
+            auto rules = f_rules(ref);
+            auto &sub = rules.rules.front();
+            sub.name = "Subscription or cheer";
+            sub.description = "One minute per qualifying event";
+            sub.triggers.front().condition = {node(RuleComparison<RuleText, RuleEquality>{
+                {RuleTextField::subscription_tier, "1000"}, RuleEquality::equal})};
+            sub.triggers.push_back({RuleTriggerKind::cheer,
+                                    {node(RuleComparison<RuleCount, RuleOrder>{
+                                        {RuleCountField::bits, 100}, RuleOrder::at_least})}});
+            QVERIFY(same_rules(p->rules_document, rules));
+            r.stop();
+        });
+    }
+    void A02_invalidFile_data() {
+        QTest::addColumn<bool>("missing");
+        QTest::newRow("missing") << true;
+        QTest::newRow("malformed") << false;
+    }
+    void A02_invalidFile() {
+        QFETCH(bool, missing);
+        row([&] {
+            Rig r;
+            if (missing)
+                r.file += ".absent";
+            else
+                r.write(r.file, "{");
+            auto result = r.launch();
+            QCOMPARE(result.status, Status::invalid_file);
+            QCOMPARE(result.file_error, missing ? ServerFileRefusal::file_unavailable
+                                                : ServerFileRefusal::invalid_syntax);
+            QVERIFY(!QFile::exists(r.db) && !r.program->configuration() && !r.wake);
+        });
+    }
+    void A03_providerSettings_data() {
+        QTest::addColumn<bool>("channel");
+        QTest::addColumn<bool>("callback");
+        QTest::newRow("both") << true << true;
+        QTest::newRow("no-channel") << false << true;
+        QTest::newRow("no-callback") << true << false;
+    }
+    void A03_providerSettings() {
+        QFETCH(bool, channel);
+        QFETCH(bool, callback);
+        row([&] {
+            Rig r;
+            const std::string url = "https://example.invalid/callback";
+            if (channel)
+                r.bytes = edit(r.bytes, "\"streamelements\": {",
+                               "\"streamelements\": {\"channel_id\":\"room\",");
+            if (callback)
+                r.bytes = edit(r.bytes, "\"providers\": {",
+                               "\"providers\": {\"twitch\":{\"installation_callback_url\":\"" +
+                                   QByteArray::fromStdString(url) + "\"},");
+            r.write(r.file, r.bytes);
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto *p = r.program->configuration();
+            QVERIFY(p);
+            QCOMPARE(p->streamelements_channel_id,
+                     channel ? std::optional<std::string>("room") : std::nullopt);
+            QCOMPARE(p->twitch_installation_callback_url,
+                     callback ? std::optional(url) : std::nullopt);
+            r.stop();
+        });
+    }
+
+    void A04_changedFile_data() {
+        QTest::addColumn<bool>("changed");
+        QTest::newRow("same") << false;
+        QTest::newRow("newline") << true;
+    }
+    void A04_changedFile() {
+        QFETCH(bool, changed);
+        row([&] {
+            Rig r;
+            r.started();
+            if (changed)
+                r.write(r.file, r.bytes + '\n');
+            auto result = r.launch();
+            QCOMPARE(result.status, changed ? Status::configuration_changed : Status::ready);
+            if (changed) {
+                QCOMPARE(result.operator_reason, "configuration.changed-after-start");
+                QCOMPARE(result.message_id, "configuration.changed_after_start");
+                QVERIFY(!r.wake);
+            } else {
+                QVERIFY(r.wake && !r.program->unavailable());
+                QCOMPARE(r.delay, 1000);
+            }
+            r.stop();
+            const int n = changed ? 1 : 2;
+            QCOMPARE(r.inspect(slotSql), (SqlRows{{n, n, 3600000, 120000}}));
+        });
+    }
+    void A05_freshAndRestart() {
+        row([] {
+            Rig r;
+            r.write(r.db, {});
+            SqlRows identity;
+            for (int applied : {head, 0}) {
+                auto result = r.launch();
+                QCOMPARE(result.status, Status::ready);
+                QCOMPARE(result.transaction, Tx::committed);
+                QVERIFY(result.report);
+                QCOMPARE(result.report->state, CatalogState::current);
+                QCOMPARE(result.report->version, head);
+                QCOMPARE(result.report->target_version, head);
+                QCOMPARE(result.report->applied, applied);
+                QCOMPARE(r.program->unavailable(), Off::not_started);
+                r.stop();
+                const auto rows = r.inspect(identitySql);
+                QCOMPARE(rows.size(), 1);
+                QCOMPARE(rows.front()[0].toByteArray(), QByteArray("I"));
+                QVERIFY(!rows.front()[1].toByteArray().isEmpty() &&
+                        !rows.front()[2].toByteArray().isEmpty());
+                if (applied)
+                    identity = rows;
+                QCOMPARE(rows, identity);
+                QCOMPARE(r.inspect("SELECT (SELECT count(*) FROM subathon_migration_history),"
+                                   "(SELECT count(*) FROM subathon_accounts),"
+                                   "(SELECT count(*) FROM subathon_retained_configurations),"
+                                   "(SELECT count(*) FROM subathon_app_head)"),
+                         (SqlRows{{head, 0, 0, 0}}));
+            }
+        });
+    }
+    void A06_refusedStore_data() {
+        QTest::addColumn<Why>("reason");
+        QTest::newRow("intermediate") << Why::feature_not_implemented;
+        QTest::newRow("foreign") << Why::foreign_store;
+        QTest::newRow("corrupt") << Why::catalog_mismatch;
+        QTest::newRow("cancelled") << Why::cancelled;
+        QTest::newRow("uncertain") << Why::uncertain_outcome;
+    }
+    void A06_refusedStore() {
+        QFETCH(Why, reason);
+        row([&] {
+            Rig r;
+            bool lost = reason == Why::uncertain_outcome;
+            Program::FreshStore entry;
+            if (lost || reason == Why::cancelled) {
+                entry = [lost](SqliteWriter &w, auto done) {
+                    using namespace subathon::server::testing;
+                    if (lost)
+                        require(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                                    w, WorkControlFault::lose_next_commit_ack) ==
+                                    StorageError::none,
+                                "Arm lost ACK");
+                    return sd::enqueue_fresh_store(
+                        w,
+                        [lost](const auto &p) {
+                            return !lost && p.checkpoint == MigrationCheckpoint::before_commit;
+                        },
+                        std::move(done));
+                };
+            } else {
+                SqliteWriter w;
+                require(w.open(r.db, sql::limits()) == StorageError::none, "Setup store");
+                QString change = "CREATE TABLE other AS SELECT 1 AS id";
+                if (reason != Why::foreign_store) {
+                    sql::Data{}.schema(w);
+                    change = reason == Why::catalog_mismatch
+                                 ? "UPDATE subathon_migration_history SET "
+                                   "content_sha256=zeroblob(32) WHERE version=1"
+                                 : "INSERT INTO subathon_account_installation "
+                                   "VALUES(1,X'49',X'69',X'6a')";
+                }
+                sql::run(w, [&](SqliteWorkContext ctx) -> QVariant {
+                    auto s = ctx.begin();
+                    (void)s.execute({change, {}});
+                    s.commit();
+                    return 1;
+                });
+            }
+            auto result = r.launch(entry);
+            QCOMPARE(result.status, Status::store_refused);
+            QCOMPARE(result.reason, reason);
+            QCOMPARE(result.transaction, lost ? Tx::outcome_unknown : Tx::rolled_back);
+            QVERIFY(!result.report && !r.wake && r.reads == 0);
+            r.stop();
+            if (reason == Why::cancelled)
+                QCOMPARE(r.inspect("SELECT count(*) FROM sqlite_schema"), (SqlRows{{0}}));
+        });
+    }
+    void A07_interruptedCreation() {
+        row([] {
+            Rig r;
+            r.migrate();
+            auto result = r.launch();
+            QCOMPARE(result.status, Status::installation_missing);
+            QVERIFY(result.report && result.report->applied == 0 && !r.wake);
+            r.stop();
+            QVERIFY(r.inspect(identitySql).isEmpty());
+        });
+    }
+
+    void B09_clockFailure_data() {
+        QTest::addColumn<Off>("why");
+        QTest::newRow("foreign") << Off::reanchor_required;
+        QTest::newRow("sampler") << Off::unqualified;
+        QTest::newRow("missing-R2") << Off::configuration;
+    }
+    void B09_clockFailure() {
+        QFETCH(Off, why);
+        row([&] {
+            Rig r;
+            auto prior = r.started(why != Off::configuration);
+            r.qualified = why != Off::unqualified;
+            const bool foreign = why == Off::reanchor_required;
+            QCOMPARE(r.launch().status, foreign ? Status::ready : Status::clock_unavailable);
+            QCOMPARE(std::get<Off>(r.program->project(prior)), why);
+            QCOMPARE(r.program->unavailable(), why);
+            QVERIFY(!r.wake);
+            r.stop();
+            const int n = foreign ? 2 : 1;
+            QCOMPARE(r.inspect(slotSql), (SqlRows{{n, n, 3600000, 120000}}));
+        });
+    }
+
+    void A11_drain() {
+        row([] {
+            Rig r;
+            r.started();
+            const auto before = QSqlDatabase::connectionNames();
+            QCOMPARE(r.launch().status, Status::ready);
+            QCOMPARE(QSqlDatabase::connectionNames().size(), before.size() + 1);
+            const auto stale = r.wake;
+            QVERIFY(stale);
+            QCOMPARE(r.delay, 1000);
+
+            struct Trace {
+                QStringList events, connections;
+                SqliteWorkResult result;
+            };
+            auto trace = std::make_shared<Trace>();
+            auto submit = [&](QString name) {
+                return r.program->enqueue(
+                    [trace, name](SqliteWorkContext c) -> QVariant {
+                        trace->events.append(name + ".body");
+                        c.begin().commit();
+                        return name;
+                    },
+                    [trace, name](SqliteWorkResult result) {
+                        trace->result = std::move(result);
+                        trace->events.append(name + ".done");
+                    });
+            };
+            QCOMPARE(submit("accepted"), StorageError::none);
+            QVERIFY(trace->events.isEmpty());
+            r.program->stop([trace] {
+                trace->connections = QSqlDatabase::connectionNames();
+                trace->events.append("drained");
+            });
+            QCOMPARE(submit("late"), StorageError::shutting_down);
+            QVERIFY(!r.wake);
+            stale();
+            QVERIFY(!r.wake);
+            QTRY_VERIFY(trace->events.contains("drained"));
+            QCOMPARE(trace->events, (QStringList{"accepted.body", "accepted.done", "drained"}));
+            QCOMPARE(trace->result.transaction, Tx::committed);
+            QCOMPARE(trace->result.error, WorkError::none);
+            QCOMPARE(trace->result.value, std::optional<QVariant>{QStringLiteral("accepted")});
+            QCOMPARE(trace->connections, before);
+            QVERIFY(!r.wake);
+            QCOMPARE(r.inspect(slotSql), (SqlRows{{2, 2, 3600000, 120000}}));
+        });
+    }
+};
+} // namespace
+QTEST_GUILESS_MAIN(ProgramTests)
+#include "startup_tests.moc"

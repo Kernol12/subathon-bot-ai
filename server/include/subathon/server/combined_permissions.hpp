@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <subathon/server/session_resolution.hpp>
+#include <subathon/server/sqlite_permission_graph.hpp>
+
+namespace subathon::server {
+struct ServerFileConfiguration;
+
+// #1465, contract with the PR case table. One permission-combined-v1 in this order:
+// reference §1 including bindings, rates.override.edit.v1 (pair), credential §6,
+// timer.state.read, timer.start, timer.manual_pause (timer), milestone.progress.read
+// (track, #1331), then the twelve rule operations in rule_action_authority.hpp.
+// Additions are ordinary. Only rules have new quantity slots. This is the combined
+// trust foreseen by that adapter's D1. It returns the loaded catalog and both current
+// channels unchanged also under this revision. No other revision gains admission.
+[[nodiscard]] PermissionGraphTrust combined_permission_graph_trust();
+
+// Trusted deployment, inside a caller-owned writer work. Check the exact old trust
+// and both channels under the combined definitions, including typed scopes. Inspect
+// returns the original graph without writes. Upgrade rechecks and synchronizes only
+// the catalog by CAS at expected (one increment, stale writes nothing). No grants.
+enum class PreviousCatalog { reference, rates, credentials };
+[[nodiscard]] PermissionGraphRead<StoredPermissionGraph>
+inspect_permission_upgrade(const SqliteWorkSession &, std::string_view installation,
+                           PreviousCatalog);
+[[nodiscard]] PermissionGraphRead<PermissionGraphWrite>
+upgrade_permission_catalog(const SqliteWorkSession &, std::string_view installation,
+                           PreviousCatalog, std::uint64_t expected);
+
+enum class OwnerSetup {
+    unavailable,
+    unauthenticated,
+    not_owner,
+    catalog_unavailable,
+    already_provisioned,
+    stale,
+    staged
+};
+
+// Trusted validated server file and audit operation ref. Resolve a current session
+// on this work and require the enrolled owner, closed T2, matching M1 audit and
+// pristine reference head 1 with empty channels. A prior provisioning refuses even
+// after revocation. No second bootstrap. Sync to 2, USE to 3, owner GRANT to 4.
+// USE: the three timer operations and track read in catalog order, then configured
+// fixed delta kinds (milliseconds on timer, micro_points on track). GRANT: only
+// those deltas. Individual allow, source = operation, grant "1", singleton allowed_set.
+// EU = B (1465.4) allows any fixed amount for that exact kind and target.
+// Append T5 at next ordinal: owner_permissions_provisioned, operation, owner as actor
+// and target, configuration_ref as subject, stage UTC. Never mint rate or credential
+// grants. The caller rolls back on failure, confirms only normal committed completion.
+// Storage exceptions escape. No retry or restoration on restart.
+[[nodiscard]] OwnerSetup provision_owner_permissions(const SqliteWorkSession &,
+                                                     const SessionLookupRequest &,
+                                                     AccountSessionReadScope, CurrentSessionClock &,
+                                                     const ServerFileConfiguration &,
+                                                     std::string_view operation,
+                                                     std::uint64_t expected);
+
+enum class TimerPermission { state_read, start, manual_pause };
+enum class TimerRefusal { unavailable, unauthenticated, catalog_unavailable, denied };
+// Reresolve the current actor (no freshness), then load combined trust and evaluate
+// current USE for the exact timer. Success carries the nonzero graph revision for
+// this work only. Missing/unsynchronized graph is catalog_unavailable.
+[[nodiscard]] std::variant<std::uint64_t, TimerRefusal>
+check_timer_permission(const SqliteWorkSession &, const SessionLookupRequest &,
+                       AccountSessionReadScope, CurrentSessionClock &, TimerPermission,
+                       std::string_view timer);
+} // namespace subathon::server
