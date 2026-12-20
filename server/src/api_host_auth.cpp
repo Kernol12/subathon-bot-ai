@@ -338,6 +338,7 @@ struct Execution final : AuthExecution, AuthDirectory, AuthCredentials {
     const std::thread::id thread = std::this_thread::get_id();
     bool live = true, busy = false;
     std::optional<std::string> account; // resolved by this stage's lookup
+    std::shared_ptr<CurrentSessionClock> stage_clock; // 1467.9: this body's stage UTC
     Execution(Stage &s, Engine &engine, SqliteAccountSessionUnit &u, const SqliteWorkContext &c)
         : st(s), e(engine), unit(u), context(c) {}
     AuthDirectory &directory() override { return *this; }
@@ -526,6 +527,39 @@ void StageCore::denied(Failure f) noexcept {
     if (f != Failure::expired || q->guarded)
         end_locked(*q, from_host(f));
 }
+// 1467.9 (IE I3, identity-storage-v1 D10): one stage UTC per stage body. Every reader of the
+// body (the seam-bound ports and the execution's clock()) sees the body's first sample of the
+// SESSION-009 binding. Each call still goes through the binding once, so its refusals (scope,
+// thread, reentrancy, stop) apply unchanged; only a successful result is replaced by the first
+// one. Revoked at body exit, so each later stage takes its own sample (GE F3).
+class StageClock final : public CurrentSessionClock {
+  public:
+    explicit StageClock(std::shared_ptr<CurrentSessionClock> inner) : inner_(std::move(inner)) {}
+    SessionClockResolution sample_current() override {
+        if (!inner_)
+            return SessionSourceUnavailable{};
+        auto r = inner_->sample_current();
+        if (const auto *s = std::get_if<SessionClockSample>(&r)) {
+            if (!sample_)
+                sample_ = *s;
+            return *sample_;
+        }
+        return r;
+    }
+    void revoke() noexcept {
+        inner_.reset();
+        sample_.reset();
+    }
+
+  private:
+    std::shared_ptr<CurrentSessionClock> inner_;
+    std::optional<SessionClockSample> sample_;
+};
+// Revokes the body's StageClock on scope exit, also on a throw.
+struct StageClockScope {
+    std::shared_ptr<StageClock> clock;
+    ~StageClockScope() { clock->revoke(); }
+};
 // ACCESS-001b (1387.1 S1 = A, 1401.3 Q2, 1401.5): binds each distinct port object that
 // implements WriterSessionSeam to this body's writer session and stage clock, after the unit
 // is built; revokes on scope exit, so before F5 and COMMIT, also on a throw. Other ports and
@@ -577,10 +611,13 @@ QVariant Stage::body(SqliteWorkContext c) {
         SqliteAccountSessionUnit unit(session, {}, s->store_limits);
         std::optional<OwnedReply> out;
         {
+            const StageClockScope stage_utc{std::make_shared<StageClock>(
+                session_clock::detail::bind_body(e->clock_binding(), c))};
             const SeamBinding seams(
-                session, [&] { return session_clock::detail::bind_body(e->clock_binding(), c); },
+                session, [&] { return std::shared_ptr<CurrentSessionClock>(stage_utc.clock); },
                 s->directory);
             Execution x(*this, *e, unit, c);
+            x.stage_clock = stage_utc.clock;
             envelope = Envelope::abnormal; // until execute returns normally
             out = d->execute(x, StageView{kind, id, view->bytes});
             x.live = false; // facades revoke before COMMIT (R1 Body)
@@ -760,8 +797,11 @@ AuthFailure Execution::fail() {
 }
 std::shared_ptr<CurrentSessionClock> Execution::clock() {
     // R2: the SAME SESSION-009 binding ordinary units get; inert outside this execution.
+    // 1467.9: through the body's one stage UTC.
     if (!on(thread) || !live || busy)
         return session_clock::detail::bind_body(nullptr, context);
+    if (stage_clock)
+        return stage_clock;
     return session_clock::detail::bind_body(e.clock_binding(), context);
 }
 AuthResult<DirectoryAnswer> Execution::resolve_original_username() {
@@ -1044,6 +1084,7 @@ struct GuardedExecution final : EnrollmentExecution {
     bool live = true, busy = false;
     std::optional<AccessAbsence> witness; // P10's AccessAbsence in this stage (M1/M2, ER37)
     std::optional<std::string> staged;    // P9's staged invitation in this transaction (M5)
+    std::shared_ptr<CurrentSessionClock> stage_clock; // 1467.9: this body's stage UTC
     GuardedExecution(GuardedRecord &s, Engine &engine, SqliteAccountSessionUnit &u,
                      const SqliteWorkContext &c)
         : st(s), e(engine), unit(u), context(c) {}
@@ -1172,10 +1213,13 @@ QVariant GuardedRecord::body(SqliteWorkContext c) {
         SqliteAccountSessionUnit unit(session, {}, s->store_limits);
         std::optional<OwnedReply> out;
         {
+            const StageClockScope stage_utc{std::make_shared<StageClock>(
+                session_clock::detail::bind_body(e->clock_binding(), c))};
             const SeamBinding seams(
-                session, [&] { return session_clock::detail::bind_body(e->clock_binding(), c); },
+                session, [&] { return std::shared_ptr<CurrentSessionClock>(stage_utc.clock); },
                 s->directory, producers);
             GuardedExecution x(*this, *e, unit, c);
+            x.stage_clock = stage_utc.clock;
             envelope = Envelope::abnormal; // until execute returns normally
             out = d->execute(x, GuardedStageView{*q->guarded, stage, id, view->bytes});
             x.live = false; // the facades revoke before F5 and COMMIT (G9)
@@ -1764,8 +1808,11 @@ AuthResult<PortWrite> GuardedExecution::append_security_audit(const AuditEvent &
 }
 std::shared_ptr<CurrentSessionClock> GuardedExecution::clock() {
     // G8, R2: the SAME SESSION-009 binding; inert outside this execution.
+    // 1467.9: through the body's one stage UTC.
     if (!on(thread) || !live || busy)
         return session_clock::detail::bind_body(nullptr, context);
+    if (stage_clock)
+        return stage_clock;
     return session_clock::detail::bind_body(e.clock_binding(), context);
 }
 
