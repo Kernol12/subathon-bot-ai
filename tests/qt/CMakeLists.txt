@@ -914,6 +914,14 @@ if(SUBATHON_BUILD_CONFIG_1305_TESTS)
     add_subdirectory(config_1305)
 endif()
 
+option(SUBATHON_BUILD_API_009A_2A_TESTS "Build the combined permissions suite" OFF)
+if(SUBATHON_BUILD_API_009A_2A_TESTS)
+    if(NOT TARGET subathon_combined_permissions OR NOT TARGET subathon_sqlite_successor_advance)
+        message(FATAL_ERROR "API-009a-2a needs the Qt SQL account-session libraries and sodium")
+    endif()
+    add_subdirectory(api_009a_2a)
+endif()
+
 # CONFIG server-file revision 2 (#1417, default OFF; the CI qt job turns it on): F01-F15 and
 # the operator message rows M01-M03.
 option(SUBATHON_BUILD_CONFIG_1417_TESTS "Build the CONFIG server-file revision 2 suite" OFF)
