@@ -60,7 +60,8 @@ checks are not completion: name the remaining work or the concrete blocker.
   `link_pull_request`. A runner that requires a branch-bound PR tool needs a
   thread on the target branch.
 - Builds and scratch files go in the session's worktree under
-  `build/TASK-ID/<session>/`, never in `/tmp` ("Temporary files" in the workflow).
+  `build/TASK-ID/<session>/`, never in `/tmp` ("Temporary files" in the workflow,
+  which names the one exception).
 - Decide routine run mechanics yourself: paths, environment, ref refreshes,
   rebuilds and merge-conflict resolutions, except the two kinds of conflict that
   "Roles" in the workflow gives to the owner. A choice is routine when it changes no
@@ -1585,7 +1586,9 @@ owner ends that item.
 - `/tmp` is RAM-backed on this machine. Sessions put build directories on disk, in an
   ignored directory of their worktree (`build/TASK-ID/<session>/`) with `TMPDIR` set
   there, and follow the "Temporary files" section of the workflow. Name that
-  directory in every assignment and review packet.
+  directory in every assignment and review packet. The one exception is the
+  temporary folder of the test command named in "Console socket tests of the
+  host" in that section (owner decision of 20 December 2026).
 - Unreviewed test source stays local.
 - No proof record is written (owner decision of 6 December 2026), as "Proof
   records" in [the workflow](AGENT_WORKFLOW.md) says.

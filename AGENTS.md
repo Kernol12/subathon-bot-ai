@@ -223,14 +223,15 @@ unchanged. Any other new thread still needs my own request, and this grants noth
 else.
 
 **The coordinator cleans up without asking (owner decisions, 2026-11-28 to
-2026-12-19).** I, the owner, ask the coordinator in advance to do every step that
+2026-12-20).** I, the owner, ask the coordinator in advance to do every step that
 "Temporary files" in `docs/AGENT_WORKFLOW.md` requires: to remove worktrees and
 other task folders, to clean build output, to delete a merged pull request's local
 and remote head branch in `Kernol12/subathon-bot-ai`, to delete the local branch
 under the 8 December 2026 first-parent rule in "Unregistered worktrees", to remove a
 closed task's evidence folder under "Evidence of closed tasks", to remove a finished
-review's leftovers under "Leftovers of finished reviews", and to fast-forward `main` in
-the primary checkout. Treat this as my request for each such step. It applies only
+review's leftovers under "Leftovers of finished reviews", to make and
+remove a run folder in `/tmp` under "Console socket tests of the host", and to
+fast-forward `main` in the primary checkout. Treat this as my request for each such step. It applies only
 to the thread listed as coordinator under "Current coordinator and advisor threads"
 in `progress/coordinator-checkpoint.md` on the `main` branch of
 `Kernol12/subathon-bot-ai`. Every condition of that section applies unchanged: what
