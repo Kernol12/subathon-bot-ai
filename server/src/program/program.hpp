@@ -47,6 +47,23 @@ class Program final {
     // acknowledged installation and clock entry (not_started is normal). No identity repair.
     // The configuration's two optionals determine provider setup availability independently.
     void start(QStringList arguments, std::function<void(Startup)> done);
+
+    // #1467 (EO A, 1306.4; Q4 = B, 1467.3): the production ready order. As start(), with the
+    // writer opened with `writer_limits`. After the acknowledged installation bind and before
+    // clock entry it calls `activate` once on the owner thread; no other work of this program
+    // is enqueued until proceed runs. proceed(true): clock entry, then ready as start();
+    // proceed(false): `unavailable` with no clock entry. Ready thus means verified head,
+    // acknowledged installation, activated Host, clock entry. `writer` and `drain` (stop) are
+    // lent only to this call, for api_host::ProductionStore; no getter exists.
+    struct Bound {
+        std::string installation;
+        QString runtime_directory;
+        SqliteWriter &writer;
+        std::function<void(std::function<void()> drained)> drain;
+    };
+    using Activate = std::function<void(const Bound &, std::function<void(bool)> proceed)>;
+    void start(QStringList arguments, StorageLimits writer_limits, Activate activate,
+               std::function<void(Startup)> done);
     const ServerFileConfiguration *configuration() const;
     std::optional<detail::LiveUnavailable> unavailable() const;
     std::variant<detail::LiveCut, detail::LiveUnavailable>
