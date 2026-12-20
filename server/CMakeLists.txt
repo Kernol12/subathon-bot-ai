@@ -855,7 +855,7 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes)
     add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp)
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program
         subathon_auth_routes subathon_api_host_drogon subathon_api_host_auth
-        subathon_identity_enrollment)
+        subathon_identity_enrollment PRIVATE Qt6::Network)
     target_compile_definitions(subathon_server_host PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_server_host)
 endif()
