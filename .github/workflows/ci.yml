@@ -2261,7 +2261,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 38 || { echo "Expected exactly 38 ACCESS-001b tests, found $count"; exit 1; }
+          test "$count" = 39 || { echo "Expected exactly 39 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013

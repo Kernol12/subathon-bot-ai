@@ -599,7 +599,8 @@ class Access001bTests : public QObject {
             require(failed(*near_miss, RF::missing), "v30: P6 answers missing for a near miss");
         });
     }
-    // R14 (#1470, 1470.4; 1470.2 pt 1): the v10 host refuses at 29 and after the advance to 30.
+    // R14 v30 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 30 the v10 host
+    // still refuses. One host start per process: the native profile installs once (1470.12).
     void R14_host_upgraded_v30() {
         scenario([] {
             const auto refuses = [](const QString &path, const char *what) {
@@ -619,12 +620,34 @@ class Access001bTests : public QObject {
             twitch_963_v29::build_v28(s.file);
             session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
                                         twitch_963_v29::id, twitch_963_v29::digest);
-            refuses(s.path, "Setup: at v29 host start is operation_refused/unavailable");
             s.open();
             const auto advanced = storage_035_fixture::advance(*s.writer);
             s.stop();
             storage_003_fixture::expect_current(advanced, 30, 1);
             refuses(s.path, "At v30 host start is still operation_refused/unavailable");
+        });
+    }
+    // R14 v29 (#1470, 1470.12 pt 2): the v10 host refuses a store at v29 (control).
+    void R14_host_v29() {
+        scenario([] {
+            const auto refuses = [](const QString &path, const char *what) {
+                Rig r("fresh", [&](auto &o) {
+                    o.store_path = path.toStdString();
+                    o.writer_limits = profile;
+                    o.writer_limits.pending_batches = 128;
+                });
+                r.start(false);
+                r.refused_activation();
+                const auto o = r.log->matching(hooks::EventKind::operation_refused);
+                require(o.size() == 1 && o.front().refusal == host::Failure::unavailable, what);
+            };
+            V27Store s(V27Store::sealed_v26);
+            s.stop();
+            api_882_v28::build_v27(s.file);
+            twitch_963_v29::build_v28(s.file);
+            session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
+                                        twitch_963_v29::id, twitch_963_v29::digest);
+            refuses(s.path, "Setup: at v29 host start is operation_refused/unavailable");
         });
     }
     // R07 (GE G11): unbound producers answer unavailable before any access.
