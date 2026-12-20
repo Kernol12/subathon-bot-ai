@@ -146,7 +146,7 @@ cause is disclosed. Neither 409, 422 nor `outcome_unknown` is a family result.
 | Browser login or guarded cookie logout, remembered login, fresh re-authentication | 503/unavailable | #1303 l.15, 42, 44–45, 973.1, 973.3 Q3–Q4 |
 | Logout with missing, malformed, duplicate, mixed, unknown, revoked or expired session credential, including repeated logout | 401/not_authorized | H §4.1 |
 | Logout Origin/CSRF failure | 403/not_authorized | H §4.1, ST l.412–415 |
-| Changed policy, unavailable crypto, supplier or writer, invalid stored facts, unknown revocation outcome | 503/unavailable | H §4.1, ST l.426–428, LC l.593–596 |
+| Changed policy, unavailable crypto, supplier or writer, invalid stored facts, unknown revocation outcome | 503/unavailable when a reply is possible | H §4.1, ST l.426–428, LC l.593–596 |
 
 All local denials and unchanged-fact stale refusals use the one public byte
 string `not_authorized` (`local_login.hpp:40–43`). For the same correlation the

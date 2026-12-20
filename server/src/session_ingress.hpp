@@ -318,13 +318,23 @@ class Binding {
     // capture install. Cold only, once, before bh::register_listeners. `routes` are the
     // indices into the install table whose trusted compiled purpose is AUTH: there POST with
     // a raw body of at most AuthHook::body_bytes is allowed; every other route keeps the
-    // GET-only and empty-body checks. false: refused (already installed, an index outside
-    // the table, or a missing decoder or port); nothing changes. `guarded_routes` (#1266) are
+    // GET-only and empty-body checks, except a protected POST route (install_protected_post,
+    // #1463). false: refused (already installed, an index outside the table, or a missing
+    // decoder or port); nothing changes. `guarded_routes` (#1266) are
     // the indices whose trusted compiled purpose is a guarded purpose, decoded by
     // `hook.guarded` in the same one cold call; refused when non-empty without `hook.guarded`,
     // when an index is outside the table or when it is also in `routes`.
     bool install_auth(std::vector<std::uint32_t> routes, AuthHook hook,
                       std::vector<std::uint32_t> guarded_routes = {});
+    // #1463 (rebase part 2 "Methods and bodies"): the protected POST routes. Cold only, once,
+    // before bh::register_listeners and after any install_auth. `routes` are the indices into
+    // the install table of protected-access routes the host composed as protected POST routes:
+    // there POST with a raw body (at most the route's foundation body ceiling of 4096 bytes) is
+    // allowed, no AUTH hook runs, and the reference POST representation checks apply: exactly
+    // one Content-Type `application/json`, else unsupported_media. false: refused (already
+    // installed, empty, an index outside the table, or an AUTH or guarded index); nothing
+    // changes.
+    bool install_protected_post(std::vector<std::uint32_t> routes);
 
     Binding(const Binding &) = delete;
     Binding &operator=(const Binding &) = delete;

@@ -185,9 +185,11 @@ three guarantees above hold unchanged: the body is still read once in the live v
 `release` is unchanged, and no second capture install exists.
 
 **Methods and bodies (advisor 1129.1 Q3).** POST with a raw body of at most 4096 bytes
-(C:299–300) is allowed only on a route whose trusted compiled purpose is AUTH. Every other
-route keeps today's GET-only and empty-body checks unchanged. POST or a body on a non-AUTH
-route still refuses.
+(C:299–300) is allowed only on a route whose trusted compiled purpose is AUTH and (#1463) on
+a protected-access route that the host composed as a protected POST route; on the latter no
+AUTH hook runs, the binding applies the reference POST representation checks (RH l.82–99)
+and the transport reads the body. Every other route keeps today's GET-only and empty-body
+checks unchanged. POST or a body on any other route still refuses.
 
 **Route decoder (advisor 1129.2).** The route decoder is a compiled two-pass port with
 pass 1 and pass 2 as above (C:295–297). #1129 chooses no login wire format (C:279,
