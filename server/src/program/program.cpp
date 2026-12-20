@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "program.hpp"
+#include "timer_ports.hpp"
 
 #include <QTimer>
 #include <utility>
@@ -7,7 +8,8 @@
 namespace subathon::server::program {
 Program::Program(ReferenceClockSampler &sampler, ReferenceEntropy &entropy,
                  detail::LiveScheduler &scheduler, FreshStore fresh)
-    : sampler_(sampler), entropy_(entropy), scheduler_(scheduler), fresh_store_(std::move(fresh)) {}
+    : sampler_(sampler), entropy_(entropy), scheduler_(scheduler), fresh_store_(std::move(fresh)),
+      gate_(std::make_unique<ProviderGate>()) {}
 
 Program::~Program() = default;
 
@@ -44,6 +46,8 @@ Program::project(const ApplicationStateSnapshot &head) {
         return detail::LiveUnavailable::stopped;
     return clock_->project(head);
 }
+
+ProviderGate &Program::providers() { return *gate_; }
 
 StorageError Program::enqueue(SqliteWriter::Work work, SqliteWriter::WorkCompletion completion) {
     if (stopping_)

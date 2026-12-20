@@ -874,6 +874,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
     subathon_target_options(subathon_server)
 endif()
 
+# #1468 (API-009a-3): the program's first Start, timer family ports and provider gate
+# (program/timer_ports.hpp).
+if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
+        AND TARGET subathon_combined_permissions)
+    add_library(subathon_server_timer_ports STATIC EXCLUDE_FROM_ALL src/program/timer_ports.cpp)
+    target_link_libraries(subathon_server_timer_ports PUBLIC subathon_server_program
+        subathon_timer_lifecycle_routes PRIVATE subathon_combined_permissions)
+    subathon_target_options(subathon_server_timer_ports)
+endif()
+
 # #1467 (EO A): the production Host composition on the program's writer (program/host.hpp).
 if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         AND TARGET subathon_combined_permissions AND TARGET subathon_session_clock)

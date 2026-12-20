@@ -1406,4 +1406,15 @@ MutationResult SqliteAccountSessionUnit::revoke_session(const SessionRecordFacts
         return MutationResult::staged;
     });
 }
+
+// #1468 (1468.2 Q2). STUB (phase T): compile-only; answers unavailable.
+SqliteReaderAccountSessionSource::SqliteReaderAccountSessionSource(SqliteReader &reader,
+                                                                   AccountSessionReadScope scope,
+                                                                   AccountSessionStoreLimits limits)
+    : reader_(reader), scope_(scope), limits_(limits) {}
+SqliteReaderAccountSessionSource::~SqliteReaderAccountSessionSource() = default;
+SessionLookup SqliteReaderAccountSessionSource::load_current(const SessionLookupRequest &,
+                                                             const SessionLimits &) {
+    return SessionSourceUnavailable{};
+}
 } // namespace subathon::server
