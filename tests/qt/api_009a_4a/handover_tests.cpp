@@ -96,6 +96,7 @@ struct Rig : RuleCreditClock, rs::MilestonePort, rs::AuthorityPort {
             c.review = core::ContributionReview::not_required;
             c.settlement = core::SettlementGate::clear;
             c.evidence_admission = {policy, "policy", {}};
+            c.valuation.monetary = false;
             return intake::CapturedSupport{{8000, "connection", "cfg", "arrival-L"},
                                            c,
                                            {core::PlanValuationState::not_applicable, {}, {}},
