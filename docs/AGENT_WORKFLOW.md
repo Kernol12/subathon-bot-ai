@@ -877,14 +877,29 @@ cleanup.
     confirmed, the folder stays, the coordinator reports its path on the folder
     list for the owner's digest, and it gives that session no further run of
     these tests.
-  - **The removal.** In the turn in which it confirms the end, the coordinator
-    runs `stat` on the run folder again. It removes the folder only if the path
-    is the recorded one, it is a real directory directly in `/tmp` and not a
-    symbolic link, it belongs to the user who runs the sessions, and its device
-    and inode numbers are the recorded ones. It runs `rm -r -- <exact path>`
-    with that one literal path, with no glob, no force option and no permission
-    change, and records the result on the folder list. The folder goes whether
-    the tests passed or failed.
+  - **Only test folders inside.** These tests leave folders in the run folder
+    that are named after their test program, `server_api_009a_host_host`,
+    `server_api_009a_host_wire` or `server_api_009a_host_signal`, then `-` and
+    six characters. Before the removal the coordinator lists the names and kinds
+    of the entries directly in the run folder, without opening any file. The
+    run folder qualifies only if every such entry is a real directory with a
+    name of that form that belongs to the user who runs the sessions. A run
+    folder with any other entry, for example a log, a symbolic link or a folder
+    with another name, does not qualify: the whole run folder stays, nothing in
+    it is removed, and the coordinator reports it. "Write-protected content"
+    applies to the run folder as to a build tree, and "What stays" applies
+    unchanged.
+  - **The removal.** In the turn in which it confirms the end, and after it has
+    arranged that no session uses the run folder any more, the coordinator runs
+    `stat` on the run folder again. It removes the folder only if the path is
+    the recorded one, it is a real directory directly in `/tmp` and not a
+    symbolic link, it belongs to the user who runs the sessions, its device and
+    inode numbers are the recorded ones, and "Only test folders inside" holds.
+    It runs these checks and then `rm -r -- <exact path>` directly after one
+    another, with nothing else in between, with that one literal path, with no
+    glob, no force option and no permission change, and records the result on
+    the folder list. A qualifying folder goes whether the tests passed or
+    failed.
   - **Kept and reported.** If a check fails or cannot be completed, the folder
     stays and the coordinator reports its path and the reason on the folder
     list for the owner's digest. If the removal command fails or is refused,
@@ -893,8 +908,9 @@ cleanup.
     is unknown unless it could be listed. "Refusal" below applies to every
     refusal by a permission check.
 
-  A run folder holds only scratch state of the tests, so "Save first" asks for no
-  copy of it. This item allows no other file in `/tmp` and no other deletion
+  The folders that these tests leave hold only their scratch state, so "Save
+  first" asks for no copy of a run folder that passed "Only test folders
+  inside". This item allows no other file in `/tmp` and no other deletion
   there. Anything that these tests leave in `/tmp` outside a run folder, and
   everything else in `/tmp`, still needs the owner's own word.
 - **Local `main`.** After every merge, fetch `origin`. In the primary checkout,
