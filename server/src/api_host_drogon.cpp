@@ -249,7 +249,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             DrogonTransport &s;
             ConnectionRecord &p;
             bool accepted = false, published = false, failed = false;
-            std::optional<api_negotiation::Reply> reply; // a composed handler's (API-004)
+            std::optional<api_negotiation::Reply> reply{}; // a composed handler's (API-004)
             std::optional<std::size_t> protected_route{}; // #264: index into the composition
             std::uint64_t semantic = 0; // #560: method + target + 12 + H + body (RH section 4)
             std::optional<std::size_t> auth_route{}; // #1280: index into auth_routes_
@@ -478,18 +478,19 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         };
         // How often `key` occurs and its first value, OWS-trimmed.
         const auto seen = [&](std::string_view key) {
-            Seen out;
+            Seen found;
             for (const auto &f : v.fields) {
-                if (!pr::same_ascii({arena + f.name, f.name_size}, key) || out.count++)
+                if (!pr::same_ascii({arena + f.name, f.name_size}, key) || found.count++)
                     continue;
-                out.value = {arena + f.value, f.value_size};
-                while (!out.value.empty() &&
-                       (out.value.front() == ' ' || out.value.front() == '\t'))
-                    out.value.remove_prefix(1);
-                while (!out.value.empty() && (out.value.back() == ' ' || out.value.back() == '\t'))
-                    out.value.remove_suffix(1);
+                found.value = {arena + f.value, f.value_size};
+                while (!found.value.empty() &&
+                       (found.value.front() == ' ' || found.value.front() == '\t'))
+                    found.value.remove_prefix(1);
+                while (!found.value.empty() &&
+                       (found.value.back() == ' ' || found.value.back() == '\t'))
+                    found.value.remove_suffix(1);
             }
-            return out;
+            return found;
         };
         const bool conditional = std::any_of(v.fields.begin(), v.fields.end(), [&](const auto &f) {
             const std::string_view name(arena + f.name, f.name_size);
