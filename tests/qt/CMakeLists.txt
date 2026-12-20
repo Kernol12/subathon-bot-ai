@@ -932,6 +932,14 @@ if(SUBATHON_BUILD_CONFIG_1417_TESTS)
     add_subdirectory(config_1417)
 endif()
 
+option(SUBATHON_BUILD_API_009A_TESTS "Build the API-009a server program suite" OFF)
+if(SUBATHON_BUILD_API_009A_TESTS)
+    if(NOT TARGET subathon_server_program OR NOT TARGET subathon_clock_start_checkpoint)
+        message(FATAL_ERROR "API-009a needs the Linux Qt SQL server (sqlite-reference-capture-debug)")
+    endif()
+    add_subdirectory(api_009a)
+endif()
+
 # API-013-DEC (#1452, default OFF): the pure login and owner-setup body decoders, rows DA01-DA20
 # and DS01-DS07.
 option(SUBATHON_BUILD_API_013_DEC_TESTS "Build the API-013-DEC body decoder suite" OFF)
