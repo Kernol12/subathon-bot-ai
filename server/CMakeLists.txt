@@ -530,6 +530,13 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
+if(TARGET subathon_rule_action_authority AND TARGET subathon_server_file_configuration)
+    add_library(subathon_combined_permissions STATIC EXCLUDE_FROM_ALL src/combined_permissions.cpp)
+    target_link_libraries(subathon_combined_permissions PUBLIC subathon_rule_action_authority
+        subathon_server_file_configuration)
+    subathon_target_options(subathon_combined_permissions)
+endif()
+
 # STORAGE-041 (#835): the keyed recovery store (admission, reload, wait write and resolution
 # on the v22 slot), run as keyed-recovery works on the controlled writer.
 if(TARGET subathon_sqlite_v23_rebuild_support AND TARGET subathon_original_application_service)
