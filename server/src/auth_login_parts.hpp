@@ -47,6 +47,9 @@ class LoginIssue final : public local_login::AcceptedHandoff,
     LoginIssue(const LoginIssue &) = delete;
     LoginIssue &operator=(const LoginIssue &) = delete;
 
+    // Qt owner: the production sign_in starter (AuthBridge::bind's login StartOriginal); passes
+    // the admitted original `q` to the login owner.
+    void start_original(api_host::auth::AuthRequestHandle q);
     // Qt owner: one accepted login whose password work ended; starts its one issue work.
     void take(local_login::AcceptedLogin) override;
     std::unique_ptr<SessionLifecycleUnit>

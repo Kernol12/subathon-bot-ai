@@ -225,6 +225,12 @@ LoginIssue::LoginIssue(std::weak_ptr<local_login::LocalLoginOwner> owner, ClaimE
 }
 LoginIssue::~LoginIssue() = default;
 
+// Fail-closed stub (fix round 1, 1280.26): keeps no emitter, so take() claims the fallback.
+void LoginIssue::start_original(api_host::auth::AuthRequestHandle q) {
+    if (const auto owner = impl_->owner.lock())
+        (void)owner->start(std::move(q));
+}
+
 void LoginIssue::take(local_login::AcceptedLogin login) {
     impl_->start(std::make_shared<local_login::AcceptedLogin>(std::move(login)), 0);
 }
