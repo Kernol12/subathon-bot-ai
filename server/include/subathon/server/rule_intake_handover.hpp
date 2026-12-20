@@ -27,8 +27,18 @@ using Capture = std::function<std::optional<Cut>(const SqliteWorkSession &)>;
                                    intake::IntakeCompletion);
 
 // Drive once per writer turn until no unfinished intake remains (no attempt in the
-// committed result). Select by installation, phase and receipt, validating the owner
-// and current authority for the stored source. No redelivery required after restart.
+// committed result). Within the owner's installation, consider phase 0 before phase 1
+// and receipts in ascending order within each phase, validating the owner, current
+// resume authority, source fence and retained identity for each candidate. On a
+// definitive pre-write denial, stale fence or identity or admission conflict, leave
+// that receipt unchanged and continue to the next candidate, including in the same
+// scope. Advance at most one receipt by one phase per writer turn and return its
+// result. If only refused rows remain, return the first refusal without an attempt.
+// Only an empty selection is idle. A failed selection, unavailable authority or
+// abnormal writer completion stops the turn without advancing a suffix. Recheck
+// refused rows on a fresh drive. Explicitly restoring resume authority resolves only
+// that denial. A later eligible receipt may credit before a refused one.
+// No redelivery required after restart.
 // 0 -> 1 commits evidence and CID. 1 -> 2 commits eligible capture, otherwise 1 -> 3
 // under review/evidence ownership. Only explicit authorized resolution can release a
 // blocker. Unknown writer outcomes publish no success and stop the chain.

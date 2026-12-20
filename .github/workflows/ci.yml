@@ -1028,8 +1028,8 @@ jobs:
               raise SystemExit("API-009a-4a failed or skipped")
           output = case.findtext("system-out", "")
           totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
-          if totals != [("13", "0", "0", "0")]:
-              raise SystemExit("Expected 11 handover cases and both Qt hooks")
+          if totals != [("20", "0", "0", "0")]:
+              raise SystemExit("Expected 18 handover cases and both Qt hooks")
           if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
               raise SystemExit("Unexpected Qt warning in API-009a-4a")
           PYTHON
