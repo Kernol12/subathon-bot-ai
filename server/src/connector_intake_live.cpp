@@ -637,7 +637,8 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
 // A held receipt (API-882 H3) creates its own contribution with review pending whatever the
 // catch-up mode, so review blocks dispatch.
 IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
-                           const std::function<bool()> &before_commit, bool held) {
+                           const std::function<bool()> &before_commit, bool held,
+                           const EvidenceSelection *preselected) {
     const auto &input = entry.input;
     const auto stage = [&](IntakeDisposition disposition) {
         const auto staged = stage_intake_disposition(session, input, entry.attempt, disposition);
@@ -673,7 +674,7 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
 
     const bool confirmation = input.admission == IntakeAdmission::confirmation_only;
     if (!confirmation) {
-        const auto selected = select_evidence(session, input);
+        const auto selected = preselected ? *preselected : select_evidence(session, input);
         if (selected.status == EvidenceStatus::inconsistent_original)
             return refused(session, Status::conflict);
         if (selected.status == EvidenceStatus::pending_original) {
@@ -695,7 +696,26 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
         confirmation ? std::nullopt : std::optional{conditions}};
     UnitContributions contributions(session);
     const auto linked = ContributionEvidenceService(contributions).observe(observation);
-    if (!stage(IntakeDisposition::evidence_committed))
+    if (preselected && !input.activity) {
+        // Rule custody already verified this exact unkeyed original in this transaction.
+        // Only the new observation and its CID need reconciliation after observe().
+        if (linked.disposition != ContributionLinkDisposition::created || !linked.contribution_id)
+            return aborted(session, Status::conflict);
+        const auto cid = encode_contribution_id(*linked.contribution_id);
+        const auto receipt_id = encode_receipt_uint64(entry.attempt.receipt.value);
+        const auto updated = session.execute(
+            {"UPDATE main.subathon_intake_entries SET phase=3,contribution_id=? "
+             "WHERE receipt_id=? AND attempt_ordinal=1 AND phase IN (1,2) AND disposition=0 "
+             "AND contribution_id IS NULL AND EXISTS ("
+             "SELECT 1 FROM main.subathon_contribution_observations o "
+             "JOIN main.subathon_contributions c USING(contribution_id) "
+             "WHERE o.receipt_id=? AND o.contribution_id=? AND o.kind=0 "
+             "AND o.activity_provider IS NULL AND c.activity_provider IS NULL "
+             "AND c.original_receipt_id=o.receipt_id) RETURNING 1",
+             {cid, receipt_id, receipt_id, cid}});
+        if (updated.size() != 1)
+            return aborted(session, Status::conflict);
+    } else if (!stage(IntakeDisposition::evidence_committed))
         return aborted(session, Status::conflict);
     IntakeResult result{Status::linked, entry.attempt, linked.contribution_id};
     switch (linked.disposition) {
@@ -712,6 +732,11 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
         break;
     }
     return finish(result, &contributions);
+}
+
+IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
+                           const std::function<bool()> &before_commit, bool held) {
+    return evidence_unit(session, entry, before_commit, held, nullptr);
 }
 
 // The original's own entry retains one plan; a linked peer captures nothing.
@@ -861,54 +886,94 @@ IntakeResult advance_rule(const SqliteWorkContext &context, const IntakeOwner &o
     const auto &installation = owner.startup.configuration.installation;
     if (!custody_available(s) || !detail::local_installation(s, installation))
         return refused(s, Status::unavailable);
-    const auto pending = s.execute(
-        {"SELECT r.phase,r.receipt_id,e.provider,e.account,e.stream,e.intake_ref,"
-         "e.epoch,e.policy_revision,e.generation,r.contribution_id "
-         "FROM main.subathon_rule_intake r INDEXED BY subathon_rule_intake_work "
-         "JOIN main.subathon_intake_entries e USING(receipt_id,attempt_ordinal,installation) "
-         "WHERE r.installation=? AND r.phase IN (0,1) ORDER BY r.phase,r.receipt_id LIMIT 1",
-         {installation}});
-    if (pending.empty())
-        return refused(s, Status::committed);
-    const auto &r = pending.front();
-    const Scope scope{installation, r[2].toByteArray(), r[3].toByteArray(), r[4].toByteArray()};
-    if (const auto status = authorized(owner.inputs, Action::resume, scope);
-        status != Status::committed)
-        return refused(s, status);
-    const auto head = read_head(s, scope);
-    if (!head || head->fence.epoch != r[6].toLongLong() ||
-        head->fence.policy_revision != r[7].toLongLong() ||
-        head->fence.generation != r[8].toByteArray())
-        return refused(s, Status::stale);
-    const auto key = r[5].toByteArray();
-    const auto receipt = r[1].toByteArray();
-    const auto entry = read_entry(s, scope, key, head->fence);
-    if (!entry || entry->attempt.ordinal != 1 ||
-        encode_receipt_uint64(entry->attempt.receipt.value) != receipt ||
-        entry->disposition != core::ReceiptDisposition::created || entry->input.history ||
-        entry->input.admission != IntakeAdmission::creation_eligible_verified_support ||
-        read_attempt(s, entry->input, entry->attempt).status != ManagedStatus::exact_replay)
-        return refused(s, Status::conflict);
-    if (r[0].toInt() == 0 && !entry->contribution) {
+    // Keep the cursor and scope exclusions local to this writer turn. A fresh drive
+    // must see any regrant, including for an earlier receipt.
+    SqlStatement candidates{
+        "SELECT r.phase,r.receipt_id,e.provider,e.account,e.stream,e.intake_ref,"
+        "e.epoch,e.policy_revision,e.generation,r.contribution_id,e.installation "
+        "FROM main.subathon_rule_intake r INDEXED BY subathon_rule_intake_work "
+        "LEFT JOIN main.subathon_intake_entries e USING(receipt_id,attempt_ordinal,installation) "
+        "WHERE r.installation=? AND r.phase IN (0,1) AND (r.phase,r.receipt_id)>(?,?)",
+        {installation, 0, encode_receipt_uint64(0)}};
+    std::optional<Status> first;
+    for (;;) {
+        const auto pending = s.execute(
+            {candidates.sql + " ORDER BY r.phase,r.receipt_id LIMIT 1", candidates.bindings});
+        if (pending.empty())
+            return refused(s, first.value_or(Status::committed));
+        const auto &r = pending.front();
+        if (r[10].toByteArray() != installation)
+            return refused(s, Status::unavailable);
+        candidates.bindings[1] = r[0];
+        candidates.bindings[2] = r[1];
+
+        const Scope scope{installation, r[2].toByteArray(), r[3].toByteArray(), r[4].toByteArray()};
+        const auto access = authorized(owner.inputs, Action::resume, scope);
+        if (access == Status::unavailable)
+            return refused(s, access);
+        const auto head = access == Status::denied ? std::nullopt : read_head(s, scope);
+        if (!head || head->fence.epoch != r[6].toLongLong() ||
+            head->fence.policy_revision != r[7].toLongLong() ||
+            head->fence.generation != r[8].toByteArray()) {
+            if (!first)
+                first = access == Status::denied ? access : Status::stale;
+            // Skip the whole denied scope in SQL. For a moved fence, keep its
+            // current siblings. Neither costs a query per refused receipt.
+            candidates.sql += " AND ((e.provider,e.account,e.stream) IS NOT (?,?,?)";
+            candidates.bindings.append({scope.provider, scope.account, scope.stream});
+            if (head) {
+                candidates.sql += " OR (e.epoch,e.policy_revision,e.generation)=(?,?,?)";
+                candidates.bindings.append(
+                    {head->fence.epoch, head->fence.policy_revision, head->fence.generation});
+            }
+            candidates.sql += ")";
+            continue;
+        }
+
+        const auto key = r[5].toByteArray();
+        const auto receipt = r[1].toByteArray();
+        const auto entry = read_entry(s, scope, key, head->fence);
+        const bool evidence = r[0].toInt() == 0;
+        // select_evidence checks exact replay and the retained original basis.
+        // Only a pre-write conflict may pass. Once a unit starts, its result is final.
+        if (!entry || entry->attempt.ordinal != 1 ||
+            encode_receipt_uint64(entry->attempt.receipt.value) != receipt ||
+            entry->disposition != core::ReceiptDisposition::created || entry->input.history ||
+            entry->input.admission != IntakeAdmission::creation_eligible_verified_support ||
+            !decode_capture(entry->input.capture)) {
+            if (!first)
+                first = Status::conflict;
+            continue;
+        }
+        const auto selected = select_evidence(s, entry->input);
+        if (selected.basis != entry->attempt ||
+            (evidence && (entry->contribution || selected.status != EvidenceStatus::may_create)) ||
+            (!evidence && (!entry->contribution ||
+                           encode_contribution_id(*entry->contribution) != r[9].toByteArray() ||
+                           selected.status != EvidenceStatus::may_link ||
+                           selected.original != entry->contribution))) {
+            if (!first)
+                first = Status::conflict;
+            continue;
+        }
+        if (!evidence)
+            return capture_unit(s, *entry, PhaseInput{{scope, head->fence, {}}, key}, true);
         // The evidence owner has staged the exact original CID by the time its
         // commit hook runs. A missing or linked original cannot advance custody.
         const auto stage = [&] {
-            (void)s.execute(
-                {"UPDATE main.subathon_rule_intake SET phase=1,contribution_id=("
-                 "SELECT e.contribution_id FROM main.subathon_intake_entries e "
-                 "JOIN main.subathon_contributions c USING(contribution_id) WHERE e.receipt_id=? "
-                 "AND e.attempt_ordinal=1 AND e.phase=3 AND c.original_receipt_id=e.receipt_id) "
-                 "WHERE receipt_id=? AND phase=0",
-                 {receipt, receipt}});
-            detail::require_changed_one(s);
-            return true;
+            return s.execute({"UPDATE main.subathon_rule_intake SET phase=1,contribution_id=("
+                              "SELECT e.contribution_id FROM main.subathon_intake_entries e "
+                              "JOIN main.subathon_contributions c USING(contribution_id) WHERE "
+                              "e.receipt_id=? "
+                              "AND e.attempt_ordinal=1 AND e.phase=3 AND "
+                              "c.original_receipt_id=e.receipt_id) "
+                              "WHERE receipt_id=? AND phase=0 RETURNING 1",
+                              {receipt, receipt}})
+                       .size() == 1;
         };
-        return evidence_unit(s, *entry, stage, receipt_hold(s, entry->attempt.receipt).has_value());
+        return evidence_unit(s, *entry, stage, receipt_hold(s, entry->attempt.receipt).has_value(),
+                             &selected);
     }
-    if (r[0].toInt() != 1 || !entry->contribution ||
-        encode_contribution_id(*entry->contribution) != r[9].toByteArray())
-        return refused(s, Status::conflict);
-    return capture_unit(s, *entry, PhaseInput{{scope, head->fence, {}}, key}, true);
 }
 
 IntakeResult run_unit(const SqliteWorkContext &context, const OwnerInputs &inputs, Phase phase,
