@@ -45,7 +45,7 @@ enum class OwnerSetup {
 // USE: the three timer operations and track read in catalog order, then configured
 // fixed delta kinds (milliseconds on timer, micro_points on track). GRANT: only
 // those deltas. Individual allow, source = operation, grant "1", singleton allowed_set.
-// EU-pending (1465.2): any fixed amount for that exact kind and target.
+// EU = B (1465.4) allows any fixed amount for that exact kind and target.
 // Append T5 at next ordinal: owner_permissions_provisioned, operation, owner as actor
 // and target, configuration_ref as subject, stage UTC. Never mint rate or credential
 // grants. The caller rolls back on failure, confirms only normal committed completion.

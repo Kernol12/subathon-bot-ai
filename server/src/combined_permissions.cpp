@@ -128,14 +128,15 @@ bool configure(StoredPermissionGraph &graph, const ServerFileConfiguration &file
         }
     const auto add = [&](std::string unit, const std::string &target) {
         auto entry = allow("rule.delta." + unit, "target", target);
-        // EU pending. Never write a delta without an explicit amount constraint.
-        if (entry.quantities.empty())
-            return false;
+        entry.quantities.push_back({"amount", unit, PermissionQuantityMode::any, {}, {}});
         u.push_back(entry);
         g.push_back(std::move(entry));
-        return true;
     };
-    return (!time || add("milliseconds", timer)) && (!points || add("micro_points", track));
+    if (time)
+        add("milliseconds", timer);
+    if (points)
+        add("micro_points", track);
+    return true;
 }
 } // namespace
 
