@@ -9,7 +9,14 @@
 #include <variant>
 
 namespace subathon::server {
-enum class AccountTransportPurpose : std::uint8_t { protected_access, browser_sign_in_guard };
+// EI A (owner, 1280.5): desktop_sign_in is the desktop login route's pre-session guard: POST
+// only, Origin and the browser marker both absent, a stray credential ignored and never
+// adopted (http-api-login-v1 l.68-73).
+enum class AccountTransportPurpose : std::uint8_t {
+    protected_access,
+    browser_sign_in_guard,
+    desktop_sign_in
+};
 enum class AccountTransportKind : std::uint8_t { browser_cookie, desktop_bearer };
 enum class AccountTransportFailure : std::uint8_t {
     invalid_limits,
