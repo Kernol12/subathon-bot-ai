@@ -545,9 +545,10 @@ cleanup.
 - **Where files go.** Every session works in the worktree assigned to it, never in
   the coordinator's own worktree, another session's worktree or the primary
   checkout. Its build output and scratch files go under `build/TASK-ID/<session>/`
-  in that worktree, with `TMPDIR` set there. Nothing goes in `/tmp`, except as
-  "Console socket tests of the host" below allows. Put helper
-  copies and scratch files inside the registered session worktree. The
+  in that worktree, with `TMPDIR` set there. Nothing goes in `/tmp`. Put helper
+  copies and scratch files inside the registered session worktree. The one
+  exception to these three sentences is the temporary folder of the test
+  command that "Console socket tests of the host" below names. The
   coordinator names the worktree and that folder in every assignment and review
   packet.
 - **The cache folder.** The checkpoint names one cache folder for the compiler
@@ -669,7 +670,8 @@ cleanup.
   the folder without making a new save of the evidence already stored in it.
   Remove it with `rm -r -- <exact path of the folder>`, run from the primary
   checkout, one folder per command, with no glob, no force option and no
-  permission change. This is the only use of `rm` that this section allows.
+  permission change. This section allows `rm` only here and in "Console socket
+  tests of the host", each under its own conditions.
   Record the removal and the freed size on the issue's folder list. A folder
   under `build/evidence/` whose name is not an issue number stays until the
   owner decides. Removing only part of an evidence folder, or thinning copies
@@ -704,7 +706,7 @@ cleanup.
   needs untouched. A
   pending stage or an open or parked PR keeps the worktree, not its build output.
   Never delete a folder or files in it with `rm` or a similar command, except
-  as "Evidence of closed tasks" allows.
+  as "Evidence of closed tasks" and "Console socket tests of the host" allow.
 - **What stays.** Keep folders with nested worktrees and any folder needed by a
   session, pending stage, or open or parked PR. Build output in such a folder
   still follows "Idle tasks keep no build output" and "A round's build output
@@ -848,32 +850,59 @@ cleanup.
 - **Console socket tests of the host** (owner decision of 20 December 2026). The
   tests in `tests/qt/api_009a_host` open a Unix socket inside their temporary
   folder. Under a `TMPDIR` inside a worktree the socket path is longer than Linux
-  allows, so these tests cannot run there. This item is the only exception to
-  "Nothing goes in `/tmp`" in "Where files go":
-  - **The run.** A local run of these tests, and only of these tests, may set
-    `TMPDIR=/tmp` for the test command itself. The build directory, the logs and
-    every saved record of the run stay under `build/TASK-ID/<session>/` in the
-    session's worktree. The assignment or review packet names this item when it
-    asks for such a run. The session that runs the tests deletes nothing in
-    `/tmp`.
-  - **The lists.** Immediately before the run starts, the coordinator lists the
-    entries directly in `/tmp` whose names start with `server_api_009a_host_`,
-    without reading into them, and records the list. After the run has ended and
-    none of its processes is left, it lists them again. The new folders are
-    those in the second list that are not in the first.
-  - **The removal.** The coordinator removes each new folder itself, in the same
-    turn in which it reads the result of the run. Before each removal it checks
-    that the target is a real directory directly in `/tmp` and not a symbolic
-    link, that its name starts with `server_api_009a_host_`, that it belongs to
-    the user who runs the sessions, and that no other local run of these tests
-    was in progress between the first list and the removal. It runs
-    `rm -r -- <exact path>` with one literal path per command, without a glob and
-    without `-f`. It records the removed paths and the result on the folder list
-    of the task's issue.
-  - **Kept and reported.** If a check fails or is uncertain, if two runs
-    overlapped, or if a command fails or is refused, the folder stays and the
-    coordinator reports its path in the folder list for the owner's digest.
-    "Refusal" below applies to every refusal by a permission check.
+  allows, so these tests cannot run there. Their three test programs are
+  `server_api_009a_host_host`, `server_api_009a_host_wire` and
+  `server_api_009a_host_signal`, and each leaves folders in its temporary folder
+  that are named after the program, then `-` and six characters. This item is
+  the only exception to the `/tmp` rule in "Where files go":
+  - **One run.** A run is one invocation of a test command that runs only these
+    tests, with every process it starts. Every local run sets `TMPDIR=/tmp` for
+    that test command and for nothing else. The build directory, helper copies,
+    logs and every record that the run produces stay under
+    `build/TASK-ID/<session>/` in the session's worktree. The session that runs
+    the tests deletes nothing in `/tmp`.
+  - **Start and end.** The assignment or review packet names this item and the
+    exact test command. The session reports that it is ready and waits. The
+    coordinator then takes the first list and sends the start signal, which
+    allows exactly one run. When the run has ended or was interrupted, the
+    session reports that, with the result and whether any process of the run is
+    still alive, and starts no further run without a new start signal. The
+    coordinator gives no start signal to any session while an earlier run of
+    these tests is not yet cleaned up or reported as kept, so that runs never
+    overlap.
+  - **The lists.** For the first list, immediately before the start signal, the
+    coordinator lists the entries directly in `/tmp` whose names start with
+    `server_api_009a_host_`, without reading into them, and records the list and
+    the time. After the session's end report, and once no process of the run is
+    left, it lists them again in the same way. The entries in the second list
+    that are not in the first are the candidates. The coordinator registers each
+    candidate on the folder list of the task's issue with its path, the session
+    and this purpose, before any removal; "The folder list" asks for registration
+    at creation, and for these folders discovery is the earliest moment.
+  - **Belongs to the run.** A candidate counts as a folder of this run only when
+    all of these hold: its name is exactly one of the three program names
+    followed by `-` and six characters; `stat` shows a real directory directly
+    in `/tmp`, not a symbolic link, that belongs to the user who runs the
+    sessions; none of the times that `stat` reports for it is earlier than the
+    first list; and no other run of these tests was started or alive between
+    the first list and the removal. The coordinator records the device and inode
+    numbers that `stat` reports.
+  - **The removal.** The coordinator removes each folder that belongs to the
+    run itself, in the same turn in which it reads the end report. Immediately
+    before each removal it runs `stat` again and checks that the name, the kind,
+    the owner and the device and inode numbers are unchanged. It runs
+    `rm -r -- <exact path>` with one literal path per command, with no glob, no
+    force option and no permission change. It records the result on the
+    folder list. A failed test does not change this: the folders of a run go
+    whether its tests passed or failed.
+  - **Kept and reported.** A candidate stays, and the coordinator reports its
+    path on the folder list for the owner's digest, if it does not count as a
+    folder of the run, if a check fails or cannot be completed, if a process of
+    the run may still be alive, if the session did not wait for the start signal
+    or started a second run, or if the directory changed between the checks. If a
+    removal command fails or is refused, the coordinator does not repeat it,
+    looks at what is left without reading into it, and reports exactly what
+    remains. "Refusal" below applies to every refusal by a permission check.
 
   These folders hold only scratch state of the tests, so "Save first" asks for no
   copy of them. This item allows no other file in `/tmp` and no other deletion

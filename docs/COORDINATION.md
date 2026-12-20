@@ -1586,7 +1586,9 @@ owner ends that item.
 - `/tmp` is RAM-backed on this machine. Sessions put build directories on disk, in an
   ignored directory of their worktree (`build/TASK-ID/<session>/`) with `TMPDIR` set
   there, and follow the "Temporary files" section of the workflow. Name that
-  directory in every assignment and review packet.
+  directory in every assignment and review packet. The one exception is the
+  temporary folder of the test command named in "Console socket tests of the
+  host" in that section (owner decision of 20 December 2026).
 - Unreviewed test source stays local.
 - No proof record is written (owner decision of 6 December 2026), as "Proof
   records" in [the workflow](AGENT_WORKFLOW.md) says.
