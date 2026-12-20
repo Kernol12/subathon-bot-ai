@@ -622,6 +622,7 @@ jobs:
           -DSUBATHON_BUILD_CONFIG_1305_TESTS=ON
           -DSUBATHON_BUILD_SE_SETUP_1375_TESTS=ON
           -DSUBATHON_BUILD_TWITCH_CONSOLE_977_TESTS=ON
+          -DSUBATHON_BUILD_API_009A_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1417_TESTS=ON
           -DSUBATHON_BUILD_API_009A_2A_TESTS=ON
           -DSUBATHON_BUILD_API_013_DEC_TESTS=ON
@@ -650,6 +651,8 @@ jobs:
           -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
       - name: Build reviewed SQL suites
         run: cmake --build --preset sqlite-reference-capture-debug --parallel 4
+      - name: Build the server program
+        run: cmake --build --preset sqlite-reference-capture-debug --target subathon_server --parallel 4
       - name: Check sqlite-reference-capture-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/sqlite-reference-capture-debug.json
@@ -956,6 +959,8 @@ jobs:
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
+      - name: Run API-009a server startup acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^api-009a$' --output-on-failure --no-tests=error
       - name: Run and verify the CONFIG server-file revision 2 acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^config-1417$' \
