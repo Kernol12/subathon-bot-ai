@@ -1,0 +1,64 @@
+{
+  "format": "subathon-server-file",
+  "revision": 2,
+  "currency": "EUR",
+  "timer": {
+    "timer_ref": "main",
+    "initial_main_ms": 3600000,
+    "maximum_main_ms": null,
+    "end_mode": "grace",
+    "grace_duration_ms": 120000,
+    "grace_reuse": "fresh",
+    "hard_end_utc_ms": null
+  },
+  "providers": {
+    "streamelements": {
+      "settlement_policy": "accept_provider_settlement"
+    }
+  },
+  "milestones": {
+    "track_ref": "track",
+    "targets": [
+      { "milestone_ref": "m1", "target_points": "100" },
+      { "milestone_ref": "m2", "target_points": "250.5" }
+    ]
+  },
+  "rules": {
+    "maximum_chain_depth": 32,
+    "maximum_generated_events": 256,
+    "definitions": [
+      {
+        "rule_ref": "sub",
+        "version_ref": "1",
+        "name": "Subscription or cheer",
+        "description": "One minute per qualifying event",
+        "enabled": true,
+        "priority": 0,
+        "exclusive_group_ref": null,
+        "excluded_rule_refs": [],
+        "common_condition": [],
+        "triggers": [
+          {
+            "kind": "subscription",
+            "condition": [
+              { "text": { "field": "subscription_tier", "op": "equal", "value": "1000" } }
+            ]
+          },
+          {
+            "kind": "cheer",
+            "condition": [
+              { "count": { "field": "bits", "op": "at_least", "value": 100 } }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "action_ref": "add",
+            "version_ref": "1",
+            "delta": { "unit": "milliseconds", "target_ref": "main", "fixed": "60000" }
+          }
+        ]
+      }
+    ]
+  }
+}

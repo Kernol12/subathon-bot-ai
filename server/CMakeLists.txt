@@ -811,7 +811,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
     target_link_libraries(subathon_server_program PUBLIC subathon_live_clock
         subathon_server_file_configuration subathon_sqlite_successor_advance
         subathon_sqlite_account_sessions subathon_reference_intake)
+    target_sources(subathon_server_program PRIVATE src/program/startup.cpp)
+    target_link_libraries(subathon_server_program PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_server_program)
+
+    add_executable(subathon_server EXCLUDE_FROM_ALL src/program/main.cpp)
+    target_link_libraries(subathon_server PRIVATE subathon_server_program)
+    set_target_properties(subathon_server PROPERTIES OUTPUT_NAME subathon-server)
+    subathon_target_options(subathon_server)
 endif()
 
 if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)

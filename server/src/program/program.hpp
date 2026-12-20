@@ -58,7 +58,24 @@ class Program final {
     void stop(std::function<void()> drained);
 
   private:
-    struct State;
-    std::unique_ptr<State> state_;
+    void open_store(bool verifying);
+    void migrated(MigrationResult result, bool verifying);
+    void bind(bool fresh);
+    void await_entry();
+    void finish(Status status);
+
+    ReferenceClockSampler &sampler_;
+    ReferenceEntropy &entropy_;
+    detail::LiveScheduler &scheduler_;
+    FreshStore fresh_store_;
+    SqliteWriter writer_;
+    QString database_;
+    std::string installation_;
+    std::optional<ServerFileConfiguration> file_;
+    std::unique_ptr<detail::LiveClock> clock_;
+    std::function<void(Startup)> completion_;
+    Startup startup_;
+    bool started_{false};
+    bool stopping_{false};
 };
 } // namespace subathon::server::program
