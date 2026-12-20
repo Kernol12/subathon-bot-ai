@@ -2,8 +2,12 @@
 // Live intake for the 175 A owner (#288): the item route, the Inspect projection and the
 // phase units (receipt, evidence, capture, application, reconcile). Each unit is one writer
 // transaction over the shipped STORAGE-026, ACCT-001/002/003 owners; the owner chain runs
-// them in order and the original application service applies an eligible capture.
-#include "connector_intake_owner_p.hpp"
+// them in order. For #1466 the rule host alone may apply a marked original.
+#include "rule_intake_p.hpp"
+#include "sqlite_migration_inspection.hpp"
+#include <subathon/server/connector_intake_start.hpp>
+#include <subathon/server/sqlite_application_bundle.hpp>
+#include <subathon/server/sqlite_retained_context.hpp>
 
 #include "sqlite_connector_intake_holds.hpp"
 #include "sqlite_connector_intake_private.hpp"
@@ -430,9 +434,45 @@ std::optional<core::ReceiptMoney> prior_total(const SqliteWorkSession &session, 
     }
 }
 
+bool custody_available(const SqliteWorkSession &s) {
+    return server::detail::CatalogWriterAccess::verified_v30(s);
+}
+
+bool stage_custody(const SqliteWorkSession &s, const ManagedInput &input,
+                   const rule_intake::Cut &cut) {
+    const auto evidence = select_evidence(s, input);
+    if (evidence.status != EvidenceStatus::may_create)
+        return evidence.status == EvidenceStatus::may_link ||
+               evidence.status == EvidenceStatus::pending_original;
+    const auto id = evidence.basis->receipt;
+    const auto ref = rule_intake::context(id);
+    // RI1: magic, one pause byte, remaining bytes are the single MVP author
+    // (absent for an unknown author). The FK pins the original normalized entry.
+    QByteArray document("RI1");
+    document.append(char(cut.paused));
+    if (cut.author)
+        document.append(QByteArray::fromStdString(*cut.author));
+    if (SqliteRetainedContextStore(s).retain(
+            {{RetainedKind::arrival_context, ref},
+             document,
+             ConfigurationReference{input.receipt.arrival.configuration_ref}}) !=
+        RetainDisposition::inserted)
+        return false;
+    (void)s.execute(
+        {"INSERT INTO "
+         "main.subathon_rule_intake(receipt_id,attempt_ordinal,installation,capture_ref,phase) "
+         "VALUES(?,1,?,?,0)",
+         {encode_receipt_uint64(id.value), input.scope.installation,
+          QByteArray::fromStdString(ref)}});
+    detail::require_changed_one(s);
+    return true;
+}
+
 IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &inputs,
-                          const PhaseInput &request) {
+                          const PhaseInput &request, const rule_intake::Capture &cut = {}) {
     const auto &scope = request.selection.scope;
+    if (cut && !custody_available(session))
+        return refused(session, Status::unavailable);
     if (!request.received || !request.received->identifier)
         return refused(session, Status::invalid_input);
     const auto &item = *request.received;
@@ -472,6 +512,10 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
             kept.history != request.slot || !same_admission)
             return with_hold(refused(session, Status::conflict), hold);
         const auto replay = read_attempt(session, kept, retained->attempt);
+        if (retained->attempt.ordinal == 1 && custody_available(session) &&
+            credit_for(session, retained->attempt.receipt, scope.installation) ==
+                Credit::inconsistent)
+            return refused(session, Status::conflict);
         session.commit();
         return {managed_status(replay.status), retained->attempt, {}, {}, {}, {}, hold};
     }
@@ -544,6 +588,18 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
             item.facts.payment_reference && !holds::received(session, identity))
             return refused(session, Status::unavailable);
     }
+    std::optional<rule_intake::Cut> captured_cut;
+    if (cut && admission == IntakeAdmission::creation_eligible_verified_support &&
+        !holds::received(session, identity)) {
+        captured_cut = cut(session);
+        if (!captured_cut)
+            return refused(session, Status::unavailable);
+        if (captured_cut->author &&
+            (captured_cut->author->empty() || captured_cut->author->size() > 4096))
+            return refused(session, Status::invalid_input);
+        if (captured_cut->paused)
+            support.conditions.review = core::ContributionReview::pending;
+    }
     RetainedCapture capture{captured_item(item), std::move(support)};
     const ManagedInput input{scope,
                              request.key,
@@ -563,7 +619,12 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
     if (request.prior && lane->aggregate && item.award_class == "aggregate")
         *request.prior = prior_total(session, scope, item);
     bool held = false;
-    const auto managed = detail::admit_managed_held(session, input, request.before_commit, held);
+    const auto stage = [&] {
+        if (captured_cut && !stage_custody(session, input, *captured_cut))
+            return false;
+        return !request.before_commit || request.before_commit();
+    };
+    const auto managed = detail::admit_managed_held(session, input, stage, held);
     return {managed_status(managed.status),
             managed.attempt,
             {},
@@ -655,7 +716,7 @@ IntakeResult evidence_unit(const SqliteWorkSession &session, const Entry &entry,
 
 // The original's own entry retains one plan; a linked peer captures nothing.
 IntakeResult capture_unit(const SqliteWorkSession &session, const Entry &entry,
-                          const PhaseInput &request) {
+                          const PhaseInput &request, bool marked = false) {
     const auto &input = entry.input;
     if (input.admission == IntakeAdmission::audit_only)
         return refused(session, Status::held);
@@ -686,7 +747,8 @@ IntakeResult capture_unit(const SqliteWorkSession &session, const Entry &entry,
     if (record->original_receipt_id != entry.attempt.receipt)
         return refused(session, Status::linked);
 
-    const auto ref = plan_ref(input.scope, input.intake_ref);
+    const auto ref =
+        marked ? rule_intake::plan(entry.attempt.receipt) : plan_ref(input.scope, input.intake_ref);
     const SqliteApplicationPlanStore plans(session);
     // A retained plan replays exactly; resumed application still uses its command.
     if (plans.find(ref))
@@ -712,8 +774,28 @@ IntakeResult capture_unit(const SqliteWorkSession &session, const Entry &entry,
         if (plans.retain_initial(ref, initial) != SqlitePlanInitialDisposition::inserted)
             return aborted(session, Status::conflict);
     }
-    if (request.command && request.principal &&
-        core::assess_contribution_eligibility(record->state).blockers.empty()) {
+    if (marked) {
+        // An unkeyed observation records the arrival conditions. Read today's
+        // contribution separately so a later independent blocker still wins.
+        const SqliteApplicationBundleStore bundles(session);
+        const auto current = bundles.read_inputs({ref, 1}, ApplicationSubjectKind::contribution);
+        if (!current.inputs || !current.inputs->current_contribution)
+            return aborted(session, Status::conflict);
+        const auto &now = current.inputs->current_contribution->contribution;
+        if (now.id != record->id || now.original_receipt_id != entry.attempt.receipt ||
+            bundles.lookup_original_claim(
+                {ApplicationSubjectKind::contribution, entry.attempt.receipt, record->id}))
+            return aborted(session, Status::conflict);
+        result.status = state_status(now.state);
+        const bool eligible = core::assess_contribution_eligibility(now.state).blockers.empty();
+        (void)session.execute(
+            {"UPDATE main.subathon_rule_intake SET phase=? WHERE phase=1 AND receipt_id=? AND "
+             "contribution_id=?",
+             {eligible ? 2 : 3, encode_receipt_uint64(entry.attempt.receipt.value),
+              encode_contribution_id(record->id)}});
+        detail::require_changed_one(session);
+    } else if (request.command && request.principal &&
+               core::assess_contribution_eligibility(record->state).blockers.empty()) {
         OriginalApplicationCommand command;
         command.operation = {"api006.intake", ref};
         command.receipt_id = record->original_receipt_id;
@@ -728,6 +810,106 @@ IntakeResult capture_unit(const SqliteWorkSession &session, const Entry &entry,
     return result;
 }
 } // namespace
+
+// Never infer successful credit just from phase 4. The tagged claim lookup validates
+// the historical bundle, including its result, independently of today's head.
+Credit credit_for(const SqliteWorkSession &s, core::ReceiptId id, const QByteArray &installation) {
+    const auto receipt = encode_receipt_uint64(id.value);
+    const auto rows =
+        s.execute({"SELECT r.installation,r.contribution_id,e.contribution_id,e.installation "
+                   "FROM main.subathon_rule_intake r LEFT JOIN main.subathon_intake_entries e "
+                   "USING(receipt_id,attempt_ordinal) WHERE r.receipt_id=? AND r.phase=4",
+                   {receipt}});
+    if (rows.empty())
+        return Credit::absent;
+    const auto &row = rows.front();
+    if (row[0].toByteArray() != installation || row[3].toByteArray() != installation ||
+        row[1].toByteArray() != row[2].toByteArray())
+        return Credit::inconsistent;
+    const auto cid = decode_contribution_id(row[1].toByteArray());
+    const auto claim = SqliteApplicationBundleStore(s).lookup_original_claim(
+        {ApplicationSubjectKind::contribution, id, cid});
+    if (!claim || claim->kind != SqliteOriginalClaimKind::subject)
+        return Credit::inconsistent;
+    const auto &intent = claim->existing.intent;
+    const auto &op = intent.operation;
+    const auto original = SqliteApplicationPlanStore(s).find_revision(rule_intake::plan(id), 1);
+    const bool matches =
+        original && original->revision.captured.event.receipt_id == id &&
+        original->revision.captured.event.contribution_id == cid && intent.receipt_id == id &&
+        intent.contribution_id == cid &&
+        intent.subject_kind == ApplicationSubjectKind::contribution &&
+        intent.kind == ApplicationOperationKind::original &&
+        op.operation_scope == installation.toStdString() &&
+        intent.plan.plan_ref == "rule-chain.plan:" + op.operation_ref &&
+        claim->existing.result.format_ref == "rule-chain.unit-result.v1" &&
+        s.execute(
+             {"SELECT 1 FROM main.subathon_rule_chain_units u JOIN main.subathon_contributions "
+              "c ON c.original_receipt_id=u.receipt_id WHERE u.installation_ref=? AND "
+              "u.root_ref=? "
+              "AND u.receipt_id=? AND u.operation_scope=? AND u.operation_ref=? "
+              "AND u.pass_document IS NOT NULL AND c.contribution_id=? AND c.application=1",
+              {installation, QByteArray::fromStdString(rule_intake::root(id)), receipt,
+               QByteArray::fromStdString(op.operation_scope),
+               QByteArray::fromStdString(op.operation_ref), encode_contribution_id(cid)}})
+                .size() == 1;
+    return matches ? Credit::committed : Credit::inconsistent;
+}
+
+IntakeResult advance_rule(const SqliteWorkContext &context, const IntakeOwner &owner) {
+    const auto s = context.begin();
+    const auto &installation = owner.startup.configuration.installation;
+    if (!custody_available(s) || !detail::local_installation(s, installation))
+        return refused(s, Status::unavailable);
+    const auto pending = s.execute(
+        {"SELECT r.phase,r.receipt_id,e.provider,e.account,e.stream,e.intake_ref,"
+         "e.epoch,e.policy_revision,e.generation,r.contribution_id "
+         "FROM main.subathon_rule_intake r INDEXED BY subathon_rule_intake_work "
+         "JOIN main.subathon_intake_entries e USING(receipt_id,attempt_ordinal,installation) "
+         "WHERE r.installation=? AND r.phase IN (0,1) ORDER BY r.phase,r.receipt_id LIMIT 1",
+         {installation}});
+    if (pending.empty())
+        return refused(s, Status::committed);
+    const auto &r = pending.front();
+    const Scope scope{installation, r[2].toByteArray(), r[3].toByteArray(), r[4].toByteArray()};
+    if (const auto status = authorized(owner.inputs, Action::resume, scope);
+        status != Status::committed)
+        return refused(s, status);
+    const auto head = read_head(s, scope);
+    if (!head || head->fence.epoch != r[6].toLongLong() ||
+        head->fence.policy_revision != r[7].toLongLong() ||
+        head->fence.generation != r[8].toByteArray())
+        return refused(s, Status::stale);
+    const auto key = r[5].toByteArray();
+    const auto receipt = r[1].toByteArray();
+    const auto entry = read_entry(s, scope, key, head->fence);
+    if (!entry || entry->attempt.ordinal != 1 ||
+        encode_receipt_uint64(entry->attempt.receipt.value) != receipt ||
+        entry->disposition != core::ReceiptDisposition::created || entry->input.history ||
+        entry->input.admission != IntakeAdmission::creation_eligible_verified_support ||
+        read_attempt(s, entry->input, entry->attempt).status != ManagedStatus::exact_replay)
+        return refused(s, Status::conflict);
+    if (r[0].toInt() == 0 && !entry->contribution) {
+        // The evidence owner has staged the exact original CID by the time its
+        // commit hook runs. A missing or linked original cannot advance custody.
+        const auto stage = [&] {
+            (void)s.execute(
+                {"UPDATE main.subathon_rule_intake SET phase=1,contribution_id=("
+                 "SELECT e.contribution_id FROM main.subathon_intake_entries e "
+                 "JOIN main.subathon_contributions c USING(contribution_id) WHERE e.receipt_id=? "
+                 "AND e.attempt_ordinal=1 AND e.phase=3 AND c.original_receipt_id=e.receipt_id) "
+                 "WHERE receipt_id=? AND phase=0",
+                 {receipt, receipt}});
+            detail::require_changed_one(s);
+            return true;
+        };
+        return evidence_unit(s, *entry, stage, receipt_hold(s, entry->attempt.receipt).has_value());
+    }
+    if (r[0].toInt() != 1 || !entry->contribution ||
+        encode_contribution_id(*entry->contribution) != r[9].toByteArray())
+        return refused(s, Status::conflict);
+    return capture_unit(s, *entry, PhaseInput{{scope, head->fence, {}}, key}, true);
+}
 
 IntakeResult run_unit(const SqliteWorkContext &context, const OwnerInputs &inputs, Phase phase,
                       const PhaseInput &request) {
@@ -752,6 +934,18 @@ IntakeResult run_unit(const SqliteWorkContext &context, const OwnerInputs &input
         return refused(session, Status::stale);
     // H9: every unit result past these checks carries its receipt's hold, except stale.
     const auto hold = receipt_hold(session, entry->attempt.receipt);
+    // Custody survives redelivery through the legacy entry point. Only advance_rule
+    // and the rule host may progress this original, even before its plan exists.
+    if (custody_available(session) &&
+        !session
+             .execute(
+                 {"SELECT 1 FROM main.subathon_rule_intake WHERE receipt_id=? AND "
+                  "attempt_ordinal=?",
+                  {encode_receipt_uint64(entry->attempt.receipt.value), entry->attempt.ordinal}})
+             .empty()) {
+        session.commit();
+        return {Status::exact_replay, entry->attempt, {}, {}, {}, {}, hold};
+    }
     IntakeResult result;
     switch (phase) {
     case Phase::evidence:
@@ -1027,7 +1221,26 @@ void quarantine_live(const ChainPtr &chain, const Item &item) {
         [chain, status](SqliteWorkResult work) { chain->finish({*status}, std::move(work)); });
 }
 
-void run_item(const ChainPtr &chain, Item item) {
+void receive_only(const ChainPtr &chain, const Item &item, PhaseInput request,
+                  rule_intake::Capture cut) {
+    request.received = item;
+    auto result = std::make_shared<IntakeResult>();
+    chain->turn(
+        [chain, request = std::move(request), cut = std::move(cut),
+         result](SqliteWorkContext context) -> QVariant {
+            const auto s = context.begin();
+            const auto &inputs = chain->owner.inputs;
+            const auto status = authorized(inputs, Action::live, request.selection.scope);
+            *result = status == Status::committed ? receipt_unit(s, inputs, request, cut)
+                                                  : refused(s, status);
+            return true;
+        },
+        [chain, result](SqliteWorkResult work) { chain->finish(*result, std::move(work)); });
+}
+
+void run_item(const ChainPtr &chain, Item item) { run_live(chain, std::move(item), {}); }
+
+void run_live(const ChainPtr &chain, Item item, rule_intake::Capture cut) {
     auto facts = std::make_shared<LiveFacts>();
     const auto &selection = chain->selection;
     chain->turn(
@@ -1071,7 +1284,7 @@ void run_item(const ChainPtr &chain, Item item) {
             session.commit();
             return true;
         },
-        [chain, item, facts, selection](SqliteWorkResult work) {
+        [chain, item, facts, selection, cut](SqliteWorkResult work) {
             if (facts->refusal != Status::committed) {
                 chain->finish({facts->refusal}, std::move(work));
                 return;
@@ -1119,6 +1332,10 @@ void run_item(const ChainPtr &chain, Item item) {
                 } else {
                     PhaseInput receipt{selection, item.key};
                     receipt.captured = facts->retained;
+                    if (cut) {
+                        receive_only(chain, item, std::move(receipt), cut);
+                        return;
+                    }
                     run_item_units(chain, item, std::move(receipt), lane.aggregate,
                                    [chain](IntakeResult result, IntakeTerminal terminal) {
                                        chain->finish(std::move(result), std::move(terminal));
@@ -1171,6 +1388,10 @@ void run_item(const ChainPtr &chain, Item item) {
             }
             PhaseInput receipt{selection, item.key};
             receipt.captured = std::move(support);
+            if (cut) {
+                receive_only(chain, item, std::move(receipt), cut);
+                return;
+            }
             run_item_units(chain, item, std::move(receipt), lane.aggregate,
                            [chain](IntakeResult result, IntakeTerminal terminal) {
                                chain->finish(std::move(result), std::move(terminal));
