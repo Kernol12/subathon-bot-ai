@@ -177,12 +177,32 @@ View bearer_token(View field) {
     return first == View::npos ? View{} : field.substr(first);
 }
 
+// EI A (owner, 1280.5; http-api-login-v1 l.68-73): the desktop login guard, after the field
+// syntax and cookie checks. POST only. A stray Authorization field or account cookie is ignored
+// and never resolved. Origin and the browser marker must both be absent. The browser form (one
+// marker `1` and the configured Origin) is no desktop login: authentication_required, which
+// the login route answers 503 unavailable. Every other Origin/marker combination fails the
+// guard.
+AccountTransportResult desktop_sign_in(const AccountIngressView &input, const Occurrences &seen,
+                                       const AccountTransportLimits &limits) {
+    const bool browser_form = seen.markers == 1 && trim_ows(seen.marker) == "1" &&
+                              seen.origins == 1 && seen.origin == input.configured_origin;
+    if (input.method != "POST" || browser_form)
+        return Failure::authentication_required;
+    if (seen.origins || seen.markers)
+        return Failure::origin_or_csrf_rejected;
+    if (input.policy_revision_ref.size() > limits.result_bytes)
+        return Failure::resource_limit;
+    return BrowserSignInGuard{std::string(input.policy_revision_ref)};
+}
+
 AccountTransportResult prepare(AccountIngressSource &source, Purpose purpose,
                                const AccountTransportLimits &limits,
                                testing::TransportSupplier supplier, void *state) {
     if (!valid_limits(limits))
         return Failure::invalid_limits;
-    if (purpose != Purpose::protected_access && purpose != Purpose::browser_sign_in_guard)
+    if (purpose != Purpose::protected_access && purpose != Purpose::browser_sign_in_guard &&
+        purpose != Purpose::desktop_sign_in)
         return Failure::invalid_syntax;
 
     try {
@@ -199,6 +219,8 @@ AccountTransportResult prepare(AccountIngressSource &source, Purpose purpose,
         Occurrences seen;
         if (const auto error = collect(*input, limits.cookie_pairs, seen))
             return *error;
+        if (purpose == Purpose::desktop_sign_in)
+            return desktop_sign_in(*input, seen, limits);
         const bool sign_in = purpose == Purpose::browser_sign_in_guard;
         const bool desktop = seen.authorizations != 0;
         if (seen.authorizations > 1 || seen.accounts > 1 || (desktop && seen.accounts) ||
