@@ -65,6 +65,10 @@ inline constexpr SuccessorIdentity api882_v28_identity{
 inline constexpr SuccessorIdentity twitch963_v29_identity{
     29, "twitch-management-audit-v1",
     "4e1a959ba1c7e9f2105d4e6a2c0ece79e862fa89729f7675e1ff572af497ec4d"};
+// #1470: custody of rule intake for #1466.
+inline constexpr SuccessorIdentity rule_intake_v30_identity{
+    30, "rule-intake-custody-v1",
+    "1a3336d1d6dbf373319fb95d323f3837a3a0fa89ccdeee5db07549f40cf9dcad"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.

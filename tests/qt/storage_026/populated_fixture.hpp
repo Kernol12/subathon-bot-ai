@@ -55,7 +55,7 @@ struct Populated {
     Populated(const finance::FreshHead &fresh, std::int64_t main, std::int64_t debt,
               std::int64_t score, std::int64_t count, const HeadEncoding &encode = {})
         : db(CatalogFile::Empty{}) {
-        require(fresh.store(db.writer()) == 29, "The fresh store reaches head 29");
+        require(fresh.store(db.writer()) == 30, "The fresh store reaches head 30");
         // The fresh store closes the writer (X01); reopen as in storage_035 X14/X15.
         db.reopen();
         const ApplicationStateSnapshot start{

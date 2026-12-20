@@ -282,6 +282,35 @@ constexpr V23SchemaObject v29_objects[]{
     {"index", "sqlite_autoindex_subathon_twitch_management_audit_1", "subathon_twitch_management_audit", std::nullopt},
 };
 // clang-format on
+
+// v30, #1470: the two custody statements from #1466, plus the primary-key and
+// two UNIQUE autoindexes in SQLite's projection.
+// clang-format off
+constexpr std::string_view v30_statements[]{
+    R"sql(CREATE TABLE subathon_rule_intake(
+  receipt_id BLOB NOT NULL PRIMARY KEY
+    CHECK(typeof(receipt_id)='blob' AND length(receipt_id)=8 AND receipt_id<>zeroblob(8)),
+  attempt_ordinal INTEGER NOT NULL CHECK(typeof(attempt_ordinal)='integer' AND attempt_ordinal=1),
+  installation BLOB NOT NULL CHECK(typeof(installation)='blob' AND length(installation) BETWEEN 1 AND 4096),
+  capture_ref BLOB NOT NULL UNIQUE CHECK(typeof(capture_ref)='blob' AND length(capture_ref) BETWEEN 1 AND 4096),
+  phase INTEGER NOT NULL CHECK(typeof(phase)='integer' AND phase BETWEEN 0 AND 4),
+  contribution_id BLOB UNIQUE,
+  CHECK((phase=0 AND contribution_id IS NULL) OR
+        (phase BETWEEN 1 AND 4 AND typeof(contribution_id)='blob' AND length(contribution_id)=8)),
+  FOREIGN KEY(receipt_id,attempt_ordinal) REFERENCES subathon_intake_entries(receipt_id,attempt_ordinal),
+  FOREIGN KEY(capture_ref) REFERENCES subathon_retained_contexts(reference),
+  FOREIGN KEY(contribution_id) REFERENCES subathon_contributions(contribution_id)
+))sql",
+    R"sql(CREATE INDEX subathon_rule_intake_work ON subathon_rule_intake(installation,phase,receipt_id))sql",
+};
+constexpr V23SchemaObject v30_objects[]{
+    {"table", "subathon_rule_intake", "subathon_rule_intake", v30_statements[0]},
+    {"index", "sqlite_autoindex_subathon_rule_intake_1", "subathon_rule_intake", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_rule_intake_2", "subathon_rule_intake", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_rule_intake_3", "subathon_rule_intake", std::nullopt},
+    {"index", "subathon_rule_intake_work", "subathon_rule_intake", v30_statements[1]},
+};
+// clang-format on
 #endif
 
 constexpr std::string_view reserved_prefix = "fixture-";
@@ -413,9 +442,18 @@ std::array<V23SchemaObject, 366> v29_projection(const std::array<V23SchemaObject
     return projection;
 }
 
-// The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a), v28
-// (API-882) and v29 (#963), placed by L2. Its `sealed` limits and allowance are the re-sealed
-// values at N = 29 (#943 §4, §5; K17), and `fresh` is §8a's.
+// L1 and L4: preserve the entire v29 projection in canonical order with the five new objects.
+std::array<V23SchemaObject, 371> v30_projection(const std::array<V23SchemaObject, 366> &p29) {
+    std::array<V23SchemaObject, 371> projection{};
+    const auto rest = std::ranges::copy(p29, projection.begin()).out;
+    std::ranges::copy(v30_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
+// The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a),
+// v28 (API-882), v29 (#963) and v30 (#1470), placed by L2. The limits and allowances are
+// sealed at N = 30 (#943 §4, §5, §8a and K17).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -423,6 +461,7 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p27 = v27_projection(p26);
     static const auto p28 = v28_projection(p27);
     static const auto p29 = v29_projection(p28);
+    static const auto p30 = v30_projection(p29);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -441,13 +480,15 @@ const SuccessorCatalog &production_catalog() noexcept {
          "6598fc36dd4d996b563f96570b613705f2e65877985f176af61433c5192faec1"},
         {twitch963_v29_identity.version, twitch963_v29_identity.id, v29_statements, p29,
          twitch963_v29_identity.step_sha256_hex,
-         "e1b98581dadc550dc88f390eeecf726a0becd62c46c316e750acda208e4e54d5"}};
-    // #1304 §8a FS6: the fresh-store allowance at N = 29, the 609.16 empty-store profile
-    // (advisor 1304.1): statements 4 + 3 + (178 + 29) + 6, width 8,804 (the widest v6
-    // statement), rows 2 + (366 + 29 + 3), value bytes 23 + 431,010.
+         "e1b98581dadc550dc88f390eeecf726a0becd62c46c316e750acda208e4e54d5"},
+        {rule_intake_v30_identity.version, rule_intake_v30_identity.id, v30_statements, p30,
+         rule_intake_v30_identity.step_sha256_hex,
+         "bb718a1ce6c1f9633c7c149c247a4829ccf820deb34be75f7075686b49fbbe17"}};
+    // FS6: 4 + 3 + (180 + 30) + 6 statements, width 8,804 (v6), 2 + (371 + 30 + 3)
+    // rows and 23 + 434,505 value bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{29, 55, 366, 3'191'318}, {57, 3'564, 2'786, 3'187'046}},
-                                          SuccessorAllowance{220, 8'804, 400, 431'033}};
+                                          {{30, 55, 371, 3'386'526}, {61, 3'564, 3'163, 3'620'295}},
+                                          SuccessorAllowance{223, 8'804, 406, 434'528}};
     return catalog;
 }
 #endif

@@ -12,8 +12,8 @@
 //   then refuses (U6). Otherwise one indexed read of T1 by (installation, folded key,
 //   normalization 1) answers the stored {account, binding, revision}, or `missing`.
 // - Below v27 (1401.3; the 1046.15 Q1 pattern): on a session whose verified head is not the v27
-//   entry, API-882's v28 or #963's v29, which keep the five tables (CatalogWriterAccess::
-//   verified_v27, verified_v28, verified_v29), every producer answers `unavailable` and runs no
+//   entry, v28, v29 or v30 (verified_v27, verified_v28, verified_v29, verified_v30),
+//   every producer answers `unavailable` and runs no
 //   SQL; the tables may be absent.
 // - P7 `compare_exchange_binding` (GE P7; IE T1; IS D1, D8): insert on proven absence only. The
 //   host fills the installation, the original key and the reserved account (GE G9). The stored
