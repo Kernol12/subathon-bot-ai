@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "combined_permissions_internal.hpp"
 #include "permission_graph_codec.hpp"
 #include "sqlite_rate_override_codec.hpp"
 #include "sqlite_rate_sync_codec.hpp"
@@ -131,6 +132,8 @@ struct RateCatalogEnrollment {
 // Existing entries are immutable because retained audits store only the revision.
 constexpr RateCatalogEnrollment rate_catalog_enrollments[]{
     {"permission-rates-v1", "5a3cca3bc37dd2d9db60065352145ae4561112441e9bd45f0be01cccb6352ce0",
+     rate_edit_v1_shape},
+    {"permission-combined-v1", "4aaf47be60150d4b1ee9f32c3d68560edda0aeb1da5fc44602cfaa9a64dc7948",
      rate_edit_v1_shape},
 #ifdef SUBATHON_RATE_CATALOG_ENROLLMENT_FIXTURE
     {"permission-rates-fixture-843",
@@ -1684,4 +1687,14 @@ finish_rate_removal_receipt(std::optional<RateRemovalReceiptSelection> result,
         return result;
     return std::nullopt;
 }
+// Deployment must enforce the same typed pair domain as save and recovery.
+bool detail::valid_rate_scopes(const core::PermissionEditableState &state) {
+    try {
+        validate_rate_scopes(state);
+        return true;
+    } catch (rate_sql::Refusal) {
+        return false;
+    }
+}
+
 } // namespace subathon::server

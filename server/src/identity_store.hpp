@@ -72,6 +72,10 @@
 #include <optional>
 #include <string_view>
 
+namespace subathon::server {
+struct PermissionGraphTrust;
+}
+
 namespace subathon::server::identity {
 namespace auth = api_host::auth;
 
@@ -80,6 +84,9 @@ class SqlIdentityProducers final : public auth::DirectoryPort,
                                    public auth::WriterSessionSeam {
   public:
     SqlIdentityProducers();
+    // #1465: after upgrade, compose P8 with combined_permission_graph_trust().
+    // This profile cannot bootstrap. M1 continues to use the default constructor.
+    explicit SqlIdentityProducers(const PermissionGraphTrust &deployed);
     ~SqlIdentityProducers() override;
     SqlIdentityProducers(const SqlIdentityProducers &) = delete;
     SqlIdentityProducers &operator=(const SqlIdentityProducers &) = delete;
