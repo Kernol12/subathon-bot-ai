@@ -3,6 +3,9 @@
 #include "api_host_internal.hpp"
 #include "api_host_ordered.hpp"
 #include "session_clock_host_internal.hpp"
+#ifdef SUBATHON_API_HOST_PRODUCTION
+#include "sqlite_successor_catalog.hpp"
+#endif
 #include <QAbstractEventDispatcher>
 #include <QBasicTimer>
 #include <QCoreApplication>
@@ -131,6 +134,12 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
     std::unique_ptr<Transport> transport;
     std::unique_ptr<CommandDispatcher> dispatcher;
     std::unique_ptr<SqliteWriter> writer;
+    // EO A (#1467): production mode borrows `lent` from the writer step of start until its
+    // writer barrier, where `drain` stands in for a shutdown of its own.
+    bool production = false;
+    SqliteWriter *lent = nullptr, *borrowed = nullptr;
+    std::function<void(std::function<void()> drained)> drain;
+    SqliteWriter &store() { return writer ? *writer : *borrowed; }
     obs::Hooks hooks;
     std::shared_ptr<const native_ws::ElapsedSource> elapsed;
     mutable std::mutex mutex;
@@ -988,7 +997,20 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
         settle_ordered();
         if (writer && !writer_open)
             writer.reset();
-        if (writer && !writer_stopping) {
+        if (borrowed && !writer_stopping) {
+            // EO A: the program's drain is this writer barrier; the writer stays the program's.
+            writer_stopping = true;
+            std::exchange(drain, {})([this] {
+                borrowed = nullptr;
+                {
+                    std::lock_guard lock(mutex);
+                    snapshot.writer_barrier = true;
+                }
+                event(K::writer_removed);
+                event(K::writer_ack);
+                wake();
+            });
+        } else if (writer && !writer_stopping) {
             writer_stopping = true;
             const auto accepted = writer->shutdown([this] {
                 writer.reset();
@@ -1002,7 +1024,7 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
             });
             if (accepted != StorageError::none)
                 failed = true;
-        } else if (!writer) {
+        } else if (!writer && !borrowed && !writer_stopping) {
             std::lock_guard lock(mutex);
             snapshot.writer_barrier = true;
         }
@@ -1280,7 +1302,7 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
                               const std::shared_ptr<Record> &r) {
         if (r->auth_fault && *r->auth_fault)
             return *std::exchange(*r->auth_fault, std::nullopt);
-        return writer->enqueue_work(std::move(body), std::move(done));
+        return store().enqueue_work(std::move(body), std::move(done));
     }
     ForwardResult forward(const std::shared_ptr<Record> &r, SqliteWriter::Work body,
                           SqliteWriter::WorkCompletion done) {
@@ -1620,6 +1642,14 @@ struct Host::Impl {
 };
 Host::Host(Options o, std::unique_ptr<Transport> t, std::unique_ptr<CommandDispatcher> d)
     : impl_(std::make_unique<Impl>(std::move(o), std::move(t), std::move(d))) {}
+Host::Host(Options o, std::unique_ptr<Transport> t, std::unique_ptr<CommandDispatcher> d,
+           ProductionStore store)
+    : Host(std::move(o), std::move(t), std::move(d)) {
+    auto &e = *impl_->engine;
+    e.production = true;
+    e.lent = &store.writer;
+    e.drain = std::move(store.drain);
+}
 Host::~Host() {
     if (impl_->engine->clock_state)
         session_clock::detail::HostBindingAccess::revoke(*impl_->engine->clock_state);
@@ -1632,8 +1662,10 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
         return Failure::already_started;
     e.started = true;
     const auto &l = e.options.limits;
-    bool valid = e.transport && e.dispatcher && !e.options.store_path.empty() &&
-                 !e.options.installation.empty();
+    // EO A: production mode takes no store path and needs its lent writer and drain.
+    bool valid = e.transport && e.dispatcher && !e.options.installation.empty() &&
+                 (e.production ? e.options.store_path.empty() && e.lent && e.drain
+                               : !e.options.store_path.empty());
     for (auto n : {l.associations, l.per_peer, l.peers, l.envelope_bytes, l.input_capacity,
                    l.response_bytes, l.response_capacity, l.input_slots, l.response_slots,
                    l.queue_ms, l.handoff_ms, l.drain_ms})
@@ -1709,15 +1741,22 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
             }
             return StartAccepted{};
         }
-        e.writer = std::make_unique<SqliteWriter>();
-        if (e.writer->open(QString::fromStdString(e.options.store_path), e.options.writer_limits) !=
-            StorageError::none) {
-            return e.fail_start();
+        if (e.production) {
+#ifndef SUBATHON_API_HOST_PRODUCTION
+            return e.fail_start(); // this build has no compiled successor catalog
+#endif
+            e.borrowed = e.lent;
+        } else {
+            e.writer = std::make_unique<SqliteWriter>();
+            if (e.writer->open(QString::fromStdString(e.options.store_path),
+                               e.options.writer_limits) != StorageError::none) {
+                return e.fail_start();
+            }
+            e.writer_open = true;
         }
-        e.writer_open = true;
         if (e.cold_fault) {
             (void)subathon::server::testing::SqliteWriterWorkAccess::inject_next_control_ack_loss(
-                *e.writer, *e.cold_fault);
+                e.store(), *e.cold_fault);
             e.cold_fault.reset();
         }
         e.transport_started = true;
@@ -1759,10 +1798,13 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
             });
         if (!std::holds_alternative<StartAccepted>(accepted))
             return e.fail_start();
-        const auto manifest = reference_authority_repository_manifest();
-        const auto head = manifest.steps.back().version;
-        auto admission = SqliteMigrationRunner::enqueue(
-            *e.writer, {MigrationMode::inspect, manifest, {}, {}}, [&e, head](MigrationResult r) {
+        // Reference mode inspects the reference manifest on its own writer. Production mode
+        // verifies the compiled successor head N on the lent writer and never applies a step:
+        // verify-only at N; heads 1..N-1 refuse after the head inspection; at head 0 the fresh
+        // run's bootstrap statements run and the before_statement cancel then rolls the
+        // transaction back before the first step statement. Any refusal stops the program.
+        auto inspected = [&e](qint32 head) {
+            return [&e, head](MigrationResult r) {
                 const bool current = r.work.transaction == TransactionOutcome::committed &&
                                      r.work.error == WorkError::none && r.work.value &&
                                      r.reason == MigrationReason::none && r.report &&
@@ -1776,9 +1818,11 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
                     return;
                 if (!current) {
                     e.event(K::operation_refused, 0, 0, Failure::unavailable);
+                    if (e.production) // the program cannot serve without its store
+                        e.request_stop();
                     return;
                 }
-                const auto a = e.writer->enqueue_work(
+                const auto a = e.store().enqueue_work(
                     [&e](auto context) -> QVariant {
                         auto session = context.begin();
                         try {
@@ -1817,14 +1861,47 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
                                 e.snapshot.storage_active = true;
                             }
                             e.event(K::activated);
-                        } else if (!e.stopping())
+                        } else if (!e.stopping()) {
                             e.event(K::operation_refused, 0, 0, Failure::unavailable);
+                            if (e.production)
+                                e.request_stop();
+                        }
                     });
                 if (a == StorageError::none)
                     e.event(K::installation_read_enqueued);
-                else
+                else {
                     e.event(K::operation_refused, 0, 0, Failure::unavailable);
-            });
+                    if (e.production)
+                        e.request_stop();
+                }
+            };
+        };
+        MigrationAdmission admission{};
+        if (!e.production) {
+            const auto manifest = reference_authority_repository_manifest();
+            admission = SqliteMigrationRunner::enqueue(e.store(),
+                                                       {MigrationMode::inspect, manifest, {}, {}},
+                                                       inspected(manifest.steps.back().version));
+        } else {
+#ifdef SUBATHON_API_HOST_PRODUCTION
+            const auto *catalog = std::get_if<server::detail::CompiledSuccessorCatalog>(
+                &server::detail::compiled_successor_catalog());
+            if (!catalog)
+                return e.fail_start();
+            admission = server::detail::enqueue_fresh_store(
+                e.store(),
+                [](const MigrationProgress &p) {
+                    return p.checkpoint == MigrationCheckpoint::before_statement;
+                },
+                // The fresh-store fence owns the writer through its completion (program
+                // startup does the same): the installation read is enqueued from the owner loop.
+                [&e, next = inspected(qint32(catalog->manifest.steps.size()))](MigrationResult r) {
+                    QMetaObject::invokeMethod(
+                        &e.context, [next, r = std::move(r)]() mutable { next(std::move(r)); },
+                        Qt::QueuedConnection);
+                });
+#endif
+        }
         if (admission.error == StorageError::none)
             e.event(K::inspection_enqueued);
         else
@@ -2342,10 +2419,10 @@ testing::HostAccess::inject_next_control_ack_loss(Host &h,
         e.cold_fault = f;
         return Connected{};
     }
-    if (!e.writer || e.active)
+    if ((!e.writer && !e.borrowed) || e.active)
         return Failure::unavailable;
     return subathon::server::testing::SqliteWriterWorkAccess::inject_next_control_ack_loss(
-               *e.writer, f) == StorageError::none
+               e.store(), f) == StorageError::none
                ? Result<Connected>{Connected{}}
                : Result<Connected>{Failure::invalid_completion};
 }

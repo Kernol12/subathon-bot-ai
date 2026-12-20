@@ -22,7 +22,7 @@ Historical receipts are in PR112, current work in #613/PR667; neither proves unr
 
 ## 1. Actual sources, ordinary activation and forward restore obligation
 
-The Qt owner privately owns the actual writer/store/catalog and startup attempt. First submit
+Reference mode: the Qt owner privately owns the writer/store/catalog and startup attempt (production: api_host.hpp ProductionStore, EO A). First submit
 `SqliteMigrationRunner::enqueue(MigrationMode::inspect)` with the actual compiled
 `reference_authority_repository_manifest()` through that writer. Require once-only acknowledged
 committed/none/value completion, migration reason none, report current/version10/target10/applied0 today
@@ -64,7 +64,7 @@ The public declarations and handle semantics are in
 `server/include/subathon/server/api_host.hpp`; these replace the historical
 Execution/Transaction/AccountSessions/Publication/complete surface. Handles are
 host-issued, move-only and cannot reconstruct membership from IDs. `Options`
-owns data/limits, never a ready/trusted/source port; Host owns its private writer.
+owns data/limits, never a ready/trusted/source port; Host owns its private writer (reference mode).
 State/Failure/Result meanings and finite RouteId dispatch stay unchanged.
 `credential`/`account` require unavailable downstream owners, not a routing shortcut.
 `PeerLease` comes only from actual connect/close; ingress reserves complete

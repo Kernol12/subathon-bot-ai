@@ -410,11 +410,27 @@ class Ingress final {
 namespace detail {
 class AuthLatchAccess; // server-private (api_host_internal.hpp): RC10/RC15 auth latch
 }
+// EO A (#1467, owner 1306.4): production mode. The server program's one writer, borrowed for
+// the Host's whole life on the same Qt owner. The Host never opens, closes or exposes it. At
+// start it inspects the compiled successor catalog head (the sealed manifest's step count,
+// never the reference manifest) and then reads Options::installation on that writer, both
+// acknowledged normal commits, before storage activation; any other result refuses
+// activation as in reference mode. At its writer barrier it calls `drain` once in place of a
+// writer shutdown of its own; `drained` sets writer_barrier. The caller opens the writer with
+// Options::writer_limits plus its own background reserve; Host work stays within
+// pending_batches. No getter, test hook or readiness flag.
+struct ProductionStore {
+    SqliteWriter &writer;
+    std::function<void(std::function<void()> drained)> drain;
+};
 // Construct, start and destroy on the Qt owner thread: the Host owns that
 // thread's 10 ms fatal timer, which only the owner can stop.
 class Host final {
   public:
     Host(Options, std::unique_ptr<Transport>, std::unique_ptr<CommandDispatcher>);
+    // EO A: production mode (ProductionStore). Options::store_path must be empty
+    // (invalid_options at start otherwise). The constructor above is reference mode, unchanged.
+    Host(Options, std::unique_ptr<Transport>, std::unique_ptr<CommandDispatcher>, ProductionStore);
     ~Host();
     Host(const Host &) = delete;
     Host &operator=(const Host &) = delete;

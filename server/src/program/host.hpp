@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// #1467 (API-009a-2; EO A 1306.4; rulings 1467.3): the stock composition of the server program
+// around its one writer. Contract: this header with the PR case table. Server-private.
+// - Host in production mode (api_host::ProductionStore) on Program::Bound's writer, started
+//   from Program::start's activation, so the Host verifies the head and reads the installation
+//   before clock entry (Q4 = B). Its writer barrier is the program's drain (Program::stop).
+// - Public routes: compose_public_routes with overlay_assets::built(); reference.v1 is not
+//   composed. The profile advertises api.owner-setup.v1 and api.login.v1 only with `edge`.
+// - AUTH (#1280): with `edge`, auth_routes' transport, an AuthHost with SetupIssuer,
+//   InitialOwner, SqlIdentityProducers, random_candidate_keys() and LoginIssue, the budget of
+//   `edge.edge`, one elapsed source (the Host's). Without `edge` the network AUTH routes are not
+//   installed (Q2 = A, loopback only) and done reports serving with reason "auth.unavailable".
+// - M4 console (ConsoleAdapter) on `<runtime directory>/identity-console.sock`, owner-only.
+// - One-time owner grant (ES A, Q3 = A): a committed owner login while no T5 provisioning record
+//   exists enqueues one provision_owner_permissions work on the same writer before the login
+//   reply is handed on; the token is borrowed only for its digest and never kept or logged.
+//   already_provisioned is silent; any other refusal logs "permissions.provision_refused" and
+//   the next owner login tries again. No retry loop, no restore after T5.
+// - Internal POST paths and /api-host/ws stay on the loopback listener; the production
+//   dispatcher gives them no state effect and no reply payload (Q5 = A).
+#pragma once
+#include "auth_budget.hpp"
+#include "program.hpp"
+#include "session_policy.hpp"
+
+#include <QString>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <subathon/server/api_host_drogon.hpp>
+#include <vector>
+
+namespace subathon::server::program {
+
+inline constexpr auto console_socket_name = "identity-console.sock";
+
+// The bundled-edge facts (#889, #509, #511); trusted data, never client input.
+struct EdgeDeployment {
+    session_policy::Facts facts;
+    session_ingress::AdmittedRegistry registry;
+    api_host::auth::EdgeIdentity edge;
+};
+// Trusted operational data. The program fills it from fixed values (Q6 = B: 127.0.0.1,
+// ephemeral ports, logged).
+struct Deployment {
+    api_host::Options host;            // store_path stays empty; installation is the bound one
+    api_host::DrogonOptions listeners; // loopback only
+    std::string origin;                // canonical HTTPS origin for api.v1 negotiate
+    std::optional<EdgeDeployment> edge;
+    bool network_auth = false; // network AUTH requested: without `edge` it refuses (A10)
+    bool stop_on_signal = false; // the process entry: StopSignalBridge before Host::start
+};
+// Named reasons (no secret): "" (serving with edge), "auth.unavailable" (no edge),
+// "auth.budget_unavailable" (budget registration refused), "host.invalid_options",
+// "host.refused" (Host start or activation refused), "console.unavailable".
+enum class Serve { serving, invalid_options, refused, console_unavailable };
+
+class Serving final {
+  public:
+    explicit Serving(Deployment);
+    ~Serving();
+    Serving(const Serving &) = delete;
+    Serving &operator=(const Serving &) = delete;
+    // Owner thread, once, inside Program::start's activation: builds and starts the composition
+    // on `bound` and reports once, after storage activation or a refusal. A refusal leaves no
+    // listener and no console.
+    void start(const Program::Bound &bound, std::function<void(Serve, std::string reason)> done);
+    // Host stop, its network barrier, then the program's drain; `drained` runs once after the
+    // writer barrier. The Qt loop may exit from `drained`.
+    void stop(std::function<void()> drained);
+    // Inspection only (rows A08, D04); null before start or after a refusal.
+    const api_host::Host *host() const;
+    // The actually listening pair, once observed.
+    std::optional<api_host::ListenerEndpoints> endpoints() const;
+    // The negotiate profile's advertised capabilities, in registry order.
+    std::vector<std::string> advertised() const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace subathon::server::program

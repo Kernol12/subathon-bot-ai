@@ -725,6 +725,11 @@ if(TARGET subathon_current_catalog AND TARGET subathon_native_websocket_profile)
         subathon_sqlite_account_sessions subathon_native_websocket_profile subathon_api_negotiation
         Qt6::Core Threads::Threads PRIVATE subathon_current_catalog)
     subathon_target_options(subathon_api_host)
+    # #1467 (EO A): production mode verifies the compiled successor head (api_host.hpp).
+    if(TARGET subathon_sqlite_successor_advance)
+        target_link_libraries(subathon_api_host PRIVATE subathon_sqlite_successor_advance)
+        target_compile_definitions(subathon_api_host PRIVATE SUBATHON_API_HOST_PRODUCTION)
+    endif()
     add_library(subathon_session_clock STATIC src/session_clock.cpp src/session_clock_host.cpp)
     target_link_libraries(subathon_session_clock PUBLIC subathon_api_host)
     subathon_target_options(subathon_session_clock)
@@ -855,6 +860,21 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
     target_link_libraries(subathon_server PRIVATE subathon_server_program)
     set_target_properties(subathon_server PROPERTIES OUTPUT_NAME subathon-server)
     subathon_target_options(subathon_server)
+endif()
+
+# #1467 (EO A): the production Host composition on the program's writer (program/host.hpp).
+if(TARGET subathon_server_program AND TARGET subathon_auth_routes
+        AND TARGET subathon_combined_permissions AND TARGET subathon_session_clock)
+    add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp)
+    target_link_libraries(subathon_server_host PUBLIC subathon_server_program
+        subathon_auth_routes subathon_api_host_drogon subathon_api_host_auth
+        subathon_identity_enrollment PRIVATE subathon_combined_permissions
+        subathon_session_clock subathon_session_host subathon_session_resolution Sodium::Sodium)
+    target_compile_definitions(subathon_server_host PRIVATE QT_NO_KEYWORDS)
+    subathon_target_options(subathon_server_host)
+    # The process entry serves through this composition where it exists (main.cpp).
+    target_link_libraries(subathon_server PRIVATE subathon_server_host)
+    target_compile_definitions(subathon_server PRIVATE SUBATHON_SERVER_HOST)
 endif()
 
 if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)

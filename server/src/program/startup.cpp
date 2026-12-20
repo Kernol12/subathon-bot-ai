@@ -14,6 +14,7 @@ namespace {
 struct Arguments {
     QString file, database;
     std::string installation;
+    QString runtime;
 };
 
 std::optional<Arguments> parse(const QStringList &args) {
@@ -35,7 +36,7 @@ std::optional<Arguments> parse(const QStringList &args) {
         (db.exists() && (!db.isFile() || db == QFileInfo(file))) || !runtime.isDir() ||
         !runtime.isWritable())
         return {};
-    return Arguments{file, db.absoluteFilePath(), id};
+    return Arguments{file, db.absoluteFilePath(), id, runtime.absoluteFilePath()};
 }
 
 std::string fresh_ref() {
@@ -76,13 +77,14 @@ void Program::start(QStringList arguments, std::function<void(Startup)> done) {
     file_.emplace(std::get<ServerFileConfiguration>(std::move(resolved)));
     database_ = args->database;
     installation_ = std::move(args->installation);
+    runtime_ = args->runtime;
     if (sodium_init() < 0)
         return finish(Status::unavailable);
     open_store(false);
 }
 
 void Program::open_store(bool verifying) {
-    if (writer_.open(database_) != StorageError::none)
+    if (writer_.open(database_, limits_) != StorageError::none)
         return finish(Status::store_refused);
 
     auto completed = [this, verifying](MigrationResult result) {
@@ -170,6 +172,19 @@ void Program::bind(bool fresh) {
         return finish(Status::store_refused);
     if (status != Status::ready)
         return finish(status);
+    // #1467 (Q4 = B): the production entry activates the Host before clock entry.
+    if (auto activate = std::exchange(activate_, {}))
+        return activate(Bound{installation_, runtime_, *file_, writer_,
+                              [this](std::function<void()> drained) { stop(std::move(drained)); }},
+                        [this, bound](bool proceed) {
+                            if (!proceed || stopping_)
+                                return finish(Status::unavailable);
+                            enter(bound);
+                        });
+    enter(bound);
+}
+
+void Program::enter(bool bound) {
     clock_ = std::make_unique<detail::LiveClock>(
         writer_, detail::LiveClockPorts{
                      sampler_, entropy_, scheduler_,

@@ -59,4 +59,14 @@ void Program::stop(std::function<void()> drained) {
     if (writer_.shutdown(std::move(drained)) != StorageError::none)
         qFatal("Server writer shutdown was not admitted");
 }
+
+// #1467: the production entry (program.hpp). bind() calls `activate` before clock entry.
+void Program::start(QStringList arguments, StorageLimits writer_limits, Activate activate,
+                    std::function<void(Startup)> done) {
+    if (started_ || stopping_)
+        return done({});
+    limits_ = writer_limits;
+    activate_ = std::move(activate);
+    start(std::move(arguments), std::move(done));
+}
 } // namespace subathon::server::program
