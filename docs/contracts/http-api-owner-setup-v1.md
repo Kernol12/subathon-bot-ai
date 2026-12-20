@@ -164,7 +164,7 @@ the desktop does not ask whether an owner exists; it offers setup and login.
 | Invalid UTF-8, BOM or lone surrogate | 400/invalid_encoding |
 | JSON syntax, duplicate decoded key, trailing value | 400/invalid_json |
 | Missing or extra member; a member that is not a string (number, null, array, object) | 400/invalid_primitive |
-| Public guard: `X-Subathon-CSRF` not exactly one `1`; Origin present and not the configured origin | 403/not_authorized |
+| Public guard: `X-Subathon-CSRF` present and not exactly one OWS-trimmed `1`; Origin present and not the configured origin | 403/not_authorized |
 
 `401`, `409`, `422` and `outcome_unknown` are not responses of this route. No failure body
 carries state or echoes the request.

@@ -382,6 +382,15 @@ every other Origin/marker combination is origin_or_csrf_rejected
 ([login](http-api-login-v1.md) l.68–73). Its success is the same BrowserSignInGuard
 result, which grants nothing.
 
+public_pre_session (owner answer ET A, ruling 1280.9) is only for an explicitly bound
+public pre-session POST route such as [owner setup](http-api-owner-setup-v1.md) and
+carries exactly the public request rule of [reference-http](reference-http-v1.md)
+l.160–167: POST only; the browser marker absent or exactly one OWS-trimmed `1`; Origin
+absent, or present once and equal to the configured origin. A stray Authorization field
+or account cookie keeps its syntax check but is ignored: it is never resolved, adopted,
+replaced or revoked. Every other Origin/marker combination is origin_or_csrf_rejected.
+Its success is the same BrowserSignInGuard result, which grants nothing.
+
 browser_sign_in_guard is only for an explicitly bound pre-session browser sign-in
 route and requires POST, the browser marker and matching Origin. Authorization
 is forbidden in that guard request. Zero or one existing account cookie is allowed;
@@ -417,7 +426,8 @@ Stop at the FIRST applicable phase, without owning token/header input:
    explicit browser sign-in guard forbid Authorization and require method POST
    (one account cookie may be present, never adopted as authentication); for
    desktop_sign_in require method POST, ignore every credential field and fail the
-   browser form (one marker `1` and the matching Origin).
+   browser form (one marker `1` and the matching Origin); for public_pre_session
+   require method POST and ignore every credential field.
    Fail this shape as authentication_required. Presence of invalid alternate
    credentials never permits cookie fallback.
 5. Check exact Origin and marker multiplicity/value under the selected browser/

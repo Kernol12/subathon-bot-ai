@@ -196,13 +196,30 @@ AccountTransportResult desktop_sign_in(const AccountIngressView &input, const Oc
     return BrowserSignInGuard{std::string(input.policy_revision_ref)};
 }
 
+// ET A (owner, 1280.9; reference-http-v1 l.160-167): the public request guard of a public
+// pre-session POST (owner setup), after the field syntax and cookie checks. POST only. Any
+// Authorization field or account cookie is ignored and never resolved or adopted. The marker
+// is absent or exactly one OWS-trimmed `1`; the Origin is absent, or present once and equal to
+// the configured origin. Every other Origin/marker combination fails the guard.
+AccountTransportResult public_pre_session(const AccountIngressView &input, const Occurrences &seen,
+                                          const AccountTransportLimits &limits) {
+    if (input.method != "POST")
+        return Failure::authentication_required;
+    if (seen.markers > 1 || (seen.markers == 1 && trim_ows(seen.marker) != "1") ||
+        seen.origins > 1 || (seen.origins == 1 && seen.origin != input.configured_origin))
+        return Failure::origin_or_csrf_rejected;
+    if (input.policy_revision_ref.size() > limits.result_bytes)
+        return Failure::resource_limit;
+    return BrowserSignInGuard{std::string(input.policy_revision_ref)};
+}
+
 AccountTransportResult prepare(AccountIngressSource &source, Purpose purpose,
                                const AccountTransportLimits &limits,
                                testing::TransportSupplier supplier, void *state) {
     if (!valid_limits(limits))
         return Failure::invalid_limits;
     if (purpose != Purpose::protected_access && purpose != Purpose::browser_sign_in_guard &&
-        purpose != Purpose::desktop_sign_in)
+        purpose != Purpose::desktop_sign_in && purpose != Purpose::public_pre_session)
         return Failure::invalid_syntax;
 
     try {
@@ -221,6 +238,8 @@ AccountTransportResult prepare(AccountIngressSource &source, Purpose purpose,
             return *error;
         if (purpose == Purpose::desktop_sign_in)
             return desktop_sign_in(*input, seen, limits);
+        if (purpose == Purpose::public_pre_session)
+            return public_pre_session(*input, seen, limits);
         const bool sign_in = purpose == Purpose::browser_sign_in_guard;
         const bool desktop = seen.authorizations != 0;
         if (seen.authorizations > 1 || seen.accounts > 1 || (desktop && seen.accounts) ||

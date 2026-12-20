@@ -58,9 +58,11 @@ struct AuthBridge::Impl final : at::Extension {
         std::make_shared<OwnerSetupRouteDecoder>();
     Target last_login, last_setup; // Qt owner: the originals admitted last
 
-    // EI A: login only. The owner-setup route and its guard purpose wait for owner item ET.
+    // Login (EI A, desktop_sign_in), then owner setup (ET A, public_pre_session), guarded.
     std::vector<at::Route> routes() const override {
-        return {{std::string(login_target), AccountTransportPurpose::desktop_sign_in, false}};
+        return {
+            {std::string(login_target), AccountTransportPurpose::desktop_sign_in, false},
+            {std::string(owner_setup_target), AccountTransportPurpose::public_pre_session, true}};
     }
     std::optional<session_ingress::AuthHook> hook() override {
         auto port = host ? host->reservation_port() : nullptr;
