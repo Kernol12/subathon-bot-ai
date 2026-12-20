@@ -242,10 +242,11 @@ class Api013RegWireTests final : public QObject {
     void HB15_reauthenticate_503() {
         scenario([] {
             LiveAuthHost h;
-            const auto control = h.send(request("GET", probe, bearer(token_z())));
-            require(control.closed && control.bytes == probe_ok, "HB15: control probe");
             const auto r = h.send(post(reauth_path, "{}", bearer(token_z())));
             require(r.closed && r.bytes == unavailable && h.resolves == 0, "HB15: reauthenticate");
+            // After the row: the control's own session read would count in `resolves`.
+            const auto control = h.send(request("GET", probe, bearer(token_z())));
+            require(control.closed && control.bytes == probe_ok, "HB15: control probe");
         });
     }
     // HB16 (LG l.136, H §1 interim; characterisation): GET on each AUTH path is the listener's
