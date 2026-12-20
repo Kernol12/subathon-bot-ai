@@ -60,7 +60,8 @@ checks are not completion: name the remaining work or the concrete blocker.
   `link_pull_request`. A runner that requires a branch-bound PR tool needs a
   thread on the target branch.
 - Builds and scratch files go in the session's worktree under
-  `build/TASK-ID/<session>/`, never in `/tmp` ("Temporary files" in the workflow).
+  `build/TASK-ID/<session>/`, never in `/tmp` ("Temporary files" in the workflow,
+  which names the one exception).
 - Decide routine run mechanics yourself: paths, environment, ref refreshes,
   rebuilds and merge-conflict resolutions, except the two kinds of conflict that
   "Roles" in the workflow gives to the owner. A choice is routine when it changes no

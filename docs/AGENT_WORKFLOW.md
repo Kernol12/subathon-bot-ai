@@ -545,7 +545,8 @@ cleanup.
 - **Where files go.** Every session works in the worktree assigned to it, never in
   the coordinator's own worktree, another session's worktree or the primary
   checkout. Its build output and scratch files go under `build/TASK-ID/<session>/`
-  in that worktree, with `TMPDIR` set there. Nothing goes in `/tmp`. Put helper
+  in that worktree, with `TMPDIR` set there. Nothing goes in `/tmp`, except as
+  "Console socket tests of the host" below allows. Put helper
   copies and scratch files inside the registered session worktree. The
   coordinator names the worktree and that folder in every assignment and review
   packet.
@@ -844,6 +845,39 @@ cleanup.
   refuses for another reason, or if the forced command is refused. "Refusal"
   below applies to every refusal by a permission check. This section allows force
   for nothing else, and never for an author's worktree or branch.
+- **Console socket tests of the host** (owner decision of 20 December 2026). The
+  tests in `tests/qt/api_009a_host` open a Unix socket inside their temporary
+  folder. Under a `TMPDIR` inside a worktree the socket path is longer than Linux
+  allows, so these tests cannot run there. This item is the only exception to
+  "Nothing goes in `/tmp`" in "Where files go":
+  - **The run.** A local run of these tests, and only of these tests, may set
+    `TMPDIR=/tmp` for the test command itself. The build directory, the logs and
+    every saved record of the run stay under `build/TASK-ID/<session>/` in the
+    session's worktree. The assignment or review packet names this item when it
+    asks for such a run. The session that runs the tests deletes nothing in
+    `/tmp`.
+  - **The lists.** Immediately before the run starts, the coordinator lists the
+    entries directly in `/tmp` whose names start with `server_api_009a_host_`,
+    without reading into them, and records the list. After the run has ended and
+    none of its processes is left, it lists them again. The new folders are
+    those in the second list that are not in the first.
+  - **The removal.** The coordinator removes each new folder itself, in the same
+    turn in which it reads the result of the run. Before each removal it checks
+    that the target is a real directory directly in `/tmp` and not a symbolic
+    link, that its name starts with `server_api_009a_host_`, that it belongs to
+    the user who runs the sessions, and that no other local run of these tests
+    was in progress between the first list and the removal. It runs
+    `rm -r -- <exact path>` with one literal path per command, without a glob and
+    without `-f`. It records the removed paths and the result on the folder list
+    of the task's issue.
+  - **Kept and reported.** If a check fails or is uncertain, if two runs
+    overlapped, or if a command fails or is refused, the folder stays and the
+    coordinator reports its path in the folder list for the owner's digest.
+    "Refusal" below applies to every refusal by a permission check.
+
+  These folders hold only scratch state of the tests, so "Save first" asks for no
+  copy of them. This item allows no other file in `/tmp` and no other deletion
+  there: everything else in `/tmp` still needs the owner's own word.
 - **Local `main`.** After every merge, fetch `origin`. In the primary checkout,
   verify that `main` is checked out, the checkout is clean and local `main` is an
   ancestor of `origin/main`. Run `git merge --ff-only origin/main`. If a check or
