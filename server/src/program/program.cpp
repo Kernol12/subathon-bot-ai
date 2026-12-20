@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "program.hpp"
+#include "timer_ports.hpp"
 
 #include <QTimer>
 #include <utility>
@@ -7,7 +8,8 @@
 namespace subathon::server::program {
 Program::Program(ReferenceClockSampler &sampler, ReferenceEntropy &entropy,
                  detail::LiveScheduler &scheduler, FreshStore fresh)
-    : sampler_(sampler), entropy_(entropy), scheduler_(scheduler), fresh_store_(std::move(fresh)) {}
+    : sampler_(sampler), entropy_(entropy), scheduler_(scheduler), fresh_store_(std::move(fresh)),
+      gate_(std::make_unique<ProviderGate>()) {}
 
 Program::~Program() = default;
 
@@ -19,6 +21,8 @@ void Program::finish(Status status) {
 
 // enter() can span a read, the Freeze commit and a resync. Only the clock's actual
 // state establishes readiness. Yield to the owner loop while those works are pending.
+// #1468: a running clock (a started head) opens the provider gate (EQ A); review_pending
+// serves with the timer family unavailable (1468.2 Q4); every other latch stays unready.
 void Program::await_entry() {
     using detail::LiveUnavailable;
     const auto reason = unavailable();
@@ -26,8 +30,33 @@ void Program::await_entry() {
         QTimer::singleShot(1, &writer_, [this] { await_entry(); });
         return;
     }
-    finish(!reason || reason == LiveUnavailable::not_started ? Status::ready
-                                                             : Status::clock_unavailable);
+    if (!reason)
+        gate_->open();
+    finish(!reason || reason == LiveUnavailable::not_started ||
+                   reason == LiveUnavailable::review_pending
+               ? Status::ready
+               : Status::clock_unavailable);
+}
+
+std::optional<detail::LiveConfig> Program::live_config(const std::string &ref) const {
+    if (!bound_ || !file_ || ref != file_->configuration_ref)
+        return {};
+    return detail::LiveConfig{ref, file_->timer.config};
+}
+
+// #1468 (EQ A): the provider gate (timer_ports.hpp). Defined with the program, which opens it.
+void ProviderGate::enroll(Connect connect) {
+    if (open_)
+        return connect();
+    waiting_.push_back(std::move(connect));
+}
+bool ProviderGate::is_open() const { return open_; }
+void ProviderGate::open() {
+    if (open_)
+        return;
+    open_ = true;
+    for (auto &connect : std::exchange(waiting_, {}))
+        connect();
 }
 
 const ServerFileConfiguration *Program::configuration() const { return file_ ? &*file_ : nullptr; }
@@ -44,6 +73,8 @@ Program::project(const ApplicationStateSnapshot &head) {
         return detail::LiveUnavailable::stopped;
     return clock_->project(head);
 }
+
+ProviderGate &Program::providers() { return *gate_; }
 
 StorageError Program::enqueue(SqliteWriter::Work work, SqliteWriter::WorkCompletion completion) {
     if (stopping_)

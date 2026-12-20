@@ -7,6 +7,8 @@
 #include <subathon/server/sqlite_migrations.hpp>
 
 namespace subathon::server::program {
+class ProviderGate;
+class TimerPorts;
 
 // Internal launch contract (#1464). The argument list excludes argv[0] and requires one
 // value each for --configuration, --database, --installation and --runtime-directory.
@@ -44,7 +46,8 @@ class Program final {
     Program &operator=(const Program &) = delete;
 
     // Once only. Read the file once before opening SQL. Ready requires the verified head,
-    // acknowledged installation and clock entry (not_started is normal). No identity repair.
+    // acknowledged installation and clock entry (not_started is normal). review_pending is
+    // served with the timer family unavailable (#1468, 1468.2 Q4). No identity repair.
     // The configuration's two optionals determine provider setup availability independently.
     void start(QStringList arguments, std::function<void(Startup)> done);
 
@@ -55,13 +58,17 @@ class Program final {
     // proceed(false): `unavailable` with no clock entry. Ready thus means verified head,
     // acknowledged installation, activated Host, clock entry. `writer` and `drain` (stop) are
     // lent only to this call, for api_host::ProductionStore; no getter exists. `configuration`
-    // is the validated server file (the owner grant reads it).
+    // is the validated server file (the owner grant reads it). #1468: `program` (the timer
+    // family's ports run on it) and `database`, the store path a read-only SqliteReader opens
+    // for the access step's session resolve (1468.2 Q2).
     struct Bound {
         std::string installation;
         QString runtime_directory;
         const ServerFileConfiguration &configuration;
         SqliteWriter &writer;
         std::function<void(std::function<void()> drained)> drain;
+        Program &program;
+        QString database;
     };
     using Activate = std::function<void(const Bound &, std::function<void(bool)> proceed)>;
     void start(QStringList arguments, StorageLimits writer_limits, Activate activate,
@@ -76,13 +83,20 @@ class Program final {
     [[nodiscard]] StorageError enqueue(SqliteWriter::Work, SqliteWriter::WorkCompletion);
     void stop(std::function<void()> drained);
 
+    // #1468 (EQ A): the provider connection gate of this program (timer_ports.hpp).
+    ProviderGate &providers();
+
   private:
+    friend class TimerPorts; // #1468: the timer family's ports run on this program
     void open_store(bool verifying);
     void migrated(MigrationResult result, bool verifying);
     void bind(bool fresh);
     void enter(bool bound);
     void await_entry();
     void finish(Status status);
+    // The clock's configuration port (D9): the file's LiveConfig for R once R and R2 are
+    // retained (at startup, or after the program's Start committed them, #1468).
+    std::optional<detail::LiveConfig> live_config(const std::string &ref) const;
 
     ReferenceClockSampler &sampler_;
     ReferenceEntropy &entropy_;
@@ -100,5 +114,7 @@ class Program final {
     Startup startup_;
     bool started_{false};
     bool stopping_{false};
+    bool bound_{false};                  // R and R2 retained (live_config)
+    std::unique_ptr<ProviderGate> gate_; // #1468
 };
 } // namespace subathon::server::program

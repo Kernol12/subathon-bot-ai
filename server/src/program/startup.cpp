@@ -175,7 +175,8 @@ void Program::bind(bool fresh) {
     // #1467 (Q4 = B): the production entry activates the Host before clock entry.
     if (auto activate = std::exchange(activate_, {}))
         return activate(Bound{installation_, runtime_, *file_, writer_,
-                              [this](std::function<void()> drained) { stop(std::move(drained)); }},
+                              [this](std::function<void()> drained) { stop(std::move(drained)); },
+                              *this, database_},
                         [this, bound](bool proceed) {
                             if (!proceed || stopping_)
                                 return finish(Status::unavailable);
@@ -185,14 +186,11 @@ void Program::bind(bool fresh) {
 }
 
 void Program::enter(bool bound) {
+    bound_ = bound;
     clock_ = std::make_unique<detail::LiveClock>(
-        writer_, detail::LiveClockPorts{
-                     sampler_, entropy_, scheduler_,
-                     [this, bound](const std::string &ref) -> std::optional<detail::LiveConfig> {
-                         if (!bound || ref != file_->configuration_ref)
-                             return {};
-                         return detail::LiveConfig{ref, file_->timer.config};
-                     }});
+        writer_,
+        detail::LiveClockPorts{sampler_, entropy_, scheduler_,
+                               [this](const std::string &ref) { return live_config(ref); }});
     clock_->enter();
     await_entry();
 }

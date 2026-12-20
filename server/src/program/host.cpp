@@ -7,7 +7,10 @@
 #include "identity_console.hpp"
 #include "identity_enrollment.hpp"
 #include "identity_store.hpp"
+#include "protected_post.hpp"
+#include "public_reply.hpp"
 #include "session_host.hpp"
+#include "timer_ports.hpp"
 
 #include <QDir>
 #include <QFile>
@@ -19,7 +22,9 @@
 #include <subathon/server/api_public_routes.hpp>
 #include <subathon/server/combined_permissions.hpp>
 #include <subathon/server/overlay_assets.hpp>
+#include <subathon/server/protected_route.hpp>
 #include <subathon/server/session_clock.hpp>
+#include <subathon/server/sqlite_account_sessions.hpp>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -30,6 +35,7 @@ namespace auth = api_host::auth;
 namespace ar = auth_routes;
 namespace sp = session_policy;
 namespace sh = session_host;
+namespace tl = timer_lifecycle;
 
 // combined_permissions.hpp: provisioning requires the pristine reference permission head 1.
 constexpr std::uint64_t pristine_reference_head = 1;
@@ -37,6 +43,11 @@ constexpr std::uint64_t pristine_reference_head = 1;
 constexpr auto lifetime_policy_ref = "session-lifetime-default-v1";
 constexpr std::string_view owner_setup_capability = "api.owner-setup.v1";
 constexpr std::string_view login_capability = "api.login.v1";
+// TL §1: the timer family's command routes, in timer_lifecycle::Route order (GET first, then
+// the two POSTs as protected_post routes 1 and 2).
+constexpr std::string_view timer_state_target = "/api/v1/timer";
+constexpr std::string_view timer_start_target = "/api/v1/timer/start";
+constexpr std::string_view timer_pause_target = "/api/v1/timer/manual-pause";
 
 std::string fresh_ref() {
     std::string ref(32, '\0');
@@ -44,12 +55,124 @@ std::string fresh_ref() {
     return ref;
 }
 
-// Q5 (1467.3): no protected command route is composed, so the internal paths have no state
-// effect and no reply payload; every command ends without a reply.
-struct InertDispatcher final : ah::CommandDispatcher {
+AccountSessionReadScope fresh_scope() {
+    AccountSessionReadScope scope;
+    randombytes_buf(scope.read_scope_ref.data(), scope.read_scope_ref.size());
+    return scope;
+}
+
+// #1468: the timer family's three command routes (TL §1). Every other command, among them the
+// internal POST paths and /api-host/ws (Q5 = A, 1467.3), still ends without a reply. One timer
+// command: a forwarded unit resolves the session again and checks the route's permission in its
+// own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
+// timer_lifecycle::Dispatcher over the program's TimerPorts. Those ports run their works on the
+// program's writer outside this command, so the command keeps one forwarded no-op unit pending
+// until the reply exists: a command with no pending unit ends without a reply
+// (api_host.hpp CommandHandle).
+class TimerDispatcher final : public ah::CommandDispatcher {
+  public:
+    // Set by Serving::start; `clock` once the Host exists. Without them no command is served.
+    Program *program = nullptr;
+    const ServerFileConfiguration *file = nullptr;
+    session_clock::HostClock *clock = nullptr;    // the units' execution clock
+    CurrentSessionClock *session_clock = nullptr; // TimerPorts' session clock
+
     ah::OwnedReply diagnostic(ah::CommandView) override { return {}; }
-    void execute(ah::CommandHandle, ah::CommandView) override {}
+    void execute(ah::CommandHandle handle, ah::CommandView view) override;
+
+  private:
+    struct Operation;
 };
+
+struct TimerDispatcher::Operation {
+    ah::CommandHandle handle;
+    protected_route::Command command;
+    std::vector<std::byte> body;
+    std::unique_ptr<TimerPorts> ports;
+    std::unique_ptr<tl::Dispatcher> dispatcher;
+    std::optional<std::optional<api_negotiation::Reply>> reply; // set once by the Dispatcher
+
+    // Finishes with the Dispatcher's reply, or keeps one no-op unit pending until it exists.
+    static void settle(const std::shared_ptr<Operation> &op) {
+        if (op->reply) {
+            if (*op->reply)
+                (void)op->handle.finish(ah::OwnedReply{protected_route::encode_reply(**op->reply)});
+            else
+                (void)op->handle.finish();
+            return;
+        }
+        // A refused forward ends the command without a reply (api_host.hpp CommandHandle).
+        (void)op->handle.forward(
+            [](SqliteWorkContext context) -> QVariant {
+                context.begin().rollback();
+                return 1;
+            },
+            [op](SqliteWorkResult) { settle(op); });
+    }
+};
+
+void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
+    if (view.route != ah::RouteId::protected_route || !program || !file || !clock || !session_clock)
+        return;
+    std::optional<protected_route::Command> command;
+    std::vector<std::byte> body;
+    if (auto input = protected_post::decode_input(view.bytes)) {
+        if (input->command.route == std::uint32_t(tl::Route::start) ||
+            input->command.route == std::uint32_t(tl::Route::manual_pause)) {
+            command = std::move(input->command);
+            body = std::move(input->body);
+        }
+    } else if (auto get = protected_route::decode_command(view.bytes);
+               get && get->route == std::uint32_t(tl::Route::state)) {
+        command = std::move(*get);
+    }
+    if (!command)
+        return (void)handle.finish();
+    auto op = std::make_shared<Operation>(
+        Operation{std::move(handle), std::move(*command), std::move(body), nullptr, nullptr, {}});
+    const auto route = op->command.route;
+    const auto permission = route == std::uint32_t(tl::Route::state) ? TimerPermission::state_read
+                            : route == std::uint32_t(tl::Route::start)
+                                ? TimerPermission::start
+                                : TimerPermission::manual_pause;
+    auto checked = std::make_shared<std::optional<std::variant<std::uint64_t, TimerRefusal>>>();
+    (void)op->handle.forward(
+        [lookup = op->command.lookup, timer = file->timer.timer_ref, host_clock = clock, permission,
+         checked](SqliteWorkContext context) -> QVariant {
+            auto session = context.begin();
+            const auto now = host_clock->bind(context);
+            *checked =
+                check_timer_permission(session, lookup, fresh_scope(), *now, permission, timer);
+            session.rollback(); // the check writes nothing
+            return 1;
+        },
+        [this, op, checked](SqliteWorkResult) {
+            namespace pr = public_reply;
+            const TimerRefusal *refusal = nullptr;
+            if (*checked)
+                refusal = std::get_if<TimerRefusal>(&**checked);
+            if (!*checked || refusal) {
+                // TL §5: unauthenticated -> 401 with the challenge, deny -> 403, else 503.
+                auto reply = pr::failure(503, "unavailable");
+                if (refusal && *refusal == TimerRefusal::unauthenticated) {
+                    reply = pr::failure(401, "not_authorized");
+                    reply.headers.push_back({"WWW-Authenticate", "Bearer realm=\"subathon\""});
+                } else if (refusal && *refusal == TimerRefusal::denied) {
+                    reply = pr::failure(403, "not_authorized");
+                }
+                op->reply.emplace(std::move(reply));
+                return Operation::settle(op);
+            }
+            op->ports = std::make_unique<TimerPorts>(*program, op->command.lookup, *session_clock);
+            op->dispatcher = std::make_unique<tl::Dispatcher>(true, *op->ports);
+            op->dispatcher->execute(op->command.route, op->body,
+                                    [op](std::optional<api_negotiation::Reply> reply) {
+                                        if (!op->reply)
+                                            op->reply.emplace(std::move(reply));
+                                    });
+            Operation::settle(op);
+        });
+}
 
 // The S2 readiness producer of this owner: live for the published readiness only.
 class Readiness final : public sp::ReadinessProducer {
@@ -118,7 +241,12 @@ struct Serving::Impl {
     std::unique_ptr<sp::Policy> policy;
     sp::Identity acknowledgment = 0;
     std::shared_ptr<ar::AuthBridge> bridge;
-    std::shared_ptr<CurrentSessionClock> grant_clock;
+    std::shared_ptr<CurrentSessionClock> grant_clock; // also the access resolve's and TimerPorts'
+    // #1468 (1468.2 Q2): the access step's read-only session resolve on this (the policy owner)
+    // thread. Declared before `host`: the transport's resolve borrows them until it is gone.
+    std::unique_ptr<SqliteReader> reader;
+    std::unique_ptr<SqliteReaderAccountSessionSource> sessions;
+    TimerDispatcher *timer = nullptr; // owned by `host`
 
     mutable std::mutex endpoints_mutex;
     std::optional<ah::ListenerEndpoints> endpoints;
@@ -159,7 +287,10 @@ struct Serving::Impl {
         issuer.reset();
         producers.reset();
         clock.reset();
+        timer = nullptr;
         host.reset();
+        sessions.reset();
+        reader.reset();
     }
     // Owner loop, like Program::await_entry: storage activation or the started Host's refusal.
     void await(std::function<void(Serve, std::string)> done);
@@ -267,8 +398,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         (void)::chmod(QFile::encodeName(i.runtime).constData(), st.st_mode & 0700);
 
     std::vector<std::string_view> enabled;
-    if (d.edge)
-        enabled = {owner_setup_capability, login_capability};
+    if (d.edge) // #1468 (TL G3): the timer family with the protected routes it needs
+        enabled = {tl::capability, owner_setup_capability, login_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -305,26 +436,45 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         };
         access.policy = i.policy.get();
         access.installation_ref = bound.installation;
-        access.resolve = [](const SessionLookupRequest &, bool) -> AccountSessionResolution {
-            return SessionFailure::unavailable; // no protected route is composed (Q5)
+        // #1468 (1468.2 Q2): the access step resolves over a read-only reader of the store with
+        // the writer path's SessionLimits; the command's unit resolves again (TimerDispatcher).
+        i.grant_clock =
+            std::make_shared<session_clock::Monitor>(session_clock::linux_observations());
+        i.reader = std::make_unique<SqliteReader>();
+        if (i.reader->open(bound.database) != StorageError::none)
+            return refuse(Serve::refused, "host.refused");
+        i.sessions = std::make_unique<SqliteReaderAccountSessionSource>(*i.reader, fresh_scope());
+        access.resolve = [&i](const SessionLookupRequest &request, bool require_fresh) {
+            return resolve_current_account_session(request, require_fresh, *i.sessions,
+                                                   *i.grant_clock, SessionLimits{});
         };
         i.bridge = std::make_shared<ar::AuthBridge>();
-        ar::Composition composition;
+        protected_post::Composition composition;
         composition.base.access = std::move(access);
+        composition.base.commands = {{std::string(timer_state_target), false}};
+        composition.posts = {{std::string(timer_start_target), false, nullptr},
+                             {std::string(timer_pause_target), false, nullptr}};
         composition.auth = i.bridge;
-        transport = ar::make_drogon_transport(d.listeners, observe, std::move(composition));
+        transport =
+            protected_post::make_drogon_transport(d.listeners, observe, std::move(composition));
     } else {
         transport = ah::make_drogon_transport(d.listeners, observe);
     }
     if (!std::holds_alternative<std::unique_ptr<ah::Transport>>(transport))
         return refuse(Serve::refused, "host.refused");
+    auto timer = std::make_unique<TimerDispatcher>();
+    timer->program = &bound.program;
+    timer->file = &bound.configuration;
+    timer->session_clock = i.grant_clock.get();
+    i.timer = timer.get();
     i.host = std::make_unique<ah::Host>(
         std::move(options), std::move(std::get<std::unique_ptr<ah::Transport>>(transport)),
-        std::make_unique<InertDispatcher>(),
-        ah::ProductionStore{bound.writer,
-                            [&i](std::function<void()> drained) { i.drain_once(drained); }});
+        std::move(timer), ah::ProductionStore{bound.writer, [&i](std::function<void()> drained) {
+                                                  i.drain_once(drained);
+                                              }});
 
     i.clock = std::make_unique<session_clock::HostClock>(*i.host);
+    i.timer->clock = i.clock.get();
     // AUTH (#1280) and M4 (IE): one AuthHost on the Host; its elapsed source is the Host's.
     i.producers = std::make_shared<identity::SqlIdentityProducers>();
     i.issuer = std::make_shared<identity::SetupIssuer>();
@@ -340,8 +490,6 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     guarded.producers[auth::GuardedPurpose::issue_setup] = i.producers;
     guarded.candidate_keys = identity::random_candidate_keys();
     if (d.edge) {
-        i.grant_clock =
-            std::make_shared<session_clock::Monitor>(session_clock::linux_observations());
         i.login = std::make_shared<local_login::LocalLoginOwner>();
         auth_login::IssuePorts issue_ports;
         issue_ports.installation_ref = bound.installation;

@@ -126,4 +126,27 @@ class SqliteAccountSessionUnit final : public CurrentSessionSource {
     bool read_ordinal_exhausted_{false};
     friend class testing::SqliteAccountSessionTestAccess;
 };
+
+// #1468 (1468.2 Q2): the read-only form of SqliteAccountSessionUnit::load_current for the
+// access step on the Qt policy owner. The same lookup, statements, SessionLimits and store
+// limits, run over a caller-owned SqliteReader on that reader's owning thread instead of a
+// writer work; it writes nothing and never begins a writer transaction. A reader failure is
+// SessionSourceUnavailable. The command work resolves the session again in its own
+// transaction (session-transport-v1 l.447-452), so this source is never the authority.
+class SqliteReaderAccountSessionSource final : public CurrentSessionSource {
+  public:
+    SqliteReaderAccountSessionSource(SqliteReader &, AccountSessionReadScope,
+                                     AccountSessionStoreLimits = {});
+    ~SqliteReaderAccountSessionSource() override;
+    SqliteReaderAccountSessionSource(const SqliteReaderAccountSessionSource &) = delete;
+    SqliteReaderAccountSessionSource &operator=(const SqliteReaderAccountSessionSource &) = delete;
+    SessionLookup load_current(const SessionLookupRequest &, const SessionLimits &) override;
+
+  private:
+    SqliteReader &reader_;
+    AccountSessionReadScope scope_;
+    AccountSessionStoreLimits limits_;
+    std::uint64_t read_ordinal_{0};
+    bool read_ordinal_exhausted_{false};
+};
 } // namespace subathon::server

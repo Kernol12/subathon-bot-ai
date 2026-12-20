@@ -50,3 +50,54 @@ foreach(api_009a_host_exe IN ITEMS host wire signal)
             ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
     endforeach()
 endforeach()
+
+# #1468 (API-009a-3): the timer family over HTTP on the composed program (timer_tests.cpp) and
+# the body bound row in a file of its own (timer_body_tests.cpp, hosted CI only, 1468.1).
+# Opt-in (SUBATHON_BUILD_API_009A_3_HOST_TESTS, default OFF, with the option above). One
+# process per row, as above.
+if(SUBATHON_BUILD_API_009A_3_HOST_TESTS)
+    if(NOT TARGET subathon_server_timer_ports)
+        message(FATAL_ERROR "The API-009a-3 host rows require the program's timer ports")
+    endif()
+    foreach(api_009a_3_exe IN ITEMS timer timer_body)
+        set(api_009a_3_target server_api_009a_host_${api_009a_3_exe})
+        add_executable(${api_009a_3_target} ${api_009a_3_exe}_tests.cpp)
+        set_target_properties(${api_009a_3_target} PROPERTIES AUTOMOC ON
+            BUILD_RPATH "${sbt_drogon_root}/lib")
+        target_include_directories(${api_009a_3_target} PRIVATE
+            "${PROJECT_SOURCE_DIR}/server/src")
+        target_compile_definitions(${api_009a_3_target} PRIVATE
+            SESSION_003_ARTIFACT_SHA256="${sbt_api_009a_host_artifact}"
+            SESSION_003_PROFILE_SHA256="${sbt_api_009a_host_profile}"
+            API_009A_SAMPLE="${PROJECT_SOURCE_DIR}/deploy/server.example.json"
+            API_009A_HOST_PAGES="${PROJECT_SOURCE_DIR}/web/overlay/output"
+            API_009A_HOST_SERVER="$<TARGET_FILE:subathon_server>")
+        target_link_libraries(${api_009a_3_target} PRIVATE subathon_server_timer_ports
+            subathon_server_host subathon_api_host_drogon subathon_session_host
+            subathon_bounded_http_development subathon_session_resolution
+            subathon_clock_start_checkpoint subathon_keyed_recovery_store
+            subathon_combined_permissions Qt6::Test Qt6::Sql subathon_test_fixtures
+            Sodium::Sodium)
+        subathon_target_options(${api_009a_3_target})
+    endforeach()
+    set(api_009a_3_timer_cases D06e_edge_advertises_timer_family D06f_required_timer_family_200
+        D08a_get_ready_l01 D08b_start_then_l02 D08c_pause_then_l04 D09a_extra_member_400
+        D09c_unacceptable_accept_406 D10a_missing_credential_401 D10b_mixed_credentials_401
+        D10c_expired_session_401 D10d_revoked_session_401 D10e_queued_revocation_401
+        D11a_bearer_with_origin_403 D11b_cookie_without_marker_403 D11c_marked_cookie_503
+        D11d_old_authentication_no_freshness D12a_grant_removed_403
+        D12b_catalog_unsynchronized_503 D12c_pending_pair_routes_503)
+    foreach(api_009a_3_case IN LISTS api_009a_3_timer_cases)
+        add_test(NAME "api-009a-3-host.timer.${api_009a_3_case}"
+            COMMAND server_api_009a_host_timer "${api_009a_3_case}")
+        set_tests_properties("api-009a-3-host.timer.${api_009a_3_case}" PROPERTIES
+            LABELS "api-009a-3-host;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+    # Hosted CI only (1468.1): its own label, run where the hosted foundation preset runs.
+    add_test(NAME "api-009a-3-host-body.D09b_body_over_4096_is_413"
+        COMMAND server_api_009a_host_timer_body D09b_body_over_4096_is_413)
+    set_tests_properties("api-009a-3-host-body.D09b_body_over_4096_is_413" PROPERTIES
+        LABELS "api-009a-3-host-body;acceptance;qt;server;loopback" TIMEOUT 240
+        ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+endif()

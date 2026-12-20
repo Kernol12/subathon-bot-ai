@@ -874,13 +874,26 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
     subathon_target_options(subathon_server)
 endif()
 
+# #1468 (API-009a-3): the program's first Start, timer family ports and provider gate
+# (program/timer_ports.hpp).
+if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
+        AND TARGET subathon_combined_permissions)
+    add_library(subathon_server_timer_ports STATIC EXCLUDE_FROM_ALL src/program/timer_ports.cpp)
+    target_link_libraries(subathon_server_timer_ports PUBLIC subathon_server_program
+        subathon_timer_lifecycle_routes PRIVATE subathon_combined_permissions Sodium::Sodium)
+    subathon_target_options(subathon_server_timer_ports)
+endif()
+
 # #1467 (EO A): the production Host composition on the program's writer (program/host.hpp).
+# #1468: it composes the timer family (subathon_server_timer_ports, subathon_protected_post).
 if(TARGET subathon_server_program AND TARGET subathon_auth_routes
-        AND TARGET subathon_combined_permissions AND TARGET subathon_session_clock)
+        AND TARGET subathon_combined_permissions AND TARGET subathon_session_clock
+        AND TARGET subathon_server_timer_ports AND TARGET subathon_protected_post)
     add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp)
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program
         subathon_auth_routes subathon_api_host_drogon subathon_api_host_auth
-        subathon_identity_enrollment PRIVATE subathon_combined_permissions
+        subathon_identity_enrollment subathon_server_timer_ports subathon_protected_post
+        PRIVATE subathon_combined_permissions
         subathon_session_clock subathon_session_host subathon_session_resolution Sodium::Sodium)
     target_compile_definitions(subathon_server_host PRIVATE QT_NO_KEYWORDS)
     subathon_target_options(subathon_server_host)

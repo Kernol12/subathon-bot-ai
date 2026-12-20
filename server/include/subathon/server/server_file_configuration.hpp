@@ -196,7 +196,9 @@ retain_server_file(const SqliteWorkSession &session, const ServerFileConfigurati
 server_file_policy_check(const ServerFileConfiguration &file,
                          std::string_view started_configuration_ref);
 
-// The production TimerStartSource (#1297). facts() answers nullopt, so admit_timer_start
+// The #1297 TimerStartSource over a retained R; the first Start of the program (#1468, 318.1)
+// uses an in-memory source because W1 refuses a prior R (ST11). facts() answers nullopt, so
+// admit_timer_start
 // refuses configuration_unavailable, when: the file is unresolved; the view does not find R
 // as kind configuration with exactly rules_document and no link; or the clock is
 // unavailable. Otherwise:
