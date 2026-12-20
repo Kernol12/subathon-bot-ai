@@ -3,7 +3,8 @@
 // overloads admit on the owner thread, keep an owned request snapshot and complete exactly
 // once on that thread from the event loop. Only a normally acknowledged terminal unit
 // publishes its result; any other completion is relayed with no result and stops the chain.
-#include "connector_intake_owner_p.hpp"
+#include "rule_intake_p.hpp"
+#include <subathon/server/connector_intake_start.hpp>
 
 #include <QThread>
 #include <QTimer>
@@ -100,7 +101,7 @@ Action action_for(const Command &command) {
         command);
 }
 
-void route(const ChainPtr &chain, Command command) {
+void route(const ChainPtr &chain, Command command, rule_intake::Capture cut = {}) {
     // Current authority precedes every observation and protected lookup of the selected
     // route; each route rechecks it in its decisive and readback turns (175 A L90-91).
     switch (chain->owner.inputs.current_authority(action_for(command), chain->selection.scope)) {
@@ -128,7 +129,7 @@ void route(const ChainPtr &chain, Command command) {
             else if constexpr (std::is_same_v<T, BeginHistory>)
                 run_history(chain, std::move(value));
             else if constexpr (std::is_same_v<T, Item>)
-                run_item(chain, std::move(value));
+                run_live(chain, std::move(value), std::move(cut));
             else if constexpr (std::is_same_v<T, Page>)
                 run_page(chain, std::move(value));
             else if constexpr (std::is_same_v<T, AmountOverflow>)
@@ -184,3 +185,36 @@ StorageError submit(IntakeOwner &composition, Selection selection, Command comma
 }
 
 } // namespace subathon::server::connector_intake
+
+namespace subathon::server::rule_intake {
+StorageError receive(intake::IntakeOwner &owner, intake::Selection selection, intake::Item item,
+                     Capture cut, intake::IntakeCompletion done) {
+    if (auto error = intake::owner::admit(owner, done); error != StorageError::none)
+        return error;
+    if (!cut || selection.scope.installation != owner.startup.configuration.installation)
+        return StorageError::invalid_work;
+    auto chain =
+        std::make_shared<intake::owner::Chain>(owner, std::move(selection), std::move(done));
+    chain->later([chain, item = std::move(item), cut = std::move(cut)]() mutable {
+        intake::owner::route(chain, std::move(item), std::move(cut));
+    });
+    return StorageError::none;
+}
+
+StorageError advance(intake::IntakeOwner &owner, intake::IntakeCompletion done) {
+    if (auto error = intake::owner::admit(owner, done); error != StorageError::none)
+        return error;
+    auto chain =
+        std::make_shared<intake::owner::Chain>(owner, intake::Selection{}, std::move(done));
+    chain->later([chain] {
+        auto result = std::make_shared<intake::IntakeResult>();
+        chain->turn(
+            [chain, result](SqliteWorkContext context) -> QVariant {
+                *result = intake::owner::advance_rule(context, chain->owner);
+                return true;
+            },
+            [chain, result](SqliteWorkResult work) { chain->finish(*result, std::move(work)); });
+    });
+    return StorageError::none;
+}
+} // namespace subathon::server::rule_intake

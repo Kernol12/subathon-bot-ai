@@ -38,18 +38,29 @@ using Capture = std::function<std::optional<Cut>(const SqliteWorkSession &)>;
 // On a first pass recheck eligibility and claims, then commit the CID-subject bundle,
 // pass, checkpoint and 2 -> 4 together. Reconcile by receipt, CID and operation on
 // replay. Keep all existing receipt-only chains unchanged.
-class Arrivals final : public rules::ArrivalPort {
+class PagedArrivals : public rules::ArrivalPort {
   public:
-    // Borrow the current configuration for child admissions only. One bounded page
+    [[nodiscard]] virtual std::vector<rules::Arrival> page_after(const SqliteWorkSession &,
+                                                                 core::ReceiptId) = 0;
+};
+
+class Arrivals final : public PagedArrivals {
+  public:
+    // Borrow the current configuration for child admissions only. One page (1–64)
     // of phase 2 in receipt order. Continue strictly after the last receipt via
     // page_after, including past held work. A listing failure must not imply idle.
     Arrivals(std::string installation, const rules::RootCapture &current, std::size_t page_size);
     std::vector<rules::Arrival> pending(const SqliteWorkSession &) override;
     [[nodiscard]] std::vector<rules::Arrival> page_after(const SqliteWorkSession &,
-                                                         core::ReceiptId);
+                                                         core::ReceiptId) override;
     // Original RCF1, author and facts only. Missing author -> none_resolves (C27).
     // Decode Twitch branch facts through rule_input and add known common facts.
     rules::Resolved resolve(const SqliteWorkSession &, core::ReceiptId) override;
     std::optional<rules::RootCapture> in_force(const SqliteWorkSession &) override;
+
+  private:
+    QByteArray installation_;
+    const rules::RootCapture &current_;
+    std::size_t page_size_;
 };
 } // namespace subathon::server::rule_intake

@@ -5,10 +5,13 @@
 // replays, cancellations and the Recovery review decisions are part (c) RULES-009 and b2.
 #include "modifier_capture_codec.hpp"
 #include "rule_chain_host_p.hpp"
+#include "rule_intake_p.hpp"
 #include "sqlite_internal_receipts.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_receipt_read.hpp"
 #include "sqlite_successor_catalog.hpp"
+#include <subathon/server/sqlite_contributions.hpp>
+#include <subathon/server/sqlite_receipts.hpp>
 
 #include <QDateTime>
 #include <subathon/server/arrival_rule_configuration.hpp>
@@ -552,6 +555,39 @@ void write_event(const SqliteWorkSession &s, const chain::AdmittedEvent &event,
 // rolls the unit back as an owner numeric_hold (advisor 1121.2).
 struct OwnerHold {};
 
+// Only the first pass from the durable intake owns a contribution. Read the
+// current dimensions and the original valuation in this same unit transaction.
+void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
+                       core::PlanCapture &capture) {
+    const auto receipt = capture.event.receipt_id;
+    const auto rows =
+        s.execute({"SELECT contribution_id FROM main.subathon_rule_intake WHERE installation=? "
+                   "AND receipt_id=? AND phase=2 AND capture_ref=?",
+                   {bytes(key.installation), encode_receipt_uint64(receipt.value),
+                    bytes(rule_intake::context(receipt))}});
+    if (key.root != rule_intake::root(receipt) || rows.size() != 1)
+        refuse(ChainRefusal::conflict);
+    const auto cid = decode_contribution_id(rows.front()[0].toByteArray());
+    const SqliteApplicationBundleStore bundles(s);
+    const auto selected =
+        bundles.read_inputs({rule_intake::plan(receipt), 1}, ApplicationSubjectKind::contribution);
+    if (!selected.inputs || !selected.inputs->current_contribution)
+        refuse(ChainRefusal::unavailable);
+    const auto &record = selected.inputs->current_contribution->contribution;
+    const auto &plan = selected.inputs->selected_plan.captured;
+    if (record.id != cid || record.original_receipt_id != receipt ||
+        plan.event.receipt_id != receipt || plan.event.contribution_id != cid ||
+        plan.event.identity != capture.event.identity || plan.event.facts != capture.event.facts ||
+        plan.event.arrival != capture.event.arrival ||
+        bundles.lookup_original_claim({ApplicationSubjectKind::contribution, receipt, cid}))
+        refuse(ChainRefusal::conflict);
+    if (!core::assess_contribution_eligibility(record.state).blockers.empty())
+        throw OwnerHold{};
+    capture.event.contribution_id = cid;
+    capture.contribution_state = record.state;
+    capture.valuation = plan.valuation;
+}
+
 // Route (a), 1026.3 Q2: the unit's operation through the shipped plan and bundle owners; it
 // advances the application head to a new state token. Without a cut (the owner's default
 // unit_effects) the operation carries no effect and the head. #1121, #1336: with a cut
@@ -562,7 +598,8 @@ struct OwnerHold {};
 // back through SqliteDeliveryJobStore::lookup.
 void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain::ChainKey &key,
                      const std::string &unit, const chain::EventBinding &anchor,
-                     core::ReceiptId receipt, const std::optional<chain::Cutoff> &cutoff) {
+                     core::ReceiptId receipt, const std::optional<chain::Cutoff> &cutoff,
+                     bool handover) {
     const auto operation = keys::operation(key.root, unit);
     const auto record = read_receipt(s, receipt);
     if (!record)
@@ -584,6 +621,8 @@ void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain
                                std::nullopt};
     revision.captured.valuation = {core::PlanValuationState::not_applicable, std::nullopt,
                                    std::nullopt};
+    if (handover)
+        bind_contribution(s, key, revision.captured);
     if (fold)
         revision.captured.requested_effects = folded.requests;
     if (SqliteApplicationPlanStore(s).retain_initial(plan_ref, revision) !=
@@ -607,6 +646,11 @@ void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain
                      std::nullopt,
                      {"rule-chain.unit.v1", QByteArray("", 0)},
                      std::nullopt};
+    if (handover) {
+        bundle.intent.subject_kind = ApplicationSubjectKind::contribution;
+        bundle.intent.contribution_id = revision.captured.event.contribution_id;
+        bundle.intent.expected_contribution_state = revision.captured.contribution_state;
+    }
     bundle.advanced_before = fold ? std::move(folded.advanced_before) : *head;
     // l.575: an empty explanation reuses the head (the bundle stage checks same_state); an
     // advanced cut is staged under its own token, deterministic per operation.
@@ -643,6 +687,15 @@ void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain
     if (SqliteDeliveryJobStore(s).stage(bundle, captures).disposition !=
         SqliteBundleStageDisposition::staged)
         refuse(ChainRefusal::conflict);
+    if (handover) {
+        (void)s.execute({"UPDATE main.subathon_rule_intake SET phase=4 WHERE installation=? AND "
+                         "receipt_id=? AND phase=2 AND contribution_id=?",
+                         {bytes(key.installation), encode_receipt_uint64(receipt.value),
+                          encode_contribution_id(*bundle.intent.contribution_id)}});
+        const auto changed = s.execute({"SELECT changes()", {}});
+        if (changed.size() != 1 || changed.front()[0].toLongLong() != 1)
+            refuse(ChainRefusal::conflict);
+    }
 }
 
 // ---- The capture view the core borrows (OwnerView). ----
@@ -1255,8 +1308,9 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                             internal_receipt(s, oc.key, internal_event_namespace,
                                              child.binding.event, child.binding.parent, capture));
             }
-            write_operation(s, st.ports.actions, oc.key, unit_ref, anchor, unit_receipt,
-                            publication->cutoff);
+            write_operation(
+                s, st.ports.actions, oc.key, unit_ref, anchor, unit_receipt, publication->cutoff,
+                first && dynamic_cast<rule_intake::PagedArrivals *>(&st.ports.arrivals));
             const QVariant none(QMetaType::fromType<QByteArray>());
             const QVariant no_int(QMetaType::fromType<qint64>());
             QVariant document = none;
@@ -1495,6 +1549,39 @@ WorkHold next_work_hold(host::HostState &st, const OpenChain *oc, const SqliteWo
     return blocked ? WorkHold::groups : WorkHold::none;
 }
 
+// Keep just one page alive. Legacy ports supply one complete vector. On the
+// durable path an exhausted writer budget propagates through read_work so a
+// partial listing can never appear complete or idle.
+class Pending {
+  public:
+    Pending(ArrivalPort &port, const SqliteWorkSession &session)
+        : paged_(dynamic_cast<rule_intake::PagedArrivals *>(&port)), session_(session),
+          page_(port.pending(session)) {}
+
+    bool next() {
+        if (next_ == page_.size()) {
+            if (!paged_ || page_.empty())
+                return false;
+            const auto after = page_.back().receipt;
+            page_ = paged_->page_after(session_, after);
+            if (page_.empty())
+                return false;
+            if (page_.front().receipt.value <= after.value)
+                refuse(ChainRefusal::conflict);
+            next_ = 0;
+        }
+        ++next_;
+        return true;
+    }
+    const Arrival &current() const { return page_[next_ - 1]; }
+
+  private:
+    rule_intake::PagedArrivals *paged_;
+    const SqliteWorkSession &session_;
+    std::vector<Arrival> page_;
+    std::size_t next_ = 0;
+};
+
 // The next unit of work in §6 restart order, read on a rolled-back session: per open chain,
 // released or skipped groups by rank after their source unit, then pending passes by ordinal;
 // then pending intakes that are VerifiedNew.
@@ -1544,7 +1631,8 @@ NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
                 return {NextWork::Kind::pass, root, event.event.binding, {}, {}, {}};
         }
     }
-    for (const auto &arrival : st.ports.arrivals.pending(s)) {
+    for (Pending pending(st.ports.arrivals, s); pending.next();) {
+        const auto &arrival = pending.current();
         if (st.held_receipts.contains(arrival.receipt.value) ||
             st.conflicted_receipts.contains(arrival.receipt.value) ||
             st.chains.contains(arrival.root_ref))
@@ -1686,7 +1774,26 @@ Turn RuleChainHost::step() {
 chain::OwnerSelection RuleChainHost::select(core::ReceiptId receipt) const {
     auto &st = *state_;
     auto selection = read_work(st.writer, [&](const SqliteWorkSession &s) -> chain::OwnerSelection {
-        for (const auto &arrival : st.ports.arrivals.pending(s)) {
+        // A committed handover is no longer pending. On exact selection after
+        // reopen, verify its original claim before returning the stored history.
+        if (dynamic_cast<rule_intake::PagedArrivals *>(&st.ports.arrivals) &&
+            sd::CatalogWriterAccess::verified_v30(s)) {
+            using connector_intake::owner::Credit;
+            const auto credit =
+                connector_intake::owner::credit_for(s, receipt, bytes(st.installation));
+            if (credit == Credit::inconsistent)
+                return chain::Unavailable{};
+            if (credit == Credit::committed) {
+                const auto stored =
+                    store::read_chain(s, {st.installation, rule_intake::root(receipt)});
+                auto selected = select_chain(stored, st.limits);
+                if (auto *chosen = std::get_if<Selected>(&selected))
+                    return std::move(chosen->history);
+                return chain::Unavailable{};
+            }
+        }
+        for (Pending pending(st.ports.arrivals, s); pending.next();) {
+            const auto &arrival = pending.current();
             if (arrival.receipt != receipt)
                 continue;
             const auto stored = store::read_chain(s, {st.installation, arrival.root_ref});
@@ -2037,7 +2144,8 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                            {},
                            std::nullopt,
                            ChainRefusal::none});
-        for (const auto &arrival : st.ports.arrivals.pending(s)) {
+        for (Pending pending(st.ports.arrivals, s); pending.next();) {
+            const auto &arrival = pending.current();
             const auto first = read_rows(s, {st.installation, arrival.root_ref});
             if (!first || first->root || !first->attempts.empty() ||
                 store::receipt_has_operation(s, arrival.receipt))
@@ -2123,7 +2231,8 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
             }
             // A stopped first unit that wrote no attempt is listed by its receipt and root ref.
             if (!path && st.conflicted_receipts.contains(item.receipt->value))
-                for (const auto &arrival : st.ports.arrivals.pending(s))
+                for (Pending pending(st.ports.arrivals, s); pending.next();) {
+                    const auto &arrival = pending.current();
                     if (arrival.receipt == *item.receipt && arrival.root_ref == item.attempt_unit) {
                         const auto first =
                             store::read_chain(s, {st.installation, arrival.root_ref});
@@ -2132,6 +2241,7 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
                             cause = st.conflicted_receipts.at(item.receipt->value);
                         }
                     }
+                }
         }
         return path ? ChainRefusal::none : ChainRefusal::not_offered;
     };
