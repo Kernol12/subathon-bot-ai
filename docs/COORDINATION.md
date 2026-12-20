@@ -453,9 +453,10 @@ wherever this page uses the term.
 
 Under the owner's 8 December 2026 decision BH ("BH: B"), the coordinator
 selects and runs tasks that touch restricted material in the normal order,
-subject to any open refusal or other applicable stop. Each uses one of the
-three ordinary In progress slots and follows the one-task-per-module limit and
-the other standing limits in [AGENTS.md](../AGENTS.md). Restricted material
+subject to any open refusal or other applicable stop. Each uses an In progress
+slot under the standing slot rules in [AGENTS.md](../AGENTS.md), "Fourth slot"
+in "Codex authors and helpers" included, and follows the one-task-per-module
+limit, the migration limit and the other standing limits there. Restricted material
 alone gives no reason to park a task or start an advisor Claude track. This
 applies to former track issues #684, #812, #922, #1021, #1118, #1120 and #1127
 when they are otherwise eligible.
@@ -1298,9 +1299,8 @@ owner ends that item.
     fixes. A stage that starts with a Claude author on the advisor's
     Claude track keeps a Claude author for its fix rounds, and so does a stage
     that a
-    Claude author started before 2026-12-18 or, because of restricted material,
-    before the owner decision of 2026-12-20 in "Which stages qualify" took
-    effect. "Independence" applies unchanged:
+    Claude author started before 2026-12-18 or started under the former
+    restricted-material exception before this change merged. "Independence" applies unchanged:
     no session that authored, fixed or helped on the task reviews or verifies
     it.
   - **Helpers.** A Codex session may do read-only helper work: scope checks,
@@ -1327,11 +1327,13 @@ owner ends that item.
     item the takeover takes the place of the stop in "Provider flags" above.
     That stop stays in every other case: when the signal cannot be classified
     as OpenAI's content filter, or when the session had gone outside its
-    recorded list. A stage that holds restricted material is no longer such a
-    case (owner decision, 2026-12-20): the takeover below applies to it, and the
-    fresh Claude session follows the protections of "Restricted material". Then
+    recorded list. In those two cases
     "Refused steps" applies, the work is saved as "Provider flags" says, and
-    the step goes to the owner. Otherwise:
+    the step goes to the owner. A refusal by OpenAI's content filter of a
+    session that had stayed inside its recorded list leads to the takeover also
+    when the stage touches restricted material (owner decision, 2026-12-20);
+    the fresh Claude session follows every protection of "Restricted
+    material". In the takeover:
     - No session retries the Codex session, and no session rewords its brief.
     - The coordinator stops the assignment and records in a comment on the
       task's issue the time, the session, the stage, the starting commit, the
@@ -1395,8 +1397,8 @@ owner ends that item.
       current stage did, and the coordinator keeps four tasks In progress
       whenever four are eligible (owner decision, 2026-12-18: four work
       places). A stage that starts with a Claude author on the advisor's Claude
-      track, or that a Claude author started because of restricted material
-      before the owner decision of 2026-12-20 in "Which stages qualify", does
+      track, or that a Claude author started under the former
+      restricted-material exception before this change merged, does
       not use the fourth slot.
       A stage that a Claude author takes over under "Claude takeover after a
       filter-refused Codex author or helper" keeps it.
