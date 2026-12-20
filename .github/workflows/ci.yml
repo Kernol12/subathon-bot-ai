@@ -2166,6 +2166,7 @@ jobs:
             -DSUBATHON_BUILD_API_013_REG_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_010_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_009A_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
             -DSUBATHON_BUILD_SESSION_012_STAGE1=ON \
@@ -2367,6 +2368,21 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 35 || { echo "Expected exactly 35 API-010 host tests, found $count"; exit 1; }
+          run_ctest -j4 --no-tests=error --output-on-failure
+      - name: Run required-success API-013 logout and protected POST host acceptance (#1463)
+        # 33 rows, one process each: POST /api/v1/logout as a protected POST command route on
+        # the real Host and the shipping transport, the POST representation and body checks,
+        # POST route indices and body delivery, and the GET-only characterisation rows. Built
+        # with SUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS.
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-013-logout-host$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 33 || { echo "Expected exactly 33 API-013 logout host tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success API-009a production Host acceptance (#1467)
         # 26 rows, one process each: the program's writer and auth composition, the console,
