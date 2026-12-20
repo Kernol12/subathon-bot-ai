@@ -803,6 +803,17 @@ if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
     target_link_libraries(subathon_api_host_drogon PUBLIC subathon_protected_route)
 endif()
 
+# API-009a (#1464): Qt owner-loop composition, independent of the native Host.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
+   AND TARGET subathon_sqlite_successor_advance AND TARGET subathon_reference_intake)
+    add_library(subathon_server_program STATIC EXCLUDE_FROM_ALL src/program/program.cpp)
+    target_include_directories(subathon_server_program PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(subathon_server_program PUBLIC subathon_live_clock
+        subathon_server_file_configuration subathon_sqlite_successor_advance
+        subathon_sqlite_account_sessions subathon_reference_intake)
+    subathon_target_options(subathon_server_program)
+endif()
+
 if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)
     add_executable(subathon_dev_server dev/main.cpp dev/development_setup.cpp)
     target_link_libraries(subathon_dev_server PRIVATE subathon_reference_intake subathon_password_hashing)
