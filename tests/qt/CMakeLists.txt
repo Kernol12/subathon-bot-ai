@@ -153,6 +153,8 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     endif()
     # API-009a-2 (#1467): the server program's composition on the production Host, default OFF.
     option(SUBATHON_BUILD_API_009A_HOST_TESTS "Build the API-009a host and wire rows" OFF)
+    # #1468 (API-009a-3): the timer family's wire rows in api_009a_host (needs the option above).
+    option(SUBATHON_BUILD_API_009A_3_HOST_TESTS "Build the API-009a-3 timer wire rows" OFF)
     if(SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS)
         add_subdirectory(api_009a_host)
     endif()
@@ -959,6 +961,8 @@ if(SUBATHON_BUILD_CONFIG_1417_TESTS)
 endif()
 
 option(SUBATHON_BUILD_API_009A_TESTS "Build the API-009a server program suite" OFF)
+# #1468 (API-009a-3): the first Start and timer port rows in api_009a (needs the option above).
+option(SUBATHON_BUILD_API_009A_3_TESTS "Build the API-009a-3 Start and timer port rows" OFF)
 if(SUBATHON_BUILD_API_009A_TESTS)
     if(NOT TARGET subathon_server_program OR NOT TARGET subathon_clock_start_checkpoint)
         message(FATAL_ERROR "API-009a needs the Linux Qt SQL server (sqlite-reference-capture-debug)")
