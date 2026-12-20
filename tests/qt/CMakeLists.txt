@@ -145,6 +145,12 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     if(SUBATHON_BUILD_SESSION_003_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS)
         add_subdirectory(session_003)
     endif()
+    # API-013-REG (#1280) part B: the AUTH routes on the composed shipping host, default OFF.
+    option(SUBATHON_BUILD_API_013_REG_HOST_TESTS "Build the API-013-REG host rows" OFF)
+    if(SUBATHON_BUILD_API_013_REG_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS AND
+       SUBATHON_BUILD_API_013_STAGE1 AND TARGET subathon_local_login)
+        add_subdirectory(api_013_reg_host)
+    endif()
     if(SUBATHON_BUILD_SESSION_012_STAGE1)
         add_subdirectory(session_012)
     endif()
@@ -932,6 +938,15 @@ if(SUBATHON_BUILD_API_013_DEC_TESTS)
         message(FATAL_ERROR "API-013-DEC tests need the subathon_auth_body_decoders library")
     endif()
     add_subdirectory(api_013_dec)
+endif()
+
+# API-013-REG (#1280, default OFF): the pure part B rows (guard purpose, secret carrier, registry).
+option(SUBATHON_BUILD_API_013_REG_TESTS "Build the API-013-REG pure suite" OFF)
+if(SUBATHON_BUILD_API_013_REG_TESTS)
+    if(NOT TARGET subathon_session_resolution OR NOT TARGET subathon_api_negotiation)
+        message(FATAL_ERROR "API-013-REG tests need session resolution and API negotiation")
+    endif()
+    add_subdirectory(api_013_reg)
 endif()
 
 # STREAMELEMENTS-004 (#374, default OFF; the CI qt job turns it on): row E32, the refusal of
