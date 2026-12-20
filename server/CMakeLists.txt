@@ -530,10 +530,11 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
-if(TARGET subathon_rule_action_authority AND TARGET subathon_server_file_configuration)
+if(TARGET subathon_rule_action_authority AND TARGET subathon_server_file_configuration
+        AND TARGET subathon_sqlite_rate_overrides)
     add_library(subathon_combined_permissions STATIC EXCLUDE_FROM_ALL src/combined_permissions.cpp)
     target_link_libraries(subathon_combined_permissions PUBLIC subathon_rule_action_authority
-        subathon_server_file_configuration)
+        subathon_server_file_configuration PRIVATE subathon_sqlite_rate_overrides)
     subathon_target_options(subathon_combined_permissions)
 endif()
 
