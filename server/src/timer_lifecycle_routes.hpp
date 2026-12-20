@@ -68,8 +68,9 @@ class Ports {
     virtual ~Ports() = default;
     // GET: one observation (TL §2 steps 1-3).
     virtual void read_state(std::function<void(StateRead)> done) = 0;
-    // Start: one Start work with this operation key (TL §3), its admission by
-    // admit_observed_start below.
+    // Start: one Start work with this operation key (TL §3); the composition (#1468) admits it by
+    // admit_timer_start over the 318.1 in-memory source (no prior R); admit_observed_start below
+    // is #280's form over a retained R.
     virtual void start(ApplicationOperationKey operation,
                        std::function<void(StartResult)> done) = 0;
     // Manual pause: LiveClock::unavailable() and LiveClock::set_manual_pause (live_clock.hpp:114,
