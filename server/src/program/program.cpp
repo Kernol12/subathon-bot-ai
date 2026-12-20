@@ -59,4 +59,12 @@ void Program::stop(std::function<void()> drained) {
     if (writer_.shutdown(std::move(drained)) != StorageError::none)
         qFatal("Server writer shutdown was not admitted");
 }
+
+// #1467 phase T stub: the production entry fails closed before any SQL or activation.
+void Program::start(QStringList, StorageLimits, Activate, std::function<void(Startup)> done) {
+    if (started_ || stopping_)
+        return done({});
+    started_ = true;
+    done({});
+}
 } // namespace subathon::server::program

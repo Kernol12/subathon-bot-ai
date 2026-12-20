@@ -850,6 +850,16 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
     subathon_target_options(subathon_server)
 endif()
 
+# #1467 (EO A): the production Host composition on the program's writer (program/host.hpp).
+if(TARGET subathon_server_program AND TARGET subathon_auth_routes)
+    add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp)
+    target_link_libraries(subathon_server_host PUBLIC subathon_server_program
+        subathon_auth_routes subathon_api_host_drogon subathon_api_host_auth
+        subathon_identity_enrollment)
+    target_compile_definitions(subathon_server_host PRIVATE QT_NO_KEYWORDS)
+    subathon_target_options(subathon_server_host)
+endif()
+
 if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)
     add_executable(subathon_dev_server dev/main.cpp dev/development_setup.cpp)
     target_link_libraries(subathon_dev_server PRIVATE subathon_reference_intake subathon_password_hashing)

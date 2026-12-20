@@ -154,6 +154,7 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
     bool started = false, transport_started = false, writer_stopping = false, failed = false;
     bool dispatching = false, writer_open = false;
     bool fatal_consumed = false; // Qt owner only
+    bool production_stub = false; // #1467 phase T: the production mode is not built yet
     std::function<void(std::shared_ptr<Record>)> execute, deliver;
     StartupObserver startup;
     // Correction 1 (API-040). Bound by Host::Impl, which alone can build a ConnectionRef:
@@ -1620,6 +1621,12 @@ struct Host::Impl {
 };
 Host::Host(Options o, std::unique_ptr<Transport> t, std::unique_ptr<CommandDispatcher> d)
     : impl_(std::make_unique<Impl>(std::move(o), std::move(t), std::move(d))) {}
+// #1467 phase T stub: production mode refuses its start (unavailable) before any effect.
+Host::Host(Options o, std::unique_ptr<Transport> t, std::unique_ptr<CommandDispatcher> d,
+           ProductionStore)
+    : Host(std::move(o), std::move(t), std::move(d)) {
+    impl_->engine->production_stub = true;
+}
 Host::~Host() {
     if (impl_->engine->clock_state)
         session_clock::detail::HostBindingAccess::revoke(*impl_->engine->clock_state);
@@ -1628,6 +1635,8 @@ Result<StartAccepted> Host::start(StartupObserver observer) {
     auto &e = *impl_->engine;
     if (e.owner != std::this_thread::get_id())
         return Failure::wrong_thread;
+    if (e.production_stub)
+        return Failure::unavailable;
     if (e.started)
         return Failure::already_started;
     e.started = true;
