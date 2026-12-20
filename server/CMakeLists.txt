@@ -588,6 +588,13 @@ if(TARGET subathon_live_clock_store AND TARGET subathon_rule_action_owner
     subathon_target_options(subathon_live_clock)
 endif()
 
+if(TARGET subathon_twitch_intake AND TARGET subathon_rule_chain_state)
+    add_library(subathon_rule_intake_handover STATIC EXCLUDE_FROM_ALL src/rule_intake_handover.cpp)
+    target_link_libraries(subathon_rule_intake_handover PUBLIC subathon_twitch_intake
+        subathon_rule_chain_state)
+    subathon_target_options(subathon_rule_intake_handover)
+endif()
+
 # #318 STORAGE-003 (G834-1): the Start checkpoint stage, the production caller of W1 inside
 # #1306's Start work. It derives W1's head, slot and root from the admitted Start and the live
 # clock's Start observation, and commits nothing.

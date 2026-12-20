@@ -933,6 +933,14 @@ if(SUBATHON_BUILD_API_009A_2A_TESTS)
     add_subdirectory(api_009a_2a)
 endif()
 
+option(SUBATHON_BUILD_API_009A_4A_TESTS "Build the durable rule intake handover suite" OFF)
+if(SUBATHON_BUILD_API_009A_4A_TESTS)
+    if(NOT TARGET subathon_rule_intake_handover OR NOT TARGET subathon_clock_start_checkpoint)
+        message(FATAL_ERROR "API-009a-4a needs sqlite-reference-capture-debug")
+    endif()
+    add_subdirectory(api_009a_4a)
+endif()
+
 # CONFIG server-file revision 2 (#1417, default OFF; the CI qt job turns it on): F01-F15 and
 # the operator message rows M01-M03.
 option(SUBATHON_BUILD_CONFIG_1417_TESTS "Build the CONFIG server-file revision 2 suite" OFF)
