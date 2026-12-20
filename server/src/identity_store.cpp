@@ -3,6 +3,7 @@
 // contract is the header.
 #include "identity_store.hpp"
 
+#include "combined_permissions_internal.hpp"
 #include "identity_enrollment.hpp"
 #include "sqlite_migration_inspection.hpp"
 
@@ -59,6 +60,11 @@ constexpr std::size_t initial_codes = 8; // IE V4
 
 // The session and clock of the body that bound the producers; empty while unbound.
 struct SqlIdentityProducers::Impl {
+    Impl() = default;
+    explicit Impl(const PermissionGraphTrust &deployed) : trust(deployed) {
+        if (trust.catalog.revision != detail::combined_revision)
+            throw std::invalid_argument("Expected combined permission catalog");
+    }
     std::optional<SqliteWorkSession> session;
     std::shared_ptr<CurrentSessionClock> clock;
     std::string operation; // P14: the bound execution's one operation reference, once drawn
@@ -115,6 +121,8 @@ struct SqlIdentityProducers::Impl {
 };
 
 SqlIdentityProducers::SqlIdentityProducers() : impl_(std::make_unique<Impl>()) {}
+SqlIdentityProducers::SqlIdentityProducers(const PermissionGraphTrust &deployed)
+    : impl_(std::make_unique<Impl>(deployed)) {}
 SqlIdentityProducers::~SqlIdentityProducers() = default;
 void SqlIdentityProducers::bind(const SqliteWorkSession &s,
                                 std::shared_ptr<CurrentSessionClock> clock) noexcept {
@@ -256,6 +264,8 @@ auth::PortRead<auth::AccessFacts> SqlIdentityProducers::read_access(std::string_
 auth::PortRead<auth::PortWrite>
 SqlIdentityProducers::install_access(const auth::AccessAbsence &expected,
                                      const auth::InitialAccess &access) {
+    if (impl_->trust.catalog.revision == detail::combined_revision)
+        return unavailable;
     if (!impl_->session || access.detail != protected_owner)
         return unavailable;
     const auto *s = impl_->v27();
