@@ -129,6 +129,52 @@ class Api013RegIssueTests final : public QObject {
                     "HB12: the seeded session is unchanged");
         });
     }
+    // HB07 (LG §3 l.94-102; LC l.429-431; auth_login_parts.hpp "the emitter claimed for that
+    // original"; advisor 1280.26 item 2): an original started through start_original publishes
+    // once through the emitter claimed during that start; the fallback claim of take() is never
+    // used. The rig's claim answers its current `emitter`, swapped right after the start.
+    void HB07_start_original_keeps_its_emitter() {
+        scenario([] {
+            IssueRig r;
+            r.utc->now = 2000;
+            r.start_issue();
+            const auto own = r.emitter;
+            const auto fallback = std::make_shared<Emitter>();
+            auto p = r.peer();
+            const auto before = r.store.sessions();
+            r.issue->start_original(ok(r.begin(p), "HB07 start: admit Q"));
+            r.emitter = fallback;
+            require(r.completed(1), "HB07 start: one issue completion");
+            const auto c = r.issue->completions().at(0);
+            require(c.transaction == TransactionOutcome::committed && !c.failure &&
+                        c.publication == CredentialPublication::handed_to_emitter,
+                    "HB07 start: committed and handed to the emitter");
+            require(own->calls == 1 && fallback->calls == 0 && !fallback->sent &&
+                        fallback->token.empty(),
+                    "HB07 start: the start's emitter publishes once, the fallback never");
+            require(lowerhex64(own->token), "HB07 start: 64 lowercase hex token");
+            const auto after = r.store.sessions();
+            require(after.size() == before.size() + 1, "HB07 start: one new stored session");
+            SqlRows fresh;
+            for (const auto &row : after)
+                if (std::find(before.begin(), before.end(), row) == before.end())
+                    fresh.push_back(row);
+            require(fresh.size() == 1, "HB07 start: the new session row");
+            const auto hex = [](const std::string &s) {
+                return QString::fromLatin1(QByteArray::fromStdString(s).toHex().toUpper());
+            };
+            const auto &m = own->sent;
+            const auto &n = fresh[0];
+            require(m && hex(m->installation_ref) == n.at(0).toString() &&
+                        hex(m->account_ref) == n.at(1).toString() &&
+                        hex(m->session_ref) == n.at(2).toString() &&
+                        hex(m->record_revision_ref) == n.at(5).toString() &&
+                        m->retention == SessionRetention::normal &&
+                        m->lifetime_started_utc_ms == 2000 && m->authenticated_utc_ms == 2000 &&
+                        m->expires_utc_ms == 2000 + 86400000,
+                    "HB07 start: whole metadata of the committed normal session");
+        });
+    }
 };
 
 QTEST_GUILESS_MAIN(Api013RegIssueTests)

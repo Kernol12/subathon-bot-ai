@@ -2289,7 +2289,7 @@ jobs:
           test "$count" = 29 || { echo "Expected exactly 29 SESSION-003 host tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success API-013-REG host AUTH route acceptance (#1280)
-        # 43 rows, one process each: the login and owner-setup AUTH routes on the shipping
+        # 45 rows, one process each: the login and owner-setup AUTH routes on the shipping
         # transport over loopback and the production login issue parts. Built with
         # SUBATHON_BUILD_API_013_REG_HOST_TESTS.
         run: |
@@ -2300,7 +2300,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-013-reg-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 43 || { echo "Expected exactly 43 API-013-REG host tests, found $count"; exit 1; }
+          test "$count" = 45 || { echo "Expected exactly 45 API-013-REG host tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success API-010 reference HTTP host acceptance (#560)
         # 35 rows, one process each: the reference GET and negotiate POST on the real Host and

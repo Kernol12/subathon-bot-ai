@@ -46,7 +46,7 @@ set(api_013_reg_wire_cases HB02_login_reaches_dispatcher HB03_owner_setup_reache
     HE2_setup_configured_origin_admitted HE2_setup_no_marker_admitted
     HE2_setup_foreign_origin_403 HE2_setup_bad_marker_403 AD1_login_adapter_measure_decode
     AD2_login_adapter_refuses_remember_true HB06_login_adapter_wrong_span_writes_nothing
-    AD3_owner_setup_adapter)
+    AD3_owner_setup_adapter HB07_emitter_bound_to_own_original)
 set(api_013_reg_body_cases HB05_login_body_fixed_503:invalid-utf8 HB05_login_body_fixed_503:bom
     HB05_login_body_fixed_503:lone-surrogate HB05_login_body_fixed_503:syntax
     HB05_login_body_fixed_503:duplicate-key HB05_login_body_fixed_503:trailing-value
@@ -55,7 +55,7 @@ set(api_013_reg_body_cases HB05_login_body_fixed_503:invalid-utf8 HB05_login_bod
     HB05_setup_body_fixed_503:duplicate-key HB05_setup_body_fixed_503:missing-code
     HB05_body_over_ceiling_413)
 set(api_013_reg_issue_cases HB07_accepted_login_issues_and_publishes
-    HB12_delivery_unknown_not_repeated)
+    HB12_delivery_unknown_not_repeated HB07_start_original_keeps_its_emitter)
 foreach(api_013_reg_exe IN ITEMS wire body issue)
     foreach(api_013_reg_case IN LISTS api_013_reg_${api_013_reg_exe}_cases)
         set(api_013_reg_name "api-013-reg-host.${api_013_reg_exe}.${api_013_reg_case}")

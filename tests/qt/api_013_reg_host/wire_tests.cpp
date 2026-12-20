@@ -118,6 +118,41 @@ class Api013RegWireTests final : public QObject {
                     "HB12: delivery_unknown");
         });
     }
+    // HB07 (LG §3 l.94-102, l.111-115; auth_login_parts.hpp "the emitter claimed for that
+    // original"; advisor 1280.26, R1280W-1): the emitter claimed in A's starter stays bound to
+    // A after B was admitted; a claim outside any starter is bound to nothing. A's peer gets the
+    // whole LoginResult, B's peer only the fixed 503 when B ends without a reply.
+    void HB07_emitter_bound_to_own_original() {
+        scenario([] {
+            LiveAuthHost h;
+            std::vector<std::shared_ptr<subathon::server::SessionCredentialEmitter>> own;
+            h.on_login = [&](auth::AuthRequestHandle &) {
+                own.push_back(h.bridge->claim_login_emitter());
+            };
+            auto a = h.open(post(login_path, login_body()));
+            require(h.admitted_logins(1), "HB07 own: A admitted");
+            h.logins[0].end_password_work();
+            require(!AuthAccess::inspect(*h.auth_host).permit_held, "HB07 own: A's permit freed");
+            auto b = h.open(post(login_path, login_body()));
+            require(h.admitted_logins(2), "HB07 own: B admitted");
+            require(own.size() == 2 && own[0] && own[1], "HB07 own: one emitter per starter");
+            const auto t = token_z();
+            const std::span<const char, 64> z(t.data(), 64);
+            const auto late = h.bridge->claim_login_emitter();
+            require(late && late->publish(z, meta(), SessionClockSample{2000}) ==
+                                CredentialPublication::delivery_unknown,
+                    "HB07 own: a claim outside a starter reaches no original");
+            require(own[0]->publish(z, meta(), SessionClockSample{2000}) ==
+                        CredentialPublication::handed_to_emitter,
+                    "HB07 own: A's emitter hands to A");
+            const auto ra = a.read();
+            require(ra.closed && ra.bytes == ok_reply("{\"session_token\":\"" + t + "\"}"),
+                    "HB07 own: A's peer gets the 200 LoginResult, K1");
+            h.logins[1].cancel();
+            const auto rb = b.read();
+            require(rb.closed && rb.bytes == unavailable, "HB07 own: B's peer gets the fixed 503");
+        });
+    }
     // HB08 (LG l.142, l.151-154): the refusal set of a sign_in original is 403 not_authorized.
     void HB08_refusal_403() {
         scenario([] {
