@@ -46,6 +46,15 @@ struct IssueRig : LoginRig {
         return QTest::qWaitFor([&] { return issue->completions().size() >= n; }, wait_ms);
     }
 };
+// The rows of the session keyed `key_hex` (hex(session_ref), column 2 of Store::sessions()).
+// The rig's seeded session from base_sql has the key X'53'.
+SqlRows session_rows(const SqlRows &all, const QString &key_hex) {
+    SqlRows out;
+    for (const auto &row : all)
+        if (row.at(2).toString() == key_hex)
+            out.push_back(row);
+    return out;
+}
 bool lowerhex64(const std::string &t) {
     return t.size() == 64 && std::all_of(t.begin(), t.end(), [](char c) {
                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
@@ -67,6 +76,8 @@ class Api013RegIssueTests final : public QObject {
             r.utc->now = 2000;
             r.start_issue();
             auto p = r.peer();
+            const auto before = r.store.sessions();
+            const auto seeded = session_rows(before, "53");
             (void)r.login(p);
             require(r.completed(1), "HB07: one issue completion");
             const auto c = r.issue->completions().at(0);
@@ -87,7 +98,10 @@ class Api013RegIssueTests final : public QObject {
                     require(cell.toByteArray() != hex &&
                                 cell.toString().toStdString() != r.emitter->token,
                             "HB07: the store keeps no token");
-            require(r.store.sessions().size() == 1, "HB07: one stored session");
+            const auto after = r.store.sessions();
+            require(after.size() == before.size() + 1, "HB07: one new stored session");
+            require(seeded.size() == 1 && session_rows(after, "53") == seeded,
+                    "HB07: the seeded session is unchanged");
         });
     }
     // HB12 (LG l.111-115): delivery_unknown is no success and is never repeated; the committed
@@ -99,6 +113,8 @@ class Api013RegIssueTests final : public QObject {
             r.emitter->mode = CredentialPublication::delivery_unknown;
             r.start_issue();
             auto p = r.peer();
+            const auto before = r.store.sessions();
+            const auto seeded = session_rows(before, "53");
             (void)r.login(p);
             require(r.completed(1), "HB12: one issue completion");
             QTest::qWait(300);
@@ -107,7 +123,10 @@ class Api013RegIssueTests final : public QObject {
                         all[0].publication == CredentialPublication::delivery_unknown,
                     "HB12: delivery_unknown, one completion");
             require(r.emitter->calls == 1, "HB12: one publication only");
-            require(r.store.sessions().size() == 1, "HB12: the session stays");
+            const auto after = r.store.sessions();
+            require(after.size() == before.size() + 1, "HB12: the new session stays");
+            require(seeded.size() == 1 && session_rows(after, "53") == seeded,
+                    "HB12: the seeded session is unchanged");
         });
     }
 };
