@@ -533,6 +533,9 @@ class AuthRequestHandle final {
     AuthResult<LifecycleBinding> lifecycle_binding();
     void cancel();
     RequestStatus status() const;
+    // #1280 (EV A): optional, empty by default. Qt owner: `ended` runs once on the Qt owner in a
+    // host turn after Q reached `ended` (never after `finished`); it must not re-enter the host.
+    void on_ended(std::function<void()> ended);
 
   private:
     struct Impl;

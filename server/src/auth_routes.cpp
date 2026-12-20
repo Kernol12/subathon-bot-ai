@@ -93,8 +93,8 @@ struct AuthBridge::Impl final : at::Extension {
             },
             Qt::QueuedConnection);
     }
-    // Qt owner: AuthHost admission of one original, then its starter; any refusal answers the
-    // fixed 503 through the transport.
+    // Qt owner: AuthHost admission of one original, then its starter; any refusal, and an
+    // admitted original that ends without a reply (on_ended), answers the fixed 503.
     void begin(api_host::AuthPeer peer, const session_ingress::Handoff &handoff, bool guarded,
                const Target &target) {
         const auto &start = guarded ? owner_setup : login;
@@ -112,6 +112,7 @@ struct AuthBridge::Impl final : at::Extension {
             return;
         }
         (guarded ? last_setup : last_login) = target;
+        q->on_ended([target] { (void)target.replies->refuse(target.ticket); });
         start(std::move(*q));
     }
 };

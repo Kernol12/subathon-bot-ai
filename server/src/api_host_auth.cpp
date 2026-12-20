@@ -2187,6 +2187,7 @@ void detail::State::turn() noexcept {
             currents[i] = current(*this, *all[i]);
         const auto now = sample_qt(*this, *e);
         std::vector<Freed> freed;
+        std::vector<std::function<void()>> ended; // #1280: on_ended hooks, run after the section
         bool released = false;
         {
             std::lock_guard lock(e->host_mutex());
@@ -2196,12 +2197,19 @@ void detail::State::turn() noexcept {
                 // off-Qt reader's elapsed failure close Q (gates_locked ends it).
                 if (q.state == RequestState::live)
                     (void)gates_locked(*this, *e, q, currents[i], now);
+                if (q.state == RequestState::ended && q.on_ended)
+                    ended.push_back(std::exchange(q.on_ended, nullptr));
                 release_work_locked(*this, q, freed);
                 released = release_request_locked(*this, *e, q) || released;
             }
             std::erase_if(live, [](const auto &q) { return q->released; });
         }
         free_jobs(*this, freed);
+        for (const auto &f : ended)
+            try {
+                f();
+            } catch (...) {
+            }
         if (released)
             e->host_wake(); // released charges may let cleanup or pending work proceed
     } catch (...) {
@@ -2488,6 +2496,16 @@ RequestStatus AuthRequestHandle::status() const {
         return {q.state, q.cause};
     std::lock_guard lock(e->host_mutex());
     return {q.state, q.cause};
+}
+void AuthRequestHandle::on_ended(std::function<void()> ended) {
+    if (!impl_ || !on(impl_->owner))
+        return;
+    const auto s = impl_->state.lock();
+    const auto e = s ? s->engine.lock() : nullptr;
+    if (!e)
+        return;
+    std::lock_guard lock(e->host_mutex());
+    impl_->request->on_ended = std::move(ended);
 }
 
 AuthJob::AuthJob(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
