@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1280 (API-013-REG) part B: the AUTH bridge (auth_routes.hpp) as the transport's extension
 // (auth_transport.hpp). The transport answers on the peer's IO owner; the bridge admits on the
-// Qt owner through the AuthHost and remembers, per purpose, the reply target of the original
-// admitted last, which the emitter and the secret output deliver to.
+// Qt owner through the AuthHost. A sign_in original's reply target is known only while its
+// starter call runs (the emitter claimed there delivers to it); the secret output delivers to
+// the initial_owner original admitted last.
 #include "auth_routes.hpp"
 
 #include "auth_route_decoders.hpp"
@@ -56,7 +57,8 @@ struct AuthBridge::Impl final : at::Extension {
     std::shared_ptr<LoginRouteDecoder> login_decoder = std::make_shared<LoginRouteDecoder>();
     std::shared_ptr<OwnerSetupRouteDecoder> setup_decoder =
         std::make_shared<OwnerSetupRouteDecoder>();
-    Target last_login, last_setup; // Qt owner: the originals admitted last
+    Target starting_login; // Qt owner: the sign_in original whose starter call is running
+    Target last_setup;     // Qt owner: the initial_owner original admitted last
 
     // Login (EI A, desktop_sign_in), then owner setup (ET A, public_pre_session), guarded.
     std::vector<at::Route> routes() const override {
@@ -111,8 +113,18 @@ struct AuthBridge::Impl final : at::Extension {
             (void)target.replies->refuse(target.ticket);
             return;
         }
-        (guarded ? last_setup : last_login) = target;
         q->on_ended([target] { (void)target.replies->refuse(target.ticket); });
+        if (guarded) {
+            last_setup = target;
+            start(std::move(*q));
+            return;
+        }
+        // R1280W-1: a login emitter binds only inside this starter call, also cleared on a throw.
+        struct Clear {
+            Target &slot;
+            ~Clear() { slot = {}; }
+        } clear{starting_login};
+        starting_login = target;
         start(std::move(*q));
     }
 };
@@ -162,7 +174,7 @@ void AuthBridge::bind(api_host::auth::AuthHost &host, StartOriginal login,
 }
 
 std::shared_ptr<SessionCredentialEmitter> AuthBridge::claim_login_emitter() {
-    return std::make_shared<CarrierEmitter>(impl_->last_login);
+    return std::make_shared<CarrierEmitter>(impl_->starting_login);
 }
 
 std::shared_ptr<identity::SecretOutput> AuthBridge::secret_output() {

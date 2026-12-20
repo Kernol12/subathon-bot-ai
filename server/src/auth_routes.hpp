@@ -29,7 +29,7 @@ inline constexpr std::string_view login_target = "/api/v1/login";
 inline constexpr std::string_view owner_setup_target = "/api/v1/owner-setup";
 inline constexpr std::string_view reauthenticate_target = "/api/v1/reauthenticate";
 
-// Qt owner: takes one admitted original (production: LocalLoginOwner::start for sign_in,
+// Qt owner: takes one admitted original (production: LoginIssue::start_original for sign_in,
 // identity::InitialOwner::start for initial_owner).
 using StartOriginal = std::function<void(api_host::auth::AuthRequestHandle)>;
 
@@ -44,11 +44,11 @@ class AuthBridge final {
     // transport installs `host`'s reservation port, admits AUTH originals through
     // try_begin_auth / try_begin_guarded and passes each admitted one to its starter.
     void bind(api_host::auth::AuthHost &host, StartOriginal login, StartOriginal owner_setup);
-    // Qt owner: an emitter bound to the sign_in original admitted last, the permit holder
-    // (production: called from AcceptedHandoff::take in the owner turn that ended the password
-    // work). publish writes the LoginResult into a carrier and hands it to that original's peer
-    // (200, K1, correlation); handed_to_emitter only when that request still waits for its
-    // reply, otherwise delivery_unknown. Bound to nothing when no such original exists.
+    // Qt owner: an emitter bound to the sign_in original whose login starter call is running
+    // (production: LoginIssue::start_original claims it there); outside a starter call it is
+    // bound to nothing (R1280W-1). publish writes the LoginResult into a carrier and hands it to
+    // that original's peer (200, K1, correlation); handed_to_emitter only when that request
+    // still waits for its reply, otherwise delivery_unknown.
     std::shared_ptr<SessionCredentialEmitter> claim_login_emitter();
     // Qt owner: IE E5's secret output for the initial_owner original admitted last (M1 drives
     // one at a time). reserve() refuses without such an original; deliver() writes the

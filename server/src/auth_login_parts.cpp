@@ -34,6 +34,9 @@ struct LoginIssue::Impl {
     std::weak_ptr<ll::LocalLoginOwner> owner;
     ClaimEmitter claim;
     IssuePorts ports;
+    // Qt owner: the one-entry slot, the emitter start_original claimed for the original it
+    // started; the next take() empties it, the next start_original replaces it (1280.30).
+    std::shared_ptr<SessionCredentialEmitter> pending;
     QObject context; // Qt owner: the receiver of retries and deferred releases
     // Guards `live`, `reservations` and `scopes`: the Qt owner writes the entries, the writer
     // thread reads them while it binds units and records reservations.
@@ -43,7 +46,16 @@ struct LoginIssue::Impl {
     std::uint64_t scopes = 0;
     std::vector<SessionLifecycleCompletion> done; // Qt owner
 
-    void start(std::shared_ptr<ll::AcceptedLogin> login, int attempt);
+    void start(std::shared_ptr<ll::AcceptedLogin> login,
+               std::shared_ptr<SessionCredentialEmitter> emitter, int attempt);
+    // Qt owner: one claim; a missing or throwing claim gives no emitter.
+    std::shared_ptr<SessionCredentialEmitter> claim_once() {
+        try {
+            return claim ? claim() : nullptr;
+        } catch (...) {
+            return nullptr;
+        }
+    }
     // Qt owner, inside the work's completion: records it and releases the entry on a later
     // turn (the service is still running its completion here); Q ends with it.
     void finish(std::uint64_t request, SessionLifecycleCompletion completion) {
@@ -177,23 +189,20 @@ class LoginIssue::Impl::Unit final : public SessionLifecycleUnit {
     std::optional<ll::ReservedLogin> held_;
 };
 
-// Qt owner: Q's lifecycle binding once its borrows drained, then the one issue work with the
-// emitter claimed for this original. Without a binding, an emitter or an admitted work the
-// login drops here and Q ends with no reply.
-void LoginIssue::Impl::start(std::shared_ptr<ll::AcceptedLogin> login, int attempt) {
+// Qt owner: Q's lifecycle binding once its borrows drained, then the one issue work with
+// `emitter`, the one take() chose for this original; retries keep it and never claim. Without
+// a binding, an emitter or an admitted work the login drops here and Q ends with no reply.
+void LoginIssue::Impl::start(std::shared_ptr<ll::AcceptedLogin> login,
+                             std::shared_ptr<SessionCredentialEmitter> emitter, int attempt) {
     auto &q = login->request();
     auto bound = q.lifecycle_binding();
     auto *binding = std::get_if<auth::LifecycleBinding>(&bound);
     if (!binding) {
         if (q.status().state == auth::RequestState::live && attempt < retry_limit)
-            QTimer::singleShot(retry_ms, &context,
-                               [this, login, attempt] { start(login, attempt + 1); });
+            QTimer::singleShot(retry_ms, &context, [this, login, emitter, attempt] {
+                start(login, emitter, attempt + 1);
+            });
         return;
-    }
-    std::shared_ptr<SessionCredentialEmitter> emitter;
-    try {
-        emitter = claim ? claim() : nullptr;
-    } catch (...) {
     }
     if (!emitter || !binding->ports)
         return;
@@ -225,14 +234,21 @@ LoginIssue::LoginIssue(std::weak_ptr<local_login::LocalLoginOwner> owner, ClaimE
 }
 LoginIssue::~LoginIssue() = default;
 
-// Fail-closed stub (fix round 1, 1280.26): keeps no emitter, so take() claims the fallback.
 void LoginIssue::start_original(api_host::auth::AuthRequestHandle q) {
-    if (const auto owner = impl_->owner.lock())
-        (void)owner->start(std::move(q));
+    // A fresh claim per original, inside the bridge's starter call, replaces the slot.
+    impl_->pending = impl_->claim_once();
+    const auto owner = impl_->owner.lock();
+    if (!owner || owner->start(std::move(q)))
+        impl_->pending = {}; // not started: Q ends with no reply, its emitter goes too
 }
 
 void LoginIssue::take(local_login::AcceptedLogin login) {
-    impl_->start(std::make_shared<local_login::AcceptedLogin>(std::move(login)), 0);
+    // The slot empties on every take(); without a kept emitter, the fallback claim.
+    auto emitter = std::exchange(impl_->pending, {});
+    if (!emitter)
+        emitter = impl_->claim_once();
+    impl_->start(std::make_shared<local_login::AcceptedLogin>(std::move(login)), std::move(emitter),
+                 0);
 }
 
 std::unique_ptr<SessionLifecycleUnit>

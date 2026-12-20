@@ -39,18 +39,21 @@ struct IssuePorts {
 class LoginIssue final : public local_login::AcceptedHandoff,
                          public api_host::auth::LifecycleUnitSource {
   public:
-    // Qt owner: the emitter for the original whose acceptance take() receives (production:
-    // AuthBridge::claim_login_emitter).
+    // Qt owner: one emitter claim (production: AuthBridge::claim_login_emitter). Called by
+    // start_original inside the bridge's starter call, and by take() only as the fallback when
+    // no kept emitter waits (production: bound to nothing, fails closed).
     using ClaimEmitter = std::function<std::shared_ptr<SessionCredentialEmitter>()>;
     LoginIssue(std::weak_ptr<local_login::LocalLoginOwner>, ClaimEmitter, IssuePorts);
     ~LoginIssue() override;
     LoginIssue(const LoginIssue &) = delete;
     LoginIssue &operator=(const LoginIssue &) = delete;
 
-    // Qt owner: the production sign_in starter (AuthBridge::bind's login StartOriginal); passes
-    // the admitted original `q` to the login owner.
+    // Qt owner: the production sign_in starter (AuthBridge::bind's login StartOriginal). Inside
+    // the bridge's starter call it claims the emitter bound to `q`, keeps it in a one-entry slot
+    // until the next take() and passes q to the login owner; a refused start drops it.
     void start_original(api_host::auth::AuthRequestHandle q);
-    // Qt owner: one accepted login whose password work ended; starts its one issue work.
+    // Qt owner: one accepted login whose password work ended; starts its one issue work with the
+    // kept emitter (attempt 0 and every retry) and empties the slot; none kept: one claim.
     void take(local_login::AcceptedLogin) override;
     std::unique_ptr<SessionLifecycleUnit>
     bind_unit(const SqliteWorkContext &, const SqliteWorkSession &, const SessionLifecycleLimits &,
