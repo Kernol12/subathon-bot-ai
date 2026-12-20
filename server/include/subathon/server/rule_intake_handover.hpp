@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <subathon/server/connector_intake.hpp>
+#include <subathon/server/rule_chain_state.hpp>
+
+namespace subathon::server::rule_intake {
+namespace intake = connector_intake;
+namespace rules = rule_chain_state;
+
+// #1466 ER A. The trusted owner samples the cut in the original receipt's writer
+// transaction. The single MVP author applies to every definition in that RCF1.
+// Missing author stays unknown. A missing cut refuses admission.
+struct Cut {
+    bool paused;
+    std::optional<std::string> author;
+};
+using Capture = std::function<std::optional<Cut>(const SqliteWorkSession &)>;
+
+// Same authority, live fence, proof, admission and completion rules as intake::submit.
+// On committed original support, persist custody (phase 0), pause as pending review,
+// and an immutable capture linked to the receipt's configuration and normalized facts.
+// Audit and duplicate attempts never enqueue credit. Exact replay does not resample,
+// advance or dispatch. After credit, verify the existing unit and return exact_replay.
+// No intake route may submit a marked original to OriginalApplicationService.
+[[nodiscard]] StorageError receive(intake::IntakeOwner &, intake::Selection, intake::Item, Capture,
+                                   intake::IntakeCompletion);
+
+// Drive once per writer turn until no unfinished intake remains (no attempt in the
+// committed result). Select by installation, phase and receipt, validating the owner
+// and current authority for the stored source. No redelivery required after restart.
+// 0 -> 1 commits evidence and CID. 1 -> 2 commits eligible capture, otherwise 1 -> 3
+// under review/evidence ownership. Only explicit authorized resolution can release a
+// blocker. Unknown writer outcomes publish no success and stop the chain.
+[[nodiscard]] StorageError advance(intake::IntakeOwner &, intake::IntakeCompletion);
+
+// Read only in the caller's session. The host handles open attempts and retries.
+// On a first pass recheck eligibility and claims, then commit the CID-subject bundle,
+// pass, checkpoint and 2 -> 4 together. Reconcile by receipt, CID and operation on
+// replay. Keep all existing receipt-only chains unchanged.
+class Arrivals final : public rules::ArrivalPort {
+  public:
+    // Borrow the current configuration for child admissions only. One bounded page
+    // of phase 2 in receipt order. Continue strictly after the last receipt via
+    // page_after, including past held work. A listing failure must not imply idle.
+    Arrivals(std::string installation, const rules::RootCapture &current, std::size_t page_size);
+    std::vector<rules::Arrival> pending(const SqliteWorkSession &) override;
+    [[nodiscard]] std::vector<rules::Arrival> page_after(const SqliteWorkSession &,
+                                                         core::ReceiptId);
+    // Original RCF1, author and facts only. Missing author -> none_resolves (C27).
+    // Decode Twitch branch facts through rule_input and add known common facts.
+    rules::Resolved resolve(const SqliteWorkSession &, core::ReceiptId) override;
+    std::optional<rules::RootCapture> in_force(const SqliteWorkSession &) override;
+};
+} // namespace subathon::server::rule_intake
