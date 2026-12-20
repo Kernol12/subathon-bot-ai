@@ -96,6 +96,7 @@ class CatalogWriterAccess final {
     // twitch963_v29_identity, #963's v29 step (twitch-management-audit-v1.md §7). Defined in
     // sqlite_writer.cpp.
     [[nodiscard]] static bool verified_v29(const SqliteWorkSession &);
+    [[nodiscard]] static bool verified_v30(const SqliteWorkSession &);
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);
 
