@@ -45,14 +45,17 @@ Program::project(const ApplicationStateSnapshot &head) {
     return clock_->project(head);
 }
 
-StorageError Program::enqueue(SqliteWriter::Work, SqliteWriter::WorkCompletion) {
-    return StorageError::not_open;
+StorageError Program::enqueue(SqliteWriter::Work work, SqliteWriter::WorkCompletion completion) {
+    if (stopping_)
+        return StorageError::shutting_down;
+    return writer_.enqueue_work(std::move(work), std::move(completion));
 }
 
 void Program::stop(std::function<void()> drained) {
+    // Close admission before cancelling the wake, even if cancellation calls back into us.
     stopping_ = true;
     clock_.reset();
-    // The writer closes admission synchronously and acknowledges removal on Qt main.
+    // The writer delivers accepted completions and removes its connection before drained.
     if (writer_.shutdown(std::move(drained)) != StorageError::none)
         qFatal("Server writer shutdown was not admitted");
 }
