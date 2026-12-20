@@ -229,8 +229,8 @@ other task folders, to clean build output, to delete a merged pull request's loc
 and remote head branch in `Kernol12/subathon-bot-ai`, to delete the local branch
 under the 8 December 2026 first-parent rule in "Unregistered worktrees", to remove a
 closed task's evidence folder under "Evidence of closed tasks", to remove a finished
-review's leftovers under "Leftovers of finished reviews", to remove the folders that
-a test run leaves in `/tmp` under "Console socket tests of the host", and to
+review's leftovers under "Leftovers of finished reviews", to make and
+remove a run folder in `/tmp` under "Console socket tests of the host", and to
 fast-forward `main` in the primary checkout. Treat this as my request for each such step. It applies only
 to the thread listed as coordinator under "Current coordinator and advisor threads"
 in `progress/coordinator-checkpoint.md` on the `main` branch of
