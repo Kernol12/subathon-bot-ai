@@ -39,6 +39,8 @@ LAYOUT = {
     "/etc/subathon": ["root", "root", "0755"],
     "/etc/subathon/server": ["root", "server", "0750"],
     CONF: ["root", "server", "0640"],
+    str(Path(RECORD).parent): ["server", "server", "0700"],
+    RECORD: ["server", "server", "0400"],
     KEYS: ["root", "server", "0750"],
     KEY: ["server", "server", "0400"],
     DATA: ["root", "server", "0750"],
@@ -73,12 +75,13 @@ def unit(name):
 
 class Site:
     """Use real lstat and modes. Project only account IDs, mounts and service access."""
-    def __init__(self, root):
+    def __init__(self, root, *, record="configuration=synthetic-launch\n"):
         self.root = root
         self.owners = {}
         self.mounts = {DATA, KEYS}
         self.read_only = set()
         files = {DB: "", CONF: (DEPLOY / "server.example.json").read_text(),
+                 RECORD: record,  # Only the placeholder and metadata are checked before exec.
                  KEY: "synthetic metadata marker".ljust(52, "."),
                  EDGE + "/edge.json": json.dumps(SETTINGS),
                  TLS + "/fullchain.pem": "chain", TLS + "/privkey.pem": "test only"}
@@ -101,6 +104,8 @@ class Site:
         return os.stat_result(info)
 
     def writable(self, role, path):
+        if str(path) == str(Path(RECORD).parent):  # ProtectSystem=strict covers /etc.
+            return False
         s = self.lstat(path)
         bit = 0o200 if s.st_uid == IDS[role] else 0o020 if s.st_gid == IDS[role] else 0o002
         return str(path) not in self.read_only and bool(s.st_mode & bit)
@@ -108,6 +113,7 @@ class Site:
     def check(self, role):
         return preflight.check(role, uid=IDS[role], gid=IDS[role], lstat=self.lstat,
                                mounted=lambda p: str(p) in self.mounts,
+                               open_record=lambda p, flags: os.open(self.path(p), flags),
                                writable=lambda p: self.writable(role, p))
 
     def snapshot(self):
@@ -160,7 +166,7 @@ class Layout(unittest.TestCase):
                 self.assertEqual(len(commands), 1, "one direct server command")
                 recorded = subprocess.check_output([sys.executable, "-B", "-c", recorder, *commands[0]],
                                                    cwd=root, env={}, timeout=5)
-                self.assertEqual(json.loads(recorded), SERVER)
+                self.assertEqual(json.loads(recorded), LINKED_SERVER)
 
     def test_N03(self):
         with tempfile.TemporaryDirectory() as root:
@@ -175,6 +181,8 @@ class Layout(unittest.TestCase):
                 site.read_only = {path}
                 self.assertIs(site.check(role), False, path)
             self.assertEqual(json.loads((NATIVE / "layout.json").read_text()), LAYOUT)
+            incomplete = Site(Path(root) / "incomplete", record="configuration=<required>\n")
+            self.assertIs(incomplete.check("server"), False)
 
     def test_N04(self):
         for defect in ("data mount", "key mount", "missing tree", "missing DB", "read-only state"):
@@ -191,7 +199,7 @@ class Layout(unittest.TestCase):
                 launches = []
                 accepted = site.check("server")
                 if accepted:
-                    launches.append(SERVER)
+                    launches.append(LINKED_SERVER)
                 self.assertIs(accepted, False, defect)
                 self.assertEqual(launches, [])
                 self.assertEqual(site.snapshot(), before)
@@ -225,7 +233,7 @@ class Layout(unittest.TestCase):
         self.assertEqual(sample["providers"],
                          {"streamelements": {"settlement_policy": "accept_provider_settlement"}})
         self.assertEqual(json.loads((NATIVE / "edge.example.json").read_text()), SETTINGS)
-        self.assertEqual(unit("-server.service")("ExecStart"), [SERVER])
+        self.assertEqual(unit("-server.service")("ExecStart"), [LINKED_SERVER])
         self.assertIs(edge_start.valid(SETTINGS, limits=LIMITS, isolated=True), True)
         for change in ({"authority": "timer.example:444"}, {"upstream": "203.0.113.1:18080"},
                        {"nofile": 255}, {"threads_max": 129}, {"extra": "unexpected"}):

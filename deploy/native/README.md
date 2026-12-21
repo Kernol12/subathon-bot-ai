@@ -3,9 +3,10 @@
 Target platform is Ubuntu 24.04 LTS on x86-64 with systemd, unified cgroups,
 procfs and Python 3.12 or newer at `/usr/bin/python3` (standard library only).
 **Keep public access closed.** The [server command](../README.md#linux-startup-example)
-omits `--deployment FILE`, so network sign-in is disabled.
-The component tests exercise the edge with a loopback stub. They do not verify
-systemd startup, host isolation, the application or a release installation.
+uses a protected deployment record to listen on the edge's private HTTP destination.
+**The production layout cannot start with the shipped files.** Complete the
+record and verify isolation, edge admission and application readiness before
+opening traffic.
 
 ## Provision the site while stopped
 
@@ -43,12 +44,41 @@ for each path. `server` and `edge` abbreviate those account and group names.
    Only the edge gets low-port bind capability. Its settings must match the unit
    limits of 4096 open files, 1 GiB and 128 tasks. The CPU quota is one CPU.
    The helper checks the service and parent slice in `system.slice`.
+6. Prepare the [deployment record](#deployment-record) while stopped. Install
+   it at `/etc/subathon/server/deployment/record`. Set the directory to 0700
+   and the file to 0400, both owned by `subathon-server:subathon-server`.
+   The unit keeps this directory read-only even for the server.
 
 Use real directories and single-link regular files. Keep ancestors protected,
 mounts stable and data outside the release, including through bind mounts.
 Preflight checks each role's visible metadata and write access before execution.
 On refusal it reports the first failed check and any affected path, without file contents.
-The server validates key contents. Neither helper creates missing site data.
+The server checks credential key contents only with a configured provider.
+Neither helper creates missing site data.
+
+## Deployment record
+
+Start with [deployment.example](deployment.example). Keep the field order and end
+every line with LF. The record must be a separate file of at most 12,288 bytes.
+Preflight refuses any remaining `<required>` marker. The server validates the
+complete record and its binding to this launch.
+
+- Set `installation_ref` to the lowercase hex encoding of the exact UTF-8 bytes of
+  the unit's `--installation` value. The example encodes `example`.
+- Set `authority` to the edge's DNS name and `upstream` to the same
+  `127.0.0.1:18080` as in `edge.json`. Keep `peer=127.0.0.1` for the proxy
+  connection. The public HTTPS bind address belongs in `edge.json`.
+- Use the two lowercase SHA-256 digests selected by the server build for
+  `artifact_sha256` and `profile_sha256`. They identify the server's HTTP
+  artifact and profile. Do not use the Caddy binary digest for either.
+
+Twelve fields are operator-supplied (source not yet defined). The numeric
+fields `installation`, `foundation`, `native_abi`, `native_artifact`, `profile`,
+`edge_artifact`, `edge_config`, `forwarding_grammar`, `logging`, `isolation`
+and `normalization` require positive decimal integers without leading zeros.
+The separate `configuration` label takes 1–128 ASCII letters, digits, dots,
+underscores or hyphens. Leave the site stopped until the values are available
+and verified. Never substitute synthetic test values.
 
 ## Isolation and readiness
 

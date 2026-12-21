@@ -28,13 +28,21 @@ executable. The credential option names a protected file. Never pass the key its
   --installation example
   --runtime-directory /run/subathon-server
   --credential-key /etc/subathon/keys/credential.key
+  --deployment /etc/subathon/server/deployment/record
 ```
 
-This is the deployment contract. The server accepts `--credential-key FILE` as
-the fifth option. The native Host reads the HTTPS origin and fixed HTTP port
-from a protected file supplied with `--deployment FILE`.
-Without that option, the Host uses ephemeral loopback ports. Network sign-in
-and remote owner setup stay disabled.
+The protected [deployment record](native/deployment.example) binds the installation
+to the HTTPS origin and the edge's private HTTP destination, `127.0.0.1:18080`.
+Without `--deployment FILE` the native Host uses ephemeral loopback ports and
+disables network sign-in and remote owner setup.
+
+**The production layout cannot start with the shipped files.** Preflight rejects
+any remaining `<required>` marker. Twelve fields are operator-supplied (source not yet defined).
+They are `installation`, `foundation`, `native_abi`, `native_artifact`, `profile`,
+`edge_artifact`, `edge_config`, `forwarding_grammar`, `logging`, `isolation`,
+`normalization` and `configuration`. The two SHA-256 fields must match the server
+build. **Keep public access closed** until you complete the
+[record, isolation and readiness checks](native/README.md#deployment-record).
 
 Reuse the same installation ID and database on restart. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
 

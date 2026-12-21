@@ -26,5 +26,5 @@ CapabilityBoundingSet=
 ReadWritePaths=/var/lib/subathon/state /var/lib/subathon/assets /run/subathon-server
 InaccessiblePaths=/etc/subathon/edge -/run/subathon-edge
 ExecStartPre=/usr/bin/python3 -B /opt/subathon/native/preflight.py server
-ExecStart=/opt/subathon/bin/subathon-server --configuration /etc/subathon/server/server.json --database /var/lib/subathon/state/store.sqlite --installation example --runtime-directory /run/subathon-server --credential-key /etc/subathon/keys/credential.key
+ExecStart=/opt/subathon/bin/subathon-server --configuration /etc/subathon/server/server.json --database /var/lib/subathon/state/store.sqlite --installation example --runtime-directory /run/subathon-server --credential-key /etc/subathon/keys/credential.key --deployment /etc/subathon/server/deployment/record
 Restart=no

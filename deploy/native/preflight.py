@@ -11,6 +11,7 @@ import sys
 RELEASE = Path("/opt/subathon")
 DATA = Path("/var/lib/subathon")
 KEYS = Path("/etc/subathon/keys")
+RECORD = Path("/etc/subathon/server/deployment/record")
 NETNS = Path("/run/subathon.netns")
 MOUNTINFO = Path("/proc/self/mountinfo")
 MANIFEST = Path(__file__).with_name("layout.json")
@@ -20,7 +21,7 @@ except (OSError, ValueError):
     raise SystemExit(f"native preflight refused: layout {MANIFEST}") from None
 
 
-def check(role, *, uid, gid, lstat, mounted, writable, report=None):
+def check(role, *, uid, gid, lstat, mounted, writable, report=None, open_record=os.open):
     """Return a bool. An optional reporter receives only the first predicate and path."""
     def fail(reason, path=None):
         if report is not None:
@@ -36,6 +37,7 @@ def check(role, *, uid, gid, lstat, mounted, writable, report=None):
             for path in (DATA, KEYS):
                 if not mounted(path):
                     return fail("mount", path)
+        files = {}
         for name, (owner, group, permissions) in LAYOUT.items():
             if group not in ("root", role):  # The other service's trees are masked.
                 continue
@@ -63,10 +65,32 @@ def check(role, *, uid, gid, lstat, mounted, writable, report=None):
                 return fail("file", path)
             elif entry.st_nlink != 1:
                 return fail("links", path)
+            else:
+                files[path] = entry
             if path == KEYS / "credential.key" and entry.st_size != 52:
                 return fail("size", path)
-            if writable(path) != (owner == role and bool(mode & 0o200)):
+            # The server owns the 0700 parent, but ProtectSystem=strict keeps /etc read-only.
+            can_write = owner == role and bool(mode & 0o200) and path != RECORD.parent
+            if writable(path) != can_write:
                 return fail("access", path)
+
+        if role == "server":
+            # Check every file before opening the record, including possible bind aliases.
+            path = RECORD
+            entry = files.get(path)
+            if entry is None or not 0 < entry.st_size <= 12288:
+                return fail("size", path)
+            if any(os.path.samestat(entry, other) for p, other in files.items() if p != path):
+                return fail("alias", path)
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
+            with os.fdopen(open_record(path, flags), "rb") as record:
+                if not os.path.samestat(entry, os.fstat(record.fileno())):
+                    return fail("changed", path)
+                data = record.read(entry.st_size + 1)
+            if len(data) != entry.st_size:
+                return fail("changed", path)
+            if b"<required>" in data:
+                return fail("placeholder", path)
         return True
     except OSError:
         return fail("lookup", path)
