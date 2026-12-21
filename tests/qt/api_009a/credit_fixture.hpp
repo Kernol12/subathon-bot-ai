@@ -538,6 +538,9 @@ struct Payment final : LiveFinancialRefundInputs, FinancialRefundAuthority {
         if (!observation)
             return {};
         auto m = sd::clock_head::decode_sas1(observation->advanced.envelope.document).value();
+        m.clock.configuration_ref = m.configuration;
+        m.clock.policy_revision_ref = m.policy;
+        m.clock.checked_head_token = m.basis ? *m.basis : h.token;
         return LiveFinancialRefundFacts{m.clock,
                                         c.file.timer.config,
                                         "pause",
