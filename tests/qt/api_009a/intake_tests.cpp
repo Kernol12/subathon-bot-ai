@@ -2,6 +2,9 @@
 #include "connector_intake_owner_p.hpp"
 #include "credit_fixture.hpp"
 #include "sqlite_receipt_read.hpp"
+#ifdef WRITER_PROFILE_889
+#include "program/writer_profile.hpp"
+#endif
 #include <subathon/server/streamelements_intake_profile.hpp>
 
 using namespace api009a4;
@@ -135,6 +138,17 @@ struct Providers final : twitch::HttpPort {
         require(c.follows(80000) && c.r.program->providers().is_open(), "acknowledged W1");
         if (wait)
             broadcaster.reset();
+        setup();
+        attach();
+    }
+#ifdef WRITER_PROFILE_889
+    struct BeforeStart {};
+    Providers(bool twitch, bool astro, BeforeStart)
+        : c(providerFile(twitch, astro), false), selected(int(twitch) + int(astro)) {
+        setup();
+    }
+#endif
+    void setup() {
         worker.moveToThread(&thread);
         thread.start();
         policy = {"I",
@@ -143,6 +157,8 @@ struct Providers final : twitch::HttpPort {
                   rs::ChainStoreLimits{},
                   [](auto use) { use(std::vector<unsigned char>(12, 'x')); },
                   [this](auto start) { authorize(start); }};
+    }
+    void attach() {
         ProviderIO io{[this](auto sink) {
                           (QThread::currentThread() == &thread ? twitchSink : astroSink) =
                               std::move(sink);
@@ -156,12 +172,16 @@ struct Providers final : twitch::HttpPort {
         intake = std::make_unique<Intake>(*c.r.program, io, policy);
         intake->enroll();
     }
-    ~Providers() {
+    void detach() {
         bool drained = false;
         intake->stop([&] { drained = true; });
         if (!QTest::qWaitFor([&] { return drained; }, 10000))
             qFatal("Intake did not drain");
         intake.reset();
+    }
+    ~Providers() {
+        if (intake)
+            detach();
         auto qt = QThread::currentThread();
         QMetaObject::invokeMethod(
             &worker, [&] { worker.moveToThread(qt); }, Qt::BlockingQueuedConnection);
@@ -591,5 +611,189 @@ class IntakeTests final : public QObject {
         });
     }
 };
+#ifdef WRITER_PROFILE_889
+namespace {
+// #889 QP is code-derived, not measured. Exercise the real handoff on an independently
+// pinned writer, including a second launch on the same started store.
+constexpr StorageLimits opening{136, 4096, 65536, 33554432, 8192, 33554432};
+
+void launchAt(Credit &c, StorageLimits writer) {
+    c.rules.reset();
+    c.r.stop();
+    require(c.r.launch(writer).status == Status::ready, "profile writer ready");
+}
+void qualified(Providers &p) {
+    p.policy.limits = production_chain_limits(*p.c.r.writer);
+    p.attach();
+}
+} // namespace
+
+class ProfileIntakeTests final : public QObject {
+    Q_OBJECT
+  private slots:
+    void init() { qt_test_support::fail_on_sql_warnings(); }
+
+    void I2_lanes_data() {
+        QTest::addColumn<bool>("tw");
+        QTest::addColumn<bool>("seLane");
+        QTest::newRow("twitch") << true << false;
+        QTest::newRow("astro") << false << true;
+        QTest::newRow("both") << true << true;
+    }
+    void I2_lanes() {
+        QFETCH(bool, tw);
+        QFETCH(bool, seLane);
+        row([&] {
+            Providers p(tw, seLane, Providers::BeforeStart{});
+            launchAt(p.c, opening);
+            if (tw)
+                p.broadcaster.reset();
+            qualified(p);
+            auto before = p.drive();
+            QVERIFY(before.state == IntakeState::waiting && !p.opens && !p.creates &&
+                    !p.c.r.count("subathon_intake_sources"));
+            p.c.begin();
+            if (tw) {
+                auto waiting = p.drive();
+                QVERIFY(waiting.state == IntakeState::waiting &&
+                        waiting.reason == IntakeReason::missing_identity && !p.opens &&
+                        !p.c.r.count("subathon_intake_sources"));
+                p.broadcaster = "1001";
+            }
+            QVERIFY(p.activate());
+            if (seLane)
+                QVERIFY(p.ack() && p.final(tip(), 1, Verdict::recorded) && p.audit(1));
+            if (!tw)
+                return;
+            const auto source = p.intake->status().lanes->twitch->active;
+            auto first = receive(p, source, cheer());
+            QVERIFY(first.intake && first.intake->result &&
+                    first.intake->result->status == ci::IntakeStatus::committed);
+            p.drive();
+            auto once = [&] {
+                return p.c.follows(85000) && p.c.r.count("subathon_receipts") == 1 + int(seLane) &&
+                       p.c.r.count("subathon_contributions") == 1 &&
+                       p.c.r.count("subathon_app_effects") == 1;
+            };
+            QVERIFY(once());
+            const auto effect = p.c.r.inspect("SELECT * FROM subathon_app_effects");
+            auto replay = receive(p, source, cheer());
+            QVERIFY(replay.intake && replay.intake->result &&
+                    replay.intake->result->status == ci::IntakeStatus::exact_replay);
+            p.drive();
+            QVERIFY(once() && p.c.r.inspect("SELECT * FROM subathon_app_effects") == effect);
+            p.detach();
+            launchAt(p.c, opening);
+            p.opens = 0;
+            qualified(p);
+            QVERIFY(p.activate() && once() &&
+                    p.c.r.inspect("SELECT * FROM subathon_app_effects") == effect);
+        });
+    }
+
+    void I2_authority_data() {
+        QTest::addColumn<bool>("changed");
+        QTest::newRow("changed-cohort") << true;
+        QTest::newRow("disabled-owner") << false;
+    }
+    void I2_authority() {
+        QFETCH(bool, changed);
+        row([&] {
+            Providers p(true, true, Providers::BeforeStart{});
+            launchAt(p.c, opening);
+            p.c.begin();
+            qualified(p);
+            QVERIFY(p.activate());
+            if (changed)
+                p.broadcaster = "1002";
+            else
+                p.c.work([](auto &s) {
+                    (void)s.execute({"UPDATE subathon_accounts SET application_access_enabled=0 "
+                                     "WHERE account_ref=X'41'", {}});
+                });
+            auto result = p.drive();
+            QCOMPARE(result.state, IntakeState::refused);
+            QCOMPARE(result.reason, changed ? IntakeReason::source_changed : IntakeReason::authority);
+            QVERIFY(!p.c.r.count("subathon_receipts") && p.c.follows(80000));
+        });
+    }
+
+    void I3_restart_data() {
+        QTest::addColumn<bool>("held");
+        QTest::addColumn<bool>("undersized");
+        QTest::newRow("receipt") << false << false;
+        QTest::newRow("hold") << true << false;
+        QTest::newRow("short-before-rules") << false << true;
+    }
+    void I3_restart() {
+        QFETCH(bool, held);
+        QFETCH(bool, undersized);
+        row([&] {
+            std::optional<bool> settledAtConnect;
+            Providers p(true, false, Providers::BeforeStart{});
+            p.c.begin();
+            {
+                Cheer lane(p.c);
+                p.policy.enrollment = IntakePolicy::Enrollment{
+                    lane.cfg, lane.reg.registry_revision, "activation"};
+                if (held)
+                    missingAuthor(lane);
+                else
+                    QCOMPARE(lane.receive(), ci::IntakeStatus::committed);
+            }
+            auto phase = [&] { return p.c.r.inspect("SELECT phase FROM subathon_rule_intake"); };
+            const SqlRows pending{{held ? 2 : 0}};
+            QCOMPARE(phase(), pending);
+            auto writer = opening;
+            if (undersized)
+                --writer.statements_per_batch;
+            launchAt(p.c, writer);
+            QVERIFY(p.c.r.program->providers().is_open() && p.c.follows(80000));
+            const auto before = p.c.r.image();
+            // This handoff runs on Qt before creating the Twitch driver. Observe only
+            // committed state through a separate reader, before the first connection.
+            p.policy.on_authorization_thread = [&](auto start) {
+                if (!settledAtConnect)
+                    settledAtConnect = phase() == SqlRows{{held ? 2 : 4}} &&
+                                       p.c.r.count("subathon_app_effects") == (held ? 0 : 1);
+                p.authorize(std::move(start));
+            };
+            if (undersized)
+                p.attach(); // Supply the chain directly to exercise Intake's own guard.
+            else
+                qualified(p);
+            auto result = p.drive();
+            if (undersized) {
+                QVERIFY(result.state == IntakeState::refused && result.reason == IntakeReason::limits &&
+                        !result.lanes && !result.review && !settledAtConnect && !p.opens &&
+                        p.c.r.image() == before);
+                return;
+            }
+            QCOMPARE(result.state, held ? IntakeState::held : IntakeState::committed);
+            QVERIFY(settledAtConnect.value_or(false) &&
+                    QTest::qWaitFor([&] { return p.opens == 1; }, 5000));
+            for (int pass = 0; pass < 2; ++pass) {
+                QVERIFY(result.review && result.review->held);
+                const auto &holds = *result.review->held;
+                if (held) {
+                    QVERIFY(holds.size() == 1 && holds.front().receipt == core::ReceiptId{1} &&
+                            holds.front().reason == rs::HoldReason::no_root_capture &&
+                            phase() == pending && p.c.follows(80000) &&
+                            !p.c.r.count("subathon_app_operations"));
+                } else {
+                    QVERIFY(holds.empty() && phase() == SqlRows{{4}} && p.c.follows(85000) &&
+                            p.c.r.count("subathon_receipts") == 1 &&
+                            p.c.r.count("subathon_contributions") == 1 &&
+                            p.c.r.count("subathon_app_effects") == 1);
+                }
+                if (!pass)
+                    result = p.drive();
+            }
+        });
+    }
+};
+QTEST_GUILESS_MAIN(ProfileIntakeTests)
+#else
 QTEST_GUILESS_MAIN(IntakeTests)
+#endif
 #include "intake_tests.moc"

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../support/credential_key_fixture.hpp"
 #include "assembly_fixture.hpp"
+#include <QLocalSocket>
+#include <algorithm>
 #include <sys/inotify.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 using namespace assembly;
 namespace {
@@ -20,13 +24,29 @@ bool issued(AssemblyRig &r, const AssemblyRig::Reply &reply) {
                    "code_expires_utc_ms-code_issued_utc_ms=900000") == 1 &&
            r.audit("setup_code_issued") == 1;
 }
-bool noProviders(AssemblyRig &r) {
-    return !QFileInfo::exists(QDir(r.run).filePath("twitch.sock")) &&
-           !QFileInfo::exists(QDir(r.run).filePath("streamelements.sock")) &&
-           !r.count("subathon_provider_credentials") &&
+bool noProviderWork(AssemblyRig &r) {
+    return !r.count("subathon_provider_credentials") &&
            !r.count("subathon_twitch_management_audit") && !r.count("subathon_intake_sources") &&
            !r.count("subathon_receipts") && !r.count("subathon_contributions") &&
            !r.count("subathon_app_effects");
+}
+bool noProviders(AssemblyRig &r) {
+    return !QFileInfo::exists(QDir(r.run).filePath("twitch.sock")) &&
+           !QFileInfo::exists(QDir(r.run).filePath("streamelements.sock")) && noProviderWork(r);
+}
+bool consolesOnly(AssemblyRig &r) {
+    for (auto name : {"twitch.sock", "streamelements.sock"}) {
+        const auto path = QDir(r.run).filePath(name);
+        struct stat st{};
+        if (::lstat(QFile::encodeName(path).constData(), &st) || !S_ISSOCK(st.st_mode) ||
+            st.st_uid != ::geteuid() || (st.st_mode & 0077))
+            return false;
+        QLocalSocket socket;
+        socket.connectToServer(path);
+        if (!socket.waitForConnected(5000))
+            return false;
+    }
+    return noProviderWork(r);
 }
 const auto offer = R"({"supported_versions":["api.v1"],"required_capabilities":[]})"sv;
 } // namespace
@@ -134,6 +154,7 @@ class AssemblyTests final : public QObject {
                  "IE C8: expected only unavailable without a server");
     }
 
+    // #889 (889.5) retains the selector. Both consoles now open, without any grant or intake.
     void F08_unqualified() {
         AssemblyRig r;
         r.configure();
@@ -144,15 +165,16 @@ class AssemblyTests final : public QObject {
         QVERIFY(std::holds_alternative<subathon::server::CredentialKey>(
             credential_test_support::provision_path(key)));
         QVERIFY(r.boot(true, QFile::decodeName(key)));
-        QVERIFY(r.diagnostics.split('\n').contains(
-            "providers.unavailable (resource limits unqualified)"));
-        QVERIFY(noProviders(r));
+        QVERIFY(std::ranges::none_of(r.diagnostics.split('\n'), [](const auto &line) {
+            return line.startsWith("providers.unavailable");
+        }));
+        QVERIFY(consolesOnly(r));
         QVERIFY(
             r.wire(post("/api/v1/negotiate", offer)).bytes ==
             ok_reply(
                 R"({"selected_version":"api.v1","capabilities":["api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1"]})"));
         QVERIFY(r.libraryOwner() && r.signIn() && r.startTimer());
-        QVERIFY(r.mainTime(false) > 0 && noProviders(r));
+        QVERIFY(r.mainTime(false) > 0 && consolesOnly(r));
         QVERIFY(r.shutdown());
         QVERIFY(noProviders(r));
     }
