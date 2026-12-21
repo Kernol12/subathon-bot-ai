@@ -2023,6 +2023,7 @@ jobs:
         run: |
           sudo systemctl status --no-pager subathon-edge.service subathon-server.service || true
           sudo journalctl -b --no-pager -o short-precise -u subathon-edge.service -u subathon-server.service || true
+          stat -c '%n %u:%g %a %F' / /opt /opt/subathon /etc /run || true
   # The bounded successor serves native44/foundation and the host consumers.
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
