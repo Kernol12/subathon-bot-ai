@@ -1991,7 +1991,10 @@ jobs:
           artifact="$(sha256sum "$sdk/dependency-build.json")"
           profile="$(sha256sum "$sdk/share/subathon-bounded-http-foundation/manifest.json")"
           export ARTIFACT_SHA256="${artifact%% *}" PROFILE_SHA256="${profile%% *}"
-          count="$(ctest --preset api-host-native-debug -N -L '^deployment-001-assembled$' | sed -n 's/^Total Tests: //p')"
+          assembled=build/deployment-001-assembled
+          cmake -S tests/deployment_001 -B "$assembled" \
+            -DSUBATHON_BUILD_DEPLOYMENT_001_ASSEMBLED_TESTS=ON
+          count="$(ctest --test-dir "$assembled" -N -L '^deployment-001-assembled$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 3 || { echo "Expected exactly 3 assembled tests, found $count"; exit 1; }
 
           for account in subathon-server subathon-edge; do
@@ -2014,7 +2017,7 @@ jobs:
             | sudo tee "$dropin/runtime.conf" >/dev/null
           sudo systemctl daemon-reload
           sudo --preserve-env=GITHUB_ACTIONS,GITHUB_JOB,RUNNER_ENVIRONMENT,ARTIFACT_SHA256,PROFILE_SHA256 \
-            "$(command -v ctest)" --preset api-host-native-debug -L '^deployment-001-assembled$' --no-tests=error --output-on-failure
+            "$(command -v ctest)" --test-dir "$assembled" -L '^deployment-001-assembled$' --no-tests=error --output-on-failure
   # The bounded successor serves native44/foundation and the host consumers.
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
