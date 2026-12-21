@@ -26,4 +26,16 @@ subathon-server --configuration ./server.json --database ./state/store.sqlite \
 
 Supply all four arguments explicitly. The file option is fixed. The other option names and paths are provisional pending #509. Reuse the same installation ID and database on restart. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
 
+### Initial owner setup with the native Host
+
+While the server is running, use the same system account and replace `DIR` with the runtime directory passed to that server.
+
+```sh
+subathon-server issue-setup-code --runtime-directory DIR
+```
+
+The command reads no password. On success it prints the single-use setup code and its UTC expiry to standard output and exits with status 0. The code expires after 15 minutes. Issuing another code invalidates the previous one. A refusal prints `owner exists`, `busy` or `unavailable`. The command exits with a nonzero status if it cannot issue a code.
+
+### Build without the native Host
+
 This build can write to the database, including a Freeze checkpoint on restart. It has no HTTP host or signal handling yet (#1467). After successful local startup it reports `host.unavailable`, drains and closes the writer, and exits with a nonzero status.
