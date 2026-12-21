@@ -2,6 +2,7 @@
 // DESKTOP-001. A synthetic HTTP/1.1 peer on the test thread, driven by the transport's
 // nested event loop. Each connection carries one request and one complete reply.
 #include "desktop_client_fake_server.hpp"
+#include "desktop_timer_view_fixture.hpp"
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
 #include "subathon/desktop/owner_setup_model.hpp"
@@ -82,6 +83,23 @@ class Peer : public QTcpServer {
     }
 };
 
+// Peer stores lowercased field names and retains every occurrence. Never print
+// the recorded request or a credential in an assertion diagnostic.
+bool protectedEnvelope(const Request &r, const QByteArray &line, quint16 port) {
+    if (r.line != line || r.fields.values("authorization") != QByteArrayList{timerAuthorization()} ||
+        r.fields.values("host") != QByteArrayList{"127.0.0.1:" + QByteArray::number(port)})
+        return false;
+    const QRegularExpression conditional(QRegularExpression::anchoredPattern("if-.*"));
+    for (const auto &key : r.fields.keys()) {
+        if (key == "cookie" || key == "origin" || key == "x-subathon-csrf" || key == "range" ||
+            conditional.match(QString::fromLatin1(key)).hasMatch())
+            return false;
+    }
+    if (line == "GET /api/v1/timer HTTP/1.1")
+        return r.body.isEmpty() && r.fields.values("content-type").isEmpty();
+    return r.fields.values("content-type") == QByteArrayList{"application/json"};
+}
+
 void checkPost(const Request &request, const QByteArray &path) {
     QCOMPARE(request.line, "POST " + path + " HTTP/1.1");
     const QByteArrayList json{"application/json"};
@@ -118,6 +136,60 @@ class DesktopTransportTests : public QObject {
     Q_OBJECT
 
   private slots:
+    void T19_protectedTimerRequests() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {timerCapabilities(), loginSuccess(), ready(), disposition("started"),
+                        active(), disposition("applied"), paused(), disposition("applied"), resumed()};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        auto *timer = desktop.timerView();
+        QVERIFY(timer && timer->visible());
+        QTRY_VERIFY(timer->canStart());
+        timer->start();
+        QTRY_VERIFY(timer->canPause());
+        timer->pause();
+        QTRY_VERIFY(timer->canResume());
+        timer->resume();
+        QTRY_VERIFY(timer->canPause());
+
+        const auto port = peer.serverPort();
+        const auto &calls = peer.requests;
+        QCOMPARE(calls.size(), 9);
+        const QByteArray get = "GET /api/v1/timer HTTP/1.1";
+        const QByteArray manual = "POST /api/v1/timer/manual-pause HTTP/1.1";
+        for (int i : {2, 4, 6, 8})
+            QVERIFY(protectedEnvelope(calls[i], get, port));
+        QVERIFY(protectedEnvelope(calls[3], "POST /api/v1/timer/start HTTP/1.1", port));
+        QVERIFY(protectedEnvelope(calls[5], manual, port));
+        QVERIFY(protectedEnvelope(calls[7], manual, port));
+        const auto startId = operationId(calls[3].body);
+        const auto pauseId = operationId(calls[5].body, true);
+        const auto resumeId = operationId(calls[7].body, false);
+        QVERIFY(!startId.isEmpty() && !pauseId.isEmpty() && !resumeId.isEmpty());
+        QVERIFY(startId != pauseId && startId != resumeId && pauseId != resumeId);
+
+        // Negative controls on copies only. Nothing here goes back to the peer.
+        for (const auto &line : {"GET /api/v1/timer/ HTTP/1.1", "GET /api/v1/timers HTTP/1.1"}) {
+            auto other = calls[2];
+            other.line = line;
+            QVERIFY(!protectedEnvelope(other, get, port));
+        }
+        auto other = calls[2];
+        other.fields.insert("authorization", timerAuthorization());
+        QVERIFY(!protectedEnvelope(other, get, port));
+        other = calls[2];
+        other.fields.replace("authorization", timerAuthorization().toLower());
+        QVERIFY(!protectedEnvelope(other, get, port));
+        QVERIFY(operationId(R"({"operation_id":"01","paused":"false"})", false).isEmpty());
+        QVERIFY(operationId(R"({"operation_id":"01","extra":0})").isEmpty());
+        QVERIFY(operationId(R"({"operation_id":"01","operation_id":"01"})").isEmpty());
+        for (const auto &hex : {"", "0", "AB", "01z0", "01\n"})
+            QVERIFY(operationId(QJsonDocument(QJsonObject{{"operation_id", hex}}).toJson()).isEmpty());
+    }
+
     void D13_destroyDuringLogin() {
         FakeServer server;
         FakeClock clock;

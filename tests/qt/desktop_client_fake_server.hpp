@@ -123,6 +123,8 @@ class FakeServer : public NegotiateTransport {
 // Manually advanced clock: advance() fires the pending callback once its due time is reached.
 class FakeClock : public Clock {
   public:
+    std::chrono::milliseconds now() const { return now_; }
+    bool scheduled() const { return static_cast<bool>(pending_); }
     void singleShot(std::chrono::milliseconds delay, std::function<void()> callback) override {
         due_ = now_ + delay;
         pending_ = std::move(callback);

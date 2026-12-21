@@ -452,6 +452,181 @@
         "text": "Bitte eine gültige Serveradresse eingeben. Für entfernte Server HTTPS verwenden."
       }
     },
+    "timer.action.pause": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Pausieren"
+      }
+    },
+    "timer.action.resume": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fortsetzen"
+      }
+    },
+    "timer.action.retry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erneut versuchen"
+      }
+    },
+    "timer.action.start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Starten"
+      }
+    },
+    "timer.command.already_started": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Timer war bereits gestartet."
+      }
+    },
+    "timer.command.applied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Manuelle Pause aktualisiert."
+      }
+    },
+    "timer.command.deadline_reached": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Startfrist für den Timer ist abgelaufen."
+      }
+    },
+    "timer.command.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Du darfst den Timer nicht ändern."
+      }
+    },
+    "timer.command.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Timerbefehl ist fehlgeschlagen."
+      }
+    },
+    "timer.command.finished": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Timer ist bereits abgelaufen."
+      }
+    },
+    "timer.command.not_started": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Timer wurde noch nicht gestartet."
+      }
+    },
+    "timer.command.started": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer gestartet."
+      }
+    },
+    "timer.command.unchanged": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Manuelle Pause unverändert."
+      }
+    },
+    "timer.command.unconfirmed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Befehlsausgang unbestätigt."
+      }
+    },
+    "timer.error.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Du darfst den Timer nicht sehen."
+      }
+    },
+    "timer.error.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Timerantwort konnte nicht gelesen werden."
+      }
+    },
+    "timer.error.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer nicht verfügbar."
+      }
+    },
+    "timer.phase.grace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nachfrist"
+      }
+    },
+    "timer.phase.main": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Hauptzeit"
+      }
+    },
+    "timer.reason.designated_client_disconnected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verbindung zum festgelegten Client getrennt"
+      }
+    },
+    "timer.reason.manual": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Manuelle Pause"
+      }
+    },
+    "timer.reason.recovery_review": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfung der Wiederherstellung ausstehend"
+      }
+    },
+    "timer.reason.schedule": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geplante Pause"
+      }
+    },
+    "timer.reason.stream_offline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Stream offline"
+      }
+    },
+    "timer.reason.stream_status_unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Streamstatus unbekannt"
+      }
+    },
     "timer.remaining": {
       "parameters": {
         "duration": "text"
@@ -459,6 +634,48 @@
       "plural": null,
       "forms": {
         "text": "Verbleibend: {duration}"
+      }
+    },
+    "timer.status.awaiting_confirmation": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Warten auf Bestätigung des Endes"
+      }
+    },
+    "timer.status.finished": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Beendet"
+      }
+    },
+    "timer.status.grace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "In der Nachfrist"
+      }
+    },
+    "timer.status.paused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Pausiert"
+      }
+    },
+    "timer.status.ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bereit"
+      }
+    },
+    "timer.status.running": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Läuft"
       }
     }
   }

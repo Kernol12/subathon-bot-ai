@@ -6,6 +6,8 @@
 #include "subathon/desktop/login_model.hpp"
 #include "subathon/desktop/owner_setup_model.hpp"
 
+#include "subathon/desktop/timer_view_model.hpp"
+
 #include <memory>
 
 class QQmlApplicationEngine;
@@ -16,6 +18,7 @@ namespace subathon::desktop {
 class DesktopApplication final : public QObject {
     Q_OBJECT
     Q_PROPERTY(ConnectionModel *connection READ connection NOTIFY modelsChanged)
+    Q_PROPERTY(TimerViewModel *timerView READ timerView NOTIFY modelsChanged)
     Q_PROPERTY(LoginModel *login READ login NOTIFY modelsChanged)
     Q_PROPERTY(OwnerSetupModel *ownerSetup READ ownerSetup NOTIFY modelsChanged)
 
@@ -28,6 +31,7 @@ class DesktopApplication final : public QObject {
     // False rejects the address before sending anything. An accepted address starts negotiation.
     Q_INVOKABLE bool connectToServer(const QString &address);
     ConnectionModel *connection() const;
+    TimerViewModel *timerView() const;
     LoginModel *login() const;
     // Offered next to login on the same connection (#1187).
     OwnerSetupModel *ownerSetup() const;

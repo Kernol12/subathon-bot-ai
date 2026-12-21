@@ -9,6 +9,7 @@ Window {
     property var language: null
     property var connection: desktop ? desktop.connection : null
     property var login: desktop ? desktop.login : null
+    property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
 
     readonly property bool dark: appearance !== null && appearance.dark
@@ -63,6 +64,9 @@ Window {
                 connection: window.connection
                 login: window.login
                 ownerSetup: window.ownerSetup
+            }
+            TimerView {
+                model: window.timerView
             }
         }
     }
