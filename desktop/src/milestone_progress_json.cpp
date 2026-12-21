@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "milestone_progress_json.hpp"
+#include "http_json.hpp"
+
+#include <QJsonArray>
+#include <QSet>
+
+#include <algorithm>
+
+namespace subathon::desktop::milestone_json {
+namespace {
+using namespace http_json;
+
+bool validRef(const QString &hex) {
+    return !hex.isEmpty() && hex.size() <= 512 && hex.size() % 2 == 0 &&
+           std::all_of(hex.begin(), hex.end(), [](QChar c) {
+               return (c >= u'0' && c <= u'9') || (c >= u'a' && c <= u'f');
+           });
+}
+
+std::optional<qint64> signedValue(const QJsonValue &value) {
+    const auto text = value.toString();
+    bool ok = false;
+    const auto number = text.toLongLong(&ok);
+    if (!ok || QString::number(number) != text)
+        return std::nullopt;
+    return number;
+}
+
+std::optional<quint64> distance(const QJsonValue &value) {
+    const auto text = value.toString();
+    bool ok = false;
+    const auto number = text.toULongLong(&ok);
+    if (!ok || QString::number(number) != text)
+        return std::nullopt;
+    return number;
+}
+
+// Subtract only ordered operands. Their difference fits even across the signed extremes.
+quint64 gap(qint64 high, qint64 low) {
+    return static_cast<quint64>(high) - static_cast<quint64>(low);
+}
+
+QString points(quint64 magnitude, const QLocale &locale) {
+    return QString::number(magnitude / 1000000) + locale.decimalPoint() +
+           QString::number(magnitude % 1000000).rightJustified(6, '0');
+}
+
+QString signedPoints(qint64 value, const QLocale &locale) {
+    return value < 0 ? "-" + points(gap(0, value), locale)
+                     : points(static_cast<quint64>(value), locale);
+}
+
+// Long division for a proper fraction. Add the remainder ten times modulo the
+// denominator so neither the scale nor the rounding comparison can overflow.
+MilestoneFill fill(quint64 numerator, quint64 denominator) {
+    auto remainder = numerator;
+    int units = 0;
+    int percent = 0;
+    for (int place = 1; place <= 6; ++place) {
+        const auto add = remainder;
+        remainder = 0;
+        units *= 10;
+        for (int i = 0; i < 10; ++i) {
+            if (remainder >= denominator - add) {
+                remainder -= denominator - add;
+                ++units;
+            } else {
+                remainder += add;
+            }
+        }
+        if (place == 2) {
+            percent = units;
+            const auto complement = denominator - remainder;
+            if (remainder > complement || (remainder == complement && percent % 2))
+                ++percent;
+        }
+    }
+    return {numerator, denominator, units, QString::number(percent) + "%"};
+}
+} // namespace
+
+std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &locale) {
+    if (reply.status != 200 || reply.body.size() > 65536 ||
+        !hasExactlyOne(reply, "content-type", "application/json", Qt::CaseInsensitive))
+        return std::nullopt;
+    const auto body = strictObject(reply.body);
+    if (!body ||
+        !hasExactMembers(*body, {"track_ref", "score_micro_points", "milestones", "completed_count",
+                                 "deficit_micro_points", "remaining_micro_points", "interval"}) ||
+        !validRef(body->value("track_ref").toString()) || !body->value("milestones").isArray())
+        return std::nullopt;
+
+    const auto entries = body->value("milestones").toArray();
+    const auto score = signedValue(body->value("score_micro_points"));
+    const auto count = distance(body->value("completed_count"));
+    const auto deficit = distance(body->value("deficit_micro_points"));
+    if (!score || !count || !deficit || entries.size() > 64 ||
+        *count > static_cast<quint64>(entries.size()))
+        return std::nullopt;
+
+    QSet<QString> refs;
+    QList<qint64> targets;
+    for (const auto &entry : entries) {
+        const auto object = entry.toObject();
+        const auto ref = object.value("milestone_ref").toString();
+        const auto target = signedValue(object.value("target_micro_points"));
+        if (!hasExactMembers(object, {"milestone_ref", "target_micro_points"}) || !validRef(ref) ||
+            refs.contains(ref) || !target || (!targets.isEmpty() && *target <= targets.last()))
+            return std::nullopt;
+        refs.insert(ref);
+        targets.append(*target);
+    }
+
+    // The server owns the prefix. Check its projection identities without advancing it.
+    const auto k = static_cast<qsizetype>(*count);
+    const bool hasNext = k < targets.size();
+    const auto remaining = body->value("remaining_micro_points");
+    const auto interval = body->value("interval");
+    MilestoneDisplay result;
+    result.score = signedPoints(*score, locale);
+    result.count = QString::number(k) + "/" + QString::number(targets.size());
+    if (*deficit != (k && targets[k - 1] > *score ? gap(targets[k - 1], *score) : 0))
+        return std::nullopt;
+    if (*deficit)
+        result.deficit = points(*deficit, locale);
+    if (k)
+        result.previous = signedPoints(targets[k - 1], locale);
+    if (hasNext) {
+        const auto left = distance(remaining);
+        if (!left || targets[k] <= *score || *left != gap(targets[k], *score))
+            return std::nullopt;
+        result.next = signedPoints(targets[k], locale);
+        result.remaining = points(*left, locale);
+    } else if (!remaining.isNull()) {
+        return std::nullopt;
+    }
+
+    if (k && hasNext) {
+        const auto data = interval.toObject();
+        const auto earned = distance(data.value("earned_micro_points"));
+        const auto span = distance(data.value("span_micro_points"));
+        if (!hasExactMembers(data, {"earned_micro_points", "span_micro_points"}) || !earned ||
+            !span || *earned >= *span || *span != gap(targets[k], targets[k - 1]) ||
+            *earned != (*score > targets[k - 1] ? gap(*score, targets[k - 1]) : 0))
+            return std::nullopt;
+        result.positionId = "scene.track.position.between_targets";
+        result.fill = fill(*earned, *span);
+    } else if (!interval.isNull()) {
+        return std::nullopt;
+    } else if (hasNext) {
+        result.positionId = "scene.track.position.before_first";
+        // Decision DO applies to display only. The wire interval remains absent.
+        if (targets.first() > 0)
+            result.fill = fill(*score > 0 ? gap(*score, 0) : 0, gap(targets.first(), 0));
+    } else {
+        result.positionId = k ? "scene.track.position.all_completed" : "scene.track.position.empty";
+    }
+    return result;
+}
+
+} // namespace subathon::desktop::milestone_json

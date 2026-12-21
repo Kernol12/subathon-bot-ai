@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "subathon/desktop/milestone_view_model.hpp"
+#include "http_json.hpp"
+#include "milestone_progress_json.hpp"
+
+#include <QPointer>
+
+#include <algorithm>
+
+namespace subathon::desktop {
+using namespace std::chrono_literals;
+
+MilestoneViewModel::MilestoneViewModel(Clock &wake, std::function<Time()> now)
+    : wake_(wake), now_(std::move(now)) {}
+
+MilestoneViewModel::~MilestoneViewModel() { cancel(); }
+
+void MilestoneViewModel::bind(ConnectionModel &connection, LoginModel &login,
+                              MilestoneTransport &transport) {
+    detach();
+    connection_ = &connection;
+    login_ = &login;
+    transport_ = &transport;
+    // Login forwards each connection change, including renegotiation.
+    connect(login_, &LoginModel::changed, this, &MilestoneViewModel::sessionChanged);
+    sessionChanged();
+}
+
+void MilestoneViewModel::cancel() {
+    ++generation_;
+    wake_.cancel();
+    if (std::exchange(pending_, false))
+        transport_->cancelProgress();
+}
+
+void MilestoneViewModel::detach() {
+    if (!login_)
+        return;
+    disconnect(login_, nullptr, this, nullptr);
+    cancel();
+    login_ = nullptr;
+    connection_ = nullptr;
+    transport_ = nullptr;
+    visible_ = connected_ = false;
+    sample_.reset();
+    status_.clear();
+    emit changed();
+}
+
+void MilestoneViewModel::sessionChanged() {
+    const bool signedIn = login_->state() == LoginModel::State::SignedIn;
+    if (signedIn && connection_->hasCapability("api.milestone-progress.v1")) {
+        if (connected_)
+            return;
+        connected_ = visible_ = true;
+        if (!sample_)
+            status_ = "milestone.loading";
+        nextPoll_ = now_();
+    } else {
+        if (!visible_)
+            return;
+        cancel();
+        connected_ = false;
+        const auto state = connection_->state();
+        visible_ = signedIn &&
+                   (state == ConnectionState::Reconnecting || state == ConnectionState::Offline);
+        if (!visible_) {
+            sample_.reset();
+            status_.clear();
+        } else if (!sample_) {
+            status_ = "milestone.unavailable";
+        }
+    }
+    update();
+}
+
+void MilestoneViewModel::update() {
+    const auto now = now_();
+    if (sample_ && now >= expires_) {
+        sample_.reset();
+        status_ = "milestone.unavailable";
+    }
+    const bool dispatch = connected_ && !pending_ && now >= nextPoll_;
+    if (dispatch) {
+        ++generation_;
+        pending_ = true;
+        nextPoll_ = now + 1s;
+    }
+
+    // An outstanding request or a disconnected session still needs the expiry wake.
+    std::optional<Time> due;
+    if (connected_ && !pending_)
+        due = nextPoll_;
+    if (sample_)
+        due = std::min(due.value_or(expires_), expires_);
+    wake_.cancel();
+    const auto generation = generation_;
+    QPointer<MilestoneViewModel> self(this);
+    if (due) {
+        wake_.singleShot(*due - now, [self, generation] {
+            if (self && self->generation_ == generation)
+                self->update();
+        });
+    }
+    emit changed();
+    if (!dispatch || !self || generation != generation_)
+        return;
+    const auto authorization = login_->authorizationValue();
+    if (authorization.isEmpty())
+        return login_->invalidateSession();
+    transport_->readProgress(authorization, [self, generation](TransportResult result) {
+        if (self && self->generation_ == generation && self->pending_)
+            self->complete(result);
+    });
+}
+
+void MilestoneViewModel::complete(const TransportResult &result) {
+    pending_ = false;
+    const auto *reply = std::get_if<HttpReply>(&result);
+    if (!reply)
+        return connection_->transportLost();
+    if (reply->status == 401)
+        return login_->invalidateSession();
+
+    const auto received = now_();
+    if (received >= nextPoll_)
+        nextPoll_ = received + 1s;
+    sample_ = milestone_json::decode(*reply, QLocale());
+    if (sample_) {
+        expires_ = received + 3001ms;
+        status_.clear();
+    } else if (reply->status == 403) {
+        status_ = "milestone.denied";
+    } else if (reply->status == 503 &&
+               http_json::hasExactlyOne(*reply, "content-type", "application/json",
+                                        Qt::CaseInsensitive) &&
+               http_json::failureCode(*reply) == u"unavailable") {
+        status_ = "milestone.unavailable";
+    } else {
+        status_ = "milestone.protocol";
+    }
+    update();
+}
+
+QString MilestoneViewModel::statusId() const {
+    return sample_ && now_() >= expires_ ? QStringLiteral("milestone.unavailable") : status_;
+}
+
+std::optional<MilestoneDisplay> MilestoneViewModel::view() const {
+    return sample_ && now_() < expires_ ? sample_ : std::nullopt;
+}
+
+QVariantMap MilestoneViewModel::display() const {
+    const auto value = view();
+    if (!value)
+        return {};
+    // Keep full-width quantities native. QML only receives text and bounded fill units.
+    QVariantMap fields{
+        {"positionId", value->positionId}, {"score", value->score}, {"count", value->count},
+        {"previous", value->previous},     {"next", value->next},   {"remaining", value->remaining},
+        {"deficit", value->deficit}};
+    if (value->fill) {
+        fields.insert("fill", value->fill->fillMillionths);
+        fields.insert("percent", value->fill->percent);
+    }
+    return fields;
+}
+
+} // namespace subathon::desktop

@@ -178,6 +178,90 @@
         "text": "Benutzername"
       }
     },
+    "milestone.completed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erreicht"
+      }
+    },
+    "milestone.deficit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fehlbetrag"
+      }
+    },
+    "milestone.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zugriff auf den Meilensteinfortschritt verweigert."
+      }
+    },
+    "milestone.loading": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fortschritt wird geladen…"
+      }
+    },
+    "milestone.next": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nächstes Ziel"
+      }
+    },
+    "milestone.notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bearbeitung und Aktionen sind nicht verfügbar."
+      }
+    },
+    "milestone.previous": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zuletzt erreichtes Ziel"
+      }
+    },
+    "milestone.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ungültige Antwort zum Fortschritt."
+      }
+    },
+    "milestone.remaining": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Noch benötigte Punkte"
+      }
+    },
+    "milestone.score": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Punktestand"
+      }
+    },
+    "milestone.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Meilensteine"
+      }
+    },
+    "milestone.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Meilensteinfortschritt nicht verfügbar."
+      }
+    },
     "owner_setup.action": {
       "parameters": {},
       "plural": null,

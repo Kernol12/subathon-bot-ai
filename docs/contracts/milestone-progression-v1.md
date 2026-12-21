@@ -198,6 +198,8 @@ and its absent first-interval fraction, the HTTP `interval` member (null here)
 and the server are unchanged; no scene binding or condition gains a first-interval
 value.
 
+On 21 Dec 2026 the owner also applied decision DO to the desktop milestone view (#422).
+
 ### Exact distance and overflow boundary
 
 Every nonnegative difference of two signed64 scores/targets is at most

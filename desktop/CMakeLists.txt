@@ -15,6 +15,7 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/timer_view_model.hpp
     include/subathon/desktop/timer_status_model.hpp
     include/subathon/desktop/timer_command_preview_model.hpp
+    include/subathon/desktop/milestone_view_model.hpp
     include/subathon/desktop/milestone_track_model.hpp
     include/subathon/desktop/milestone_command_preview_model.hpp
     include/subathon/desktop/milestone_action_queue_model.hpp
@@ -36,6 +37,9 @@ add_library(subathon_desktop_client STATIC
     src/timer_lifecycle_json.cpp
     src/timer_view_model.cpp
     src/timer_status_model.cpp
+    src/milestone_progress_json.hpp
+    src/milestone_progress_json.cpp
+    src/milestone_view_model.cpp
     src/milestone_track_model.cpp
     src/milestone_command_preview_model.cpp
     src/milestone_action_queue_model.cpp
@@ -74,6 +78,7 @@ qt_add_resources(subathon_desktop_client subathon_desktop_catalogs
 foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView)
     set_source_files_properties(qml/${sbt_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${sbt_qml}.qml)
 endforeach()
+set_source_files_properties(qml/MilestoneView.qml PROPERTIES QT_RESOURCE_ALIAS MilestoneView.qml)
 set_source_files_properties(qml/TimerView.qml PROPERTIES QT_RESOURCE_ALIAS TimerView.qml)
 qt_add_library(subathon_desktop_shell STATIC)
 set_target_properties(subathon_desktop_shell PROPERTIES AUTOMOC ON)
@@ -83,6 +88,7 @@ qt_add_qml_module(subathon_desktop_shell
     RESOURCE_PREFIX /qt/qml
     QML_FILES qml/ShellWindow.qml qml/ConnectionStatus.qml qml/AppearanceSelector.qml qml/LoginView.qml
               qml/TimerView.qml
+              qml/MilestoneView.qml
     SOURCES src/qml_registration.hpp src/retranslation.hpp src/retranslation.cpp)
 target_include_directories(subathon_desktop_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(subathon_desktop_shell PUBLIC subathon_desktop_client Qt6::Gui Qt6::Qml Qt6::Quick)
@@ -94,6 +100,7 @@ add_library(subathon_desktop_runtime STATIC
     include/subathon/desktop/desktop_application.hpp
     include/subathon/desktop/http_transport.hpp
     src/desktop_application.cpp
+    src/milestone_http.hpp
     src/http_transport.cpp)
 set_target_properties(subathon_desktop_runtime PROPERTIES AUTOMOC ON)
 target_link_libraries(subathon_desktop_runtime PUBLIC subathon_desktop_shell Qt6::Network)

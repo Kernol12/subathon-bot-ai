@@ -7,9 +7,7 @@
 
 namespace subathon::desktop::milestone_json {
 
-// One complete reply or no display. Inert for the tests commit.
-inline std::optional<MilestoneDisplay> decode(const HttpReply &, const QLocale &) {
-    return std::nullopt;
-}
+// Validate an entire committed observation before supplying any display fields.
+std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &locale);
 
 } // namespace subathon::desktop::milestone_json
