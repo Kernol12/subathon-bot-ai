@@ -126,3 +126,25 @@ if(SUBATHON_BUILD_API_009A_3_HOST_TESTS)
         LABELS "api-009a-3-host-body;acceptance;qt;server;loopback" TIMEOUT 240
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
 endif()
+
+# #1497 uses the existing request head, but derives both deployment digests at run time.
+if(SUBATHON_BUILD_DEPLOYMENT_1497_TESTS)
+    set(deployment server_api_009a_host_deployment)
+    add_executable(${deployment} deployment_tests.cpp)
+    add_dependencies(${deployment} subathon_server)
+    set_target_properties(${deployment} PROPERTIES AUTOMOC ON)
+    target_include_directories(${deployment} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(${deployment} PRIVATE
+        $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+        DEPLOYMENT_ARTIFACT_INPUT="${sbt_drogon_root}/dependency-build.json"
+        DEPLOYMENT_PROFILE_INPUT="${sbt_drogon_root}/share/subathon-bounded-http-foundation/manifest.json")
+    target_link_libraries(${deployment} PRIVATE Qt6::Network
+        $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+    subathon_target_options(${deployment})
+    foreach(row P01 P02 P03 P04 P05 P06 P07 P08 P09 P10 P11 P12)
+        add_test(NAME deployment-input-1497.${row} COMMAND ${deployment} ${row})
+        set_tests_properties(deployment-input-1497.${row} PROPERTIES
+            LABELS "deployment-input-1497;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()

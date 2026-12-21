@@ -348,7 +348,7 @@ void Serving::Impl::await(std::function<void(Serve, std::string)> done) {
     const auto s = host->inspect();
     if (s.state == ah::State::serving && s.storage_active) {
         const auto e = listening();
-        // Q6 = B (1467.3): the fixed loopback address and the ephemeral port, logged.
+        // Log the loopback HTTP port, ephemeral unless fixed by --deployment.
         qInfo("listening %s:%u", e ? e->address.data() : "", e ? unsigned(e->http_port) : 0U);
         if (!deployment.edge)
             qInfo("auth.unavailable: no edge facts; network sign-in and owner setup are off");

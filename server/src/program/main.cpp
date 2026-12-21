@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "program.hpp"
 #ifdef SUBATHON_SERVER_HOST
-#include "host.hpp"
-#include <QDir>
+#include "deployment.hpp"
+#include <cstdio>
 #endif
 
 #ifdef SUBATHON_SERVER_PROVIDERS
@@ -20,19 +20,8 @@
 
 using namespace subathon::server;
 
-#ifdef SUBATHON_SERVER_HOST
-namespace {
-// Q6 = B (1467.3): fixed loopback listeners on ephemeral ports (api_host_drogon.hpp defaults),
-// no edge facts (network AUTH off, Q2 = A). The canonical origin is a loopback placeholder
-// until #509 brings deployment arguments.
-program::Deployment deployment(const QString &runtime) {
-    program::Deployment d;
-    d.listeners.scratch_parent = QDir(runtime).canonicalPath().toStdString();
-    d.origin = "https://localhost";
-    d.stop_on_signal = true;
-    return d;
-}
 #ifdef SUBATHON_SERVER_PROVIDERS
+namespace {
 program::ProviderIO provider_io(twitch::HttpPort &http) {
     QElapsedTimer elapsed;
     elapsed.start();
@@ -55,7 +44,6 @@ program::ProviderIO provider_io(twitch::HttpPort &http) {
                     std::clamp<qint64>(*at - elapsed.elapsed(), 0, INT_MAX)));
             }};
 }
-#endif
 } // namespace
 #endif
 
@@ -72,6 +60,16 @@ int main(int argc, char **argv) {
         return *rc;
     std::unique_ptr<twitch::TwitchHttpAdapter> http;
     std::unique_ptr<program::ProviderConsoles> consoles;
+#endif
+#ifdef SUBATHON_SERVER_HOST
+    // Only the Host accepts a protected deployment. Without it keep ephemeral loopback
+    // listeners, the placeholder origin and no network AUTH.
+    const auto parsed = program::split_launch(app.arguments().mid(1));
+    if (const auto error = std::get_if<const char *>(&parsed)) {
+        std::fprintf(stderr, "%s\n", *error);
+        return EXIT_FAILURE;
+    }
+    const auto &launch = std::get<program::Launch>(parsed);
 #endif
     SystemReferenceClockSampler sampler;
     OsReferenceEntropy entropy;
@@ -92,7 +90,7 @@ int main(int argc, char **argv) {
 #ifdef SUBATHON_SERVER_HOST
 #ifdef SUBATHON_SERVER_PROVIDERS
                 if (consoles)
-                    consoles->listen(args, [](auto report) {
+                    consoles->listen(launch.arguments, [](auto report) {
                         if (report.reason == program::IntakeReason::limits)
                             qWarning("providers.unavailable (resource limits unqualified)");
                         else if (report.state != program::IntakeState::admitted)
@@ -119,7 +117,11 @@ int main(int argc, char **argv) {
 #endif
             case Status::invalid_arguments:
                 qCritical("Expected --configuration FILE --database FILE --installation ID "
-                          "--runtime-directory DIR [--credential-key FILE]");
+                          "--runtime-directory DIR [--credential-key FILE]"
+#ifdef SUBATHON_SERVER_HOST
+                          " [--deployment FILE]"
+#endif
+                );
                 break;
             case Status::configuration_changed:
                 qCritical("%s (%s)", result.operator_reason.c_str(), result.message_id.c_str());
@@ -150,10 +152,14 @@ int main(int argc, char **argv) {
         auto limits = api_host::Options{}.writer_limits;
         limits.pending_batches += 8; // background reserve: program, clock and grant works
         server.start(
-            app.arguments().mid(1), limits,
+            launch.arguments, limits,
             [&](const program::Program::Bound &bound, std::function<void(bool)> proceed) {
-                // The runtime directory exists once the program is bound.
-                serving = std::make_unique<program::Serving>(deployment(bound.runtime_directory));
+                auto deployment = program::bind_deployment(bound, launch);
+                if (!deployment) {
+                    qCritical("deployment.unavailable");
+                    return proceed(false);
+                }
+                serving = std::make_unique<program::Serving>(std::move(*deployment));
                 auto active = bound;
 #ifdef SUBATHON_SERVER_PROVIDERS
                 active.drain = [&, drain = bound.drain](auto drained) {
@@ -165,6 +171,10 @@ int main(int argc, char **argv) {
                 serving->start(active, [&, bound, proceed](program::Serve s, std::string reason) {
                     if (!reason.empty() && s != program::Serve::serving)
                         qCritical("%s", reason.c_str());
+                    if (s == program::Serve::serving && !launch.matches(serving->endpoints())) {
+                        qCritical("host.refused");
+                        return proceed(false);
+                    }
 #ifdef SUBATHON_SERVER_PROVIDERS
                     // Start the adapter only after Host signal handling is installed.
                     if (s == program::Serve::serving &&
