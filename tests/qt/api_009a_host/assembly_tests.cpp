@@ -150,7 +150,7 @@ class AssemblyTests final : public QObject {
         QVERIFY(
             r.wire(post("/api/v1/negotiate", offer)).bytes ==
             ok_reply(
-                R"({"selected_version":"api.v1","capabilities":["api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1"]})"));
+                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1","api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1"]})"));
         QVERIFY(r.libraryOwner() && r.signIn() && r.startTimer());
         QVERIFY(r.mainTime(false) > 0 && noProviders(r));
         QVERIFY(r.shutdown());
