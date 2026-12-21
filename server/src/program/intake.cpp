@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "intake.hpp"
 #include "timer_ports.hpp"
+#include "writer_profile.hpp"
 #include <QCryptographicHash>
 #include <QPointer>
 #include <QThread>
@@ -285,7 +286,7 @@ struct Intake::State : QObject {
             return finish(IntakeState::stopped);
         if (!program.providers().is_open())
             return finish(IntakeState::waiting);
-        if (!policy.limits)
+        if (!provider_limits_qualified(program.writer_, policy.limits))
             return finish(IntakeState::refused, IntakeReason::limits);
         if (deliveries || program.unavailable() == detail::LiveUnavailable::entering) {
             scheduled = true;

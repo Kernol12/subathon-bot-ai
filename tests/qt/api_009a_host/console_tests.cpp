@@ -4,6 +4,11 @@
 #include "../twitch_001/flows.hpp"
 #include "fixture.hpp"
 #include "program/intake.hpp"
+#ifdef WRITER_PROFILE_889_HOST
+#include "program/writer_profile.hpp"
+#include <sys/socket.h>
+#include <sys/un.h>
+#endif
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
@@ -33,6 +38,8 @@ bool ownerSocket(const QString &path) {
 }
 
 struct ConsoleStack : Stack {
+    qsizetype StorageLimits::*shortBy{};
+    bool supplyChain = true;
     api009a3::StartRig clock;
     QTemporaryDir keys{QStringLiteral(API_009A_KEY_PARENT "/keys-XXXXXX")};
     tt::Harness script;
@@ -94,6 +101,8 @@ struct ConsoleStack : Stack {
         limits.statements_per_batch = 4096;
         limits.result_rows = 8192;
         limits.bound_value_bytes = limits.result_value_bytes = 33554432;
+        if (shortBy)
+            --(limits.*shortBy);
         program = std::make_unique<pg::Program>(clock, clock, clock);
         serving = std::make_unique<pg::Serving>(std::move(d));
         auto writerThread = QThread::currentThread();
@@ -118,7 +127,8 @@ struct ConsoleStack : Stack {
                                   script.http, [] { return twitch_eventsub_session::Now{0, 1000}; },
                                   [](auto, auto) {}};
                 consoles = std::make_unique<pg::ProviderConsoles>(
-                    bound, io, rule_chain_state::ChainStoreLimits{});
+                    bound, io, supplyChain ? std::optional{rule_chain_state::ChainStoreLimits{}}
+                                           : std::nullopt);
                 serving->start(bound, [this, proceed](Serve s, std::string reason) {
                     served.emplace(s, std::move(reason));
                     proceed(s == Serve::serving);
@@ -199,11 +209,149 @@ struct ConsoleStack : Stack {
         program.reset();
     }
 };
+#ifdef WRITER_PROFILE_889_HOST
+bool connects(const QString &path) {
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    auto name = QFile::encodeName(path);
+    if (!ownerSocket(path) || name.size() >= qsizetype(sizeof(address.sun_path)))
+        return false;
+    std::copy(name.begin(), name.end(), address.sun_path);
+    int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0)
+        return false;
+    bool ok = ::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0;
+    ::close(fd);
+    return ok;
+}
+
+// A fresh child never has a grant or receives Start. Connect locally without sending a command.
+void shipped(bool tw, bool se, bool key = true) {
+    Stack r;
+    api009a3::StartRig settings;
+    auto root = QJsonDocument::fromJson(settings.bytes).object();
+    root["revision"] = 2;
+    auto providers = root["providers"].toObject();
+    if (tw)
+        providers["twitch"] = QJsonObject{{"installation_callback_url", callback}};
+    if (se) {
+        auto lane = providers["streamelements"].toObject();
+        lane["channel_id"] = "room-1";
+        providers["streamelements"] = lane;
+    }
+    root["providers"] = providers;
+    settings.bytes = QJsonDocument(root).toJson();
+    auto parsed = settings.settings();
+    QVERIFY(bool(parsed.twitch_installation_callback_url) == tw &&
+            bool(parsed.streamelements_channel_id) == se);
+    api009a3::Rig::write(settings.file, settings.bytes);
+    auto args = r.arguments();
+    args[1] = settings.file;
+    QTemporaryDir keys{QStringLiteral(API_009A_KEY_PARENT "/keys-XXXXXX")};
+    QVERIFY(keys.isValid());
+    if (key) {
+        auto path = QFile::encodeName(keys.filePath("synthetic"));
+        credential_test_support::KeyFixture::write(path);
+        QVERIFY(std::holds_alternative<CredentialKey>(credential_test_support::provision_path(path)));
+        args << "--credential-key" << QFile::decodeName(path);
+    }
+    const auto twitchPath = QDir(r.run).filePath("twitch.sock");
+    const auto astroPath = QDir(r.run).filePath("streamelements.sock");
+    const auto identity = QDir(r.run).filePath("identity-console.sock");
+    QProcess child;
+    child.setProcessChannelMode(QProcess::MergedChannels);
+    child.start(API_009A_HOST_SERVER, args);
+    QVERIFY(child.waitForStarted(10000));
+    QByteArray log;
+    bool complete = QTest::qWaitFor([&] {
+        log += child.readAll();
+        if (child.state() == QProcess::NotRunning)
+            return true;
+        if (!log.contains("listening 127.0.0.1:") || !ownerSocket(identity))
+            return false;
+        return log.contains("providers.unavailable") ||
+               (key && (!tw || ownerSocket(twitchPath)) && (!se || ownerSocket(astroPath)) &&
+                (tw || se || log.contains("Twitch setup unavailable")));
+    }, 60000);
+    const bool ready = child.state() == QProcess::Running && ownerSocket(identity) &&
+                       log.contains("listening 127.0.0.1:");
+    const bool twitchOpen = connects(twitchPath), astroOpen = connects(astroPath);
+    const bool absent = !QFileInfo::exists(twitchPath) && !QFileInfo::exists(astroPath);
+    child.terminate();
+    QVERIFY(child.waitForFinished(30000));
+    log += child.readAll();
+    QVERIFY(complete && ready && child.exitStatus() == QProcess::NormalExit && !child.exitCode());
+    QVERIFY(!r.count("subathon_provider_credentials") && !r.count("subathon_intake_sources") &&
+            !r.count("subathon_clock_checkpoint") && !r.count("subathon_twitch_management_audit"));
+    const bool limits = log.contains("providers.unavailable (resource limits unqualified)");
+    if (limits)
+        QVERIFY(absent);
+    if (!key || (!tw && !se)) {
+        QVERIFY(absent && !limits && log.split('\n').contains("providers.unavailable") == !key);
+        return;
+    }
+    QVERIFY2(!limits && !log.contains("providers.unavailable") && twitchOpen == tw && astroOpen == se,
+             limits && absent ? "resource limits unqualified, both provider sockets absent"
+                              : "configured provider socket did not accept a local connection");
+}
+
+void guarded(qsizetype StorageLimits::*shortBy, bool chain = true, bool rejectedKey = false) {
+    ConsoleStack r;
+    r.shortBy = shortBy;
+    r.supplyChain = chain;
+    r.boot(true, rejectedKey);
+    auto before = r.clock.image();
+    auto report = r.listen();
+    if (shortBy || !chain) {
+        auto reason = rejectedKey ? pg::IntakeReason::key : pg::IntakeReason::limits;
+        QVERIFY(report.state == pg::IntakeState::refused && report.reason == reason);
+        QVERIFY(!QFileInfo::exists(QDir(r.run).filePath("twitch.sock")) &&
+                !QFileInfo::exists(QDir(r.run).filePath("streamelements.sock")) &&
+                !report.loads && !report.replacements && !r.calls && r.effects.empty() &&
+                !r.sink && r.through_writer("SELECT 1") == 1 && r.clock.image() == before);
+    } else {
+        QVERIFY(report.state == pg::IntakeState::admitted && report.reason == pg::IntakeReason::none &&
+                ownerSocket(QDir(r.run).filePath("twitch.sock")) &&
+                ownerSocket(QDir(r.run).filePath("streamelements.sock")) && !r.calls &&
+                r.effects.empty());
+    }
+    // Match the independent scripted adapter control against the actual production handoff.
+    QCOMPARE(pg::production_chain_limits(*r.clock.writer).has_value(), shortBy == nullptr);
+}
+#endif
 } // namespace
 
 class ConsoleTests final : public QObject {
     Q_OBJECT
   private slots:
+#ifdef WRITER_PROFILE_889_HOST
+    void C1_twitch() { shipped(true, false); }
+    void C1_astro() { shipped(false, true); }
+    void C1_both() { shipped(true, true); }
+    void C2_settings() {
+        shipped(false, false);
+        if (!QTest::currentTestFailed())
+            shipped(true, true);
+    }
+    void C2_key() {
+        shipped(true, true, false);
+        if (!QTest::currentTestFailed())
+            guarded(nullptr, false, true);
+    }
+    void C2_missing() { guarded(nullptr, false); }
+    void C3_qualified() {
+        const auto defaults = api_host::Options{}.writer_limits;
+        QVERIFY(defaults.pending_batches == 128 && defaults.statements_per_batch == 64 &&
+                defaults.statement_utf8_bytes == 65536 && defaults.bound_value_bytes == 1048576 &&
+                defaults.result_rows == 1024 && defaults.result_value_bytes == 1048576);
+        guarded(nullptr);
+    }
+    void C3_statements() { guarded(&StorageLimits::statements_per_batch); }
+    void C3_width() { guarded(&StorageLimits::statement_utf8_bytes); }
+    void C3_binds() { guarded(&StorageLimits::bound_value_bytes); }
+    void C3_rows() { guarded(&StorageLimits::result_rows); }
+    void C3_bytes() { guarded(&StorageLimits::result_value_bytes); }
+#endif
     void D05a_twitch() {
         ConsoleStack r;
         r.boot(true);

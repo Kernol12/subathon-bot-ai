@@ -3,6 +3,7 @@
 #ifdef SUBATHON_SERVER_HOST
 #include "deployment.hpp"
 #include "identity_console.hpp"
+#include "writer_profile.hpp"
 #include <QDir>
 #include <cstdio>
 #include <iostream>
@@ -162,16 +163,17 @@ int main(int argc, char **argv) {
             server.stop([&app] { app.exit(EXIT_FAILURE); });
         };
 #ifdef SUBATHON_SERVER_HOST
-        auto limits = api_host::Options{}.writer_limits;
-        limits.pending_batches += 8; // background reserve: program, clock and grant works
-        server.start(
-            launch.arguments, limits,
-            [&](const program::Program::Bound &bound, std::function<void(bool)> proceed) {
+        program::start_production(
+            server, launch.arguments, program::production_writer_profile(),
+            [&](const program::Program::Bound &bound, StorageLimits host,
+                std::function<void(bool)> proceed) {
                 auto deployment = program::bind_deployment(bound, launch);
                 if (!deployment) {
                     qCritical("deployment.unavailable");
                     return proceed(false);
                 }
+                deployment->host.writer_limits = host;
+                qInfo("writer profile QP (%s)", program::production_profile.provenance.data());
                 serving = std::make_unique<program::Serving>(std::move(*deployment));
                 auto active = bound;
 #ifdef SUBATHON_SERVER_PROVIDERS
@@ -194,9 +196,9 @@ int main(int argc, char **argv) {
                         (bound.configuration.twitch_installation_callback_url ||
                          bound.configuration.streamelements_channel_id)) {
                         http = std::make_unique<twitch::TwitchHttpAdapter>();
-                        // #889 supplies production resource admission.
                         consoles = std::make_unique<program::ProviderConsoles>(
-                            bound, provider_io(*http), std::nullopt);
+                            bound, provider_io(*http),
+                            program::production_chain_limits(bound.writer));
                     }
 #endif
                     proceed(s == program::Serve::serving);

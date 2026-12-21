@@ -54,6 +54,22 @@ if(SUBATHON_BUILD_API_009A_4_HOST_TESTS)
     endforeach()
 endif()
 
+option(SUBATHON_BUILD_WRITER_PROFILE_889_HOST_TESTS "Production writer and console admission" OFF)
+if(SUBATHON_BUILD_WRITER_PROFILE_889_HOST_TESTS)
+    if(NOT TARGET server_api_009a_host_console)
+        message(FATAL_ERROR "Enable SUBATHON_BUILD_API_009A_4_HOST_TESTS for #889")
+    endif()
+    add_dependencies(${console} subathon_server)
+    target_compile_definitions(${console} PRIVATE WRITER_PROFILE_889_HOST)
+    foreach(row C1_twitch C1_astro C1_both C2_settings C2_key C2_missing
+            C3_qualified C3_statements C3_width C3_binds C3_rows C3_bytes)
+        add_test(NAME writer-profile-889-host.${row} COMMAND ${console} ${row})
+        set_tests_properties(writer-profile-889-host.${row} PROPERTIES
+            LABELS "writer-profile-889-host;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()
+
 set(api_009a_host_host_cases A08a_production_activation A08b_reference_host_refuses_head_store
     A08c_stop_order A09_underprovided_limits_refused A10b_console_unavailable
     A10c_network_auth_without_edge D01a_console_issues_code D01b_console_replaces_code

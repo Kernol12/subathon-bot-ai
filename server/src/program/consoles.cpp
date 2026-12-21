@@ -2,6 +2,7 @@
 #include "intake.hpp"
 #include "streamelements_console.hpp"
 #include "twitch_console.hpp"
+#include "writer_profile.hpp"
 #include <QDir>
 #include <QThread>
 #include <QTimer>
@@ -161,7 +162,7 @@ struct ProviderConsoles::State : QObject {
         if (!value)
             return done(report);
         key.emplace(std::move(*value));
-        if (!limits) {
+        if (!provider_limits_qualified(bound.writer, limits)) {
             report.reason = IntakeReason::limits;
             return done(report);
         }

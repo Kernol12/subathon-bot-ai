@@ -7,6 +7,7 @@
 #include <QProcess>
 #include <QSqlRecord>
 #include <QTcpServer>
+#include <functional>
 
 namespace assembly {
 using namespace api009a3host;
@@ -82,7 +83,8 @@ struct AssemblyRig : TimerStack {
         args[1] = file;
         return args;
     }
-    bool boot(bool deployed = true, const QString &key = {}) {
+    bool boot(bool deployed = true, const QString &key = {},
+              const std::function<bool()> &ready = {}) {
         QFile input(file);
         if (!input.open(QIODevice::ReadOnly) || input.readAll() != config)
             return false;
@@ -115,6 +117,8 @@ struct AssemblyRig : TimerStack {
             !QTest::qWaitFor(
                 [&] {
                     diagnostics += p.readAllStandardError();
+                    if (ready)
+                        return ready();
                     return (diagnostics.contains("providers.unavailable") &&
                             diagnostics.endsWith('\n')) ||
                            p.state() == QProcess::NotRunning;
