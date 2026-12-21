@@ -18,6 +18,8 @@ struct DesktopApplication::Models {
     std::unique_ptr<QtHttpTransport> http;
     std::unique_ptr<ConnectionModel> connection;
     std::unique_ptr<LoginModel> login;
+    std::unique_ptr<QTimerClock> wake;
+    std::unique_ptr<TimerViewModel> timerView;
     std::unique_ptr<OwnerSetupModel> setup; // destroyed before login and connection
 };
 
@@ -65,6 +67,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
         if (state != ConnectionState::Offline && state != ConnectionState::Incompatible)
             return false;
         models_->clock->cancel();
+        models_->timerView.reset();
         models_->setup.reset();
         models_->login.reset();
         models_->connection.reset();
@@ -79,13 +82,22 @@ bool DesktopApplication::connectToServer(const QString &address) {
                                                             retryPolicy(), *models_->clock);
     models_->login = std::make_unique<LoginModel>(*connection(), *transport);
     models_->setup = std::make_unique<OwnerSetupModel>(*connection(), *transport);
+    if (auto *timerTransport = dynamic_cast<TimerTransport *>(transport)) {
+        models_->wake = std::make_unique<QTimerClock>();
+        const auto now = [] {
+            return std::chrono::duration_cast<TimerDuration>(
+                std::chrono::steady_clock::now().time_since_epoch());
+        };
+        models_->timerView = std::make_unique<TimerViewModel>(
+            *connection(), *login(), *timerTransport, *models_->wake, now);
+    }
     emit modelsChanged();
     connection()->start();
     return true;
 }
 
 ConnectionModel *DesktopApplication::connection() const { return models_->connection.get(); }
-TimerViewModel *DesktopApplication::timerView() const { return nullptr; }
+TimerViewModel *DesktopApplication::timerView() const { return models_->timerView.get(); }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
 OwnerSetupModel *DesktopApplication::ownerSetup() const { return models_->setup.get(); }
 const Clock *DesktopApplication::clock() const { return models_->clock; }

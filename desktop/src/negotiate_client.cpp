@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/negotiate_client.hpp"
+#include "http_json.hpp"
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -21,6 +22,7 @@ constexpr qsizetype kMaxFailureBytes = 1024; // CommonFailure bound, http-api-v1
 // Capabilities this client understands: the http-api-v1 §6 registry. Others are ignored.
 const QStringList kKnownCapabilities = {QStringLiteral("api.timer-editorial.v1"),
                                         QStringLiteral("api.login.v1"),
+                                        QStringLiteral("api.timer-lifecycle.v1"),
                                         QStringLiteral("api.owner-setup.v1")};
 
 // Common ProtocolIdentifier grammar, applied to the decoded value (reference §2).
@@ -29,6 +31,10 @@ bool isIdentifier(const QString &value) {
         QRegularExpression::anchoredPattern(QStringLiteral("[a-z][a-z0-9_.-]{0,63}")));
     return grammar.match(value).hasMatch();
 }
+
+} // namespace
+
+namespace http_json {
 
 // Trimmed values of every header named `name` (names compare case-insensitively).
 QList<QByteArray> headerValues(const HttpReply &reply, const QByteArray &name) {
@@ -45,9 +51,9 @@ bool hasExactlyOne(const HttpReply &reply, const QByteArray &name, const QByteAr
     return values.size() == 1 && values.front().compare(value, valueCase) == 0;
 }
 
-// True when an already valid JSON text repeats a member name in one object. Qt's parser keeps
-// only the last duplicate, so the raw text is scanned; names compare decoded (reference §2).
-bool hasDuplicateMember(const QByteArray &json) {
+// Qt folds duplicate keys and accepts non-JSON escapes. Check the original strings
+// after parsing, comparing member names by their decoded value (reference §2).
+bool hasInvalidStringsOrDuplicateMember(const QByteArray &json) {
     std::vector<QSet<QString>> objects; // member names of each open object
     std::vector<bool> isObject;         // one entry per open container
     bool expectName = false;
@@ -55,9 +61,12 @@ bool hasDuplicateMember(const QByteArray &json) {
         const char c = json.at(i);
         if (c == '"') {
             const qsizetype start = i;
-            for (++i; json.at(i) != '"'; ++i)
-                if (json.at(i) == '\\')
-                    ++i;
+            for (++i; json.at(i) != '"'; ++i) {
+                if (static_cast<unsigned char>(json.at(i)) < 0x20)
+                    return true;
+                if (json.at(i) == '\\' && !QByteArrayView("\"\\/bfnrtu").contains(json.at(++i)))
+                    return true;
+            }
             if (expectName) {
                 const QByteArray token = json.mid(start, i - start + 1);
                 const QString name =
@@ -91,7 +100,8 @@ std::optional<QJsonObject> strictObject(const QByteArray &body) {
         return std::nullopt;
     QJsonParseError error{};
     const QJsonDocument document = QJsonDocument::fromJson(body, &error);
-    if (error.error != QJsonParseError::NoError || !document.isObject() || hasDuplicateMember(body))
+    if (error.error != QJsonParseError::NoError || !document.isObject() ||
+        hasInvalidStringsOrDuplicateMember(body))
         return std::nullopt;
     return document.object();
 }
@@ -119,6 +129,11 @@ std::optional<QString> failureCode(const HttpReply &reply) {
         return std::nullopt;
     return object->value("code").toString();
 }
+
+} // namespace http_json
+
+namespace {
+using namespace http_json;
 
 NegotiateOutcome incompatible(IncompatibleReason reason, QString code = {}) {
     return {ConnectionState::Incompatible, reason, {}, std::move(code)};

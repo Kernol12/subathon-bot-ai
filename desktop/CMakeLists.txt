@@ -31,6 +31,9 @@ add_library(subathon_desktop_client STATIC
     src/contribution_command_preview_model.cpp
     src/appearance_model.cpp
     src/language_model.cpp
+    src/http_json.hpp
+    src/timer_lifecycle_json.hpp
+    src/timer_lifecycle_json.cpp
     src/timer_view_model.cpp
     src/timer_status_model.cpp
     src/milestone_track_model.cpp

@@ -37,6 +37,10 @@ class QtHttpTransport final : public NegotiateTransport, public TimerTransport {
                          const QByteArray &body);
 
   private:
+    QNetworkReply *begin(const QByteArray &method, const QString &path,
+                         const QList<std::pair<QByteArray, QByteArray>> &headers,
+                         const QByteArray &body);
+    QPointer<QNetworkReply> timerReply_;
     QUrl origin_;
     std::chrono::milliseconds timeout_;
     std::unique_ptr<QNetworkAccessManager> network_;
