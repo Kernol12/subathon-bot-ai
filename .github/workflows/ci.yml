@@ -2001,6 +2001,7 @@ jobs:
             sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$account"
           done
           release=/opt/subathon
+          sudo install -d -o root -g root -m 0755 /opt
           sudo install -d -m 0755 "$release"/{bin,caddy,native,lib,qt,plugins} /etc/subathon /var/lib/subathon
           sudo install -m 0755 build/api-host-native-debug/server/subathon-server "$SUBATHON_SESSION010_CADDY" "$release/bin/"
           sudo install -m 0755 deploy/caddy/{launch,ready} "$release/caddy/"
