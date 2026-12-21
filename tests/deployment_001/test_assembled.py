@@ -61,6 +61,40 @@ def command(*args):
     return subprocess.check_output(args, timeout=60).strip()
 
 
+def namespace_diagnostics():
+    # Preserve the original umount error even if a diagnostic tool is unavailable.
+    print("findmnt", NS, file=sys.stderr)
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["findmnt", NS], timeout=5)
+    print("fuser -vm", NS, file=sys.stderr)
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        # fuser writes PIDs to stdout and verbose user/access details to stderr.
+        holders = subprocess.run(["fuser", "-vm", NS], stdout=subprocess.PIPE,
+                                 stderr=subprocess.DEVNULL, timeout=5)
+        for pid in holders.stdout.split():
+            if pid.isdigit():
+                name = ""
+                with contextlib.suppress(OSError):
+                    name = Path("/proc", pid.decode(), "comm").read_text(errors="replace").strip()
+                print(pid.decode(), repr(name), file=sys.stderr)
+
+
+def unmount(destination):
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            subprocess.run(["umount", destination], check=True, capture_output=True,
+                           timeout=deadline - time.monotonic())
+            return
+        except (OSError, subprocess.SubprocessError) as error:
+            if (isinstance(error, subprocess.CalledProcessError) and error.returncode == 32
+                    and time.monotonic() + 0.25 < deadline):
+                time.sleep(0.25)
+                continue
+            namespace_diagnostics()
+            raise
+
+
 def prop(unit, name):
     return command("systemctl", "show", "--value", "-p", name, unit).decode()
 
@@ -80,7 +114,7 @@ def provision(path, data, metadata):
 class Assembled(unittest.TestCase):
     def mount(self, destination, *args):
         command("mount", *args, destination)
-        self.addCleanup(command, "umount", destination)
+        self.addCleanup(unmount, destination)
 
     def setUp(self):
         self.assertEqual(os.environ.get("GITHUB_ACTIONS"), "true")
@@ -92,6 +126,9 @@ class Assembled(unittest.TestCase):
         self.addCleanup(os.close, self.outside)
         os.unshare(os.CLONE_NEWNET)
         command("ip", "link", "set", "lo", "up")
+        with open("/proc/self/mountinfo", "rb") as mounts:
+            self.assertFalse(any(line.split()[4] == os.fsencode(NS) for line in mounts),
+                             "left mounted by an earlier row")
         Path(NS).touch()
         self.mount(NS, "--bind", "/proc/self/ns/net")
         self.mount("/etc/subathon", "-t", "tmpfs", "tmpfs")
