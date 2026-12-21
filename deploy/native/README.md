@@ -47,6 +47,7 @@ for each path. `server` and `edge` abbreviate those account and group names.
 Use real directories and single-link regular files. Keep ancestors protected,
 mounts stable and data outside the release, including through bind mounts.
 Preflight checks each role's visible metadata and write access before execution.
+On refusal it reports the first failed check and any affected path, without file contents.
 The server validates key contents. Neither helper creates missing site data.
 
 ## Isolation and readiness
