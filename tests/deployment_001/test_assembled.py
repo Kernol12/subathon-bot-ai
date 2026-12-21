@@ -340,6 +340,16 @@ with socket.socket() as probe:
 
     def stop(self):
         command("systemctl", "stop", TARGET)
+        # The target's stop job can finish before either service stops.
+        deadline = time.monotonic() + 30
+        while True:
+            states = {unit: prop(unit, "ActiveState") for unit in (APP, PROXY)}
+            if all(state in ("inactive", "failed") for state in states.values()):
+                break
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                self.fail(f"Timed out after 30 s waiting for services to stop. Last ActiveState: {states}")
+            time.sleep(min(0.1, remaining))
         self.closed()
         self.assertEqual(prop(APP, "Result"), "success")
         self.assertEqual(prop(APP, "ExecMainStatus"), "0")
