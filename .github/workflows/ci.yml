@@ -1971,6 +1971,7 @@ jobs:
             -DSUBATHON_BUILD_SESSION_INGRESS_VIA_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_INGRESS_AUTH_TESTS=ON \
             -DSUBATHON_BUILD_API_013_NATIVE_TESTS=ON \
+            -DSUBATHON_BUILD_DEPLOYMENT_001_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
           cmake --build --preset bounded-http-foundation-debug --parallel 4
       - name: Record consumer commands without loading either observer
@@ -2121,6 +2122,16 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 10 || { echo "Expected exactly 10 DEPLOYMENT-007 test modules, found $count"; exit 1; }
+          run_ctest --no-tests=error --output-on-failure
+      - name: Run required-success DEPLOYMENT-001 native layout tests (#509)
+        run: |
+          ctest_command="$(command -v ctest)"
+          run_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 \
+              "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^deployment-001$' "$@"
+          }
+          count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 10 || { echo "Expected exactly 10 DEPLOYMENT-001 tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Install archive, Qt runtime and pinned Boost headers
         run: |
