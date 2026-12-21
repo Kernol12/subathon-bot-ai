@@ -301,8 +301,6 @@ with socket.socket() as probe:
         self.assertTrue(state["lifecycle"] == "ready", "fresh timer must be ready")
         self.stop()
         installation = self.installation()
-        if installation is None:
-            self.installation_diagnostics()
         self.assertTrue(installation[0] == b"example", "wrong installation")
         before = [p.read_bytes() for p in (Path(CONF), Path(RECORD), Path(KEY), asset)]
         leaf = self.leaf
@@ -335,39 +333,23 @@ with socket.socket() as probe:
         self.assertEqual(status, 200)
         return json.loads(payload)
 
+    # The access reader outlives the writer, so a clean stop can leave committed rows
+    # in the WAL. Read a private copy of the whole stopped store.
     def installation(self):
-        with contextlib.closing(sqlite3.connect("file:" + DB + "?mode=ro&immutable=1", uri=True)) as db:
-            return db.execute("SELECT installation_ref, session_epoch_ref, revision_ref "
-                              "FROM subathon_account_installation").fetchone()
-
-    def installation_diagnostics(self):
-        # Let SQLite inspect the WAL only on a disposable copy of the stopped store.
         try:
-            files = []
-            for suffix in ("", "-wal", "-shm"):
-                path = Path(DB + suffix)
-                try:
-                    size = path.stat().st_size
-                except FileNotFoundError:
-                    print(path.name, "absent", file=sys.stderr)
-                else:
-                    print(path.name, size, "bytes", file=sys.stderr)
-                    files.append(path)
             with tempfile.TemporaryDirectory(dir=DATA) as scratch:
-                for path in files:
-                    shutil.copyfile(path, Path(scratch, path.name))
+                for suffix in ("", "-wal", "-shm"):
+                    path = Path(DB + suffix)
+                    if not suffix or path.exists():
+                        shutil.copyfile(path, Path(scratch, path.name))
                 uri = Path(scratch, Path(DB).name).as_uri() + "?mode=ro"
                 with contextlib.closing(sqlite3.connect(uri, uri=True)) as db:
                     row = db.execute("SELECT installation_ref, session_epoch_ref, revision_ref "
                                      "FROM subathon_account_installation").fetchone()
-                    print("Installation on store copy:", row, file=sys.stderr)
         except (OSError, sqlite3.Error) as error:
-            print("Store copy diagnostic failed:", error, file=sys.stderr)
-        for name in ("Result", "ExecMainStatus"):
-            try:
-                print(APP, name, prop(APP, name), file=sys.stderr)
-            except (OSError, subprocess.SubprocessError) as error:
-                print(APP, name, "unavailable:", error, file=sys.stderr)
+            self.fail(f"Could not copy or query the stopped store: {error}")
+        self.assertIsNotNone(row, "missing installation in stopped store copy")
+        return row
 
     def stop(self):
         command("systemctl", "stop", TARGET)
