@@ -23,6 +23,52 @@ class CreditTests final : public QObject {
     Q_OBJECT
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
+    void C12a_recover_original() {
+        row([] {
+            Credit c(providerFile(true, false));
+            IntakePolicy::Enrollment enrollment;
+            {
+                Cheer lane(c);
+                enrollment = {lane.cfg, lane.reg.registry_revision, "activation"};
+                require(lane.receive() == ci::IntakeStatus::committed, "receipt acknowledged");
+            }
+            require(c.r.inspect("SELECT phase FROM subathon_rule_intake") == SqlRows{{0}} &&
+                        !c.r.count("subathon_contributions"), "interrupted before evidence");
+            const auto original = c.r.inspect("SELECT receipt_id,capture_ref FROM subathon_rule_intake");
+            auto result = Recovery{}.reopen(c, enrollment);
+            QVERIFY(result.state == IntakeState::committed && credited(c));
+            QVERIFY(result.lanes && result.lanes->configuration.execution_principal == "A");
+            QCOMPARE(c.r.inspect("SELECT receipt_id,capture_ref FROM subathon_rule_intake"), original);
+            c.work([&](auto &s) {
+                auto rules = SqliteRetainedContextStore(s).find(
+                    {RetainedKind::configuration, c.file.configuration_ref});
+                require(rules && rules->document == c.file.rules_document, "original RCF1");
+            });
+            c.reopen();
+            QVERIFY(credited(c));
+        });
+    }
+    void C12b_missing_original_author() {
+        row([] {
+            Credit c(providerFile(true, false));
+            IntakePolicy::Enrollment enrollment;
+            {
+                Cheer lane(c);
+                enrollment = {lane.cfg, lane.reg.registry_revision, "activation"};
+                missingAuthor(lane);
+            }
+            const SqlRows pending{{2}};
+            require(c.r.inspect("SELECT phase FROM subathon_rule_intake") == pending,
+                    "phase two before restart");
+            auto result = Recovery{}.reopen(c, enrollment);
+            QVERIFY(result.state == IntakeState::held && result.review && result.review->held);
+            const auto &held = *result.review->held;
+            QVERIFY(held.size() == 1 && held.front().reason == rs::HoldReason::no_root_capture &&
+                    held.front().receipt == core::ReceiptId{1});
+            QCOMPARE(c.r.inspect("SELECT phase FROM subathon_rule_intake"), pending);
+            QVERIFY(c.follows(80000) && !c.r.count("subathon_app_operations"));
+        });
+    }
     void C08_saved_before_first_drive() {
         row([] {
             Credit c(fileFor(), false);

@@ -27,6 +27,18 @@ if(SUBATHON_BUILD_API_009A_4_TESTS)
             CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
         target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
     endforeach()
+    if(NOT TARGET subathon_streamelements_intake OR NOT TARGET subathon_streamelements_astro_session
+            OR NOT TARGET subathon_twitch_console OR NOT TARGET subathon_streamelements_console
+            OR NOT TARGET subathon_twitch_grant_store OR NOT TARGET subathon_twitch_http)
+        message(FATAL_ERROR "API-009a-4 needs the provider sessions and console owners")
+    endif()
+    subathon_add_qt_suite(server_api_009a_4_intake
+        NAME api-009a-4-intake SOURCES intake_tests.cpp
+        LIBRARIES $<TARGET_PROPERTY:server_api_009a_4_credit,LINK_LIBRARIES>
+        LABELS "api-009a-4;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_api_009a_4_intake PRIVATE
+        CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
+    target_include_directories(server_api_009a_4_intake PRIVATE "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
 endif()
 
 # #1468 (API-009a-3): the program's first Start, its timer ports under the #280 Dispatcher, the

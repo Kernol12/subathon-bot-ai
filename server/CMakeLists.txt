@@ -890,6 +890,12 @@ if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
         AND TARGET subathon_sqlite_milestone_groups)
     add_library(subathon_server_intake STATIC EXCLUDE_FROM_ALL
         src/program/rule_ports.cpp src/program/progress.cpp src/program/twitch.cpp)
+    target_sources(subathon_server_intake PRIVATE
+        src/program/intake.cpp src/program/streamelements.cpp src/program/consoles.cpp)
+    target_link_libraries(subathon_server_intake PUBLIC subathon_streamelements_astro_session
+        subathon_streamelements_intake subathon_credential_storage PRIVATE
+        subathon_streamelements_console subathon_twitch_console subathon_twitch_grant_store
+        subathon_twitch_http)
     target_link_libraries(subathon_server_intake PUBLIC subathon_server_timer_ports
         subathon_rule_intake_handover subathon_twitch_authorization
         subathon_twitch_eventsub_session PRIVATE subathon_sqlite_milestone_groups

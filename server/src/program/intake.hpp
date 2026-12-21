@@ -3,6 +3,10 @@
 // #1469, revision 1. Private to the server program. Synthetic controls replace
 // external ports only. Inert distinguishes a tests-stage stub from an owner refusal.
 #include "program.hpp"
+#include <subathon/server/connector_intake_start.hpp>
+#include <subathon/server/credential_storage.hpp>
+#include <subathon/server/streamelements_astro_session.hpp>
+#include <subathon/server/streamelements_hold_owner.hpp>
 #include <subathon/server/rule_intake_handover.hpp>
 #include <subathon/server/twitch_eventsub_session.hpp>
 #include <subathon/server/websocket_client.hpp>
@@ -118,4 +122,146 @@ class TwitchDriver final {
     struct State;
     std::unique_ptr<State> state_;
 };
+
+// For the first running version, the installation operator's explicit provider setup and the matching configured source authorize only registration, first activation, inspection for recovery, live intake and resume for that installation and source. Bind the enrolled, provisioned owner as execution account and single rule author. Require the same current enabled account and selected source on every decision. No import, gap, enrollment, manual acceptance or application right follows. Rule execution independently requires current USE and GRANT.
+
+// All policy inputs come from trusted startup. Read the broadcaster from the
+// current grant, the channel and callback from the program's validated file.
+// No registration until every configured identity is known. An acknowledged
+// replacement retires the old connection, never the lane's activation.
+struct IntakePolicy {
+    std::string installation;
+    std::function<std::optional<std::string>()> broadcaster;
+    const CredentialKey *key = nullptr;
+    std::optional<chain_state::ChainStoreLimits> limits;
+    // Borrow the current JWT only while constructing a subscribe effect.
+    using Use = std::function<void(std::span<const unsigned char>)>;
+    std::function<void(Use)> with_jwt;
+    std::function<void(std::function<void(BroadcasterGrant)>)> on_authorization_thread;
+    // Stable identifiers of a trusted enrollment, never authority. Recheck
+    // the full cohort and the execution principal even on an offline resume.
+    struct Enrollment {
+        connector_intake::StartupConfiguration configuration;
+        QByteArray registry_revision, activation_ref;
+    };
+    std::optional<Enrollment> enrollment{};
+};
+
+struct LaneSet {
+    connector_intake::StartupConfiguration configuration;
+    connector_intake::StartupProjection activation;
+    std::optional<TwitchBinding> twitch;
+    std::optional<streamelements_intake::DeliveryContext> astro;
+};
+
+// Check the installation, retained R, enrollment, provisioning and enabled
+// owner in-session. Sessionless decisions open a fresh reader on Qt. Missing
+// facts fail closed. The grant identity must still match the activated lane.
+class IntakeAuthority final : public connector_intake::StartupAuthority {
+  public:
+    IntakeAuthority(QString database, IntakePolicy, ServerFileConfiguration, const LaneSet &);
+    ~IntakeAuthority() override;
+    connector_intake::StartupDecision resolve(
+        const SqliteWorkSession &, const connector_intake::StartupAuthorityRequest &) override;
+    std::variant<Inert, connector_intake::Authorization>
+    current(connector_intake::Action, const connector_intake::Scope &) const;
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+struct AstroReport {
+    ConnectorReport connector;
+    std::vector<streamelements_astro_session::GapRecord> gaps;
+    std::uint64_t dropped, retired, item_gaps;
+    std::optional<streamelements_intake::DeliveryAdmission> admission;
+    std::optional<streamelements_intake::DeliveryOutcome> terminal;
+    std::uint64_t completions;
+};
+class AstroDriver final {
+  public:
+    using Delivery = std::function<streamelements_intake::DeliveryAdmission(
+        streamelements_intake::DeliveryContext, std::string_view, std::uint64_t,
+        const streamelements_astro::AcknowledgedRoute &, streamelements_astro::CoverageJournal &,
+        streamelements_intake::DeliveryCompletion)>;
+    AstroDriver(ProviderIO, streamelements_intake::DeliveryContext, bool resumed,
+                decltype(IntakePolicy::with_jwt), Delivery);
+    ~AstroDriver();
+    void start();
+    void on_event(websocket_client::Event);
+    void tick();
+    void stop();
+    std::variant<Inert, AstroReport> report() const;
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+enum class IntakeState { inert, waiting, refused, admitted, committed, held, unknown, stopped };
+enum class IntakeReason { none, missing_identity, source_changed, authority, key, limits, storage };
+struct IntakeResult {
+    IntakeState state{IntakeState::inert};
+    IntakeReason reason{};
+    std::optional<connector_intake::Selection> lane;
+    std::optional<LaneSet> lanes;
+    std::optional<connector_intake::IntakeOutcome> intake;
+    RuleTurn turn;
+    std::optional<RuleReview> review;
+    std::optional<TwitchReport> twitch;
+    std::optional<AstroReport> astro;
+};
+
+// Qt owns all writer turns. Enroll at the provider gate. Drive through
+// acknowledged activation and pending work to idle or a visible blocker.
+// Snapshot status on Qt, including the last provisional and terminal reports.
+class Intake final {
+  public:
+    using Completion = std::function<void(IntakeResult)>;
+    using Drained = std::function<void()>;
+    Intake(Program &, ProviderIO, IntakePolicy);
+    ~Intake();
+    void enroll();
+    void drive(Completion);
+    void stop(Drained);
+    IntakeResult status() const;
+    // The callback destination for owned EventSub deliveries on Qt.
+    void receive(connector_intake::Selection, connector_intake::Item, core::ReceiptArrival,
+                 Completion);
+    std::variant<Inert, connector_intake::DisjointnessVerdict>
+    validate(const connector_intake::Selection &, const connector_intake::Item &) const;
+    // The same producer used by deliver, with the resolved setting (possibly
+    // absent) frozen at the dispatch boundary. No persistence in this call.
+    Answer<connector_intake::CapturedSupport>
+    capture(const streamelements_intake::DeliveryContext &, const connector_intake::Item &) const;
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// Trusted startup supplies the optional key path. Keep authorization and
+// Twitch HTTP on a dedicated thread and credential work on the Qt writer.
+// Stop admission and drain both before returning the borrowed writer.
+struct ConsoleReport {
+    IntakeState state{IntakeState::inert};
+    IntakeReason reason{};
+    std::uint64_t loads{}, replacements{};
+};
+class ProviderConsoles final {
+  public:
+    ProviderConsoles(const Program::Bound &, ProviderIO,
+                     std::optional<chain_state::ChainStoreLimits>);
+    ~ProviderConsoles();
+    void listen(const QStringList &arguments, std::function<void(ConsoleReport)>);
+    ConsoleReport status() const;
+    void stop(Intake::Drained);
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+std::variant<Inert, std::optional<int>> provider_client(const QStringList &arguments, int input_fd,
+                                                      std::ostream &out);
 } // namespace subathon::server::program

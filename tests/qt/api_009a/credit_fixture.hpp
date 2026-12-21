@@ -273,6 +273,72 @@ struct Cheer final : ci::StartupAuthority, ci::StartupProfileRegistry {
 };
 
 namespace fin = live_financial_refund_fixture;
+
+// Provider selection is made before M1/T5 and W1. Retain the exact file
+// across every restart. Only the external transports and grants are scripted.
+inline QByteArray providerFile(bool twitch, bool astro, QByteArray trigger = {}) {
+    auto root = QJsonDocument::fromJson(fileFor()).object();
+    root["revision"] = 2;
+    auto providers = root["providers"].toObject();
+    if (twitch)
+        providers["twitch"] = QJsonObject{{"installation_callback_url", "https://example.test/cb"}};
+    if (astro) {
+        auto se = providers["streamelements"].toObject();
+        se["channel_id"] = "room-1";
+        providers["streamelements"] = se;
+    }
+    root["providers"] = providers;
+    if (!trigger.isEmpty()) {
+        auto rules = root["rules"].toObject();
+        auto def = rules["definitions"].toArray().first().toObject();
+        def["triggers"] = QJsonArray{QJsonDocument::fromJson(trigger).object()};
+        rules["definitions"] = QJsonArray{def};
+        root["rules"] = rules;
+    }
+    return QJsonDocument(root).toJson();
+}
+
+struct Recovery : twitch::HttpPort {
+    std::variant<twitch::HttpResponse, twitch::TransportFailure>
+    exchange(const twitch::HttpRequest &) override {
+        return twitch::TransportFailure::not_sent;
+    }
+    IntakeResult reopen(Credit &c, IntakePolicy::Enrollment enrollment) {
+        c.reopen();
+        require(c.r.program->providers().is_open() && c.follows(80000), "restart on saved W1");
+        ProviderIO offline{[](auto) { return std::unique_ptr<websocket_client::Port>{}; },
+                           *this, [] { return twitch_eventsub_session::Now{0, 1000}; },
+                           [](auto, auto) {}};
+        IntakePolicy policy{"I", [] { return "1001"; }, nullptr, rs::ChainStoreLimits{}, {}, {}};
+        policy.enrollment = std::move(enrollment);
+        Intake intake(*c.r.program, offline, policy);
+        intake.enroll();
+        auto result = awaitResult<IntakeResult>([&](auto done) { intake.drive(done); });
+        auto stopped = awaitResult<bool>([&](auto done) { intake.stop([done] { done(true); }); });
+        require(stopped, "drain before releasing writer");
+        return result;
+    }
+};
+
+// #1466 real receive with the author absent at the original cut. Advance
+// through evidence and capture only. No update of a retained row.
+inline void missingAuthor(Cheer &lane) {
+    const auto text = R"({"metadata":{"message_id":"m","message_type":"notification",
+"subscription_type":"channel.cheer","subscription_version":"1"},"payload":{"subscription":{
+"type":"channel.cheer","version":"1","condition":{"broadcaster_user_id":"1001"}},"event":{
+"broadcaster_user_id":"1001","user_id":"2001","user_name":"Viewer","is_anonymous":false,"bits":250}}})";
+    auto item = tw::to_item(std::get<es::Event>(es::normalize(text, {"1001"}, lane.arrival())));
+    auto receipt = lane.submit([&](auto &owner, auto done) {
+        return rule_intake::receive(owner, lane.selected, item,
+                                    [](const auto &) { return rule_intake::Cut{false, {}}; }, done);
+    });
+    require(receipt.status == ci::IntakeStatus::committed, "receipt without author");
+    for (int i = 0; i < 2; ++i)
+        require(lane.submit([](auto &owner, auto done) {
+                    return rule_intake::advance(owner, done);
+                }).attempt.has_value(),
+                "committed custody before restart");
+}
 inline ContributionReceipt receipt(Credit &c, std::string id, std::string kind,
                                    std::optional<core::ReceiptMoney> money = {}) {
     core::ReceiptInput input{{{"example", "account"}, "delivery", id},

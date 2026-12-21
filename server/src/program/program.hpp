@@ -12,6 +12,8 @@ class TimerPorts;
 
 // Internal launch contract (#1464). The argument list excludes argv[0] and requires one
 // value each for --configuration, --database, --installation and --runtime-directory.
+// A new start option (#1469), optional: --credential-key FILE, like --database.
+// The deployment task #509 sets the path.
 enum class Status {
     unavailable,
     invalid_arguments,
@@ -88,6 +90,7 @@ class Program final {
 
   private:
     friend class TimerPorts; // #1468: the timer family's ports run on this program
+    friend class Intake; // #1469: borrows this program's writer and live clock on Qt
     void open_store(bool verifying);
     void migrated(MigrationResult result, bool verifying);
     void bind(bool fresh);
