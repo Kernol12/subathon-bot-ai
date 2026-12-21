@@ -375,9 +375,13 @@ class DesktopTimerTests : public QObject {
     void T06_strictReadAndExactMaximum() {
         auto duplicate = test::active();
         duplicate.body.insert(1, R"("main_ms":"1",)");
+        auto missingPhase = test::active();
+        auto state = QJsonDocument::fromJson(missingPhase.body).object();
+        state.remove("phase");
+        missingPhase.body = QJsonDocument(state).toJson(QJsonDocument::Compact);
         const QList<HttpReply> invalid{
             duplicate, test::active({{"extra", true}}),
-            test::active({{"phase", QJsonValue::Undefined}}),
+            missingPhase,
             test::active({{"main_ms", 1}}), test::active({{"grace_ms", QJsonValue::Null}}),
             test::active({{"main_ms", "01"}}), test::active({{"main_ms", "-1"}}),
             test::active({{"main_ms", "9223372036854775808"}}), test::active({{"phase", "main2"}}),
