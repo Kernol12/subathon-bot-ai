@@ -61,6 +61,7 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LIBRARIES subathon_desktop_client
         LABELS "desktop-milestone;acceptance;qt;desktop")
     target_compile_definitions(desktop_milestone_tests PRIVATE
+        SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}"
         SUBATHON_DESKTOP_MILESTONE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/milestone")
     subathon_add_qt_suite(desktop_milestone_r1179_3_tests
         NAME desktop-milestone.r1179-3 SOURCES desktop_milestone_r1179_3_tests.cpp

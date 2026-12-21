@@ -2,6 +2,7 @@
 // DESKTOP-001A (#1154): Qt Quick Test runner for the Subathon.Desktop shell module. The tests
 // live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml.
 #include "desktop_client_fake_server.hpp"
+#include "desktop_milestone_view_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 
 #include "subathon/desktop/appearance_model.hpp"
@@ -10,6 +11,7 @@
 #include "subathon/desktop/language_model.hpp"
 #include "subathon/desktop/owner_setup_model.hpp"
 
+#include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QtQml/qqmlextensionplugin.h>
@@ -137,6 +139,57 @@ class TimerScenario final : public QObject {
     QString resumeId;
 };
 
+// Load the real shell through DesktopApplication. Only its network ports are scripted.
+class MilestoneScenario final : public QObject {
+    Q_OBJECT
+
+    struct Server : test::FakeServer, test::ProgressPeer, TimerTransport {
+        void request(Kind kind, const QByteArray &, const QByteArray &,
+                     TimerTransport::Completion completion) override {
+            if (kind == Kind::Read)
+                completion(test::paused());
+        }
+        void cancel() override {}
+    };
+    struct Shell {
+        Server server;
+        test::FakeClock reconnect;
+        DesktopApplication desktop{server, reconnect};
+        QQmlApplicationEngine engine;
+    };
+    std::unique_ptr<Shell> shell;
+
+  public:
+    Q_INVOKABLE QObject *open() {
+        shell = std::make_unique<Shell>();
+        shell->server.replies = {test::bothCapabilities()};
+        shell->server.loginReplies = {test::loginSuccess()};
+        if (!shell->desktop.loadShell(shell->engine) ||
+            !shell->desktop.connectToServer("http://127.0.0.1"))
+            return nullptr;
+        auto *window = shell->engine.rootObjects().first();
+        QQmlEngine::setObjectOwnership(window, QQmlEngine::CppOwnership);
+        return window;
+    }
+    Q_INVOKABLE void close() { shell.reset(); }
+    Q_INVOKABLE bool signIn() {
+        auto *login = shell->desktop.login();
+        login->signIn(QString(8, 'u'), QString(8, 'p'));
+        return login->state() == LoginModel::State::SignedIn;
+    }
+    Q_INVOKABLE int reads() const { return static_cast<const test::ProgressPeer &>(shell->server).calls; }
+    Q_INVOKABLE bool pending() const { return bool(shell->server.pending); }
+    Q_INVOKABLE bool answer(int row) {
+        if (row == 403)
+            return shell->server.answer(test::reply(403, {}));
+        if (row == 503)
+            return shell->server.answer(test::unavailable());
+        if (row == 400)
+            return shell->server.answer(test::reply(400, {}));
+        return row >= 1 && row <= 5 && shell->server.answer(test::progressExample(row));
+    }
+};
+
 // Supplies the application models as context properties: languageModel (detected en_US,
 // nothing saved), appearanceModel (system light) and connectionModel, whose fake server answers
 // negotiated-empty.json (A01). Models are created after the application exists.
@@ -151,6 +204,7 @@ class DesktopQuickSetup : public QObject {
         connection_ = std::make_unique<ConnectionModel>(
             server_, QStringList{}, RetryPolicy{std::chrono::milliseconds(1000), 2}, clock_);
         timerScenario_ = std::make_unique<TimerScenario>();
+        engine->rootContext()->setContextProperty("milestoneScenario", &milestoneScenario_);
         engine->rootContext()->setContextProperty("timerScenario", timerScenario_.get());
         engine->rootContext()->setContextProperty("loginFixture", &loginFixture_);
         engine->rootContext()->setContextProperty("languageModel", language_.get());
@@ -167,6 +221,7 @@ class DesktopQuickSetup : public QObject {
   private:
     test::FakeServer server_;
     test::FakeClock clock_;
+    MilestoneScenario milestoneScenario_;
     LoginFixture loginFixture_;
     std::unique_ptr<TimerScenario> timerScenario_;
     std::unique_ptr<LanguageModel> language_;
