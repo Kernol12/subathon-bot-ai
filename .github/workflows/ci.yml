@@ -2187,6 +2187,7 @@ jobs:
             -DSUBATHON_BUILD_API_009A_3_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_009A_4_HOST_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_1497_TESTS=ON \
+            -DSUBATHON_BUILD_API_009A_FINAL_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
@@ -2437,6 +2438,15 @@ jobs:
           count="$(run_deployment_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 deployment input tests, found $count"; exit 1; }
           run_deployment_ctest --no-tests=error --output-on-failure
+          # API-009a final assembly (#1306), F01–F10.
+          run_assembly_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-009a-final-host$' "$@"
+          }
+          count="$(run_assembly_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 10 || { echo "Expected exactly 10 API-009a final Host tests, found $count"; exit 1; }
+          run_assembly_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed
         # program (advertising, GET, Start, manual pause, bodies, credentials, permission and a

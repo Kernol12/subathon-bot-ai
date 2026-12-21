@@ -148,3 +148,33 @@ if(SUBATHON_BUILD_DEPLOYMENT_1497_TESTS)
             ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
     endforeach()
 endif()
+
+# #1306. One native lifetime per selector. Only F07 links the simulated F5 answer.
+if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS)
+    set(assembly_rows F01_restart F03_logout F04_missing_bearer F05_owner_exists
+        F06_unavailable F08_unqualified F09_public)
+    set(assembly_credit_rows F02_simulated_providers F10_drain)
+    set(assembly_rollback_rows F07_simulated_fault_real_host_and_transaction)
+    foreach(part assembly assembly_credit assembly_rollback)
+        set(target server_api_009a_host_${part})
+        add_executable(${target} ${part}_tests.cpp)
+        add_dependencies(${target} subathon_server)
+        set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+        target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+        target_compile_definitions(${target} PRIVATE
+            $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+            API_009A_KEY_PARENT="${CMAKE_CURRENT_BINARY_DIR}")
+        target_link_libraries(${target} PRIVATE Qt6::Network
+            subathon_server_intake subathon_clock_start_checkpoint
+            subathon_keyed_recovery_store subathon_combined_permissions
+            $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+        subathon_target_options(${target})
+        foreach(row IN LISTS ${part}_rows)
+            add_test(NAME api-009a-final-host.${row} COMMAND ${target} ${row})
+            set_tests_properties(api-009a-final-host.${row} PROPERTIES
+                LABELS "api-009a-final-host;acceptance;qt;server;loopback" TIMEOUT 240
+                ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+        endforeach()
+    endforeach()
+    target_sources(server_api_009a_host_assembly_rollback PRIVATE ../api_014/stub.cpp)
+endif()

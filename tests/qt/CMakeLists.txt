@@ -158,6 +158,12 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     option(SUBATHON_BUILD_API_009A_3_HOST_TESTS "Build the API-009a-3 timer wire rows" OFF)
     option(SUBATHON_BUILD_API_009A_4_HOST_TESTS "Build the API-009a-4 provider console rows" OFF)
     option(SUBATHON_BUILD_DEPLOYMENT_1497_TESTS "Build the server deployment input rows" OFF)
+    option(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS "Build the final API-009a assembly rows" OFF)
+    if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS
+                 AND SUBATHON_BUILD_API_009A_4_HOST_TESTS AND SUBATHON_BUILD_DEPLOYMENT_1497_TESTS))
+        message(FATAL_ERROR "API-009a assembly requires the native host, provider and deployment rows")
+    endif()
     if(SUBATHON_BUILD_DEPLOYMENT_1497_TESTS AND
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
         message(FATAL_ERROR "Deployment input requires the native API-009a host suite")

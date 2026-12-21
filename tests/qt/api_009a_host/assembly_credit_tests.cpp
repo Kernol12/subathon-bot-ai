@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "assembly_fixture.hpp"
+#include "program/intake.hpp"
+#include "program/timer_ports.hpp"
+#include <QTcpSocket>
+
+using namespace assembly;
+namespace {
+using namespace subathon::server;
+namespace ws = websocket_client;
+namespace ci = connector_intake;
+
+const std::string gift =
+    R"({"metadata":{"message_id":"bundle","message_type":"notification","subscription_type":"channel.subscription.gift","subscription_version":"1"},)"
+    R"("payload":{"subscription":{"type":"channel.subscription.gift","version":"1","condition":{"broadcaster_user_id":"1001"}},)"
+    R"("event":{"broadcaster_user_id":"1001","user_id":"2001","user_name":"Viewer","tier":"1000","total":3,"is_anonymous":false}}})";
+
+// Clock samples and external provider I/O are scripted. Identity, authorization,
+// activation, event delivery, rule execution and the SQL writer are the real owners.
+struct Providers : AssemblyRig, twitch::HttpPort {
+    QThread thread;
+    QObject worker;
+    std::unique_ptr<pg::Intake> intake;
+    struct Lane {
+        std::function<void(ws::Event)> deliver;
+        std::function<void()> tick;
+        std::uint64_t id{};
+        std::string nonce;
+    } twitchLane, astroLane;
+    std::atomic<int> opens{}, live{}, creates{}, effects{}, arms{};
+    std::atomic<bool> committedAtOpen{true};
+    QStringList events;
+    bool providerDrain = false;
+
+    // A new reader on the calling thread sees only committed W1 and activation.
+    bool activated(bool twitchSide) const {
+        const auto name = twitchSide ? "twitch-cut" : "astro-cut";
+        bool ok = false;
+        {
+            auto c = QSqlDatabase::addDatabase("QSQLITE", name);
+            c.setDatabaseName(db);
+            c.setConnectOptions("QSQLITE_OPEN_READONLY;QSQLITE_BUSY_TIMEOUT=5000");
+            if (c.open()) {
+                QSqlQuery q(c);
+                ok = q.exec("SELECT count(*) FROM subathon_intake_sources WHERE cut IS NOT NULL "
+                            "AND frontier IS NULL AND EXISTS (SELECT 1 FROM "
+                            "subathon_clock_checkpoint WHERE main_ms=80000)") &&
+                     q.next() && q.value(0).toInt() == 2;
+            }
+        }
+        QSqlDatabase::removeDatabase(name);
+        return ok;
+    }
+    struct Socket : ws::Port {
+        Providers &p;
+        Lane &lane;
+        Socket(Providers &owner, Lane &l) : p(owner), lane(l) { ++p.live; }
+        ~Socket() override { --p.live; }
+        void execute(const ws::Command &command) override {
+            ++p.effects;
+            if (auto open = std::get_if<ws::Open>(&command)) {
+                if (!p.activated(&lane == &p.twitchLane))
+                    p.committedAtOpen = false;
+                lane.id = open->id;
+                ++p.opens;
+            } else if (auto send = std::get_if<ws::Send>(&command)) {
+                auto body = QJsonDocument::fromJson(QByteArray::fromStdString(send->text)).object();
+                if (body["type"] == "subscribe")
+                    lane.nonce = body["nonce"].toString().toStdString();
+            }
+        }
+    };
+    std::variant<twitch::HttpResponse, twitch::TransportFailure>
+    exchange(const twitch::HttpRequest &req) override {
+        auto body = QJsonDocument::fromJson(QByteArray::fromStdString(req.form_body)).object();
+        if (QThread::currentThread() != &thread ||
+            body["condition"].toObject()["broadcaster_user_id"] != "1001")
+            return twitch::TransportFailure::not_sent;
+        ++creates;
+        return twitch::HttpResponse{
+            202,
+            {},
+            R"({"data":[{"type":")" + body["type"].toString().toStdString() +
+                R"(","version":"1","status":"enabled","transport":{"session_id":"room"}}]})"};
+    }
+    Lane &lane() { return QThread::currentThread() == &thread ? twitchLane : astroLane; }
+    void authorize(std::function<void(pg::BroadcasterGrant)> task) {
+        QMetaObject::invokeMethod(
+            &worker,
+            [task] {
+                task({[](auto) {},
+                      [](const twitch::ScopeSet &scopes) -> twitch::Outcome<pg::TwitchLease> {
+                          const std::vector<unsigned char> bytes(12, 't');
+                          return pg::TwitchLease{
+                              {twitch::SecretBytes::copy_of(bytes), 1, "1001", scopes}, "client"};
+                      },
+                      [](auto generation) { return generation == 1; }, [](auto) {}, [](auto) {},
+                      [] { return ConnectorReport{}; }});
+            },
+            Qt::QueuedConnection);
+    }
+    void connectIntake() {
+        worker.moveToThread(&thread);
+        thread.start();
+        pg::ProviderIO io{[this](auto sink) {
+                              lane().deliver = std::move(sink);
+                              return std::make_unique<Socket>(*this, lane());
+                          },
+                          *this, [] { return twitch_eventsub_session::Now{0, 1000}; },
+                          [this](auto at, auto fn) {
+                              if (at)
+                                  ++arms;
+                              lane().tick = at ? std::function<void()>(std::move(fn))
+                                               : std::function<void()>{};
+                          }};
+        pg::IntakePolicy policy{"I",
+                                [] { return std::optional<std::string>("1001"); },
+                                nullptr,
+                                rule_chain_state::ChainStoreLimits{},
+                                [](auto use) { use(std::vector<unsigned char>(12, 's')); },
+                                [this](auto fn) { authorize(std::move(fn)); }};
+        intake = std::make_unique<pg::Intake>(*program, std::move(io), std::move(policy));
+        intake->enroll();
+    }
+    void onTwitch(std::function<void()> task) {
+        QMetaObject::invokeMethod(&worker, std::move(task), Qt::BlockingQueuedConnection);
+    }
+    bool open() {
+        configure();
+        auto d = deployment(true);
+        auto limits = d.host.writer_limits;
+        limits.pending_batches += 8;
+        limits.statements_per_batch = 4096;
+        limits.result_rows = 8192;
+        limits.bound_value_bytes = limits.result_value_bytes = 33554432;
+        program = std::make_unique<pg::Program>(static_cast<ReferenceClockSampler &>(*this),
+                                                entropy, static_cast<sd::LiveScheduler &>(*this));
+        serving = std::make_unique<pg::Serving>(std::move(d));
+        program->start(
+            launchArgs(), limits,
+            [this](const pg::Program::Bound &bound, auto proceed) {
+                auto active = bound;
+                // As in the shipped entry, the Host's drain first retires provider owners.
+                active.drain = [this, drain = bound.drain](auto done) {
+                    intake->stop([this, drain, done] {
+                        providerDrain =
+                            live == 0 && intake->status().state == pg::IntakeState::stopped;
+                        events << "providers";
+                        drain([this, done] {
+                            events << "writer";
+                            done();
+                        });
+                    });
+                };
+                serving->start(active, [this, proceed](Serve s, std::string reason) {
+                    served.emplace(s, std::move(reason));
+                    if (s == Serve::serving)
+                        connectIntake();
+                    proceed(s == Serve::serving);
+                });
+            },
+            [this](auto status) { startup = std::move(status); });
+        return QTest::qWaitFor([this] { return startup.has_value(); }, 60000) && ready() &&
+               serving->host()->inspect().storage_active && libraryOwner() && signIn();
+    }
+    pg::IntakeResult drive() {
+        auto reply = std::make_shared<std::optional<pg::IntakeResult>>();
+        intake->drive([reply](auto value) { *reply = std::move(value); });
+        require(QTest::qWaitFor([reply] { return reply->has_value(); }, 20000),
+                "provider settlement");
+        return std::move(**reply);
+    }
+    bool begin() {
+        if (program->providers().is_open() || drive().state != pg::IntakeState::waiting || opens ||
+            count("subathon_intake_sources") || count("subathon_clock_checkpoint") || !startTimer())
+            return false;
+        auto result = drive();
+        auto owner = value("SELECT account_ref FROM subathon_accounts").toByteArray();
+        if (owner.isEmpty() || result.state != pg::IntakeState::committed || !result.lanes ||
+            !result.lanes->twitch || !result.lanes->astro ||
+            result.lanes->activation.sources.size() != 2 ||
+            result.lanes->configuration.execution_principal != owner ||
+            !QTest::qWaitFor([this] { return opens == 2; }, 10000) || !committedAtOpen)
+            return false;
+        onTwitch([this] {
+            auto &t = twitchLane;
+            t.deliver(ws::Opened{t.id});
+            t.deliver(ws::Text{
+                t.id,
+                R"({"metadata":{"message_type":"session_welcome"},"payload":{"session":{"id":"room","keepalive_timeout_seconds":10}}})"});
+        });
+        auto &a = astroLane;
+        a.deliver(ws::Opened{a.id});
+        a.deliver(ws::Text{a.id, R"({"type":"welcome"})"});
+        if (a.nonce.empty())
+            return false;
+        a.deliver(ws::Text{a.id, R"({"type":"response","nonce":")" + a.nonce +
+                                     R"(","data":{"topic":"channel.tips","room":"room-1"}})"});
+        auto astro = intake->status().astro;
+        return creates == 4 && astro &&
+               astro->connector.connection == ConnectorConnection::connected &&
+               mainTime(false) == 80000;
+    }
+    bool deliver(ci::IntakeStatus expected) {
+        onTwitch([this] { twitchLane.deliver(ws::Text{twitchLane.id, gift}); });
+        auto result = drive();
+        return result.state == pg::IntakeState::committed && result.intake &&
+               result.intake->result && result.intake->result->status == expected;
+    }
+    bool credited() {
+        for (auto table :
+             {"subathon_receipts", "subathon_contributions", "subathon_rule_chain_units",
+              "subathon_app_operations", "subathon_app_effects"})
+            if (count(table) != 1)
+                return false;
+        return audit("owner_permissions_provisioned") == 1 && !count("subathon_app_jobs") &&
+               count(
+                   "subathon_clock_checkpoint WHERE main_ms=85000 AND pending_revision IS NULL") ==
+                   1 &&
+               count(
+                   R"(subathon_receipts r JOIN subathon_contributions c ON c.original_receipt_id=r.receipt_id
+                JOIN subathon_rule_intake i ON i.receipt_id=r.receipt_id AND i.contribution_id=c.contribution_id
+                JOIN subathon_app_operations o ON o.receipt_id=i.receipt_id AND o.contribution_id=i.contribution_id
+                JOIN subathon_rule_chain_units u ON u.operation_scope=o.operation_scope
+                  AND u.operation_ref=o.operation_ref AND u.receipt_id=r.receipt_id
+                JOIN subathon_app_effects e ON e.operation_scope=o.operation_scope AND e.operation_ref=o.operation_ref
+                  AND e.plan_ref=o.plan_ref AND e.plan_revision=o.plan_revision
+                JOIN subathon_app_components k ON k.operation_scope=e.operation_scope AND k.operation_ref=e.operation_ref
+                  AND k.request_ordinal=e.request_ordinal
+                JOIN subathon_plan_requests q ON q.plan_ref=e.plan_ref AND q.revision=e.plan_revision AND q.ordinal=e.request_ordinal
+                WHERE i.phase=4 AND q.target_ref=CAST('main' AS BLOB) AND q.requested_units=5000
+                  AND e.requested_units=5000 AND k.units=5000)") == 1;
+    }
+    void release() {
+        if (program && !stop())
+            std::_Exit(90);
+        intake.reset();
+        if (thread.isRunning()) {
+            auto qt = QThread::currentThread();
+            onTwitch([this, qt] { worker.moveToThread(qt); });
+            thread.quit();
+            if (!thread.wait(10000))
+                std::_Exit(90);
+        }
+        serving.reset();
+        program.reset();
+        closeReader();
+    }
+    ~Providers() { release(); }
+};
+} // namespace
+
+class CreditTests final : public QObject {
+    Q_OBJECT
+  private slots:
+    void F02_simulated_providers() {
+        Providers r;
+        QVERIFY(r.open());
+        QVERIFY(r.begin());
+        QVERIFY(r.manual(true, "02") && r.mainTime(true) == 80000);
+        QVERIFY(r.manual(false, "03") && r.mainTime(false) == 80000);
+        QVERIFY(r.deliver(ci::IntakeStatus::committed));
+        QVERIFY(r.credited() && r.mainTime(false) == 85000);
+        const auto head = r.image("subathon_app_head");
+        const auto effect = r.image("subathon_app_effects");
+        QVERIFY(r.deliver(ci::IntakeStatus::exact_replay));
+        QVERIFY(r.credited() && r.image("subathon_app_head") == head &&
+                r.image("subathon_app_effects") == effect);
+        QVERIFY(r.manual(true, "04") && r.mainTime(true) == 85000);
+        auto sources = r.image("subathon_intake_sources ORDER BY provider");
+        auto installation = r.image("subathon_account_installation");
+        QVERIFY(r.stop() && r.providerDrain);
+        r.release();
+        QVERIFY(r.boot());
+        QVERIFY(r.diagnostics.split('\n').contains("providers.unavailable"));
+        QCOMPARE(r.mainTime(true), 85000);
+        QVERIFY(r.credited() && r.image("subathon_app_effects") == effect &&
+                r.image("subathon_intake_sources ORDER BY provider") == sources &&
+                r.image("subathon_account_installation") == installation);
+        QVERIFY2(r.logout(r.auth()) == ok_reply("{}"),
+                 "LG: expected 200 logout on the restarted credited store (simulated providers)");
+        QVERIFY(r.count("subathon_account_sessions WHERE state=1") == 1);
+        QVERIFY(r.logout(r.auth()) == unauthorized);
+        QVERIFY(r.shutdown());
+        QVERIFY(r.credited() && r.image("subathon_app_effects") == effect);
+    }
+
+    void F10_drain() {
+        std::optional<SqliteWorkResult> result;
+        Providers r;
+        QVERIFY(r.open() && r.begin());
+        const auto clock = r.wake, astro = r.astroLane.tick, tw = r.twitchLane.tick;
+        QVERIFY(clock && astro && tw && r.live == 2);
+        auto checkpoint = r.image("subathon_clock_checkpoint");
+        auto host = r.serving->host();
+        QVERIFY(QTest::qWaitFor([&] { return host->inspect().associations == 0; }, 5000));
+        QTcpSocket late;
+        late.setProxy(QNetworkProxy::NoProxy);
+        late.connectToHost(QHostAddress::LocalHost, r.port());
+        QVERIFY(late.waitForConnected(5000));
+        QTcpSocket pending;
+        pending.setProxy(QNetworkProxy::NoProxy);
+        QSignalSpy ended(&pending, &QTcpSocket::disconnected);
+        pending.connectToHost(QHostAddress::LocalHost, r.port());
+        QVERIFY(pending.waitForConnected(5000));
+        const auto login = QByteArray::fromStdString(r.loginRequest());
+        QVERIFY(pending.write(login) == login.size() && pending.waitForBytesWritten(5000));
+        // Pump one batch at a time. Stop as soon as the login owns an association,
+        // before returning control to the writer for the next turn.
+        QDeadlineTimer deadline(5000);
+        while (!host->inspect().associations && !deadline.hasExpired())
+            QCoreApplication::processEvents();
+        QVERIFY(host->inspect().associations == 1 && pending.bytesAvailable() == 0 &&
+                ended.isEmpty());
+        auto submit = [&] {
+            return r.program->enqueue(
+                [&](SqliteWorkContext c) -> QVariant {
+                    r.events << "body";
+                    auto s = c.begin();
+                    auto rows = s.execute({"SELECT main_ms FROM subathon_clock_checkpoint", {}});
+                    s.commit();
+                    return rows.value(0).value(0);
+                },
+                [&](SqliteWorkResult work) {
+                    r.events << "done";
+                    result = std::move(work);
+                });
+        };
+        QCOMPARE(submit(), StorageError::none);
+        QVERIFY(!result && r.events.isEmpty() && !host->inspect().stop_fences);
+        bool terminal = false, clean = false;
+        r.stopped = true;
+        r.serving->stop([&] {
+            auto s = host->inspect();
+            clean = s.state == host::State::stopped && s.stop_fences == 1 && s.network_barrier &&
+                    s.writer_barrier && s.owner_cleanup && !s.associations && !s.accepted_units &&
+                    QThread::currentThread() == thread();
+            r.events << "terminal";
+            terminal = true;
+        });
+        // A fresh connection opened before stop can already be closed at the fence.
+        // Otherwise try a timer mutation on it after the fence and check durable state below.
+        QDeadlineTimer fence(5000);
+        while (!host->inspect().stop_fences && !fence.hasExpired())
+            QCoreApplication::processEvents();
+        if (late.state() == QTcpSocket::ConnectedState)
+            late.write(QByteArray::fromStdString(
+                AssemblyRig::post_json(pause_path, pause_body, r.auth())));
+        if (!QTest::qWaitFor([&] { return terminal; }, 30000))
+            std::_Exit(90);
+        QVERIFY(
+            QTest::qWaitFor([&] { return late.state() == QTcpSocket::UnconnectedState; }, 5000));
+        QVERIFY(!late.readAll().startsWith("HTTP/1.1 200"));
+        QVERIFY(clean && r.providerDrain);
+        QVERIFY(QTest::qWaitFor([&] { return !ended.isEmpty(); }, 5000));
+        QVERIFY(ended.size() == 1 && !pending.readAll().contains("session_token"));
+        QCOMPARE(submit(), StorageError::shutting_down);
+        QVERIFY(result && result->transaction == TransactionOutcome::committed &&
+                result->error == WorkError::none && result->value &&
+                result->value->toLongLong() == 80000);
+        const auto effects = r.effects.load(), arms = r.arms.load();
+        QVERIFY(!r.wake && !r.live);
+        clock();
+        astro();
+        r.onTwitch([&] {
+            tw();
+            r.twitchLane.deliver(ws::Text{r.twitchLane.id, gift});
+        });
+        QCoreApplication::processEvents();
+        QVERIFY(!r.wake && effects == r.effects && arms == r.arms);
+        QVERIFY(r.events.count("body") == 1 && r.events.count("done") == 1 &&
+                r.events.indexOf("body") < r.events.indexOf("done") &&
+                r.events.indexOf("done") < r.events.indexOf("writer") &&
+                r.events.count("terminal") == 1 && r.events.endsWith("terminal") &&
+                r.events.count("providers") == 1 && r.events.count("writer") == 1 &&
+                r.events.indexOf("providers") < r.events.indexOf("writer"));
+        r.release();
+        QVERIFY(r.image("subathon_clock_checkpoint") == checkpoint &&
+                !r.count("subathon_receipts"));
+        QVERIFY(r.count("subathon_account_sessions") == 1);
+    }
+};
+QTEST_GUILESS_MAIN(CreditTests)
+#include "assembly_credit_tests.moc"
