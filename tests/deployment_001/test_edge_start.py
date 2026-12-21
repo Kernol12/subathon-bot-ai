@@ -194,6 +194,8 @@ class EdgeStart(unittest.TestCase):
             for source, dest in (("leaf.crt.pem", "fullchain.pem"), ("leaf.key.pem", "privkey.pem")):
                 (self.root / source).replace(self.tls / dest).chmod(0o440)
             context = ssl.create_default_context(cafile=str(self.root / "ca.crt.pem"))
+            # The synthetic _pki chain lacks an AKI, and Python 3.13+ defaults to strict verification.
+            context.verify_flags &= ~ssl.VERIFY_X509_STRICT
             context.set_alpn_protocols(["http/1.1"])
             port = Edge._free_port()
             settings = SETTINGS | {"port": port, "upstream": f"{LOOPBACK}:{backend.server_port}"}
