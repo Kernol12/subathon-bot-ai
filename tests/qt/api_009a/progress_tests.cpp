@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../rules_007/fakes.hpp"
 #include "credit_fixture.hpp"
+#include "program/milestone_read.hpp"
 #include <subathon/server/milestone_group_decisions.hpp>
 
 using namespace api009a4;
@@ -167,6 +168,104 @@ class ProgressTests final : public QObject {
     Q_OBJECT
   private slots:
     void init() { qt_test_support::fail_on_sql_warnings(); }
+    void L1_negative_points_data() {
+        QTest::addColumn<QByteArray>("amount");
+        QTest::newRow("integer") << QByteArray("-1");
+        QTest::newRow("rounds-to-zero") << QByteArray("-0.1");
+    }
+    void L1_negative_points() {
+        QFETCH(QByteArray, amount);
+        row([&] {
+            for (auto allowed : {"0", "-0.00", "1"})
+                QVERIFY(std::holds_alternative<ServerFileConfiguration>(
+                    decode_server_file(fileFor(80000, false, allowed, true))));
+            QVERIFY(std::holds_alternative<ServerFileConfiguration>(
+                decode_server_file(fileFor(80000, false, "-1", false))));
+            const auto result = decode_server_file(fileFor(80000, false, amount, true));
+            const auto *failure = std::get_if<ServerFileUnresolved>(&result);
+            QVERIFY2(failure, "negative micro_points must fail decoding");
+            QCOMPARE(failure->refusal, ServerFileRefusal::unsupported_value);
+            QCOMPARE(failure->key_path, std::string("rules.definitions[0].actions[0].delta.fixed"));
+        });
+    }
+    void M02_committed_credit() {
+        row([] {
+            Credit c(positive());
+            Cheer lane(c);
+            lane.ready();
+            precredit(c);
+            require(c.follows(80000, 1500000000), "fixed credit committed");
+            SqliteReader reader;
+            QCOMPARE(reader.open(c.r.db), StorageError::none);
+            const auto reply = milestone::observe(reader, &c.file, milestone::Derive{});
+            QCOMPARE(reply.status, 200);
+            const auto body = QJsonDocument::fromJson(QByteArray::fromStdString(reply.body));
+            // Same amounts as M02, with this fixture's track, m1 and m2 identifiers.
+            const auto expected = QJsonDocument::fromJson(R"({
+                "track_ref":"747261636b","score_micro_points":"1500000000",
+                "milestones":[{"milestone_ref":"6d31","target_micro_points":"1000000000"},
+                              {"milestone_ref":"6d32","target_micro_points":"2000000000"}],
+                "completed_count":"1","deficit_micro_points":"0","remaining_micro_points":"500000000",
+                "interval":{"earned_micro_points":"500000000","span_micro_points":"1000000000"}})");
+            QCOMPARE(body, expected);
+            QVERIFY(c.follows(80000, 1500000000) && !c.r.count("subathon_app_jobs"));
+        });
+    }
+    void M02p_committed_credit_while_paused() {
+        row([] {
+            Credit c(positive());
+            Cheer lane(c);
+            lane.ready();
+            precredit(c);
+            require(c.follows(80000, 1500000000), "fixed credit committed");
+            const auto entry = c.enter();
+            require(entry.status == rs::ChainRefusal::none && entry.cut, "adopt credited head");
+            c.manual(true);
+            QCOMPARE(c.r.call(Route::state),
+                     api009a3::state("active", "main", 80000, 120000, R"(["manual"])", 1000));
+            SqliteReader reader;
+            QCOMPARE(reader.open(c.r.db), StorageError::none);
+            const auto reply = milestone::observe(reader, &c.file, milestone::Derive{});
+            QCOMPARE(reply.status, 200);
+            const auto body = QJsonDocument::fromJson(QByteArray::fromStdString(reply.body));
+            // Same amounts as M02, with this fixture's track, m1 and m2 identifiers.
+            const auto expected = QJsonDocument::fromJson(R"({
+                "track_ref":"747261636b","score_micro_points":"1500000000",
+                "milestones":[{"milestone_ref":"6d31","target_micro_points":"1000000000"},
+                              {"milestone_ref":"6d32","target_micro_points":"2000000000"}],
+                "completed_count":"1","deficit_micro_points":"0","remaining_micro_points":"500000000",
+                "interval":{"earned_micro_points":"500000000","span_micro_points":"1000000000"}})");
+            QCOMPARE(body, expected);
+            QVERIFY(c.follows(80000, 1500000000) && !c.r.count("subathon_app_jobs"));
+        });
+    }
+    void G2_substituted_targets_data() {
+        QTest::addColumn<bool>("identity");
+        QTest::newRow("amount") << false;
+        QTest::newRow("identity") << true;
+    }
+    void G2_substituted_targets() {
+        QFETCH(bool, identity);
+        row([&] {
+            Credit c(positive());
+            Cheer lane(c);
+            lane.ready();
+            precredit(c);
+            require(c.follows(80000, 1500000000), "fixed credit committed");
+            auto changed = c.file;
+            auto &first = changed.milestones.targets.front();
+            if (identity)
+                first.milestone_ref = "replacement";
+            else
+                first.target_micro_points = 900000000;
+            SqliteReader reader;
+            QCOMPARE(reader.open(c.r.db), StorageError::none);
+            const auto reply = milestone::observe(reader, &changed, milestone::Derive{});
+            QCOMPARE(reply.status, 503);
+            QCOMPARE(reply.body, std::string(R"({"code":"unavailable","correlation_id":null})"));
+            QVERIFY(!c.r.count("subathon_app_jobs"));
+        });
+    }
     void C13a_known_empty() {
         row([] {
             Credit c;
