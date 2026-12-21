@@ -46,8 +46,8 @@ struct EdgeDeployment {
     session_ingress::AdmittedRegistry registry;
     api_host::auth::EdgeIdentity edge;
 };
-// Trusted operational data. The program fills it from fixed values (Q6 = B: 127.0.0.1,
-// ephemeral ports, logged).
+// Trusted operational data. Both listeners use loopback and ephemeral ports by default.
+// A --deployment record fixes the HTTP port.
 struct Deployment {
     api_host::Options host;            // store_path stays empty; installation is the bound one
     api_host::DrogonOptions listeners; // loopback only
