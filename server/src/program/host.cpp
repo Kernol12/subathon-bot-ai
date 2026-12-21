@@ -8,6 +8,7 @@
 #include "identity_enrollment.hpp"
 #include "identity_store.hpp"
 #include "logout_route.hpp"
+#include "milestone_read.hpp"
 #include "protected_post.hpp"
 #include "public_reply.hpp"
 #include "session_host.hpp"
@@ -16,6 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QTimer>
+#include <algorithm>
 #include <mutex>
 #include <sodium.h>
 #include <subathon/server/api_host_signal.hpp>
@@ -44,8 +46,10 @@ constexpr std::uint64_t pristine_reference_head = 1;
 constexpr auto lifetime_policy_ref = "session-lifetime-default-v1";
 constexpr std::string_view owner_setup_capability = "api.owner-setup.v1";
 constexpr std::string_view login_capability = "api.login.v1";
-// TL §1: the timer family's command routes, in timer_lifecycle::Route order (GET first, then
-// the two POSTs as protected_post routes 1 and 2).
+constexpr std::string_view progress_capability = "api.milestone-progress.v1";
+constexpr std::string_view progress_target = "/api/v1/milestones/progress";
+// All GETs precede POSTs on the transport. The timer dispatcher retains local indices 0–2.
+constexpr std::uint32_t progress_index = 1, start_index = 2, pause_index = 3;
 constexpr std::string_view timer_state_target = "/api/v1/timer";
 constexpr std::string_view timer_start_target = "/api/v1/timer/start";
 constexpr std::string_view timer_pause_target = "/api/v1/timer/manual-pause";
@@ -67,7 +71,7 @@ std::unique_ptr<SqliteAccountSessionUnit> session_store(const SqliteWorkSession 
     return std::make_unique<SqliteAccountSessionUnit>(session, scope);
 }
 
-// The three timer routes (TL §1) and self-logout (LG §1). Other commands, including internal
+// Timer, milestone progress and self-logout. Other commands, including internal
 // POST paths and /api-host/ws (Q5 = A, 1467.3), still end without a reply. One timer
 // command: a forwarded unit resolves the session again and checks the route's permission in its
 // own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
@@ -82,6 +86,8 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     const ServerFileConfiguration *file = nullptr;
     session_clock::HostClock *clock = nullptr;    // the units' execution clock
     CurrentSessionClock *session_clock = nullptr; // TimerPorts' session clock
+    SqliteReader *reader = nullptr;
+    const std::vector<std::string> *advertised = nullptr;
     sp::Policy *policy = nullptr;
     sp::Pin pin;
     std::optional<logout_route::Dispatcher> logout;
@@ -91,6 +97,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
 
   private:
     struct Operation;
+    void progress(ah::CommandHandle, SessionLookupRequest);
 };
 
 struct TimerDispatcher::Operation {
@@ -120,6 +127,43 @@ struct TimerDispatcher::Operation {
     }
 };
 
+// #1331. Resolve authority in the forwarded unit. Its last completion runs on Qt
+// after the writer has released that unit, with no yield before the committed read.
+void TimerDispatcher::progress(ah::CommandHandle handle, SessionLookupRequest lookup) {
+    auto command = std::make_shared<ah::CommandHandle>(std::move(handle));
+    (void)command->forward(
+        [this, lookup = std::move(lookup)](SqliteWorkContext context) -> QVariant {
+            auto session = context.begin();
+            auto now = clock->bind(context);
+            SqliteAccountSessionUnit accounts(session, fresh_scope());
+            const auto access = milestone::authorize(
+                policy && policy->is_current(pin), lookup, accounts, *now, [&](const auto &actor) {
+                    return milestone::current_use(session, actor, file->milestones.track_ref);
+                });
+            session.commit();
+            return QVariant::fromValue(access);
+        },
+        [this, command](SqliteWorkResult work) {
+            const auto access = work.value ? work.value->value<milestone::Access>()
+                                           : milestone::Access::unavailable;
+            const auto reply = milestone::complete(
+                work, access, policy && policy->is_current(pin),
+                [this] {
+                    return std::ranges::find(*advertised, progress_capability) != advertised->end();
+                },
+                [this] {
+                    if (!reader || program->unavailable())
+                        return public_reply::failure(503, "unavailable");
+                    // No reversal, edit, manual completion or reset owner in this composition.
+                    return milestone::observe(*reader, file, milestone::Derive{});
+                });
+            if (reply)
+                (void)command->finish(ah::OwnedReply{protected_route::encode_reply(*reply)});
+            else
+                (void)command->finish();
+        });
+}
+
 void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     if (view.route != ah::RouteId::protected_route || !program || !file || !clock || !session_clock)
         return;
@@ -133,14 +177,17 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     std::optional<protected_route::Command> command;
     std::vector<std::byte> body;
     if (auto input = protected_post::decode_input(view.bytes)) {
-        if (input->command.route == std::uint32_t(tl::Route::start) ||
-            input->command.route == std::uint32_t(tl::Route::manual_pause)) {
+        if (input->command.route == start_index || input->command.route == pause_index) {
             command = std::move(input->command);
+            command->route = std::uint32_t(command->route == start_index ? tl::Route::start
+                                                                         : tl::Route::manual_pause);
             body = std::move(input->body);
         }
-    } else if (auto get = protected_route::decode_command(view.bytes);
-               get && get->route == std::uint32_t(tl::Route::state)) {
-        command = std::move(*get);
+    } else if (auto get = protected_route::decode_command(view.bytes)) {
+        if (get->route == progress_index)
+            return progress(std::move(handle), std::move(get->lookup));
+        if (get->route == std::uint32_t(tl::Route::state))
+            command = std::move(*get);
     }
     if (!command)
         return (void)handle.finish();
@@ -414,8 +461,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         (void)::chmod(QFile::encodeName(i.runtime).constData(), st.st_mode & 0700);
 
     std::vector<std::string_view> enabled;
-    if (d.edge) // #1468 (TL G3): the timer family with the protected routes it needs
-        enabled = {tl::capability, owner_setup_capability, login_capability};
+    if (d.edge)
+        enabled = {progress_capability, tl::capability, owner_setup_capability, login_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -439,7 +486,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     ah::Result<std::unique_ptr<ah::Transport>> transport = ah::Failure::unavailable;
     if (d.edge) {
         protected_post::Composition composition;
-        composition.base.commands = {{std::string(timer_state_target), false}};
+        composition.base.commands = {{std::string(timer_state_target), false},
+                                     {std::string(progress_target), false}};
         composition.posts = {{std::string(timer_start_target), false, nullptr},
                              {std::string(timer_pause_target), false, nullptr}};
         const auto logout_index =
@@ -492,6 +540,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         return refuse(Serve::refused, "host.refused");
     auto timer = std::make_unique<TimerDispatcher>();
     timer->program = &bound.program;
+    timer->reader = i.reader.get();
+    timer->advertised = &i.advertised;
     timer->file = &bound.configuration;
     timer->session_clock = i.grant_clock.get();
     i.timer = timer.get();
