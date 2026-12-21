@@ -134,6 +134,8 @@ QString LoginModel::labelId() const {
 bool LoginModel::twitchUnavailable() const { return twitchUnavailable_; }
 QByteArray LoginModel::authorizationValue() const { return token_.authorizationValue(); }
 
+void LoginModel::invalidateSession() {}
+
 void LoginModel::signIn(const QString &username, QString password) {
     if (!canSignIn())
         return;

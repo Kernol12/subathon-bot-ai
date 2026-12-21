@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1178 fixture-only examples and oracles: tests/fixtures/desktop/timer/README.md.
+#include "desktop_timer_view_fixture.hpp"
 #include "subathon/desktop/timer_command_preview_model.hpp"
 #include "subathon/desktop/timer_status_model.hpp"
 
@@ -13,6 +14,7 @@
 
 using namespace subathon::desktop;
 using namespace std::chrono_literals;
+using test::TimerRig;
 
 namespace {
 
@@ -263,6 +265,403 @@ class DesktopTimerTests : public QObject {
     Q_OBJECT
 
   private slots:
+    void T01_capabilityAndSession() {
+        for (const auto &id : {"api.timer-lifecycle.v10", "api.timer-editorial.v1"}) {
+            TimerRig off(test::timerCapabilities(id));
+            off.signIn();
+            QCOMPARE(off.login.state(), LoginModel::State::SignedIn);
+            off.timer.start();
+            off.wake.advance(1s);
+            QVERIFY(!off.timer.visible() && off.noCommands() && off.wire.calls.isEmpty());
+        }
+        TimerRig f;
+        f.timer.start();
+        f.wake.advance(1s);
+        QVERIFY(!f.timer.visible() && f.noCommands() && f.wire.calls.isEmpty());
+        f.signIn();
+        QCOMPARE(f.wire.calls.size(), 1);
+        QVERIFY(f.wire.read(test::ready()));
+        QVERIFY(f.timer.visible() && f.timer.canStart());
+        QVERIFY(!f.timer.canPause() && !f.timer.canResume() && !f.timer.canRetry());
+        QCOMPARE(f.timer.statusId(), "timer.status.ready");
+        QVERIFY(f.timer.countdownText().isEmpty() && !f.timer.view().displayedMain);
+    }
+
+    void T02_localProjectionAndPollDeadline() {
+        TimerRig f;
+        f.signIn();
+        QCOMPARE(f.wire.calls.size(), 1);
+        QVERIFY(f.wire.read(test::active()));
+        QCOMPARE(f.timer.countdownText(), "1:00:00");
+        f.wake.advance(250ms);
+        QCOMPARE(f.timer.view().displayedMain, 3599750ms);
+        QCOMPARE(f.timer.countdownText(), "0:59:59");
+        f.wake.advance(749ms);
+        QCOMPARE(f.timer.view().displayedMain, 3599001ms);
+        QCOMPARE(f.timer.view().displayedGrace, 120000ms);
+        QCOMPARE(f.timer.countdownText(), "0:59:59");
+        QCOMPARE(f.wire.calls.size(), 1);
+        f.wake.advance(1ms);
+        QCOMPARE(f.wire.calls.size(), 2);
+        QVERIFY(f.wire.reading());
+    }
+
+    void T03_sameObservationKeepsAnchor() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active()));
+        f.wake.advance(1s);
+        QVERIFY(f.wire.read(test::active()));
+        f.wake.advance(500ms);
+        QCOMPARE(f.timer.view().displayedMain, 3598500ms);
+        QCOMPARE(f.timer.countdownText(), "0:59:58");
+        f.wake.advance(3500ms);
+        QCOMPARE(f.wire.calls.size(), 3);
+        QVERIFY(f.wire.read(test::active({{"main_ms", "3595000"}, {"observed_utc_ms", "6000"}})));
+        QCOMPARE(f.timer.view().displayedMain, 3595000ms);
+        QCOMPARE(f.timer.countdownText(), "0:59:55");
+        f.wake.advance(250ms);
+        QCOMPARE(f.timer.view().displayedMain, 3594750ms);
+        QCOMPARE(f.timer.countdownText(), "0:59:54");
+    }
+
+    void T04_onlyServerChangesPhaseAndLifecycle() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active({{"main_ms", "200"}, {"grace_ms", "1000"}})));
+        f.wake.advance(400ms);
+        QCOMPARE(f.timer.view().displayedMain, 0ms);
+        QCOMPARE(f.timer.view().displayedGrace, 1000ms);
+        QCOMPARE(f.timer.statusId(), "timer.status.running");
+        QCOMPARE(f.timer.phaseId(), "timer.phase.main");
+        QCOMPARE(f.timer.countdownText(), "0:00:00");
+        f.wake.advance(600ms);
+        QVERIFY(f.wire.read(test::active({{"main_ms", "0"}, {"phase", "grace"},
+                                          {"grace_ms", "1000"}, {"observed_utc_ms", "2000"}})));
+        QCOMPARE(f.timer.countdownText(), "0:00:01");
+        f.wake.advance(250ms);
+        QCOMPARE(f.timer.view().displayedGrace, 750ms);
+        QCOMPARE(f.timer.statusId(), "timer.status.grace");
+        QCOMPARE(f.timer.phaseId(), "timer.phase.grace");
+        QCOMPARE(f.timer.countdownText(), "0:00:00");
+        f.wake.advance(750ms);
+        QVERIFY(f.wire.read(test::finished()));
+        QCOMPARE(f.timer.statusId(), "timer.status.finished");
+        QVERIFY(f.noCommands());
+    }
+
+    void T05_reasonsAndConfirmationFreeze() {
+        TimerRig f;
+        const QJsonArray reasons{"manual", "schedule", "stream_offline",
+                                 "designated_client_disconnected", "recovery_review",
+                                 "stream_status_unknown"};
+        QVERIFY(f.observe(test::active({{"pause_reasons", reasons}})));
+        f.wake.advance(1s);
+        QCOMPARE(f.timer.view().displayedMain, 3600000ms);
+        QCOMPARE(f.timer.statusId(), "timer.status.paused");
+        const QStringList labels{"timer.reason.manual", "timer.reason.schedule",
+                                 "timer.reason.stream_offline",
+                                 "timer.reason.designated_client_disconnected",
+                                 "timer.reason.recovery_review", "timer.reason.stream_status_unknown"};
+        QCOMPARE(f.timer.reasonIds(), labels);
+        QVERIFY(f.wire.read(test::active({{"main_ms", "0"}, {"awaiting_confirmation", true},
+                                          {"observed_utc_ms", "2000"}})));
+        f.wake.advance(500ms);
+        QCOMPARE(f.timer.statusId(), "timer.status.awaiting_confirmation");
+        QVERIFY(f.timer.reasonIds().isEmpty());
+        QCOMPARE(f.timer.view().displayedMain, 0ms);
+        QCOMPARE(f.timer.view().displayedGrace, 120000ms);
+        QVERIFY(f.timer.metaObject()->indexOfMethod("confirmFinish()") < 0);
+    }
+
+    void T06_strictReadAndExactMaximum() {
+        auto duplicate = test::active();
+        duplicate.body.insert(1, R"("main_ms":"1",)");
+        const QList<HttpReply> invalid{
+            duplicate, test::active({{"extra", true}}),
+            test::active({{"phase", QJsonValue::Undefined}}),
+            test::active({{"main_ms", 1}}), test::active({{"grace_ms", QJsonValue::Null}}),
+            test::active({{"main_ms", "01"}}), test::active({{"main_ms", "-1"}}),
+            test::active({{"main_ms", "9223372036854775808"}}), test::active({{"phase", "main2"}}),
+            test::active({{"pause_reasons", QJsonArray{"manual2"}}}),
+            test::active({{"pause_reasons", QJsonArray{"manual", "manual"}}}),
+            test::active({{"pause_reasons", QJsonArray{"schedule", "manual"}}})};
+        for (const auto &bad : invalid) {
+            TimerRig f;
+            QVERIFY(f.observe(test::active({{"main_ms", "9223372036854775807"}})));
+            QCOMPARE(f.timer.view().displayedMain, TimerDuration::max());
+            QCOMPARE(f.timer.countdownText(), "2562047788015:12:55");
+            QVERIFY(f.timer.canPause());
+            f.wake.advance(1s);
+            QVERIFY(f.wire.read(bad));
+            QCOMPARE(f.timer.readErrorId(), "timer.error.protocol");
+            QVERIFY(f.timer.countdownText().isEmpty() && !f.timer.view().sample && f.noCommands());
+            f.timer.pause();
+            QCOMPARE(f.wire.calls.size(), 2);
+        }
+    }
+
+    void T07_startOnceThenRead() {
+        TimerRig f;
+        QVERIFY(f.observe(test::ready()));
+        f.timer.start();
+        f.timer.start();
+        QCOMPARE(f.wire.calls.size(), 2);
+        QVERIFY(f.timer.busy() && !f.wire.command().isEmpty());
+        QCOMPARE(f.timer.view().status, TimerStatus::Ready);
+        QVERIFY(f.wire.answer(test::disposition("started")));
+        QCOMPARE(f.timer.commandMessageId(), "timer.command.started");
+        QCOMPARE(f.timer.view().status, TimerStatus::Ready);
+        QVERIFY(f.wire.read(test::active()));
+        QCOMPARE(f.timer.view().status, TimerStatus::Running);
+        QCOMPARE(f.timer.view().displayedMain, 3600000ms);
+        QCOMPARE(f.wire.calls.size(), 3);
+    }
+
+    void T08_manualTargetsAndDistinctIds() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active()));
+        QVERIFY(f.timer.canPause() && !f.timer.canResume() && !f.timer.canStart());
+        f.timer.pause();
+        const auto pause = f.wire.command(true);
+        QVERIFY(!pause.isEmpty());
+        QVERIFY(f.wire.answer(test::disposition("applied")));
+        QVERIFY(f.wire.read(test::paused()));
+        QCOMPARE(f.timer.view().status, TimerStatus::Paused);
+        QCOMPARE(f.timer.view().displayedMain, 3598000ms);
+        QVERIFY(f.timer.canResume() && !f.timer.canPause());
+        f.timer.resume();
+        const auto resume = f.wire.command(false);
+        QVERIFY(!resume.isEmpty() && resume != pause);
+        QVERIFY(f.wire.answer(test::disposition("applied")));
+        QVERIFY(f.wire.read(test::resumed()));
+        QCOMPARE(f.timer.view().status, TimerStatus::Running);
+        QCOMPARE(f.timer.view().displayedMain, 3598000ms);
+        QCOMPARE(f.wire.calls.size(), 5);
+    }
+
+    void T09_resumeLeavesSchedule() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active({{"pause_reasons", QJsonArray{"manual", "schedule"}}})));
+        QVERIFY(f.timer.canResume());
+        f.timer.resume();
+        QVERIFY(!f.wire.command(false).isEmpty());
+        QVERIFY(f.wire.answer(test::disposition("applied")));
+        QVERIFY(f.wire.read(test::active({{"pause_reasons", QJsonArray{"schedule"}},
+                                          {"observed_utc_ms", "2000"}})));
+        f.wake.advance(500ms);
+        QCOMPARE(f.timer.reasonIds(), QStringList{"timer.reason.schedule"});
+        QCOMPARE(f.timer.view().status, TimerStatus::Paused);
+        QCOMPARE(f.timer.view().displayedMain, 3600000ms);
+        QVERIFY(!f.timer.canResume());
+        f.timer.resume();
+        QCOMPARE(f.wire.calls.size(), 3);
+    }
+
+    void T10_deadlineRefusal() {
+        TimerRig f;
+        QVERIFY(f.observe(test::ready()));
+        f.timer.start();
+        QVERIFY(!f.wire.command().isEmpty());
+        const auto refused = test::example("timer-lifecycle-start-deadline-reached.json");
+        QVERIFY(f.wire.answer(test::reply(200, refused)));
+        QVERIFY(f.wire.read(test::ready()));
+        QCOMPARE(f.timer.commandMessageId(), "timer.command.deadline_reached");
+        QCOMPARE(f.timer.view().status, TimerStatus::Ready);
+        QVERIFY(!f.timer.canRetry() && f.timer.countdownText().isEmpty());
+        f.wake.advance(1s);
+        QCOMPARE(f.wire.calls.size(), 4);
+        QVERIFY(f.wire.reading());
+    }
+
+    void T11_overtakenCommands() {
+        struct Case {
+            QString disposition;
+            QString message;
+            HttpReply next;
+            TimerStatus status;
+        };
+        const QList<Case> cases{
+            {"already_started", "timer.command.already_started", test::active(), TimerStatus::Running},
+            {"unchanged", "timer.command.unchanged", test::paused(), TimerStatus::Paused},
+            {"not_started", "timer.command.not_started", test::ready(), TimerStatus::Ready},
+            {"finished", "timer.command.finished", test::finished(), TimerStatus::Finished}};
+        for (const auto &row : cases) {
+            TimerRig f;
+            const bool start = row.disposition == "already_started";
+            QVERIFY(f.observe(start ? test::ready() : test::active()));
+            if (start)
+                f.timer.start();
+            else
+                f.timer.pause();
+            QVERIFY(!(start ? f.wire.command() : f.wire.command(true)).isEmpty());
+            QVERIFY(f.wire.answer(test::disposition(row.disposition)));
+            QCOMPARE(f.timer.view().status, start ? TimerStatus::Ready : TimerStatus::Running);
+            QVERIFY(f.wire.read(row.next));
+            QCOMPARE(f.timer.view().status, row.status);
+            QCOMPARE(f.timer.commandMessageId(), row.message);
+            QVERIFY(!f.timer.canRetry());
+        }
+    }
+
+    void T12_unavailableRequiresReadAndExplicitRetry() {
+        TimerRig f;
+        QVERIFY(f.observe(test::ready()));
+        f.timer.start();
+        const auto id = f.wire.command();
+        QVERIFY(!id.isEmpty());
+        const auto body = f.wire.calls.last().body;
+        QVERIFY(f.wire.answer(test::unavailable()));
+        QCOMPARE(f.timer.commandMessageId(), "timer.command.unconfirmed");
+        QVERIFY(!f.timer.canRetry());
+        f.timer.retry();
+        f.timer.start();
+        QVERIFY(f.wire.read(test::unavailable()));
+        QVERIFY(!f.timer.canRetry());
+        QCOMPARE(f.timer.readErrorId(), "timer.error.unavailable");
+        QCOMPARE(f.timer.commandMessageId(), "timer.command.unconfirmed");
+        f.timer.retry();
+        QCOMPARE(f.wire.calls.size(), 3);
+        f.wake.advance(1s);
+        QVERIFY(f.wire.read(test::ready()));
+        QVERIFY(f.timer.canRetry());
+        QCOMPARE(f.wire.calls.size(), 4);
+        f.timer.retry();
+        QCOMPARE(f.wire.calls.size(), 5);
+        QVERIFY(f.wire.command() == id && f.wire.calls.last().body == body);
+    }
+
+    void T13_observedPauseRetiresUnknownAttempt() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active()));
+        f.timer.pause();
+        QVERIFY(!f.wire.command(true).isEmpty());
+        QVERIFY(f.wire.answer(test::unknownOutcome()));
+        QCOMPARE(f.timer.commandMessageId(), "timer.command.unconfirmed");
+        QVERIFY(f.wire.read(test::paused()));
+        QVERIFY(!f.timer.canRetry() && f.timer.canResume());
+        QVERIFY(f.timer.commandMessageId() != "timer.command.applied");
+        f.timer.retry();
+        QCOMPARE(f.wire.calls.size(), 3);
+        f.wake.advance(1s);
+        QVERIFY(f.wire.read(test::resumed()));
+        QVERIFY(!f.timer.canRetry());
+        QCOMPARE(f.wire.calls.size(), 4);
+    }
+
+    void T14_lostReplyRetryAfterReconnect() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active()));
+        f.timer.pause();
+        const auto id = f.wire.command(true);
+        QVERIFY(!id.isEmpty());
+        const auto body = f.wire.calls.last().body;
+        QVERIFY(f.wire.answer(TransportFailure{}));
+        QCOMPARE(f.server.calls.size(), 3);
+        QCOMPARE(f.server.calls.last().path, "/api/v1/negotiate");
+        QCOMPARE(f.timer.commandMessageId(), "timer.command.unconfirmed");
+        QVERIFY(!f.timer.canRetry());
+        QVERIFY(f.wire.read(test::active()));
+        QCOMPARE(f.wire.calls.size(), 3);
+        QVERIFY(f.timer.canRetry());
+        f.timer.retry();
+        QVERIFY(f.wire.command(true) == id && f.wire.calls.last().body == body);
+        QVERIFY(f.wire.answer(test::disposition("applied")));
+        QVERIFY(f.wire.read(test::paused()));
+        QCOMPARE(f.timer.view().status, TimerStatus::Paused);
+        QVERIFY(!f.timer.canRetry());
+        QCOMPARE(f.wire.calls.size(), 5);
+    }
+
+    void T15_commandAndReadDeniedSeparately() {
+        TimerRig f;
+        const auto denied = test::reply(403, test::example("failure-not-authorized.json"));
+        QVERIFY(f.observe(test::ready()));
+        f.timer.start();
+        QVERIFY(!f.wire.command().isEmpty());
+        QVERIFY(f.wire.answer(denied));
+        QCOMPARE(f.timer.view().status, TimerStatus::Ready);
+        QVERIFY(f.wire.read(test::active()));
+        QCOMPARE(f.timer.commandMessageId(), "timer.command.denied");
+        QCOMPARE(f.timer.view().status, TimerStatus::Running);
+        QVERIFY(f.timer.readErrorId().isEmpty() && !f.timer.canRetry());
+        f.wake.advance(1s);
+        QVERIFY(f.wire.read(denied));
+        QCOMPARE(f.timer.readErrorId(), "timer.error.denied");
+        QVERIFY(f.timer.countdownText().isEmpty() && !f.timer.view().sample && f.noCommands());
+        QCOMPARE(f.login.state(), LoginModel::State::SignedIn);
+        f.timer.pause();
+        QCOMPARE(f.wire.calls.size(), 4);
+    }
+
+    void T16_revokedSessionStopsPolling() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active()));
+        QVERIFY(f.timer.visible() && !f.login.authorizationValue().isEmpty());
+        f.wake.advance(1s);
+        const auto body = test::example("failure-not-authorized.json");
+        QVERIFY(f.wire.read(test::reply(401, body, "application/json",
+                                        {R"(WWW-Authenticate: Bearer realm="subathon")"})));
+        QVERIFY(!f.timer.visible() && f.noCommands() && !f.timer.view().sample);
+        QVERIFY(f.login.authorizationValue().isEmpty() && f.login.canSignIn());
+        QVERIFY(!f.wake.scheduled());
+        f.wake.advance(5s);
+        QCOMPARE(f.wire.calls.size(), 2);
+        f.signIn();
+        QCOMPARE(f.wire.calls.size(), 3);
+        QVERIFY(f.wire.reading());
+    }
+
+    void T17_transportGraceAndRecovery() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active()));
+        f.server.replies.clear();
+        f.wake.advance(1s);
+        QVERIFY(f.wire.read(TransportFailure{}));
+        QCOMPARE(f.connection.state(), ConnectionState::Offline);
+        f.wake.advance(2000ms);
+        f.reconnect.advance(2s);
+        QCOMPARE(f.connection.state(), ConnectionState::Reconnecting);
+        QVERIFY(f.timer.visible() && f.noCommands());
+        QCOMPARE(f.timer.view().displayedMain, 3597000ms);
+        QCOMPARE(f.timer.countdownText(), "0:59:57");
+        f.timer.pause();
+        f.wake.advance(1ms);
+        QVERIFY(f.timer.countdownText().isEmpty() && f.noCommands());
+        QCOMPARE(f.wire.calls.size(), 2);
+        f.server.replies = {test::timerCapabilities()};
+        f.reconnect.advance(2s);
+        QCOMPARE(f.connection.state(), ConnectionState::Connected);
+        QVERIFY(f.wire.read(test::paused()));
+        QCOMPARE(f.timer.view().status, TimerStatus::Paused);
+        QCOMPARE(f.timer.view().displayedMain, 3598000ms);
+        QCOMPARE(f.timer.countdownText(), "0:59:58");
+        QCOMPARE(f.wire.calls.size(), 3);
+    }
+
+    void T18_slowReadAndLateOldSession() {
+        TimerRig f;
+        QVERIFY(f.observe(test::active()));
+        f.wake.advance(1s);
+        QVERIFY(f.wire.read(test::active()));
+        f.wake.advance(1s);
+        QVERIFY(f.wire.reading());
+        f.wake.advance(1s);
+        f.wake.advance(1s);
+        QCOMPARE(f.timer.countdownText(), "0:59:56");
+        f.wake.advance(1ms);
+        QVERIFY(f.timer.countdownText().isEmpty() && f.noCommands());
+        QCOMPARE(f.wire.calls.size(), 3);
+        QVERIFY(f.wire.reading());
+        f.login.invalidateSession();
+        f.connection.transportLost();
+        f.signIn();
+        QVERIFY(f.wire.late && f.wire.reading());
+        std::exchange(f.wire.late, {})(test::paused());
+        QVERIFY(!f.timer.view().sample && f.noCommands());
+        QVERIFY(f.wire.read(test::ready()));
+        QCOMPARE(f.timer.view().status, TimerStatus::Ready);
+        QCOMPARE(f.wire.calls.size(), 4);
+    }
+
     void status_data() {
         using enum TimerStatus;
         statusRows();

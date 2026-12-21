@@ -3,6 +3,8 @@
 
 #include "subathon/desktop/negotiate_client.hpp"
 
+#include "subathon/desktop/timer_view_model.hpp"
+
 #include <QPointer>
 #include <QUrl>
 
@@ -15,7 +17,7 @@ class QNetworkReply;
 namespace subathon::desktop {
 
 // One configured origin. A synchronous request may run a nested event loop.
-class QtHttpTransport final : public NegotiateTransport {
+class QtHttpTransport final : public NegotiateTransport, public TimerTransport {
   public:
     static constexpr auto kRequestTimeout = std::chrono::seconds(10);
 
@@ -23,6 +25,10 @@ class QtHttpTransport final : public NegotiateTransport {
     explicit QtHttpTransport(const QUrl &origin,
                              std::chrono::milliseconds timeout = kRequestTimeout);
     ~QtHttpTransport() override;
+
+    void request(Kind kind, const QByteArray &authorization, const QByteArray &body,
+                 Completion completion) override;
+    void cancel() override;
 
     // Adds X-Subathon-CSRF: 1 for /api/v1/owner-setup only; never an Origin.
     TransportResult post(const QString &path, const QByteArray &body) override;

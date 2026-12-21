@@ -41,6 +41,9 @@ class LoginModel final : public QObject {
     bool twitchUnavailable() const;
     QByteArray authorizationValue() const;
 
+    // Native protected requests only, on a 401 for the current session.
+    void invalidateSession();
+
     Q_INVOKABLE void signIn(const QString &username, QString password);
     Q_INVOKABLE void signInWithTwitch();
 

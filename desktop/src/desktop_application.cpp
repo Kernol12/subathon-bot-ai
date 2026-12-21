@@ -85,6 +85,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
 }
 
 ConnectionModel *DesktopApplication::connection() const { return models_->connection.get(); }
+TimerViewModel *DesktopApplication::timerView() const { return nullptr; }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
 OwnerSetupModel *DesktopApplication::ownerSetup() const { return models_->setup.get(); }
 const Clock *DesktopApplication::clock() const { return models_->clock; }
