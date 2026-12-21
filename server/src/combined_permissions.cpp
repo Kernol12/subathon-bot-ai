@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "combined_permissions_internal.hpp"
 #include "permission_graph_sql.hpp"
+#include "program/milestone_read.hpp"
 #include <subathon/core/permission_graph_validation.hpp>
 #include <subathon/server/combined_permissions.hpp>
 #include <subathon/server/server_file_configuration.hpp>
@@ -332,4 +333,39 @@ check_timer_permission(Session s, const SessionLookupRequest &request,
         return TimerRefusal::unavailable;
     }
 }
+
+namespace program::milestone {
+Access check_use(core::EffectivePermissionInput input, const std::string &track) {
+    input.request = {"milestone.progress.read", {{"track", track}}, {}};
+    try {
+        const auto decision = core::evaluate_effective_permission(input);
+        return decision.data().outcome == core::PermissionOutcome::permit ? Access::permit
+                                                                          : Access::denied;
+    } catch (const core::EffectivePermissionFailure &failure) {
+        return failure.code() == core::EffectivePermissionError::facts_unavailable
+                   ? Access::denied
+                   : Access::unavailable;
+    }
+}
+
+Access current_use(const SqliteWorkSession &session, const ResolvedAccountSession &actor,
+                   const std::string &track) {
+    const auto trust = combined_permission_graph_trust();
+    auto read = Graph(session, actor.installation_ref, trust).load();
+    auto *graph = std::get_if<StoredPermissionGraph>(&read);
+    if (!graph)
+        return Access::unavailable;
+    auto policy = server::detail::expand_permission_policy(graph->use, actor.account_ref,
+                                                           PermissionGraphLimits{}.items);
+    if (!policy)
+        return Access::unavailable;
+    return check_use({actor.account_ref,
+                      actor.snapshot_ref,
+                      std::move(graph->catalog),
+                      graph->owner,
+                      std::move(*policy),
+                      {}},
+                     track);
+}
+} // namespace program::milestone
 } // namespace subathon::server

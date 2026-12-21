@@ -882,6 +882,13 @@ if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
     target_link_libraries(subathon_server_timer_ports PUBLIC subathon_server_program
         subathon_timer_lifecycle_routes PRIVATE subathon_combined_permissions Sodium::Sodium)
     subathon_target_options(subathon_server_timer_ports)
+
+    # #1331. The Qt intake and native Host share the committed projection.
+    add_library(subathon_server_milestones STATIC EXCLUDE_FROM_ALL
+        src/program/milestone_read.cpp src/program/milestone_reply.cpp)
+    target_link_libraries(subathon_server_milestones PUBLIC subathon_server_program
+        subathon_milestone_progression subathon_api_negotiation)
+    subathon_target_options(subathon_server_milestones)
 endif()
 
 # #1469. Outbound transports are supplied by the caller.
@@ -899,6 +906,7 @@ if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
         subathon_twitch_eventsub_session PRIVATE subathon_sqlite_milestone_groups
         subathon_combined_permissions subathon_rule_action_owner)
     target_link_libraries(subathon_server_intake PRIVATE Sodium::Sodium)
+    target_link_libraries(subathon_server_intake PRIVATE subathon_server_milestones)
     subathon_target_options(subathon_server_intake)
 endif()
 
@@ -917,6 +925,7 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         PRIVATE subathon_combined_permissions
         subathon_session_clock subathon_session_host subathon_session_resolution Sodium::Sodium)
     target_compile_definitions(subathon_server_host PRIVATE QT_NO_KEYWORDS)
+    target_link_libraries(subathon_server_host PRIVATE subathon_server_milestones)
     subathon_target_options(subathon_server_host)
     # The process entry serves through this composition where it exists (main.cpp).
     target_link_libraries(subathon_server PRIVATE subathon_server_host)
