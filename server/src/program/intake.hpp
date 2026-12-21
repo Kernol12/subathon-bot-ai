@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// #1469, revision 1. Private to the server program. Synthetic controls replace
+// external ports only. Inert distinguishes a tests-stage stub from an owner refusal.
+#include "program.hpp"
+#include <subathon/server/connector_intake_start.hpp>
+#include <subathon/server/credential_storage.hpp>
+#include <subathon/server/streamelements_astro_session.hpp>
+#include <subathon/server/streamelements_hold_owner.hpp>
+#include <subathon/server/rule_intake_handover.hpp>
+#include <subathon/server/twitch_eventsub_session.hpp>
+#include <subathon/server/websocket_client.hpp>
+
+namespace subathon::server::program {
+namespace chain_state = rule_chain_state;
+struct Inert {};
+template <class T> using Answer = std::variant<Inert, std::optional<T>>;
+using Groups = std::vector<chain_state::StagedGroup>;
+using OperationReader = std::function<std::optional<Groups>(
+    const SqliteWorkSession &, const std::string &, const std::string &)>;
+
+// S7. No group creation or dispatch. Read all groups of this exact operation
+// in queue order, including decided ones. A missing reader holds the chain.
+class ProgramMilestones final : public chain_state::MilestonePort {
+  public:
+    ProgramMilestones();
+    explicit ProgramMilestones(OperationReader);
+    Groups stage(const SqliteWorkSession &, const chain_state::chain::EventBinding &) override;
+    std::optional<chain_state::GroupState> state(const SqliteWorkSession &,
+                                                 const std::string &) override;
+    std::optional<Groups> staged(const SqliteWorkSession &, const std::string &,
+                                 const std::string &) override;
+    // Internal G2 projection only. Verify the immutable Start R and targets,
+    // one score, <=64 targets and no lowering path in the same read.
+    Answer<core::MilestoneProgressionData>
+    progress(const SqliteWorkSession &, const ServerFileConfiguration &,
+             std::string_view started_configuration_ref) const;
+
+  private:
+    OperationReader read_;
+};
+
+struct RuleEntry {
+    chain_state::ChainRefusal status;
+    // Present only after checking both retained documents and projecting this head.
+    std::optional<RuleCreditCut> cut;
+    std::string file_ref;
+};
+struct RuleReview {
+    std::optional<std::vector<chain_state::HeldItem>> held;
+    std::optional<std::vector<chain_state::Audit>> audits;
+    std::optional<std::vector<chain_state::Notice>> notices;
+    std::optional<chain_state::ChainRows> rows;
+};
+using RuleTurn = std::variant<Inert, chain_state::Turn>;
+// Qt owner thread. Borrow the program until drained. Defer start through
+// clock entry and wait for writer idle before each host call. One turn per
+// wake, no retries beyond the host's own policy. Review only between turns.
+class RulePorts final {
+  public:
+    RulePorts(Program &, std::string installation, std::string author, ProgramMilestones = {},
+              chain_state::ChainStoreLimits = {});
+    ~RulePorts();
+    void start(std::function<void(RuleEntry)>);
+    void drive_one(std::function<void(RuleTurn)>);
+    std::variant<Inert, RuleReview> review(std::optional<chain_state::chain::ChainKey> = {}) const;
+    Answer<RuleCreditCut> credit_cut(const SqliteWorkSession &, const ApplicationStateSnapshot &);
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// All calls, including the socket sink and grant callbacks, run on the
+// authorization thread. Hand off only owned deliveries to the writer.
+struct TwitchLease {
+    twitch::TokenLease token;
+    std::string client_id;
+};
+struct BroadcasterGrant {
+    std::function<void(twitch::ScopeSet)> register_scopes;
+    std::function<twitch::Outcome<TwitchLease>(const twitch::ScopeSet &)> acquire;
+    std::function<bool(std::uint64_t)> current;
+    std::function<void(std::uint64_t)> reject;
+    std::function<void(std::function<void(std::uint64_t)>)> observe_end;
+    std::function<ConnectorReport()> report;
+};
+struct ProviderIO {
+    std::function<std::unique_ptr<websocket_client::Port>(
+        std::function<void(websocket_client::Event)>)>
+        socket;
+    twitch::HttpPort &http;
+    std::function<twitch_eventsub_session::Now()> now;
+    // One absolute elapsed deadline, replacing any prior wake. Empty cancels.
+    std::function<void(std::optional<std::int64_t>, std::function<void()>)> schedule;
+};
+struct TwitchBinding {
+    connector_intake::Selection active;
+    bool resumed;
+    std::string configuration, modifier_context;
+};
+struct TwitchReport {
+    ConnectorReport connector;
+    std::vector<twitch_eventsub_session::GapRecord> gaps;
+    std::uint64_t dropped;
+    std::optional<std::uint64_t> generation;
+    std::optional<bool> stream_online;
+};
+class TwitchDriver final {
+  public:
+    using Delivery = std::function<void(connector_intake::Selection, connector_intake::Item,
+                                        core::ReceiptArrival)>;
+    TwitchDriver(ProviderIO, BroadcasterGrant, TwitchBinding, Delivery);
+    ~TwitchDriver();
+    void start();
+    void on_event(websocket_client::Event);
+    void tick();
+    void stop();
+    std::variant<Inert, TwitchReport> report() const;
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// For the first running version, the installation operator's explicit provider setup and the matching configured source authorize only registration, first activation, inspection for recovery, live intake and resume for that installation and source. Bind the enrolled, provisioned owner as execution account and single rule author. Require the same current enabled account and selected source on every decision. No import, gap, enrollment, manual acceptance or application right follows. Rule execution independently requires current USE and GRANT.
+
+// All policy inputs come from trusted startup. Read the broadcaster from the
+// current grant, the channel and callback from the program's validated file.
+// No registration until every configured identity is known. An acknowledged
+// replacement retires the old connection, never the lane's activation.
+struct IntakePolicy {
+    std::string installation;
+    std::function<std::optional<std::string>()> broadcaster;
+    const CredentialKey *key = nullptr;
+    std::optional<chain_state::ChainStoreLimits> limits;
+    // Borrow the current JWT only while constructing a subscribe effect.
+    using Use = std::function<void(std::span<const unsigned char>)>;
+    std::function<void(Use)> with_jwt;
+    std::function<void(std::function<void(BroadcasterGrant)>)> on_authorization_thread;
+    // Stable identifiers of a trusted enrollment, never authority. Recheck
+    // the full cohort and the execution principal even on an offline resume.
+    struct Enrollment {
+        connector_intake::StartupConfiguration configuration;
+        QByteArray registry_revision, activation_ref;
+    };
+    std::optional<Enrollment> enrollment{};
+};
+
+struct LaneSet {
+    connector_intake::StartupConfiguration configuration;
+    connector_intake::StartupProjection activation;
+    std::optional<TwitchBinding> twitch;
+    std::optional<streamelements_intake::DeliveryContext> astro;
+};
+
+// Check the installation, retained R, enrollment, provisioning and enabled
+// owner in-session. Sessionless decisions open a fresh reader on Qt. Missing
+// facts fail closed. The grant identity must still match the activated lane.
+class IntakeAuthority final : public connector_intake::StartupAuthority {
+  public:
+    IntakeAuthority(QString database, IntakePolicy, ServerFileConfiguration, const LaneSet &);
+    ~IntakeAuthority() override;
+    connector_intake::StartupDecision resolve(
+        const SqliteWorkSession &, const connector_intake::StartupAuthorityRequest &) override;
+    std::variant<Inert, connector_intake::Authorization>
+    current(connector_intake::Action, const connector_intake::Scope &) const;
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+struct AstroReport {
+    ConnectorReport connector;
+    std::vector<streamelements_astro_session::GapRecord> gaps;
+    std::uint64_t dropped, retired, item_gaps;
+    std::optional<streamelements_intake::DeliveryAdmission> admission;
+    std::optional<streamelements_intake::DeliveryOutcome> terminal;
+    std::uint64_t completions;
+};
+class AstroDriver final {
+  public:
+    using Delivery = std::function<streamelements_intake::DeliveryAdmission(
+        streamelements_intake::DeliveryContext, std::string_view, std::uint64_t,
+        const streamelements_astro::AcknowledgedRoute &, streamelements_astro::CoverageJournal &,
+        streamelements_intake::DeliveryCompletion)>;
+    AstroDriver(ProviderIO, streamelements_intake::DeliveryContext, bool resumed,
+                decltype(IntakePolicy::with_jwt), Delivery);
+    ~AstroDriver();
+    void start();
+    void on_event(websocket_client::Event);
+    void tick();
+    void stop();
+    std::variant<Inert, AstroReport> report() const;
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+enum class IntakeState { inert, waiting, refused, admitted, committed, held, unknown, stopped };
+enum class IntakeReason { none, missing_identity, source_changed, authority, key, limits, storage };
+struct IntakeResult {
+    IntakeState state{IntakeState::inert};
+    IntakeReason reason{};
+    std::optional<connector_intake::Selection> lane;
+    std::optional<LaneSet> lanes;
+    std::optional<connector_intake::IntakeOutcome> intake;
+    RuleTurn turn;
+    std::optional<RuleReview> review;
+    std::optional<TwitchReport> twitch;
+    std::optional<AstroReport> astro;
+};
+
+// Qt owns all writer turns. Enroll at the provider gate. Drive through
+// acknowledged activation and pending work to idle or a visible blocker.
+// Snapshot status on Qt, including the last provisional and terminal reports.
+class Intake final {
+  public:
+    using Completion = std::function<void(IntakeResult)>;
+    using Drained = std::function<void()>;
+    Intake(Program &, ProviderIO, IntakePolicy);
+    ~Intake();
+    void enroll();
+    void drive(Completion);
+    void stop(Drained);
+    IntakeResult status() const;
+    // The callback destination for owned EventSub deliveries on Qt.
+    void receive(connector_intake::Selection, connector_intake::Item, core::ReceiptArrival,
+                 Completion);
+    std::variant<Inert, connector_intake::DisjointnessVerdict>
+    validate(const connector_intake::Selection &, const connector_intake::Item &) const;
+    // The same producer used by deliver, with the resolved setting (possibly
+    // absent) frozen at the dispatch boundary. No persistence in this call.
+    Answer<connector_intake::CapturedSupport>
+    capture(const streamelements_intake::DeliveryContext &, const connector_intake::Item &) const;
+
+  private:
+    friend class ProviderConsoles;
+    // Revoke access before loading an acknowledged replacement on Qt.
+    void credential(decltype(IntakePolicy::with_jwt));
+    friend class RulePorts;
+    static SqliteWriter &writer(Program &p) { return p.writer_; }
+    static detail::LiveClock &clock(Program &p) { return *p.clock_; }
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// Trusted startup supplies the optional key path. Keep authorization and
+// Twitch HTTP on a dedicated thread and credential work on the Qt writer.
+// Stop admission and drain both before returning the borrowed writer.
+struct ConsoleReport {
+    IntakeState state{IntakeState::inert};
+    IntakeReason reason{};
+    std::uint64_t loads{}, replacements{};
+};
+class ProviderConsoles final {
+  public:
+    ProviderConsoles(const Program::Bound &, ProviderIO,
+                     std::optional<chain_state::ChainStoreLimits>);
+    ~ProviderConsoles();
+    void listen(const QStringList &arguments, std::function<void(ConsoleReport)>);
+    ConsoleReport status() const;
+    void stop(Intake::Drained);
+
+  private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+std::variant<Inert, std::optional<int>> provider_client(const QStringList &arguments, int input_fd,
+                                                      std::ostream &out);
+} // namespace subathon::server::program

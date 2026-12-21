@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "intake.hpp"
+#include "streamelements_console.hpp"
+#include "twitch_console.hpp"
+#include <QDir>
+#include <QThread>
+#include <QTimer>
+#include <mutex>
+#include <sodium.h>
+#include <subathon/server/detail/twitch_sqlite_grant_store.hpp>
+#include <unistd.h>
+
+namespace subathon::server::program {
+namespace tc = twitch_console;
+namespace sc = streamelements_console;
+namespace {
+constexpr auto broadcaster = twitch::GrantRole::broadcaster;
+constexpr auto twitchPath = "twitch.sock";
+constexpr auto astroPath = "streamelements.sock";
+
+// Only the consoles provide management authority. No session-based operation here.
+struct NoManagement final : twitch::AuthorityPort {
+    std::optional<twitch::ManagementDecision> current(const twitch::SessionBinding &,
+                                                      twitch::Operation,
+                                                      std::optional<twitch::GrantRole>,
+                                                      bool) override {
+        return {};
+    }
+    std::optional<twitch::ManagementDecision>
+    in_unit(const SqliteWorkSession &, const twitch::SessionBinding &, twitch::Operation,
+            std::optional<twitch::GrantRole>, bool) override {
+        return {};
+    }
+};
+
+// All methods run on the authorization thread. GrantStore alone crosses to Qt.
+struct AuthorizationWorker final : QObject,
+                                   twitch::Clock,
+                                   twitch::StateSource,
+                                   twitch::GrantObserver,
+                                   twitch::AuditPort {
+    ProviderIO io;
+    ConnectorSetupContext context;
+    std::function<void(std::optional<std::string>)> changed;
+    std::function<void(std::uint64_t)> endedCallback;
+    std::optional<std::string> user;
+    QTimer maintenance;
+    twitch::Authorization auth;
+    std::unique_ptr<tc::Console> console;
+
+    AuthorizationWorker(ProviderIO ports, twitch::GrantStore &store, NoManagement &deny,
+                        tc::Options options, decltype(changed) notify)
+        : io(std::move(ports)), context(options.context), changed(std::move(notify)),
+          auth(io.http, *this, *this, store, deny, *this, *this),
+          console(std::make_unique<tc::Console>(auth, options)) {}
+    std::optional<std::uint64_t> utc_ms() override {
+        auto now = io.now().utc_ms;
+        if (!now || *now < 0)
+            return {};
+        return *now;
+    }
+    std::optional<std::uint64_t> elapsed_ms() override {
+        auto now = io.now().elapsed_ms;
+        if (now < 0)
+            return {};
+        return now;
+    }
+    std::array<unsigned char, 32> next() override {
+        std::array<unsigned char, 32> value;
+        randombytes_buf(value.data(), value.size());
+        return value;
+    }
+    void ended(twitch::GrantRole role, std::uint64_t generation) override {
+        if (role != broadcaster)
+            return;
+        // Revoke the cross-thread identity before any queued writer decision.
+        changed(std::nullopt);
+        if (endedCallback)
+            endedCallback(generation);
+        QTimer::singleShot(0, this, [this] { refresh(true); });
+    }
+    void record(const twitch::AuditFact &) override {
+        // The management unit already persisted its audit. Refresh after the call returns.
+        QTimer::singleShot(0, this, [this] { refresh(false); });
+    }
+    void refresh(bool force) {
+        auto health = auth.health(broadcaster);
+        auto value = health.state == twitch::GrantState::healthy ? health.user_id : std::nullopt;
+        if (force || user != value)
+            changed(user = value);
+    }
+    bool listen() {
+        auth.register_required_scopes(broadcaster, "EventSub",
+                                      {{"bits:read", "channel:read:subscriptions"}});
+        auth.start();
+        if (!console->listen()) {
+            console.reset();
+            return false;
+        }
+        refresh(false);
+        connect(&maintenance, &QTimer::timeout, this, [this] {
+            auth.maintain();
+            refresh(false);
+        });
+        maintenance.start(1000);
+        return true;
+    }
+    BroadcasterGrant grant() {
+        return {[this](auto scopes) {
+                    auth.register_required_scopes(broadcaster, "EventSub", std::move(scopes));
+                },
+                [this](auto &scopes) -> twitch::Outcome<TwitchLease> {
+                    auto lease = auth.acquire_user_token(broadcaster, scopes);
+                    if (auto refusal = std::get_if<twitch::Refusal>(&lease))
+                        return *refusal;
+                    auto client = auth.guidance(context);
+                    if (client.state != twitch::ApplicationState::validated || !client.client_id)
+                        return twitch::Refusal::application_missing;
+                    return TwitchLease{std::get<twitch::TokenLease>(std::move(lease)),
+                                       *client.client_id};
+                },
+                [this](auto g) { return auth.lease_current(broadcaster, g); },
+                [this](auto g) { auth.report_rejected(broadcaster, g); },
+                [this](auto cb) { endedCallback = std::move(cb); },
+                [this] { return auth.report(broadcaster); }};
+    }
+};
+} // namespace
+
+struct ProviderConsoles::State : QObject {
+    Program::Bound bound;
+    ProviderIO io;
+    std::optional<chain_state::ChainStoreLimits> limits;
+    ConsoleReport report;
+    std::optional<CredentialKey> key;
+    std::optional<CredentialValue> jwt;
+    std::unique_ptr<sc::Console> stream;
+    NoManagement deny;
+    std::unique_ptr<twitch::SqliteGrantStore> store;
+    QThread thread;
+    QObject worker;
+    std::unique_ptr<AuthorizationWorker> authorization;
+    std::unique_ptr<Intake> intake;
+    std::mutex identityMutex;
+    std::optional<std::string> user;
+    bool listening{}, stopping{}, changing{}, reload{}, restart{}, grantChanged{};
+    std::vector<Intake::Drained> drained;
+    State(const Program::Bound &b, ProviderIO i, decltype(limits) l)
+        : bound(b), io(std::move(i)), limits(l) {}
+
+    void listen(const QStringList &args, std::function<void(ConsoleReport)> done) {
+        auto i = args.indexOf("--credential-key");
+        report.state = IntakeState::refused;
+        report.reason = IntakeReason::key;
+        if (i < 0 || i + 1 >= args.size() || args.count("--credential-key") != 1 || key || stopping)
+            return done(report);
+        auto path = QFile::encodeName(args[i + 1]);
+        auto provisioned =
+            provision({std::string_view(path.constData(), static_cast<std::size_t>(path.size()))});
+        auto value = std::get_if<CredentialKey>(&provisioned);
+        if (!value)
+            return done(report);
+        key.emplace(std::move(*value));
+        if (!limits) {
+            report.reason = IntakeReason::limits;
+            return done(report);
+        }
+        report.reason = IntakeReason::storage;
+        QDir dir(bound.runtime_directory);
+        if (bound.configuration.streamelements_channel_id) {
+            sc::Options options{dir.filePath(astroPath), geteuid(), bound.installation, &*key};
+            stream = std::make_unique<sc::Console>(bound.writer, options, [this] {
+                ++report.replacements;
+                if (intake)
+                    intake->credential({});
+                reload = true;
+                update();
+            });
+            if (!stream->listen())
+                return done(report);
+            reload = true;
+        }
+        auto ready = [this, done](bool ok) {
+            listening = false;
+            if (!ok)
+                stream.reset();
+            if (ok && !stopping) {
+                report.state = IntakeState::admitted;
+                report.reason = IntakeReason::none;
+                update();
+            }
+            if (stopping)
+                update();
+            done(report);
+        };
+        auto url = bound.configuration.twitch_installation_callback_url;
+        if (!url)
+            return ready(bool(stream));
+        listening = true;
+        store = std::make_unique<twitch::SqliteGrantStore>(bound.writer, *key, bound.installation,
+                                                           "twitch", deny);
+        worker.moveToThread(&thread);
+        thread.start();
+        tc::Options options{dir.filePath(twitchPath), geteuid(), {url}};
+        QMetaObject::invokeMethod(
+            &worker,
+            [this, options, ready] {
+                authorization = std::make_unique<AuthorizationWorker>(
+                    io, *store, deny, options, [this](auto id) {
+                        {
+                            std::lock_guard lock(identityMutex);
+                            user = std::move(id);
+                        }
+                        QMetaObject::invokeMethod(
+                            this,
+                            [this] {
+                                grantChanged = true;
+                                update();
+                            },
+                            Qt::QueuedConnection);
+                    });
+                bool ok = authorization->listen();
+                QMetaObject::invokeMethod(this, [ready, ok] { ready(ok); }, Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
+    }
+    // Serialize replacements with the drain. Never let the old session borrow a new key.
+    void update() {
+        restart = true;
+        if (changing || listening || (!stopping && report.state != IntakeState::admitted))
+            return;
+        changing = true;
+        restart = false;
+        bool rebuild = std::exchange(grantChanged, false);
+        if (intake && (stopping || rebuild))
+            return intake->stop([this] {
+                intake.reset();
+                prepare();
+            });
+        prepare();
+    }
+    void prepare() {
+        if (stopping)
+            return retire();
+        if (!std::exchange(reload, false))
+            return start();
+        jwt.reset();
+        auto slot = std::make_shared<std::optional<CredentialLoadResult>>();
+        auto error = bound.program.enqueue(
+            [this, slot](auto ctx) -> QVariant {
+                auto s = ctx.begin();
+                slot->emplace(CredentialRepository(s, *key).load(
+                    sc::streamelements_credential_scope(bound.installation)));
+                s.commit();
+                return true;
+            },
+            [this, slot](auto work) {
+                ++report.loads;
+                jwt = finish_credential_load(std::move(*slot), work);
+                start();
+            });
+        if (error != StorageError::none) {
+            report.reason = IntakeReason::storage;
+            changing = false;
+        }
+    }
+    void start() {
+        changing = false;
+        if (stopping || restart)
+            return update();
+        auto current = [this] {
+            std::lock_guard lock(identityMutex);
+            return user;
+        };
+        IntakePolicy policy{bound.installation, current, &*key, limits, {}, {}};
+        if (jwt)
+            policy.with_jwt = [this](auto use) {
+                if (jwt)
+                    use(jwt->bytes());
+            };
+        if (intake)
+            return intake->credential(std::move(policy.with_jwt));
+        if (store)
+            policy.on_authorization_thread = [this](auto call) {
+                QMetaObject::invokeMethod(
+                    &worker, [this, call] { call(authorization->grant()); }, Qt::QueuedConnection);
+            };
+        intake = std::make_unique<Intake>(bound.program, io, std::move(policy));
+        intake->enroll();
+    }
+    void stop(Intake::Drained done) {
+        if (report.state == IntakeState::stopped)
+            return done();
+        drained.push_back(std::move(done));
+        if (stopping)
+            return;
+        stopping = true;
+        stream.reset();
+        if (store)
+            QMetaObject::invokeMethod(
+                &worker,
+                [this] {
+                    if (authorization) {
+                        authorization->maintenance.stop();
+                        authorization->console.reset();
+                    }
+                },
+                Qt::QueuedConnection);
+        update();
+    }
+    void retire() {
+        if (!store)
+            return finish();
+        QMetaObject::invokeMethod(
+            &worker,
+            [this] {
+                authorization.reset();
+                worker.moveToThread(this->QObject::thread());
+                QMetaObject::invokeMethod(
+                    this,
+                    [this] {
+                        thread.quit();
+                        thread.wait();
+                        store.reset();
+                        finish();
+                    },
+                    Qt::QueuedConnection);
+            },
+            Qt::QueuedConnection);
+    }
+    void finish() {
+        // An accepted console write may still borrow the key after the socket closes.
+        auto probe = bound.writer.run_idle_owner_work([](auto ctx) -> QVariant {
+            auto s = ctx.begin();
+            s.rollback();
+            return {};
+        });
+        if (probe.error == WorkError::busy)
+            return QTimer::singleShot(1, this, [this] { finish(); });
+        jwt.reset();
+        key.reset();
+        report.state = IntakeState::stopped;
+        for (auto &done : std::exchange(drained, {}))
+            done();
+    }
+};
+ProviderConsoles::ProviderConsoles(const Program::Bound &b, ProviderIO io,
+                                   std::optional<chain_state::ChainStoreLimits> limits)
+    : state_(std::make_unique<State>(b, std::move(io), limits)) {}
+ProviderConsoles::~ProviderConsoles() = default;
+void ProviderConsoles::listen(const QStringList &args, std::function<void(ConsoleReport)> done) {
+    state_->listen(args, std::move(done));
+}
+ConsoleReport ProviderConsoles::status() const { return state_->report; }
+void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }
+
+std::variant<Inert, std::optional<int>> provider_client(const QStringList &args, int fd,
+                                                        std::ostream &out) {
+    using Command = tc::Command;
+    if (args.size() != 3 || args[1] != "--runtime-directory" || args[2].isEmpty() ||
+        args[2].contains(QChar::Null))
+        return std::optional<int>{};
+    QDir dir(args[2]);
+    if (args[0] == "streamelements-jwt")
+        return std::optional{sc::run_client(dir.filePath(astroPath), fd, out)};
+    for (auto [name, command] : {std::pair{"twitch-application", Command::application},
+                                 {"twitch-link", Command::link},
+                                 {"twitch-complete", Command::complete},
+                                 {"twitch-status", Command::status}})
+        if (args[0] == name)
+            return std::optional{tc::run_client(dir.filePath(twitchPath), command, fd, out)};
+    return std::optional<int>{};
+}
+} // namespace subathon::server::program
