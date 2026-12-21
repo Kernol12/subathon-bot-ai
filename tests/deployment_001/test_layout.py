@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""DEPLOYMENT-001 N01–N06. Unit tokens and a disposable installation."""
+"""DEPLOYMENT-001 N01–N06 and F04. Unit tokens and a disposable installation."""
 import contextlib
 import io
 import json
@@ -19,6 +19,7 @@ import preflight
 DATA = "/var/lib/subathon"
 DB = DATA + "/state/store.sqlite"
 CONF = "/etc/subathon/server/server.json"
+RECORD = "/etc/subathon/server/deployment/record"
 KEYS = "/etc/subathon/keys"
 KEY = KEYS + "/credential.key"
 EDGE = "/etc/subathon/edge"
@@ -27,6 +28,7 @@ RUN = "/run/subathon-server"
 EDGE_RUN = "/run/subathon-edge"
 SERVER = ["/opt/subathon/bin/subathon-server", "--configuration", CONF, "--database", DB,
           "--installation", "example", "--runtime-directory", RUN, "--credential-key", KEY]
+LINKED_SERVER = SERVER + ["--deployment", RECORD]
 LIMITS = {"nofile": 4096, "memory_max": 1073741824, "threads_max": 128}
 SETTINGS = {"authority": "timer.example", "bind": "127.0.0.1", "port": 443,
             "upstream": "127.0.0.1:18080", **LIMITS}
@@ -233,3 +235,37 @@ class Layout(unittest.TestCase):
             self.assertIs(edge_start.valid(SETTINGS, limits=missing, isolated=True), False)
             self.assertIs(edge_start.valid(SETTINGS | {cap: None}, limits=LIMITS, isolated=True), False)
         self.assertIs(edge_start.valid(SETTINGS, limits=LIMITS, isolated=False), False)
+
+    def test_F04(self):
+        server = unit("-server.service")
+        command, = server("ExecStart")
+        self.assertIn("--deployment", command, "ExecStart must link the server to the edge")
+        self.assertEqual(command, LINKED_SERVER)
+        self.assertEqual(server("User"), [["subathon-server"]])
+        layout = json.loads((NATIVE / "layout.json").read_text())
+        self.assertEqual(layout[RECORD], ["server", "server", "0400"])
+        self.assertEqual(layout[str(Path(RECORD).parent)], ["server", "server", "0700"])
+
+        edge = json.loads((NATIVE / "edge.example.json").read_text())
+        self.assertEqual(edge, SETTINGS)
+        raw = (NATIVE / "deployment.example").read_bytes()
+        self.assertTrue(raw.endswith(b"\n"))
+        fields = [line.split("=", 1) for line in raw.decode("ascii")[:-1].split("\n")]
+        self.assertEqual([key for key, _ in fields], [
+            "version", "installation_ref", "installation", "authority", "upstream", "peer",
+            "foundation", "native_abi", "native_artifact", "artifact_sha256", "profile",
+            "profile_sha256", "edge_artifact", "edge_config", "forwarding_grammar", "logging",
+            "isolation", "normalization", "configuration"])
+        record = dict(fields)
+        self.assertEqual(record["version"], "1")
+        self.assertEqual(record["installation_ref"], command[command.index("--installation") + 1].encode().hex())
+        self.assertEqual(record["authority"], edge["authority"])
+        self.assertEqual(record["upstream"], edge["upstream"])
+        self.assertEqual(record["upstream"].split(":")[0], edge["bind"])
+        self.assertEqual(record["peer"], edge["bind"])
+        for name in ("installation", "foundation", "native_abi", "native_artifact", "profile",
+                     "edge_artifact", "edge_config", "forwarding_grammar", "logging", "isolation",
+                     "normalization", "configuration", "artifact_sha256", "profile_sha256"):
+            self.assertEqual(record[name], "<required>", name)
+        # deployment.cpp:25,185–187 would accept a plain word as a configuration label.
+        self.assertRegex(record["configuration"], r"[^A-Za-z0-9._-]")

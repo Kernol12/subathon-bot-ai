@@ -138,6 +138,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
+      deployment_assembled: ${{ steps.classify.outputs.deployment_assembled || 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: github.event_name == 'pull_request'
@@ -157,6 +158,7 @@ jobs:
           # published, and then core, qt, native and web run.
           set -euo pipefail
           docs_only=false
+          deployment_assembled=true
           if [ "$EVENT_NAME" = pull_request ]; then
             # The PR's own change list: from the merge base of base and head to head.
             # --no-renames lists both sides of a rename; -z ends every path with NUL.
@@ -171,7 +173,12 @@ jobs:
               printf '%s\n' "${changed[@]}"
               # Advisor ruling 1300.1 (see docs/CI.md): an allow-list.
               qualified=yes
+              deployment_assembled=false
               for path in "${changed[@]}"; do
+                case "$path" in
+                  deploy/* | server/* | tests/deployment_001/* | cmake/* | CMakeLists.txt | CMakePresets.json | .github/workflows/ci.yml)
+                    deployment_assembled=true ;;
+                esac
                 case "$path" in
                   tools/* | .github/* | CMakeLists.txt | */CMakeLists.txt | *.cmake | *.cmake.in)
                     qualified=no ;;
@@ -187,6 +194,7 @@ jobs:
           fi
           echo "docs_only=$docs_only"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "deployment_assembled=$deployment_assembled" >> "$GITHUB_OUTPUT"
   # All pure GoogleTest suites in one build: credit, numeric, timer, pause, debt,
   # editorial, milestones, permissions, rates, receipts, evidence and plans.
   core:
@@ -1880,6 +1888,133 @@ jobs:
           path: ${{ runner.temp }}/closure-patches/
           if-no-files-found: ignore
           retention-days: 14
+  # #509. The units and site are installed only on this disposable hosted VM.
+  deployment-assembled:
+    needs: changes
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.deployment_assembled == 'false') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare authenticated Ubuntu package acquisition
+        run: python3 tools/prepare_ubuntu_apt.py
+      - name: Acquire the exact Ubuntu SDK inputs
+        # The fixed snapshot, else one release-mirror fallback; no retry (ci-setup-gates-v1 §§7–7.1).
+        run: python3 tools/ubuntu_pins.py acquire
+      - name: Verify exact Ubuntu SDK inputs before installation, then install them
+        run: python3 tools/ubuntu_pins.py admit
+      - name: Prepare and seal the bounded HTTP successor SDK
+        # The artifact/recipe/gate remain part of the tier A source review packet.
+        run: python3 tools/native_websocket_ci.py prepare --profile bounded-http-foundation --root "$RUNNER_TEMP/bounded-http-foundation"
+      - name: Prepare the exact authenticated libsodium source
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --retry 3 https://download.libsodium.org/libsodium/releases/libsodium-1.0.22.tar.gz --output libsodium-1.0.22.tar.gz
+          echo 'adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349  libsodium-1.0.22.tar.gz' | sha256sum --check --strict
+          test "$(wc -c < libsodium-1.0.22.tar.gz)" -eq 2008529
+          mkdir sodium-source sodium-build
+          tar -xzf libsodium-1.0.22.tar.gz --directory sodium-source
+          echo "SUBATHON_SODIUM_ROOT=$RUNNER_TEMP/sodium-prefix" >> "$GITHUB_ENV"
+      - name: Build and install the selected static SDK into the disposable prefix
+        working-directory: ${{ runner.temp }}/sodium-build
+        # Configure has native compiler probes. No vendor test or project feature runs here.
+        run: |
+          ulimit -c 0
+          CC=gcc CFLAGS=-O2 /usr/bin/bash "$RUNNER_TEMP/sodium-source/libsodium-1.0.22/configure" --prefix="$SUBATHON_SODIUM_ROOT" --libdir="$SUBATHON_SODIUM_ROOT/lib" --disable-shared --enable-static
+          make -j4
+          make -j4 install
+      - name: Fetch and verify the pinned Caddy 2.10.2 edge for SESSION-010
+        working-directory: ${{ runner.temp }}
+        # Official release asset over HTTPS only. The pin is the SHA-256 of the caddy
+        # binary in that asset, equal to the locally reviewed reference; any mismatch
+        # fails here, before a test runs.
+        run: |
+          curl --fail --location --proto '=https' --proto-redir '=https' --tlsv1.2 https://github.com/caddyserver/caddy/releases/download/v2.10.2/caddy_2.10.2_linux_amd64.tar.gz --output caddy-2.10.2.tar.gz
+          mkdir caddy-2.10.2
+          tar -xzf caddy-2.10.2.tar.gz -C caddy-2.10.2 caddy
+          echo '4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6  caddy-2.10.2/caddy' | sha256sum --check --strict
+          echo "SUBATHON_SESSION010_CADDY=$RUNNER_TEMP/caddy-2.10.2/caddy" >> "$GITHUB_ENV"
+      - name: Install archive, Qt runtime and pinned Boost headers
+        run: |
+          echo "QT_PREFIX=$RUNNER_TEMP/qt-6.12.0" >> "$GITHUB_ENV"
+          sudo apt-get install --yes --no-upgrade --no-install-recommends libarchive-tools libglib2.0-0t64 libzstd1 zlib1g libboost1.83-dev=1.83.0-2.1ubuntu3
+          dpkg-query -W libboost1.83-dev
+      - name: Verify the compiler's selected Boost header version
+        run: |
+          python3 - <<'PYTHON'
+          import subprocess
+          macros = subprocess.check_output(
+              ["c++", "-dM", "-E", "-x", "c++", "-include", "boost/version.hpp", "/dev/null"],
+              text=True,
+          )
+          expected = "#define BOOST_VERSION 108300"
+          if expected not in macros.splitlines():
+              raise SystemExit("Compiler did not select pinned Boost 1.83.0 headers")
+          print(expected)
+          PYTHON
+      - name: Fetch and verify the selected official Qt 6.12.0 archives
+        working-directory: ${{ runner.temp }}
+        run: |
+          base=https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64
+          curl --fail --location --retry 3 "$base/6.12.0-0-202609280346qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z" --output qtbase.7z
+          curl --fail --location --retry 3 "$base/6.12.0-0-202609280346icu-linux-Rhel8.6-x86_64.7z" --output icu.7z
+          curl --fail --location --retry 3 "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtwebsockets.linux_gcc_64/6.12.0-0-202609280346qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z" --output qtwebsockets.7z
+          echo '943023b929d0c08eafe7341700b5ed7601284410b7afd6093f950be291d1d7cd  qtbase.7z' | sha256sum --check --strict
+          echo '1fdbcd67b1760f3a3f031c64637a9f19992aed2f35aa615e12a468f8c655d4da  icu.7z' | sha256sum --check --strict
+          echo '6a8b0e642db897ae50f892a496cfbf1865d61af55205ca9e69e0c5e0e3726d09  qtwebsockets.7z' | sha256sum --check --strict
+          mkdir -p "$QT_PREFIX/lib"
+          bsdtar -xf qtbase.7z -C "$QT_PREFIX"
+          bsdtar -xf icu.7z -C "$QT_PREFIX/lib"
+          bsdtar -xf qtwebsockets.7z -C "$QT_PREFIX"
+          test "$("$QT_PREFIX/bin/qtpaths" --qt-version)" = 6.12.0
+          test -f "$QT_PREFIX/plugins/sqldrivers/libqsqlite.so"
+          test -f "$QT_PREFIX/lib/cmake/Qt6WebSockets/Qt6WebSocketsConfig.cmake"
+      - name: Build the host-enabled server for the installed units
+        run: |
+          cmake --preset api-host-native-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
+            -DSUBATHON_ACCEPTANCE_SUITES="api-host-native;account-capture" \
+            -DSUBATHON_DROGON_ROOT="$RUNNER_TEMP/bounded-http-foundation/sdk" \
+            -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
+            -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0 \
+            -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0 \
+            -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
+            -DSUBATHON_BUILD_DEPLOYMENT_001_ASSEMBLED_TESTS=ON \
+            -DSUBATHON_FETCH_GOOGLETEST=ON
+          cmake --build --preset api-host-native-debug --target subathon_server --parallel 4
+      - name: Install the pair and run F01–F03 in disposable loopback namespaces
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          sdk="$RUNNER_TEMP/bounded-http-foundation/sdk"
+          artifact="$(sha256sum "$sdk/dependency-build.json")"
+          profile="$(sha256sum "$sdk/share/subathon-bounded-http-foundation/manifest.json")"
+          export ARTIFACT_SHA256="${artifact%% *}" PROFILE_SHA256="${profile%% *}"
+          count="$(ctest --preset api-host-native-debug -N -L '^deployment-001-assembled$' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 3 || { echo "Expected exactly 3 assembled tests, found $count"; exit 1; }
+
+          for account in subathon-server subathon-edge; do
+            sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$account"
+          done
+          release=/opt/subathon
+          sudo install -d -m 0755 "$release"/{bin,caddy,native,lib,qt,plugins} /etc/subathon /var/lib/subathon
+          sudo install -m 0755 build/api-host-native-debug/server/subathon-server "$SUBATHON_SESSION010_CADDY" "$release/bin/"
+          sudo install -m 0755 deploy/caddy/{launch,ready} "$release/caddy/"
+          sudo install -m 0644 deploy/caddy/{caddy.json,edge_admission.py} "$release/caddy/"
+          sudo install -m 0644 deploy/native/{preflight.py,edge_start.py,layout.json} "$release/native/"
+          # ProtectHome hides the build prefixes. Expose only the runtime directories read-only.
+          sudo mount -o bind,ro "$sdk/lib" "$release/lib"
+          sudo mount -o bind,ro "$QT_PREFIX/lib" "$release/qt"
+          sudo mount -o bind,ro "$QT_PREFIX/plugins" "$release/plugins"
+          sudo install -m 0644 deploy/native/subathon{.target,-server.service,-edge.service} /etc/systemd/system/
+          dropin=/etc/systemd/system/subathon-server.service.d
+          sudo install -d -m 0755 "$dropin"
+          printf '%s\n' '[Service]' "Environment=LD_LIBRARY_PATH=$release/lib:$release/qt QT_PLUGIN_PATH=$release/plugins" \
+            | sudo tee "$dropin/runtime.conf" >/dev/null
+          sudo systemctl daemon-reload
+          sudo --preserve-env=GITHUB_ACTIONS,GITHUB_JOB,RUNNER_ENVIRONMENT,ARTIFACT_SHA256,PROFILE_SHA256 \
+            "$(command -v ctest)" --preset api-host-native-debug -L '^deployment-001-assembled$' --no-tests=error --output-on-failure
   # The bounded successor serves native44/foundation and the host consumers.
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
@@ -2138,7 +2273,7 @@ jobs:
               "$ctest_command" --test-dir build/bounded-http-foundation-debug -L '^deployment-001$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 10 || { echo "Expected exactly 10 DEPLOYMENT-001 tests, found $count"; exit 1; }
+          test "$count" = 11 || { echo "Expected exactly 11 DEPLOYMENT-001 tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Install archive, Qt runtime and pinned Boost headers
         run: |
