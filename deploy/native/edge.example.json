@@ -1,1 +1,9 @@
-{}
+{
+  "authority": "timer.example",
+  "bind": "127.0.0.1",
+  "port": 443,
+  "upstream": "127.0.0.1:18080",
+  "nofile": 4096,
+  "memory_max": 1073741824,
+  "threads_max": 128
+}

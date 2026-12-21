@@ -1,1 +1,19 @@
-{}
+{
+  "/opt/subathon": ["root", "root", "0755"],
+  "/etc/subathon": ["root", "root", "0755"],
+  "/etc/subathon/server": ["root", "server", "0750"],
+  "/etc/subathon/server/server.json": ["root", "server", "0640"],
+  "/etc/subathon/keys": ["root", "server", "0750"],
+  "/etc/subathon/keys/credential.key": ["server", "server", "0400"],
+  "/var/lib/subathon": ["root", "server", "0750"],
+  "/var/lib/subathon/state": ["server", "server", "0700"],
+  "/var/lib/subathon/state/store.sqlite": ["server", "server", "0600"],
+  "/var/lib/subathon/assets": ["server", "server", "0700"],
+  "/run/subathon-server": ["server", "server", "0700"],
+  "/etc/subathon/edge": ["root", "edge", "0750"],
+  "/etc/subathon/edge/edge.json": ["root", "edge", "0640"],
+  "/etc/subathon/edge/tls": ["root", "edge", "0750"],
+  "/etc/subathon/edge/tls/fullchain.pem": ["root", "edge", "0440"],
+  "/etc/subathon/edge/tls/privkey.pem": ["root", "edge", "0440"],
+  "/run/subathon-edge": ["edge", "edge", "0700"]
+}

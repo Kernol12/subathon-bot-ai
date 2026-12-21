@@ -17,13 +17,24 @@ Once a subathon has started, the server binds the exact file it was started with
 
 Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Each missing key leaves its own provider setup unavailable. Keep credentials out of this file.
 
-Build the `subathon_server` target. With an existing writable runtime directory and database parent directory, run the following from the directory containing your copy.
+The [native systemd layout](native/README.md) uses the host-enabled
+`subathon_server` target. Its service passes this argument list directly to the
+executable. The credential option names a protected file. Never pass the key itself.
 
-```sh
-subathon-server --configuration ./server.json --database ./state/store.sqlite \
-  --installation example --runtime-directory ./run
+```text
+/opt/subathon/bin/subathon-server
+  --configuration /etc/subathon/server/server.json
+  --database /var/lib/subathon/state/store.sqlite
+  --installation example
+  --runtime-directory /run/subathon-server
+  --credential-key /etc/subathon/keys/credential.key
 ```
 
-Supply all four arguments explicitly. The file option is fixed. The other option names and paths are provisional pending #509. Reuse the same installation ID and database on restart. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
+This is the deployment contract. The four-option parser at #1464 rejects the
+fifth pair pending #1469. Keep the pair in the unit. The #1467 host uses ephemeral
+loopback ports with network authentication disabled until the deployment inputs
+and assembled server are available (#1497, #1306). The build without a host can
+write a Freeze checkpoint, reports `host.unavailable` after successful startup,
+drains the writer and exits unsuccessfully.
 
-This build can write to the database, including a Freeze checkpoint on restart. It has no HTTP host or signal handling yet (#1467). After successful local startup it reports `host.unavailable`, drains and closes the writer, and exits with a nonzero status.
+Reuse the same installation ID and database on restart. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
