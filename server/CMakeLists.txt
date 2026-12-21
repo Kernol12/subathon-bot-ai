@@ -891,15 +891,14 @@ if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
     add_library(subathon_server_intake STATIC EXCLUDE_FROM_ALL
         src/program/rule_ports.cpp src/program/progress.cpp src/program/twitch.cpp)
     target_sources(subathon_server_intake PRIVATE
-        src/program/intake.cpp src/program/streamelements.cpp src/program/consoles.cpp)
+        src/program/intake.cpp src/program/streamelements.cpp)
     target_link_libraries(subathon_server_intake PUBLIC subathon_streamelements_astro_session
-        subathon_streamelements_intake subathon_credential_storage PRIVATE
-        subathon_streamelements_console subathon_twitch_console subathon_twitch_grant_store
-        subathon_twitch_http)
+        subathon_streamelements_intake subathon_credential_storage)
     target_link_libraries(subathon_server_intake PUBLIC subathon_server_timer_ports
         subathon_rule_intake_handover subathon_twitch_authorization
         subathon_twitch_eventsub_session PRIVATE subathon_sqlite_milestone_groups
         subathon_combined_permissions subathon_rule_action_owner)
+    target_link_libraries(subathon_server_intake PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_server_intake)
 endif()
 
@@ -919,6 +918,16 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
     # The process entry serves through this composition where it exists (main.cpp).
     target_link_libraries(subathon_server PRIVATE subathon_server_host)
     target_compile_definitions(subathon_server PRIVATE SUBATHON_SERVER_HOST)
+    if(TARGET subathon_server_intake AND TARGET subathon_websocket_client
+            AND TARGET subathon_twitch_http)
+        # Keep native network adapters out of the controlled Qt suites.
+        target_sources(subathon_server_intake PRIVATE src/program/consoles.cpp)
+        target_link_libraries(subathon_server_intake PRIVATE subathon_streamelements_console
+            subathon_twitch_console subathon_twitch_grant_store)
+        target_link_libraries(subathon_server PRIVATE subathon_server_intake
+            subathon_websocket_client subathon_twitch_http)
+        target_compile_definitions(subathon_server PRIVATE SUBATHON_SERVER_PROVIDERS)
+    endif()
 endif()
 
 if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)

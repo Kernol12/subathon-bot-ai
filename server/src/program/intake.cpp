@@ -1,49 +1,792 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "intake.hpp"
+#include "timer_ports.hpp"
+#include <QCryptographicHash>
+#include <QPointer>
+#include <QThread>
+#include <QTimer>
+#include <subathon/server/connector_history_profile.hpp>
+#include <subathon/server/streamelements_intake_profile.hpp>
+#include <subathon/server/twitch_intake_profile.hpp>
 
 namespace subathon::server::program {
+namespace ci = connector_intake;
+namespace tw = twitch_intake;
+namespace se = streamelements_intake;
 namespace {
-class LaneRegistry final : public connector_intake::StartupProfileRegistry {
+QByteArray blob(const std::string &s) { return QByteArray::fromStdString(s); }
+QByteArray frame(const QByteArray &s) {
+    auto n = s.size();
+    return QByteArray(1, char(n >> 24)) + char(n >> 16) + char(n >> 8) + char(n) + s;
+}
+QByteArray digest(const QByteArray &s) {
+    return QCryptographicHash::hash(s, QCryptographicHash::Sha256).toHex();
+}
+// Both the writer and the sessionless reader check the same snapshot in one statement.
+SqlStatement evidence(const IntakePolicy &policy, const ServerFileConfiguration &file) {
+    return {R"(SELECT h.owner_ref,a.revision_ref,h.revision,p.operation_ref
+ FROM main.subathon_permission_head h
+ JOIN main.subathon_accounts a USING(installation_ref)
+ JOIN main.subathon_identity_enrollment_control c USING(installation_ref)
+ JOIN main.subathon_identity_security_audit e USING(installation_ref)
+ JOIN main.subathon_identity_security_audit p USING(installation_ref)
+ WHERE h.installation_ref=? AND h.owner_ref=a.account_ref AND a.application_access_enabled=1
+ AND length(a.revision_ref) BETWEEN 1 AND 4096 AND length(h.owner_ref) BETWEEN 1 AND 256
+ AND c.bootstrap=1 AND c.code_digest IS NULL AND c.code_issued_utc_ms IS NULL AND c.code_expires_utc_ms IS NULL
+ AND e.category='initial_owner_enrolled' AND e.target_ref=h.owner_ref
+ AND p.category='owner_permissions_provisioned' AND p.target_ref=h.owner_ref
+ AND p.actor_ref=h.owner_ref AND p.subject_ref=? AND e.ordinal<p.ordinal
+ AND (SELECT count(*) FROM main.subathon_identity_security_audit x WHERE x.installation_ref=h.installation_ref
+      AND x.category IN ('initial_owner_enrolled','owner_permissions_provisioned'))=2
+ AND EXISTS(SELECT 1 FROM main.subathon_retained_configurations WHERE reference=? AND document=?)
+ AND EXISTS(SELECT 1 FROM main.subathon_retained_configurations WHERE reference=? AND document=?)
+ LIMIT 2)",
+            {blob(policy.installation), blob(file.configuration_ref), blob(file.configuration_ref),
+             file.rules_document, blob(file.file_ref), file.file_document}};
+}
+QList<ci::Scope> selected(const IntakePolicy &p, const ServerFileConfiguration &file) {
+    QList<ci::Scope> scopes;
+    if (file.twitch_installation_callback_url) {
+        auto user = p.broadcaster ? p.broadcaster() : std::nullopt;
+        if (!user || user->empty())
+            return {};
+        scopes.append(tw::scope(blob(p.installation), blob(*user)));
+    }
+    if (file.streamelements_channel_id)
+        scopes.append(se::scope(blob(p.installation), blob(*file.streamelements_channel_id)));
+    return scopes;
+}
+bool matches(const ci::StartupConfiguration &cfg, const QList<ci::Scope> &scopes) {
+    return !scopes.empty() && cfg.installation == scopes.front().installation &&
+           cfg.lanes.size() == scopes.size() && std::ranges::all_of(scopes, [&](const auto &scope) {
+               return std::ranges::any_of(cfg.lanes, [&](const auto &l) {
+                   return l.member.scope == scope && l.member.primary &&
+                          l.member.award_class == "individual";
+               });
+           });
+}
+ci::StartupConfiguration configure(const QList<ci::Scope> &scopes, const QByteArray &owner) {
+    ci::StartupConfiguration cfg{scopes.front().installation, "providers.v1", owner, {}};
+    for (auto &scope : scopes) {
+        auto lane = scope.provider + "." + scope.stream;
+        auto profile = lane + ".v1", cursor = lane + ".positionless.v1";
+        ci::PolicyMember member{
+            scope, "individual", "main",
+            lane,  true,         frame(lane) + frame(owner) + frame(profile) + frame(cursor)};
+        cfg.lanes.append({member, lane, lane + ".pending", lane + ".live", profile, cursor, true});
+    }
+    return cfg;
+}
+
+class LaneRegistry final : public ci::StartupProfileRegistry {
+    std::optional<tw::History> twitch;
+    std::optional<se::History> astro;
+    tw::Live twitchLive;
+    se::Live astroLive;
+    std::vector<ci::HistoryProfile> profiles;
+
   public:
-    std::shared_ptr<const connector_intake::StartupProfile>
-    select(const connector_intake::Scope &, const QByteArray &, const QByteArray &) override {
-        throw Inert{};
+    ci::DisjointnessValidator proof;
+    void bind(const ci::StartupLane &lane, const QByteArray &revision) {
+        auto &scope = lane.member.scope;
+        if (scope.provider == "twitch") {
+            tw::Registration reg{scope, revision, lane.profile_revision, lane.cursor_contract,
+                                 lane.planned_generation};
+            proof = tw::validator(reg);
+            profiles.push_back({*this, tw::profile(reg, twitch.emplace(reg), twitchLive), {}});
+        } else {
+            se::Registration reg{scope, revision, lane.profile_revision, lane.cursor_contract,
+                                 lane.planned_generation};
+            profiles.push_back({*this, se::profile(reg, astro.emplace(reg), astroLive), {}});
+        }
+    }
+    const ci::HistoryProfile *route(const ci::Scope &scope) const {
+        for (auto &p : profiles)
+            if (p.snapshot->scope == scope)
+                return &p;
+        return nullptr;
+    }
+    std::shared_ptr<const ci::StartupProfile> select(const ci::Scope &scope, const QByteArray &name,
+                                                     const QByteArray &cursor) override {
+        auto p = route(scope);
+        if (!p || p->snapshot->profile_revision != name || p->snapshot->cursor_contract != cursor)
+            return {};
+        return p->snapshot;
     }
 };
+
+// Intake requires these ports even for audit and receipt-only commands.
+struct NoApplication final : ExecutionAccess,
+                             CurrentApplicationPolicy,
+                             SegmentedApplicationClock,
+                             RequiredApplicationActions,
+                             FreshApplicationReferences {
+    using View = const ApplicationReferenceReadView &;
+    using Command = const OriginalApplicationCommand &;
+    AccessDecision check(View, Command) override { return ApplicationAccessDenied{}; }
+    bool disclose_application(View, Command, const RecordedApplicationBundle &) override {
+        return false;
+    }
+    bool disclose_holds(View, Command, const ApplicationHoldActiveSet &) override { return false; }
+    PolicyResolution resolve(View, Command, const ApplicationBundleInputs &,
+                             const AccessDecision &) override {
+        return ApplicationUnavailable{"intake"};
+    }
+    ClockResolution observe(View, Command, const ApplicationBundleInputs &,
+                            const BoundApplicationPolicy &) override {
+        return ApplicationUnavailable{"intake"};
+    }
+    ActionResolution prepare(View, Command, const ApplicationBundleInputs &,
+                             const BoundApplicationPolicy &,
+                             const ApplicationCalculatedProposal &) override {
+        return ApplicationUnavailable{"intake"};
+    }
+    ReferenceResolution issue(ApplicationReferencePurpose,
+                              const ApplicationReferenceBinding &) override {
+        return ApplicationUnavailable{"intake"};
+    }
+    ApplicationServicePorts ports{*this, *this, *this, *this, *this};
+};
+bool committed(const SqliteWorkResult &work) {
+    return work.transaction == TransactionOutcome::committed && work.error == WorkError::none &&
+           work.value;
+}
+bool acknowledged(const ci::IntakeOutcome &o) {
+    auto w = o.completion ? std::get_if<SqliteWorkResult>(&*o.completion) : nullptr;
+    return o.admission == StorageError::none && o.result && w && committed(*w);
+}
 } // namespace
 
-struct IntakeAuthority::State {};
-IntakeAuthority::IntakeAuthority(QString, IntakePolicy, ServerFileConfiguration, const LaneSet &) {}
+struct IntakeAuthority::State {
+    QString database;
+    IntakePolicy policy;
+    ServerFileConfiguration file;
+    ci::StartupConfiguration config;
+    QThread *thread = QThread::currentThread();
+    bool bound(const ci::Scope &scope) const {
+        auto scopes = selected(policy, file);
+        return scopes.contains(scope) && matches(config, scopes);
+    }
+};
+IntakeAuthority::IntakeAuthority(QString db, IntakePolicy policy, ServerFileConfiguration file,
+                                 const LaneSet &lanes)
+    : state_(std::make_unique<State>(std::move(db), std::move(policy), std::move(file),
+                                     lanes.configuration)) {}
 IntakeAuthority::~IntakeAuthority() = default;
-connector_intake::StartupDecision
-IntakeAuthority::resolve(const SqliteWorkSession &,
-                         const connector_intake::StartupAuthorityRequest &) {
-    // The inherited decision type has no tests-stage alternative.
-    throw Inert{};
+ci::StartupDecision IntakeAuthority::resolve(const SqliteWorkSession &s,
+                                             const ci::StartupAuthorityRequest &q) {
+    auto &a = *state_;
+    auto binding = std::get_if<ci::StartupExecutionAccount>(&q.binding);
+    if (QThread::currentThread() != a.thread || !binding ||
+        binding->installation != a.config.installation ||
+        binding->account != a.config.execution_principal || !a.bound(q.scope) ||
+        (q.action != ci::StartupAction::register_first &&
+         q.action != ci::StartupAction::activate_first && q.action != ci::StartupAction::inspect))
+        return ci::StartupDenied{};
+    auto rows = s.execute(evidence(a.policy, a.file));
+    if (rows.size() != 1 || rows.front()[0].toByteArray() != binding->account)
+        return ci::StartupDenied{};
+    auto &r = rows.front();
+    auto decision = frame(q.scope.installation) + frame(q.scope.provider) + frame(q.scope.account) +
+                    frame(q.scope.stream) + frame(blob(a.file.file_ref)) +
+                    frame(r[3].toByteArray()) + char(q.action);
+    return ci::StartupPermit{
+        q.action,           q.scope,          binding->account, r[1].toByteArray(),
+        r[2].toByteArray(), binding->account, digest(decision), q.policy_revision};
 }
-std::variant<Inert, connector_intake::Authorization>
-IntakeAuthority::current(connector_intake::Action, const connector_intake::Scope &) const {
-    return Inert{};
+std::variant<Inert, ci::Authorization> IntakeAuthority::current(ci::Action action,
+                                                                const ci::Scope &scope) const {
+    auto &a = *state_;
+    using Auth = ci::Authorization;
+    if (QThread::currentThread() != a.thread ||
+        (action != ci::Action::live && action != ci::Action::resume &&
+         action != ci::Action::inspect) ||
+        !a.bound(scope))
+        return Auth::denied;
+    SqliteReader reader;
+    if (reader.open(a.database) != StorageError::none)
+        return Auth::unavailable;
+    auto result = reader.read(evidence(a.policy, a.file), 2);
+    if (result.error != StorageError::none)
+        return Auth::unavailable;
+    return result.rows.size() == 1 &&
+                   result.rows.front()[0].toByteArray() == a.config.execution_principal
+               ? Auth::allowed
+               : Auth::denied;
 }
 
-struct Intake::State {};
-Intake::Intake(Program &, ProviderIO, IntakePolicy) {}
+struct Intake::State : QObject {
+    Program &program;
+    ProviderIO io;
+    IntakePolicy policy;
+    const ServerFileConfiguration &file;
+    IntakeResult result;
+    LaneSet lanes;
+    LaneRegistry registry;
+    NoApplication unavailable;
+    ci::HandoffValidators handoff{[](auto &) { return std::nullopt; },
+                                  [](auto &) { return std::nullopt; },
+                                  [](auto &, auto &) { return std::nullopt; }};
+    std::unique_ptr<IntakeAuthority> authority;
+    std::unique_ptr<ci::StartupOwner> startup;
+    std::unique_ptr<RulePorts> rules;
+    std::unique_ptr<AstroDriver> astro;
+    // Accessed on the authorization thread only, including destruction.
+    std::unique_ptr<TwitchDriver> twitch;
+    std::unique_ptr<QObject> session;
+    std::string twitchPolicy;
+    bool scheduled{}, busy{}, again{}, stopping{}, started{}, resumed{}, threadStarted{}, blocked{};
+    int deliveries{};
+    std::vector<Completion> waiting;
+    std::vector<Drained> drains;
+
+    State(Program &p, ProviderIO i, IntakePolicy a)
+        : program(p), io(std::move(i)), policy(std::move(a)), file(*p.configuration()) {
+        result.state = IntakeState::waiting;
+    }
+    IntakeResult snapshot() const {
+        auto out = result;
+        if (astro)
+            out.astro = std::get<AstroReport>(astro->report());
+        return out;
+    }
+    void wake(Completion done = {}) {
+        if (done)
+            waiting.push_back(std::move(done));
+        if (busy) {
+            again = true;
+            return;
+        }
+        if (scheduled)
+            return;
+        scheduled = true;
+        QTimer::singleShot(0, this, [this] {
+            scheduled = false;
+            run();
+        });
+    }
+    void finish(IntakeState state, IntakeReason reason = IntakeReason::none) {
+        busy = false;
+        result.state = stopping ? IntakeState::stopped : state;
+        result.reason = reason;
+        if (!stopping && std::exchange(again, false) && state != IntakeState::unknown)
+            return wake();
+        auto out = snapshot();
+        auto callbacks = std::exchange(waiting, {});
+        if (stopping)
+            drain();
+        for (auto &cb : callbacks)
+            cb(out);
+    }
+    void failed() { finish(IntakeState::refused, IntakeReason::storage); }
+    void unknown() { finish(IntakeState::unknown, IntakeReason::storage); }
+    void run() {
+        if (stopping)
+            return finish(IntakeState::stopped);
+        if (!program.providers().is_open())
+            return finish(IntakeState::waiting);
+        if (!policy.limits)
+            return finish(IntakeState::refused, IntakeReason::limits);
+        if (deliveries || program.unavailable() == detail::LiveUnavailable::entering) {
+            scheduled = true;
+            QTimer::singleShot(1, this, [this] {
+                scheduled = false;
+                run();
+            });
+            return;
+        }
+        if (program.unavailable() || policy.installation != program.installation_)
+            return finish(IntakeState::refused, IntakeReason::authority);
+        auto scopes = selected(policy, file);
+        if (scopes.empty())
+            return finish(IntakeState::waiting, IntakeReason::missing_identity);
+        busy = true;
+        blocked = false;
+        if (startup) {
+            if (!matches(lanes.configuration, scopes))
+                return finish(IntakeState::refused, IntakeReason::source_changed);
+            if (!allowed())
+                return finish(IntakeState::refused, IntakeReason::authority);
+            if (started)
+                return advance();
+            return inspect();
+        }
+        auto owner = std::make_shared<QByteArray>();
+        auto error = program.enqueue(
+            [this, owner](auto context) -> QVariant {
+                auto s = context.begin();
+                auto rows = s.execute(evidence(policy, file));
+                if (rows.size() == 1)
+                    *owner = rows.front()[0].toByteArray();
+                s.commit();
+                return true;
+            },
+            [this, scopes, owner](auto work) {
+                if (!committed(work))
+                    return unknown();
+                if (stopping || owner->isEmpty())
+                    return finish(IntakeState::refused, IntakeReason::authority);
+                auto &cfg = lanes.configuration;
+                cfg = policy.enrollment ? policy.enrollment->configuration
+                                        : configure(scopes, *owner);
+                if (cfg.execution_principal != *owner || !matches(cfg, scopes))
+                    return finish(IntakeState::refused, IntakeReason::source_changed);
+                for (auto &lane : cfg.lanes)
+                    registry.bind(lane, policy.enrollment ? policy.enrollment->registry_revision
+                                                          : QByteArray("providers.v1"));
+                authority =
+                    std::make_unique<IntakeAuthority>(program.database_, policy, file, lanes);
+                startup = std::make_unique<ci::StartupOwner>(
+                    program.writer_, cfg, registry, *authority,
+                    ci::StartupExecutionAccount{cfg.installation, *owner});
+                inspect();
+            });
+        if (error != StorageError::none)
+            failed();
+    }
+    bool allowed() const {
+        return std::ranges::all_of(lanes.configuration.lanes, [&](const auto &lane) {
+            return std::get<ci::Authorization>(authority->current(
+                       ci::Action::resume, lane.member.scope)) == ci::Authorization::allowed;
+        });
+    }
+    ci::ActivateRequest activation() const {
+        auto &cfg = lanes.configuration;
+        ci::ActivateRequest req{1, cfg.revision, cfg.mode, {}};
+        for (auto &lane : cfg.lanes) {
+            auto key = policy.enrollment ? policy.enrollment->activation_ref
+                                         : lane.lane_ref + ".activation";
+            req.sources.append({lane.member.scope,
+                                {1, 1, 1, lane.enrollment_generation},
+                                lane.planned_generation,
+                                key,
+                                {}});
+        }
+        return req;
+    }
+    // The active projection supersedes the pending projection. Inspect it first.
+    void inspect() {
+        auto error = ci::inspect_startup(*startup, {activation(), {}}, [this](auto out) {
+            if (!out.work || !committed(*out.work) || !out.result)
+                return unknown();
+            if (stopping)
+                return failed();
+            if (out.result->readback == ci::StartupReadback::applied)
+                return activated(*out.result, true);
+            if (out.result->status == ci::IntakeStatus::conflict)
+                return finish(IntakeState::refused, IntakeReason::source_changed);
+            if (out.result->status != ci::IntakeStatus::stale)
+                return failed();
+            registerLanes();
+        });
+        if (error != StorageError::none)
+            failed();
+    }
+    void registerLanes() {
+        auto &cfg = lanes.configuration;
+        ci::RegisterRequest req{cfg.installation, cfg.revision, {}, {}, {}, {}};
+        for (auto &lane : cfg.lanes) {
+            req.cohort.append(lane.member.scope);
+            req.enrollment.append({lane.member.scope, lane.enrollment_generation});
+            req.members.append(lane.member);
+        }
+        if (ci::register_first(*startup, req, [this](auto out) {
+                if (!out.work || !committed(*out.work) || !out.result)
+                    return unknown();
+                if (out.result->status == ci::IntakeStatus::stale ||
+                    out.result->status == ci::IntakeStatus::conflict)
+                    return finish(IntakeState::refused, IntakeReason::source_changed);
+                if (stopping || !out.result->projection)
+                    return failed();
+                if (ci::activate_first(*startup, activation(), [this](auto active) {
+                        if (!active.work || !committed(*active.work) || !active.result)
+                            return unknown();
+                        activated(*active.result,
+                                  active.result->status == ci::IntakeStatus::exact_replay);
+                    }) != StorageError::none)
+                    failed();
+            }) != StorageError::none)
+            failed();
+    }
+    void activated(const ci::StartupResult &r, bool restart) {
+        if (stopping || !r.projection || r.projection->policy_head != 2)
+            return failed();
+        lanes.activation = *r.projection;
+        resumed = restart;
+        auto error = program.enqueue(
+            [this](auto context) -> QVariant {
+                auto s = context.begin();
+                SqliteRetainedContextStore store(s);
+                auto retain = [&](RetainedDocument doc) {
+                    auto status = store.retain(doc);
+                    return status == RetainDisposition::inserted ||
+                           status == RetainDisposition::already_present;
+                };
+                auto modifiers = "empty-" + digest(blob(file.configuration_ref)).toStdString();
+                if (!retain({{RetainedKind::arrival_context, modifiers},
+                             "empty.v1",
+                             ConfigurationReference{file.configuration_ref}}))
+                    return false;
+                for (auto &source : lanes.activation.sources) {
+                    auto &scope = source.scope;
+                    auto profile = registry.route(scope)->snapshot;
+                    ci::Selection selection{scope, source.fence, profile->profile_revision};
+                    auto document = "provider.v1" + frame(blob(file.currency)) +
+                                    frame("identity-rate:1") + frame(scope.installation) +
+                                    frame(blob(file.configuration_ref)) + frame(scope.provider) +
+                                    frame(scope.account) + frame(scope.stream) +
+                                    frame(selection.profile) + frame("primary") +
+                                    frame("require_evidence_review");
+                    auto ref = "source-" + digest(document).toStdString();
+                    if (!retain({{RetainedKind::configuration, ref}, document, {}}))
+                        return false;
+                    if (scope.provider == "twitch") {
+                        twitchPolicy = ref;
+                        lanes.twitch =
+                            TwitchBinding{selection, resumed, file.configuration_ref, modifiers};
+                    } else {
+                        namespace a = streamelements_astro;
+                        auto value = resolve_source_settlement(
+                            s, file, {scope.provider.toStdString(), scope.account.toStdString()});
+                        std::optional<a::SettlementSetting> setting;
+                        if (auto v = std::get_if<SourceSettlementSetting>(&value))
+                            setting = a::SettlementSetting{v->policy, v->policy_ref};
+                        lanes.astro =
+                            se::DeliveryContext{selection,
+                                                {0, {}, file.configuration_ref, modifiers},
+                                                core::EvidencePolicy::require_evidence_review,
+                                                ref,
+                                                a::SourceAuthority::authoritative,
+                                                setting};
+                    }
+                }
+                s.commit();
+                return true;
+            },
+            [this](auto work) {
+                if (!committed(work))
+                    return unknown();
+                if (stopping || !allowed())
+                    return failed();
+                rules = std::make_unique<RulePorts>(
+                    program, policy.installation,
+                    lanes.configuration.execution_principal.toStdString(), ProgramMilestones{},
+                    *policy.limits);
+                rules->start([this](auto entry) {
+                    if (stopping || entry.status != chain_state::ChainRefusal::none)
+                        return failed();
+                    started = true;
+                    result.lanes = lanes;
+                    advance();
+                });
+            });
+        if (error != StorageError::none)
+            failed();
+    }
+    ci::OwnerInputs inputs(const ci::Scope &scope, se::ItemCapture capture) {
+        return {[this](auto action, const auto &source) {
+                    return std::get<ci::Authorization>(authority->current(action, source));
+                },
+                registry.route(scope)->snapshot->history,
+                std::move(capture),
+                {},
+                registry.proof};
+    }
+    ci::IntakeOwner owner(const ci::OwnerInputs &in) {
+        return {program.writer_,
+                *startup,
+                in,
+                [this](auto &scope) { return registry.route(scope); },
+                {},
+                {},
+                {},
+                handoff,
+                unavailable.ports,
+                {ApplicationPrincipalKind::automation, policy.installation,
+                 lanes.configuration.execution_principal.toStdString()}};
+    }
+    void advance() {
+        if (stopping)
+            return finish(IntakeState::stopped);
+        auto in = std::make_shared<ci::OwnerInputs>(
+            inputs(lanes.configuration.lanes.front().member.scope, {}));
+        auto service = owner(*in);
+        if (rule_intake::advance(service, [this, in](ci::IntakeOutcome out) {
+                if (!acknowledged(out))
+                    return unknown();
+                auto &r = *out.result;
+                if (r.attempt) {
+                    if (r.status == ci::IntakeStatus::pending_review)
+                        blocked = true;
+                    return QTimer::singleShot(0, this, [this] { advance(); });
+                }
+                if (r.status != ci::IntakeStatus::committed) {
+                    if (r.status != ci::IntakeStatus::denied &&
+                        r.status != ci::IntakeStatus::stale &&
+                        r.status != ci::IntakeStatus::conflict)
+                        return failed();
+                    blocked = true;
+                }
+                turn();
+            }) != StorageError::none)
+            failed();
+    }
+    void turn() {
+        if (stopping)
+            return finish(IntakeState::stopped);
+        if (!allowed())
+            return finish(IntakeState::refused, IntakeReason::authority);
+        rules->drive_one([this](RuleTurn t) {
+            result.turn = t;
+            using O = chain_state::TurnOutcome;
+            auto outcome = std::get<chain_state::Turn>(t).outcome;
+            if (outcome == O::stopped)
+                return unknown();
+            if (outcome != O::idle)
+                return turn();
+            result.review = std::get<RuleReview>(rules->review());
+            if (!result.review->held)
+                return failed();
+            // Recover committed custody before admitting new provider traffic.
+            if (!stopping && !threadStarted && !astro)
+                connectDrivers();
+            finish(blocked || !result.review->held->empty() ? IntakeState::held
+                                                            : IntakeState::committed);
+        });
+    }
+
+    ci::CapturedSupport valuation(const ci::Item &item) const {
+        ci::CapturedSupport support{};
+        auto &money = item.facts.money;
+        if (!money || money->currency != file.currency) {
+            support.conditions.valuation.missing_rate = true;
+            return support;
+        }
+        // Identity conversion needs no provider observation.
+        auto &ref = lanes.astro->evidence_policy_ref;
+        support.conditions.valuation.resolution_ref = ref;
+        support.valuation = {
+            core::PlanValuationState::resolved,
+            core::HistoricalValuation{ref, *money, file.currency, "1", {}, ref, {}, {}, {}, {}},
+            {}};
+        return support;
+    }
+    void receive(ci::Selection source, ci::Item item, core::ReceiptArrival arrival,
+                 Completion done) {
+        if (stopping || !started || program.unavailable() || !lanes.twitch ||
+            source.scope != lanes.twitch->active.scope ||
+            arrival.configuration_ref != file.configuration_ref ||
+            arrival.modifier_context_ref != lanes.twitch->modifier_context || !allowed()) {
+            result.state = IntakeState::refused;
+            result.reason = IntakeReason::authority;
+            result.intake.reset();
+            auto out = snapshot();
+            if (done)
+                done(out);
+            return;
+        }
+        auto in = std::make_shared<ci::OwnerInputs>(inputs(source.scope, [this, arrival](auto &) {
+            ci::CapturedSupport support{};
+            support.arrival = arrival;
+            support.conditions.valuation.monetary = false;
+            support.conditions.review = core::ContributionReview::not_required;
+            support.conditions.settlement = core::SettlementGate::clear;
+            support.conditions.evidence_admission = {
+                core::EvidencePolicy::require_evidence_review, twitchPolicy, {}};
+            support.valuation.state = core::PlanValuationState::not_applicable;
+            return support;
+        }));
+        auto service = owner(*in);
+        auto cut = [this, scope = source.scope](
+                       const SqliteWorkSession &s) -> std::optional<rule_intake::Cut> {
+            auto check =
+                authority->resolve(s, {ci::StartupAction::inspect, startup->binding, scope, true});
+            if (!std::holds_alternative<ci::StartupPermit>(check))
+                return {};
+            auto head = SqliteApplicationBundleStore(s).read_state();
+            if (!head || head->configuration_ref != file.configuration_ref)
+                return {};
+            auto value = program.project(*head);
+            if (auto live = std::get_if<detail::LiveCut>(&value))
+                return rule_intake::Cut{live->paused,
+                                        lanes.configuration.execution_principal.toStdString()};
+            return {};
+        };
+        ++deliveries;
+        auto complete = [this, in, done, source](ci::IntakeOutcome o) {
+            --deliveries;
+            result.reason = IntakeReason::none;
+            result.lane = source;
+            result.intake = o;
+            auto out = snapshot();
+            out.state = IntakeState::refused;
+            if (o.admission == StorageError::none && !o.result)
+                out.state = IntakeState::unknown;
+            if (acknowledged(o)) {
+                switch (o.result->status) {
+                case ci::IntakeStatus::committed:
+                case ci::IntakeStatus::exact_replay:
+                case ci::IntakeStatus::record_only:
+                    out.state = IntakeState::committed;
+                    break;
+                case ci::IntakeStatus::held:
+                case ci::IntakeStatus::pending_review:
+                    out.state = IntakeState::held;
+                    break;
+                default:
+                    break;
+                }
+            }
+            result.state = out.state;
+            if (stopping)
+                drain();
+            else if (acknowledged(o) && o.result->status == ci::IntakeStatus::committed)
+                wake();
+            if (done)
+                done(out);
+        };
+        auto error = rule_intake::receive(service, source, std::move(item), cut, complete);
+        if (error != StorageError::none)
+            complete({error});
+    }
+    void startAstro() {
+        if (!lanes.astro || !policy.with_jwt || stopping || !started || program.unavailable() ||
+            !allowed())
+            return;
+        if (!astro) {
+            astro = std::make_unique<AstroDriver>(
+                io, *lanes.astro, resumed, policy.with_jwt,
+                [this](auto context, auto frame, auto generation, auto &route, auto &journal,
+                       auto done) -> se::DeliveryAdmission {
+                    if (stopping)
+                        return StorageError::shutting_down;
+                    if (program.unavailable())
+                        return StorageError::invalid_work;
+                    auto in = inputs(context.source.scope,
+                                     [this](auto &item) { return valuation(item); });
+                    auto service = owner(in);
+                    auto admission = se::deliver(service, context, frame, generation, route,
+                                                 journal, [this, done](auto out) {
+                                                     --deliveries;
+                                                     done(std::move(out));
+                                                     if (stopping)
+                                                         drain();
+                                                 });
+                    if (admission == se::DeliveryAdmission{StorageError::none})
+                        ++deliveries;
+                    return admission;
+                });
+        }
+        astro->start();
+    }
+    void connectDrivers() {
+        startAstro();
+        if (lanes.twitch && policy.on_authorization_thread) {
+            threadStarted = true;
+            policy.on_authorization_thread([this, binding = *lanes.twitch](auto grant) {
+                auto ports = io;
+                session = std::make_unique<QObject>();
+                QPointer alive(session.get());
+                ports.socket = [this, alive](auto sink) {
+                    return io.socket([this, alive, sink](auto e) {
+                        if (!alive)
+                            return;
+                        sink(std::move(e));
+                        publish();
+                    });
+                };
+                ports.schedule = [this, alive](auto at, auto wake) {
+                    io.schedule(at, [this, alive, wake] {
+                        if (!alive)
+                            return;
+                        wake();
+                        publish();
+                    });
+                };
+                twitch = std::make_unique<TwitchDriver>(
+                    ports, std::move(grant), binding, [this](auto s, auto i, auto a) {
+                        QMetaObject::invokeMethod(
+                            this,
+                            [this, s = std::move(s), i = std::move(i), a = std::move(a)]() mutable {
+                                receive(std::move(s), std::move(i), std::move(a), {});
+                            },
+                            Qt::QueuedConnection);
+                    });
+                twitch->start();
+                publish();
+            });
+        }
+    }
+    void publish() {
+        if (twitch)
+            QMetaObject::invokeMethod(
+                this, [this, r = std::get<TwitchReport>(twitch->report())] { result.twitch = r; },
+                Qt::QueuedConnection);
+    }
+    void stop(Drained done) {
+        drains.push_back(std::move(done));
+        if (!stopping) {
+            stopping = true;
+            if (astro)
+                astro->stop();
+            if (threadStarted)
+                policy.on_authorization_thread([this](auto) {
+                    session.reset();
+                    twitch.reset();
+                    QMetaObject::invokeMethod(
+                        this,
+                        [this] {
+                            threadStarted = false;
+                            drain();
+                        },
+                        Qt::QueuedConnection);
+                });
+        }
+        drain();
+    }
+    void drain() {
+        if (threadStarted || deliveries || busy || scheduled)
+            return;
+        result.state = IntakeState::stopped;
+        for (auto &done : std::exchange(drains, {}))
+            QTimer::singleShot(0, this, std::move(done));
+    }
+};
+
+Intake::Intake(Program &p, ProviderIO io, IntakePolicy policy)
+    : state_(std::make_unique<State>(p, std::move(io), std::move(policy))) {}
 Intake::~Intake() = default;
-void Intake::enroll() {}
-void Intake::drive(Completion done) { done({}); }
-void Intake::stop(Drained done) { done(); }
-IntakeResult Intake::status() const { return {}; }
-void Intake::receive(connector_intake::Selection, connector_intake::Item, core::ReceiptArrival,
-                     Completion done) {
-    done({});
+void Intake::credential(decltype(IntakePolicy::with_jwt) use) {
+    if (!use && state_->astro)
+        state_->astro->stop();
+    state_->policy.with_jwt = std::move(use);
+    if (state_->policy.with_jwt)
+        state_->startAstro();
 }
-std::variant<Inert, connector_intake::DisjointnessVerdict>
-Intake::validate(const connector_intake::Selection &, const connector_intake::Item &) const {
-    return Inert{};
+void Intake::enroll() {
+    state_->program.providers().enroll([self = QPointer(state_.get())] {
+        if (self && !self->stopping)
+            self->wake();
+    });
 }
-Answer<connector_intake::CapturedSupport>
-Intake::capture(const streamelements_intake::DeliveryContext &,
-                const connector_intake::Item &) const {
-    return Inert{};
+void Intake::drive(Completion done) { state_->wake(std::move(done)); }
+void Intake::stop(Drained done) { state_->stop(std::move(done)); }
+IntakeResult Intake::status() const { return state_->snapshot(); }
+void Intake::receive(ci::Selection s, ci::Item i, core::ReceiptArrival a, Completion done) {
+    state_->receive(std::move(s), std::move(i), std::move(a), std::move(done));
+}
+std::variant<Inert, ci::DisjointnessVerdict> Intake::validate(const ci::Selection &s,
+                                                              const ci::Item &i) const {
+    auto &proof = state_->registry.proof;
+    return state_->started && proof ? proof(s, i) : ci::DisjointnessVerdict::unproved;
+}
+Answer<ci::CapturedSupport> Intake::capture(const se::DeliveryContext &c,
+                                            const ci::Item &item) const {
+    if (!state_->started || !state_->lanes.astro ||
+        c.source.scope != state_->lanes.astro->source.scope ||
+        c.evidence_policy_ref != state_->lanes.astro->evidence_policy_ref)
+        return std::optional<ci::CapturedSupport>{};
+    auto plan = se::bind_capture(c, [this](auto &i) { return state_->valuation(i); });
+    return std::optional{plan(item)};
 }
 } // namespace subathon::server::program

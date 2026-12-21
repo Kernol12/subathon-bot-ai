@@ -237,6 +237,12 @@ class Intake final {
     capture(const streamelements_intake::DeliveryContext &, const connector_intake::Item &) const;
 
   private:
+    friend class ProviderConsoles;
+    // Revoke access before loading an acknowledged replacement on Qt.
+    void credential(decltype(IntakePolicy::with_jwt));
+    friend class RulePorts;
+    static SqliteWriter &writer(Program &p) { return p.writer_; }
+    static detail::LiveClock &clock(Program &p) { return *p.clock_; }
     struct State;
     std::unique_ptr<State> state_;
 };
