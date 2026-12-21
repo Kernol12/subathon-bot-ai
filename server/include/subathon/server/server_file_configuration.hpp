@@ -70,7 +70,9 @@
 //                         fixed: decimal string }   (RuleFixedDelta)
 //   Delta targets (1305.3): milliseconds must target timer.timer_ref and micro_points
 //   milestones.track_ref, else invalid_value at target_ref; "whole_count" is invalid_value
-//   at unit. A "calculation" delta (1305.2 D8) and the payload keys activate_modifier,
+//   at unit. A micro_points delta below zero before rounding is unsupported_value at
+//   fixed. Signed zero and negative milliseconds are allowed.
+//   A "calculation" delta (1305.2 D8) and the payload keys activate_modifier,
 //   extend_modifier, terminate_modifier, chat, announcement, animation, timer_control,
 //   named_event and connector are unsupported_value at that key; delta is then not required.
 //   Each rule, then the whole list, then RCF1 go through core::validate_rule_configuration
@@ -148,7 +150,8 @@ enum class ServerFileRefusal : std::uint8_t {
     invalid_value = 5,     // wrong type, unknown enum spelling, out of range, nonascending or
                            // duplicate targets, a delta target, a rule core refuses
     unsupported_value = 6, // a known value this revision cuts: revision other than 1 or 2,
-                           // end_mode "confirmation", a non-delta action, a calculation delta
+                           // end_mode "confirmation", a non-delta action, a calculation delta,
+                           // or a negative micro_points delta
     retention_conflict = 7 // R or R2 already retained with other bytes
 };
 // Check order, the first failing step wins:
