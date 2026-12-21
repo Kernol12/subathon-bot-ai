@@ -384,7 +384,6 @@ class ProgressTests final : public QObject {
                     !c.r.count("subathon_app_jobs"));
         });
     }
-    }
 };
 QTEST_GUILESS_MAIN(ProgressTests)
 #include "progress_tests.moc"
