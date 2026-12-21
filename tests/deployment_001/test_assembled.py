@@ -29,7 +29,7 @@ HOST = "timer.example"
 BACKEND = ("127.0.0.1", 18080)
 HTTPS = ("127.0.0.1", 443)
 NEGOTIATE = {"supported_versions": ["api.v1"], "required_capabilities": []}
-CAPABILITIES = ["api.timer-lifecycle.v1", "api.owner-setup.v1", "api.login.v1"]
+CAPABILITIES = ["api.milestone-progress.v1", "api.timer-lifecycle.v1", "api.owner-setup.v1", "api.login.v1"]
 
 
 def deployment():
