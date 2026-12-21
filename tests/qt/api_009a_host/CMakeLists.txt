@@ -194,3 +194,36 @@ if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS)
     endforeach()
     target_sources(server_api_009a_host_assembly_rollback PRIVATE ../api_014/stub.cpp)
 endif()
+
+# #1331. One native lifetime per selector, with the same host dependencies as assembly.
+if(SUBATHON_BUILD_API_1331_HOST_TESTS)
+    set(milestone_rows CAP_negotiation M02_assembled_paused M06_missing M07_bearer_origin M07_cookie_marker
+        Browser_shipped_refusal_until_1455_1339 M08_revoke_track M11_G3_first_start
+        M16_query_shipped_refusal_until_1455_1339 M16_body M16_type M16_conditional
+        M17_post_shipped_refusal_until_1455_1339)
+    set(milestone_read_rows M01_before M02_between M03_complete M04_deficit M05_empty
+        M08_unknown_facts M09_old_session M10_disabled M10_denied M12_changed M12_unresolved
+        M13_missing M14_limit M14_over_limit M15_crossing M19_changed_pin M19_outage
+        G1_missing_operation G2_no_source OBS_rollback OBS_unknown OBS_abnormal)
+    foreach(part milestone milestone_read)
+        set(target server_api_009a_host_${part})
+        add_executable(${target} ${part}_tests.cpp)
+        add_dependencies(${target} subathon_server)
+        set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+        target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+        target_compile_definitions(${target} PRIVATE
+            $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+            MILESTONE_EXAMPLES="${PROJECT_SOURCE_DIR}/schemas/http/api-v1/examples")
+        target_link_libraries(${target} PRIVATE Qt6::Network
+            subathon_server_intake subathon_clock_start_checkpoint
+            subathon_keyed_recovery_store subathon_combined_permissions
+            $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+        subathon_target_options(${target})
+        foreach(row IN LISTS ${part}_rows)
+            add_test(NAME api-1331-host.${row} COMMAND ${target} ${row})
+            set_tests_properties(api-1331-host.${row} PROPERTIES
+                LABELS "api-1331-host;acceptance;qt;server;loopback" TIMEOUT 240
+                ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+        endforeach()
+    endforeach()
+endif()

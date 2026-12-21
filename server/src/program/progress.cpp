@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "intake.hpp"
+#include "milestone_read.hpp"
 #include <subathon/server/milestone_group_decisions.hpp>
 
 namespace subathon::server::program {
@@ -78,49 +79,14 @@ ProgramMilestones::progress(const SqliteWorkSession &s, const ServerFileConfigur
     using Result = std::optional<core::MilestoneProgressionData>;
     if (server_file_policy_check(file, started))
         return Result{};
-    // Re-decode the retained Start file so a caller cannot substitute targets
-    // or a different set of actions under a matching reference.
     SqliteRetainedContextStore refs(s);
     auto r = refs.find({RetainedKind::configuration, file.configuration_ref});
     auto r2 = refs.find({RetainedKind::configuration, file.file_ref});
     if (!r || !r2 || r->document != file.rules_document || r2->document != file.file_document)
         return Result{};
-    auto resolution = decode_server_file(r2->document);
-    auto original = std::get_if<ServerFileConfiguration>(&resolution);
-    if (!original || original->configuration_ref != started ||
-        original->rules_document != r->document ||
-        original->milestones.track_ref != file.milestones.track_ref ||
-        original->milestones.targets.size() > 64 ||
-        !std::ranges::equal(original->milestones.targets, file.milestones.targets,
-                            [](auto &a, auto &b) {
-                                return a.milestone_ref == b.milestone_ref &&
-                                       a.target_micro_points == b.target_micro_points;
-                            }))
-        return Result{};
-    for (auto &rule : original->rules.data().rules)
-        for (auto &action : rule.actions) {
-            auto delta = std::get_if<core::RuleDeltaAction>(&action.payload);
-            auto fixed = delta ? std::get_if<core::RuleFixedDelta>(&delta->delta) : nullptr;
-            if (!fixed || fixed->original_decimal.starts_with('-'))
-                return Result{};
-        }
     auto head = SqliteApplicationBundleStore(s).read_state();
-    if (!head || head->configuration_ref != started || head->balances.size() != 1)
+    if (!head || head->configuration_ref != started)
         return Result{};
-    auto &score = head->balances.front();
-    if (score.kind != ApplicationBalanceKind::score ||
-        score.target_ref != file.milestones.track_ref || score.units < 0)
-        return Result{};
-    try {
-        return Result{core::advance_milestone_progression({score.target_ref,
-                                                           file.configuration_ref,
-                                                           head->token,
-                                                           score.units,
-                                                           file.milestones.targets,
-                                                           {}})
-                          .data()};
-    } catch (const core::MilestoneProgressionFailure &) {
-        return Result{};
-    }
+    return milestone::progression(file, *head, milestone::Derive{});
 }
 } // namespace subathon::server::program

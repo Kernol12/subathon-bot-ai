@@ -745,6 +745,15 @@ class Decoder {
         }
         if (!unit || !target || !fixed)
             return std::nullopt;
+        if (*unit == RuleDeltaUnit::micro_points && fixed->starts_with('-')) {
+            // Compare before rounding. Step 9 still classifies malformed and oversized decimals.
+            try {
+                if (parse_decimal(*fixed).value() < 0)
+                    f_.unsupported(o.path("fixed"));
+            } catch (const std::invalid_argument &) {
+            } catch (const std::length_error &) {
+            }
+        }
         return RuleDeltaAction{*unit, std::move(*target), RuleFixedDelta{std::move(*fixed)}};
     }
 
