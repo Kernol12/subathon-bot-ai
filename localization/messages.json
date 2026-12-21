@@ -635,6 +635,256 @@
       }
     },
     {
+      "id": "timer.action.pause",
+      "description": "Set the manual pause reason.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Pause"},
+        "de": {"text": "Pausieren"}
+      }
+    },
+    {
+      "id": "timer.action.resume",
+      "description": "Clear only the manual pause reason.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Resume"},
+        "de": {"text": "Fortsetzen"}
+      }
+    },
+    {
+      "id": "timer.action.retry",
+      "description": "Repeat an unconfirmed timer command after checking the current state.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Retry"},
+        "de": {"text": "Erneut versuchen"}
+      }
+    },
+    {
+      "id": "timer.action.start",
+      "description": "Start the configured timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Start"},
+        "de": {"text": "Starten"}
+      }
+    },
+    {
+      "id": "timer.command.already_started",
+      "description": "The timer had already started before this request.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The timer had already started."},
+        "de": {"text": "Der Timer war bereits gestartet."}
+      }
+    },
+    {
+      "id": "timer.command.applied",
+      "description": "The manual pause setting changed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Manual pause setting updated."},
+        "de": {"text": "Manuelle Pause aktualisiert."}
+      }
+    },
+    {
+      "id": "timer.command.deadline_reached",
+      "description": "Start refused because the configured deadline has passed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Too late to start the timer."},
+        "de": {"text": "Die Startfrist für den Timer ist abgelaufen."}
+      }
+    },
+    {
+      "id": "timer.command.denied",
+      "description": "The server denied the timer command.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You do not have permission to change the timer."},
+        "de": {"text": "Du darfst den Timer nicht ändern."}
+      }
+    },
+    {
+      "id": "timer.command.failed",
+      "description": "The server rejected the timer request.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The timer command failed."},
+        "de": {"text": "Der Timerbefehl ist fehlgeschlagen."}
+      }
+    },
+    {
+      "id": "timer.command.finished",
+      "description": "The timer was already finished when the command arrived.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The timer has already finished."},
+        "de": {"text": "Der Timer ist bereits abgelaufen."}
+      }
+    },
+    {
+      "id": "timer.command.not_started",
+      "description": "A pause change arrived before the first start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The timer has not started yet."},
+        "de": {"text": "Der Timer wurde noch nicht gestartet."}
+      }
+    },
+    {
+      "id": "timer.command.started",
+      "description": "The server confirmed the first start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer started."},
+        "de": {"text": "Timer gestartet."}
+      }
+    },
+    {
+      "id": "timer.command.unchanged",
+      "description": "The requested manual pause setting was already in effect.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Manual pause setting unchanged."},
+        "de": {"text": "Manuelle Pause unverändert."}
+      }
+    },
+    {
+      "id": "timer.command.unconfirmed",
+      "description": "The result of a timer command could not be confirmed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Command outcome unconfirmed."},
+        "de": {"text": "Befehlsausgang unbestätigt."}
+      }
+    },
+    {
+      "id": "timer.error.denied",
+      "description": "The account cannot read the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You do not have permission to view the timer."},
+        "de": {"text": "Du darfst den Timer nicht sehen."}
+      }
+    },
+    {
+      "id": "timer.error.protocol",
+      "description": "The client cannot interpret a timer response.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Could not read the timer response."},
+        "de": {"text": "Die Timerantwort konnte nicht gelesen werden."}
+      }
+    },
+    {
+      "id": "timer.error.unavailable",
+      "description": "A fresh timer reading is unavailable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer unavailable."},
+        "de": {"text": "Timer nicht verfügbar."}
+      }
+    },
+    {
+      "id": "timer.phase.grace",
+      "description": "Grace phase, including when the timer is paused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Grace period"},
+        "de": {"text": "Nachfrist"}
+      }
+    },
+    {
+      "id": "timer.phase.main",
+      "description": "Main phase, including when the timer is paused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Main countdown"},
+        "de": {"text": "Hauptzeit"}
+      }
+    },
+    {
+      "id": "timer.reason.designated_client_disconnected",
+      "description": "Pause while the designated client is disconnected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Designated client disconnected"},
+        "de": {"text": "Verbindung zum festgelegten Client getrennt"}
+      }
+    },
+    {
+      "id": "timer.reason.manual",
+      "description": "Pause requested by a user.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Manual pause"},
+        "de": {"text": "Manuelle Pause"}
+      }
+    },
+    {
+      "id": "timer.reason.recovery_review",
+      "description": "Pause pending a recovery decision.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Recovery review pending"},
+        "de": {"text": "Prüfung der Wiederherstellung ausstehend"}
+      }
+    },
+    {
+      "id": "timer.reason.schedule",
+      "description": "Pause requested by the schedule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Scheduled pause"},
+        "de": {"text": "Geplante Pause"}
+      }
+    },
+    {
+      "id": "timer.reason.stream_offline",
+      "description": "Pause because the stream is offline.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Stream offline"},
+        "de": {"text": "Stream offline"}
+      }
+    },
+    {
+      "id": "timer.reason.stream_status_unknown",
+      "description": "Pause because the stream status is unknown.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Stream status unknown"},
+        "de": {"text": "Streamstatus unbekannt"}
+      }
+    },
+    {
       "id": "timer.remaining",
       "description": "Remaining timer duration; duration is already formatted plain text.",
       "parameters": {"duration": "text"},
@@ -642,6 +892,66 @@
       "translations": {
         "en": {"text": "Remaining: {duration}"},
         "de": {"text": "Verbleibend: {duration}"}
+      }
+    },
+    {
+      "id": "timer.status.awaiting_confirmation",
+      "description": "Waiting for confirmation to finish the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Awaiting finish confirmation"},
+        "de": {"text": "Warten auf Bestätigung des Endes"}
+      }
+    },
+    {
+      "id": "timer.status.finished",
+      "description": "The server reports a finished timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Finished"},
+        "de": {"text": "Beendet"}
+      }
+    },
+    {
+      "id": "timer.status.grace",
+      "description": "The timer is counting down its grace period.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "In grace period"},
+        "de": {"text": "In der Nachfrist"}
+      }
+    },
+    {
+      "id": "timer.status.paused",
+      "description": "At least one pause reason is active.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Paused"},
+        "de": {"text": "Pausiert"}
+      }
+    },
+    {
+      "id": "timer.status.ready",
+      "description": "The timer has not yet started.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Ready"},
+        "de": {"text": "Bereit"}
+      }
+    },
+    {
+      "id": "timer.status.running",
+      "description": "The main countdown is running.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Running"},
+        "de": {"text": "Läuft"}
       }
     }
   ]

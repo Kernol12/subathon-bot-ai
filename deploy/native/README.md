@@ -3,7 +3,7 @@
 Target platform is Ubuntu 24.04 LTS on x86-64 with systemd, unified cgroups,
 procfs and Python 3.12 or newer at `/usr/bin/python3` (standard library only).
 **Keep public access closed.** The [server command](../README.md#linux-startup-example)
-needs #1469 and the trusted deployment inputs and assembled server (#1497, #1306).
+omits `--deployment FILE`, so network sign-in is disabled.
 The component tests exercise the edge with a loopback stub. They do not verify
 systemd startup, host isolation, the application or a release installation.
 

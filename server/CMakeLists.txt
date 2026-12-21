@@ -884,12 +884,33 @@ if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
     subathon_target_options(subathon_server_timer_ports)
 endif()
 
+# #1469. Outbound transports are supplied by the caller.
+if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
+        AND TARGET subathon_twitch_authorization AND TARGET subathon_twitch_eventsub_session
+        AND TARGET subathon_sqlite_milestone_groups)
+    add_library(subathon_server_intake STATIC EXCLUDE_FROM_ALL
+        src/program/rule_ports.cpp src/program/progress.cpp src/program/twitch.cpp)
+    target_sources(subathon_server_intake PRIVATE
+        src/program/intake.cpp src/program/streamelements.cpp)
+    target_link_libraries(subathon_server_intake PUBLIC subathon_streamelements_astro_session
+        subathon_streamelements_intake subathon_credential_storage)
+    target_link_libraries(subathon_server_intake PUBLIC subathon_server_timer_ports
+        subathon_rule_intake_handover subathon_twitch_authorization
+        subathon_twitch_eventsub_session PRIVATE subathon_sqlite_milestone_groups
+        subathon_combined_permissions subathon_rule_action_owner)
+    target_link_libraries(subathon_server_intake PRIVATE Sodium::Sodium)
+    subathon_target_options(subathon_server_intake)
+endif()
+
 # #1467 (EO A): the production Host composition on the program's writer (program/host.hpp).
 # #1468: it composes the timer family (subathon_server_timer_ports, subathon_protected_post).
 if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         AND TARGET subathon_combined_permissions AND TARGET subathon_session_clock
         AND TARGET subathon_server_timer_ports AND TARGET subathon_protected_post)
-    add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp)
+    add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp
+        src/program/deployment.cpp)
+    target_include_directories(subathon_server_host PRIVATE
+        "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program
         subathon_auth_routes subathon_api_host_drogon subathon_api_host_auth
         subathon_identity_enrollment subathon_server_timer_ports subathon_protected_post
@@ -900,6 +921,16 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
     # The process entry serves through this composition where it exists (main.cpp).
     target_link_libraries(subathon_server PRIVATE subathon_server_host)
     target_compile_definitions(subathon_server PRIVATE SUBATHON_SERVER_HOST)
+    if(TARGET subathon_server_intake AND TARGET subathon_websocket_client
+            AND TARGET subathon_twitch_http)
+        # Keep native network adapters out of the controlled Qt suites.
+        target_sources(subathon_server_intake PRIVATE src/program/consoles.cpp)
+        target_link_libraries(subathon_server_intake PRIVATE subathon_streamelements_console
+            subathon_twitch_console subathon_twitch_grant_store)
+        target_link_libraries(subathon_server PRIVATE subathon_server_intake
+            subathon_websocket_client subathon_twitch_http)
+        target_compile_definitions(subathon_server PRIVATE SUBATHON_SERVER_PROVIDERS)
+    endif()
 endif()
 
 if(TARGET subathon_reference_intake AND TARGET subathon_password_hashing)

@@ -624,6 +624,7 @@ jobs:
           -DSUBATHON_BUILD_TWITCH_CONSOLE_977_TESTS=ON
           -DSUBATHON_BUILD_API_009A_TESTS=ON
           -DSUBATHON_BUILD_API_009A_3_TESTS=ON
+          -DSUBATHON_BUILD_API_009A_4_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1417_TESTS=ON
           -DSUBATHON_BUILD_API_009A_2A_TESTS=ON
           -DSUBATHON_BUILD_API_009A_4A_TESTS=ON
@@ -970,6 +971,12 @@ jobs:
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-3$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-3$' --output-on-failure --no-tests=error
+      - name: Run API-009a-4 intake and rule credit acceptance (#1469)
+        # 38 rows in five Qt suites.
+        run: |
+          count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 5 || { echo "Expected exactly 5 API-009a-4 suites, found $count"; exit 1; }
+          ctest --preset sqlite-reference-capture-debug -L '^api-009a-4$' --output-on-failure --no-tests=error
       - name: Run and verify the CONFIG server-file revision 2 acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^config-1417$' \
@@ -2157,13 +2164,17 @@ jobs:
           base=https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.linux_gcc_64
           curl --fail --location --retry 3 "$base/6.12.0-0-202609280346qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z" --output qtbase.7z
           curl --fail --location --retry 3 "$base/6.12.0-0-202609280346icu-linux-Rhel8.6-x86_64.7z" --output icu.7z
+          curl --fail --location --retry 3 "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6120/qt6_6120/qt.qt6.6120.addons.qtwebsockets.linux_gcc_64/6.12.0-0-202609280346qtwebsockets-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z" --output qtwebsockets.7z
           echo '943023b929d0c08eafe7341700b5ed7601284410b7afd6093f950be291d1d7cd  qtbase.7z' | sha256sum --check --strict
           echo '1fdbcd67b1760f3a3f031c64637a9f19992aed2f35aa615e12a468f8c655d4da  icu.7z' | sha256sum --check --strict
+          echo '6a8b0e642db897ae50f892a496cfbf1865d61af55205ca9e69e0c5e0e3726d09  qtwebsockets.7z' | sha256sum --check --strict
           mkdir -p "$QT_PREFIX/lib"
           bsdtar -xf qtbase.7z -C "$QT_PREFIX"
           bsdtar -xf icu.7z -C "$QT_PREFIX/lib"
+          bsdtar -xf qtwebsockets.7z -C "$QT_PREFIX"
           test "$("$QT_PREFIX/bin/qtpaths" --qt-version)" = 6.12.0
           test -f "$QT_PREFIX/plugins/sqldrivers/libqsqlite.so"
+          test -f "$QT_PREFIX/lib/cmake/Qt6WebSockets/Qt6WebSocketsConfig.cmake"
       - name: Configure and compile the Host baselines and acceptance suites
         run: |
           cmake --preset api-host-native-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
@@ -2185,6 +2196,9 @@ jobs:
             -DSUBATHON_BUILD_API_010_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_009A_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_009A_3_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_API_009A_4_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_DEPLOYMENT_1497_TESTS=ON \
+            -DSUBATHON_BUILD_API_009A_FINAL_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
@@ -2417,6 +2431,33 @@ jobs:
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 26 || { echo "Expected exactly 26 API-009a host tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
+          # API-009a-4 (#1469). D05 uses the same short socket directory.
+          run_console_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-009a-4-host$' "$@"
+          }
+          count="$(run_console_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 4 || { echo "Expected exactly 4 API-009a-4 host tests, found $count"; exit 1; }
+          run_console_ctest --no-tests=error --output-on-failure
+          # Deployment input (#1497) runs the shipped server with a private record.
+          run_deployment_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^deployment-input-1497$' "$@"
+          }
+          count="$(run_deployment_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 12 || { echo "Expected exactly 12 deployment input tests, found $count"; exit 1; }
+          run_deployment_ctest --no-tests=error --output-on-failure
+          # API-009a final assembly (#1306), F01–F10.
+          run_assembly_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-009a-final-host$' "$@"
+          }
+          count="$(run_assembly_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 10 || { echo "Expected exactly 10 API-009a final Host tests, found $count"; exit 1; }
+          run_assembly_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed
         # program (advertising, GET, Start, manual pause, bodies, credentials, permission and a

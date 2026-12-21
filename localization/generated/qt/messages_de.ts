@@ -323,10 +323,165 @@
       <extracomment>The entered address is not an allowed server origin.</extracomment>
       <translation>Bitte eine gültige Serveradresse eingeben. Für entfernte Server HTTPS verwenden.</translation>
     </message>
+    <message id="timer.action.pause">
+      <source>Pause</source>
+      <extracomment>Set the manual pause reason.</extracomment>
+      <translation>Pausieren</translation>
+    </message>
+    <message id="timer.action.resume">
+      <source>Resume</source>
+      <extracomment>Clear only the manual pause reason.</extracomment>
+      <translation>Fortsetzen</translation>
+    </message>
+    <message id="timer.action.retry">
+      <source>Retry</source>
+      <extracomment>Repeat an unconfirmed timer command after checking the current state.</extracomment>
+      <translation>Erneut versuchen</translation>
+    </message>
+    <message id="timer.action.start">
+      <source>Start</source>
+      <extracomment>Start the configured timer.</extracomment>
+      <translation>Starten</translation>
+    </message>
+    <message id="timer.command.already_started">
+      <source>The timer had already started.</source>
+      <extracomment>The timer had already started before this request.</extracomment>
+      <translation>Der Timer war bereits gestartet.</translation>
+    </message>
+    <message id="timer.command.applied">
+      <source>Manual pause setting updated.</source>
+      <extracomment>The manual pause setting changed.</extracomment>
+      <translation>Manuelle Pause aktualisiert.</translation>
+    </message>
+    <message id="timer.command.deadline_reached">
+      <source>Too late to start the timer.</source>
+      <extracomment>Start refused because the configured deadline has passed.</extracomment>
+      <translation>Die Startfrist für den Timer ist abgelaufen.</translation>
+    </message>
+    <message id="timer.command.denied">
+      <source>You do not have permission to change the timer.</source>
+      <extracomment>The server denied the timer command.</extracomment>
+      <translation>Du darfst den Timer nicht ändern.</translation>
+    </message>
+    <message id="timer.command.failed">
+      <source>The timer command failed.</source>
+      <extracomment>The server rejected the timer request.</extracomment>
+      <translation>Der Timerbefehl ist fehlgeschlagen.</translation>
+    </message>
+    <message id="timer.command.finished">
+      <source>The timer has already finished.</source>
+      <extracomment>The timer was already finished when the command arrived.</extracomment>
+      <translation>Der Timer ist bereits abgelaufen.</translation>
+    </message>
+    <message id="timer.command.not_started">
+      <source>The timer has not started yet.</source>
+      <extracomment>A pause change arrived before the first start.</extracomment>
+      <translation>Der Timer wurde noch nicht gestartet.</translation>
+    </message>
+    <message id="timer.command.started">
+      <source>Timer started.</source>
+      <extracomment>The server confirmed the first start.</extracomment>
+      <translation>Timer gestartet.</translation>
+    </message>
+    <message id="timer.command.unchanged">
+      <source>Manual pause setting unchanged.</source>
+      <extracomment>The requested manual pause setting was already in effect.</extracomment>
+      <translation>Manuelle Pause unverändert.</translation>
+    </message>
+    <message id="timer.command.unconfirmed">
+      <source>Command outcome unconfirmed.</source>
+      <extracomment>The result of a timer command could not be confirmed.</extracomment>
+      <translation>Befehlsausgang unbestätigt.</translation>
+    </message>
+    <message id="timer.error.denied">
+      <source>You do not have permission to view the timer.</source>
+      <extracomment>The account cannot read the timer.</extracomment>
+      <translation>Du darfst den Timer nicht sehen.</translation>
+    </message>
+    <message id="timer.error.protocol">
+      <source>Could not read the timer response.</source>
+      <extracomment>The client cannot interpret a timer response.</extracomment>
+      <translation>Die Timerantwort konnte nicht gelesen werden.</translation>
+    </message>
+    <message id="timer.error.unavailable">
+      <source>Timer unavailable.</source>
+      <extracomment>A fresh timer reading is unavailable.</extracomment>
+      <translation>Timer nicht verfügbar.</translation>
+    </message>
+    <message id="timer.phase.grace">
+      <source>Grace period</source>
+      <extracomment>Grace phase, including when the timer is paused.</extracomment>
+      <translation>Nachfrist</translation>
+    </message>
+    <message id="timer.phase.main">
+      <source>Main countdown</source>
+      <extracomment>Main phase, including when the timer is paused.</extracomment>
+      <translation>Hauptzeit</translation>
+    </message>
+    <message id="timer.reason.designated_client_disconnected">
+      <source>Designated client disconnected</source>
+      <extracomment>Pause while the designated client is disconnected.</extracomment>
+      <translation>Verbindung zum festgelegten Client getrennt</translation>
+    </message>
+    <message id="timer.reason.manual">
+      <source>Manual pause</source>
+      <extracomment>Pause requested by a user.</extracomment>
+      <translation>Manuelle Pause</translation>
+    </message>
+    <message id="timer.reason.recovery_review">
+      <source>Recovery review pending</source>
+      <extracomment>Pause pending a recovery decision.</extracomment>
+      <translation>Prüfung der Wiederherstellung ausstehend</translation>
+    </message>
+    <message id="timer.reason.schedule">
+      <source>Scheduled pause</source>
+      <extracomment>Pause requested by the schedule.</extracomment>
+      <translation>Geplante Pause</translation>
+    </message>
+    <message id="timer.reason.stream_offline">
+      <source>Stream offline</source>
+      <extracomment>Pause because the stream is offline.</extracomment>
+      <translation>Stream offline</translation>
+    </message>
+    <message id="timer.reason.stream_status_unknown">
+      <source>Stream status unknown</source>
+      <extracomment>Pause because the stream status is unknown.</extracomment>
+      <translation>Streamstatus unbekannt</translation>
+    </message>
     <message id="timer.remaining">
       <source>Remaining: {duration}</source>
       <extracomment>Remaining timer duration; duration is already formatted plain text.</extracomment>
       <translation>Verbleibend: {duration}</translation>
+    </message>
+    <message id="timer.status.awaiting_confirmation">
+      <source>Awaiting finish confirmation</source>
+      <extracomment>Waiting for confirmation to finish the timer.</extracomment>
+      <translation>Warten auf Bestätigung des Endes</translation>
+    </message>
+    <message id="timer.status.finished">
+      <source>Finished</source>
+      <extracomment>The server reports a finished timer.</extracomment>
+      <translation>Beendet</translation>
+    </message>
+    <message id="timer.status.grace">
+      <source>In grace period</source>
+      <extracomment>The timer is counting down its grace period.</extracomment>
+      <translation>In der Nachfrist</translation>
+    </message>
+    <message id="timer.status.paused">
+      <source>Paused</source>
+      <extracomment>At least one pause reason is active.</extracomment>
+      <translation>Pausiert</translation>
+    </message>
+    <message id="timer.status.ready">
+      <source>Ready</source>
+      <extracomment>The timer has not yet started.</extracomment>
+      <translation>Bereit</translation>
+    </message>
+    <message id="timer.status.running">
+      <source>Running</source>
+      <extracomment>The main countdown is running.</extracomment>
+      <translation>Läuft</translation>
     </message>
   </context>
 </TS>

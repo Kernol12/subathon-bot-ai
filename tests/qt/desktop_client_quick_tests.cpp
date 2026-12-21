@@ -2,6 +2,7 @@
 // DESKTOP-001A (#1154): Qt Quick Test runner for the Subathon.Desktop shell module. The tests
 // live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml.
 #include "desktop_client_fake_server.hpp"
+#include "desktop_timer_view_fixture.hpp"
 
 #include "subathon/desktop/appearance_model.hpp"
 #include "subathon/desktop/connection_model.hpp"
@@ -100,6 +101,42 @@ class LoginFixture : public QObject {
     std::unique_ptr<OwnerSetupModel> setup_;
 };
 
+// A fresh shell scenario with the same deterministic clock and protected port as T01-T18.
+class TimerScenario final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QObject *connection READ connection CONSTANT)
+    Q_PROPERTY(QObject *login READ login CONSTANT)
+    Q_PROPERTY(QObject *timerView READ timerView CONSTANT)
+
+  public:
+    QObject *connection() { return &rig.connection; }
+    QObject *login() { return &rig.login; }
+    QObject *timerView() { return &rig.timer; }
+
+    Q_INVOKABLE int calls() const { return static_cast<int>(rig.wire.calls.size()); }
+    Q_INVOKABLE bool ready() { return rig.wire.read(test::ready()); }
+    Q_INVOKABLE bool started() {
+        return !rig.wire.command().isEmpty() && rig.wire.answer(test::disposition("started")) &&
+               rig.wire.read(test::active());
+    }
+    Q_INVOKABLE bool paused() {
+        return !rig.wire.command(true).isEmpty() && rig.wire.answer(test::disposition("applied")) &&
+               rig.wire.read(test::paused());
+    }
+    Q_INVOKABLE bool uncertainResume() {
+        resumeId = rig.wire.command(false);
+        return !resumeId.isEmpty() && rig.wire.answer(test::unknownOutcome());
+    }
+    Q_INVOKABLE bool stillPaused() { return rig.wire.read(test::paused()); }
+    Q_INVOKABLE bool retried() const {
+        return !resumeId.isEmpty() && rig.wire.command(false) == resumeId;
+    }
+
+  private:
+    test::TimerRig rig;
+    QString resumeId;
+};
+
 // Supplies the application models as context properties: languageModel (detected en_US,
 // nothing saved), appearanceModel (system light) and connectionModel, whose fake server answers
 // negotiated-empty.json (A01). Models are created after the application exists.
@@ -113,6 +150,8 @@ class DesktopQuickSetup : public QObject {
         server_.replies = {test::negotiatedEmpty()};
         connection_ = std::make_unique<ConnectionModel>(
             server_, QStringList{}, RetryPolicy{std::chrono::milliseconds(1000), 2}, clock_);
+        timerScenario_ = std::make_unique<TimerScenario>();
+        engine->rootContext()->setContextProperty("timerScenario", timerScenario_.get());
         engine->rootContext()->setContextProperty("loginFixture", &loginFixture_);
         engine->rootContext()->setContextProperty("languageModel", language_.get());
         engine->rootContext()->setContextProperty("appearanceModel", appearance_.get());
@@ -129,6 +168,7 @@ class DesktopQuickSetup : public QObject {
     test::FakeServer server_;
     test::FakeClock clock_;
     LoginFixture loginFixture_;
+    std::unique_ptr<TimerScenario> timerScenario_;
     std::unique_ptr<LanguageModel> language_;
     std::unique_ptr<AppearanceModel> appearance_;
     std::unique_ptr<ConnectionModel> connection_;

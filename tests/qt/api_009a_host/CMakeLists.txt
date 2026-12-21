@@ -29,6 +29,31 @@ foreach(api_009a_host_exe IN ITEMS host wire signal)
 endforeach()
 add_dependencies(server_api_009a_host_signal subathon_server)
 
+if(SUBATHON_BUILD_API_009A_4_HOST_TESTS)
+    if(NOT TARGET subathon_server_intake OR NOT TARGET subathon_twitch_console
+            OR NOT TARGET subathon_streamelements_console)
+        message(FATAL_ERROR "API-009a-4 requires the program intake and provider consoles")
+    endif()
+    set(console server_api_009a_host_console)
+    add_executable(${console} console_tests.cpp)
+    set_target_properties(${console} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+    target_include_directories(${console} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(${console} PRIVATE
+        $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+        CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures"
+        API_009A_KEY_PARENT="${CMAKE_CURRENT_BINARY_DIR}")
+    target_link_libraries(${console} PRIVATE subathon_server_intake
+        subathon_clock_start_checkpoint subathon_keyed_recovery_store subathon_combined_permissions
+        $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+    subathon_target_options(${console})
+    foreach(row D05a_twitch D05b_missing_key D05c_rotate D05d_failed_rotation)
+        add_test(NAME api-009a-4-host.console.${row} COMMAND ${console} ${row})
+        set_tests_properties(api-009a-4-host.console.${row} PROPERTIES
+            LABELS "api-009a-4-host;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()
+
 set(api_009a_host_host_cases A08a_production_activation A08b_reference_host_refuses_head_store
     A08c_stop_order A09_underprovided_limits_refused A10b_console_unavailable
     A10c_network_auth_without_edge D01a_console_issues_code D01b_console_replaces_code
@@ -100,4 +125,56 @@ if(SUBATHON_BUILD_API_009A_3_HOST_TESTS)
     set_tests_properties("api-009a-3-host-body.D09b_body_over_4096_is_413" PROPERTIES
         LABELS "api-009a-3-host-body;acceptance;qt;server;loopback" TIMEOUT 240
         ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+endif()
+
+# #1497 uses the existing request head, but derives both deployment digests at run time.
+if(SUBATHON_BUILD_DEPLOYMENT_1497_TESTS)
+    set(deployment server_api_009a_host_deployment)
+    add_executable(${deployment} deployment_tests.cpp)
+    add_dependencies(${deployment} subathon_server)
+    set_target_properties(${deployment} PROPERTIES AUTOMOC ON)
+    target_include_directories(${deployment} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(${deployment} PRIVATE
+        $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+        DEPLOYMENT_ARTIFACT_INPUT="${sbt_drogon_root}/dependency-build.json"
+        DEPLOYMENT_PROFILE_INPUT="${sbt_drogon_root}/share/subathon-bounded-http-foundation/manifest.json")
+    target_link_libraries(${deployment} PRIVATE Qt6::Network
+        $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+    subathon_target_options(${deployment})
+    foreach(row P01 P02 P03 P04 P05 P06 P07 P08 P09 P10 P11 P12)
+        add_test(NAME deployment-input-1497.${row} COMMAND ${deployment} ${row})
+        set_tests_properties(deployment-input-1497.${row} PROPERTIES
+            LABELS "deployment-input-1497;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()
+
+# #1306. One native lifetime per selector. Only F07 links the simulated F5 answer.
+if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS)
+    set(assembly_rows F01_restart F03_logout F04_missing_bearer F05_owner_exists
+        F06_unavailable F08_unqualified F09_public)
+    set(assembly_credit_rows F02_simulated_providers F10_drain)
+    set(assembly_rollback_rows F07_simulated_fault_real_host_and_transaction)
+    foreach(part assembly assembly_credit assembly_rollback)
+        set(target server_api_009a_host_${part})
+        add_executable(${target} ${part}_tests.cpp)
+        add_dependencies(${target} subathon_server)
+        set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+        target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+        target_compile_definitions(${target} PRIVATE
+            $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+            API_009A_KEY_PARENT="${CMAKE_CURRENT_BINARY_DIR}")
+        target_link_libraries(${target} PRIVATE Qt6::Network
+            subathon_server_intake subathon_clock_start_checkpoint
+            subathon_keyed_recovery_store subathon_combined_permissions
+            $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+        subathon_target_options(${target})
+        foreach(row IN LISTS ${part}_rows)
+            add_test(NAME api-009a-final-host.${row} COMMAND ${target} ${row})
+            set_tests_properties(api-009a-final-host.${row} PROPERTIES
+                LABELS "api-009a-final-host;acceptance;qt;server;loopback" TIMEOUT 240
+                ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+        endforeach()
+    endforeach()
+    target_sources(server_api_009a_host_assembly_rollback PRIVATE ../api_014/stub.cpp)
 endif()

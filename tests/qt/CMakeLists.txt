@@ -53,6 +53,7 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LIBRARIES subathon_desktop_client
         LABELS "desktop-timer;acceptance;qt;desktop")
     target_compile_definitions(desktop_timer_tests PRIVATE
+        SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}"
         SUBATHON_DESKTOP_TIMER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/timer")
 
     subathon_add_qt_suite(desktop_milestone_tests
@@ -155,6 +156,22 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     option(SUBATHON_BUILD_API_009A_HOST_TESTS "Build the API-009a host and wire rows" OFF)
     # #1468 (API-009a-3): the timer family's wire rows in api_009a_host (needs the option above).
     option(SUBATHON_BUILD_API_009A_3_HOST_TESTS "Build the API-009a-3 timer wire rows" OFF)
+    option(SUBATHON_BUILD_API_009A_4_HOST_TESTS "Build the API-009a-4 provider console rows" OFF)
+    option(SUBATHON_BUILD_DEPLOYMENT_1497_TESTS "Build the server deployment input rows" OFF)
+    option(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS "Build the final API-009a assembly rows" OFF)
+    if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS
+                 AND SUBATHON_BUILD_API_009A_4_HOST_TESTS AND SUBATHON_BUILD_DEPLOYMENT_1497_TESTS))
+        message(FATAL_ERROR "API-009a assembly requires the native host, provider and deployment rows")
+    endif()
+    if(SUBATHON_BUILD_DEPLOYMENT_1497_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "Deployment input requires the native API-009a host suite")
+    endif()
+    if(SUBATHON_BUILD_API_009A_4_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "API-009a-4 host requires the native API-009a host suite")
+    endif()
     if(SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS)
         add_subdirectory(api_009a_host)
     endif()
@@ -963,6 +980,10 @@ endif()
 option(SUBATHON_BUILD_API_009A_TESTS "Build the API-009a server program suite" OFF)
 # #1468 (API-009a-3): the first Start and timer port rows in api_009a (needs the option above).
 option(SUBATHON_BUILD_API_009A_3_TESTS "Build the API-009a-3 Start and timer port rows" OFF)
+option(SUBATHON_BUILD_API_009A_4_TESTS "Build API-009a-4 intake and rule credit rows" OFF)
+if(SUBATHON_BUILD_API_009A_4_TESTS AND NOT SUBATHON_BUILD_API_009A_TESTS)
+    message(FATAL_ERROR "API-009a-4 requires SUBATHON_BUILD_API_009A_TESTS")
+endif()
 if(SUBATHON_BUILD_API_009A_TESTS)
     if(NOT TARGET subathon_server_program OR NOT TARGET subathon_clock_start_checkpoint)
         message(FATAL_ERROR "API-009a needs the Linux Qt SQL server (sqlite-reference-capture-debug)")

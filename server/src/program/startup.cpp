@@ -18,15 +18,17 @@ struct Arguments {
 };
 
 std::optional<Arguments> parse(const QStringList &args) {
-    if (args.size() != 8)
+    if (args.size() != 8 && args.size() != 10)
         return {};
     QMap<QString, QString> values;
-    for (int i = 0; i < 8; i += 2) {
+    for (qsizetype i = 0; i < args.size(); i += 2) {
         const auto &value = args[i + 1];
         if (value.isEmpty() || value.contains(QChar::Null) || value.startsWith("--"))
             return {};
         values.insert(args[i], value);
     }
+    if (args.size() == 10 && !values.contains("--credential-key"))
+        return {};
     const auto file = values.value("--configuration");
     const QFileInfo db(values.value("--database"));
     const QFileInfo runtime(values.value("--runtime-directory"));

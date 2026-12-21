@@ -452,6 +452,181 @@
         "text": "Enter a valid server address. Use HTTPS for remote servers."
       }
     },
+    "timer.action.pause": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Pause"
+      }
+    },
+    "timer.action.resume": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Resume"
+      }
+    },
+    "timer.action.retry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Retry"
+      }
+    },
+    "timer.action.start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Start"
+      }
+    },
+    "timer.command.already_started": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The timer had already started."
+      }
+    },
+    "timer.command.applied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Manual pause setting updated."
+      }
+    },
+    "timer.command.deadline_reached": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Too late to start the timer."
+      }
+    },
+    "timer.command.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You do not have permission to change the timer."
+      }
+    },
+    "timer.command.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The timer command failed."
+      }
+    },
+    "timer.command.finished": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The timer has already finished."
+      }
+    },
+    "timer.command.not_started": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The timer has not started yet."
+      }
+    },
+    "timer.command.started": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer started."
+      }
+    },
+    "timer.command.unchanged": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Manual pause setting unchanged."
+      }
+    },
+    "timer.command.unconfirmed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Command outcome unconfirmed."
+      }
+    },
+    "timer.error.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You do not have permission to view the timer."
+      }
+    },
+    "timer.error.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Could not read the timer response."
+      }
+    },
+    "timer.error.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer unavailable."
+      }
+    },
+    "timer.phase.grace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Grace period"
+      }
+    },
+    "timer.phase.main": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Main countdown"
+      }
+    },
+    "timer.reason.designated_client_disconnected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Designated client disconnected"
+      }
+    },
+    "timer.reason.manual": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Manual pause"
+      }
+    },
+    "timer.reason.recovery_review": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Recovery review pending"
+      }
+    },
+    "timer.reason.schedule": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Scheduled pause"
+      }
+    },
+    "timer.reason.stream_offline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Stream offline"
+      }
+    },
+    "timer.reason.stream_status_unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Stream status unknown"
+      }
+    },
     "timer.remaining": {
       "parameters": {
         "duration": "text"
@@ -459,6 +634,48 @@
       "plural": null,
       "forms": {
         "text": "Remaining: {duration}"
+      }
+    },
+    "timer.status.awaiting_confirmation": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Awaiting finish confirmation"
+      }
+    },
+    "timer.status.finished": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Finished"
+      }
+    },
+    "timer.status.grace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "In grace period"
+      }
+    },
+    "timer.status.paused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Paused"
+      }
+    },
+    "timer.status.ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ready"
+      }
+    },
+    "timer.status.running": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Running"
       }
     }
   }

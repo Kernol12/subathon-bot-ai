@@ -1,27 +1,50 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "program.hpp"
 #ifdef SUBATHON_SERVER_HOST
-#include "host.hpp"
+#include "deployment.hpp"
+#include "identity_console.hpp"
 #include <QDir>
+#include <cstdio>
+#include <iostream>
 #endif
 
+#ifdef SUBATHON_SERVER_PROVIDERS
+#include "intake.hpp"
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <algorithm>
+#include <subathon/server/twitch_http_adapter.hpp>
+#include <unistd.h>
+#endif
 #include <QCoreApplication>
 #include <QTimer>
 #include <cstdlib>
 
 using namespace subathon::server;
 
-#ifdef SUBATHON_SERVER_HOST
+#ifdef SUBATHON_SERVER_PROVIDERS
 namespace {
-// Q6 = B (1467.3): fixed loopback listeners on ephemeral ports (api_host_drogon.hpp defaults),
-// no edge facts (network AUTH off, Q2 = A). The canonical origin is a loopback placeholder
-// until #509 brings deployment arguments.
-program::Deployment deployment(const QString &runtime) {
-    program::Deployment d;
-    d.listeners.scratch_parent = QDir(runtime).canonicalPath().toStdString();
-    d.origin = "https://localhost";
-    d.stop_on_signal = true;
-    return d;
+program::ProviderIO provider_io(twitch::HttpPort &http) {
+    QElapsedTimer elapsed;
+    elapsed.start();
+    return {websocket_client::make_qt_port, http,
+            [elapsed] {
+                return twitch_eventsub_session::Now{elapsed.elapsed(),
+                                                    QDateTime::currentMSecsSinceEpoch()};
+            },
+            [elapsed](std::optional<std::int64_t> at, std::function<void()> wake) {
+                // One session on each of the writer and authorization event loops.
+                thread_local QTimer timer;
+                timer.stop();
+                timer.disconnect();
+                if (!at)
+                    return;
+                timer.setSingleShot(true);
+                timer.setTimerType(Qt::PreciseTimer);
+                QObject::connect(&timer, &QTimer::timeout, &timer, std::move(wake));
+                timer.start(std::chrono::milliseconds(
+                    std::clamp<qint64>(*at - elapsed.elapsed(), 0, INT_MAX)));
+            }};
 }
 } // namespace
 #endif
@@ -32,6 +55,35 @@ int main(int argc, char **argv) {
     if (!qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING"))
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
     QCoreApplication app(argc, argv);
+#ifdef SUBATHON_SERVER_HOST
+    const auto args = app.arguments().mid(1);
+    if (args.value(0) == "issue-setup-code") {
+        if (args.size() != 3 || args[1] != "--runtime-directory" || args[2].isEmpty() ||
+            args[2].contains(QChar::Null)) {
+            std::fprintf(stderr, "Expected issue-setup-code --runtime-directory DIR\n");
+            return EXIT_FAILURE;
+        }
+        return identity::run_console_client(QDir(args[2]).filePath(program::console_socket_name),
+                                            std::cout);
+    }
+#endif
+#ifdef SUBATHON_SERVER_PROVIDERS
+    if (auto rc =
+            std::get<std::optional<int>>(program::provider_client(args, STDIN_FILENO, std::cout)))
+        return *rc;
+    std::unique_ptr<twitch::TwitchHttpAdapter> http;
+    std::unique_ptr<program::ProviderConsoles> consoles;
+#endif
+#ifdef SUBATHON_SERVER_HOST
+    // Only the Host accepts a protected deployment. Without it keep ephemeral loopback
+    // listeners, the placeholder origin and no network AUTH.
+    const auto parsed = program::split_launch(args);
+    if (const auto error = std::get_if<const char *>(&parsed)) {
+        std::fprintf(stderr, "%s\n", *error);
+        return EXIT_FAILURE;
+    }
+    const auto &launch = std::get<program::Launch>(parsed);
+#endif
     SystemReferenceClockSampler sampler;
     OsReferenceEntropy entropy;
     detail::QtLiveScheduler scheduler;
@@ -49,6 +101,15 @@ int main(int argc, char **argv) {
                 if (!server.configuration()->twitch_installation_callback_url)
                     qWarning("Twitch setup unavailable (missing installation_callback_url)");
 #ifdef SUBATHON_SERVER_HOST
+#ifdef SUBATHON_SERVER_PROVIDERS
+                if (consoles)
+                    consoles->listen(launch.arguments, [](auto report) {
+                        if (report.reason == program::IntakeReason::limits)
+                            qWarning("providers.unavailable (resource limits unqualified)");
+                        else if (report.state != program::IntakeState::admitted)
+                            qWarning("providers.unavailable");
+                    });
+#endif
                 // Serving until a stop signal: the Host stops, then the program's drain.
                 {
                     auto *watch = new QTimer(&app);
@@ -69,7 +130,11 @@ int main(int argc, char **argv) {
 #endif
             case Status::invalid_arguments:
                 qCritical("Expected --configuration FILE --database FILE --installation ID "
-                          "--runtime-directory DIR");
+                          "--runtime-directory DIR [--credential-key FILE]"
+#ifdef SUBATHON_SERVER_HOST
+                          " [--deployment FILE]"
+#endif
+                );
                 break;
             case Status::configuration_changed:
                 qCritical("%s (%s)", result.operator_reason.c_str(), result.message_id.c_str());
@@ -90,19 +155,50 @@ int main(int argc, char **argv) {
                 qCritical("startup.unavailable");
                 break;
             }
+#ifdef SUBATHON_SERVER_HOST
+            if (serving)
+                return serving->stop([&app] { app.exit(EXIT_FAILURE); });
+#endif
             server.stop([&app] { app.exit(EXIT_FAILURE); });
         };
 #ifdef SUBATHON_SERVER_HOST
         auto limits = api_host::Options{}.writer_limits;
         limits.pending_batches += 8; // background reserve: program, clock and grant works
         server.start(
-            app.arguments().mid(1), limits,
+            launch.arguments, limits,
             [&](const program::Program::Bound &bound, std::function<void(bool)> proceed) {
-                // The runtime directory exists once the program is bound.
-                serving = std::make_unique<program::Serving>(deployment(bound.runtime_directory));
-                serving->start(bound, [proceed](program::Serve s, std::string reason) {
+                auto deployment = program::bind_deployment(bound, launch);
+                if (!deployment) {
+                    qCritical("deployment.unavailable");
+                    return proceed(false);
+                }
+                serving = std::make_unique<program::Serving>(std::move(*deployment));
+                auto active = bound;
+#ifdef SUBATHON_SERVER_PROVIDERS
+                active.drain = [&, drain = bound.drain](auto drained) {
+                    if (!consoles)
+                        return drain(std::move(drained));
+                    consoles->stop([drain, drained] { drain(drained); });
+                };
+#endif
+                serving->start(active, [&, bound, proceed](program::Serve s, std::string reason) {
                     if (!reason.empty() && s != program::Serve::serving)
                         qCritical("%s", reason.c_str());
+                    if (s == program::Serve::serving && !launch.matches(serving->endpoints())) {
+                        qCritical("host.refused");
+                        return proceed(false);
+                    }
+#ifdef SUBATHON_SERVER_PROVIDERS
+                    // Start the adapter only after Host signal handling is installed.
+                    if (s == program::Serve::serving &&
+                        (bound.configuration.twitch_installation_callback_url ||
+                         bound.configuration.streamelements_channel_id)) {
+                        http = std::make_unique<twitch::TwitchHttpAdapter>();
+                        // #889 supplies production resource admission.
+                        consoles = std::make_unique<program::ProviderConsoles>(
+                            bound, provider_io(*http), std::nullopt);
+                    }
+#endif
                     proceed(s == program::Serve::serving);
                 });
             },

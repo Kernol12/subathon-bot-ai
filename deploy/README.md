@@ -30,11 +30,24 @@ executable. The credential option names a protected file. Never pass the key its
   --credential-key /etc/subathon/keys/credential.key
 ```
 
-This is the deployment contract. The four-option parser at #1464 rejects the
-fifth pair pending #1469. Keep the pair in the unit. The #1467 host uses ephemeral
-loopback ports with network authentication disabled until the deployment inputs
-and assembled server are available (#1497, #1306). The build without a host can
-write a Freeze checkpoint, reports `host.unavailable` after successful startup,
-drains the writer and exits unsuccessfully.
+This is the deployment contract. The server accepts `--credential-key FILE` as
+the fifth option. The native Host reads the HTTPS origin and fixed HTTP port
+from a protected file supplied with `--deployment FILE`.
+Without that option, the Host uses ephemeral loopback ports. Network sign-in
+and remote owner setup stay disabled.
 
 Reuse the same installation ID and database on restart. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
+
+### Initial owner setup with the native Host
+
+While the server is running, use the same system account and replace `DIR` with the runtime directory passed to that server.
+
+```sh
+subathon-server issue-setup-code --runtime-directory DIR
+```
+
+The command reads no password. On success it prints the single-use setup code and its UTC expiry to standard output and exits with status 0. The code expires after 15 minutes. Issuing another code invalidates the previous one. A refusal prints `owner exists`, `busy` or `unavailable`. The command exits with a nonzero status if it cannot issue a code.
+
+### Build without the native Host
+
+This build can write to the database, including a Freeze checkpoint on restart. It has no HTTP host or signal handling yet (#1467). After successful local startup it reports `host.unavailable`, drains and closes the writer, and exits with a nonzero status.
