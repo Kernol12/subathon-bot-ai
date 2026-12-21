@@ -7,6 +7,7 @@
 #include "identity_console.hpp"
 #include "identity_enrollment.hpp"
 #include "identity_store.hpp"
+#include "logout_route.hpp"
 #include "protected_post.hpp"
 #include "public_reply.hpp"
 #include "session_host.hpp"
@@ -61,8 +62,13 @@ AccountSessionReadScope fresh_scope() {
     return scope;
 }
 
-// #1468: the timer family's three command routes (TL §1). Every other command, among them the
-// internal POST paths and /api-host/ws (Q5 = A, 1467.3), still ends without a reply. One timer
+std::unique_ptr<SqliteAccountSessionUnit> session_store(const SqliteWorkSession &session,
+                                                        AccountSessionReadScope scope) {
+    return std::make_unique<SqliteAccountSessionUnit>(session, scope);
+}
+
+// The three timer routes (TL §1) and self-logout (LG §1). Other commands, including internal
+// POST paths and /api-host/ws (Q5 = A, 1467.3), still end without a reply. One timer
 // command: a forwarded unit resolves the session again and checks the route's permission in its
 // own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
 // timer_lifecycle::Dispatcher over the program's TimerPorts. Those ports run their works on the
@@ -76,6 +82,9 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     const ServerFileConfiguration *file = nullptr;
     session_clock::HostClock *clock = nullptr;    // the units' execution clock
     CurrentSessionClock *session_clock = nullptr; // TimerPorts' session clock
+    sp::Policy *policy = nullptr;
+    sp::Pin pin;
+    std::optional<logout_route::Dispatcher> logout;
 
     ah::OwnedReply diagnostic(ah::CommandView) override { return {}; }
     void execute(ah::CommandHandle handle, ah::CommandView view) override;
@@ -114,6 +123,13 @@ struct TimerDispatcher::Operation {
 void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     if (view.route != ah::RouteId::protected_route || !program || !file || !clock || !session_clock)
         return;
+    if (logout && logout->handles(view)) {
+        // The service publishes once at startup. Check that same pin on Qt before forwarding.
+        if (!policy || !policy->is_current(pin))
+            return (void)handle.finish(ah::OwnedReply{
+                protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
+        return logout->execute(std::move(handle), view);
+    }
     std::optional<protected_route::Command> command;
     std::vector<std::byte> body;
     if (auto input = protected_post::decode_input(view.bytes)) {
@@ -422,16 +438,32 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     };
     ah::Result<std::unique_ptr<ah::Transport>> transport = ah::Failure::unavailable;
     if (d.edge) {
+        protected_post::Composition composition;
+        composition.base.commands = {{std::string(timer_state_target), false}};
+        composition.posts = {{std::string(timer_start_target), false, nullptr},
+                             {std::string(timer_pause_target), false, nullptr}};
+        const auto logout_index =
+            static_cast<std::uint32_t>(composition.base.commands.size() + composition.posts.size());
+        composition.posts.push_back(logout_route::route());
+
         session_access::Composition access;
         access.registry = d.edge->registry;
         access.facts = d.edge->facts;
-        access.publish = [&i](session_ingress::Binding &b, const sp::Facts &f) {
+        access.publish = [&i, logout_index](session_ingress::Binding &b, const sp::Facts &f) {
             const sh::BindingIdentities ids{f.foundation, f.native_abi, f.forwarding_grammar};
             const auto pin =
                 sh::publish(*i.policy, &b, f, ids, {{ids.foundation}, {ids.abi}, {ids.grammar}},
                             ++i.acknowledgment, false,
                             [&i](const sp::Readiness &r) { i.readiness->acknowledge(r); });
             i.readiness->settle(pin != nullptr);
+            if (pin) {
+                i.timer->policy = i.policy.get();
+                i.timer->pin = pin;
+                i.timer->logout.emplace(logout_index,
+                                        logout_route::Ports{i.installation, pin->reference,
+                                                            SessionLifecycleLimits{}, i.clock.get(),
+                                                            session_store});
+            }
             return pin;
         };
         access.policy = i.policy.get();
@@ -449,11 +481,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                                    *i.grant_clock, SessionLimits{});
         };
         i.bridge = std::make_shared<ar::AuthBridge>();
-        protected_post::Composition composition;
         composition.base.access = std::move(access);
-        composition.base.commands = {{std::string(timer_state_target), false}};
-        composition.posts = {{std::string(timer_start_target), false, nullptr},
-                             {std::string(timer_pause_target), false, nullptr}};
         composition.auth = i.bridge;
         transport =
             protected_post::make_drogon_transport(d.listeners, observe, std::move(composition));
@@ -494,9 +522,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         auth_login::IssuePorts issue_ports;
         issue_ports.installation_ref = bound.installation;
         issue_ports.lifetime_policy_ref = lifetime_policy_ref;
-        issue_ports.store = [](const SqliteWorkSession &s, AccountSessionReadScope scope) {
-            return std::make_unique<SqliteAccountSessionUnit>(s, scope);
-        };
+        issue_ports.store = session_store;
         issue_ports.record_identity = [](const auth::LifecycleWorkIdentity &) {
             return std::optional<LifecycleRecordIdentity>({fresh_ref(), fresh_ref()});
         };

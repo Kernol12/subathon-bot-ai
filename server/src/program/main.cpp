@@ -2,7 +2,10 @@
 #include "program.hpp"
 #ifdef SUBATHON_SERVER_HOST
 #include "deployment.hpp"
+#include "identity_console.hpp"
+#include <QDir>
 #include <cstdio>
+#include <iostream>
 #endif
 
 #ifdef SUBATHON_SERVER_PROVIDERS
@@ -10,7 +13,6 @@
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <algorithm>
-#include <iostream>
 #include <subathon/server/twitch_http_adapter.hpp>
 #include <unistd.h>
 #endif
@@ -53,8 +55,19 @@ int main(int argc, char **argv) {
     if (!qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING"))
         qputenv("QT_FORCE_STDERR_LOGGING", "1");
     QCoreApplication app(argc, argv);
-#ifdef SUBATHON_SERVER_PROVIDERS
+#ifdef SUBATHON_SERVER_HOST
     const auto args = app.arguments().mid(1);
+    if (args.value(0) == "issue-setup-code") {
+        if (args.size() != 3 || args[1] != "--runtime-directory" || args[2].isEmpty() ||
+            args[2].contains(QChar::Null)) {
+            std::fprintf(stderr, "Expected issue-setup-code --runtime-directory DIR\n");
+            return EXIT_FAILURE;
+        }
+        return identity::run_console_client(QDir(args[2]).filePath(program::console_socket_name),
+                                            std::cout);
+    }
+#endif
+#ifdef SUBATHON_SERVER_PROVIDERS
     if (auto rc =
             std::get<std::optional<int>>(program::provider_client(args, STDIN_FILENO, std::cout)))
         return *rc;
@@ -64,7 +77,7 @@ int main(int argc, char **argv) {
 #ifdef SUBATHON_SERVER_HOST
     // Only the Host accepts a protected deployment. Without it keep ephemeral loopback
     // listeners, the placeholder origin and no network AUTH.
-    const auto parsed = program::split_launch(app.arguments().mid(1));
+    const auto parsed = program::split_launch(args);
     if (const auto error = std::get_if<const char *>(&parsed)) {
         std::fprintf(stderr, "%s\n", *error);
         return EXIT_FAILURE;
