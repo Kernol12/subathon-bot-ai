@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../rules_007/fakes.hpp"
+#include "credit_fixture.hpp"
+#include <subathon/server/milestone_group_decisions.hpp>
+
+using namespace api009a4;
+namespace {
+// The group owner stages jobs, decisions and memberships with each origin.
+void groups(Credit &c, std::string op, std::vector<std::string> ids) {
+    auto input = receipt(c, op, "milestone");
+    c.work([&](auto &s) {
+        auto b = fin::File::receipt_application(s, input, op);
+        auto q = fin::request(fin::Unit::micro_points, 0, "track");
+        fin::File::retain_plan(s, b.intent.plan, fin::File::plain_capture(input, {}, {q}));
+        b.effects.push_back(fin::direct(1, q, fin::CK::score));
+        bindCut(b, fixtureCut(c, b.advanced_before));
+        std::vector<CapturedMilestoneGroup> captures;
+        std::vector<DeliveryCapture> jobs;
+        PausedMilestoneAcceptance decisions{PausedAcceptanceMode::normal, {"A", op}, {}};
+        for (const auto &id : ids) {
+            MilestoneOccurrenceKey occurrence{id};
+            auto job = "job-" + id;
+            auto action = "action-" + id;
+            b.jobs.push_back({job, {}, id, 1, {delivery_job_format, "payload"}});
+            jobs.push_back({job, "route", DeliverySenderSelection::configured_default, "sender",
+                            action, "v1"});
+            captures.push_back({{{"target-" + id, "definition", id == "a" ? 2 : 1, 3, "context"},
+                                 {{MilestoneActionKind::automation, action, "v1"}},
+                                 {},
+                                 occurrence},
+                                {{1, {b.intent.operation, job}}}});
+            decisions.choices.push_back({occurrence, id == "a" ? MilestoneActionChoice::defer
+                                                               : MilestoneActionChoice::run});
+        }
+        require(SqliteDeliveryJobStore(s).stage(b, jobs).disposition ==
+                    SqliteBundleStageDisposition::staged,
+                "origin and jobs");
+        SqliteMilestoneGroupStore(s).stage(b.intent.operation, captures);
+        SqliteMilestoneGroupDecisions(s).record_acceptance(b.intent.operation, decisions);
+    });
+}
+
+// G7 and C12, rules_007/chain_tests.cpp. Only this fixture can produce
+// named children. The shipped host performs every admission and cutoff.
+struct Named final : rs::ActionOwner {
+    SetupPorts ports;
+    ServerFileResolution file;
+    ServerFileRuleActions actions;
+    explicit Named(Credit &c) : ports(c), file(c.file), actions(file, ports) {}
+    void begin_unit(const SqliteWorkSession &s) override { actions.begin_unit(s); }
+    rs::UnitEffects unit_effects(const SqliteWorkSession &s) override {
+        return actions.unit_effects(s);
+    }
+    core::RuleGate execution(const core::RuleBoundAction &, std::string_view) override {
+        return core::RuleGate::permit;
+    }
+    bool checks_target() const override { return true; }
+    bool valid_target(const core::RuleBoundAction &b) override {
+        return std::holds_alternative<core::RuleNamedEvent>(b.payload);
+    }
+    core::RuleCapability capability(const core::RuleBoundAction &) override {
+        return core::RuleCapability::supported;
+    }
+    core::RuleOwnerResult apply(const SqliteWorkSession &, const rs::ActionRequest &) override {
+        throw std::logic_error("unexpected action");
+    }
+    std::vector<std::string> modifiers(const SqliteWorkSession &) override { return {}; }
+    std::optional<std::vector<rs::UndispatchedJob>>
+    undispatched(const SqliteWorkSession &) override {
+        return std::vector<rs::UndispatchedJob>{};
+    }
+    void dispatch(const std::string &) override { throw std::logic_error("dispatch"); }
+};
+const rs::chain::ChainKey key{"I", "R"};
+void cutoff(Credit &c) {
+    auto input = receipt(c, "R", "cheer");
+    auto rule = [](std::string id, std::string name, std::vector<std::string> children) {
+        core::RuleDefinition def{};
+        def.rule_ref = def.name = id;
+        def.version_ref = "v1";
+        core::RuleCondition condition;
+        if (!name.empty())
+            condition.push_back(
+                core::RulePredicate{core::RuleComparison<core::RuleText, core::RuleEquality>{
+                    {core::RuleTextField::event_name, name}, core::RuleEquality::equal}});
+        def.triggers = {
+            {name.empty() ? core::RuleTriggerKind::cheer : core::RuleTriggerKind::named_event,
+             condition}};
+        for (auto &child : children)
+            def.actions.push_back({child, "v1", core::RuleNamedEvent{child, {}}});
+        return def;
+    };
+    rules_007::FakeArrivals arrivals;
+    arrivals.active.emplace(rs::RootCapture{
+        core::validate_rule_configuration(
+            {"children",
+             {2, 256},
+             {rule("S", "", {"a", "b"}), rule("A", "a", {"a2"}), rule("B", "b", {"b2"})}}),
+        {"A", "A", "A"}});
+    arrivals.seeds.push_back({{input.id,
+                               "R",
+                               "event",
+                               core::RuleTriggerKind::cheer,
+                               {core::RuleCount{core::RuleCountField::bits, 100}}},
+                              arrivals.active});
+    rules_007::FakeAuthority authority;
+    Named producer(c);
+    rs::RuleChainHost host(*c.r.writer, "I", {arrivals, producer, producer.ports, &authority});
+    require(host.start() == rs::ChainRefusal::none, "G7 host start");
+    require(host.step().outcome == Outcome::committed && host.step().outcome == Outcome::committed,
+            "G7 root and A");
+    auto rows = host.rows(key);
+    require(rows && rows->cutoff && rows->cutoff->reason == rs::chain::CutoffReason::depth &&
+                rows->cutoff->last.ordinal == 3 && rows->events.size() == 4,
+            "committed depth cutoff");
+}
+DeliveryJob queued(Credit &c) {
+    auto jobs = c.r.inspect("SELECT operation_scope,operation_ref,job_ref FROM subathon_app_jobs");
+    require(jobs.size() == 1, "single notice");
+    auto ref = [&](int n) { return jobs[0][n].toByteArray().toStdString(); };
+    std::optional<DeliveryJob> result;
+    c.work([&](auto &s) { result = SqliteDeliveryJobStore(s).lookup({{ref(0), ref(1)}, ref(2)}); });
+    require(result && result->state == DeliveryJobState::queued && !result->attempt &&
+                result->revision == 1 && result->action_document.startsWith("RCN1"),
+            "queued cutoff job without dispatch");
+    return *result;
+}
+bool recovered(Credit &c, const DeliveryJob &job) {
+    auto result = c.rules->review(key);
+    auto report = std::get_if<RuleReview>(&result);
+    auto after = queued(c);
+    return report && report->rows && report->rows->terminal && report->rows->events.size() == 4 &&
+           report->rows->cutoff && report->rows->cutoff->last.ordinal == 3 && report->audits &&
+           std::ranges::count_if(
+               *report->audits,
+               [](auto &a) { return a.kind == rs::AuditKind::cutoff && a.chain == key; }) == 1 &&
+           report->notices && report->notices->size() == 1 &&
+           report->notices->front().kind == rs::NoticeKind::cutoff &&
+           report->notices->front().ordinal == 3 && report->notices->front().chain == key &&
+           after.key.job_ref == job.key.job_ref &&
+           fin::same(after.key.operation, job.key.operation) &&
+           after.action_document == job.action_document;
+}
+Answer<core::MilestoneProgressionData> projection(Credit &c) {
+    Answer<core::MilestoneProgressionData> result;
+    c.work([&](auto &s) {
+        result = ProgramMilestones{}.progress(s, c.file, c.file.configuration_ref);
+    });
+    return result;
+}
+QByteArray positive() {
+    auto doc = QJsonDocument::fromJson(fileFor(80000, false, "1500000000", true)).object();
+    auto rules = doc["rules"].toObject();
+    auto defs = rules["definitions"].toArray();
+    auto second = QJsonDocument(defs.at(0).toObject()).toJson();
+    second.replace("1500000000", "500000000")
+        .replace("250", "251")
+        .replace("\"sub\"", "\"extra\"")
+        .replace("\"add\"", "\"more\"");
+    defs.append(QJsonDocument::fromJson(second).object());
+    rules["definitions"] = defs;
+    doc["rules"] = rules;
+    return QJsonDocument(doc).toJson();
+}
+} // namespace
+class ProgressTests final : public QObject {
+    Q_OBJECT
+  private slots:
+    void init() { qt_test_support::fail_on_sql_warnings(); }
+    void C13a_known_empty() {
+        row([] {
+            Credit c;
+            Cheer lane(c);
+            lane.ready();
+            auto chain = precredit(c);
+            auto op = c.r.inspect("SELECT operation_ref FROM subathon_rule_chain_units")[0][0]
+                          .toByteArray()
+                          .toStdString();
+            Answer<Groups> read;
+            c.work([&](auto &s) {
+                try {
+                    read = ProgramMilestones{}.staged(s, "I", op);
+                } catch (Inert &) {
+                }
+            });
+            auto g = std::get_if<std::optional<Groups>>(&read);
+            QVERIFY(g && *g && (*g)->empty());
+            c.enter();
+            QVERIFY(c.turn(Outcome::idle));
+            auto review = std::get<RuleReview>(c.rules->review(chain));
+            QVERIFY(review.rows && review.rows->terminal && review.held && review.held->empty());
+        });
+    }
+    void C13b_unavailable_holds() {
+        row([] {
+            Credit c;
+            Cheer lane(c);
+            lane.ready();
+            auto chain = precredit(c);
+            c.rules = std::make_unique<RulePorts>(*c.r.program, "I", "A",
+                                                  ProgramMilestones(OperationReader{}));
+            c.enter();
+            auto result = c.rules->review(chain);
+            auto r = std::get_if<RuleReview>(&result);
+            QVERIFY(r && r->rows && !r->rows->terminal && r->held && r->held->size() == 1);
+            QVERIFY(r->held->front().chain == chain &&
+                    r->held->front().reason == rs::HoldReason::groups_unavailable &&
+                    r->held->front().offers == std::vector{rs::Offer::end_chain});
+        });
+    }
+    void C13c_operation_groups() {
+        row([] {
+            Credit c;
+            groups(c, "selected", {"z", "a"});
+            groups(c, "other", {"third"});
+            auto released = awaitResult<MilestoneReleaseCompletion>([&](auto done) {
+                require(release_milestone_head(*c.r.writer, {"z"}, done) == StorageError::none,
+                        "group release admission");
+            });
+            require(released.disposition == MilestoneReleaseDisposition::released &&
+                        released.work.transaction == Tx::committed,
+                    "release first");
+            bool match = false;
+            c.work([&](auto &s) {
+                ProgramMilestones port;
+                try {
+                    auto g = port.staged(s, "test", "selected");
+                    match = g && g->size() == 2 && g->at(0).occurrence_ref == "z" &&
+                            g->at(0).milestone_ref == "target-z" && g->at(0).queue_order == 1 &&
+                            g->at(1).occurrence_ref == "a" &&
+                            g->at(1).milestone_ref == "target-a" && g->at(1).queue_order == 2 &&
+                            port.state(s, "z") == rs::GroupState::released &&
+                            port.state(s, "a") == rs::GroupState::defer;
+                } catch (Inert &) {
+                }
+            });
+            QVERIFY2(match, "released and deferred groups in queue order");
+            QCOMPARE(c.r.count("subathon_app_jobs"), 3);
+        });
+    }
+    void C14_cutoff_recovery() {
+        row([] {
+            Credit c;
+            cutoff(c);
+            auto job = queued(c);
+            c.reopen();
+            c.enter();
+            QVERIFY(c.turn(Outcome::committed));
+            QVERIFY(c.turn(Outcome::committed));
+            QVERIFY(c.turn(Outcome::idle) && recovered(c, job));
+            c.reopen();
+            c.enter();
+            QVERIFY(c.turn(Outcome::idle) && recovered(c, job));
+        });
+    }
+    void C15a_between() {
+        row([] {
+            Credit c(positive());
+            Cheer lane(c);
+            lane.ready();
+            precredit(c);
+            require(c.follows(80000, 1500000000), "first fixed credit");
+            auto value = projection(c);
+            auto p = std::get_if<std::optional<core::MilestoneProgressionData>>(&value);
+            QVERIFY(p && *p && (*p)->completed_prefix.size() == 1);
+            QVERIFY((*p)->projection.next && (*p)->projection.next->milestone_ref == "m2" &&
+                    (*p)->projection.remaining_micro_points == 500000000 &&
+                    !c.r.count("subathon_app_jobs"));
+        });
+    }
+    void C15b_complete() {
+        row([] {
+            Credit c(positive());
+            Cheer lane(c);
+            lane.ready();
+            precredit(c);
+            require(c.follows(80000, 1500000000), "first fixed credit");
+            lane.ready(2, 251);
+            precredit(c);
+            require(c.follows(80000, 2000000000), "second fixed credit");
+            auto value = projection(c);
+            auto p = std::get_if<std::optional<core::MilestoneProgressionData>>(&value);
+            QVERIFY(p && *p && (*p)->completed_prefix.size() == 2);
+            QVERIFY(!(*p)->projection.next && !(*p)->projection.remaining_micro_points &&
+                    !c.r.count("subathon_app_jobs"));
+        });
+    }
+    void C15c_lowering_unavailable() {
+        row([] {
+            Credit c(fileFor(80000, false, "-1", true));
+            auto value = projection(c);
+            auto p = std::get_if<std::optional<core::MilestoneProgressionData>>(&value);
+            QVERIFY(p && !*p);
+        });
+    }
+};
+QTEST_GUILESS_MAIN(ProgressTests)
+#include "progress_tests.moc"
