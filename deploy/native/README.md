@@ -29,6 +29,9 @@ for each path. `server` and `edge` abbreviate those account and group names.
    and `state/` directories for the server. **Only for a fresh site**, provision
    an empty `state/store.sqlite` once. A missing store on restart requires
    recovery. Never recreate it to get past preflight. Keep ordinary files 0600.
+   `store.sqlite-wal` and `store.sqlite-shm` belong to the database. Whenever you
+   copy, move or back up `store.sqlite`, copy both files with it if present and
+   never delete them separately.
 4. Prepare [server.json](../README.md#server-file) outside the release. Mount
    `/etc/subathon/keys` separately and read-only. Provision `credential.key`
    once per [the storage contract](../../docs/contracts/server-credential-storage-v1.md#linux-provisioning-and-restart).
