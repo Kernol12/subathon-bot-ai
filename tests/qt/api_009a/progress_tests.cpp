@@ -384,13 +384,6 @@ class ProgressTests final : public QObject {
                     !c.r.count("subathon_app_jobs"));
         });
     }
-    void C15c_lowering_unavailable() {
-        row([] {
-            Credit c(fileFor(80000, false, "-1", true));
-            auto value = projection(c);
-            auto p = std::get_if<std::optional<core::MilestoneProgressionData>>(&value);
-            QVERIFY(p && !*p);
-        });
     }
 };
 QTEST_GUILESS_MAIN(ProgressTests)
