@@ -2018,6 +2018,11 @@ jobs:
           sudo systemctl daemon-reload
           sudo --preserve-env=GITHUB_ACTIONS,GITHUB_JOB,RUNNER_ENVIRONMENT,ARTIFACT_SHA256,PROFILE_SHA256 \
             "$(command -v ctest)" --test-dir "$assembled" -L '^deployment-001-assembled$' --no-tests=error --output-on-failure
+      - name: Show service status and journal on failure
+        if: failure()
+        run: |
+          sudo systemctl status --no-pager subathon-edge.service subathon-server.service || true
+          sudo journalctl -b --no-pager -o short-precise -u subathon-edge.service -u subathon-server.service || true
   # The bounded successor serves native44/foundation and the host consumers.
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
