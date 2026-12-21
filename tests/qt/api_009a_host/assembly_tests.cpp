@@ -164,11 +164,25 @@ class AssemblyTests final : public QObject {
         credential_test_support::KeyFixture::write(key);
         QVERIFY(std::holds_alternative<subathon::server::CredentialKey>(
             credential_test_support::provision_path(key)));
-        QVERIFY(r.boot(true, QFile::decodeName(key)));
+        const QRegularExpression listening(R"((?m)^listening 127\.0\.0\.1:\d+\n)");
+        const QRegularExpression unavailable(R"((?m)^providers\.unavailable.*\n)");
+        const auto ready = [&] {
+            if (r.server.process.state() == QProcess::NotRunning)
+                return true;
+            const auto lines = QString::fromUtf8(r.diagnostics);
+            const QDir run(r.run);
+            return listening.match(lines).hasMatch() &&
+                   (unavailable.match(lines).hasMatch() ||
+                    (QFileInfo::exists(run.filePath("twitch.sock")) &&
+                     QFileInfo::exists(run.filePath("streamelements.sock"))));
+        };
+        QVERIFY(r.boot(true, QFile::decodeName(key), ready));
+        const bool consolesReady = consolesOnly(r);
+        r.diagnostics += r.server.process.readAllStandardError();
         QVERIFY(std::ranges::none_of(r.diagnostics.split('\n'), [](const auto &line) {
             return line.startsWith("providers.unavailable");
         }));
-        QVERIFY(consolesOnly(r));
+        QVERIFY(consolesReady);
         QVERIFY(
             r.wire(post("/api/v1/negotiate", offer)).bytes ==
             ok_reply(
