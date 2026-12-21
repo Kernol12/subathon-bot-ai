@@ -159,7 +159,8 @@ class DeploymentTests : public QObject {
         server.start(API_009A_HOST_SERVER, arguments);
         QVERIFY(server.waitForStarted(5000));
 
-        // Wait for the serving log so the first HTTP request reaches an active Host.
+        // Wait for the serving log, then connect and send once.
+        // Observe the first HTTP reply, even if it is 503.
         QTcpSocket socket;
         QDeadlineTimer deadline(60000);
         server.setReadChannel(QProcess::StandardError);
