@@ -159,10 +159,21 @@ class DeploymentTests : public QObject {
         server.start(API_009A_HOST_SERVER, arguments);
         QVERIFY(server.waitForStarted(5000));
 
-        // Retry only the connection. Observe the first HTTP reply, even if it is 503.
+        // Wait for the serving log so the first HTTP request reaches an active Host.
         QTcpSocket socket;
         QDeadlineTimer deadline(60000);
-        while (!connectLocal(socket, port)) {
+        server.setReadChannel(QProcess::StandardError);
+        const auto listening = "listening 127.0.0.1:" + QByteArray::number(port) + '\n';
+        const bool listeningOrExited = QTest::qWaitFor(
+            [&] {
+                if (server.state() == QProcess::NotRunning)
+                    return true;
+                const auto log = server.peek(server.bytesAvailable());
+                return log.startsWith(listening) || log.contains('\n' + listening);
+            },
+            deadline);
+        QVERIFY2(listeningOrExited, "server connection timeout");
+        while (server.state() != QProcess::NotRunning && !connectLocal(socket, port)) {
             socket.abort();
             if (server.state() == QProcess::NotRunning || server.waitForFinished(20))
                 break;
