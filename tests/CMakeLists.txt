@@ -139,6 +139,10 @@ if(SUBATHON_BUILD_BOUNDED_HTTP_FOUNDATION_TESTS)
     add_subdirectory(bounded_http_foundation)
 endif()
 
+if(SUBATHON_BUILD_DEPLOYMENT_001_TESTS OR SUBATHON_BUILD_DEPLOYMENT_001_ASSEMBLED_TESTS)
+    add_subdirectory(deployment_001)
+endif()
+
 if(SUBATHON_BUILD_DEPLOYMENT_007_TESTS)
     add_subdirectory(deployment_007)
 endif()

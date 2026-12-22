@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=Subathon application
+PartOf=subathon.target
+RefuseManualStart=yes
+StopWhenUnneeded=yes
+BindsTo=subathon-edge.service
+After=subathon-edge.service
+RequiresMountsFor=/var/lib/subathon /etc/subathon/keys
+AssertPathIsMountPoint=/var/lib/subathon
+AssertPathIsMountPoint=/etc/subathon/keys
+
+[Service]
+Type=exec
+User=subathon-server
+Group=subathon-server
+NetworkNamespacePath=/run/subathon.netns
+RuntimeDirectory=subathon-server
+RuntimeDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ReadWritePaths=/var/lib/subathon/state /var/lib/subathon/assets /run/subathon-server
+InaccessiblePaths=/etc/subathon/edge -/run/subathon-edge
+ExecStartPre=/usr/bin/python3 -B /opt/subathon/native/preflight.py server
+ExecStart=/opt/subathon/bin/subathon-server --configuration /etc/subathon/server/server.json --database /var/lib/subathon/state/store.sqlite --installation example --runtime-directory /run/subathon-server --credential-key /etc/subathon/keys/credential.key --deployment /etc/subathon/server/deployment/record
+Restart=no

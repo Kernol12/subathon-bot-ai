@@ -17,14 +17,34 @@ Once a subathon has started, the server binds the exact file it was started with
 
 Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Each missing key leaves its own provider setup unavailable. Keep credentials out of this file.
 
-Build the `subathon_server` target. With an existing writable runtime directory and database parent directory, run the following from the directory containing your copy.
+The [native systemd layout](native/README.md) uses the host-enabled
+`subathon_server` target. Its service passes this argument list directly to the
+executable. The credential option names a protected file. Never pass the key itself.
 
-```sh
-subathon-server --configuration ./server.json --database ./state/store.sqlite \
-  --installation example --runtime-directory ./run
+```text
+/opt/subathon/bin/subathon-server
+  --configuration /etc/subathon/server/server.json
+  --database /var/lib/subathon/state/store.sqlite
+  --installation example
+  --runtime-directory /run/subathon-server
+  --credential-key /etc/subathon/keys/credential.key
+  --deployment /etc/subathon/server/deployment/record
 ```
 
-Supply all four arguments explicitly. The file option is fixed. The other option names and paths are provisional pending #509. Reuse the same installation ID and database on restart. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
+The protected [deployment record](native/deployment.example) binds the installation
+to the HTTPS origin and the edge's private HTTP destination, `127.0.0.1:18080`.
+Without `--deployment FILE` the native Host uses ephemeral loopback ports and
+disables network sign-in and remote owner setup.
+
+**The production layout cannot start with the shipped files.** Preflight rejects
+any remaining `<required>` marker. Twelve fields are operator-supplied (source not yet defined).
+They are `installation`, `foundation`, `native_abi`, `native_artifact`, `profile`,
+`edge_artifact`, `edge_config`, `forwarding_grammar`, `logging`, `isolation`,
+`normalization` and `configuration`. The two SHA-256 fields must match the server
+build. **Keep public access closed** until you complete the
+[record, isolation and readiness checks](native/README.md#deployment-record).
+
+Reuse the same installation ID and database on restart. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
 
 ### Initial owner setup with the native Host
 

@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=Subathon server and HTTPS edge
+BindsTo=subathon-edge.service subathon-server.service
+After=subathon-edge.service subathon-server.service
