@@ -1,7 +1,7 @@
-# HTTP API — v1, revision 10
+# HTTP API — v1, revision 11
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
-Revision 10 (#982, decision 982.3) adds overlay reads in §§4 and 8. See git history for earlier revisions.
+Revision 11 (#290, decision 290.3) adds setup status in §§6 and 8. See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -201,6 +201,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.timer-lifecycle.v1` | Timer lifecycle, [http-api-timer-lifecycle-v1](http-api-timer-lifecycle-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.owner-setup.v1` | Owner setup, [http-api-owner-setup-v1](http-api-owner-setup-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.login.v1` | Login and logout, [http-api-login-v1](http-api-login-v1.md) | Registered; advertised only once implemented and enabled |
+| `api.setup-status.v1` | Setup status, [http-api-setup-status-v1](http-api-setup-status-v1.md) | Registered; advertised only once implemented and enabled |
 
 Supported combinations:
 
@@ -273,7 +274,8 @@ and imports §§1–6 unchanged.
 | Review, reversals, rules, modifiers, milestone editing | §3, §5–§8 | [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly: the integrated path depends on open #294 | after-mvp |
 | Timer lifecycle and configuration | §4 | [#988](https://github.com/Kernol12/subathon-bot-ai/issues/988), [http-api-timer-lifecycle-v1](http-api-timer-lifecycle-v1.md) | [timer-lifecycle](timer-lifecycle-v1.md), [pause-policy](pause-policy-v1.md), [time-debt](time-debt-v1.md); partly: the recovery-review decision route is not part of the MVP (cut under decision 988.1 D2, to #988's follow-up) | mvp |
 | Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989) | None merged | mvp |
-| Guided setup and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | mvp |
+| Setup status | §16 | [#290](https://github.com/Kernol12/subathon-bot-ai/issues/290), [http-api-setup-status-v1](http-api-setup-status-v1.md) | [Timer lifecycle](http-api-timer-lifecycle-v1.md), [permission graph](sqlite-permission-graph-v1.md), server file (#1305) | mvp |
+| Stored setup draft and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | mvp |
 | Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | mvp |
 | Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer and progress. Published scenes and assets remain open under the scene schemas below and [scene-document](scene-document-v1.md) | mvp |
 | Scene drafts, assets, publishing | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below; [scene-assets-packages](scene-assets-packages-v1.md) | after-mvp |

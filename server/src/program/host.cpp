@@ -14,6 +14,7 @@
 #include "protected_post.hpp"
 #include "public_reply.hpp"
 #include "session_host.hpp"
+#include "setup_status.hpp"
 #include "timer_ports.hpp"
 
 #include <QDir>
@@ -50,8 +51,10 @@ constexpr std::string_view owner_setup_capability = "api.owner-setup.v1";
 constexpr std::string_view login_capability = "api.login.v1";
 constexpr std::string_view progress_capability = "api.milestone-progress.v1";
 constexpr std::string_view progress_target = "/api/v1/milestones/progress";
+constexpr std::string_view setup_capability = "api.setup-status.v1";
+constexpr std::string_view setup_target = "/api/v1/setup/status";
 // All GETs precede POSTs on the transport. The timer dispatcher retains local indices 0–2.
-constexpr std::uint32_t progress_index = 1, start_index = 2, pause_index = 3;
+constexpr std::uint32_t progress_index = 1, setup_index = 2, start_index = 3, pause_index = 4;
 constexpr std::string_view timer_state_target = "/api/v1/timer";
 constexpr std::string_view timer_start_target = "/api/v1/timer/start";
 constexpr std::string_view timer_pause_target = "/api/v1/timer/manual-pause";
@@ -73,7 +76,7 @@ std::unique_ptr<SqliteAccountSessionUnit> session_store(const SqliteWorkSession 
     return std::make_unique<SqliteAccountSessionUnit>(session, scope);
 }
 
-// Timer, milestone progress and self-logout. Other commands, including internal
+// Timer, milestone progress, setup status and self-logout. Other commands, including internal
 // POST paths and /api-host/ws (Q5 = A, 1467.3), still end without a reply. One timer
 // command: a forwarded unit resolves the session again and checks the route's permission in its
 // own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
@@ -99,7 +102,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
 
   private:
     struct Operation;
-    void progress(ah::CommandHandle, SessionLookupRequest);
+    void read(ah::CommandHandle, protected_route::Command);
 };
 
 struct TimerDispatcher::Operation {
@@ -129,32 +132,77 @@ struct TimerDispatcher::Operation {
     }
 };
 
-// #1331. Resolve authority in the forwarded unit. Its last completion runs on Qt
-// after the writer has released that unit, with no yield before the committed read.
-void TimerDispatcher::progress(ah::CommandHandle handle, SessionLookupRequest lookup) {
+struct ReadResult {
+    milestone::Access access = milestone::Access::unavailable;
+    setup::Observation facts;
+};
+
+// The session has just resolved in this unit. Ownership gates the read, while
+// timer.start is only a fact reported to that owner before the first Start.
+milestone::Access setup_facts(const SqliteWorkSession &session, const ResolvedAccountSession &actor,
+                              const SessionLookupRequest &lookup, CurrentSessionClock &now,
+                              std::string_view timer, setup::Observation &facts) {
+    using milestone::Access;
+    {
+        const auto trust = combined_permission_graph_trust();
+        const auto graph = SqlitePermissionGraphUnit(session, actor.installation_ref, trust).load();
+        const auto access =
+            setup::owner(std::get_if<StoredPermissionGraph>(&graph), actor.account_ref);
+        if (access != Access::permit)
+            return access;
+    }
+    facts.started = SqliteApplicationBundleStore(session).read_state().has_value();
+    if (!facts.started) {
+        const auto permission = check_timer_permission(session, lookup, fresh_scope(), now,
+                                                       TimerPermission::start, timer);
+        if (const auto *refusal = std::get_if<TimerRefusal>(&permission)) {
+            if (*refusal != TimerRefusal::denied)
+                return Access::unavailable;
+            facts.denied = true;
+        }
+    }
+    return Access::permit;
+}
+
+// Progress and setup share the session and publication gates. Only committed
+// setup facts cross to Qt. Progress still reads its snapshot in the completion.
+void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command get) {
+    const bool status = get.route == setup_index;
     auto command = std::make_shared<ah::CommandHandle>(std::move(handle));
     (void)command->forward(
-        [this, lookup = std::move(lookup)](SqliteWorkContext context) -> QVariant {
+        [this, status, lookup = std::move(get.lookup)](SqliteWorkContext context) -> QVariant {
             auto session = context.begin();
             auto now = clock->bind(context);
             SqliteAccountSessionUnit accounts(session, fresh_scope());
-            const auto access = milestone::authorize(
+            ReadResult result;
+            result.access = milestone::authorize(
                 policy && policy->is_current(pin), lookup, accounts, *now, [&](const auto &actor) {
+                    if (status)
+                        return setup_facts(session, actor, lookup, *now, file->timer.timer_ref,
+                                           result.facts);
                     return milestone::current_use(session, actor, file->milestones.track_ref);
                 });
             session.commit();
-            return QVariant::fromValue(access);
+            return QVariant::fromValue(result);
         },
-        [this, command](SqliteWorkResult work) {
-            const auto access = work.value ? work.value->value<milestone::Access>()
-                                           : milestone::Access::unavailable;
+        [this, status, command](SqliteWorkResult work) {
+            const auto result = work.value ? work.value->value<ReadResult>() : ReadResult{};
             const auto reply = milestone::complete(
-                work, access, policy && policy->is_current(pin),
-                [this] {
-                    return std::ranges::find(*advertised, progress_capability) != advertised->end();
+                work, result.access, policy && policy->is_current(pin),
+                [this, status] {
+                    const auto capability = status ? setup_capability : progress_capability;
+                    return std::ranges::find(*advertised, capability) != advertised->end();
                 },
-                [this] {
-                    if (!reader || program->unavailable())
+                [this, status, facts = result.facts] {
+                    const auto reason = program->unavailable();
+                    if (status) {
+                        std::optional<std::int64_t> utc;
+                        if ((!reason || *reason == detail::LiveUnavailable::not_started) &&
+                            !facts.started && file->timer.config.hard_end_utc_ms)
+                            utc = program->sample_utc_ms();
+                        return setup::project(*file, facts, reason, utc);
+                    }
+                    if (!reader || reason)
                         return public_reply::failure(503, "unavailable");
                     // No reversal, edit, manual completion or reset owner in this composition.
                     return milestone::observe(*reader, file, milestone::Derive{});
@@ -186,8 +234,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
             body = std::move(input->body);
         }
     } else if (auto get = protected_route::decode_command(view.bytes)) {
-        if (get->route == progress_index)
-            return progress(std::move(handle), std::move(get->lookup));
+        if (get->route == progress_index || get->route == setup_index)
+            return read(std::move(handle), std::move(*get));
         if (get->route == std::uint32_t(tl::Route::state))
             command = std::move(*get);
     }
@@ -467,7 +515,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
 
     std::vector<std::string_view> enabled;
     if (d.edge)
-        enabled = {progress_capability, tl::capability, owner_setup_capability, login_capability};
+        enabled = {progress_capability, tl::capability, owner_setup_capability, login_capability,
+                   setup_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -492,7 +541,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     if (d.edge) {
         protected_post::Composition composition;
         composition.base.commands = {{std::string(timer_state_target), false},
-                                     {std::string(progress_target), false}};
+                                     {std::string(progress_target), false},
+                                     {std::string(setup_target), false}};
         composition.posts = {{std::string(timer_start_target), false, nullptr},
                              {std::string(timer_pause_target), false, nullptr}};
         const auto logout_index =

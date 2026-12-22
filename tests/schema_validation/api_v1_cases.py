@@ -1,14 +1,24 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 10,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 11,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 1, http-api-owner-setup-v1 revision 1 and
-http-api-login-v1 revision 1).
+http-api-login-v1 revision 1, http-api-setup-status-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
 shapes only, not negotiation outcomes, authentication or runtime support.
 """
 
+_STEPS = [{"step": name, "state": state} for name, state in (
+    ("owner", "done"), ("public_url", "done"), ("language", "not_available"),
+    ("timezone", "not_available"), ("reporting_currency", "done"), ("services", "open"),
+    ("timer", "done"), ("rules", "open"), ("milestones", "open"), ("scene", "not_available"),
+    ("simulation", "not_available"), ("start", "open"))]
+_TWITCH = {"provider": "twitch", "configured": False, "linked": None}
+_SE = {"provider": "streamelements", "configured": False, "linked": None}
+_STATUS = {"steps": _STEPS, "start_blockers": [], "reporting_currency": "EUR",
+           "timer_initial_ms": "1", "timer_maximum_ms": None, "rule_count": "0",
+           "milestone_count": "0", "providers": [_TWITCH, _SE]}
 _OFFER = {"supported_versions": ["api.v1"], "required_capabilities": []}
 _SELECTED = {"selected_version": "api.v1", "capabilities": []}
 _IDENTIFIERS_16 = [f"example.v{index}" for index in range(16)]
@@ -41,6 +51,18 @@ def _failure(code, correlation=None):
 
 # Each tuple is (name, real component name, JSON value, expected validity).
 API_V1_CASES = (
+    ("status.link_unknown", "SetupStatus", _STATUS, True),
+    ("status.link_known", "SetupStatus",
+     {**_STATUS, "providers": [{**_TWITCH, "linked": True}, {**_SE, "linked": False}]}, True),
+    ("status.missing", "SetupStatus", {k: v for k, v in _STATUS.items() if k != "rule_count"}, False),
+    ("status.extra", "SetupStatus", {**_STATUS, "url": ""}, False),
+    ("status.step", "SetupStatus",
+     {**_STATUS, "steps": [{"step": "other", "state": "done"}, *_STEPS[1:]]}, False),
+    ("status.state", "SetupStatus",
+     {**_STATUS, "steps": [{"step": "owner", "state": "other"}, *_STEPS[1:]]}, False),
+    ("status.short", "SetupStatus", {**_STATUS, "steps": _STEPS[:-1]}, False),
+    ("status.long", "SetupStatus", {**_STATUS, "steps": _STEPS + _STEPS[:1]}, False),
+    ("status.blocker", "SetupStatus", {**_STATUS, "start_blockers": ["other"]}, False),
     ("identifier.api_v1", "ProtocolIdentifier", "api.v1", True),
     ("identifier.maximum_length", "ProtocolIdentifier", "a" * 64, True),
     ("identifier.too_long", "ProtocolIdentifier", "a" * 65, False),
