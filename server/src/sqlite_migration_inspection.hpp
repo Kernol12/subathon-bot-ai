@@ -98,6 +98,7 @@ class CatalogWriterAccess final {
     [[nodiscard]] static bool verified_v29(const SqliteWorkSession &);
     // #1470: exact v30 rule-intake custody identity (L5).
     [[nodiscard]] static bool verified_v30(const SqliteWorkSession &);
+    [[nodiscard]] static bool verified_v31(const SqliteWorkSession &) { return false; }
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);
 

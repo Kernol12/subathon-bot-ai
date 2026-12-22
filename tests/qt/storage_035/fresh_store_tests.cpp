@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1304 STORAGE fresh store (advisor 1304.1): rows X01-X15 of
 // docs/contracts/sqlite-successor-catalog-v1.md §10 for the fresh-store entry of §8a, on the
-// production list (N = 30). Expected values come from the contract, the examples table and the
+// production list (N = 31). Expected values come from the contract, the examples table and the
 // independent sealed literals (STORAGE-003's v1-v22 digests, the 609.9 v23 literals, RATES-015's
-// v24, RULES-007's v25, ACCT-012's v26, ACCESS-001a's v27, API-882's v28, #963's v29 and #1470's
-// v30 test literals), never from the implementation. X05 and X06 evaluate FS6's formulas over the
+// v24, RULES-007's v25, ACCT-012's v26, ACCESS-001a's v27, API-882's v28, #963's v29 and #484's
+// v31 test literals), never from the implementation. X05 and X06 evaluate FS6's formulas over the
 // shipped statements and projections after checking that every step hashes to its independent
-// digest, and pin the 609.16 empty-store values at N = 30: statements 223, rows 406, value bytes
-// 434,528, bound values 45 B, width 8,804 (<= 65,536).
+// digest, and pin the 609.16 empty-store values at N = 31: statements 226, rows 411, value bytes
+// 438,263, bound values 45 B, width 8,804 (<= 65,536).
 #include "../access_001a/v27_entry.hpp"
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
-#include "../storage_035/v30_entry.hpp"
+#include "../storage_035/v31_entry.hpp"
 #include "contribution_review_writer_access.hpp"
 #include "successor_support.hpp"
 #include "w1_heads.hpp"
@@ -34,8 +34,9 @@ namespace v27 = access_001a_v27;
 namespace v28 = api_882_v28;
 namespace v29 = twitch_963_v29;
 namespace v30 = rule_intake_v30;
+namespace v31 = overlay_v31;
 
-constexpr qint32 head_n = 30;
+constexpr qint32 head_n = 31;
 constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
 const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
 
@@ -105,11 +106,11 @@ std::map<QString, SqlRows> contents(const QString &path) {
 
 using SchemaRow = std::tuple<QString, QString, QString, std::optional<QString>>;
 
-// The sealed vN projection: #1470's v30 entry, which hashes to v30::digest (X06 checks it).
+// The sealed vN projection: #484's v31 entry, which hashes to v31::digest (X06 checks it).
 std::vector<SchemaRow> sealed_projection() {
-    require(production().entries.size() == 7, "The production list ends at its seventh entry, v30");
+    require(production().entries.size() == 8, "The production list ends at its eighth entry, v31");
     std::vector<SchemaRow> rows;
-    for (const auto &o : to_step(production().entries[6]).expected_schema)
+    for (const auto &o : to_step(production().entries[7]).expected_schema)
         rows.emplace_back(o.type, o.name, o.table_name, o.sql);
     std::ranges::sort(rows);
     return rows;
@@ -180,11 +181,12 @@ FreshSchedule derived_schedule() {
     manifest.steps.append(to_step(sd::sqlite_v23_step_data()));
     for (const auto &entry : production().entries)
         manifest.steps.append(to_step(entry));
-    require(manifest.steps.size() == head_n, "The production list is v1-v30");
+    require(manifest.steps.size() == head_n, "The production list is v1-v31");
     const QByteArray digests[]{QByteArray(s3::v23_digest), literal(rates_015::digest),
                                literal(v25::digest),       literal(v26::digest),
                                literal(v27::digest),       literal(v28::digest),
-                               literal(v29::digest),       literal(v30::digest)};
+                               literal(v29::digest),       literal(v30::digest),
+                               literal(v31::digest)};
     for (qsizetype i = 22; i < head_n; ++i)
         require(migration_content_sha256(manifest.steps[i]).toHex() == digests[i - 22],
                 QString("Step %1 hashes to its independent digest").arg(i + 1));
@@ -227,10 +229,10 @@ class Storage035FreshStoreTests final : public QObject {
         const auto result = fresh(s.writer);
         s3::expect_current(result, head_n, head_n);
         require_closed_unstopped(s.writer);
-        s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 31), v30::history30(),
-                        "History rows 1-30 carry the sealed version, ID and digest");
+        s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 32), v31::history31(),
+                        "History rows 1-31 carry the sealed version, ID and digest");
         require(stored_schema(s.path()) == sealed_projection(),
-                "The schema equals the sealed v30 projection");
+                "The schema equals the sealed v31 projection");
     }
 
   private slots:
@@ -265,15 +267,15 @@ class Storage035FreshStoreTests final : public QObject {
             expect_x01(s);
             require(s.writer.open(s.path(), s3::setup_profile) == StorageError::none,
                     "open() returns none");
-            require(head(s.writer) == head_n, "Head 30, governing");
+            require(head(s.writer) == head_n, "Head 31, governing");
             in_session(s.writer, [](const auto &session) {
                 require(!sd::CatalogWriterAccess::verified_v22(session) &&
                             !sd::CatalogWriterAccess::verified_v23(session),
                         "verified_v22 and verified_v23 are false");
             });
             expect_w1(stage_initial(s.writer), SqliteBundleInitialDisposition::inserted,
-                      "W1 initial staging at the fresh head 30");
-            expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), "Fresh head 30 after W1");
+                      "W1 initial staging at the fresh head 31");
+            expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), "Fresh head 31 after W1");
             (void)s3::owner_pragmas(s.writer, probe_batch); // a governed batch commits
         });
     }
@@ -290,7 +292,7 @@ class Storage035FreshStoreTests final : public QObject {
             const auto log = std::make_shared<QList<MigrationProgress>>();
             s3::expect_current(fresh(s.writer, recording(log)), head_n, head_n);
             // The runner's checkpoints, not the v23 job's: before_begin first, before_commit last,
-            // and one before_statement per compiled statement of v1-v30 in version order.
+            // and one before_statement per compiled statement of v1-v31 in version order.
             const auto order = checkpoints(*log);
             qsizetype statements = 0;
             qint32 version = 0;
@@ -301,9 +303,9 @@ class Storage035FreshStoreTests final : public QObject {
                     ++statements;
                 }
             require(!order.isEmpty() && order.front() == MigrationCheckpoint::before_begin &&
-                        order.back() == MigrationCheckpoint::before_commit && statements == 180 &&
+                        order.back() == MigrationCheckpoint::before_commit && statements == 182 &&
                         version == head_n,
-                    "Runner checkpoints: before_begin, 180 statements of v1-v30, before_commit");
+                    "Runner checkpoints: before_begin, 182 statements of v1-v31, before_commit");
             require(s3::cancelled_main_bytes(s.path()).size() >= 100,
                     "The stopped main file's header says WAL (read and write versions 2)");
             s.open();
@@ -317,9 +319,9 @@ class Storage035FreshStoreTests final : public QObject {
     void x05_meter_reading() {
         row([] {
             const auto derived = derived_schedule();
-            require(derived.statements == 223 && derived.rows == 406 && derived.values == 434'528 &&
+            require(derived.statements == 226 && derived.rows == 411 && derived.values == 438'263 &&
                         derived.bindings == 45 && derived.width == 8'804 && derived.width <= 65'536,
-                    "FS6 at N = 30 equals the 609.16 empty-store values");
+                    "FS6 at N = 31 equals the 609.16 empty-store values");
             Store s;
             s.open();
             std::optional<sd::SuccessorMeterReading> reading;
@@ -345,7 +347,7 @@ class Storage035FreshStoreTests final : public QObject {
             const sd::SuccessorAllowance expected{derived.statements, derived.width, derived.rows,
                                                   derived.values};
             require(production().fresh.has_value() && same(*production().fresh, expected),
-                    "The production list carries the fresh seal {223, 8,804, 406, 434,528}");
+                    "The production list carries the fresh seal {226, 8,804, 411, 438,263}");
             for (const auto &outcome :
                  {sd::compile_successor_catalog(production()), sd::compiled_successor_catalog()}) {
                 const auto *compiled = std::get_if<sd::CompiledSuccessorCatalog>(&outcome);
@@ -368,7 +370,7 @@ class Storage035FreshStoreTests final : public QObject {
             const auto before = file_state(s.path());
             s3::expect_current(fresh(s.writer), head_n, 0);
             require(file_state(s.path()) == before, "Main file and WAL unchanged");
-            require(head(s.writer) == head_n, "The writer stays open at head 30");
+            require(head(s.writer) == head_n, "The writer stays open at head 31");
         });
     }
 
@@ -597,10 +599,10 @@ class Storage035FreshStoreTests final : public QObject {
             // A clean retry gives X01.
             s3::expect_current(fresh(s.writer), head_n, head_n);
             require_closed_unstopped(s.writer);
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 31), v30::history30(),
-                            "The retry writes history rows 1-30 once");
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 32), v31::history31(),
+                            "The retry writes history rows 1-31 once");
             require(stored_schema(s.path()) == sealed_projection(),
-                    "The retry's schema equals the sealed v30 projection");
+                    "The retry's schema equals the sealed v31 projection");
         });
     }
 
@@ -625,7 +627,7 @@ class Storage035FreshStoreTests final : public QObject {
             SqliteWriter next;
             require(next.open(s.path(), s3::setup_profile) == StorageError::none &&
                         head(next) == head_n,
-                    "A new writer opens head 30");
+                    "A new writer opens head 31");
             s3::expect_current(fresh(next), head_n, 0); // verify-only
             s3::shutdown_writer(next);
         });
@@ -645,8 +647,8 @@ class Storage035FreshStoreTests final : public QObject {
             SqliteWriter next;
             require(next.open(s.path(), s3::setup_profile) == StorageError::none &&
                         head(next) == head_n,
-                    "A new writer opens head 30");
-            s3::expect_rows(history(next), v30::history30(), "History rows 1-30 persisted");
+                    "A new writer opens head 31");
+            s3::expect_rows(history(next), v31::history31(), "History rows 1-31 persisted");
             s3::shutdown_writer(next);
         });
     }

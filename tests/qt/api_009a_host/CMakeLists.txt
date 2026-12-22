@@ -227,3 +227,25 @@ if(SUBATHON_BUILD_API_1331_HOST_TESTS)
         endforeach()
     endforeach()
 endif()
+
+option(SUBATHON_BUILD_OVERLAY_CONSOLE_484_HOST_TESTS "Overlay link console" OFF)
+if(SUBATHON_BUILD_OVERLAY_CONSOLE_484_HOST_TESTS)
+    set(target server_api_009a_host_overlay_console)
+    add_executable(${target} overlay_console_tests.cpp)
+    add_dependencies(${target} subathon_server)
+    set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(${target} PRIVATE
+        $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>)
+    target_link_libraries(${target} PRIVATE Qt6::Network
+        subathon_server_intake subathon_clock_start_checkpoint
+        subathon_keyed_recovery_store subathon_combined_permissions
+        $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+    subathon_target_options(${target})
+    foreach(row H01 H02 H03 H04 H05 H06 H07 H08 H09)
+        add_test(NAME overlay-console-484-host.${row} COMMAND ${target} ${row})
+        set_tests_properties(overlay-console-484-host.${row} PROPERTIES
+            LABELS "overlay-console-484-host;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()
