@@ -22,6 +22,7 @@ enum class Status {
     installation_missing,
     configuration_changed,
     clock_unavailable,
+    stopped,
     ready
 };
 struct Startup {

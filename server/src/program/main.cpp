@@ -162,6 +162,7 @@ int main(int argc, char **argv) {
             case Status::clock_unavailable:
                 qCritical("clock.unavailable");
                 break;
+            case Status::stopped:
             case Status::unavailable:
                 qCritical("startup.unavailable");
                 break;
