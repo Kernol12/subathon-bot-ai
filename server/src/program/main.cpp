@@ -3,6 +3,7 @@
 #ifdef SUBATHON_SERVER_HOST
 #include "deployment.hpp"
 #include "identity_console.hpp"
+#include "overlay_console.hpp"
 #include "writer_profile.hpp"
 #include <QDir>
 #include <cstdio>
@@ -58,6 +59,15 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
 #ifdef SUBATHON_SERVER_HOST
     const auto args = app.arguments().mid(1);
+    if (args.value(0) == "issue-overlay-link") {
+        if (args.size() != 4 || (args[1] != "timer" && args[1] != "progress") ||
+            args[2] != "--runtime-directory" || args[3].isEmpty() || args[3].contains(QChar::Null)) {
+            std::fprintf(stderr, "Expected issue-overlay-link timer|progress --runtime-directory DIR\n");
+            return EXIT_FAILURE;
+        }
+        const auto p = args[1] == "timer" ? overlay::Projection::timer : overlay::Projection::progress;
+        return overlay::run_client(QDir(args[3]).filePath(overlay::socket_name), p);
+    }
     if (args.value(0) == "issue-setup-code") {
         if (args.size() != 3 || args[1] != "--runtime-directory" || args[2].isEmpty() ||
             args[2].contains(QChar::Null)) {

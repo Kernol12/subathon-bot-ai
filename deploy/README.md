@@ -56,6 +56,17 @@ subathon-server issue-setup-code --runtime-directory DIR
 
 The command reads no password. On success it prints the single-use setup code and its UTC expiry to standard output and exits with status 0. The code expires after 15 minutes. Issuing another code invalidates the previous one. A refusal prints `owner exists`, `busy` or `unavailable`. The command exits with a nonzero status if it cannot issue a code.
 
+### OBS overlay links
+
+With a verified HTTPS deployment, run either command as the server user with the same runtime directory. You can issue links before setting up the owner.
+
+```sh
+subathon-server issue-overlay-link timer --runtime-directory DIR
+subathon-server issue-overlay-link progress --runtime-directory DIR
+```
+
+Keep the entire link secret. Copy the one line printed on success into the corresponding OBS browser source. Issuing a new link replaces the old link for that overlay immediately. The other overlay keeps its link. If delivery fails, the replacement may already have committed. Issue another link explicitly if you need one.
+
 ### Build without the native Host
 
 This build can write to the database, including a Freeze checkpoint on restart. It has no HTTP host or signal handling yet (#1467). After successful local startup it reports `host.unavailable`, drains and closes the writer, and exits with a nonzero status.

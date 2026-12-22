@@ -19,14 +19,15 @@ namespace subathon::server::detail {
            CatalogWriterAccess::verified_v26(session) ||
            CatalogWriterAccess::verified_v27(session) ||
            CatalogWriterAccess::verified_v28(session) ||
-           CatalogWriterAccess::verified_v29(session) || CatalogWriterAccess::verified_v30(session);
+           CatalogWriterAccess::verified_v29(session) || CatalogWriterAccess::verified_v30(session) ||
+           CatalogWriterAccess::verified_v31(session);
 }
 
 // RATES-016 (rate-sync-codecs-v1.md §4): true exactly when this session's writer verified a
 // sealed head that holds subathon_rate_sync_publication_occurrences: the v24 entry that adds it
 // and the RULES-007 (v25) and ACCT-012 (v26) entries, which keep it (I016A-1). Below them the
 // sync format IDs stay unknown. A later step that keeps the relation appends its own exact head
-// here in its own change. The v27, v28, v29 and v30 entries all retain the relation.
+// here in its own change. The v27, v28, v29, v30 and v31 entries all retain the relation.
 // Never a range. It costs no SQL.
 [[nodiscard]] inline bool rate_sync_relation(const SqliteWorkSession &session) {
     return CatalogWriterAccess::verified_v24(session) ||
@@ -34,7 +35,8 @@ namespace subathon::server::detail {
            CatalogWriterAccess::verified_v26(session) ||
            CatalogWriterAccess::verified_v27(session) ||
            CatalogWriterAccess::verified_v28(session) ||
-           CatalogWriterAccess::verified_v29(session) || CatalogWriterAccess::verified_v30(session);
+           CatalogWriterAccess::verified_v29(session) || CatalogWriterAccess::verified_v30(session) ||
+           CatalogWriterAccess::verified_v31(session);
 }
 
 } // namespace subathon::server::detail

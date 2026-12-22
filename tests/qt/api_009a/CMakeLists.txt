@@ -74,3 +74,22 @@ if(SUBATHON_BUILD_API_009A_3_TESTS)
     target_compile_definitions(server_api_009a_3 PRIVATE
         CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
 endif()
+
+option(SUBATHON_BUILD_OVERLAY_GRANTS_484_TESTS "Overlay grants and guarded upgrade" OFF)
+if(SUBATHON_BUILD_OVERLAY_GRANTS_484_TESTS)
+    foreach(part grants upgrade)
+        set(target server_overlay_484_${part})
+        subathon_add_qt_suite(${target}
+            NAME overlay-grants-484-${part} SOURCES overlay_${part}_tests.cpp
+            LIBRARIES subathon_server_program subathon_session_resolution
+                subathon_sqlite_successor_advance Qt6::Sql Sodium::Sodium
+            LABELS "overlay-grants-484;acceptance;qt;server" TIMEOUT 300)
+        target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src"
+            ../storage_021 ../storage_035)
+    endforeach()
+    target_sources(server_overlay_484_upgrade PRIVATE ../storage_021/fake_ops02_update_hold.cpp
+        ../storage_021/v23_inspection_fixture.cpp)
+    target_link_libraries(server_overlay_484_upgrade PRIVATE subathon_sqlite_v23_rebuild
+        subathon_sqlite_v23_rebuild_support subathon_rule_chain_state subathon_sqlite_contributions
+        subathon_rate_credentials subathon_sqlite_permission_graph)
+endif()

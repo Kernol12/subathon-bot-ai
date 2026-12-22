@@ -69,6 +69,9 @@ inline constexpr SuccessorIdentity twitch963_v29_identity{
 inline constexpr SuccessorIdentity rule_intake_v30_identity{
     30, "rule-intake-custody-v1",
     "1a3336d1d6dbf373319fb95d323f3837a3a0fa89ccdeee5db07549f40cf9dcad"};
+inline constexpr SuccessorIdentity overlay_v31_identity{
+    31, "overlay-grants-v1",
+    "28f12036a1a5f6050007aa2f71423205e7323407365eb6a0b69730b7fee45a4a"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.

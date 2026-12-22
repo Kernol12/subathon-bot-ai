@@ -633,6 +633,7 @@ jobs:
           -DSUBATHON_BUILD_API_009A_TESTS=ON
           -DSUBATHON_BUILD_API_009A_3_TESTS=ON
           -DSUBATHON_BUILD_API_009A_4_TESTS=ON
+          -DSUBATHON_BUILD_OVERLAY_GRANTS_484_TESTS=ON
           -DSUBATHON_BUILD_WRITER_PROFILE_889_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1417_TESTS=ON
           -DSUBATHON_BUILD_API_009A_2A_TESTS=ON
@@ -816,7 +817,7 @@ jobs:
 
           # #882: each suite exactly once, every reviewed invocation plus both Qt hooks. #963 adds
           # the step suite's rows M1 and M2 (four invocations).
-          expected = {"api-882-step.suite": "26", "api-882-repeat.suite": "25", "api-882-overflow.suite": "35",
+          expected = {"api-882-step.suite": "28", "api-882-repeat.suite": "25", "api-882-overflow.suite": "35",
                       "api-882-order.suite": "28", "api-882-sweep.suite": "55"}
           cases = ET.parse("build/sqlite-reference-capture-debug/api-882-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
@@ -986,6 +987,31 @@ jobs:
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 5 || { echo "Expected exactly 5 API-009a-4 suites, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-4$' --output-on-failure --no-tests=error
+      - name: Run and verify overlay link grants and upgrade (#484)
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^overlay-grants-484$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/overlay-grants-484-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          expected = {"overlay-grants-484-grants.suite": "19", "overlay-grants-484-upgrade.suite": "4"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/overlay-grants-484-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"Overlay grants ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every row and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run production writer profile acceptance (#889)
         # 25 rows in two Qt suites.
         run: |
@@ -1057,8 +1083,8 @@ jobs:
               raise SystemExit("API-009a-4a failed or skipped")
           output = case.findtext("system-out", "")
           totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
-          if totals != [("20", "0", "0", "0")]:
-              raise SystemExit("Expected 18 handover cases and both Qt hooks")
+          if totals != [("21", "0", "0", "0")]:
+              raise SystemExit("Expected 19 handover cases and both Qt hooks")
           if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
               raise SystemExit("Unexpected Qt warning in API-009a-4a")
           PYTHON
@@ -2349,6 +2375,7 @@ jobs:
             -DSUBATHON_BUILD_API_009A_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_009A_3_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_009A_4_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_OVERLAY_CONSOLE_484_HOST_TESTS=ON \
             -DSUBATHON_BUILD_WRITER_PROFILE_889_HOST_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_1497_TESTS=ON \
             -DSUBATHON_BUILD_API_009A_FINAL_HOST_TESTS=ON \
@@ -2475,7 +2502,7 @@ jobs:
           test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-001b identity producer acceptance (#1401, #1409)
-        # 36 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
+        # 41 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
         # writer-session seam in the API-013/014 stage bodies. Built with API-014's option; needs
         # the subathon_sqlite_successor_advance target.
         run: |
@@ -2486,7 +2513,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 39 || { echo "Expected exactly 39 ACCESS-001b tests, found $count"; exit 1; }
+          test "$count" = 41 || { echo "Expected exactly 41 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013
@@ -2603,6 +2630,15 @@ jobs:
           count="$(run_writer_profile_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 writer profile host tests, found $count"; exit 1; }
           run_writer_profile_ctest --no-tests=error --output-on-failure
+          # Overlay link console (#484), one invocation scenario per process.
+          run_overlay_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^overlay-console-484-host$' "$@"
+          }
+          count="$(run_overlay_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 9 || { echo "Expected exactly 9 overlay console tests, found $count"; exit 1; }
+          run_overlay_ctest --no-tests=error --output-on-failure
           # Deployment input (#1497) runs the shipped server with a private record.
           run_deployment_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \

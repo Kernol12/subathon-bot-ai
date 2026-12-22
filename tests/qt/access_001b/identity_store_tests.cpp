@@ -13,7 +13,7 @@
 #include "../access_001a/v27_entry.hpp"
 #include "../api_014/fixture.hpp"
 #include "../session_016/v26_entry.hpp"
-#include "../twitch_001/v29_entry.hpp"
+#include "../storage_035/v30_entry.hpp"
 #include "identity_enrollment.hpp"
 #include "identity_store.hpp"
 #include "sqlite_migration_inspection.hpp"
@@ -570,7 +570,7 @@ class Access001bTests : public QObject {
         });
     }
     // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control. A v29 store with
-    // one stored key advances 29 -> 30 through the shipped successor advance (one entry above the
+    // one stored key takes the frozen custody step (one entry above the
     // head). At 30 the bound producers answer as at v27 (R01, R03), never unavailable as at v26
     // (R06): the stored key is found with its exact entry and a near-miss key is missing.
     void R20_upgraded_v30() {
@@ -584,9 +584,9 @@ class Access001bTests : public QObject {
             s.open();
             require(storage_035_fixture::head(*s.writer) == 29, "Setup: the store is at v29");
             s.key("streamer", A, "bind-a", "rev-a");
-            const auto advanced = storage_035_fixture::advance(*s.writer);
             s.stop();
-            storage_003_fixture::expect_current(advanced, 30, 1);
+            session_016_v26::apply_step(s.file, rule_intake_v30::statements, 30,
+                                        rule_intake_v30::id, rule_intake_v30::digest);
             s.open();
             require(storage_035_fixture::head(*s.writer) == 30, "The reopened store is at v30");
             id::SqlIdentityProducers p;
@@ -599,7 +599,7 @@ class Access001bTests : public QObject {
             require(failed(*near_miss, RF::missing), "v30: P6 answers missing for a near miss");
         });
     }
-    // R14 v30 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 30 the v10 host
+    // R14 v30 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): at built v30 the v10 host
     // still refuses. One host start per process: the native profile installs once (1470.12).
     void R14_host_upgraded_v30() {
         scenario([] {
@@ -621,10 +621,68 @@ class Access001bTests : public QObject {
             session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
                                         twitch_963_v29::id, twitch_963_v29::digest);
             s.open();
+            s.stop();
+            session_016_v26::apply_step(s.file, rule_intake_v30::statements, 30,
+                                        rule_intake_v30::id, rule_intake_v30::digest);
+            refuses(s.path, "At v30 host start is still operation_refused/unavailable");
+        });
+    }
+    // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control. A v29 store with
+    // one stored key advances 29 -> 31 through the shipped successor advance (two entries above the
+    // head). At 31 the bound producers answer as at v27 (R01, R03), never unavailable as at v26
+    // (R06): the stored key is found with its exact entry and a near-miss key is missing.
+    void R20_upgraded_v31() {
+        scenario([] {
+            V27Store s(V27Store::sealed_v26);
+            s.stop();
+            api_882_v28::build_v27(s.file);
+            twitch_963_v29::build_v28(s.file);
+            session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
+                                        twitch_963_v29::id, twitch_963_v29::digest);
+            s.open();
+            require(storage_035_fixture::head(*s.writer) == 29, "Setup: the store is at v29");
+            s.key("streamer", A, "bind-a", "rev-a");
             const auto advanced = storage_035_fixture::advance(*s.writer);
             s.stop();
-            storage_003_fixture::expect_current(advanced, 30, 1);
-            refuses(s.path, "At v30 host start is still operation_refused/unavailable");
+            storage_003_fixture::expect_current(advanced, 31, 2);
+            s.open();
+            require(storage_035_fixture::head(*s.writer) == 31, "The reopened store is at v31");
+            id::SqlIdentityProducers p;
+            std::optional<Answer> found, near_miss;
+            s.bound(p, [&](auto &) {
+                found = p.resolve(I, "streamer");
+                near_miss = p.resolve(I, "streamers");
+            });
+            require(entry(*found, A, "bind-a", "rev-a"), "v31: P6 finds the stored entry");
+            require(failed(*near_miss, RF::missing), "v31: P6 answers missing for a near miss");
+        });
+    }
+    // R14 v31 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 31 the v10 host
+    // still refuses. One host start per process: the native profile installs once (1470.12).
+    void R14_host_upgraded_v31() {
+        scenario([] {
+            const auto refuses = [](const QString &path, const char *what) {
+                Rig r("fresh", [&](auto &o) {
+                    o.store_path = path.toStdString();
+                    o.writer_limits = profile;
+                    o.writer_limits.pending_batches = 128;
+                });
+                r.start(false);
+                r.refused_activation();
+                const auto o = r.log->matching(hooks::EventKind::operation_refused);
+                require(o.size() == 1 && o.front().refusal == host::Failure::unavailable, what);
+            };
+            V27Store s(V27Store::sealed_v26);
+            s.stop();
+            api_882_v28::build_v27(s.file);
+            twitch_963_v29::build_v28(s.file);
+            session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
+                                        twitch_963_v29::id, twitch_963_v29::digest);
+            s.open();
+            const auto advanced = storage_035_fixture::advance(*s.writer);
+            s.stop();
+            storage_003_fixture::expect_current(advanced, 31, 2);
+            refuses(s.path, "At v31 host start is still operation_refused/unavailable");
         });
     }
     // R14 v29 (#1470, 1470.12 pt 2): the v10 host refuses a store at v29 (control).

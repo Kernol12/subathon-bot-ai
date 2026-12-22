@@ -435,7 +435,8 @@ std::optional<core::ReceiptMoney> prior_total(const SqliteWorkSession &session, 
 }
 
 bool custody_available(const SqliteWorkSession &s) {
-    return server::detail::CatalogWriterAccess::verified_v30(s);
+    return server::detail::CatalogWriterAccess::verified_v30(s) ||
+           server::detail::CatalogWriterAccess::verified_v31(s);
 }
 
 bool stage_custody(const SqliteWorkSession &s, const ManagedInput &input,

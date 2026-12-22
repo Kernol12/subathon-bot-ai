@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../api_006/intake_fixture.hpp"
+#include "../api_882/fixture.hpp"
 #include "../rules_007/fakes.hpp"
+#include "../storage_035/successor_support.hpp"
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include "clock_head_move_p.hpp"
 #include "clock_start_checkpoint.hpp"
 #include "connector_intake_owner_p.hpp"
@@ -563,6 +567,81 @@ class Handover final : public QObject {
             r.restart();
             require(r.host()->step().outcome == rs::TurnOutcome::idle && r.credited(),
                     "C10 no second credit");
+        });
+    }
+    void M05_upgrade_and_resume() {
+        check([] {
+            require(sd::sqlite_successor_catalog().entries.back().version == 31,
+                    "Overlay migration available for the custody upgrade");
+            const auto upgrade = [](auto &db, StorageLimits profile, auto prepare) {
+                // Prepare a stopped predecessor by removing exactly the empty additive delta.
+                storage_003_fixture::shutdown_writer(db.writer());
+                {
+                    auto c = QSqlDatabase::addDatabase("QSQLITE", "handover-predecessor");
+                    c.setDatabaseName(db.path());
+                    require(c.open() && c.transaction(), "Open disposable predecessor");
+                    QSqlQuery q(c);
+                    require(q.exec("DROP TABLE subathon_overlay_grants") &&
+                                q.exec("DROP TABLE subathon_overlay_grant_audit") &&
+                                q.exec("DELETE FROM subathon_migration_history WHERE version=31") &&
+                                q.numRowsAffected() == 1 && c.commit(),
+                            "Exact v30 schema and history");
+                }
+                QSqlDatabase::removeDatabase("handover-predecessor");
+                db.reopen(profile);
+                require(storage_035_fixture::head(db.writer()) == 30, "Authenticated custody head");
+                prepare();
+                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 31,
+                                                    1);
+                db.reopen(profile);
+            };
+            Rig r;
+            auto &db = r.f.store.db;
+            upgrade(db, limits, [&] {
+                r.ready();
+                require(r.phase(2), "Capture pending on v30");
+            });
+            r.restart();
+            db.write([&](const auto &s) {
+                const auto page = r.arrivals.pending(s);
+                const auto old = r.arrivals.resolve(s, {1});
+                require(page.size() == 1 && page[0].receipt.value == 1 &&
+                            r.arrivals.page_after(s, {1}).empty() &&
+                            old.status == rs::Resolution::resolved && old.capture &&
+                            old.capture->authors == std::vector<std::string>{"author"} &&
+                            encode_rule_configuration(old.capture->configuration) ==
+                                encode_rule_configuration(config()),
+                        "Durable page and capture");
+            });
+            r.credit("Resume one credit after upgrade");
+            require(r.credited() && r.receive() == Status::exact_replay, "Replay preserves credit");
+            r.ready(2);
+            db.write([&](const auto &s) {
+                const auto page = r.arrivals.pending(s);
+                require(page.size() == 1 && page.front().receipt.value == 2 &&
+                            r.arrivals.resolve(s, {2}).status == rs::Resolution::resolved,
+                        "Fresh capture on the upgraded writer");
+            });
+
+            // Repeat API-882 E12 after upgrade, including the first-connect cut.
+            api_882::Holds f(api_882::M::review, false);
+            upgrade(f.store.db, work_profile, [] {});
+            auto request = api_882::open_catch_up(f);
+            const auto reference = api_882::pay("tx-1");
+            auto history = api_882::support("H", "H", reference);
+            history.position = "13";
+            request.items = {api_882::support("kA", "A", reference), history};
+            require(f.send(request).status == Status::committed, "History page committed");
+            const auto a = f.receipt("A"), h = f.receipt("H");
+            using api_882::operator==;
+            require(!a.isEmpty(), "A has a receipt");
+            require(!h.isEmpty(), "H has a receipt");
+            require(a != h, "A and H have distinct receipts");
+            require(f.holds() == SqlRows{api_882::hold0("H", h)}, "One hold row for H");
+            require(f.keys() == SqlRows{api_882::key_receipt("tx-1", a)},
+                    "One registry row naming A");
+            require(f.inspect("H").hold == api_882::HR::repeated_payment_reference,
+                    "Inspect of H reports the repeated payment reference");
         });
     }
     void restartAfterMark() {

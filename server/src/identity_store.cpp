@@ -76,7 +76,8 @@ struct SqlIdentityProducers::Impl {
         return session && (detail::CatalogWriterAccess::verified_v27(*session) ||
                            detail::CatalogWriterAccess::verified_v28(*session) ||
                            detail::CatalogWriterAccess::verified_v29(*session) ||
-                           detail::CatalogWriterAccess::verified_v30(*session))
+                           detail::CatalogWriterAccess::verified_v30(*session) ||
+                           detail::CatalogWriterAccess::verified_v31(*session))
                    ? &*session
                    : nullptr;
     }
