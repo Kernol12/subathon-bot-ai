@@ -153,6 +153,9 @@ class RuleEditorModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    std::optional<RuleEditorSnapshot> view_;
 };
 
 } // namespace subathon::desktop
