@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+[Unit]
+Description=Subathon HTTPS edge
+PartOf=subathon.target
+RefuseManualStart=yes
+StopWhenUnneeded=yes
+
+[Service]
+Type=forking
+PIDFile=/run/subathon-edge/caddy.pid
+User=subathon-edge
+Group=subathon-edge
+NetworkNamespacePath=/run/subathon.netns
+RuntimeDirectory=subathon-edge
+RuntimeDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+ReadWritePaths=/run/subathon-edge
+InaccessiblePaths=/etc/subathon/server /etc/subathon/keys /var/lib/subathon -/run/subathon-server
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+MemoryMax=1073741824
+TasksMax=128
+CPUQuota=100%
+LimitNOFILE=4096
+ExecStartPre=/usr/bin/python3 -B /opt/subathon/native/preflight.py edge
+ExecStart=/usr/bin/python3 -B /opt/subathon/native/edge_start.py
+Restart=no
