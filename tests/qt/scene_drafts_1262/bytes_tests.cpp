@@ -226,7 +226,7 @@ class Bytes : public QObject {
         QTest::newRow("model") << 33 << 50;
         QTest::newRow("reference-version") << 254 << 50;
         QTest::newRow("feature-grammar") << 62 << 33;
-        QTest::newRow("duplicate-root") << 93 << 97;
+        QTest::newRow("duplicate-root") << 98 << 97;
         QTest::newRow("scene") << 38 << 84;
         QTest::newRow("revision") << 43 << 66;
         QTest::newRow("extra") << -1 << 0;
