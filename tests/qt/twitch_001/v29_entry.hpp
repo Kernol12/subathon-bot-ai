@@ -22,7 +22,7 @@ inline constexpr std::string_view prefix =
 // 3,564 (the statement is 1,287 bytes, its append 189), rows 2,417 - (364 + 28 + 3) + 366 +
 // (366 + 29 + 3), value bytes 2,757,373 + 426,406 + 3,267.
 inline constexpr sd::SealedSuccessorLimits seal{{29, 55, 366, 3'191'318},
-                                                {57, 3'564, 2'786, 3'187'046}};
+                                                {51, 3'564, 796, 862'020}};
 // FS6 at N = 29: statements 4 + 3 + (178 + 29) + 6, width 8,804, rows 2 + (366 + 29 + 3), value
 // bytes 23 + 431,010.
 inline constexpr sd::SuccessorAllowance fresh{220, 8'804, 400, 431'033};

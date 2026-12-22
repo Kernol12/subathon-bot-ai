@@ -73,6 +73,16 @@ class RuleCommandPreviewModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    struct ShownPreview {
+        RuleSaveRequest request;
+        RuleEditPreview reply;
+    };
+
+    RuleCommandSource &source_;
+    std::optional<ShownPreview> shown_;
+    std::optional<RuleSaveResult> result_;
 };
 
 } // namespace subathon::desktop

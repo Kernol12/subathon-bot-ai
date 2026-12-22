@@ -21,7 +21,7 @@ inline constexpr std::string_view digest =
 inline constexpr std::string_view prefix =
     "3d80a364d8bb6f7f5a3d6c488ca43f7e6f4cc2557cae3aacfc4a2a6fb7b977e3";
 inline constexpr sd::SealedSuccessorLimits seal{{26, 55, 346, 2'610'902},
-                                                {41, 3'564, 1'676, 1'898'879}};
+                                                {38, 3'564, 750, 811'678}};
 // FS6 at N = 26: statements 4 + 3 + (168 + 26) + 6, width 8,804, rows 2 + (346 + 26 + 3),
 // value bytes 23 + 405,839.
 inline constexpr sd::SuccessorAllowance fresh{207, 8'804, 377, 405'862};
