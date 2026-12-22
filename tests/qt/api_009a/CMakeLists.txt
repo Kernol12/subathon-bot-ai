@@ -56,7 +56,7 @@ if(SUBATHON_BUILD_STREAMELEMENTS_005_TESTS)
     endforeach()
     target_compile_definitions(server_streamelements_005_observer PRIVATE WRITER_PROFILE_889)
     add_test(NAME streamelements-005.scan COMMAND ${CMAKE_COMMAND}
-        -Darchive=$<TARGET_FILE:subathon_server_intake> -Dprogram=$<TARGET_FILE:server_streamelements_005_observer>
+        -Darchive=$<TARGET_FILE:subathon_server_intake> -Dprogram=$<TARGET_FILE:server_streamelements_005_intake>
         -P ${CMAKE_CURRENT_SOURCE_DIR}/scan_observer.cmake)
     set_tests_properties(streamelements-005.scan PROPERTIES LABELS streamelements-005)
 endif()
