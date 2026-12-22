@@ -12,8 +12,8 @@
 //   then refuses (U6). Otherwise one indexed read of T1 by (installation, folded key,
 //   normalization 1) answers the stored {account, binding, revision}, or `missing`.
 // - Below v27 (1401.3; the 1046.15 Q1 pattern): on a session whose verified head is not the v27
-//   entry, v28, v29, v30 or v31 (verified_v27, verified_v28, verified_v29, verified_v30,
-//   verified_v31),
+//   entry, v28, v29, v30, v31 or v32 (verified_v27, verified_v28, verified_v29, verified_v30,
+//   verified_v31, verified_v32),
 //   every producer answers `unavailable` and runs no
 //   SQL; the tables may be absent.
 // - P7 `compare_exchange_binding` (GE P7; IE T1; IS D1, D8): insert on proven absence only. The

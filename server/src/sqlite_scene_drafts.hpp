@@ -8,6 +8,10 @@ class SqliteSceneDraftRepository final : public SceneDraftRepository {
   public:
     SqliteSceneDraftRepository(SqliteWorkContext, QByteArray installation);
     std::unique_ptr<SceneDraftTransaction> begin() override;
+
+  private:
+    SqliteWorkContext context_;
+    QByteArray installation_;
 };
 
 // No callback on refused admission. Monostate preserves the writer failure alone.
