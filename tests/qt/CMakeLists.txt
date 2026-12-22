@@ -801,6 +801,19 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     # The writer-lifecycle rows build their populated v23 store from the donor.
     set_tests_properties(storage-035-fixture.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+
+    # K21: a separate leaf with a sealed projection that disagrees with its DDL.
+    subathon_add_qt_suite(server_storage_035_mismatch
+        NAME storage-035-mismatch
+        SOURCES storage_035/mismatch_tests.cpp
+            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_storage_035_mismatch PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    target_include_directories(server_storage_035_mismatch PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035/mismatch)
 endif()
 
 # #1252 (default OFF; the CI reviewed SQL suites job turns it on): the keyed recovery writer

@@ -106,23 +106,31 @@ std::map<QString, SqlRows> contents(const QString &path) {
 
 using SchemaRow = std::tuple<QString, QString, QString, std::optional<QString>>;
 
-// The sealed vN projection: #484's v31 entry, which hashes to v31::digest (X06 checks it).
-std::vector<SchemaRow> sealed_projection() {
-    require(production().entries.size() == 8, "The production list ends at its eighth entry, v31");
+std::vector<SchemaRow> projection_of(const sd::SuccessorEntry &entry) {
     std::vector<SchemaRow> rows;
-    for (const auto &o : to_step(production().entries[7]).expected_schema)
+    for (const auto &o : to_step(entry).expected_schema)
         rows.emplace_back(o.type, o.name, o.table_name, o.sql);
     std::ranges::sort(rows);
     return rows;
 }
 
-std::vector<SchemaRow> stored_schema(const QString &path) {
+std::vector<SchemaRow> sealed_projection() {
+    require(production().entries.size() == 8, "The production list ends at its eighth entry, v31");
+    return projection_of(production().entries[7]);
+}
+
+std::vector<SchemaRow> stored_schema(Raw &db) {
     std::vector<SchemaRow> rows;
-    for (const auto &r : Raw(path).run("SELECT type,name,tbl_name,sql FROM main.sqlite_schema"))
+    for (const auto &r : db.run("SELECT type,name,tbl_name,sql FROM main.sqlite_schema"))
         rows.emplace_back(r[0].toString(), r[1].toString(), r[2].toString(),
                           r[3].isNull() ? std::nullopt : std::optional{r[3].toString()});
     std::ranges::sort(rows);
     return rows;
+}
+
+std::vector<SchemaRow> stored_schema(const QString &path) {
+    Raw db(path);
+    return stored_schema(db);
 }
 
 // Closed by the commit without stopping_ (§8): ordinary submission reports not_open.
@@ -241,6 +249,30 @@ class Storage035FreshStoreTests final : public QObject {
             build_empty_v22(empty_v22_);
             empty_v22_.copy_to(empty_v23_);
             rebuild_v23(empty_v23_);
+        });
+    }
+
+    // E41: verify intermediate projections independently of the runner's final inspection.
+    void e41_each_production_projection() {
+        row([this] {
+            s3::DisposableFile file;
+            empty_v23_.copy_to(file);
+            Raw db(file.path());
+            db.run("PRAGMA foreign_keys=ON");
+            db.run("BEGIN IMMEDIATE");
+            for (const auto &entry : production().entries) {
+                for (const auto sql : entry.statements)
+                    db.run(text(sql));
+                require(
+                    stored_schema(db) == projection_of(entry),
+                    QString("v%1 schema differs from its sealed projection").arg(entry.version));
+                db.run(
+                    "INSERT INTO subathon_migration_history(version,migration_id,content_sha256) "
+                    "VALUES (?,?,?)",
+                    {entry.version, text(entry.id),
+                     QByteArray::fromHex(literal(entry.step_sha256_hex))});
+            }
+            db.run("ROLLBACK");
         });
     }
 

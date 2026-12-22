@@ -16,7 +16,7 @@ inline constexpr std::string_view digest =
 inline constexpr std::string_view prefix =
     "06ebb0f084f1ee6cc5af7480e7590ab1015cfd37378fc9f5940895f51fa5351d";
 inline constexpr sd::SealedSuccessorLimits seal{{25, 55, 338, 2'425'738},
-                                                {35, 3'564, 1'321, 1'487'408}};
+                                                {33, 3'564, 732, 792'148}};
 // The v25 step adds 41 schema objects, all on tables named subathon_rule_chain_* or
 // subathon_restore_markers (§3; counted from the statements by the author's script).
 inline constexpr qsizetype objects = 41;
