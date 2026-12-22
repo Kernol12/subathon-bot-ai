@@ -1164,3 +1164,8 @@ if(SUBATHON_BUILD_API_882_TESTS)
     endif()
     add_subdirectory(api_882)
 endif()
+
+option(SUBATHON_BUILD_SCENE_DRAFTS_1262_TESTS "Durable scene drafts" OFF)
+if(SUBATHON_BUILD_SCENE_DRAFTS_1262_TESTS)
+    add_subdirectory(scene_drafts_1262)
+endif()

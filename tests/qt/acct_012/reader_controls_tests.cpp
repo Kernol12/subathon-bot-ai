@@ -2,7 +2,7 @@
 // ACCT-012 (#1046) upgrade controls for catalog step v26 (docs/AGENT_WORKFLOW.md, "one upgrade
 // control per reader that exercises its normal entry point after advancing from the protected
 // catalog to the proposed version"; examples.md R13). Each STORAGE-036 populated store's S23
-// copy is advanced through the production list to N (31 since #484), and every existing
+// copy is advanced through the production list to N (32 since #1262), and every existing
 // reader's normal entry expects its reviewed result unchanged: no side row reads as the legacy
 // default.
 // - The #941 readers R7-R13 run the STORAGE-036 entries that exercise them, as #730's
@@ -11,7 +11,7 @@
 // - The four settlement carriers read base F1's original through their normal entries; each
 //   expects the S23 routed value in full, with the gate clear and the default admission that the
 //   fixture wrote (sqlite_financial_refunds_fixture.hpp link_support).
-#include "../storage_035/successor_support.hpp"
+#include "../storage_035/v32_entry.hpp"
 #include "../storage_036/reader_stores.hpp"
 
 namespace {
@@ -35,9 +35,10 @@ struct CarrierValues {
     std::optional<core::ContributionState> intent, snapshot;
 };
 
-// The S23 store of each base, and its copy advanced through the production list to N = 31.
+// The S23 store of each base, and its copy advanced through the production list to N = 32.
 struct V26Stores : ReaderStores {
     std::array<Owned, base_count> v26;
+    std::array<MigrationResult, base_count> reports;
     V26Stores() {
         build_a();
         build_g();
@@ -49,7 +50,7 @@ struct V26Stores : ReaderStores {
             SqliteWriter writer;
             require(writer.open(v26[base]->path(), s3::setup_profile) == StorageError::none,
                     "Open S23 for the production advance");
-            s3::expect_current(s35::advance(writer), 31, 8);
+            reports[base] = s35::advance(writer);
             s3::shutdown_writer(writer);
         }
     }
@@ -127,25 +128,41 @@ class Acct012ReaderControlsTests final : public QObject {
     void cleanupTestCase() { stores_.reset(); }
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
+    void fullAdvance() {
+        check([&] {
+            for (const auto &report : stores_->reports)
+                s3::expect_current(report, 32, 9);
+        });
+    }
+
     void readerUpgradeControl_data() {
         QTest::addColumn<int>("row");
-        for (int i = 0; i < int(std::size(routed_rows)); ++i)
-            QTest::newRow(
-                (std::string(routed_rows[i].first) + ": " + routed_rows[i].second).c_str())
-                << i;
+        QTest::addColumn<bool>("via31");
+        for (bool via : {false, true})
+            for (int i = 0; i < int(std::size(routed_rows)); ++i)
+                QTest::newRow((std::string(via ? "v31 " : "v23 ") + routed_rows[i].first + ": " +
+                               routed_rows[i].second)
+                                  .c_str())
+                    << i << via;
     }
 
     // Control: the reader's normal entry on the store advanced to N gives its reviewed result
     // and leaves a read-only entry's file unchanged.
     void readerUpgradeControl() {
         QFETCH(int, row);
+        QFETCH(bool, via31);
         check([&] {
             require(stores_ != nullptr, "The populated stores were built");
             const auto name = routed_rows[row].second;
             const auto entry = std::ranges::find_if(
                 stores_->entries, [&](const ReaderEntry &e) { return e.name == QByteArray(name); });
             require(entry != stores_->entries.end(), "The STORAGE-036 entry exists");
-            const auto file = copy_of(*stores_->v26[entry->base]);
+            const auto file = copy_of(via31 ? *stores_->stores[entry->base].at(st::S23)
+                                            : *stores_->v26[entry->base]);
+            if (via31)
+                scene_v32::upgrade(*file);
+            else
+                s3::expect_current(stores_->reports[entry->base], 32, 9);
             const auto before = file->seal();
             SqliteWriter writer;
             require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
@@ -178,6 +195,13 @@ class Acct012ReaderControlsTests final : public QObject {
             require(stores_ != nullptr, "The populated stores were built");
             const auto s23 = stores_->read(*stores_->stores[base_f1].at(st::S23), carrier);
             const auto v26 = stores_->read(*stores_->v26[base_f1], carrier);
+            auto via = copy_of(*stores_->stores[base_f1].at(st::S23));
+            scene_v32::upgrade(*via);
+            const auto next = stores_->read(*via, carrier);
+            require(next.current == v26.current && next.support == v26.support &&
+                        next.plan == v26.plan && next.intent == v26.intent &&
+                        next.snapshot == v26.snapshot,
+                    "Carrier matches both routes");
             switch (carrier) {
             case 0:
                 require(s23.current && legacy(s23.current->state.conditions),
