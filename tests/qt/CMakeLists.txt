@@ -82,16 +82,12 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     target_compile_definitions(desktop_modifier_tests PRIVATE
         SUBATHON_DESKTOP_MODIFIER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/modifier")
 
-    option(SUBATHON_BUILD_DESKTOP_RULE_BASELINE
-        "Build the fixture-backed desktop rule tests baseline" OFF)
-    if(SUBATHON_BUILD_DESKTOP_RULE_BASELINE)
-        subathon_add_qt_suite(desktop_rule_tests
-            NAME desktop-rule.models SOURCES desktop_rule_tests.cpp
-            LIBRARIES subathon_desktop_client
-            LABELS "desktop-rule;intentional-red;acceptance;qt;desktop")
-        target_compile_definitions(desktop_rule_tests PRIVATE
-            SUBATHON_DESKTOP_RULE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/rule")
-    endif()
+    subathon_add_qt_suite(desktop_rule_tests
+        NAME desktop-rule.models SOURCES desktop_rule_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-rule;acceptance;qt;desktop")
+    target_compile_definitions(desktop_rule_tests PRIVATE
+        SUBATHON_DESKTOP_RULE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/rule")
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
