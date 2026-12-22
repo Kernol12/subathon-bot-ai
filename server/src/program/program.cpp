@@ -67,6 +67,13 @@ std::optional<detail::LiveUnavailable> Program::unavailable() const {
     return clock_->unavailable();
 }
 
+std::optional<std::int64_t> Program::sample_utc_ms() const {
+    const auto result = sampler_.sample();
+    if (const auto *sample = std::get_if<ReferenceClockSample>(&result))
+        return sample->utc_ms;
+    return std::nullopt;
+}
+
 std::variant<detail::LiveCut, detail::LiveUnavailable>
 Program::project(const ApplicationStateSnapshot &head) {
     if (!clock_)
