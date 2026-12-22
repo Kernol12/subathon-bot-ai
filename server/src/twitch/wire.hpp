@@ -80,10 +80,11 @@ enum class Field : std::uint8_t { body, client_id, user_id, login, scopes, expir
 // The expectation for one validate reply.
 struct Expectation {
     std::string client_id;
-    // user_id and login: null (an app-token probe), the stored value, or any 1-256 bytes.
+    // Setup (null with any_scopes) allows user_id and login to be absent or null.
+    // User tokens require both strings and, for stored grants, the stored user_id.
     enum class Identity { null, stored, any } identity{Identity::any};
     std::string stored_user_id;
-    // scopes: setup accepts any String[] (§4 Probe step 2); otherwise an exact set.
+    // scopes: setup requires a String[] or JSON null (§4 Probe step 2); otherwise an exact set.
     bool any_scopes = false;
     ScopeSet scopes;
 };
