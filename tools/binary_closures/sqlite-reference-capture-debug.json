@@ -441,6 +441,8 @@
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_4_progress": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_4_refund": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_4_twitch": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_overlay_484_grants": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_overlay_484_upgrade": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_writer_profile_889_intake": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_writer_profile_889_writer_profile": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a_2a/server_api_009a_2a": "qt-sql-test",

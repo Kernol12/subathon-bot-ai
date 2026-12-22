@@ -9,7 +9,15 @@ namespace subathon::server::overlay {
 class Console final {
   public:
     using Issue = std::function<void(Projection, Deliver)>;
-    Console(QString, uid_t, std::string, Issue) {}
-    bool listen() { return false; }
+    Console(QString, uid_t, std::string, Issue);
+    ~Console();
+    bool listen();
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };
+
+inline constexpr auto socket_name = "overlay.sock";
+int run_client(const QString &, Projection);
 } // namespace subathon::server::overlay

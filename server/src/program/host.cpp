@@ -9,6 +9,7 @@
 #include "identity_store.hpp"
 #include "logout_route.hpp"
 #include "milestone_read.hpp"
+#include "overlay_console.hpp"
 #include "protected_post.hpp"
 #include "public_reply.hpp"
 #include "session_host.hpp"
@@ -315,7 +316,8 @@ struct Serving::Impl {
     std::optional<ah::ListenerEndpoints> endpoints;
     std::vector<std::string> advertised;
 
-    // Destroyed in reverse: console, signals, AuthHost and its parts, then the Host.
+    std::unique_ptr<overlay::Grants> grants;
+    // Destroyed in reverse: consoles, signals, AuthHost and its parts, then the Host.
     std::unique_ptr<ah::Host> host;
     std::unique_ptr<session_clock::HostClock> clock; // SESSION-009: the stages' current UTC
     std::shared_ptr<identity::SqlIdentityProducers> producers;
@@ -326,6 +328,7 @@ struct Serving::Impl {
     std::unique_ptr<auth::AuthHost> auth;
     std::unique_ptr<ah::StopSignalBridge> signals;
     std::unique_ptr<identity::ConsoleAdapter> console;
+    std::unique_ptr<overlay::Console> links;
 
     std::optional<ah::ListenerEndpoints> listening() const {
         std::lock_guard lock(endpoints_mutex);
@@ -341,6 +344,7 @@ struct Serving::Impl {
     void grant(std::string_view token_hex);
     // Tears down the composition after a refusal: no listener, no console.
     void discard() {
+        links.reset();
         console.reset();
         signals.reset();
         auth.reset();
@@ -545,6 +549,21 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     timer->file = &bound.configuration;
     timer->session_clock = i.grant_clock.get();
     i.timer = timer.get();
+    // The same SESSION-009 Linux monitor as other program work outside Host stages.
+    overlay::Clock utc = [clock = i.grant_clock](SqliteWorkContext &) -> std::optional<std::int64_t> {
+        if (clock) {
+            const auto now = clock->sample_current();
+            if (const auto *sample = std::get_if<SessionClockSample>(&now))
+                return sample->now_utc_ms;
+        }
+        return {};
+    };
+    i.grants = std::make_unique<overlay::Grants>(
+        bound.installation,
+        [&program = bound.program](auto work, auto complete) {
+            return program.enqueue(std::move(work), std::move(complete));
+        },
+        overlay::Sources{std::move(utc)});
     i.host = std::make_unique<ah::Host>(
         std::move(options), std::move(std::get<std::unique_ptr<ah::Transport>>(transport)),
         std::move(timer), ah::ProductionStore{bound.writer, [&i](std::function<void()> drained) {
@@ -600,7 +619,18 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     i.console = std::make_unique<identity::ConsoleAdapter>(
         *i.auth, *i.issuer,
         identity::ConsoleOptions{QDir(i.runtime).filePath(console_socket_name), geteuid()});
-    if (!i.console->listen())
+    i.links = std::make_unique<overlay::Console>(
+        QDir(i.runtime).filePath(overlay::socket_name), geteuid(),
+        d.edge && d.edge->facts.origin == d.origin ? d.origin : std::string{},
+        [&i](overlay::Projection p, overlay::Deliver deliver) {
+            if (i.host->inspect().state != ah::State::serving)
+                return deliver({});
+            i.grants->issue(p, [&i, deliver = std::move(deliver)](std::string_view token) {
+                if (i.links && i.host->inspect().state == ah::State::serving)
+                    deliver(token);
+            });
+        });
+    if (!i.console->listen() || !i.links->listen())
         return refuse(Serve::console_unavailable, "console.unavailable");
     if (d.stop_on_signal) { // 1464.4: on the Qt main thread before any framework thread
         i.signals = std::make_unique<ah::StopSignalBridge>(*i.host);
@@ -618,6 +648,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
 
 void Serving::stop(std::function<void()> drained) {
     auto &i = *impl_;
+    i.links.reset();
     i.console.reset();
     if (!i.host) {
         if (i.drain)

@@ -41,11 +41,14 @@ class Verifier {
 // One completion per request, synchronous unavailable on refused admission.
 class Grants final : public Verifier {
   public:
-    Grants(std::string, Submit, Sources) {}
-    Prepared prepare(Projection, std::string_view) const override { return Answer::unavailable; }
-    void check(Projection, const Presentation &, Reply reply) override {
-        reply(Answer::unavailable);
-    }
-    void issue(Projection, Deliver deliver) { deliver({}); }
+    Grants(std::string, Submit, Sources);
+    Prepared prepare(Projection, std::string_view) const override;
+    void check(Projection, const Presentation &, Reply) override;
+    void issue(Projection, Deliver);
+
+  private:
+    std::string installation_;
+    Submit submit_;
+    Sources sources_;
 };
 } // namespace subathon::server::overlay

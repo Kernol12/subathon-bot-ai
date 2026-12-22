@@ -12,6 +12,8 @@
 //   `edge.edge`, one elapsed source (the Host's). Without `edge` the network AUTH routes are not
 //   installed (Q2 = A, loopback only) and done reports serving with reason "auth.unavailable".
 // - M4 console (ConsoleAdapter) on `<runtime directory>/identity-console.sock`, owner-only.
+// - Owner-only overlay.sock issues grants on the program writer with a verified edge origin.
+//   The installation-bound verifier lives through writer drain. No overlay read route yet.
 // - One-time owner grant (ES A, Q3 = A): a committed owner login while no T5 provisioning record
 //   exists enqueues one provision_owner_permissions work on the same writer before the login
 //   reply is handed on; the token is borrowed only for its digest and never kept or logged.

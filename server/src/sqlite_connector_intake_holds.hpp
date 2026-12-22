@@ -9,7 +9,7 @@
 
 namespace subathon::server::connector_intake::holds {
 
-// CD-4: v28 adds the two tables. The v29 and v30 entries keep both.
+// CD-4: v28 adds the two tables. The v29, v30 and v31 entries keep both.
 // Accept these exact verified heads only.
 [[nodiscard]] bool available(const SqliteWorkSession &);
 

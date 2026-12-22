@@ -386,10 +386,11 @@ StageOutcome SqliteGrantStore::stage_management(std::span<const SlotGuard> guard
     // The caller blocks until completion, so the spans and `session_unit` outlive the unit.
     auto work = [&state, pending, guards, writes, session_unit, row](SqliteWorkContext unit) {
         const auto session = unit.begin();
-        // Step 1: v29 adds the audit relation and v30 retains it. On any other head
+        // Step 1: v29 adds the audit relation and v30 and v31 retain it. On any other head
         // roll back before the first statement (963.4).
         if (!server::detail::CatalogWriterAccess::verified_v29(session) &&
-            !server::detail::CatalogWriterAccess::verified_v30(session)) {
+            !server::detail::CatalogWriterAccess::verified_v30(session) &&
+            !server::detail::CatalogWriterAccess::verified_v31(session)) {
             session.rollback();
             return QVariant(1);
         }
