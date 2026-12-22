@@ -108,51 +108,32 @@ MigrationLimits limits_of(const MigrationManifest &manifest) {
     return limits;
 }
 
-// §5: each field is the maximum over admitted heads h ({23} plus each entry) of the charge of
-// the runner's read schedule: one inspection at h, each entry above h (statements, one schema
-// read, one append), then one inspection at N.
+// §5 (K21): inspect at the start and end only. Starting at v23 runs every entry's
+// statements and history append. Entries are additive, so two inspections at N
+// give the largest row and value-byte charges.
 SuccessorAllowance allowance_of(const MigrationManifest &manifest, const QList<QByteArray> &hashes,
                                 qint32 first_head) {
-    const auto n = static_cast<qint32>(manifest.steps.size());
-    const auto step = [&](qint32 v) -> const MigrationStep & { return manifest.steps[v - 1]; };
-    const auto projection = [&](qint32 v) { return step(v).expected_schema.size(); };
-    const auto schema_bytes = [&](qint32 v) {
-        qsizetype bytes = 0;
-        for (const auto &o : step(v).expected_schema)
-            add_size(bytes,
-                     schema_row + 2 * (utf8_size(o.type) + utf8_size(o.name) +
-                                       utf8_size(o.table_name) + (o.sql ? utf8_size(*o.sql) : 0)));
-        return bytes;
-    };
-    const auto inspection_bytes = [&](qint32 h) {
-        qsizetype bytes = encoding_row + schema_bytes(h) + header_row + integrity_row;
-        for (qint32 v = 1; v <= h; ++v)
-            add_size(bytes, history_row + 2 * utf8_size(step(v).id));
-        return bytes;
-    };
-
-    SuccessorAllowance allowance{0, inspection_width(manifest, hashes), 0, 0};
-    for (qint32 v = first_head + 1; v <= n; ++v) {
-        for (const auto &sql : step(v).sql)
+    const auto &projection = manifest.steps.back().expected_schema;
+    SuccessorAllowance allowance{2 * inspection_statements, inspection_width(manifest, hashes),
+                                 2 * (projection.size() + manifest.steps.size() + 3), 0};
+    qsizetype bytes = encoding_row + header_row + integrity_row;
+    for (const auto &step : manifest.steps) {
+        add_size(bytes, history_row + 2 * utf8_size(step.id));
+        if (step.version <= first_head)
+            continue;
+        add_size(allowance.statements, step.sql.size() + 1);
+        for (const auto &sql : step.sql)
             allowance.statement_utf8_bytes =
                 std::max(allowance.statement_utf8_bytes, utf8_size(sql));
         allowance.statement_utf8_bytes =
-            std::max(allowance.statement_utf8_bytes, append_width(step(v)));
+            std::max(allowance.statement_utf8_bytes, append_width(step));
     }
-    const auto final_bytes = inspection_bytes(n);
-    for (qint32 h = first_head; h <= n; ++h) {
-        qsizetype statements = 2 * inspection_statements;
-        qsizetype rows = (projection(h) + h + 3) + (projection(n) + n + 3);
-        qsizetype bytes = inspection_bytes(h) + final_bytes;
-        for (qint32 v = h + 1; v <= n; ++v) {
-            statements += step(v).sql.size() + 2;
-            rows += projection(v);
-            add_size(bytes, schema_bytes(v));
-        }
-        allowance.statements = std::max(allowance.statements, statements);
-        allowance.result_rows = std::max(allowance.result_rows, rows);
-        allowance.result_value_bytes = std::max(allowance.result_value_bytes, bytes);
-    }
+    for (const auto &o : projection)
+        add_size(bytes,
+                 schema_row + 2 * (utf8_size(o.type) + utf8_size(o.name) + utf8_size(o.table_name) +
+                                   (o.sql ? utf8_size(*o.sql) : 0)));
+    allowance.result_value_bytes = bytes;
+    add_size(allowance.result_value_bytes, bytes);
     return allowance;
 }
 

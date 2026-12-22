@@ -550,6 +550,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/server_storage_021_stage1_negative": "qt-sql",
     "build/sqlite-reference-capture-debug/tests/qt/server_storage_021_typed_copy": "qt-sql",
     "build/sqlite-reference-capture-debug/tests/qt/server_storage_035_fixture": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/server_storage_035_mismatch": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_storage_035_suite": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_storage_036_readers": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/server_storage_047_latch": "qt-sql-test",

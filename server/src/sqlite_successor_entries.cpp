@@ -522,10 +522,12 @@ const SuccessorCatalog &production_catalog() noexcept {
         {overlay_v31_identity.version, overlay_v31_identity.id, v31_statements, p31,
          overlay_v31_identity.step_sha256_hex,
          "0622d6c4314bb08520e90ba9e2fa50c8174af2e7ba532e61f25460d1703e4656"}};
+    // K21: 12 inspection statements plus 37 DDL statements and 8 appends from v23.
+    // Two inspections at v31 each return 409 rows and 438,240 value bytes.
     // FS6: 4 + 3 + (182 + 31) + 6 statements, width 8,804 (v6), 2 + (375 + 31 + 3)
     // rows and 23 + 438,240 value bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{31, 55, 375, 3'583'515}, {65, 3'564, 3'543, 4'057'382}},
+                                          {{31, 55, 375, 3'583'515}, {57, 3'564, 818, 876'480}},
                                           SuccessorAllowance{226, 8'804, 411, 438'263}};
     return catalog;
 }

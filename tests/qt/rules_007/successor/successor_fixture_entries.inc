@@ -84,27 +84,21 @@ MigrationLimits fixture_limits(const MigrationManifest &manifest) {
     return limits;
 }
 
-// §5: the maximum over admitted heads h of one inspection at h, each entry above h
-// (statements, one schema read, one append), then one inspection at N. The inspection width
-// is the shipped schema query's 187 bytes (§5, E01).
+// §5 (K21): all statements and appends from v23, two inspections at N for rows
+// and value bytes. The schema query sets the 187-byte width floor.
 SuccessorAllowance fixture_allowance(const MigrationManifest &manifest, qint32 first_head) {
     const auto n = static_cast<qint32>(manifest.steps.size());
     const auto step = [&](qint32 v) -> const MigrationStep & { return manifest.steps[v - 1]; };
-    const auto schema_bytes = [&](qint32 v) {
-        qsizetype bytes = 0;
-        for (const auto &o : step(v).expected_schema)
-            bytes += 112 + 2 * (fixture_utf8(o.type) + fixture_utf8(o.name) +
-                                fixture_utf8(o.table_name) + (o.sql ? fixture_utf8(*o.sql) : 0));
-        return bytes;
-    };
-    const auto inspection_bytes = [&](qint32 h) {
-        qsizetype bytes = 13 + schema_bytes(h) + 116 + 10;
-        for (qint32 v = 1; v <= h; ++v)
-            bytes += 103 + 2 * fixture_utf8(step(v).id);
-        return bytes;
-    };
-    SuccessorAllowance allowance{0, 187, 0, 0};
+    const auto &projection = step(n).expected_schema;
+    qsizetype bytes = 13 + 116 + 10;
+    for (const auto &o : projection)
+        bytes += 112 + 2 * (fixture_utf8(o.type) + fixture_utf8(o.name) +
+                            fixture_utf8(o.table_name) + (o.sql ? fixture_utf8(*o.sql) : 0));
+    for (const auto &entry : manifest.steps)
+        bytes += 103 + 2 * fixture_utf8(entry.id);
+    SuccessorAllowance allowance{12, 187, 2 * (projection.size() + n + 3), 2 * bytes};
     for (qint32 v = first_head + 1; v <= n; ++v) {
+        allowance.statements += step(v).sql.size() + 1;
         for (const auto &sql : step(v).sql)
             allowance.statement_utf8_bytes =
                 std::max(allowance.statement_utf8_bytes, fixture_utf8(sql));
@@ -116,20 +110,6 @@ SuccessorAllowance fixture_allowance(const MigrationManifest &manifest, qint32 f
                                QStringLiteral("',X'") + QString(64, u'0') + QStringLiteral("')");
         allowance.statement_utf8_bytes =
             std::max(allowance.statement_utf8_bytes, fixture_utf8(append));
-    }
-    for (qint32 h = first_head; h <= n; ++h) {
-        const auto projection = [&](qint32 v) { return step(v).expected_schema.size(); };
-        qsizetype statements = 12;
-        qsizetype rows = (projection(h) + h + 3) + (projection(n) + n + 3);
-        qsizetype bytes = inspection_bytes(h) + inspection_bytes(n);
-        for (qint32 v = h + 1; v <= n; ++v) {
-            statements += step(v).sql.size() + 2;
-            rows += projection(v);
-            bytes += schema_bytes(v);
-        }
-        allowance.statements = std::max(allowance.statements, statements);
-        allowance.result_rows = std::max(allowance.result_rows, rows);
-        allowance.result_value_bytes = std::max(allowance.result_value_bytes, bytes);
     }
     return allowance;
 }

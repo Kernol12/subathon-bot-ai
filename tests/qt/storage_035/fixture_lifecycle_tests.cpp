@@ -39,10 +39,10 @@ using namespace storage_035_fixture;
 using sd::testing::FakeOps02UpdateHoldIssuer;
 using Reading = sd::SuccessorMeterReading;
 
-// E17: remaining = allowance - schedule (derive_b.py, fixture list per head). At h = 23 the
-// sealed allowance is spent exactly; at h = 24 {19 - 16, 1,237 - 944, 1,396,174 - 1,049,829}.
-constexpr Reading left_at_23{0, 0, 0, 0, 197};
-constexpr Reading left_at_24{3, 0, 293, 346'345, 197};
+// E17 (K21): allowance minus schedule. Statements peak at 23, rows and bytes at 25.
+constexpr Reading left_at_23{0, 0, 5, 1'420, 197};
+constexpr Reading left_at_24{2, 0, 3, 921, 197};
+constexpr Reading left_at_25{5, 0, 0, 0, 197};
 constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
 const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
 
@@ -370,7 +370,8 @@ class Storage035FixtureLifecycleTests final : public QObject {
             const auto s = store(25);
             std::optional<Reading> reading;
             s3::expect_current(advance(s->writer, [&reading](auto r) { reading = r; }), 25, 0);
-            require(reading && reading->statement_utf8_bytes == 197, "Sealed width 197");
+            require(reading && *reading == left_at_25,
+                    "E17 at N: only five statements left, width 197");
             require(head(s->writer) == 25, "The writer stays open at v25");
             s3::expect_rows(history(s->writer), history_to(25), "Verify-only appends nothing");
             (void)s3::owner_pragmas(s->writer, probe_batch);
@@ -701,8 +702,8 @@ class Storage035FixtureLifecycleTests final : public QObject {
             s3::expect_rows(history(s->writer).mid(24), history_to(25).mid(24),
                             "Row 25 reads back with the raw ID byte for byte");
             const auto &list = sd::sqlite_successor_catalog();
-            const sd::SuccessorCatalog raw_width{
-                list.entries, {list.sealed.migration, {19, 195, 1'237, 1'396'174}}};
+            const sd::SuccessorCatalog raw_width{list.entries,
+                                                 {list.sealed.migration, {17, 195, 650, 703'152}}};
             const auto refused = sd::compile_successor_catalog(raw_width);
             const auto *reason = std::get_if<MigrationReason>(&refused);
             require(reason && *reason == MigrationReason::invalid_manifest,

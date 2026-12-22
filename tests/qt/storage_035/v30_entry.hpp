@@ -12,10 +12,10 @@ inline constexpr std::string_view digest =
     "1a3336d1d6dbf373319fb95d323f3837a3a0fa89ccdeee5db07549f40cf9dcad";
 inline constexpr std::string_view prefix =
     "bb718a1ce6c1f9633c7c149c247a4829ccf820deb34be75f7075686b49fbbe17";
-// §4 adds 194101 projection bytes and 1107 statement bytes. §5 adds
-// 371 schema rows and six inspection rows. FS6 executes 180 DDL statements.
+// §4 adds 194101 projection bytes and 1107 statement bytes. §5 charges
+// two inspections of 404 rows at v30. FS6 executes 180 DDL statements.
 inline constexpr sd::SealedSuccessorLimits seal{{30, 55, 371, 3'386'526},
-                                                {61, 3'564, 3'163, 3'620'295}};
+                                                {54, 3'564, 808, 869'010}};
 inline constexpr sd::SuccessorAllowance fresh{223, 8'804, 406, 434'528};
 inline constexpr qsizetype objects = 5;
 inline constexpr std::string_view table = "subathon_rule_intake";
