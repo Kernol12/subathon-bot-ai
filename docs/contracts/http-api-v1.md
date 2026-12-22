@@ -100,7 +100,7 @@ Failures use the closed CommonFailure body (≤1024 UTF-8 bytes), restricted per
 | --- | --- | --- | --- |
 | 400 | InvalidRequestFailure | invalid_encoding, invalid_json, invalid_primitive | Encoding, JSON, primitive, query, conditional or correlation errors |
 | 401 | NotAuthorizedFailure | not_authorized | Account credential missing, malformed, duplicate, mixed, or not a current session (§4.1) |
-| 403 | NotAuthorizedFailure | not_authorized | Public Origin/marker refusal; account Origin/CSRF refusal; fresh authentication required; permission denied (§4.1); every local login refusal (#585 RC13, 973.3 Q1) |
+| 403 | NotAuthorizedFailure | not_authorized | Public Origin/marker refusal; account Origin/CSRF refusal; fresh authentication required; permission denied (§4.1); every local login refusal (#585 RC13, 973.3 Q1) and overlay credential refusal (#982) |
 | 404, 405, 406, 415 | InvalidPrimitiveFailure | invalid_primitive | Route, method, Accept, Content-Type/Encoding |
 | 409 (negotiate) | IncompatibleVersionFailure | incompatible_version | No mutual version |
 | 409 (command) | ConflictFailure | conflict | The owning family's conflict, such as a stale expected revision |
@@ -160,7 +160,8 @@ permission rows cover the raw permission results only.
   §3, session-transport-v1 l.473–475). No route sets a cookie. Browser sign-in,
   cookie deletion and fresh re-authentication go to #973's follow-up. 401 and 403
   bodies do not distinguish expired, revoked, unknown or denied. Viewer and overlay
-  link credentials are not account credentials (gap C1, #982 and #984).
+  link credentials are separate from accounts. Decision 982.1 settles C1 for
+  overlays. Viewer links remain open under #984.
 
 ## 5. Command conventions
 
@@ -274,7 +275,7 @@ and imports §§1–6 unchanged.
 | Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989) | None merged | mvp |
 | Guided setup and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | mvp |
 | Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | mvp |
-| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982) | Scene schemas below; [scene-document](scene-document-v1.md) | mvp |
+| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer and progress. Published scenes and assets remain open under the scene schemas below and [scene-document](scene-document-v1.md) | mvp |
 | Scene drafts, assets, publishing | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below; [scene-assets-packages](scene-assets-packages-v1.md) | after-mvp |
 | Viewer pages, links, statistics, exports | §13 | [#984](https://github.com/Kernol12/subathon-bot-ai/issues/984) | None merged | after-mvp |
 | Chat commands and delivery review | §10 | [#985](https://github.com/Kernol12/subathon-bot-ai/issues/985) | None merged | mvp |
@@ -301,9 +302,9 @@ Required surfaces that are not api.v1 HTTP families:
 | Live state and resynchronization | §2 | CONTRACT-007 [#159](https://github.com/Kernol12/subathon-bot-ai/issues/159) | Separately versioned WebSocket schemas |
 | Static web asset delivery | §2 | #284 (overlay pages); #461, #984 later | Not a JSON route; served under §6 Supported combinations |
 
-Gap C1 is recorded on #982 and #984: the specification does not say how overlay
-and viewer link credentials travel, and AUTH-12 keeps only account session tokens
-out of URLs. It is decided when those tasks start.
+Gap C1 is decided for overlays (982.1). Each page sends its fragment credential
+as a Bearer header on its own GET. Viewer link transport remains open under #984.
+AUTH-12 keeps account session tokens out of URLs.
 
 ## 9. What this revision does not establish
 

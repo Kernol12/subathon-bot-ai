@@ -236,6 +236,100 @@
         }
       }
     },
+    "/api/v1/overlay/timer": {
+      "get": {
+        "operationId": "readOverlayTimer",
+        "summary": "Read TimerLifecycleState with the timer overlay link",
+        "description": "See http-api-overlay-reads-v1. Only the current timer grant permits this GET. Optional single matching Origin and optional single marker 1. No account cookie or CORS.",
+        "security": [{"OverlayGrant": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "responses": {
+          "200": {
+            "description": "One coherent committed observation; ready with null values before the first Start. No revision, debt, cap or hard end.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/TimerLifecycleState"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {
+            "description": "Only GET is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowGet"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/overlay/progress": {
+      "get": {
+        "operationId": "readOverlayProgress",
+        "summary": "Read MilestoneProgress with the progress overlay link",
+        "description": "See http-api-overlay-reads-v1. Only the current progress grant permits this GET. Optional single matching Origin and optional single marker 1. No account cookie or CORS.",
+        "security": [{"OverlayGrant": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "responses": {
+          "200": {
+            "description": "One coherent committed observation projected through advance_milestone_progression unchanged. No partial body, invented zero or shortened list.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/MilestoneProgress"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {
+            "description": "Only GET is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowGet"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
     "/api/v1/timer/start": {
       "post": {
         "operationId": "startTimer",
@@ -1256,7 +1350,7 @@
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequestFailure"}}}
       },
       "Forbidden": {
-        "description": "403: public Origin/marker refusal or local login denial (http-api-login-v1). Account authorization results belong to http-api-v1 revision 2 (K2).",
+        "description": "403: overlay grant or guard refusal, public Origin/marker refusal or local login denial (http-api-login-v1). Account authorization results belong to http-api-v1 revision 2 (K2).",
         "headers": {
           "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
@@ -1373,6 +1467,11 @@
       }
     },
     "securitySchemes": {
+      "OverlayGrant": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "One Authorization field with the page fragment token (ov1. and 64 lowercase hex digits). Bound to this installation and projection. Replacement revokes the old token. Never an account session."
+      },
       "DesktopAccountSession": {
         "type": "http",
         "scheme": "bearer",
