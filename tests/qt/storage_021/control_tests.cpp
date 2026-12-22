@@ -494,7 +494,7 @@ void forged_head(Fixture &f) {
 void runner_entries(Fixture &f, bool via31) {
     if (via31) {
         seed_owning_ports(f);
-        commit_and_stop_v23(f);
+        commit_and_stop_v23(f, 131); // 128 donor revisions plus three revisions of plan P.
         v32::upgrade(f.file);
     } else
         build_head24(f);
@@ -547,7 +547,7 @@ void runner_entries(Fixture &f, bool via31) {
 void clock_and_private(Fixture &f, bool via31) {
     if (via31) {
         seed_owning_ports(f);
-        commit_and_stop_v23(f);
+        commit_and_stop_v23(f, 131);
         v32::upgrade(f.file);
     } else
         build_head24(f);
@@ -589,7 +589,7 @@ void exact_ports(Fixture &f, bool via31) {
     seed_owning_ports(f);
     if (via31) {
 
-        commit_and_stop_v23(f);
+        commit_and_stop_v23(f, 131);
         v32::upgrade(f.file);
     } else
         build_head24(f);
@@ -651,7 +651,7 @@ void full_find_budget(Fixture &f) {
 void v24_controls(auto run) {
     run("v32 populated plans", [](Fixture &f) {
         seed_owning_ports(f);
-        commit_and_stop_v23(f);
+        commit_and_stop_v23(f, 131);
         v32::upgrade(f.file);
         full_find_at(f.file, "v32");
         install_exact(f.file, 2, true);
