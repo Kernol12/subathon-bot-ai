@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "intake.hpp"
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+#include "streamelements_observer.hpp"
+#endif
 #include <QPointer>
 #include <QScopeGuard>
 #include <sodium.h>
@@ -16,6 +19,9 @@ struct AstroDriver::State : QObject {
     Delivery deliver;
     a::Session session;
     std::unique_ptr<ws::Port> socket;
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+    StreamElementsObserver *observer = StreamElementsObserver::current();
+#endif
     AstroReport last{};
     std::uint64_t socketGeneration{};
     State(ProviderIO i, se::DeliveryContext c, bool r, decltype(jwt) j, Delivery d)
@@ -25,7 +31,14 @@ struct AstroDriver::State : QObject {
     void advance(a::Input input) {
         auto now = io.now();
         auto self = QPointer(this);
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+        auto effects = session.advance(input, {now.elapsed_ms, now.utc_ms});
+        if (observer)
+            observer->advance(input, session, effects, now.utc_ms);
+        for (auto &effect : effects) {
+#else
         for (auto &effect : session.advance(input, {now.elapsed_ms, now.utc_ms})) {
+#endif
             if (auto open = std::get_if<a::Open>(&effect)) {
                 ws::Command cmd = ws::Open{open->connection, a::connect_url(*open)};
                 auto erase = qScopeGuard([&] {
@@ -41,7 +54,13 @@ struct AstroDriver::State : QObject {
             else if (auto ping = std::get_if<a::Ping>(&effect))
                 socket->execute(ws::Ping{ping->connection});
             else if (auto subscribe = std::get_if<a::Subscribe>(&effect)) {
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+                bool used = false;
+#endif
                 jwt([&](auto bytes) {
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+                    used = true;
+#endif
                     ws::Command cmd =
                         ws::Send{subscribe->connection,
                                  a::subscribe_frame(*subscribe, std::as_bytes(bytes))};
@@ -49,6 +68,10 @@ struct AstroDriver::State : QObject {
                     auto erase = qScopeGuard([&] { sodium_memzero(text.data(), text.size()); });
                     socket->execute(cmd);
                 });
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+                if (observer)
+                    observer->subscribe(*subscribe, used);
+#endif
             } else if (auto frame = std::get_if<a::Deliver>(&effect)) {
                 if (!now.utc_ms) {
                     last.admission = StorageError::invalid_work;
@@ -63,14 +86,29 @@ struct AstroDriver::State : QObject {
                     deliver(std::move(copy), frame->frame, frame->connection,
                             {scope.account.toStdString(), frame->connection,
                              scope.installation.toStdString(), scope.stream.toStdString()},
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+                            session.journal(),
+                            [self, call = observer ? observer->arrival() : nullptr](auto outcome) {
+                                if (self && self->observer)
+                                    self->observer->complete(call, outcome);
+#else
                             session.journal(), [self](auto outcome) {
+#endif
                                 if (self) {
                                     self->last.terminal = std::move(outcome);
                                     ++self->last.completions;
                                 }
                             });
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+                if (observer)
+                    observer->admission(*last.admission);
+#endif
             }
         }
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+        if (observer)
+            observer->state(session, bool(jwt));
+#endif
         io.schedule(session.next_deadline_ms(), [self, generation = socketGeneration] {
             if (self && self->socket && self->socketGeneration == generation)
                 self->advance(a::Tick{});
