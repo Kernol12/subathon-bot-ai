@@ -1,13 +1,7 @@
-# HTTP API — v1, revision 9
+# HTTP API — v1, revision 10
 
-CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), Tier A, contract stage. Revision 1 (#987): K1, K3.
-Revision 2 (#995): K2 (§4.1). Revision 3 (#999): the K4 rows in §6 and §8 only. Revision 5 (#284, decision 284.1):
-§6 "Supported combinations", the §8 static web asset row and one §1 sentence. Revision 6 (#988, decision 988.1):
-the §6 `api.timer-lifecycle.v1` row and the §8 timer lifecycle row. Revision 7 (#974, decision 974.1): the §4 503
-row, the §6 `api.owner-setup.v1` row and the §8 owner setup row. Decisions 158.1–158.3. Identity `subathon.http-api.v1`.
-Revision 8 (#977, decision 977.4 point 9): the §8 console Twitch row under "Required surfaces that are not api.v1 HTTP families".
-Revision 9 (#973, decision 973.3) corrects §4.1 to allow the desktop login success body (C1) and the §4
-403 and 503 rows for local login and unavailable paths (C2). It adds the §6 `api.login.v1` row and updates §8.
+CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
+Revision 10 (#982, decision 982.3) adds overlay reads in §§4 and 8. See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
