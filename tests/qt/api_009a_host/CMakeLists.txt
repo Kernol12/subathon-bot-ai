@@ -249,3 +249,27 @@ if(SUBATHON_BUILD_OVERLAY_CONSOLE_484_HOST_TESTS)
             ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
     endforeach()
 endif()
+
+# #982. E01 runs in the web job. Each remaining example owns one native lifetime.
+if(SUBATHON_BUILD_API_982_HOST_TESTS)
+    set(target server_api_009a_host_overlay_read)
+    add_executable(${target} overlay_read_tests.cpp)
+    add_dependencies(${target} subathon_server)
+    set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(subathon_server_host PRIVATE SUBATHON_OVERLAY_READ_PROBE)
+    target_compile_definitions(${target} PRIVATE SUBATHON_OVERLAY_READ_PROBE
+        $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+        MILESTONE_EXAMPLES="${PROJECT_SOURCE_DIR}/schemas/http/api-v1/examples")
+    target_link_libraries(${target} PRIVATE Qt6::Network subathon_clock_start_checkpoint
+        subathon_keyed_recovery_store subathon_combined_permissions
+        $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+    subathon_target_options(${target})
+    foreach(row E02 E03 E04 E05 E06 E07 E08 E09 E10 E11 E12 E13 E14 E15 E16 E17
+            E18 E19 E20 E21 E22 E23 E24)
+        add_test(NAME api-982-host.${row} COMMAND ${target} ${row})
+        set_tests_properties(api-982-host.${row} PROPERTIES
+            LABELS "api-982-host;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()

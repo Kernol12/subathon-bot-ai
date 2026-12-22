@@ -14,8 +14,8 @@ const L02 =
 const M02 =
   '{"track_ref":"74","score_micro_points":"1500000000","milestones":[{"milestone_ref":"61","target_micro_points":"1000000000"},{"milestone_ref":"62","target_micro_points":"2000000000"}],"completed_count":"1","deficit_micro_points":"0","remaining_micro_points":"500000000","interval":{"earned_micro_points":"500000000","span_micro_points":"1000000000"}}';
 const pages = {
-  timer: { file: 'output/timer.html', read: '/api/v1/timer', body: L02 },
-  progress: { file: 'output/progress.html', read: '/api/v1/milestones/progress', body: M02 },
+  timer: { file: 'output/timer.html', read: '/api/v1/overlay/timer', body: L02 },
+  progress: { file: 'output/progress.html', read: '/api/v1/overlay/progress', body: M02 },
 };
 
 // Opens one built page with the fake clock paused (it moves only through runFor) and
@@ -136,8 +136,8 @@ test('C03 a redirect is unavailable at once and is never followed', async ({ pag
   await expect(page.locator('#digits')).toHaveText('');
   expect(requests.map((r) => [r.resourceType(), r.url()])).toStrictEqual([
     ['document', `${origin}/overlay/timer`],
-    ['fetch', `${origin}/api/v1/timer`],
-    ['fetch', `${origin}/api/v1/timer`],
+    ['fetch', `${origin}/api/v1/overlay/timer`],
+    ['fetch', `${origin}/api/v1/overlay/timer`],
   ]);
 });
 
@@ -214,7 +214,7 @@ for (const [row, hash] of [
     await expect(page.locator('#digits')).toHaveText('');
     await page.clock.runFor(3000);
     await page.waitForTimeout(200);
-    expect(after().filter((r) => r.url() === `${origin}/api/v1/timer`).length).toBe(0);
+    expect(after().filter((r) => r.url() === `${origin}/api/v1/overlay/timer`).length).toBe(0);
   });
 }
 
@@ -235,7 +235,7 @@ test('K06 after a change no request carries a credential in its URL, referer or 
   );
   expect(seen[0]).toStrictEqual({ type: 'document', url: `${origin}/overlay/timer`, referer: undefined, cookie: undefined });
   for (const request of seen.slice(1))
-    expect(request).toStrictEqual({ type: 'fetch', url: `${origin}/api/v1/timer`, referer: undefined, cookie: undefined });
+    expect(request).toStrictEqual({ type: 'fetch', url: `${origin}/api/v1/overlay/timer`, referer: undefined, cookie: undefined });
 });
 
 // K07 (R455-1, 455.2): until the reload's document arrives, the old page sends no
@@ -293,7 +293,7 @@ test('K07 timer: while the reload is held, the old page sends nothing and stays 
   await expect(page.locator('#label')).toHaveText('Running');
   expect((await page.evaluate(() => Date.now())) - start).toBeGreaterThanOrEqual(1500);
   const authorizations = await Promise.all(reads().map(async (r) => [r.url(), (await r.allHeaders())['authorization']]));
-  expect(authorizations).toStrictEqual(authorizations.map(() => [`${origin}/api/v1/timer`, 'Bearer overlay-test-credential-2']));
+  expect(authorizations).toStrictEqual(authorizations.map(() => [`${origin}/api/v1/overlay/timer`, 'Bearer overlay-test-credential-2']));
   // The end of observation: both lists are taken together once the marker is in.
   await page.evaluate(() => console.log('K07 end'));
   await expect.poll(() => shown.at(-1)).toBe('K07 end');
@@ -308,6 +308,6 @@ test('K07 timer: while the reload is held, the old page sends nothing and stays 
   expect.soft(all.filter((request) => request[3] === 'Bearer overlay-test-credential')).toStrictEqual([]);
   expect(all).toStrictEqual([
     ['document', 'GET', `${origin}/overlay/timer`, undefined],
-    ...all.slice(1).map(() => ['fetch', 'GET', `${origin}/api/v1/timer`, 'Bearer overlay-test-credential-2']),
+    ...all.slice(1).map(() => ['fetch', 'GET', `${origin}/api/v1/overlay/timer`, 'Bearer overlay-test-credential-2']),
   ]);
 });

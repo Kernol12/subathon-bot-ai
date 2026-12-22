@@ -79,7 +79,11 @@ TimerPorts::TimerPorts(Program &program, SessionLookupRequest session,
 // clock's state is taken when the read completes: entering or latched -> unavailable; a head
 // the clock has not adopted (not_started over a stored head) -> unavailable.
 void TimerPorts::read_state(std::function<void(tl::StateRead)> done) {
-    Program *p = &program_;
+    read_overlay(program_, std::move(done));
+}
+
+void TimerPorts::read_overlay(Program &program, std::function<void(tl::StateRead)> done) {
+    Program *p = &program;
     const auto admitted =
         detail::LiveClockStore::read(p->writer_, [p, done](detail::LiveReadOutcome o) {
             const auto off = p->unavailable();

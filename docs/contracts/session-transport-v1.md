@@ -391,6 +391,14 @@ or account cookie keeps its syntax check but is ignored: it is never resolved, a
 replaced or revoked. Every other Origin/marker combination is origin_or_csrf_rejected.
 Its success is the same BrowserSignInGuard result, which grants nothing.
 
+**Correction 1 (FN A, 982.3).** The fifth purpose `overlay_read` applies only to
+the two [overlay GETs](http-api-overlay-reads-v1.md). After the common limits and
+syntax checks, require GET, exactly one Authorization field and no account cookie.
+Apply the Origin and marker rules of public_pre_session above. A successful
+`BrowserSignInGuard` carries only the policy revision and grants nothing.
+Never prepare or resolve an account. The overlay adapter checks the Bearer
+credential separately and maps guard failures under the overlay contract.
+
 browser_sign_in_guard is only for an explicitly bound pre-session browser sign-in
 route and requires POST, the browser marker and matching Origin. Authorization
 is forbidden in that guard request. Zero or one existing account cookie is allowed;
