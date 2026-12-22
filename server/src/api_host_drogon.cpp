@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "api_host_internal.hpp"
 #include "auth_transport.hpp"
+#include "overlay_transport.hpp"
 #include "protected_commands.hpp"
 #include "protected_post.hpp"
 #include "public_reply.hpp"
@@ -35,6 +36,7 @@ namespace si = session_ingress;
 namespace pc = protected_commands;
 namespace at = auth_transport;
 namespace pp = protected_post;
+namespace ot = overlay_transport;
 // #264: the identity of the foundation's one HTTP listener registration, which the binding
 // compares with the deployment facts.
 constexpr session_policy::Identity http_listener = 1;
@@ -82,7 +84,8 @@ struct ConnectionRecord {
     // command route the access step gives the Host command's input instead of a reply.
     std::uint64_t access_ticket = 0;
     std::optional<pc::Access> access_reply;
-    // #560: the command route whose in-flight place this request holds. IO owner only.
+    // #560, #982: the command or overlay route whose in-flight place this request holds.
+    // IO owner only.
     std::optional<std::size_t> gate;
     // #1463: the request is on a POST command route; its admitted correlation (empty when it
     // had none) is echoed on the reply. IO owner only; reset at each request.
@@ -143,6 +146,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     std::optional<sa::Composition> composition_;
     // #560: the composed command routes, after composition_->routes, and one in-flight gate each.
     std::vector<pc::CommandRoute> commands_;
+    std::optional<ot::Ports> overlays_; // #982: GETs between the public and account routes
     std::vector<std::unique_ptr<protected_route::InFlight>> gates_;
     std::uint64_t in_flight_ = 64; // #560: the in-flight bound of each command route
     // #1463: the last `post_count_` command routes are POST routes with a bounded body
@@ -254,6 +258,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             std::uint64_t semantic = 0; // #560: method + target + 12 + H + body (RH section 4)
             std::optional<std::size_t> auth_route{}; // #1280: index into auth_routes_
             bool correlation = true;                 // #1280: the correlation field is valid
+            std::optional<std::pair<std::size_t, ot::Input>> overlay{};
             std::optional<PostRead> post{};          // #1463: a POST command route's request
         } visit{s, p};
         p.auth_correlation.clear();
@@ -264,7 +269,18 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             if (v.route_index > 3) {
                 const auto index = std::size_t(v.route_index - 4);
                 if (index >= x.s.public_routes_.size()) {
-                    const auto composed = index - x.s.public_routes_.size();
+                    auto composed = index - x.s.public_routes_.size();
+                    if (x.s.overlays_) {
+                        if (composed < ot::routes.size()) {
+                            std::string correlation;
+                            x.overlay.emplace(composed,
+                                              ot::prepare(v, ot::routes[composed].projection,
+                                                          x.s.overlays_->verifier,
+                                                          auth_correlation(v, correlation)));
+                            return;
+                        }
+                        composed -= ot::routes.size();
+                    }
                     // #1280: the AUTH routes follow the command routes; the request's
                     // correlation is read here, while the request is borrowed.
                     if (const auto first = x.s.first_auth_route(); composed >= first) {
@@ -343,12 +359,14 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             session_host::release(
                 *p.request, [&s](bh::Request &r) { return s.binding_->release(r); },
                 [&](si::Handoff h) {
-                    if (visit.protected_route || visit.auth_route)
+                    if (visit.protected_route || visit.auth_route || visit.overlay)
                         handoff.emplace(std::move(h));
                 });
         else
             p.request->release_raw();
-        if (ok(result) && visit.auth_route)
+        if (ok(result) && visit.overlay)
+            s.queue_overlay(p, visit.overlay->first, std::move(visit.overlay->second), handoff);
+        else if (ok(result) && visit.auth_route)
             s.auth_request(p, *visit.auth_route, visit.correlation, std::move(handoff));
         else if (ok(result) && visit.protected_route) {
             if (!handoff)
@@ -455,7 +473,9 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         if (method == "POST")
             return std::any_of(posts, commands_.end(), match);
         return method == "GET" &&
-               (std::any_of(composition_->routes.begin(), composition_->routes.end(),
+               ((overlays_ && std::ranges::any_of(
+                                  ot::routes, [&](const auto &r) { return r.target == target; })) ||
+                std::any_of(composition_->routes.begin(), composition_->routes.end(),
                             [&](const sa::ProtectedRoute &r) { return r.target == target; }) ||
                 std::any_of(commands_.begin(), posts, match));
     }
@@ -761,18 +781,73 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             gates_[*p.gate]->release();
         p.gate.reset();
     }
+    std::uint64_t reserve_ticket(ConnectionRecord &p) {
+        std::lock_guard lock(mutex_);
+        p.access_reply.reset();
+        return p.access_ticket = ++access_tickets_;
+    }
+
+    // #982: release has retired the borrowed fields. Keep only a refusal or the
+    // presentation admitted by this route's guard, and the captured policy pin.
+    void queue_overlay(ConnectionRecord &p, std::size_t route, ot::Input input,
+                       const std::optional<si::Handoff> &handoff) {
+        using public_reply::failure;
+        if (!handoff || !handoff->provenance.pin)
+            return respond(p, failure(503, "unavailable"));
+        const auto &pin = handoff->provenance.pin;
+        if (const auto *guard = std::get_if<AccountTransportResult>(&handoff->outcome))
+            input = ot::guarded(std::move(input), *guard, pin->reference);
+        else if (const auto *refusal = std::get_if<si::ReferenceRefusal>(&handoff->outcome)) {
+            const auto *limit = std::get_if<ot::Reply>(&input);
+            if (!limit || (limit->status != 431 && limit->status != 413))
+                input = failure(*refusal == si::ReferenceRefusal::unsupported_media ? 415 : 400,
+                                "invalid_primitive");
+        } else
+            return respond(p, failure(503, "unavailable"));
+
+        const auto gate = commands_.size() + route;
+        if (!gates_[gate]->try_acquire())
+            return respond(p, failure(503, "unavailable"));
+        p.gate = gate;
+        const auto ticket = reserve_ticket(p);
+        auto dispatch = [life = life_, record = &p, ticket, pin,
+                         input = std::move(input)]() mutable {
+            auto *s = life->target.load();
+            if (!s || s->stopping_)
+                return;
+            auto current = [life, record, ticket, pin] {
+                auto *host = life->target.load();
+                if (!host || host->stopping_ || !host->composition_->policy->is_current(pin))
+                    return false;
+                std::lock_guard lock(host->mutex_);
+                return record->live && record->access_ticket == ticket;
+            };
+            auto done = [life, record, ticket, pin](ot::Reply reply) {
+                auto *host = life->target.load();
+                if (!host || host->stopping_)
+                    return false;
+                if (!host->composition_->policy->is_current(pin))
+                    reply = failure(503, "unavailable");
+                return host->answer(*record, ticket, std::move(reply));
+            };
+            if (auto *refusal = std::get_if<ot::Reply>(&input))
+                done(std::move(*refusal));
+            else
+                s->overlays_->read(std::get<overlay::Presentation>(input), current, done);
+        };
+        if (!QMetaObject::invokeMethod(&owner_, std::move(dispatch), Qt::QueuedConnection)) {
+            release_gate(p);
+            respond(p, failure(503, "unavailable"));
+        }
+    }
+
     // #264, IO0: hands one protected request's handoff to the Qt policy owner, which runs the
     // access step and answers through `answer`. false: nothing was queued. #560: `route` past
     // the synchronous routes names a command route, whose access step gives a command. #1463:
     // with the `body` of a POST command route, whose command input then carries it.
     bool queue_access(ConnectionRecord &p, std::size_t route, si::Handoff handoff,
                       std::optional<std::vector<std::byte>> body = std::nullopt) {
-        std::uint64_t ticket = 0;
-        {
-            std::lock_guard lock(mutex_);
-            ticket = p.access_ticket = ++access_tickets_;
-            p.access_reply.reset();
-        }
+        const auto ticket = reserve_ticket(p);
         return QMetaObject::invokeMethod(
             &owner_,
             [life = life_, record = &p, ticket, route, handoff = std::move(handoff),
@@ -811,12 +886,13 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     }
     // #264, Qt owner: stores the access reply for its request's IO owner and wakes it; dropped
     // when the peer is gone or now serves another request.
-    void answer(ConnectionRecord &p, std::uint64_t ticket, pc::Access reply) {
+    bool answer(ConnectionRecord &p, std::uint64_t ticket, pc::Access reply) {
         std::lock_guard lock(mutex_);
         if (!foundation_ || !p.live || p.access_ticket != ticket || !p.wake)
-            return;
+            return false;
         p.access_reply.emplace(std::move(reply));
         (void)foundation_->post(*p.wake, bh::Intent::owner_ready);
+        return true;
     }
     static void ready(void *owner, void *context) {
         auto &s = self(owner);
@@ -946,6 +1022,11 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     static void ended(void *owner, void *context, bh::End) {
         auto &p = peer(context);
         p.request.reset();
+        if (p.gate && *p.gate >= self(owner).commands_.size()) {
+            std::lock_guard lock(self(owner).mutex_);
+            p.access_ticket = 0;
+            p.access_reply.reset();
+        }
         self(owner).release_gate(p); // #560: a request ended without its reply (560.7 O1)
         self(owner).clear_auth(p);   // #1280: no AUTH reply is written after the end
     }
@@ -1229,6 +1310,10 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             facts.routes.push_back({std::string(routes[i].target), std::string(routes[i].method),
                                     i < first ? AccountTransportPurpose::protected_access
                                               : auth_routes_[i - first].purpose});
+        if (overlays_)
+            for (std::size_t i = 0; i < ot::routes.size(); ++i)
+                facts.routes[4 + public_routes_.size() + i].purpose =
+                    AccountTransportPurpose::overlay_read;
         facts.listener = http_listener;
         return composition_->publish(*binding_, facts) != nullptr;
     }
@@ -1282,9 +1367,9 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
     }
     // #1463 (protected_post::detail::add_posts): before start, the POST command routes after
     // the command routes, each with its own in-flight gate. false: no composition, already
-    // started, POST routes already added or no input form; nothing changes.
+    // started, POST or overlay routes already added or no input form; nothing changes.
     bool add_posts(std::vector<pp::PostRoute> posts, pp::detail::EncodeInput encode) {
-        if (!composition_ || foundation_ || post_count_ || !encode)
+        if (!composition_ || foundation_ || overlays_ || post_count_ || !encode)
             return false;
         commands_.reserve(commands_.size() + posts.size());
         gates_.reserve(gates_.size() + posts.size());
@@ -1296,6 +1381,15 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
         }
         post_count_ = posts.size();
         encode_post_ = encode;
+        return true;
+    }
+    // Installed last, before startup. Its gates follow all command gates.
+    bool add_overlays(ot::Ports ports) {
+        if (!composition_ || foundation_ || overlays_ || !ports.read)
+            return false;
+        overlays_.emplace(std::move(ports));
+        for (std::size_t i = 0; i < ot::routes.size(); ++i)
+            gates_.push_back(std::make_unique<protected_route::InFlight>(in_flight_));
         return true;
     }
     ~DrogonTransport() override {
@@ -1353,6 +1447,9 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             for (const auto &r : public_routes_)
                 routes.push_back({r.method, r.target, limits_.envelope_bytes, 0, 0});
             if (composition_) { // #264: the protected GET routes, after the public ones
+                if (overlays_)
+                    for (const auto &r : ot::routes)
+                        routes.push_back({"GET", r.target, limits_.envelope_bytes, 0, 0});
                 for (const auto &r : composition_->routes)
                     routes.push_back({"GET", r.target, limits_.envelope_bytes, 0, 0});
                 // #560: then the command routes; #1463: the last post_count_ are POST routes
@@ -1611,3 +1708,10 @@ bool add_posts(api_host::Transport &transport, std::vector<PostRoute> posts, Enc
     return drogon && drogon->add_posts(std::move(posts), encode);
 }
 } // namespace subathon::server::protected_post::detail
+
+namespace subathon::server::overlay_transport {
+bool install(api_host::Transport &transport, Ports ports) {
+    auto *drogon = dynamic_cast<api_host::DrogonTransport *>(&transport);
+    return drogon && drogon->add_overlays(std::move(ports));
+}
+} // namespace subathon::server::overlay_transport

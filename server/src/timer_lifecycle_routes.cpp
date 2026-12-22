@@ -62,6 +62,8 @@ std::string reasons_json(const core::PauseReasons &reasons) {
     return out + ']';
 }
 
+} // namespace
+
 // TL §2 step 4: the head advanced to the heartbeat when one exists; a core exception and a head
 // that is not Active or Finished answer 503.
 Reply state_reply(const StateRead &read) {
@@ -94,6 +96,7 @@ Reply state_reply(const StateRead &read) {
                                R"(,"observed_utc_ms":)" + quoted(observed) + "}");
 }
 
+namespace {
 // ---- POST bodies (TL §3, §4, §5; reference-http-v1 phase 4, l.269-275) ----
 
 // Both bodies name the same two members; Start refuses `paused` as an extra member. The
