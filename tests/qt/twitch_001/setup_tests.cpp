@@ -115,6 +115,57 @@ class TwitchSetup : public QObject {
                 after.callback_url != std::optional<std::string>("sec-1"));
     }
 
+    // #1545, §4 Probe step 2. Keep duplicate members on the wire (C333-DUP).
+    void setup_probe_forms_data() {
+        QTest::addColumn<QString>("fields");
+        QTest::addColumn<bool>("accepted");
+        const auto row = [](const char *name, const char *fields, bool accepted) {
+            QTest::newRow(name) << QString::fromLatin1(fields) << accepted;
+        };
+        row("absent_scopes_null", R"("scopes":null)", true);
+        row("absent_scopes_empty", R"("scopes":[])", true);
+        row("both_null_scopes_null", R"("user_id":null,"login":null,"scopes":null)", true);
+        row("user_id_absent", R"("login":null,"scopes":[])", true);
+        row("login_absent", R"("user_id":null,"scopes":[])", true);
+
+        row("user_id_string", R"("user_id":"u-100","login":null,"scopes":[])", false);
+        row("login_string", R"("user_id":null,"login":"caster","scopes":[])", false);
+        row("user_id_twice", R"("user_id":null,"user_id":null,"login":null,"scopes":[])", false);
+        row("login_twice", R"("user_id":null,"login":null,"login":null,"scopes":[])", false);
+        row("scopes_null_twice", R"("scopes":null,"scopes":null)", false);
+        row("scopes_empty_twice", R"("scopes":[],"scopes":[])", false);
+        row("scopes_number", R"("user_id":null,"login":null,"scopes":7)", false);
+        row("scopes_object", R"("user_id":null,"login":null,"scopes":{})", false);
+        row("scopes_mixed", R"("user_id":null,"login":null,"scopes":["x",7])", false);
+    }
+    void setup_probe_forms() {
+        QFETCH(QString, fields);
+        QFETCH(bool, accepted);
+        Harness h;
+        h.auth->start();
+        h.http.reply(Endpoint::token, 200, json({{"access_token", "\"app-1\""}}));
+        h.http.reply(Endpoint::validate, 200,
+                     R"({"client_id":"cid-A",)" + fields.toStdString() +
+                         R"(,"expires_in":5011271})");
+        const auto out = submit(h);
+        if (!accepted) {
+            QVERIFY(refused_with(out, Refusal::provider_unclassified));
+            QCOMPARE(h.http.count(Endpoint::token), 1);
+            QCOMPARE(h.http.count(Endpoint::validate), 1);
+            QVERIFY(h.store.staged.empty());
+            QVERIFY(!h.store.values.contains(Slot::application));
+            QVERIFY(h.audit.facts.empty());
+            return;
+        }
+        const auto *guidance = std::get_if<ApplicationGuidance>(&out);
+        QVERIFY(guidance);
+        QCOMPARE(guidance->state, ApplicationState::validated);
+        QCOMPARE(guidance->client_id, std::optional<std::string>("cid-A"));
+        QCOMPARE(h.store.staged.size(), 1u);
+        QCOMPARE(h.store.values.at(Slot::application), application_bytes("cid-A", "sec-1"));
+        QCOMPARE(h.audit.facts.size(), 1u);
+    }
+
     // C333-CB: submit reads the callback from its own context, not one guidance() saw.
     void CB01_submit_reads_its_own_context() {
         Harness h;

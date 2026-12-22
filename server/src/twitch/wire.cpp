@@ -406,22 +406,28 @@ Validation classify(const std::variant<HttpResponse, TransportFailure> &reply,
     if (!client_id || client_id->kind != JsonValue::Kind::string ||
         client_id->text.view() != expected.client_id)
         return mismatch(Field::client_id);
-    // user_id and login: both null for an app-token probe; otherwise Strings of 1-256 bytes, and
-    // user_id equal to the stored one when the expectation names it.
-    const auto identity_ok = [&](const JsonValue *v) {
+    // Only the setup probe allows either identity field to be absent or null (§4).
+    // User tokens require both Strings of 1-256 bytes and, when stored, the same user_id.
+    const bool setup = expected.identity == Expectation::Identity::null && expected.any_scopes;
+    const auto identity_ok = [&](std::string_view name, const JsonValue *v) {
+        if (!v)
+            return setup && !d.repeated(name);
         if (expected.identity == Expectation::Identity::null)
-            return v && v->kind == JsonValue::Kind::null;
+            return v->kind == JsonValue::Kind::null;
         return string_within(v, identity_bound);
     };
     const auto *user_id = d.one("user_id");
-    if (!identity_ok(user_id) || (expected.identity == Expectation::Identity::stored &&
-                                  user_id->text.view() != expected.stored_user_id))
+    if (!identity_ok("user_id", user_id) || (expected.identity == Expectation::Identity::stored &&
+                                             user_id->text.view() != expected.stored_user_id))
         return mismatch(Field::user_id);
     const auto *login = d.one("login");
-    if (!identity_ok(login))
+    if (!identity_ok("login", login))
         return mismatch(Field::login);
     const auto *scopes = d.one("scopes");
-    if (!scopes || scopes->kind != JsonValue::Kind::array || !scopes->strings)
+    if (!scopes)
+        return mismatch(Field::scopes);
+    const bool string_array = scopes->kind == JsonValue::Kind::array && scopes->strings;
+    if (!string_array && !(setup && scopes->kind == JsonValue::Kind::null))
         return mismatch(Field::scopes);
     // Every scope check runs on views into the wiped Texts (V333I3-7, 333.45): bounds, duplicates
     // and equality with the expected set. Nothing is copied unless the whole reply succeeds.
@@ -454,9 +460,9 @@ Validation classify(const std::variant<HttpResponse, TransportFailure> &reply,
     // The only plain copies of reply bytes, made only here, after the reply has passed every
     // check (333.44, 333.45): user_id, login and the granted scopes, the contract's non-secret
     // identity results. The setup probe's expectation yields none of them.
-    if (user_id->kind == JsonValue::Kind::string)
+    if (user_id && user_id->kind == JsonValue::Kind::string)
         out.user_id = std::string(user_id->text.view());
-    if (login->kind == JsonValue::Kind::string)
+    if (login && login->kind == JsonValue::Kind::string)
         out.login = std::string(login->text.view());
     for (const auto scope : granted)
         out.scopes.values.emplace_back(scope);
