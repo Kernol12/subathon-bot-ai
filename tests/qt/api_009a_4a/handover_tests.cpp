@@ -633,11 +633,15 @@ class Handover final : public QObject {
             request.items = {api_882::support("kA", "A", reference), history};
             require(f.send(request).status == Status::committed, "History page committed");
             const auto a = f.receipt("A"), h = f.receipt("H");
-            require(!a.isEmpty() && !h.isEmpty() && a != h &&
-                        f.holds() == SqlRows{api_882::hold0("H", h)} &&
-                        f.keys() == SqlRows{api_882::key_receipt("tx-1", a)} &&
-                        f.inspect("H").hold == api_882::HR::repeated_payment_reference,
-                    "History and hold readback on the upgraded writer");
+            using api_882::operator==;
+            require(!a.isEmpty(), "A has a receipt");
+            require(!h.isEmpty(), "H has a receipt");
+            require(a != h, "A and H have distinct receipts");
+            require(f.holds() == SqlRows{api_882::hold0("H", h)}, "One hold row for H");
+            require(f.keys() == SqlRows{api_882::key_receipt("tx-1", a)},
+                    "One registry row naming A");
+            require(f.inspect("H").hold == api_882::HR::repeated_payment_reference,
+                    "Inspect of H reports the repeated payment reference");
         });
     }
     void restartAfterMark() {

@@ -331,8 +331,10 @@ class Api882StepTests final : public QObject {
                        [&](auto done) { return Fixture::enqueue(bad.writer, {}, done); });
                 s3::shutdown_writer(bad.writer);
             }
-            s.open();
-            s3::expect_current(advance(s.writer), 31, 1);
+            SqliteWriter next;
+            require(next.open(s.path(), s3::setup_profile) == StorageError::none,
+                    "Open the cancelled upgrade on a fresh writer");
+            s3::expect_current(advance(next), 31, 1);
         });
     }
 

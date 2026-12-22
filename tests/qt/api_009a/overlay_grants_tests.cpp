@@ -58,7 +58,7 @@ struct Store {
     SqliteWorkResult last;
     Grants grants;
 
-    explicit Store(char id = 'I', QString existing = {})
+    explicit Store(char id = 'I', QString existing = {}, qsizetype capacity = 8)
         : path(existing.isEmpty() ? dir.filePath("grants") : existing),
           grants(std::string(1, id),
                  [this](auto work, auto done) {
@@ -81,7 +81,7 @@ struct Store {
                       return entropy;
                   },
                   [this] { return crypto; }}) {
-        open();
+        open(capacity);
         if (!existing.isEmpty())
             return;
         auto result = settle<MigrationResult>([&](auto done) {
@@ -89,7 +89,7 @@ struct Store {
                     "Fresh admitted");
         });
         require(result.report && result.work.transaction == Tx::committed, "Fresh committed");
-        open();
+        open(capacity);
         sql::run(writer, [&](auto ctx) {
             auto s = ctx.begin();
             (void)s.execute({"INSERT INTO subathon_account_installation VALUES(1,?,X'45',X'52')",
@@ -293,9 +293,9 @@ class OverlayGrants final : public QObject {
             const auto before = s.image();
             s.stop();
             rejected(s.grants);
-            s.open(1);
+            Store next('I', s.path, 1);
             bool drained = false;
-            require(s.writer.enqueue_work(
+            require(next.writer.enqueue_work(
                         [](auto ctx) {
                             ctx.begin().commit();
                             return QVariant(1);
@@ -303,11 +303,13 @@ class OverlayGrants final : public QObject {
                         [&](auto r) { drained = r.transaction == Tx::committed; }) ==
                         StorageError::none,
                     "Fill one writer slot");
-            rejected(s.grants);
-            require(QTest::qWaitFor([&] { return drained; }) && s.image() == before, "No effect");
-            sql::corrupt(s.path, {"DROP TABLE subathon_overlay_grants"});
-            require(s.check(T, saved) == off && s.issue().empty() &&
-                        sql::Observer(s.path).rows(auditSql) == before.second,
+            rejected(next.grants);
+            require(QTest::qWaitFor([&] { return drained; }) && next.image() == before,
+                    "No effect");
+            require(next.check(T, saved) == yes, "Current after drain");
+            sql::corrupt(next.path, {"DROP TABLE subathon_overlay_grants"});
+            require(next.check(T, saved) == off && next.issue().empty() &&
+                        sql::Observer(next.path).rows(auditSql) == before.second,
                     "Failed read");
         });
     }
@@ -384,9 +386,12 @@ class OverlayGrants final : public QObject {
             s.grants.issue(T, [&](auto v) {
                 silent += v.empty() && s.last.transaction == Tx::outcome_unknown;
             });
-            require(s.check(T, saved) == off && silent == 1 && s.admissions == 3 &&
-                        s.writer.open(s.path) == StorageError::restart_required,
-                    "Latch, no retry");
+            require(s.check(T, saved) == off, "Queued check unavailable");
+            require(silent == 1, "One silent unknown outcome");
+            require(s.admissions == 3, "No retry");
+            require(s.writer.open(s.path) == StorageError::shutting_down, "Retired writer");
+            SqliteWriter another;
+            require(another.open(s.path) == StorageError::restart_required, "Path latched");
             QProcess child;
             child.start(QCoreApplication::applicationFilePath(), {"--observe", s.path});
             require(child.waitForFinished(15000) && child.exitStatus() == QProcess::NormalExit &&
