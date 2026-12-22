@@ -88,6 +88,11 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LABELS "desktop-rule;acceptance;qt;desktop")
     target_compile_definitions(desktop_rule_tests PRIVATE
         SUBATHON_DESKTOP_RULE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/rule")
+
+    subathon_add_qt_suite(desktop_integration_tests
+        NAME desktop-integration.models SOURCES desktop_integration_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-integration;acceptance;qt;desktop")
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)

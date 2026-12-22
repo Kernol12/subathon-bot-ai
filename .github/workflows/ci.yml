@@ -1522,6 +1522,8 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-modifier$' --no-tests=error
       - name: Run reviewed desktop rule acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-rule$' --no-tests=error
+      - name: Run reviewed desktop integration acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-integration$' --no-tests=error
       - name: Run reviewed initial-capture codec acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^reference-capture-values$' --no-tests=error
       - name: Run reviewed initial-capture SQL acceptance
