@@ -41,6 +41,26 @@ if(SUBATHON_BUILD_API_009A_4_TESTS)
     target_include_directories(server_api_009a_4_intake PRIVATE "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
 endif()
 
+if(SUBATHON_BUILD_STREAMELEMENTS_005_TESTS)
+    set(program "${PROJECT_SOURCE_DIR}/server/src/program")
+    foreach(part observer intake)
+        set(target server_streamelements_005_${part})
+        subathon_add_qt_suite(${target} NAME streamelements-005-${part}
+            SOURCES ${part}_tests.cpp ${program}/intake.cpp ${program}/streamelements.cpp
+                ${program}/streamelements_observer.cpp
+            LIBRARIES $<TARGET_PROPERTY:server_api_009a_4_credit,LINK_LIBRARIES> Sodium::Sodium
+            LABELS "streamelements-005;acceptance;qt;server" TIMEOUT 300)
+        target_compile_definitions(${target} PRIVATE SUBATHON_STREAMELEMENTS_OBSERVER
+            CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
+        target_include_directories(${target} PRIVATE ../storage_021)
+    endforeach()
+    target_compile_definitions(server_streamelements_005_observer PRIVATE WRITER_PROFILE_889)
+    add_test(NAME streamelements-005.scan COMMAND ${CMAKE_COMMAND}
+        -Darchive=$<TARGET_FILE:subathon_server_intake> -Dprogram=$<TARGET_FILE:server_streamelements_005_observer>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/scan_observer.cmake)
+    set_tests_properties(streamelements-005.scan PROPERTIES LABELS streamelements-005)
+endif()
+
 option(SUBATHON_BUILD_WRITER_PROFILE_889_TESTS "Production writer admission" OFF)
 if(SUBATHON_BUILD_WRITER_PROFILE_889_TESTS)
     if(NOT TARGET server_api_009a_4_credit)

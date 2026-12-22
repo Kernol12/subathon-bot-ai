@@ -992,6 +992,10 @@ option(SUBATHON_BUILD_API_009A_TESTS "Build the API-009a server program suite" O
 # #1468 (API-009a-3): the first Start and timer port rows in api_009a (needs the option above).
 option(SUBATHON_BUILD_API_009A_3_TESTS "Build the API-009a-3 Start and timer port rows" OFF)
 option(SUBATHON_BUILD_API_009A_4_TESTS "Build API-009a-4 intake and rule credit rows" OFF)
+option(SUBATHON_BUILD_STREAMELEMENTS_005_TESTS "StreamElements observer checks" OFF)
+if(SUBATHON_BUILD_STREAMELEMENTS_005_TESTS AND NOT SUBATHON_BUILD_API_009A_4_TESTS)
+    message(FATAL_ERROR "StreamElements observer checks need API-009a-4")
+endif()
 if(SUBATHON_BUILD_API_009A_4_TESTS AND NOT SUBATHON_BUILD_API_009A_TESTS)
     message(FATAL_ERROR "API-009a-4 requires SUBATHON_BUILD_API_009A_TESTS")
 endif()
