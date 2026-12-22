@@ -4,11 +4,43 @@ Target platform is Ubuntu 24.04 LTS on x86-64 with systemd, unified cgroups,
 procfs and Python 3.12 or newer at `/usr/bin/python3` (standard library only).
 **Keep public access closed.** The [server command](../README.md#linux-startup-example)
 uses a protected deployment record to listen on the edge's private HTTP destination.
-**The production layout cannot start with the shipped files.** Complete the
-record and verify isolation, edge admission and application readiness before
-opening traffic.
+Complete the record and verify isolation, edge admission and application
+readiness before opening traffic.
+
+## Builder handoff
+
+Get `subathon-server`, the `deployment.release` beside it and the matching
+runtime libraries from the builder of **one Ubuntu 24.04 Host build**.
+There is no release download yet. Installation on a clean machine has not
+been verified. Keep the original template protected from both services.
+
+Install these directories while stopped, preserving library links and plugin
+subdirectories. Both services must have read-only access to the release tree.
+
+| Destination | Contents from the builder |
+| --- | --- |
+| `/opt/subathon/lib` | Selected SDK runtime libraries, including Drogon 1.9.14 and Trantor 1.5.29 |
+| `/opt/subathon/qt` | Qt 6.12.0 libraries (Core, SQL, Network and WebSockets) and matching ICU libraries |
+| `/opt/subathon/plugins` | Matching Qt plugins, including `sqldrivers/libqsqlite.so` and the OpenSSL backend under `tls/` |
+
+Provide the Ubuntu runtime packages `libc6`, `libgcc-s1`, `libstdc++6`,
+`libjsoncpp25`, `libssl3t64`, `libuuid1`, `zlib1g`, `libglib2.0-0t64`,
+`libzstd1`, `libgssapi-krb5-2` and `libbrotli1`. Have the builder check the
+full dependency list for the supplied build, including the plugins.
+
+For the [console commands](../README.md#initial-owner-setup-with-the-native-host)
+run these exports as the server user in the same shell before issuing a setup
+code or overlay link. The service drop-in applies only to systemd.
+
+```sh
+export LD_LIBRARY_PATH=/opt/subathon/lib:/opt/subathon/qt
+export QT_PLUGIN_PATH=/opt/subathon/plugins
+```
 
 ## Provision the site while stopped
+
+For an existing site, close access and run `systemctl stop subathon.target`.
+Wait for both services to become inactive before changing files.
 
 Use dedicated non-login users `subathon-server` and `subathon-edge`, each with a
 private group of the same name and no other groups. Reserve each UID for its
@@ -22,9 +54,12 @@ for each path. `server` and `edge` abbreviate those account and group names.
    Keep this release tree read-only to both services, root:root, directories and
    executables 0755 (including `launch` and `ready`), other files 0644.
 2. Install the target and both services in `/etc/systemd/system/` as root:root
-   0644. Set a stable installation ID in place of `example` in a root-owned
-   server drop-in (directory 0755, file 0644). Clear `ExecStart=` before repeating
-   the complete command with that one change. Preserve the ID across releases.
+   0644. Create `/etc/systemd/system/subathon-server.service.d/` as root:root
+   0755. Install [runtime.conf](runtime.conf) there unchanged and add a separate
+   `installation.conf`, both root:root 0644. In its `[Service]` section clear
+   `ExecStart=`, then repeat the full `ExecStart` line with a stable installation
+   ID in place of `example`. For a new site you can use its initial DNS name.
+   Preserve the ID across releases and DNS changes. Run `systemctl daemon-reload`.
 3. Mount persistent local storage at `/var/lib/subathon`. Provision its `assets/`
    and `state/` directories for the server. **Only for a fresh site**, provision
    an empty `state/store.sqlite` once. A missing store on restart requires
@@ -61,27 +96,58 @@ Neither helper creates missing site data.
 
 ## Deployment record
 
-Start with [deployment.example](deployment.example). Keep the field order and end
-every line with LF. The record must be a separate file of at most 12,288 bytes.
-Preflight refuses any remaining `<required>` marker. The server validates the
-complete record and its binding to this launch.
+[deployment.example](deployment.example) is **format only**. While both
+services are stopped, make a separate working copy of `deployment.release`
+from the same build as the server. Keep the 19 lines in order, each ending
+with LF, and the file at most 12,288 bytes. The build fills `artifact_sha256`
+and `profile_sha256`. The server checks both against its compiled values.
 
-- Set `installation_ref` to the lowercase hex encoding of the exact UTF-8 bytes of
-  the unit's `--installation` value. The example encodes `example`.
-- Set `authority` to the edge's DNS name and `upstream` to the same
-  `127.0.0.1:18080` as in `edge.json`. Keep `peer=127.0.0.1` for the proxy
-  connection. The public HTTPS bind address belongs in `edge.json`.
-- Use the two lowercase SHA-256 digests selected by the server build for
-  `artifact_sha256` and `profile_sha256`. They identify the server's HTTP
-  artifact and profile. Do not use the Caddy binary digest for either.
+Replace all three `<required>` markers. Preflight refuses any left in the file.
 
-Twelve fields are operator-supplied (source not yet defined). The numeric
-fields `installation`, `foundation`, `native_abi`, `native_artifact`, `profile`,
-`edge_artifact`, `edge_config`, `forwarding_grammar`, `logging`, `isolation`
-and `normalization` require positive decimal integers without leading zeros.
-The separate `configuration` label takes 1–128 ASCII letters, digits, dots,
-underscores or hyphens. Leave the site stopped until the values are available
-and verified. Never substitute synthetic test values.
+- `installation_ref` is the lowercase hex encoding of the exact UTF-8 bytes of
+  the unit's `--installation` value. For example, set `ID` to that value and run
+  `python3 -c 'import sys; print(sys.argv[1].encode("utf-8").hex())' "$ID"`.
+  The separate numeric `installation` identifies the single local slot.
+- `authority` is the lowercase DNS name in `edge.json`. Keep the upstream
+  `127.0.0.1:18080` in both files and `peer=127.0.0.1` in the record.
+- Enter `isolation=10001` only after verifying exclusive access as described
+  in [Isolation and readiness](#isolation-and-readiness).
+
+### Number assignments
+
+The project assigns the numbers below. As operator, verify what they name
+before adopting them for your installation. Never reuse a number for something
+else. Never substitute synthetic test values. Keep numeric fields as positive
+decimal integers without leading zeros. Only the site revision is yours to
+advance.
+
+| Field | First value | What it identifies | When to change |
+| --- | --- | --- | --- |
+| `foundation` | 2001 | Admitted bounded HTTP foundation implementation | When the admitted implementation changes |
+| `native_abi` | 3001 | Native request capture interface | When that interface changes |
+| `native_artifact` | 4001 | This build's HTTP artifact slot, bound to `artifact_sha256` | Fixed slot within each build |
+| `profile` | 5001 | This build's HTTP profile slot, bound to `profile_sha256` | Fixed slot within each build |
+| `edge_artifact` | 6001 | Official Caddy 2.10.2 Linux amd64 binary, SHA-256 `4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6` | When the pinned binary changes |
+| `edge_config` | 7001 | Admitted D1 [Caddy template](../caddy/caddy.json), SHA-256 `e0f06e6e1d0a49bb9bc1564d576063ebf91a7f91c7a1a5f0c82ac19a3188fcad` | When the admitted template changes |
+| `forwarding_grammar` | 8001 | Stock single-hop Caddy forwarding rules for HTTPS and authority (#888) | When those rules change |
+| `logging` | 9001 | Discarded edge logs and fixed server diagnostic codes and counts | When the admitted logging policy changes |
+| `isolation` | 10001 | Exclusive private channel between the edge and server | When the prescribed isolation policy changes |
+| `normalization` | 11001 | [Permitted edge transformations of HTTP requests](../../docs/contracts/session-transport-v1.md) | When the admitted transformations change |
+| `installation` | 1 | Sole local installation slot bound to this store | Fixed for this installation |
+| `configuration` | `site-1` | Effective site transport configuration | Advance on every effective site change |
+
+Before installing the record in step 6, check the delivered Caddy binary and
+unmodified template against both pins. Compare every line other than the three
+site fields with the shipped `deployment.release`. **Preflight and the server
+both accept a wrong but well-formed number.** Comparison with the shipped
+template is the only control against such edits. Keep the site stopped on
+any unexplained difference.
+
+On subsequent deployments check `configuration` against the last installed
+revision. Keep it on an identical restart. Raise it to `site-2`, `site-3` and so
+on for every effective change, including an endpoint, TLS certificate, trust
+policy or release mapping change. Account for this revision when comparing
+with the original `site-1` line. Never reset it on upgrade.
 
 ## Isolation and readiness
 
@@ -94,8 +160,8 @@ private HTTP, distinct from the private WebSocket listener and edge pingback.
 The [bundled profile](../caddy/README.md) forwards only ordinary HTTP. Keep
 evidence of isolation and binding rights current throughout the launch.
 
-Start and stop the pair through `subathon.target`. The edge helper opens a
-loopback pingback listener, runs `launch` and hands the accepted socket to
+After the checks above, run `systemctl start subathon.target`. The edge helper
+opens a loopback pingback listener, runs `launch` and hands the accepted socket to
 `ready PID`. Only a successful gate with a live child publishes
 `/run/subathon-edge/caddy.pid` to systemd. A refusal, early exit or timeout
 ends the attempt. The server starts only after edge admission. Caddy can listen
@@ -114,7 +180,8 @@ Require fresh checks on every start.
 Track expiry and obtain the new pair externally. The edge uses loaded files
 without ACME or live reload. Close public access, stop the pair, stage and
 verify the complete replacement in a protected directory, then switch the TLS
-directory while stopped. Retain a protected rollback pair. Restart through
-both gates and verify the served replacement, chain and hostname before
-reopening. On failure keep access closed and restore a valid pair before
-retrying. Preserve the TLS directory across restarts and release updates.
+directory while stopped. Advance the [site revision](#number-assignments)
+and retain a protected rollback pair. Restart through both gates and verify
+the served replacement, chain and hostname before reopening. On failure keep
+access closed, stop the pair and restore a valid pair before retrying. Preserve
+the TLS directory across restarts and release updates.
