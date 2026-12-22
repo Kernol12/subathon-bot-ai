@@ -892,6 +892,11 @@ if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
     subathon_target_options(subathon_server_milestones)
 endif()
 
+option(SUBATHON_STREAMELEMENTS_OBSERVER "Log StreamElements observer codes" OFF)
+if(SUBATHON_STREAMELEMENTS_OBSERVER AND SUBATHON_BUILD_STREAMELEMENTS_005_TESTS)
+    message(FATAL_ERROR "Observer tests need the default intake archive")
+endif()
+
 # #1469. Outbound transports are supplied by the caller.
 if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
         AND TARGET subathon_twitch_authorization AND TARGET subathon_twitch_eventsub_session
@@ -906,6 +911,10 @@ if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
         subathon_rule_intake_handover subathon_twitch_authorization
         subathon_twitch_eventsub_session PRIVATE subathon_sqlite_milestone_groups
         subathon_combined_permissions subathon_rule_action_owner)
+    if(SUBATHON_STREAMELEMENTS_OBSERVER)
+        target_compile_definitions(subathon_server_intake PRIVATE SUBATHON_STREAMELEMENTS_OBSERVER)
+        target_sources(subathon_server_intake PRIVATE src/program/streamelements_observer.cpp)
+    endif()
     target_link_libraries(subathon_server_intake PRIVATE Sodium::Sodium)
     target_link_libraries(subathon_server_intake PRIVATE subathon_server_milestones)
     subathon_target_options(subathon_server_intake)
