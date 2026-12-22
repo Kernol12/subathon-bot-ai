@@ -342,14 +342,16 @@ class MigrationExecution final {
                                               compiled ? compiled->steps[i].sql[statement] : sql);
                     }
                     probe(MigrationCheckpoint::before_history, step.version, step.sql.size());
-                    verify_catalog_schema(read_catalog_schema(catalog_query()), step.expected_schema);
-                    if (state_.successor)
+                    if (state_.successor) {
                         append_successor(step.version);
-                    else
+                    } else {
+                        verify_catalog_schema(read_catalog_schema(catalog_query()),
+                                              step.expected_schema);
                         (void)execute("INSERT INTO main.subathon_migration_history"
                                       "(version,migration_id,content_sha256) VALUES (?,?,?)",
                                       {step.version, step.id, hashes_[i]},
                                       MigrationReason::sql_failure);
+                    }
                     ++applied;
                 }
                 final_version = static_cast<qint32>(request_.manifest.steps.size());

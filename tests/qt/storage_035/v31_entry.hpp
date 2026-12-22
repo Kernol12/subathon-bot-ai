@@ -12,7 +12,7 @@ inline constexpr std::string_view digest =
 inline constexpr std::string_view prefix =
     "0622d6c4314bb08520e90ba9e2fa50c8174af2e7ba532e61f25460d1703e4656";
 inline constexpr sd::SealedSuccessorLimits seal{{31, 55, 375, 3'583'515},
-                                                {65, 3'564, 3'543, 4'057'382}};
+                                                {57, 3'564, 818, 876'480}};
 inline constexpr sd::SuccessorAllowance fresh{226, 8'804, 411, 438'263};
 inline constexpr qsizetype objects = 4;
 inline constexpr std::string_view tables[]{"subathon_overlay_grants",

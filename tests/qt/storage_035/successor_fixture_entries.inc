@@ -38,7 +38,7 @@ const SuccessorCatalog &fixture_successor_catalog() noexcept {
         {24, fx::fixture_a_id, fixture_a_sql, p24, fx::fixture_a_digest, fx::fixture_a_prefix},
         {25, fx::fixture_b_id, fixture_b_sql, p25, fx::fixture_b_digest, fx::fixture_b_prefix}};
     static const SuccessorCatalog catalog{entries,
-                                          {{25, 55, 297, 2'387'914}, {19, 197, 1'237, 1'396'174}}};
+                                          {{25, 55, 297, 2'387'914}, {17, 197, 650, 703'152}}};
     return catalog;
 }
 

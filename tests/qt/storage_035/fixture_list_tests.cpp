@@ -4,7 +4,7 @@
 // E02-E05, E32, E36, E37, 943.8's swapped pair and 943.6's built-projection check. The writer
 // lifecycle rows are B2 (943.4). This executable's link is B3's member-selection check (943.5).
 // The rows run against the real compiler and the real leaf, compiled into this executable
-// with the macro. Seals come from the author's script (derive_b.py) over shipped literals,
+// with the macro. Seals come from the author's script (derive.py (#1523)) over shipped literals,
 // never a run.
 #include "successor_fixture_digests.hpp"
 #include "successor_support.hpp"
@@ -17,8 +17,7 @@
 namespace {
 using namespace storage_035_fixture;
 
-constexpr sd::SealedSuccessorLimits fixture_seal{{25, 55, 297, 2'387'914},
-                                                 {19, 197, 1'237, 1'396'174}};
+constexpr sd::SealedSuccessorLimits fixture_seal{{25, 55, 297, 2'387'914}, {17, 197, 650, 703'152}};
 
 EntrySpec spec_a() {
     return {24,
@@ -58,7 +57,7 @@ void expect_refused(const sd::SuccessorCatalog &list, bool literals, const QStri
 }
 
 // Generated statements and objects of the E05 cap variants, in stable storage. The texts
-// equal derive_b.py's.
+// equal derive.py (#1523)'s.
 struct Generated {
     std::deque<std::string> text;
     std::string_view keep(std::string s) { return text.emplace_back(std::move(s)); }
@@ -70,8 +69,8 @@ struct Generated {
         sql.resize(bytes, 'x');
         e.statements.push_back(keep(std::move(sql)));
     }
-    void indexes(EntrySpec &e, const std::string &entry, int count) {
-        const auto table = "fixture_successor_" + entry;
+    void indexes(EntrySpec &e, int count) {
+        const auto table = std::string(e.added.front().table_name);
         for (int i = 1; i <= count; ++i)
             e.added.push_back({"index", keep("sqlite_autoindex_" + table + "_" + std::to_string(i)),
                                e.added.front().table_name, std::nullopt});
@@ -89,12 +88,12 @@ struct Generated {
     static constexpr std::string_view none_sql = "DROP TABLE IF EXISTS fixture_successor_none";
 };
 
-// One re-sealed cap variant. Empty v24 literals keep entry 24 as it is.
+// One re-sealed cap variant. K21 needs changes only at v25.
 struct CapVariant {
     const char *name;
     sd::SealedSuccessorLimits seal;
-    std::string_view a_digest, a_prefix, b_digest, b_prefix;
-    void (*edit)(Generated &, EntrySpec &a, EntrySpec &b);
+    std::string_view b_digest, b_prefix;
+    void (*edit)(Generated &, EntrySpec &b);
 };
 
 // Builds each variant and checks its derived digests (on main too) before any compilation.
@@ -102,11 +101,7 @@ std::vector<std::unique_ptr<VariantList>> build(Generated &g, std::span<const Ca
     std::vector<std::unique_ptr<VariantList>> lists;
     for (const auto &cap : caps) {
         auto a = spec_a(), b = spec_b();
-        cap.edit(g, a, b);
-        if (!cap.a_digest.empty())
-            a.digest = cap.a_digest;
-        if (!cap.a_prefix.empty())
-            a.prefix = cap.a_prefix;
+        cap.edit(g, b);
         b.digest = cap.b_digest;
         b.prefix = cap.b_prefix;
         lists.push_back(std::make_unique<VariantList>(std::vector{a, b}, cap.seal));
@@ -155,8 +150,8 @@ class Storage035FixtureListTests final : public QObject {
             }
             require(same(list.sealed.migration, fixture_seal.migration) &&
                         same(list.sealed.allowance, fixture_seal.allowance),
-                    "The fixture seal is the derived {25, 55, 297, 2,387,914} / {19, 197, 1,237, "
-                    "1,396,174}");
+                    "The fixture seal is the derived {25, 55, 297, 2,387,914} / {17, 197, 650, "
+                    "703,152}");
         });
     }
 
@@ -244,33 +239,25 @@ class Storage035FixtureListTests final : public QObject {
             Generated g;
             const CapVariant caps[]{
                 {"statements",
-                 {{25, 55, 297, 2'398'277}, {260, 197, 1'237, 1'396'174}},
-                 {},
-                 {},
-                 "6114d0232a2e4005c224d35fed4868f56980f8ce3e2b25c38c3bc476d6af4948",
-                 "ef78dc8cdbc55dac96fbc91228311c9f835c4837316b53a0f06f965903e192a0",
-                 [](Generated &gen, EntrySpec &, EntrySpec &b) { gen.none(b, 241); }},
+                 {{25, 55, 297, 2'398'234}, {257, 197, 650, 703'152}},
+                 "e7ab62f23245ccdcf857a0c42ed32b78ebaf0bca72f80869289fa65d7e6e8392",
+                 "7deb296b59f03b2ff0386396efa94a712d85c0dd9731079742622aec3d75c8f5",
+                 [](Generated &gen, EntrySpec &b) { gen.none(b, 240); }},
                 {"width",
-                 {{25, 55, 297, 2'453'451}, {20, 65'537, 1'237, 1'396'174}},
-                 {},
-                 {},
+                 {{25, 55, 297, 2'453'451}, {18, 65'537, 650, 703'152}},
                  "2e4972317ec1f2b24c53bd279600809043226f8fdbb1b2857b0b2a427f684d3d",
                  "cf8960c035f17214929341fa3778a594b6d84c8a4fdc2c36f1e4c73679162385",
-                 [](Generated &gen, EntrySpec &, EntrySpec &b) { gen.wide(b, 65'537); }},
+                 [](Generated &gen, EntrySpec &b) { gen.wide(b, 65'537); }},
                 {"rows",
-                 {{25, 55, 1'727, 2'479'757}, {19, 197, 4'097, 2'083'866}},
-                 {},
-                 {},
-                 "5b440f16af9a32c2461e0ef61f0540bc31848f506a1bf77427b976be8ed8b70f",
-                 "f45dc84d387934f1c9cc110c7a5b395b9b52cc3cfe729a33b4f63593a37bd246",
-                 [](Generated &gen, EntrySpec &, EntrySpec &b) { gen.indexes(b, "b", 1430); }},
+                 {{25, 55, 2'021, 2'498'867}, {17, 197, 4'098, 1'533'140}},
+                 "85227589e4930fdad628e6f8da506e758824014c1cc28e27ef8bed09e7693fbd",
+                 "0e2c3cae264deb9086a7353b9f1444f0cd9fc3bcdd75a82061d1569c64d07144",
+                 [](Generated &gen, EntrySpec &b) { gen.indexes(b, 1724); }},
                 {"value bytes",
-                 {{25, 55, 305, 3'108'698}, {19, 197, 1'253, 4'281'102}},
-                 {},
-                 {},
-                 "da0886d59edf43881e5d9f0963a9abc678bfb731bc044a921cde016216249386",
-                 "28dd607ef3d9c307b07e8e4923a26adf16ba69aebe4d15e57a8b161c42789ffb",
-                 [](Generated &gen, EntrySpec &, EntrySpec &b) { gen.views(b, {90000}); }},
+                 {{25, 55, 305, 3'260'255}, {17, 197, 666, 4'194'308}},
+                 "7b81e5a84fa2eeb59e8e05eeeb9e0fdb058245d9701650e8b40bff17a215aa21",
+                 "2602f7bf9ab00896b2f1befd11914f2a7ce6084c6b660b2ece11d5a63456f218",
+                 [](Generated &gen, EntrySpec &b) { gen.views(b, {108944, 108949}); }},
             };
             const auto lists = build(g, caps); // every digest checked before any refusal
             for (std::size_t i = 0; i < lists.size(); ++i)
@@ -278,48 +265,44 @@ class Storage035FixtureListTests final : public QObject {
         });
     }
 
-    // T943B-1: each field exactly at its cap is accepted, so a `>=` cap check fails. The rows
-    // and value-bytes controls also extend v24: a v25 object adds 2 rows to an odd base and a
-    // multiple of 4 bytes to a gap that is 2 mod 4 (derive_b.py).
+    // T943B-1: each field exactly at its cap is accepted, so a `>=` cap check fails. At N
+    // each extra object adds two rows and each extra payload byte costs four bytes.
     void e05_each_cap_reached_is_accepted() {
         row([] {
             Generated g;
             const CapVariant caps[]{
                 {"statements",
-                 {{25, 55, 297, 2'398'105}, {256, 197, 1'237, 1'396'174}},
-                 {},
-                 {},
-                 "ef0ec357c963799263f6f89872d8b109aff38deec8bd872de150e7df5c8fec3c",
-                 "5159e865863c59541e863125f637ef70cc522ab5d7a67cec9f2cbe606751cc61",
-                 [](Generated &gen, EntrySpec &, EntrySpec &b) { gen.none(b, 237); }},
+                 {{25, 55, 297, 2'398'191}, {256, 197, 650, 703'152}},
+                 "4cc7e83f3b8883ca5c16c9baaa2a05e928cca2e4564b69237121e2d1fe28fa2b",
+                 "29958de7eafe0c38cd3dfeac0571231ef692e2cfe90959a0e2477c27fc986c39",
+                 [](Generated &gen, EntrySpec &b) { gen.none(b, 239); }},
                 {"width",
-                 {{25, 55, 297, 2'453'450}, {20, 65'536, 1'237, 1'396'174}},
-                 {},
-                 {},
+                 {{25, 55, 297, 2'453'450}, {18, 65'536, 650, 703'152}},
                  "7df5c6847bfa1411905835ee251400ff4b592f3229c4b1aa8256d97613b85d46",
                  "ca8958526e0cbb3f4cc03f11e1503712abc4e575bb6c7efab0201c2875a21563",
-                 [](Generated &gen, EntrySpec &, EntrySpec &b) { gen.wide(b, 65'536); }},
+                 [](Generated &gen, EntrySpec &b) { gen.wide(b, 65'536); }},
                 {"rows",
-                 {{25, 55, 1'726, 2'479'751}, {19, 197, 4'096, 2'083'606}},
-                 "da57b9af1127ba0304128439dd5342c81216083def975ad47ec9fd318994f3cb",
-                 "a979cc29bb0c008b6e6bf6a0d5c17979635cd206054a6a15f1a1f78133f598b3",
-                 "53feba821bb6350f94d90b45cdf87de47f9cfa55790eabd2e4a563a955f1ce73",
-                 "c813ded2640f01834a35dcd6e6f14f48f7e49ea7bb36a60abb6ab2339d59708e",
-                 [](Generated &gen, EntrySpec &a, EntrySpec &b) {
-                     gen.indexes(a, "a", 1);
-                     gen.indexes(b, "b", 1428);
-                 }},
+                 {{25, 55, 2'020, 2'498'802}, {17, 197, 4'096, 1'532'656}},
+                 "16d10f3197759fc2168c9ee45f0cea12bdd3f0f145c022a5d11ad984c23db1b4",
+                 "feb7091a0f34f2637a2a269625b4930f35311c830f756fdbd007e41344b56154",
+                 [](Generated &gen, EntrySpec &b) { gen.indexes(b, 1723); }},
                 {"value bytes",
-                 {{25, 55, 305, 3'319'728}, {19, 197, 1'261, 4'194'304}},
-                 "8958ec65a86cada359fa3c2ecee5106267c91748eae832d5a492296c8902e576",
-                 "2040eaa832157c92ab35b937f972c57148ccd7b50fbcd4ffb3709ee11efd2c02",
-                 "e3bbd0e6d5e97e773c03503af1e170dda2fa269d3bfb9a9ce81d11c8324909fc",
-                 "44dca41a8f1d0f00e8c044af3310188b553fc7fd903cdb785be7ff39dbecde0a",
-                 [](Generated &gen, EntrySpec &a, EntrySpec &) { gen.views(a, {58140, 58143}); }},
+                 {{25, 55, 305, 3'260'254}, {17, 197, 666, 4'194'304}},
+                 "bf5c47f99a1b556ace4963a6dab39f23f94b34ddb1a2f78ea0c5d23806d23727",
+                 "23d441c77dc7c45af764c3dc7c2f2b43676084e4136a483adbeac393f4c0d027",
+                 [](Generated &gen, EntrySpec &b) { gen.views(b, {108944, 108948}); }},
             };
             const auto lists = build(g, caps); // every digest checked before any compilation
-            for (std::size_t i = 0; i < lists.size(); ++i)
-                shipped_list_gate(lists[i]->catalog, caps[i].seal);
+            QStringList refused;
+            for (std::size_t i = 0; i < lists.size(); ++i) {
+                const auto &list = lists[i]->catalog;
+                const auto result = sd::compile_successor_catalog(list);
+                if (std::holds_alternative<MigrationReason>(result))
+                    refused.append(caps[i].name);
+                else
+                    shipped_list_gate(list, caps[i].seal, &result);
+            }
+            require(refused.isEmpty(), "Refused at exact cap: " + refused.join(", "));
         });
     }
 
@@ -331,7 +314,7 @@ class Storage035FixtureListTests final : public QObject {
                     b.digest = "b37acb9768afc0ad33582a558b15eb0dbcc2baf8f0786a2cd081d75cc50f2b7f";
                     b.prefix = "384420244904563f022a3260a7cce8c03630525e2cb207f70babeb55c33a55f8";
                 },
-                {{25, 55, 297, 2'387'914}, {19, 187, 1'237, 1'396'154}});
+                {{25, 55, 297, 2'387'914}, {17, 187, 650, 703'112}});
             require_literal_digests(list->catalog);
             expect_refused(list->catalog, false, "E36 non-reserved ID in the fixture build");
         });

@@ -852,7 +852,7 @@ class Api882StepTests final : public QObject {
                         a.statement_utf8_bytes == as.statement_utf8_bytes &&
                         a.result_rows == as.result_rows &&
                         a.result_value_bytes == as.result_value_bytes,
-                    "The sealed allowance is {65, 3,564, 3,543, 4,057,382}");
+                    "The sealed allowance is {57, 3,564, 818, 876,480}");
             const auto &f = production().fresh;
             require(f && f->statements == v31::fresh.statements &&
                         f->statement_utf8_bytes == v31::fresh.statement_utf8_bytes &&

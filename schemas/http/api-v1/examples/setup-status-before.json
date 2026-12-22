@@ -1,0 +1,26 @@
+{
+  "steps": [
+    {"step": "owner", "state": "done"},
+    {"step": "public_url", "state": "done"},
+    {"step": "language", "state": "not_available"},
+    {"step": "timezone", "state": "not_available"},
+    {"step": "reporting_currency", "state": "done"},
+    {"step": "services", "state": "open"},
+    {"step": "timer", "state": "done"},
+    {"step": "rules", "state": "done"},
+    {"step": "milestones", "state": "done"},
+    {"step": "scene", "state": "not_available"},
+    {"step": "simulation", "state": "not_available"},
+    {"step": "start", "state": "open"}
+  ],
+  "start_blockers": [],
+  "reporting_currency": "EUR",
+  "timer_initial_ms": "3600000",
+  "timer_maximum_ms": null,
+  "rule_count": "1",
+  "milestone_count": "2",
+  "providers": [
+    {"provider": "twitch", "configured": false, "linked": null},
+    {"provider": "streamelements", "configured": false, "linked": null}
+  ]
+}

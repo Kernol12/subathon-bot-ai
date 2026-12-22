@@ -77,6 +77,8 @@ class Program final {
                std::function<void(Startup)> done);
     const ServerFileConfiguration *configuration() const;
     std::optional<detail::LiveUnavailable> unavailable() const;
+    // Setup status only, on Qt. A fresh sample without a live clock journal entry.
+    std::optional<std::int64_t> sample_utc_ms() const;
     std::variant<detail::LiveCut, detail::LiveUnavailable>
     project(const ApplicationStateSnapshot &);
 
