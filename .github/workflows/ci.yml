@@ -500,18 +500,20 @@ jobs:
     needs: changes
     # Docs-only PRs skip this job (#1300); any other classification result runs it.
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
-    runs-on: ubuntu-24.04
+    # Only opted-in pushes, manual runs and same-repository PRs use the owner's own runners (docs/CI.md).
+    runs-on: ${{ vars.OWN_RUNNER == 'on' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","subathon-ci"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
-    env:
-      # Every ctest call in this job runs four tests at a time (#1300).
-      CTEST_PARALLEL_LEVEL: 4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Set CTest parallelism
+        # Every ctest call in this job runs one test per available thread (#1300).
+        run: echo "CTEST_PARALLEL_LEVEL=$(nproc)" >> "$GITHUB_ENV"
       - name: Check independent fixture reproduction
         run: python3 tools/generate_fixtures.py --check
       - name: Prepare authenticated Ubuntu package acquisition
+        if: runner.environment == 'github-hosted'
         run: python3 tools/prepare_ubuntu_apt.py
       - name: Install archive, Qt runtime and pinned Boost headers
         run: |
@@ -592,8 +594,8 @@ jobs:
         run: |
           ulimit -c 0
           CC=gcc CFLAGS=-O2 /usr/bin/bash "$RUNNER_TEMP/sodium-source/libsodium-1.0.22/configure" --prefix="$SUBATHON_SODIUM_ROOT" --libdir="$SUBATHON_SODIUM_ROOT/lib" --disable-shared --enable-static
-          make -j4
-          make -j4 install
+          make -j"$(nproc)"
+          make -j"$(nproc)" install
       - name: Build the development server with GCC 14 and tests disabled
         run: |
           if ! compiler="$(command -v g++-14)"; then
@@ -606,7 +608,7 @@ jobs:
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
             -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0 \
             -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
-          cmake --build build/product --target subathon_dev_server --parallel 4
+          cmake --build build/product --target subathon_dev_server --parallel "$(nproc)"
       - name: Configure reviewed SQL suites
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
@@ -664,9 +666,9 @@ jobs:
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
           -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
       - name: Build reviewed SQL suites
-        run: cmake --build --preset sqlite-reference-capture-debug --parallel 4
+        run: cmake --build --preset sqlite-reference-capture-debug --parallel "$(nproc)"
       - name: Build the server program
-        run: cmake --build --preset sqlite-reference-capture-debug --target subathon_server --parallel 4
+        run: cmake --build --preset sqlite-reference-capture-debug --target subathon_server --parallel "$(nproc)"
       - name: Check sqlite-reference-capture-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/sqlite-reference-capture-debug.json
@@ -683,7 +685,7 @@ jobs:
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT" \
             -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0 \
             -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
-          cmake --build build/release-002-acceptance --target release_002_stage1 --parallel 4
+          cmake --build build/release-002-acceptance --target release_002_stage1 --parallel "$(nproc)"
           python3 tools/binary_closure.py --expected tools/binary_closures/release-002-acceptance.json \
             --build-dir build/release-002-acceptance \
             --root QT_PREFIX="$QT_PREFIX" --root RUNNER_TEMP="$RUNNER_TEMP" \
@@ -1767,8 +1769,8 @@ jobs:
           -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
       - name: Build reviewed password acceptance
         run: |
-          cmake --build --preset password-hashing-debug --parallel 4
-          cmake --build --preset password-hashing-debug --target password_hashing_fixture_generator --parallel 4
+          cmake --build --preset password-hashing-debug --parallel "$(nproc)"
+          cmake --build --preset password-hashing-debug --target password_hashing_fixture_generator --parallel "$(nproc)"
       - name: Check password-hashing-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/password-hashing-debug.json
@@ -1821,7 +1823,7 @@ jobs:
             -DSUBATHON_BUILD_SESSION_POLICY_ZERO_CHANNEL_TESTS=ON \
             -DSUBATHON_BUILD_SESSION_003_TESTS=ON \
             -DSUBATHON_SODIUM_ROOT="$SUBATHON_SODIUM_ROOT"
-          cmake --build --preset session-resolution-debug --parallel 4
+          cmake --build --preset session-resolution-debug --parallel "$(nproc)"
       - name: Check session-resolution-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/session-resolution-debug.json
@@ -1866,7 +1868,7 @@ jobs:
       - name: Configure catalog generation and generated-QM verifier
         run: cmake --preset translation-catalog-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
       - name: Build catalogs and verify generated source consistency
-        run: cmake --build --preset translation-catalog-debug --parallel 4
+        run: cmake --build --preset translation-catalog-debug --parallel "$(nproc)"
       - name: Check translation-catalog-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/translation-catalog-debug.json
@@ -2067,7 +2069,8 @@ jobs:
     needs: changes
     # Docs-only PRs skip this job (#1300); any other classification result runs it.
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
-    runs-on: ubuntu-24.04
+    # Only opted-in pushes, manual runs and same-repository PRs use the owner's own runners (docs/CI.md).
+    runs-on: ${{ vars.OWN_RUNNER == 'on' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","subathon-ci"]') || 'ubuntu-24.04' }}
     # 120: raised from 90 by owner decision DJ = A on #1378; the job took 60-81 min when it
     # passed and was cancelled at 90 min twice.
     timeout-minutes: 120
@@ -2076,6 +2079,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Prepare authenticated Ubuntu package acquisition
+        if: runner.environment == 'github-hosted'
         run: python3 tools/prepare_ubuntu_apt.py
       - name: Acquire the exact Ubuntu SDK inputs
         # The fixed snapshot, else one release-mirror fallback; no retry (ci-setup-gates-v1 §§7–7.1).
@@ -2094,7 +2098,7 @@ jobs:
       - name: Configure the corrected native profile and build the observer
         run: |
           cmake --preset native-websocket-profile-debug -DSUBATHON_DROGON_ROOT="$RUNNER_TEMP/native-ws-candidate4/sdk"
-          cmake --build --preset native-websocket-profile-debug --parallel 4
+          cmake --build --preset native-websocket-profile-debug --parallel "$(nproc)"
       - name: Record consumer commands without loading the observer
         run: ninja -C build/native-websocket-profile-debug -t commands native_websocket_probe
       - name: Check passive native44 inventory and ELF closure, then gate controlled identity
@@ -2133,8 +2137,8 @@ jobs:
         run: |
           ulimit -c 0
           CC=gcc CFLAGS=-O2 /usr/bin/bash "$RUNNER_TEMP/sodium-source/libsodium-1.0.22/configure" --prefix="$SUBATHON_SODIUM_ROOT" --libdir="$SUBATHON_SODIUM_ROOT/lib" --disable-shared --enable-static
-          make -j4
-          make -j4 install
+          make -j"$(nproc)"
+          make -j"$(nproc)" install
       - name: Fetch and verify the pinned Caddy 2.10.2 edge for SESSION-010
         working-directory: ${{ runner.temp }}
         # Official release asset over HTTPS only. The pin is the SHA-256 of the caddy
@@ -2161,7 +2165,7 @@ jobs:
             -DSUBATHON_BUILD_API_013_NATIVE_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_001_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_007_TESTS=ON
-          cmake --build --preset bounded-http-foundation-debug --parallel 4
+          cmake --build --preset bounded-http-foundation-debug --parallel "$(nproc)"
       - name: Record consumer commands without loading either observer
         run: ninja -C build/bounded-http-foundation-debug -t commands native_websocket_probe bounded_http_probe
       - name: Verify enabled ordinary foundation and native suite registration
@@ -2390,7 +2394,7 @@ jobs:
             -DSUBATHON_BUILD_SESSION_012_STAGE1=ON \
             -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
             -DSUBATHON_FETCH_GOOGLETEST=ON
-          cmake --build --preset api-host-native-debug --parallel 4
+          cmake --build --preset api-host-native-debug --parallel "$(nproc)"
       - name: Verify the shared SDK seal is unchanged after the host baseline build
         # The host consumers reuse the bounded successor prepared, sealed and
         # gated above. A consumer build must only read it.
@@ -2468,7 +2472,7 @@ jobs:
           test "$count" = 4 || { echo "Expected exactly 4 API-004 host tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-013 host auth continuation acceptance
-        # -j4: the runner's four cores (#1273); still one process per case. Cases that rest on
+        # Use every available thread (4 on GitHub) (#1273); still one process per case. Cases that rest on
         # wall-clock windows carry RUN_SERIAL in tests/qt/api_013/CMakeLists.txt.
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
@@ -2479,9 +2483,9 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 35700 || { echo "Expected exactly 35700 API-013 tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success API-014 guarded enrollment acceptance (#603)
-        # -j4: the runner's four cores, as API-013; one process per row.
+        # Use every available thread (4 on GitHub), as API-013; one process per row.
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_ctest() {
@@ -2491,7 +2495,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 584 || { echo "Expected exactly 584 API-014 tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-001 identity enrollment acceptance (#245)
         # 45 rows, one process each. The console rows bind a Unix socket under TMPDIR, whose
         # path must stay under the 107-byte sun_path limit; RUNNER_TEMP is short enough.
@@ -2504,7 +2508,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-001b identity producer acceptance (#1401, #1409)
         # 41 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
         # writer-session seam in the API-013/014 stage bodies. Built with API-014's option; needs
@@ -2518,7 +2522,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 41 || { echo "Expected exactly 41 ACCESS-001b tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013
         # host rig. Built with SUBATHON_BUILD_ACCESS_008_TESTS and API-013's option.
@@ -2531,7 +2535,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 64 || { echo "Expected exactly 64 ACCESS-008 tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success SESSION-002 host lifecycle acceptance (#262)
         # 37 rows, one process each: lifecycle dispatch on the original login request and the
         # local-login mint on the ACCESS-008 rig. Built with SUBATHON_BUILD_SESSION_002_HOST_TESTS.
@@ -2544,7 +2548,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 37 || { echo "Expected exactly 37 SESSION-002 host tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success SESSION-003 host authorization acceptance (#264)
         # 29 rows, one process each: desktop authorization headers, rejection at execution and
         # the BF correction 23 heads on the shipping transport. Built with
@@ -2558,7 +2562,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 29 || { echo "Expected exactly 29 SESSION-003 host tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success API-013-REG host AUTH route acceptance (#1280)
         # 45 rows, one process each: the login and owner-setup AUTH routes on the shipping
         # transport over loopback and the production login issue parts. Built with
@@ -2572,7 +2576,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 45 || { echo "Expected exactly 45 API-013-REG host tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success API-010 reference HTTP host acceptance (#560)
         # 35 rows, one process each: the reference GET and negotiate POST on the real Host and
         # the shipping transport, the typed snapshot read and the per-route in-flight gate.
@@ -2586,7 +2590,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 35 || { echo "Expected exactly 35 API-010 host tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success API-013 logout and protected POST host acceptance (#1463)
         # 33 rows, one process each: POST /api/v1/logout as a protected POST command route on
         # the real Host and the shipping transport, the POST representation and body checks,
@@ -2601,7 +2605,7 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 33 || { echo "Expected exactly 33 API-013 logout host tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          run_ctest -j"$(nproc)" --no-tests=error --output-on-failure
       - name: Run required-success API-009a production Host acceptance (#1467)
         # 26 rows, one process each: the program's writer and auth composition, the console,
         # owner setup, the one-time grant and the shipped subathon-server under SIGTERM.

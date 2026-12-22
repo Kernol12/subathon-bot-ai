@@ -45,10 +45,10 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   retains its separately prepared API-012 candidate4 SDK and unchanged loader. A
   step afterwards rehashes that candidate4 SDK against its seal to prove the host
   build only read it.
-- The `native` job runs the 17825 API-013 cases with `ctest -j4`, one process per
-  case; cases whose checks rest on wall-clock windows carry `RUN_SERIAL` and run
-  alone. The tooling check (`^scaffold$`) does not run in `native`; it runs in
-  `scaffold`, in both `schema-validation` jobs and in `core` (#1300).
+- The `native` job runs the 35700 API-013 cases with one test per thread of the machine,
+  one process per case; cases whose checks rest on wall-clock windows carry
+  `RUN_SERIAL` and run alone. The tooling check (`^scaffold$`) does not run in
+  `native`; it runs in `scaffold`, in both `schema-validation` jobs and in `core` (#1300).
 - A docs-only PR skips `core`, `qt`, `native` and `web` through a job-level `if:`, so their
   required checks report "skipped" (#1300). The `changes` job lists the PR's own
   changed paths, from the merge base of the PR base and head to the PR head
@@ -63,10 +63,11 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   (diff, read, an incomplete list) fails it before it publishes anything. The four
   jobs skip only when `changes` succeeds and reports docs-only; if `changes` fails for
   any reason, they run. Pushes to `main` and manual runs never skip.
-- Every `cmake --build` call in the workflow passes `--parallel 4` and the libsodium
-  builds use `make -j4`; the sealed recipe in `tools/native_websocket_ci.py` keeps its
-  own `--parallel 2`. Every `ctest` call in the `qt` job runs four tests at a time
-  (`CTEST_PARALLEL_LEVEL`, #1300).
+- In `qt` and `native`, `cmake --build` and the libsodium builds use the machine's
+  thread count (4 on GitHub). So do all `qt` tests via `CTEST_PARALLEL_LEVEL`
+  (#1300) and the `native` tests that use `ctest -j`. Other `native` tests run
+  serially. Other jobs pass `--parallel 4` to `cmake --build`. The sealed recipe
+  in `tools/native_websocket_ci.py` keeps `--parallel 2`.
 - Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0
   (qtbase, qttools, qtdeclarative and the qtwebsockets add-on of the same build, #1347), ICU
   and libsodium archives and the Node.js 26.15.0 tarball by SHA-256, the `web` job's
@@ -82,6 +83,26 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
 - Add a suite to the matching job when its module lands. Add Windows/MSVC, Qt/QML,
   browser/OBS, deployment and performance jobs as their harnesses exist. Generic CI
   cannot substitute live provider, actual OBS or compositor evidence.
+
+## Own runners for `qt` and `native` (#1535)
+
+When the repository variable `OWN_RUNNER` is `on`, `qt` and `native` use the
+owner's own runners for pushes, manual runs and pull requests whose
+`head.repo.full_name` matches `github.repository`. Every other case uses GitHub's
+`ubuntu-24.04`, including a pull request whose source repository was deleted.
+GitHub compares strings without regard to case, so `ON` also counts as `on`.
+
+A pull request from a copy of the repository brings its own workflow file and
+can change this condition. Keep the switch off unless both the approval setting
+for outside pull requests and the guard on the runners are in place.
+
+If the owner's own runners do not respond, the coordinator may set `OWN_RUNNER`
+to `off` and report the change. Setting it to `off` or removing it sends all
+subsequent runs to GitHub. Cancel and restart any run already waiting for the
+owner's own runners. Switching on requires the owner's approval.
+
+The trial lasts two weeks from the merge of this change. The owner then decides
+whether to continue based on the measured run times.
 
 ## Required checks
 
@@ -129,11 +150,15 @@ only after the owner has added `web` to the ruleset (advisor decision 451.1, Q7c
 
 ## Ubuntu package preparation
 
-The `core`, `qt` and `native` jobs first run `tools/prepare_ubuntu_apt.py`. It requires Ubuntu 24.04,
-`GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`, and refuses unknown
-`ubuntu.sources` layouts before commands or writes. It is for disposable hosted
-runners; local and self-hosted invocation is refused. The SQL fixture reproduction
-check remains immediately after checkout, before this preparation.
+On GitHub's runners, `core`, `qt` and `native` run `tools/prepare_ubuntu_apt.py`.
+It requires Ubuntu 24.04, `GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`,
+and refuses unknown `ubuntu.sources` layouts before commands or writes. It refuses
+local and self-hosted invocation. The SQL fixture reproduction check runs after
+checkout and before package preparation.
+
+On the owner's own runners, packages are installed beforehand. The `qt` and
+`native` jobs skip only this preparation step. The later installation steps and
+pin checks still run.
 
 After the existing host guards and single source read, preparation emits a bounded
 `CI_APT_V1` runner record using the already-read OS data and the two named image
