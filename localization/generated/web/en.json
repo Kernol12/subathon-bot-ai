@@ -178,6 +178,90 @@
         "text": "Username"
       }
     },
+    "milestone.completed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Completed"
+      }
+    },
+    "milestone.deficit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Deficit"
+      }
+    },
+    "milestone.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Access to milestone progress denied."
+      }
+    },
+    "milestone.loading": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Loading progress…"
+      }
+    },
+    "milestone.next": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Next target"
+      }
+    },
+    "milestone.notice": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Editing and actions are unavailable."
+      }
+    },
+    "milestone.previous": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Last target reached"
+      }
+    },
+    "milestone.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Invalid progress response."
+      }
+    },
+    "milestone.remaining": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Points to go"
+      }
+    },
+    "milestone.score": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Score"
+      }
+    },
+    "milestone.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Milestones"
+      }
+    },
+    "milestone.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Milestone progress unavailable."
+      }
+    },
     "owner_setup.action": {
       "parameters": {},
       "plural": null,

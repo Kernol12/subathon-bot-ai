@@ -136,6 +136,32 @@ class DesktopTransportTests : public QObject {
     Q_OBJECT
 
   private slots:
+    void G3_protectedMilestoneRead() {
+        Peer peer;
+        QVERIFY2(peer.start(), qPrintable(peer.errorString()));
+        peer.answers = {negotiatedWith({"api.login.v1", "api.milestone-progress.v1"}),
+                        loginSuccess(), reply(200, example("milestone-progress-between.json"))};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        QCOMPARE(peer.requests.size(), 1);
+        QVERIFY(desktop.login() && desktop.login()->canSignIn());
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        QTRY_COMPARE(peer.requests.size(), 3);
+        const auto &request = peer.requests.at(2);
+        QVERIFY(request.line == "GET /api/v1/milestones/progress HTTP/1.1");
+        QVERIFY(request.body.isEmpty());
+        const auto &fields = request.fields;
+        QVERIFY(fields.values("host") ==
+                QByteArrayList{"127.0.0.1:" + QByteArray::number(peer.serverPort())});
+        QVERIFY(fields.values("authorization") == QByteArrayList{timerAuthorization()});
+        QVERIFY(fields.values("accept") == QByteArrayList{"application/json"});
+        for (const auto &key : {"content-type", "origin", "x-subathon-csrf", "cookie", "range"})
+            QVERIFY(!fields.contains(key));
+        for (const auto &key : fields.keys())
+            QVERIFY(!key.startsWith("if-"));
+    }
+
     void T19_protectedTimerRequests() {
         Peer peer;
         QVERIFY2(peer.start(), qPrintable(peer.errorString()));

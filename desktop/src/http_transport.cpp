@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/http_transport.hpp"
+#include "milestone_http.hpp"
 
 #include <QEventLoop>
 #include <QHostAddress>
@@ -35,7 +36,127 @@ TransportResult resultOf(QNetworkReply &reply) {
     return HttpReply{status, reply.rawHeaderPairs(), reply.readAll()};
 }
 
+void configureNetwork(QUrl &origin, QNetworkAccessManager &network) {
+    // Plaintext traffic must stay on loopback even with a system proxy or custom DNS.
+    if (origin.scheme() == u"http") {
+        network.setProxy(QNetworkProxy::NoProxy);
+        if (origin.host() == u"localhost")
+            origin.setHost(QStringLiteral("127.0.0.1"));
+    }
+}
+
+QNetworkReply *beginRequest(QNetworkAccessManager &network, const QUrl &origin,
+                            std::chrono::milliseconds timeout, const QByteArray &method,
+                            const QString &path,
+                            const QList<std::pair<QByteArray, QByteArray>> &headers,
+                            const QByteArray &body) {
+    if (!QtHttpTransport::acceptsOrigin(origin) || timeout.count() <= 0 ||
+        !path.startsWith(u"/api/v1/") || path.contains(u'?') || path.contains(u'#'))
+        return nullptr;
+
+    QUrl url = origin;
+    url.setPath(path);
+    QNetworkRequest request(url);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::ManualRedirectPolicy);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+    request.setTransferTimeout(timeout);
+    for (const auto &[name, value] : headers)
+        request.setRawHeader(name, value);
+    request.setRawHeader("Accept", "application/json");
+    request.setRawHeader("Accept-Encoding", "identity");
+    if (method == "POST")
+        request.setRawHeader("Content-Type", "application/json");
+
+    QNetworkReply *reply;
+    if (method == "POST")
+        reply = network.post(request, body);
+    else if (method == "GET" && body.isEmpty())
+        reply = network.get(request);
+    else
+        reply = network.sendCustomRequest(request, method, body);
+    // Leave room for the first excess byte even when Content-Length is absent.
+    reply->setReadBufferSize(kReplyLimit + 1);
+    QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply] {
+        if (reply->bytesAvailable() > kReplyLimit) {
+            reply->setProperty("oversized", true);
+            reply->abort();
+        }
+    });
+    // setTransferTimeout covers inactivity. Bound the whole request as well.
+    auto *deadline = new QTimer(reply);
+    deadline->setSingleShot(true);
+    QObject::connect(deadline, &QTimer::timeout, reply, &QNetworkReply::abort);
+    QObject::connect(reply, &QNetworkReply::finished, deadline, &QTimer::stop);
+    deadline->start(timeout);
+    return reply;
+}
+
+void finishProtected(QPointer<QNetworkReply> &pending, QNetworkReply *reply,
+                     std::function<void(TransportResult)> completion) {
+    if (!reply)
+        return completion(TransportFailure{});
+    pending = reply;
+    // Finish outside the reply's own signals. Cancellation can also race a queued delivery.
+    auto finish = [&pending, reply, completion = std::move(completion)] {
+        if (pending != reply)
+            return;
+        pending.clear();
+        reply->deleteLater();
+        // A denial still revokes access if its body was truncated or exceeded the limit.
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (status == 401 || status == 403)
+            return completion(HttpReply{status, {}, {}});
+        completion(resultOf(*reply));
+    };
+    if (reply->isFinished())
+        QTimer::singleShot(0, reply, std::move(finish));
+    else
+        QObject::connect(reply, &QNetworkReply::finished, reply, std::move(finish),
+                         Qt::QueuedConnection);
+}
+
+void cancelProtected(QPointer<QNetworkReply> &pending) {
+    if (auto *reply = pending.data()) {
+        pending.clear();
+        QObject::disconnect(reply, &QNetworkReply::finished, reply, nullptr);
+        reply->abort();
+        reply->deleteLater();
+    }
+}
+
+class MilestoneHttp final : public MilestoneTransport {
+  public:
+    explicit MilestoneHttp(const QUrl &origin) : origin_(origin) {
+        configureNetwork(origin_, network_);
+    }
+    ~MilestoneHttp() override { cancelProgress(); }
+
+    void readProgress(const QByteArray &authorization, Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "GET",
+                         "/api/v1/milestones/progress", {{"Authorization", authorization}}, {});
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void cancelProgress() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 } // namespace
+
+std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
+    return std::make_unique<MilestoneHttp>(origin);
+}
 
 bool QtHttpTransport::acceptsOrigin(const QUrl &origin) {
     if (!origin.isValid() || origin.host().isEmpty() || origin.port() == 0 ||
@@ -49,12 +170,7 @@ bool QtHttpTransport::acceptsOrigin(const QUrl &origin) {
 
 QtHttpTransport::QtHttpTransport(const QUrl &origin, std::chrono::milliseconds timeout)
     : origin_(origin), timeout_(timeout), network_(std::make_unique<QNetworkAccessManager>()) {
-    // Plaintext traffic must stay on loopback even with a system proxy or custom DNS.
-    if (origin_.scheme() == u"http") {
-        network_->setProxy(QNetworkProxy::NoProxy);
-        if (origin_.host() == u"localhost")
-            origin_.setHost(QStringLiteral("127.0.0.1"));
-    }
+    configureNetwork(origin_, *network_);
 }
 
 QtHttpTransport::~QtHttpTransport() { cancel(); }
@@ -77,36 +193,10 @@ void QtHttpTransport::request(Kind kind, const QByteArray &authorization, const 
     if (timerReply_ || authorization.isEmpty() || (read && !body.isEmpty()))
         return completion(TransportFailure{});
     auto *reply = begin(read ? "GET" : "POST", path, {{"Authorization", authorization}}, body);
-    if (!reply)
-        return completion(TransportFailure{});
-    timerReply_ = reply;
-    // Finish outside the reply's own signals. Cancellation can also race a queued delivery.
-    auto finish = [this, reply, completion = std::move(completion)] {
-        if (timerReply_ != reply)
-            return;
-        timerReply_.clear();
-        reply->deleteLater();
-        // A denial still revokes access if its body was truncated or exceeded the limit.
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status == 401 || status == 403)
-            return completion(HttpReply{status, {}, {}});
-        completion(resultOf(*reply));
-    };
-    if (reply->isFinished())
-        QTimer::singleShot(0, reply, std::move(finish));
-    else
-        QObject::connect(reply, &QNetworkReply::finished, reply, std::move(finish),
-                         Qt::QueuedConnection);
+    finishProtected(timerReply_, reply, std::move(completion));
 }
 
-void QtHttpTransport::cancel() {
-    if (auto *reply = timerReply_.data()) {
-        timerReply_.clear();
-        QObject::disconnect(reply, &QNetworkReply::finished, reply, nullptr);
-        reply->abort();
-        reply->deleteLater();
-    }
-}
+void QtHttpTransport::cancel() { cancelProtected(timerReply_); }
 
 TransportResult QtHttpTransport::post(const QString &path, const QByteArray &body) {
     // Owner setup is a public POST: its guard wants X-Subathon-CSRF `1`, and no Origin is
@@ -119,49 +209,7 @@ TransportResult QtHttpTransport::post(const QString &path, const QByteArray &bod
 QNetworkReply *QtHttpTransport::begin(const QByteArray &method, const QString &path,
                                       const QList<std::pair<QByteArray, QByteArray>> &headers,
                                       const QByteArray &body) {
-    if (!acceptsOrigin(origin_) || timeout_.count() <= 0 ||
-        !path.startsWith(u"/api/v1/") || path.contains(u'?') || path.contains(u'#'))
-        return nullptr;
-
-    QUrl url = origin_;
-    url.setPath(path);
-    QNetworkRequest request(url);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
-                         QNetworkRequest::ManualRedirectPolicy);
-    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
-    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
-    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
-    request.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
-    request.setTransferTimeout(timeout_);
-    for (const auto &[name, value] : headers)
-        request.setRawHeader(name, value);
-    request.setRawHeader("Accept", "application/json");
-    request.setRawHeader("Accept-Encoding", "identity");
-    if (method == "POST")
-        request.setRawHeader("Content-Type", "application/json");
-
-    QNetworkReply *reply;
-    if (method == "POST")
-        reply = network_->post(request, body);
-    else if (method == "GET" && body.isEmpty())
-        reply = network_->get(request);
-    else
-        reply = network_->sendCustomRequest(request, method, body);
-    // Leave room for the first excess byte even when Content-Length is absent.
-    reply->setReadBufferSize(kReplyLimit + 1);
-    QObject::connect(reply, &QNetworkReply::readyRead, reply, [reply] {
-        if (reply->bytesAvailable() > kReplyLimit) {
-            reply->setProperty("oversized", true);
-            reply->abort();
-        }
-    });
-    // setTransferTimeout covers inactivity. Bound the whole request as well.
-    auto *deadline = new QTimer(reply);
-    deadline->setSingleShot(true);
-    QObject::connect(deadline, &QTimer::timeout, reply, &QNetworkReply::abort);
-    QObject::connect(reply, &QNetworkReply::finished, deadline, &QTimer::stop);
-    deadline->start(timeout_);
-    return reply;
+    return beginRequest(*network_, origin_, timeout_, method, path, headers, body);
 }
 
 TransportResult QtHttpTransport::send(const QByteArray &method, const QString &path,

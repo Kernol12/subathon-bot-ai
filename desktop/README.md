@@ -32,3 +32,12 @@ Start, Pause and Resume each trigger a fresh read. Resume clears only the manual
 pause. If a command's outcome is uncertain, Retry becomes available only after a
 successful read shows the same action still applies. Retry reuses the original
 operation ID. Reconnecting never resends a command.
+
+DESKTOP-006 (#422) shows read-only milestone progress after sign-in when the server
+advertises `api.milestone-progress.v1`. The panel polls once a second independently
+of the timer. It shows exact points, completed targets and any deficit. Before a
+positive first target the bar starts at zero. Between targets it uses the server's
+interval. A nonpositive first target, an empty track or a completed track has no bar.
+A slow or interrupted read leaves the last good sample visible for up to three
+seconds from receipt. Denial or an invalid response clears it immediately. A 401
+ends the shared session. Editing and actions remain unavailable.

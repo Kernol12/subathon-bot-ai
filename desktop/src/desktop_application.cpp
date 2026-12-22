@@ -2,12 +2,21 @@
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
 
+#include "milestone_http.hpp"
+
 #include <QGuiApplication>
 #include <QLocale>
 #include <QQmlApplicationEngine>
 #include <QStyleHints>
 
 namespace subathon::desktop {
+
+namespace {
+std::chrono::milliseconds monotonicNow() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch());
+}
+} // namespace
 
 struct DesktopApplication::Models {
     std::unique_ptr<LanguageModel> language;
@@ -18,6 +27,9 @@ struct DesktopApplication::Models {
     std::unique_ptr<QtHttpTransport> http;
     std::unique_ptr<ConnectionModel> connection;
     std::unique_ptr<LoginModel> login;
+    std::unique_ptr<MilestoneTransport> progressHttp;
+    QTimerClock progressWake;
+    MilestoneViewModel milestones{progressWake, monotonicNow};
     std::unique_ptr<QTimerClock> wake;
     std::unique_ptr<TimerViewModel> timerView;
     std::unique_ptr<OwnerSetupModel> setup; // destroyed before login and connection
@@ -49,6 +61,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine) {
     models_->language = std::make_unique<LanguageModel>(QLocale::system().name(), std::nullopt);
     engine.setInitialProperties({{"desktop", QVariant::fromValue(this)},
                                  {"appearance", QVariant::fromValue(appearance)},
+                                 {"milestoneView", QVariant::fromValue(&models_->milestones)},
                                  {"language", QVariant::fromValue(models_->language.get())},
                                  {"visible", true}});
     engine.loadFromModule("Subathon.Desktop", "ShellWindow");
@@ -67,6 +80,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         if (state != ConnectionState::Offline && state != ConnectionState::Incompatible)
             return false;
         models_->clock->cancel();
+        models_->milestones.detach();
+        models_->progressHttp.reset();
         models_->timerView.reset();
         models_->setup.reset();
         models_->login.reset();
@@ -74,9 +89,12 @@ bool DesktopApplication::connectToServer(const QString &address) {
     }
 
     auto *transport = models_->injected;
+    auto *progress = dynamic_cast<MilestoneTransport *>(transport);
     if (!transport) {
         models_->http = std::make_unique<QtHttpTransport>(origin);
         transport = models_->http.get();
+        models_->progressHttp = makeMilestoneHttp(origin);
+        progress = models_->progressHttp.get();
     }
     models_->connection = std::make_unique<ConnectionModel>(*transport, QStringList{},
                                                             retryPolicy(), *models_->clock);
@@ -84,13 +102,11 @@ bool DesktopApplication::connectToServer(const QString &address) {
     models_->setup = std::make_unique<OwnerSetupModel>(*connection(), *transport);
     if (auto *timerTransport = dynamic_cast<TimerTransport *>(transport)) {
         models_->wake = std::make_unique<QTimerClock>();
-        const auto now = [] {
-            return std::chrono::duration_cast<TimerDuration>(
-                std::chrono::steady_clock::now().time_since_epoch());
-        };
         models_->timerView = std::make_unique<TimerViewModel>(
-            *connection(), *login(), *timerTransport, *models_->wake, now);
+            *connection(), *login(), *timerTransport, *models_->wake, monotonicNow);
     }
+    if (progress)
+        models_->milestones.bind(*connection(), *login(), *progress);
     emit modelsChanged();
     connection()->start();
     return true;

@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "subathon/desktop/milestone_view_model.hpp"
+
+#include <QLocale>
+
+namespace subathon::desktop::milestone_json {
+
+// Validate an entire committed observation before supplying any display fields.
+std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &locale);
+
+} // namespace subathon::desktop::milestone_json

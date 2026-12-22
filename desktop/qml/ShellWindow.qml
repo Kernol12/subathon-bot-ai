@@ -9,6 +9,7 @@ Window {
     property var language: null
     property var connection: desktop ? desktop.connection : null
     property var login: desktop ? desktop.login : null
+    property var milestoneView: null
     property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
 
@@ -67,6 +68,10 @@ Window {
             }
             TimerView {
                 model: window.timerView
+            }
+            MilestoneView {
+                width: parent.width
+                model: window.milestoneView
             }
         }
     }

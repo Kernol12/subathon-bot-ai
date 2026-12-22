@@ -127,6 +127,66 @@
       <extracomment>Label for the local username field.</extracomment>
       <translation>Benutzername</translation>
     </message>
+    <message id="milestone.completed">
+      <source>Completed</source>
+      <extracomment>Count of completed milestones out of the total.</extracomment>
+      <translation>Erreicht</translation>
+    </message>
+    <message id="milestone.deficit">
+      <source>Deficit</source>
+      <extracomment>Points below the last completed target.</extracomment>
+      <translation>Fehlbetrag</translation>
+    </message>
+    <message id="milestone.denied">
+      <source>Access to milestone progress denied.</source>
+      <extracomment>The signed-in user cannot read milestone progress.</extracomment>
+      <translation>Zugriff auf den Meilensteinfortschritt verweigert.</translation>
+    </message>
+    <message id="milestone.loading">
+      <source>Loading progress…</source>
+      <extracomment>Waiting for the first milestone progress observation.</extracomment>
+      <translation>Fortschritt wird geladen…</translation>
+    </message>
+    <message id="milestone.next">
+      <source>Next target</source>
+      <extracomment>Threshold of the next milestone.</extracomment>
+      <translation>Nächstes Ziel</translation>
+    </message>
+    <message id="milestone.notice">
+      <source>Editing and actions are unavailable.</source>
+      <extracomment>Scope of the read-only milestone panel.</extracomment>
+      <translation>Bearbeitung und Aktionen sind nicht verfügbar.</translation>
+    </message>
+    <message id="milestone.previous">
+      <source>Last target reached</source>
+      <extracomment>Current threshold of the last completed milestone.</extracomment>
+      <translation>Zuletzt erreichtes Ziel</translation>
+    </message>
+    <message id="milestone.protocol">
+      <source>Invalid progress response.</source>
+      <extracomment>The milestone progress response could not be used.</extracomment>
+      <translation>Ungültige Antwort zum Fortschritt.</translation>
+    </message>
+    <message id="milestone.remaining">
+      <source>Points to go</source>
+      <extracomment>Points needed to reach the next milestone.</extracomment>
+      <translation>Noch benötigte Punkte</translation>
+    </message>
+    <message id="milestone.score">
+      <source>Score</source>
+      <extracomment>Current score for the milestone track.</extracomment>
+      <translation>Punktestand</translation>
+    </message>
+    <message id="milestone.title">
+      <source>Milestones</source>
+      <extracomment>Heading of the milestone progress panel.</extracomment>
+      <translation>Meilensteine</translation>
+    </message>
+    <message id="milestone.unavailable">
+      <source>Milestone progress unavailable.</source>
+      <extracomment>No current milestone progress is available.</extracomment>
+      <translation>Meilensteinfortschritt nicht verfügbar.</translation>
+    </message>
     <message id="owner_setup.action">
       <source>Create owner</source>
       <extracomment>Submit the initial-owner setup form.</extracomment>

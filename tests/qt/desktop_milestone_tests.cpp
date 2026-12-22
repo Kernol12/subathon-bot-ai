@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1179 examples and fixed data: tests/fixtures/desktop/milestone/README.md.
+#include "../../desktop/src/milestone_progress_json.hpp"
+#include "desktop_milestone_view_fixture.hpp"
 #include "subathon/desktop/milestone_command_preview_model.hpp"
 
 #include <QFile>
@@ -330,10 +332,510 @@ ReplaceMilestoneActions revisedChat(MilestoneSender sender) {
 
 } // namespace
 
+namespace {
+
+// Public read examples P §6. Point strings have six places regardless of interface language.
+MilestoneDisplay expectedProgress(int row) {
+    const auto points = [](const QString &whole) {
+        return whole + QLocale().decimalPoint() + "000000";
+    };
+    const auto a = points("1000");
+    const auto b = points("2000");
+    switch (row) {
+    case 1:
+        return {"scene.track.position.before_first", points("250"), "0/2", {}, a, points("750"),
+                {}, MilestoneFill{250000000, 1000000000, 250000, "25%"}};
+    case 2:
+        return {"scene.track.position.between_targets", points("1500"), "1/2", a, b, points("500"),
+                {}, MilestoneFill{500000000, 1000000000, 500000, "50%"}};
+    case 3:
+        return {"scene.track.position.all_completed", b, "2/2", b, {}, {}, {}, {}};
+    case 4:
+        return {"scene.track.position.between_targets", points("800"), "1/2", a, b, points("1200"),
+                points("200"), MilestoneFill{0, 1000000000, 0, "0%"}};
+    case 5:
+        return {"scene.track.position.empty", points("500"), "0/0", {}, {}, {}, {}, {}};
+    default:
+        qFatal("Unknown progress example");
+    }
+}
+
+QJsonObject sampleBody(int row = 2) {
+    return QJsonDocument::fromJson(test::progressExample(row).body).object();
+}
+
+HttpReply success(const QJsonObject &body) {
+    return test::reply(200, QJsonDocument(body).toJson(QJsonDocument::Compact));
+}
+
+std::optional<MilestoneDisplay> decoded(const QJsonObject &body, const QLocale &locale = QLocale()) {
+    return milestone_json::decode(success(body), locale);
+}
+
+QJsonObject changed(QJsonObject body, const QString &key, const QJsonValue &value) {
+    body.insert(key, value);
+    return body;
+}
+
+QJsonObject entry(const QString &ref, const QString &target) {
+    return {{"milestone_ref", ref}, {"target_micro_points", target}};
+}
+
+QJsonObject interval(const QString &earned, const QString &span) {
+    return {{"earned_micro_points", earned}, {"span_micro_points", span}};
+}
+
+} // namespace
+
 class DesktopMilestoneTests : public QObject {
     Q_OBJECT
 
   private slots:
+    void progress_data() {
+        QTest::addColumn<int>("row");
+        for (int i = 1; i <= 19; ++i)
+            QTest::addRow("M%02d", i) << i;
+    }
+
+    void progress() {
+        QFETCH(int, row);
+        test::ProgressRig f(test::bothCapabilities());
+        const auto initial = test::progressExample(row <= 5 ? row : 2);
+        QVERIFY(f.begin());
+        QVERIFY(f.wire.read(test::paused()));
+        if (row != 11) {
+            QVERIFY(f.progress.answer(initial));
+            QCOMPARE(f.model.view(), expectedProgress(row <= 5 ? row : 2));
+            QVERIFY(f.model.statusId().isEmpty());
+            if (row <= 5)
+                return;
+            f.poll.advance(row == 9 ? 300001ms : 1s);
+        }
+        if (row == 9) {
+            QVERIFY(f.deliver(2));
+            QCOMPARE(f.model.view(), expectedProgress(2));
+            QCOMPARE(f.login.state(), LoginModel::State::SignedIn);
+            QCOMPARE(f.server.calls.size(), 2);
+            return;
+        }
+        if (row == 6) {
+            QVERIFY(f.progress.answer(test::challenge()));
+            QVERIFY(f.login.canSignIn() && f.login.authorizationValue().isEmpty());
+            QVERIFY(!f.model.visible() && !f.model.view());
+            QVERIFY(!f.timer.visible() && !f.timer.view().sample);
+            f.poll.advance(5s);
+            f.wake.advance(5s);
+            QCOMPARE(f.progress.calls, 2);
+            QCOMPARE(f.wire.calls.size(), 1);
+            return;
+        }
+
+        auto response = test::unavailable();
+        QString status = "milestone.unavailable";
+        if (row == 7 || row == 8) {
+            response = test::reply(403, test::example("failure-not-authorized.json"));
+            status = "milestone.denied";
+        } else if (row >= 16 && row <= 18) {
+            response = test::reply(row == 16 ? 400 : row == 17 ? 405 : 406,
+                                   R"({"code":"invalid_primitive","correlation_id":null})");
+            if (row == 17)
+                response.headers.append(std::pair<QByteArray, QByteArray>{"Allow", "GET"});
+            status = "milestone.protocol";
+        }
+        QVERIFY(f.progress.answer(response));
+        QVERIFY(f.model.visible() && !f.model.view());
+        QCOMPARE(f.model.statusId(), status);
+        QCOMPARE(f.login.state(), LoginModel::State::SignedIn);
+        QVERIFY(f.timer.visible() && f.timer.view().sample);
+        QCOMPARE(f.server.calls.size(), 2);
+        f.poll.advance(999ms);
+        QVERIFY(!f.progress.pending);
+        f.poll.advance(1ms);
+        QVERIFY(f.deliver(1));
+        QCOMPARE(f.model.view(), expectedProgress(1));
+        QVERIFY(f.model.statusId().isEmpty());
+        if (row == 16 || row == 17) {
+            // The current host's fixed 400 also clears a good sample.
+            QVERIFY(f.next(HttpReply{400, {}, {}}));
+            QVERIFY(!f.model.view());
+            QCOMPARE(f.model.statusId(), status);
+        }
+    }
+
+    void G1_exactOptionalCapability() {
+        test::FakeServer server;
+        server.replies = {test::negotiatedWith({"api.login.v1", "api.future.v1",
+                                                "api.milestone-progress.v10",
+                                                "api.milestone-progress.v1"})};
+        const auto result = NegotiateClient(server, {}).negotiate();
+        QCOMPARE(result.state, ConnectionState::Connected);
+        QCOMPARE(server.calls.size(), 1);
+        QCOMPARE(QJsonDocument::fromJson(server.calls.first().body),
+                 QJsonDocument::fromJson(test::example("negotiate-minimum.json")));
+        QCOMPARE(result.capabilities, (QStringList{"api.login.v1", "api.milestone-progress.v1"}));
+    }
+
+    void G2_bothGatesWithoutTimer() {
+        test::ProgressRig f(test::negotiatedLogin());
+        f.signIn();
+        QCOMPARE(f.login.state(), LoginModel::State::SignedIn);
+        QVERIFY(!f.model.visible() && !f.progress.calls);
+        f.server.replies = {test::negotiatedWith({"api.login.v1", "api.milestone-progress.v10"})};
+        f.connection.transportLost();
+        f.poll.advance(1s);
+        QVERIFY(!f.model.visible() && !f.progress.calls);
+        f.server.replies.clear();
+        f.connection.transportLost();
+        QCOMPARE(f.connection.state(), ConnectionState::Offline);
+        QVERIFY(!f.model.visible() && !f.progress.calls);
+        f.login.invalidateSession();
+        f.server.replies = {test::progressCapabilities()};
+        f.connection.retry();
+        QVERIFY(!f.model.visible() && !f.progress.calls);
+        QVERIFY(f.begin());
+        QVERIFY(f.deliver(1));
+        QVERIFY(f.wire.calls.isEmpty());
+    }
+
+    void G4_pollAndReplace() {
+        test::ProgressRig f;
+        QVERIFY(f.begin());
+        QVERIFY(f.deliver(1));
+        QCOMPARE(f.model.view(), expectedProgress(1));
+        f.poll.advance(999ms);
+        QCOMPARE(f.progress.calls, 1);
+        f.poll.advance(1ms);
+        QCOMPARE(f.progress.calls, 2);
+        QVERIFY(f.deliver(2));
+        QCOMPARE(f.model.view(), expectedProgress(2));
+        f.poll.advance(2500ms);
+        QCOMPARE(f.progress.calls, 3);
+        QVERIFY(f.deliver(3));
+        QCOMPARE(f.model.view(), expectedProgress(3));
+        QCOMPARE(f.progress.calls, 3);
+    }
+
+    void G5_independentOfTimerCommand() {
+        test::ProgressRig f(test::bothCapabilities());
+        QVERIFY(f.begin());
+        QVERIFY(f.wire.read(test::paused()));
+        f.wake.advance(50ms);
+        f.timer.resume();
+        const auto command = f.wire.command(false);
+        QVERIFY(!command.isEmpty());
+        QCOMPARE(f.progress.calls, 1);
+        QVERIFY(f.deliver(2));
+        QCOMPARE(f.model.view(), expectedProgress(2));
+        f.poll.advance(1s);
+        QCOMPARE(f.wire.command(false), command);
+        QVERIFY(f.progress.pending);
+        QVERIFY(f.wire.answer(test::challenge()));
+        QVERIFY(f.login.canSignIn() && !f.timer.visible());
+        QVERIFY(!f.model.visible() && !f.model.view() && !f.progress.pending);
+        f.poll.advance(5s);
+        QCOMPARE(f.progress.calls, 2);
+    }
+
+    void G6_offlineExpiryAndRecovery() {
+        test::ProgressRig f;
+        QVERIFY(f.begin());
+        QVERIFY(f.deliver(2));
+        f.server.replies.clear();
+        QVERIFY(f.next(TransportFailure{}));
+        QCOMPARE(f.connection.state(), ConnectionState::Offline);
+        f.poll.advance(2s);
+        f.reconnect.advance(2s);
+        QCOMPARE(f.connection.state(), ConnectionState::Reconnecting);
+        QVERIFY(f.model.visible());
+        QCOMPARE(f.model.view(), expectedProgress(2));
+        f.poll.advance(1ms);
+        QVERIFY(!f.model.view());
+        QCOMPARE(f.model.statusId(), "milestone.unavailable");
+        QCOMPARE(f.progress.calls, 2);
+        f.server.replies = {test::progressCapabilities()};
+        f.reconnect.advance(2s);
+        QCOMPARE(f.connection.state(), ConnectionState::Connected);
+        QVERIFY(f.deliver(3));
+        QCOMPARE(f.model.view(), expectedProgress(3));
+        QCOMPARE(f.progress.calls, 3);
+    }
+
+    void G7_slowOutstandingRead() {
+        test::ProgressRig f;
+        QVERIFY(f.begin());
+        QVERIFY(f.deliver(2));
+        QVERIFY(f.next(test::progressExample(2)));
+        f.poll.advance(1s);
+        QVERIFY(f.progress.pending);
+        f.poll.advance(2s);
+        QCOMPARE(f.model.view(), expectedProgress(2));
+        f.poll.advance(1ms);
+        QVERIFY(!f.model.view());
+        QCOMPARE(f.model.statusId(), "milestone.unavailable");
+        QCOMPARE(f.progress.calls, 3);
+        QVERIFY(f.deliver(4));
+        QCOMPARE(f.model.view(), expectedProgress(4));
+        QCOMPARE(f.progress.calls, 3);
+        f.poll.advance(5s);
+        QCOMPARE(f.progress.calls, 4);
+        QVERIFY(f.progress.valid && f.progress.pending);
+    }
+
+    void G8_capabilityRemoved() {
+        test::ProgressRig f;
+        QVERIFY(f.begin());
+        QVERIFY(f.deliver(2));
+        f.poll.advance(1s);
+        QVERIFY(f.progress.pending);
+        f.server.replies = {test::negotiatedLogin()};
+        f.connection.transportLost();
+        QVERIFY(!f.model.visible() && !f.model.view() && !f.progress.pending);
+        f.poll.advance(5s);
+        QCOMPARE(f.progress.calls, 2);
+        f.server.replies = {test::progressCapabilities()};
+        f.connection.transportLost();
+        QVERIFY(!f.model.view() && f.model.visible());
+        QVERIFY(f.deliver(1));
+        QCOMPARE(f.model.view(), expectedProgress(1));
+    }
+
+    void G9_cancelAndIgnoreLateCallbacks() {
+        test::TimerRig f(test::progressCapabilities());
+        test::FakeClock wake;
+        test::ProgressPeer wire;
+        {
+            MilestoneViewModel model(wake, [&] { return wake.now(); });
+            model.bind(f.connection, f.login, wire);
+            f.signIn();
+            QVERIFY(wire.answer(test::progressExample(2)));
+            for (const auto &late : {test::progressExample(3), test::challenge()}) {
+                wake.advance(1s);
+                QVERIFY(wire.pending);
+                f.login.invalidateSession();
+                QVERIFY(!model.view() && !wire.pending && wire.late);
+                f.signIn();
+                QVERIFY(wire.pending);
+                std::exchange(wire.late, {})(late);
+                QCOMPARE(f.login.state(), LoginModel::State::SignedIn);
+                QVERIFY(!model.view());
+                QVERIFY(wire.answer(test::progressExample(1)));
+                QCOMPARE(model.view(), expectedProgress(1));
+            }
+            wake.advance(1s);
+            QVERIFY(wire.pending);
+        }
+        QVERIFY(!wire.pending && wire.late && !wake.scheduled());
+        wire.late(test::challenge());
+        QCOMPARE(f.login.state(), LoginModel::State::SignedIn);
+    }
+
+    void V1_opaqueReferences() {
+        const auto base = sampleBody();
+        const auto withRefs = [&](const QString &track, const QString &first) {
+            auto body = base;
+            body["track_ref"] = track;
+            body["milestones"] = QJsonArray{entry(first, "1000000000"), entry("62", "2000000000")};
+            return decoded(body);
+        };
+        const QString limit(512, 'f');
+        QCOMPARE(withRefs("00", limit), expectedProgress(2));
+        QCOMPARE(withRefs(limit, "00"), expectedProgress(2));
+        for (const auto &bad : QStringList{QString(514, 'a'), "AA", "a", ""}) {
+            QVERIFY(!withRefs(bad, "61"));
+            QVERIFY(!withRefs("74", bad));
+        }
+    }
+
+    void V2_targetCount() {
+        auto body = sampleBody(3);
+        QJsonArray targets;
+        for (int i = 1; i <= 64; ++i)
+            targets.append(entry(QString::number(i, 16).rightJustified(2, '0'), QString::number(i)));
+        body["milestones"] = targets;
+        body["completed_count"] = "64";
+        const auto full = decoded(body);
+        QVERIFY(full);
+        QCOMPARE(full->count, "64/64");
+        QCOMPARE(full->positionId, "scene.track.position.all_completed");
+        QVERIFY(!full->fill && full->next.isEmpty() && full->remaining.isEmpty());
+        QVERIFY(!decoded(changed(body, "completed_count", "65")));
+        QVERIFY(!decoded(changed(sampleBody(), "completed_count", "01")));
+        QVERIFY(!decoded(changed(sampleBody(3), "completed_count", "3")));
+        targets.append(entry("41", "2000000001"));
+        body["remaining_micro_points"] = "1";
+        body["interval"] = interval("1999999936", "1999999937");
+        QVERIFY(!decoded(changed(body, "milestones", targets)));
+    }
+
+    void V3_exactLimits() {
+        auto body = sampleBody(1);
+        body["score_micro_points"] = "-9223372036854775808";
+        body["milestones"] = QJsonArray{entry("61", "9223372036854775807")};
+        body["remaining_micro_points"] = "18446744073709551615";
+        const auto edge = decoded(body, QLocale::c());
+        QVERIFY(edge);
+        QCOMPARE(edge->score, "-9223372036854.775808");
+        QCOMPARE(edge->next, "9223372036854.775807");
+        QCOMPARE(edge->remaining, "18446744073709.551615");
+        QVERIFY(edge->fill);
+        QCOMPARE(edge->fill->fillMillionths, 0);
+        QCOMPARE(edge->fill->percent, "0%");
+        for (const auto &bad : {"-9223372036854775809", "9223372036854775808", "+1", "-0", "01"}) {
+            QVERIFY(!decoded(changed(sampleBody(5), "score_micro_points", bad)));
+            QVERIFY(!decoded(changed(sampleBody(3), "milestones",
+                                     QJsonArray{entry("61", "0"), entry("62", bad)})));
+        }
+        QVERIFY(!decoded(changed(sampleBody(5), "score_micro_points", 0)));
+        for (const auto &bad : {"18446744073709551616", "-1", "+1", "01", "-0"})
+            QVERIFY(!decoded(changed(body, "remaining_micro_points", bad)));
+        QVERIFY(!decoded(changed(sampleBody(5), "deficit_micro_points", 0)));
+    }
+
+    void V4_closedReplies() {
+        const auto body = sampleBody();
+        auto missing = sampleBody(1);
+        QVERIFY(missing.value("interval").isNull());
+        missing.remove("interval");
+        QVERIFY(!missing.contains("interval"));
+        const auto bytes = success(body).body;
+        const auto extra = changed(body.value("interval").toObject(), "extra", true);
+        auto entries = body.value("milestones").toArray();
+        entries[0] = changed(entries.at(0).toObject(), "extra", 0);
+        const QList<HttpReply> invalid{
+            success(missing), success(changed(body, "extra", 0)),
+            success(changed(body, "interval", extra)), success(changed(body, "milestones", entries)),
+            test::reply(200, R"({"track_ref":"74",)" + bytes.mid(1)),
+            test::reply(200, bytes.chopped(1)), test::reply(200, "\xEF\xBB\xBF" + bytes),
+            success(changed(body, "milestones", QJsonObject{})),
+            success(changed(body, "completed_count", 1)),
+            success(changed(body, "score_micro_points", QJsonValue::Null)),
+            test::reply(200, bytes, "text/plain"),
+            test::reply(200, bytes, "application/json", {"content-type: application/json"}),
+            test::reply(200, bytes.leftJustified(65537, ' ')), HttpReply{}};
+        test::ProgressRig f;
+        QVERIFY(f.begin());
+        QVERIFY(f.deliver(2));
+        for (const auto &bad : invalid) {
+            QCOMPARE(f.model.view(), expectedProgress(2));
+            QVERIFY(f.next(bad));
+            QVERIFY(!f.model.view());
+            QCOMPARE(f.model.statusId(), "milestone.protocol");
+            QVERIFY(f.next(test::reply(200, bytes.leftJustified(65536, ' '))));
+        }
+        QCOMPARE(f.model.view(), expectedProgress(2));
+    }
+
+    void V5_projectionIdentities() {
+        auto final = sampleBody(4);
+        final["milestones"] = QJsonArray{entry("61", "1000000000")};
+        final["interval"] = QJsonValue::Null;
+        final["remaining_micro_points"] = QJsonValue::Null;
+        const MilestoneDisplay expected{"scene.track.position.all_completed", "800.000000", "1/1",
+                                        "1000.000000", {}, {}, "200.000000", {}};
+        QCOMPARE(decoded(final, QLocale::c()), expected);
+        const auto base = sampleBody();
+        for (const auto &bad : {interval("0", "0"), interval("1000000000", "1000000000"),
+                                interval("1000000001", "1000000000"),
+                                interval("500000001", "1000000000"),
+                                interval("500000000", "1000000001")})
+            QVERIFY(!decoded(changed(base, "interval", bad)));
+        QVERIFY(!decoded(changed(base, "milestones",
+                                 QJsonArray{entry("61", "1000000000"), entry("61", "2000000000")})));
+        for (const auto &target : {"1000000000", "999999999"})
+            QVERIFY(!decoded(changed(sampleBody(3), "milestones",
+                                     QJsonArray{entry("61", "1000000000"), entry("62", target)})));
+        QVERIFY(!decoded(changed(base, "deficit_micro_points", "1")));
+        QVERIFY(!decoded(changed(base, "remaining_micro_points", "499999999")));
+        QVERIFY(!decoded(changed(base, "remaining_micro_points", QJsonValue::Null)));
+        QVERIFY(!decoded(changed(base, "interval", QJsonValue::Null)));
+        QVERIFY(!decoded(changed(final, "remaining_micro_points", "0")));
+        QVERIFY(!decoded(changed(sampleBody(1), "interval", interval("250000000", "1000000000"))));
+        auto reached = changed(sampleBody(1), "score_micro_points", "1000000000");
+        QVERIFY(!decoded(changed(reached, "remaining_micro_points", "0")));
+    }
+
+    void V6_otherResponses() {
+        test::ProgressRig f;
+        QVERIFY(f.begin());
+        QVERIFY(f.deliver(2));
+        const QList<HttpReply> failures{
+            test::reply(404, test::example("failure-not-found.json")),
+            test::reply(431, test::example("failure-resource-limit.json")),
+            test::reply(201, test::progressExample(2).body), test::reply(503, "{}"),
+            test::reply(503, test::unavailable().body.leftJustified(1025, ' ')),
+            test::unknownOutcome(), HttpReply{403, {}, {}}};
+        for (const auto &bad : failures) {
+            QCOMPARE(f.model.view(), expectedProgress(2));
+            QVERIFY(f.next(bad));
+            QVERIFY(!f.model.view());
+            QCOMPARE(f.model.statusId(), bad.status == 403 ? "milestone.denied" : "milestone.protocol");
+            QCOMPARE(f.login.state(), LoginModel::State::SignedIn);
+            QVERIFY(f.next(test::progressExample(2)));
+        }
+        QCOMPARE(f.model.view(), expectedProgress(2));
+        QVERIFY(f.next(HttpReply{401, {}, {}}));
+        QVERIFY(f.login.canSignIn() && !f.model.visible() && !f.model.view());
+    }
+
+    void V7_fillAndWholePercent() {
+        struct Case {
+            const char *previous;
+            const char *score;
+            const char *next;
+            const char *remaining;
+            const char *earned;
+            const char *span;
+            int fill;
+            const char *percent;
+        };
+        const Case cases[]{
+            {"0", "1", "3", "2", "1", "3", 333333, "33%"},
+            {"0", "1", "8", "7", "1", "8", 125000, "12%"},
+            {"0", "3", "8", "5", "3", "8", 375000, "38%"},
+            {"-9223372036854775808", "9223372036854775806", "9223372036854775807", "1",
+             "18446744073709551614", "18446744073709551615", 999999, "100%"}};
+        for (const auto &c : cases) {
+            auto body = sampleBody();
+            body["milestones"] = QJsonArray{entry("61", c.previous), entry("62", c.next)};
+            body["score_micro_points"] = c.score;
+            body["remaining_micro_points"] = c.remaining;
+            body["interval"] = interval(c.earned, c.span);
+            const auto view = decoded(body);
+            QVERIFY(view && view->fill);
+            QCOMPARE(view->count, "1/2");
+            QCOMPARE(view->fill->fillMillionths, c.fill);
+            QCOMPARE(view->fill->percent, c.percent);
+            if (QString::fromLatin1(c.previous) == "0") {
+                // DO also applies before a positive first target, with a null wire interval.
+                body["milestones"] = QJsonArray{entry("62", c.next)};
+                body["completed_count"] = "0";
+                body["interval"] = QJsonValue::Null;
+                const auto first = decoded(body);
+                QVERIFY(first && first->fill);
+                QCOMPARE(first->fill->fillMillionths, c.fill);
+                QCOMPARE(first->fill->percent, c.percent);
+            }
+        }
+        auto before = sampleBody(1);
+        before["score_micro_points"] = "-2";
+        for (const auto &target : {"0", "-1", "1"}) {
+            before["milestones"] = QJsonArray{entry("61", target)};
+            const auto t = QString::fromLatin1(target);
+            before["remaining_micro_points"] = t == "0" ? "2" : t == "-1" ? "1" : "3";
+            const auto first = decoded(before, QLocale("de"));
+            QVERIFY(first && first->previous.isEmpty());
+            QCOMPARE(first->score, "-0,000002");
+            QCOMPARE(first->positionId, "scene.track.position.before_first");
+            if (t == "1") {
+                QVERIFY(first->fill);
+                QCOMPARE(first->fill->fillMillionths, 0);
+                QCOMPARE(first->fill->percent, "0%");
+            } else {
+                QVERIFY(!first->fill);
+            }
+        }
+    }
+
     void snapshots_data() {
         QTest::addColumn<QList<Observation>>("sequence");
         observationRow("track-progress",

@@ -255,6 +255,126 @@
       }
     },
     {
+      "id": "milestone.completed",
+      "description": "Count of completed milestones out of the total.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Completed"},
+        "de": {"text": "Erreicht"}
+      }
+    },
+    {
+      "id": "milestone.deficit",
+      "description": "Points below the last completed target.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Deficit"},
+        "de": {"text": "Fehlbetrag"}
+      }
+    },
+    {
+      "id": "milestone.denied",
+      "description": "The signed-in user cannot read milestone progress.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Access to milestone progress denied."},
+        "de": {"text": "Zugriff auf den Meilensteinfortschritt verweigert."}
+      }
+    },
+    {
+      "id": "milestone.loading",
+      "description": "Waiting for the first milestone progress observation.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Loading progress…"},
+        "de": {"text": "Fortschritt wird geladen…"}
+      }
+    },
+    {
+      "id": "milestone.next",
+      "description": "Threshold of the next milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Next target"},
+        "de": {"text": "Nächstes Ziel"}
+      }
+    },
+    {
+      "id": "milestone.notice",
+      "description": "Scope of the read-only milestone panel.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Editing and actions are unavailable."},
+        "de": {"text": "Bearbeitung und Aktionen sind nicht verfügbar."}
+      }
+    },
+    {
+      "id": "milestone.previous",
+      "description": "Current threshold of the last completed milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Last target reached"},
+        "de": {"text": "Zuletzt erreichtes Ziel"}
+      }
+    },
+    {
+      "id": "milestone.protocol",
+      "description": "The milestone progress response could not be used.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Invalid progress response."},
+        "de": {"text": "Ungültige Antwort zum Fortschritt."}
+      }
+    },
+    {
+      "id": "milestone.remaining",
+      "description": "Points needed to reach the next milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Points to go"},
+        "de": {"text": "Noch benötigte Punkte"}
+      }
+    },
+    {
+      "id": "milestone.score",
+      "description": "Current score for the milestone track.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Score"},
+        "de": {"text": "Punktestand"}
+      }
+    },
+    {
+      "id": "milestone.title",
+      "description": "Heading of the milestone progress panel.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Milestones"},
+        "de": {"text": "Meilensteine"}
+      }
+    },
+    {
+      "id": "milestone.unavailable",
+      "description": "No current milestone progress is available.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Milestone progress unavailable."},
+        "de": {"text": "Meilensteinfortschritt nicht verfügbar."}
+      }
+    },
+    {
       "id": "owner_setup.action",
       "description": "Submit the initial-owner setup form.",
       "parameters": {},
