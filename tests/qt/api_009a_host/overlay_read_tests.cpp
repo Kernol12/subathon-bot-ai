@@ -240,7 +240,45 @@ class OverlayReadTests final : public QObject {
 
     void E20() {
         Reads r;
-        r.open();
+        r.open(true);
+        // TimerStack reserves eight additional writer slots. Fill on the owner without
+        // yielding, then let the real verifier try admission in this same turn.
+        const auto capacity = r.deployment(true).host.writer_limits.pending_batches + 8;
+        for (auto path : paths) {
+            std::optional<StorageError> fill;
+            qsizetype queued = 0;
+            auto drained = std::make_shared<qsizetype>(0);
+            overlay_probe.check = [&](ov::Projection, ov::Reply) {
+                while (queued <= capacity) {
+                    fill = r.program->enqueue(
+                        [](SqliteWorkContext context) {
+                            context.begin().rollback();
+                            return QVariant{};
+                        },
+                        [drained](SqliteWorkResult) { ++*drained; });
+                    if (*fill != StorageError::none)
+                        break;
+                    ++queued;
+                }
+                return false;
+            };
+            const auto reply = r.read(path);
+            overlay_probe.check = {};
+            if (!fill) {
+                // Surface a missing route's wire response before diagnosing a bypassed hook.
+                QCOMPARE(bytes_of(reply), bytes_of(unavailable));
+                QFAIL("503 without a verifier check");
+            }
+            QCOMPARE(*fill, StorageError::queue_full);
+            QVERIFY(queued > 0);
+            QCOMPARE(bytes_of(reply), bytes_of(unavailable));
+            QCOMPARE(overlay_probe.observations, 0U);
+            QCOMPARE(overlay_probe.answers, 1U);
+            QVERIFY(QTest::qWaitFor([&] { return *drained == queued; }, 10000));
+            QVERIFY(r.read(path).starts_with("HTTP/1.1 200 OK\r\n"));
+            overlay_probe = {};
+        }
+
         std::vector<ov::Reply> late;
         overlay_probe.check = [&](ov::Projection, ov::Reply reply) {
             late.push_back(std::move(reply));
