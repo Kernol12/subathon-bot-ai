@@ -2016,7 +2016,7 @@ jobs:
             -DSUBATHON_BUILD_DEPLOYMENT_001_ASSEMBLED_TESTS=ON \
             -DSUBATHON_FETCH_GOOGLETEST=ON
           cmake --build --preset api-host-native-debug --target subathon_server --parallel 4
-      - name: Install the pair and run F01–F03 in disposable loopback namespaces
+      - name: Install the pair and run deployment tests in disposable loopback namespaces
         run: |
           set -euo pipefail
           test "$RUNNER_ENVIRONMENT" = github-hosted
@@ -2026,9 +2026,10 @@ jobs:
           export ARTIFACT_SHA256="${artifact%% *}" PROFILE_SHA256="${profile%% *}"
           assembled=build/deployment-001-assembled
           cmake -S tests/deployment_001 -B "$assembled" \
+            -DSUBATHON_HOST_OUTPUT="$PWD/build/api-host-native-debug/server" \
             -DSUBATHON_BUILD_DEPLOYMENT_001_ASSEMBLED_TESTS=ON
           count="$(ctest --test-dir "$assembled" -N -L '^deployment-001-assembled$' | sed -n 's/^Total Tests: //p')"
-          test "$count" = 3 || { echo "Expected exactly 3 assembled tests, found $count"; exit 1; }
+          test "$count" = 8 || { echo "Expected exactly 8 assembled tests, found $count"; exit 1; }
 
           for account in subathon-server subathon-edge; do
             sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$account"

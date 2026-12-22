@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""DEPLOYMENT-001 F01–F03. Only the disposable deployment-assembled VM may run these."""
+"""DEPLOYMENT-001 F01–F03 and F05. Only the disposable deployment-assembled VM may run these."""
 import contextlib
 import errno
 import http.client
@@ -317,6 +317,16 @@ with socket.socket() as probe:
         logs = command("journalctl", "-b", "-u", APP, "-u", PROXY, "-o", "cat")
         self.assertFalse(any(s in logs or s in self.diagnostics for s in self.secrets),
                          "secret in diagnostics")
+
+    def test_F05(self):
+        from test_handoff import filled, release
+
+        installed = Path("/etc/systemd/system/subathon-server.service.d/runtime.conf")
+        self.assertEqual((NATIVE / "runtime.conf").read_bytes(), installed.read_bytes())
+        record = filled(release(self), "example", HOST)
+        provision(RECORD, record.encode("ascii"), LAYOUT[RECORD])
+        self.start()  # Includes negotiation through the edge and the full capability list.
+        self.stop()
 
     def read_timer(self, credentials):
         status, payload = self.request("login", credentials)

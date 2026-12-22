@@ -1,11 +1,25 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 function(register_assembled_rows)
-    foreach(row IN ITEMS F01 F02 F03)
+    if(TARGET subathon_server)
+        set(SUBATHON_HOST_OUTPUT "$<TARGET_FILE_DIR:subathon_server>")
+    else()
+        set(SUBATHON_HOST_OUTPUT "" CACHE PATH "Directory containing the built subathon-server")
+        if(NOT SUBATHON_HOST_OUTPUT)
+            message(FATAL_ERROR "Assembled deployment needs SUBATHON_HOST_OUTPUT")
+        endif()
+    endif()
+    foreach(row IN ITEMS F01 F02 F03 F05 H1 H2 H3 H4)
+        if(row MATCHES "^H")
+            set(suite test_handoff.Handoff)
+        else()
+            set(suite test_assembled.Assembled)
+        endif()
         add_test(NAME deployment-001.${row}
-            COMMAND /usr/bin/python3 -B -m unittest -v "test_assembled.Assembled.test_${row}"
+            COMMAND /usr/bin/python3 -B -m unittest -v "${suite}.test_${row}"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         set_tests_properties(deployment-001.${row} PROPERTIES
-            LABELS deployment-001-assembled RUN_SERIAL TRUE TIMEOUT 240)
+            LABELS deployment-001-assembled RUN_SERIAL TRUE TIMEOUT 240
+            ENVIRONMENT "SUBATHON_HOST_OUTPUT=${SUBATHON_HOST_OUTPUT}")
     endforeach()
 endfunction()
 

@@ -31,27 +31,27 @@ executable. The credential option names a protected file. Never pass the key its
   --deployment /etc/subathon/server/deployment/record
 ```
 
-The protected [deployment record](native/deployment.example) binds the installation
+The protected [deployment record](native/README.md#deployment-record) binds the installation
 to the HTTPS origin and the edge's private HTTP destination, `127.0.0.1:18080`.
 Without `--deployment FILE` the native Host uses ephemeral loopback ports and
 disables network sign-in and remote owner setup.
 
-**The production layout cannot start with the shipped files.** Preflight rejects
-any remaining `<required>` marker. Twelve fields are operator-supplied (source not yet defined).
-They are `installation`, `foundation`, `native_abi`, `native_artifact`, `profile`,
-`edge_artifact`, `edge_config`, `forwarding_grammar`, `logging`, `isolation`,
-`normalization` and `configuration`. The two SHA-256 fields must match the server
-build. **Keep public access closed** until you complete the
-[record, isolation and readiness checks](native/README.md#deployment-record).
+Use the `deployment.release` file that the Host build places beside `subathon-server`.
+[deployment.example](native/deployment.example) is **format only**. Install the
+[matching runtime libraries and drop-in](native/README.md#builder-handoff)
+and fill the three site fields while stopped. **Keep public access closed**
+until you complete the [record, isolation and readiness checks](native/README.md#deployment-record).
 
 Reuse the same installation ID and database on restart. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
 
 ### Initial owner setup with the native Host
 
-While the server is running, use the same system account and replace `DIR` with the runtime directory passed to that server.
+While the server is running, use the same system account and replace `DIR` with
+the runtime directory passed to that server. Before issuing a setup code or
+an overlay link, set the [library and plugin paths](native/README.md#builder-handoff).
 
 ```sh
-subathon-server issue-setup-code --runtime-directory DIR
+/opt/subathon/bin/subathon-server issue-setup-code --runtime-directory DIR
 ```
 
 The command reads no password. On success it prints the single-use setup code and its UTC expiry to standard output and exits with status 0. The code expires after 15 minutes. Issuing another code invalidates the previous one. A refusal prints `owner exists`, `busy` or `unavailable`. The command exits with a nonzero status if it cannot issue a code.
@@ -61,8 +61,8 @@ The command reads no password. On success it prints the single-use setup code an
 With a verified HTTPS deployment, run either command as the server user with the same runtime directory. You can issue links before setting up the owner.
 
 ```sh
-subathon-server issue-overlay-link timer --runtime-directory DIR
-subathon-server issue-overlay-link progress --runtime-directory DIR
+/opt/subathon/bin/subathon-server issue-overlay-link timer --runtime-directory DIR
+/opt/subathon/bin/subathon-server issue-overlay-link progress --runtime-directory DIR
 ```
 
 Keep the entire link secret. Copy the one line printed on success into the corresponding OBS browser source. Issuing a new link replaces the old link for that overlay immediately. The other overlay keeps its link. If delivery fails, the replacement may already have committed. Issue another link explicitly if you need one.

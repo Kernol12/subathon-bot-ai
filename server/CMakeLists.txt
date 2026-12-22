@@ -931,6 +931,8 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
     # The process entry serves through this composition where it exists (main.cpp).
     target_link_libraries(subathon_server PRIVATE subathon_server_host)
     target_compile_definitions(subathon_server PRIVATE SUBATHON_SERVER_HOST)
+    configure_file("${PROJECT_SOURCE_DIR}/deploy/native/deployment.release.in"
+        "${CMAKE_CURRENT_BINARY_DIR}/deployment.release" @ONLY NEWLINE_STYLE UNIX)
     if(TARGET subathon_server_intake AND TARGET subathon_websocket_client
             AND TARGET subathon_twitch_http)
         # Keep native network adapters out of the controlled Qt suites.
