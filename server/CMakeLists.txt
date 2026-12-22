@@ -817,7 +817,8 @@ if(TARGET Qt6::Core AND TARGET subathon_bounded_http_development)
 endif()
 
 if(TARGET subathon_api_host AND TARGET subathon_bounded_http_development)
-    add_library(subathon_api_host_drogon STATIC src/api_host_drogon.cpp src/session_access.cpp)
+    add_library(subathon_api_host_drogon STATIC src/api_host_drogon.cpp src/session_access.cpp
+        src/overlay_transport.cpp)
     target_link_libraries(subathon_api_host_drogon PUBLIC subathon_api_host PRIVATE Drogon::Drogon subathon_bounded_http_development subathon_session_host
         subathon_session_resolution)
     target_compile_definitions(subathon_api_host_drogon PRIVATE QT_NO_KEYWORDS)
@@ -916,7 +917,7 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         AND TARGET subathon_combined_permissions AND TARGET subathon_session_clock
         AND TARGET subathon_server_timer_ports AND TARGET subathon_protected_post)
     add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp
-        src/program/deployment.cpp src/overlay_console.cpp)
+        src/program/deployment.cpp src/overlay_console.cpp src/program/overlay_read.cpp)
     target_include_directories(subathon_server_host PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program

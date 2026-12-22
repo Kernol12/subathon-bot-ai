@@ -95,6 +95,9 @@ class ProviderGate final {
 class TimerPorts final : public timer_lifecycle::Ports {
   public:
     TimerPorts(Program &program, SessionLookupRequest session, CurrentSessionClock &session_clock);
+    // Session-free observation only, after the overlay verifier permits this read.
+    static void read_overlay(Program &program,
+                             std::function<void(timer_lifecycle::StateRead)> done);
     void read_state(std::function<void(timer_lifecycle::StateRead)> done) override;
     void start(ApplicationOperationKey operation,
                std::function<void(timer_lifecycle::StartResult)> done) override;

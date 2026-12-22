@@ -10,6 +10,7 @@
 #include "logout_route.hpp"
 #include "milestone_read.hpp"
 #include "overlay_console.hpp"
+#include "overlay_transport.hpp"
 #include "protected_post.hpp"
 #include "public_reply.hpp"
 #include "session_host.hpp"
@@ -564,6 +565,10 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             return program.enqueue(std::move(work), std::move(complete));
         },
         overlay::Sources{std::move(utc)});
+    if (d.edge && d.edge->facts.origin == d.origin &&
+        !overlay_transport::install(*std::get<std::unique_ptr<ah::Transport>>(transport),
+                                    overlay_ports(bound.program, *i.reader, *i.grants)))
+        return refuse(Serve::refused, "host.refused");
     i.host = std::make_unique<ah::Host>(
         std::move(options), std::move(std::get<std::unique_ptr<ah::Transport>>(transport)),
         std::move(timer), ah::ProductionStore{bound.writer, [&i](std::function<void()> drained) {
