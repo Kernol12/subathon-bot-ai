@@ -174,7 +174,12 @@ struct LogoutHost {
         };
         parts->logout = std::make_unique<lr::Dispatcher>(1, std::move(ports));
         success(instance->start([](auto) {}), "FIXTURE: Host::start");
-        require(QTest::qWaitFor([&] { return instance->inspect().storage_active; }, wait_ms),
+        require(QTest::qWaitFor(
+                    [&] {
+                        const auto s = instance->inspect();
+                        return s.state == host::State::serving && s.storage_active;
+                    },
+                    wait_ms),
                 "FIXTURE: serving with active storage");
         require(http_port != 0, "FIXTURE: actual HTTP listener");
     }
