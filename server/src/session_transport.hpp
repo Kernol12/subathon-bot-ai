@@ -19,7 +19,8 @@ enum class AccountTransportPurpose : std::uint8_t {
     protected_access,
     browser_sign_in_guard,
     desktop_sign_in,
-    public_pre_session
+    public_pre_session,
+    overlay_read
 };
 enum class AccountTransportKind : std::uint8_t { browser_cookie, desktop_bearer };
 enum class AccountTransportFailure : std::uint8_t {

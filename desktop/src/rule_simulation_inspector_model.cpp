@@ -3,13 +3,15 @@
 
 namespace subathon::desktop {
 
-RuleSimulationInspectorModel::RuleSimulationInspectorModel(RuleSimulationSource &, QObject *parent)
-    : QObject(parent) {}
+RuleSimulationInspectorModel::RuleSimulationInspectorModel(RuleSimulationSource &source,
+                                                           QObject *parent)
+    : QObject(parent), source_(source) {}
 
-void RuleSimulationInspectorModel::run(const RuleSimulationInput &) {}
-
-std::optional<RuleSimulationReport> RuleSimulationInspectorModel::view() const {
-    return std::nullopt;
+void RuleSimulationInspectorModel::run(const RuleSimulationInput &input) {
+    view_ = source_.simulate(input);
+    emit changed();
 }
+
+std::optional<RuleSimulationReport> RuleSimulationInspectorModel::view() const { return view_; }
 
 } // namespace subathon::desktop

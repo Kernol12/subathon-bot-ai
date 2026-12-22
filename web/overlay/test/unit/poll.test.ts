@@ -53,8 +53,8 @@ describe('poll', () => {
   });
 
   test.each([
-    [TIMER_READ_PATH, '/api/v1/timer'],
-    [PROGRESS_READ_PATH, '/api/v1/milestones/progress'],
+    [TIMER_READ_PATH, '/api/v1/overlay/timer'],
+    [PROGRESS_READ_PATH, '/api/v1/overlay/progress'],
   ])('C02 GET %s: no body, no query, the credential only in the provisional header', async (path, expected) => {
     const server = fakeServer(() => 'hang');
     await poll(path, parseProgress, () => null, server.fetch);

@@ -1520,6 +1520,8 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-contribution$' --no-tests=error
       - name: Run reviewed desktop modifier acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-modifier$' --no-tests=error
+      - name: Run reviewed desktop rule acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-rule$' --no-tests=error
       - name: Run reviewed initial-capture codec acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^reference-capture-values$' --no-tests=error
       - name: Run reviewed initial-capture SQL acceptance
@@ -2380,6 +2382,7 @@ jobs:
             -DSUBATHON_BUILD_WRITER_PROFILE_889_HOST_TESTS=ON \
             -DSUBATHON_BUILD_DEPLOYMENT_1497_TESTS=ON \
             -DSUBATHON_BUILD_API_009A_FINAL_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_API_982_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_1331_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
@@ -2667,6 +2670,17 @@ jobs:
           count="$(run_milestone_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 35 || { echo "Expected exactly 35 milestone progress Host tests, found $count"; exit 1; }
           run_milestone_ctest --no-tests=error --output-on-failure
+      - name: Run overlay credential reads (#982)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_overlay_reads() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-982-host$' "$@"
+          }
+          count="$(run_overlay_reads -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 23 || { echo "Expected 23 overlay read tests, found $count"; exit 1; }
+          run_overlay_reads --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed
         # program (advertising, GET, Start, manual pause, bodies, credentials, permission and a

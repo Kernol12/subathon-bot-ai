@@ -82,16 +82,12 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     target_compile_definitions(desktop_modifier_tests PRIVATE
         SUBATHON_DESKTOP_MODIFIER_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/modifier")
 
-    option(SUBATHON_BUILD_DESKTOP_RULE_BASELINE
-        "Build the fixture-backed desktop rule tests baseline" OFF)
-    if(SUBATHON_BUILD_DESKTOP_RULE_BASELINE)
-        subathon_add_qt_suite(desktop_rule_tests
-            NAME desktop-rule.models SOURCES desktop_rule_tests.cpp
-            LIBRARIES subathon_desktop_client
-            LABELS "desktop-rule;intentional-red;acceptance;qt;desktop")
-        target_compile_definitions(desktop_rule_tests PRIVATE
-            SUBATHON_DESKTOP_RULE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/rule")
-    endif()
+    subathon_add_qt_suite(desktop_rule_tests
+        NAME desktop-rule.models SOURCES desktop_rule_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-rule;acceptance;qt;desktop")
+    target_compile_definitions(desktop_rule_tests PRIVATE
+        SUBATHON_DESKTOP_RULE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/rule")
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
@@ -160,6 +156,11 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     option(SUBATHON_BUILD_API_009A_4_HOST_TESTS "Build the API-009a-4 provider console rows" OFF)
     option(SUBATHON_BUILD_DEPLOYMENT_1497_TESTS "Build the server deployment input rows" OFF)
     option(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS "Build the final API-009a assembly rows" OFF)
+    option(SUBATHON_BUILD_API_982_HOST_TESTS "Build the overlay credential read rows" OFF)
+    if(SUBATHON_BUILD_API_982_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "Overlay reads require the native API-009a host suite")
+    endif()
     option(SUBATHON_BUILD_API_1331_HOST_TESTS "Build the milestone progress read rows" OFF)
     if(SUBATHON_BUILD_API_1331_HOST_TESTS AND
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))

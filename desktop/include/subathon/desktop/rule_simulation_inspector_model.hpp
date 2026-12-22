@@ -94,6 +94,10 @@ class RuleSimulationInspectorModel : public QObject {
 
   signals:
     void changed();
+
+  private:
+    RuleSimulationSource &source_;
+    std::optional<RuleSimulationReport> view_;
 };
 
 } // namespace subathon::desktop
