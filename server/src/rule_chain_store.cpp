@@ -98,17 +98,19 @@ StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &
                              text(r[5]), text(r[6]),
                              r[8].isNull() ? std::nullopt : std::optional{r[8].toLongLong()},
                              r[7].isNull() ? std::nullopt : std::optional{r[7].toByteArray()}});
+    // run_unit names attempts U plus their unpadded one-based position, including failures.
+    constexpr auto attempt_order = " ORDER BY length(unit_ref),unit_ref";
     for (const auto &r : select(session,
                                 QStringLiteral("SELECT unit_ref,purpose,anchor_ref,receipt_id FROM "
                                                "main.subathon_rule_chain_attempts") +
-                                    where + " ORDER BY rowid",
+                                    where + attempt_order,
                                 key))
         out.attempts.push_back({text(r[0]), purpose(r[1]), text(r[2]),
                                 r[3].isNull() ? std::nullopt : std::optional{receipt(r[3])}});
     for (const auto &r : select(session,
                                 QStringLiteral("SELECT unit_ref,kind,decision_ref FROM "
                                                "main.subathon_rule_chain_closures") +
-                                    where + " ORDER BY rowid",
+                                    where + attempt_order,
                                 key))
         out.closures.push_back({text(r[0]), int(u32(r[1])), optional_text(r[2])});
     for (const auto &r : select(session,
@@ -117,18 +119,22 @@ StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &
                                     where + " ORDER BY kind",
                                 key))
         out.ends.push_back({int(u32(r[0])), optional_text(r[1])});
+    // Within each event, pending (1) precedes applied (0) or voided (2).
     for (const auto &r : select(session,
                                 QStringLiteral("SELECT event_ref,kind,unit_ref FROM "
                                                "main.subathon_rule_chain_cancellations") +
-                                    where + " ORDER BY rowid",
+                                    where + " ORDER BY event_ref,(kind=1) DESC,kind",
                                 key))
         out.cancellations.push_back({text(r[0]), int(u32(r[1])), optional_text(r[2])});
+    // Release order can differ from source order. Keep even rows missing their recording unit.
     for (const auto &r :
          select(session,
-                QStringLiteral("SELECT source_unit_ref,occurrence_ref,ordinal,parent_ref,unit_ref,"
-                               "disposition,event_ref,capture_ref FROM "
-                               "main.subathon_rule_chain_occurrences") +
-                    where + " ORDER BY rowid",
+                QStringLiteral("SELECT o.source_unit_ref,o.occurrence_ref,o.ordinal,o.parent_ref,"
+                               "o.unit_ref,o.disposition,o.event_ref,o.capture_ref FROM "
+                               "main.subathon_rule_chain_occurrences o LEFT JOIN "
+                               "main.subathon_rule_chain_units u USING(installation_ref,root_ref,"
+                               "unit_ref) WHERE o.installation_ref=? AND o.root_ref=? "
+                               "ORDER BY u.sequence,o.ordinal,o.source_unit_ref,o.occurrence_ref"),
                 key))
         out.occurrences.push_back({text(r[0]), text(r[1]), u32(r[2]), text(r[3]), text(r[4]),
                                    int(u32(r[5])), optional_text(r[6]), optional_text(r[7])});
