@@ -383,7 +383,8 @@ implementation and gaps.
 - The table in "Roles" in "Roles and providers — Claude default" in
   [the coordination page](COORDINATION.md) names the provider that writes, the
   provider that reviews and the provider that helps (owner decision,
-  2026-12-23). After a refusal by OpenAI's content filter one fresh Claude
+  2026-12-23). After a refusal by OpenAI's content filter, or when a Codex
+  reviewer itself declines a review, one fresh Claude
   session takes the refused Codex session's brief. The details are in the items
   "Roles", "Reviews", "Claude session after a filter-refused Codex session" and
   "Authors, reviewers and helpers" there, with the design exception under
