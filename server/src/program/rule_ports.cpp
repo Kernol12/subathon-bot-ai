@@ -92,4 +92,9 @@ Answer<RuleCreditCut> RulePorts::credit_cut(const SqliteWorkSession &s,
                                             const ApplicationStateSnapshot &head) {
     return state_->cut(s, head);
 }
+reviewed_credit::Preview RulePorts::preview_review(const reviewed_credit::Request &,
+                                                   const SessionLookupRequest &,
+                                                   reviewed_credit::Reviewer *) {
+    return {};
+}
 } // namespace subathon::server::program

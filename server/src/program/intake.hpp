@@ -5,9 +5,10 @@
 #include "program.hpp"
 #include <subathon/server/connector_intake_start.hpp>
 #include <subathon/server/credential_storage.hpp>
+#include <subathon/server/reviewed_credit.hpp>
+#include <subathon/server/rule_intake_handover.hpp>
 #include <subathon/server/streamelements_astro_session.hpp>
 #include <subathon/server/streamelements_hold_owner.hpp>
-#include <subathon/server/rule_intake_handover.hpp>
 #include <subathon/server/twitch_eventsub_session.hpp>
 #include <subathon/server/websocket_client.hpp>
 
@@ -65,8 +66,19 @@ class RulePorts final {
     void drive_one(std::function<void(RuleTurn)>);
     std::variant<Inert, RuleReview> review(std::optional<chain_state::chain::ChainKey> = {}) const;
     Answer<RuleCreditCut> credit_cut(const SqliteWorkSession &, const ApplicationStateSnapshot &);
+    [[nodiscard]] reviewed_credit::Preview preview_review(const reviewed_credit::Request &,
+                                                          const SessionLookupRequest &,
+                                                          reviewed_credit::Reviewer *);
 
   private:
+    // Synthetic owner facts for otherwise unreachable holds and publication proposals.
+    // Additive only. No substitution for selection, authority or the real trial.
+    friend struct ReviewFixture;
+    struct TrialInputs {
+        bool recovery{}, repeated{}, financial{};
+        std::optional<std::string> ordinary_version;
+        enum class Proposal { none, group, unknown, generated } proposal{};
+    } extra_;
     struct State;
     std::unique_ptr<State> state_;
 };
@@ -123,7 +135,12 @@ class TwitchDriver final {
     std::unique_ptr<State> state_;
 };
 
-// For the first running version, the installation operator's explicit provider setup and the matching configured source authorize only registration, first activation, inspection for recovery, live intake and resume for that installation and source. Bind the enrolled, provisioned owner as execution account and single rule author. Require the same current enabled account and selected source on every decision. No import, gap, enrollment, manual acceptance or application right follows. Rule execution independently requires current USE and GRANT.
+// For the first running version, the installation operator's explicit provider setup and the
+// matching configured source authorize only registration, first activation, inspection for
+// recovery, live intake and resume for that installation and source. Bind the enrolled, provisioned
+// owner as execution account and single rule author. Require the same current enabled account and
+// selected source on every decision. No import, gap, enrollment, manual acceptance or application
+// right follows. Rule execution independently requires current USE and GRANT.
 
 // All policy inputs come from trusted startup. Read the broadcaster from the
 // current grant, the channel and callback from the program's validated file.
@@ -161,8 +178,8 @@ class IntakeAuthority final : public connector_intake::StartupAuthority {
   public:
     IntakeAuthority(QString database, IntakePolicy, ServerFileConfiguration, const LaneSet &);
     ~IntakeAuthority() override;
-    connector_intake::StartupDecision resolve(
-        const SqliteWorkSession &, const connector_intake::StartupAuthorityRequest &) override;
+    connector_intake::StartupDecision
+    resolve(const SqliteWorkSession &, const connector_intake::StartupAuthorityRequest &) override;
     std::variant<Inert, connector_intake::Authorization>
     current(connector_intake::Action, const connector_intake::Scope &) const;
 
@@ -273,5 +290,5 @@ class ProviderConsoles final {
     std::unique_ptr<State> state_;
 };
 std::variant<Inert, std::optional<int>> provider_client(const QStringList &arguments, int input_fd,
-                                                      std::ostream &out);
+                                                        std::ostream &out);
 } // namespace subathon::server::program

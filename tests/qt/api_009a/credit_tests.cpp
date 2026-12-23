@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "credit_fixture.hpp"
+#include "reviewed_credit_cases.hpp"
 
 using namespace api009a4;
 namespace {
@@ -33,12 +34,15 @@ class CreditTests final : public QObject {
                 require(lane.receive() == ci::IntakeStatus::committed, "receipt acknowledged");
             }
             require(c.r.inspect("SELECT phase FROM subathon_rule_intake") == SqlRows{{0}} &&
-                        !c.r.count("subathon_contributions"), "interrupted before evidence");
-            const auto original = c.r.inspect("SELECT receipt_id,capture_ref FROM subathon_rule_intake");
+                        !c.r.count("subathon_contributions"),
+                    "interrupted before evidence");
+            const auto original =
+                c.r.inspect("SELECT receipt_id,capture_ref FROM subathon_rule_intake");
             auto result = Recovery{}.reopen(c, enrollment);
             QVERIFY(result.state == IntakeState::committed && credited(c));
             QVERIFY(result.lanes && result.lanes->configuration.execution_principal == "A");
-            QCOMPARE(c.r.inspect("SELECT receipt_id,capture_ref FROM subathon_rule_intake"), original);
+            QCOMPARE(c.r.inspect("SELECT receipt_id,capture_ref FROM subathon_rule_intake"),
+                     original);
             c.work([&](auto &s) {
                 auto rules = SqliteRetainedContextStore(s).find(
                     {RetainedKind::configuration, c.file.configuration_ref});
@@ -239,8 +243,29 @@ class CreditTests final : public QObject {
             QVERIFY(c.follows(77000));
         });
     }
-    void C11c_debt_first() {
-        row([] {
+    void reviewedCredit_data() {
+        QTest::addColumn<QByteArray>("example");
+        const QByteArray cases =
+            "A B_accept B_reject C_zero D_64 D_65 E_running E_capped F_score F_grant "
+            "F_revision F_pause F_hold F_reviewer G_session G_verb G_disclosure "
+            "G_absent G_grant G_restored G_author H_finished H_finished_zero "
+            "H_evidence H_valuation H_settlement H_recovery H_repeated H_ordinary "
+            "H_financial I_receipt I_cid I_installation I_live I_rejected I_claimed "
+            "I_withheld I_context J_group J_unknown J_generated K L_journal "
+            "L_after_credit L_sample M_busy M_rollback N_file N_paused";
+        for (const auto &name : cases.split(' '))
+            QTest::newRow(name.constData()) << name;
+    }
+    void reviewedCredit() {
+        QFETCH(QByteArray, example);
+        row([&] { preview::run(example); });
+    }
+    void C11c_debt_first() { debtCase(false); }
+    void reviewedGraceDebt() { debtCase(true); }
+
+  private:
+    static void debtCase(bool previewDebt) {
+        row([=] {
             Credit c(fileFor(2000));
             Payment p(c, true);
             require(p.original() && c.follows(7000), "prior reversible 5000");
@@ -291,6 +316,16 @@ class CreditTests final : public QObject {
             require(c.follows(0, 0, 3000) && c.head().timer.phase == core::CountdownPhase::Grace &&
                         c.head().timer.grace_remaining_ms == 120000,
                     "accepted CarryTimeDebt reversal into fresh Grace");
+            if (previewDebt) {
+                Cheer held(c, true);
+                c.manual(true);
+                held.ready(1, 250, 3);
+                c.enter();
+                preview::Review review(c);
+                review.q.subject = {{2}, {3}};
+                preview::timeAward(review.award(), 5000, 2000, 3000, 0);
+                return;
+            }
             Cheer lane(c);
             lane.ready();
             c.enter();
