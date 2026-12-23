@@ -7,6 +7,9 @@ Two sources below are not committed and sit in the primary checkout: the stop re
 `build/wind-down/STOP-REPORT.md` and the advisor's decision log
 `build/advisor/decisions-2026-11-23.md`.
 
+> 23 December 2026, owner decision GI. For tests left out of the short PR run,
+> follow the [current credit rule](../AGENT_WORKFLOW.md#continuous-integration).
+
 ## Context
 
 [ADR-0013](0013-ci-test-program-admission.md) moved test-program admission into CI

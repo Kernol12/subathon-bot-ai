@@ -1,9 +1,28 @@
 # Continuous integration
 
-One workflow, [`.github/workflows/ci.yml`](../.github/workflows/ci.yml), runs on every
-PR to `main`, every push to `main` and on manual dispatch. It uses the same CMake
-presets as local checks. A passing job establishes only its bounded scope; inspect the
-latest PR head before merge.
+[CI](../.github/workflows/ci.yml) runs a short check on each PR to `main`.
+On `main` it runs at 01:17 UTC every night and every three hours from 04:17
+through 22:17 UTC. Pushes do not start CI. The nightly run and a manual run
+always run in full. Start one with `gh workflow run ci.yml --ref main`.
+
+A full run is a scheduled or manual CI run on `main` whose `native` job was
+not skipped. On the daytime schedule, `changes` sets `already_green` only
+if the newest completed full run on the same commit succeeded. It checks
+up to 100 completed runs, newest first. A failure, cancellation, timeout or
+uncertain lookup keeps the full run. If already green, `web`, `core`, `qt`,
+`deployment-assembled` and `native` skip. The scaffold and schema jobs still run.
+These early finishes do not count as full runs.
+
+This command shows full runs among the last 20 completed CI runs on `main`.
+
+```sh
+gh run list --workflow ci.yml --branch main --status completed --limit 20 --json event,databaseId \
+  --jq '.[] | select(.event == "schedule" or .event == "workflow_dispatch") | .databaseId' |
+while read -r id; do
+  gh run view "$id" --json jobs,headSha,conclusion,url \
+    --jq 'select(any(.jobs[]; .name == "native" and .conclusion != "skipped")) | [.headSha,.conclusion,.url] | @tsv' || break
+done
+```
 
 ## Jobs
 
@@ -11,10 +30,10 @@ latest PR head before merge.
 | --- | --- | --- |
 | `scaffold` | Infrastructure build, Python tooling tests and repository checks. Not product acceptance | `scaffold-debug` |
 | `schema-validation (ubuntu-22.04)`, `schema-validation (ubuntu-24.04)` | Real repository schemas and examples with the pinned validators on CPython 3.10 and 3.12 | `schema-validation-debug` |
-| `changes` | Classifies a PR as docs-only for `core`, `qt`, `native` and `web`. Not a required check | none |
+| `changes` | Checks PR paths and previous full runs. Optional job | none |
 | `core` | Every pure GoogleTest suite in one build: time credit, exact numeric, timer lifecycle, pause policy, time debt, timer editorial, milestone progression, effective permissions, rate snapshots, receipt intake, contribution evidence and application plans. Pinned Boost 1.83 | `core-acceptance-debug` |
-| `qt` | Qt 6.12 suites with one shared toolchain setup: all real-SQLite storage suites (including permission graphs and current reference authority) and the application service, password hashing and session resolution against the selected libsodium, translation catalogs, and the development walking skeleton (not the production host) | `sqlite-reference-capture-debug` (including `dev-server`), `password-hashing-debug`, `session-resolution-debug`, `translation-catalog-debug` |
-| `native` | Successor Drogon SDK: all 34 bounded HTTP foundation methods and 44 unchanged native WebSocket methods behind separate consumer gates, then the host lifecycle baseline build/registration check | `bounded-http-foundation-debug`, `api-host-native-debug` |
+| `qt` | 120 minutes. Qt 6.12 suites on one toolchain, including real-SQLite storage (permission graphs and current reference authority) and the application service, password hashing and session resolution against the selected libsodium, translation catalogs, and the development walking skeleton (not the production host) | `sqlite-reference-capture-debug` (including `dev-server`), `password-hashing-debug`, `session-resolution-debug`, `translation-catalog-debug` |
+| `native` | 150 minutes. API-013 and Caddy selection below. Successor Drogon SDK: all 34 bounded HTTP foundation methods and 44 unchanged native WebSocket methods behind separate consumer gates, then the host lifecycle baseline build/registration check | `bounded-http-foundation-debug`, `api-host-native-debug` |
 | `web` | Browser overlay pages (#451) in `web/overlay/`: type check, the Vitest rows, a build that must equal the tracked `output/` pages byte for byte, then the Playwright rows in the Chromium headless shell. Node.js is a build and test tool only | none (npm scripts) |
 
 The single-suite presets (`exact-numeric-debug`, `time-debt-debug` and so on) remain
@@ -45,9 +64,13 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   retains its separately prepared API-012 candidate4 SDK and unchanged loader. A
   step afterwards rehashes that candidate4 SDK against its seal to prove the host
   build only read it.
-- The `native` job runs the 35700 API-013 cases with `ctest -j4`, one process per
-  case; cases whose checks rest on wall-clock windows carry `RUN_SERIAL` and run
-  alone. The tooling check (`^scaffold$`) does not run in `native`; it runs in
+- `native` checks that exactly 35,700 API-013 cases are registered. It runs all
+  of them unless `changes` succeeds on a PR with `api013_all=false`. That requires
+  a complete, non-empty list with no `server/src/api_host_auth*` or `tests/qt/api_013/*`.
+  Then it runs 714 cases, starting at (run number modulo 50) + 1 and taking
+  every 50th case within the label. Re-runs keep the same sample. Both modes
+  check the executed count in CTest JUnit output. `ctest -j4` uses one process
+  per case and runs `RUN_SERIAL` cases alone. The tooling check (`^scaffold$`) runs in
   `scaffold`, in both `schema-validation` jobs and in `core` (#1300).
 - A docs-only PR skips `core`, `qt`, `native` and `web` through a job-level `if:`, so their
   required checks report "skipped" (#1300). The `changes` job lists the PR's own
@@ -58,11 +81,26 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   `.png`, `.jpg`, `.jpeg`, `.gif`, `.svg`, `.webp` or `.pdf`, or a `.md` file anywhere
   outside `tools/` and `.github/`. CMake files never qualify: `CMakeLists.txt`, the
   one CMake name with a listed ending, is excluded at any depth. Any other path, such
-  as code, CMake or a script under `docs/`, keeps the full run. The step fails closed:
+  as code, CMake or a script under `docs/`, keeps these jobs. The step fails closed:
   it publishes docs-only only after every path was read and classified, and any error
   (diff, read, an incomplete list) fails it before it publishes anything. The four
   jobs skip only when `changes` succeeds and reports docs-only; if `changes` fails for
-  any reason, they run. Pushes to `main` and manual runs never skip.
+  any reason, they run. Scheduled and manual runs are never docs-only.
+- `native` runs the bundled Caddy tests unless `changes` succeeds with
+  `caddy_edge=false`. That takes a complete, non-empty PR list with no
+  `deploy/*`, `tests/deployment_007/*` or `.github/workflows/ci.yml`.
+- `qt` still builds the programs on PRs but leaves these ten labels to full runs
+  and [required local runs](COORDINATION.md#ci-and-merges). The labels are
+  `^milestone-006(-slice[2-6])?$`, `^storage-041$`, `^storage-836$`, `^storage-025$`,
+  `^rates-015$`, `^storage-026$`, `^api-029$`, `^api-030$`, `^api-006$`, `^storage-027$`.
+  STORAGE-003 W1–W4, head-writer and STORAGE-033 stay on PRs.
+- On a PR, `changes` prints `moved_tests_local_run=yes` for changes under
+  `core/`, `server/src/` or `server/include/`, except `server/src/api_host*`,
+  `server/include/subathon/server/api_host*` and `server/src/program/*`.
+  Under `tests/qt/`, changes inside `milestone_006*`, `storage_021`, `storage_025`,
+  `storage_026`, `storage_027`, `storage_041`, `storage_836`, `api_006`, `api_029`
+  and `api_030` also count. Only a complete, non-empty list with no match gives
+  `no`. A missing line counts as `yes`.
 - Every `cmake --build` call in the workflow passes `--parallel 4` and the libsodium
   builds use `make -j4`; the sealed recipe in `tools/native_websocket_ci.py` keeps its
   own `--parallel 2`. Every `ctest` call in the `qt` job runs four tests at a time
@@ -84,6 +122,11 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   cannot substitute live provider, actual OBS or compositor evidence.
 
 ## Required checks
+
+A green PR shows only what its current jobs ran. Only a full run checks all
+API-013 cases, all ten moved groups and Caddy together on `main`. Follow the
+[merge and local-run rule](COORDINATION.md#ci-and-merges) and the
+[test credit rule](AGENT_WORKFLOW.md#continuous-integration).
 
 The API-016 successor is prepared/sealed by `tools/native_websocket_ci.py`
 (`--profile bounded-http-foundation`). Both consumers use the same SDK, each with
@@ -192,7 +235,7 @@ retry; both sources failing is an owner item. The contract is
 [ci-setup-gates-v1 §7 and §7.1](contracts/ci-setup-gates-v1.md#71-fallback-the-release-mirror-1163).
 
 The step itself never retries, but a failed `native` job may be re-run by hand (owner
-decision 1125.8, on every PR and `main` push) only when its log shows a 5xx from
+decision 1125.8, on every PR and every full run on `main`) only when its log shows a 5xx from
 `snapshot.ubuntu.com` in the snapshot acquisition step. Each head SHA gets at most three
 manual re-runs, each started at least 30 minutes after the previous attempt ended. Post every
 re-run on its PR with the run ID, the start time and the log lines that show the 5xx. A

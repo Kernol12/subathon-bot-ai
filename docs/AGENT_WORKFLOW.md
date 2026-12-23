@@ -79,7 +79,8 @@ their own work.
   after two fix rounds, the advisor decides whether to allow one more round or
   put the blocker in the follow-up issue. Escalate that decision to the owner
   only for a money finding or security hole. Merge only when required checks and
-  reviews pass and GitHub permits the protected merge.
+  reviews pass and GitHub permits the protected merge. Follow the
+  [short PR check and merge rules](COORDINATION.md#ci-and-merges) for both classes.
 - **Test check.** The reviewer checks that every acceptance criterion has a test
   and that each of these tests fails without the code. Reviewers write no
   alternative or deliberately wrong implementations to search for untested cases,
@@ -135,8 +136,9 @@ observed intended red → implementation → independent code review → relevan
   earn no test evidence.
 - Test programs are admitted in CI ([ADR-0013](decisions/0013-ci-test-program-admission.md)):
   the `core` and `qt` jobs compare every program's library closure with its list in
-  `tools/binary_closures/`. The credited passing run is required CI on the reviewed
-  PR head; the PR names the head commit and the tested merge commit and links the
+  `tools/binary_closures/`. Required CI earns credit on the reviewed PR head,
+  subject to [Continuous integration](#continuous-integration). The PR names
+  the head commit and the tested merge commit and links the
   run. Intended red is one plain local run on the reviewed tests commit, recorded in
   the PR with its commit, command and failure summary.
 - A suite that no CI job runs joins a CI job in its implementation PR
@@ -148,7 +150,8 @@ observed intended red → implementation → independent code review → relevan
   result and the reason CI cannot run it, states the proof level as "implemented,
   local run only" and lists the missing CI run under its remaining gates. The code
   reviewer reads that record before approving. Required CI on the reviewed head
-  remains the merge gate and the only credited pass.
+  remains the merge gate. See [Continuous integration](#continuous-integration)
+  for tests that run only in full CI.
 - A local test run needs no pin, seal, approval record or owner confirmation, and
   no merge hold is set for it. Seals and identity checks that a CI job performs
   itself, such as the `native` job's SDK gate, are unchanged.
@@ -175,7 +178,8 @@ task uses one PR for both stages:
 3. Add the implementation commits to the same PR and post the code review there.
 4. Keep the new tests behind the task's default-OFF build option until the
    implementation commits enrol them in their CI job, so that no required check
-   runs them red. Only the final head, with every required check passing, merges.
+   runs them red. Only the final head merges, with all required checks passing
+   under the [merge and local-run rule](COORDINATION.md#ci-and-merges).
 
 For a task in the trial's fourth slot, apply "Fourth slot" in [the coordination page](COORDINATION.md) when
 the tests stage closes, before starting implementation.
@@ -332,15 +336,15 @@ apply to that stage.
   there is one. Each obligation's final
   disposition and evidence are kept in the implementation PR's review record. The
   test-only review receipts remain linked receipts. The implementation reviewer checks that
-  required CI on the final head selects the added tests, or that the existing
+  required CI on the final head selects the added tests, that the
+  [credit rule](#continuous-integration) covers tests left out, or that the existing
   ADR-0014 local-only exception is recorded for a test that cannot run on a
   hosted runner. An entry closes when the
   independent implementation reviewer accepts the evidence; in tier A the closing
   reviewer confirms it on the final reviewed candidate. Before code approval the
   frozen baseline and the added tests run on the clean candidate, and a
   disposition affected by a later change is checked again. An open entry blocks
-  approval and merge. Required CI on the latest head stays the only credited
-  pass. A proposal to drop an obligation or to transfer it to another task
+  approval and merge. A proposal to drop an obligation or to transfer it to another task
   changes owner-approved scope and goes to the owner.
 - **Sweep and rounds.** A carried obligation keeps its original finding ID, its
   kind and any sweep-miss record. The sweep rule and the class audit apply in the
@@ -938,6 +942,13 @@ as coordinator under "Current coordinator and advisor threads" in the checkpoint
 on `main`, and it grants no other deletion.
 
 ## Continuous integration
+
+Follow the [merge and local-run rule](COORDINATION.md#ci-and-merges).
+Required PR CI credits only the tests it ran, including only the sampled
+cases. For a test left out of PR CI but included in full CI, credit comes
+first from a local pass on the head that merges, recorded in the PR with
+command, commit and count, then from the next green full run on `main`.
+Name any such test the task adds or changes in the PR.
 
 Add a suite to [the CI workflow](CI.md) when its module lands. Adding a suite to its
 existing job, with its library-list entry, is routine task work; any other CI or
