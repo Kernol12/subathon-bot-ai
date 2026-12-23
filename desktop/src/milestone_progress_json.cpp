@@ -46,11 +46,14 @@ QString points(quint64 magnitude, const QLocale &locale) {
            QString::number(magnitude % 1000000).rightJustified(6, '0');
 }
 
+} // namespace
+
 QString signedPoints(qint64 value, const QLocale &locale) {
     return value < 0 ? "-" + points(gap(0, value), locale)
                      : points(static_cast<quint64>(value), locale);
 }
 
+namespace {
 // Long division for a proper fraction. Add the remainder ten times modulo the
 // denominator so neither the scale nor the rounding comparison can overflow.
 MilestoneFill fill(quint64 numerator, quint64 denominator) {

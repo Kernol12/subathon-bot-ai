@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic
 Column {
     id: panel
     objectName: "timerPanel"
+    property var blockerIds: []
     required property var model
     visible: !!model && model.visible
     width: 460
@@ -34,6 +35,16 @@ Column {
     Repeater {
         model: panel.model?.reasonIds ?? []
         Label { required property string modelData; text: qsTrId(modelData) }
+    }
+    Repeater {
+        model: panel.blockerIds
+        Label {
+            required property string modelData
+            width: panel.width
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            text: qsTrId(modelData)
+        }
     }
     Row {
         spacing: 8

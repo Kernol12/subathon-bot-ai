@@ -2,6 +2,7 @@
 // DESKTOP-001A (#1154): Qt Quick Test runner for the Subathon.Desktop shell module. The tests
 // live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml.
 #include "desktop_client_fake_server.hpp"
+#include "desktop_guided_setup_fixture.hpp"
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_provider_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
@@ -148,7 +149,11 @@ class TimerScenario final : public QObject {
 class MilestoneScenario final : public QObject {
     Q_OBJECT
 
-    struct Server : test::FakeServer, test::ProgressPeer, test::ProviderPeer, TimerTransport {
+    struct Server : test::FakeServer,
+                    test::ProgressPeer,
+                    test::ProviderPeer,
+                    test::SetupPeer,
+                    TimerTransport {
         void request(Kind kind, const QByteArray &, const QByteArray &,
                      TimerTransport::Completion completion) override {
             if (kind == Kind::Read)
@@ -181,10 +186,42 @@ class MilestoneScenario final : public QObject {
     }
     Q_INVOKABLE QString copiedLine() const { return QGuiApplication::clipboard()->text(); }
 
-    QObject *load(const QString &preferences, bool providers = false) {
+    Q_INVOKABLE QObject *openGuide(bool status, bool trial, bool panels) {
+        return load({}, false, test::setupCapabilities(status, trial, panels));
+    }
+    Q_INVOKABLE bool setupPending() const { return bool(shell->server.get.pending); }
+    Q_INVOKABLE bool setupReply(int code) {
+        auto &read = shell->server.get;
+        if (code == 0 || code == 1)
+            return read.deliver(test::setupSample(code == 1));
+        if (code == 2)
+            return read.deliver(test::blockedSetup());
+        return read.deliver(code == 503 ? test::unavailable() : test::reply(code, {}));
+    }
+    Q_INVOKABLE bool trialReply(bool numeric) {
+        return !shell->server.submitted.isEmpty() && shell->server.submitted.last() == "100" &&
+               shell->server.postTrial.deliver(numeric ? test::trialSample()
+                                                       : test::refusedTrial("missing_fact"));
+    }
+    Q_INVOKABLE void loseServer() {
+        shell->server.replies.clear();
+        shell->desktop.connection()->transportLost();
+    }
+    Q_INVOKABLE bool reconnectGuide(bool replace) {
+        shell->server.replies = {test::setupCapabilities()};
+        if (replace)
+            return shell->desktop.connectToServer("http://127.0.0.1");
+        shell->reconnect.advance(std::chrono::seconds(2));
+        return shell->desktop.connection()->state() == ConnectionState::Connected;
+    }
+
+    QObject *load(const QString &preferences, bool providers = false,
+                  std::optional<HttpReply> guide = {}) {
         shell = std::make_unique<Shell>();
         shell->server.replies = {providers ? test::providerCapabilities()
                                            : test::bothCapabilities()};
+        if (guide)
+            shell->server.replies = {*guide};
         shell->server.loginReplies = {test::loginSuccess()};
         if (!shell->desktop.loadShell(shell->engine, preferences) ||
             !shell->desktop.connectToServer("http://127.0.0.1"))

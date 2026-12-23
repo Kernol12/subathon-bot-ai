@@ -2,6 +2,7 @@
 // DESKTOP-001. A synthetic HTTP/1.1 peer on the test thread, driven by the transport's
 // nested event loop. Each connection carries one request and one complete reply.
 #include "desktop_client_fake_server.hpp"
+#include "desktop_guided_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
@@ -135,6 +136,42 @@ class DesktopTransportTests : public QObject {
     Q_OBJECT
 
   private slots:
+    void B_guidedSetup_data() {
+        QTest::addColumn<bool>("trial");
+        QTest::newRow("status") << false;
+        QTest::newRow("trial") << true;
+    }
+    void B_guidedSetup() {
+        QFETCH(bool, trial);
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {setupCapabilities(!trial, trial), loginSuccess(),
+                        trial ? trialSample() : setupSample()};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        if (trial) {
+            QVERIFY(desktop.guidedSetup() && desktop.guidedSetup()->offered());
+            desktop.guidedSetup()->submit();
+        }
+        QVERIFY(QTest::qWaitFor([&] { return peer.requests.size() >= 3; }, 2000));
+        QCOMPARE(peer.requests.size(), 3);
+        const auto &r = peer.requests.at(2);
+        QVERIFY(r.line == (trial ? "POST /api/v1/setup/trial HTTP/1.1"
+                                 : "GET /api/v1/setup/status HTTP/1.1"));
+        QVERIFY(r.fields.values("authorization") == QByteArrayList{timerAuthorization()});
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        QVERIFY(trial ? r.fields.values("content-type") == QByteArrayList{"application/json"}
+                      : !r.fields.contains("content-type"));
+        QVERIFY(trial ? r.body == R"({"bits":"100"})" : r.body.isEmpty());
+        for (auto key : {"origin", "x-subathon-csrf", "cookie", "range", "idempotency-key",
+                         "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+        for (const auto &key : r.fields.keys())
+            QVERIFY(!key.startsWith("if-"));
+    }
+
     void B_providerRead() {
         Peer peer;
         QVERIFY(peer.start());
