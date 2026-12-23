@@ -89,6 +89,16 @@ Item {
             compare(loginFixture.calls(), 0)
         }
 
+        function test_D38_noMessageWithoutConnection_data() {
+            return [{tag: "connecting"}, {tag: "offline"}, {tag: "reconnecting"}, {tag: "409"}]
+        }
+
+        function test_D38_noMessageWithoutConnection(data) {
+            const view = openForm(data.tag)
+            verify(control(view, "twitch").visible)
+            compare(control(view, "message").visible, false)
+        }
+
         // D33 also checks the visible address error in each language.
         function test_D29_invalidOrigin() {
             for (const address of ["ftp://127.0.0.1", "http://example.invalid",
