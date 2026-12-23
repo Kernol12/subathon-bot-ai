@@ -634,6 +634,7 @@ jobs:
           -DSUBATHON_BUILD_API_009A_3_TESTS=ON
           -DSUBATHON_BUILD_API_009A_4_TESTS=ON
           -DSUBATHON_BUILD_OVERLAY_GRANTS_484_TESTS=ON
+          -DSUBATHON_BUILD_TWITCH_007_TESTS=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_005_TESTS=ON
           -DSUBATHON_BUILD_WRITER_PROFILE_889_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1417_TESTS=ON
@@ -1013,6 +1014,11 @@ jobs:
               if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
+      - name: Check Twitch observer and default archive (#1549)
+        run: |
+          count="$(ctest --preset sqlite-reference-capture-debug -N -L '^twitch-007$' | sed -n 's/^Total Tests: //p')"
+          test "$count" = 4
+          ctest --preset sqlite-reference-capture-debug -L '^twitch-007$' --no-tests=error --output-on-failure
       - name: Check StreamElements observer and default archive (#1525)
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^streamelements-005$' | sed -n 's/^Total Tests: //p')"
