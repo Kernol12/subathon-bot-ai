@@ -129,6 +129,8 @@ class ServerFileRuleActions final : public rule_chain_state::ActionOwner {
     rule_chain_state::UnitEffects unit_effects(const SqliteWorkSession &) override;
 
   private:
+    friend class program::RulePorts;
+    void begin_review(const ApplicationStateSnapshot &, const RuleCreditCut &);
     struct Ledger;
     const ServerFileResolution &resolution_;
     RuleCreditClock &clock_;

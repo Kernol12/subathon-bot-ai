@@ -32,27 +32,6 @@ const core::RuleFixedDelta *fixed_delta(const core::RuleActionPayload &payload,
     return d ? std::get_if<core::RuleFixedDelta>(&d->delta) : nullptr;
 }
 
-// The decimal as an exact rational, spelled as the host's bind() spells the amount.
-core::PermissionRational rational(const std::string &decimal) {
-    std::string digits, sign;
-    std::size_t scale = 0;
-    bool fraction = false;
-    for (const char c : decimal) {
-        if (c == '-' && digits.empty() && sign.empty())
-            sign = "-";
-        else if (c == '.' && !fraction)
-            fraction = true;
-        else {
-            digits += c;
-            if (fraction)
-                ++scale;
-        }
-    }
-    const auto first = digits.find_first_not_of('0');
-    digits = first == std::string::npos ? "0" : digits.substr(first);
-    return {digits == "0" ? digits : sign + digits, "1" + std::string(scale, '0')};
-}
-
 // A credit that is not representable in int64: the hold of the header.
 struct Overflow {};
 std::int64_t checked_add(std::int64_t a, std::int64_t b) {
@@ -66,6 +45,7 @@ std::int64_t checked_add(std::int64_t a, std::int64_t b) {
 // One unit's state, from begin_unit() to unit_effects().
 struct ServerFileRuleActions::Ledger {
     bool started = false; // The head was read and the clock asked.
+    bool reviewed = false;
     std::string base_token;
     RuleCreditCut cut;
     ApplicationStateSnapshot running; // The cut plus every accepted delta so far.
@@ -103,6 +83,15 @@ void ServerFileRuleActions::begin_unit(const SqliteWorkSession &) {
     ledger_ = std::make_unique<Ledger>();
 }
 
+// The preview owns this ledger. No clock resampling and no change to pause state.
+void ServerFileRuleActions::begin_review(const ApplicationStateSnapshot &head,
+                                         const RuleCreditCut &cut) {
+    ledger_->base_token = head.token;
+    ledger_->running = cut.advanced;
+    ledger_->cut = cut;
+    ledger_->started = ledger_->reviewed = true;
+}
+
 core::RuleOwnerResult ServerFileRuleActions::apply(const SqliteWorkSession &session,
                                                    const ActionRequest &request) {
     const auto hold = core::RuleOwnerResult{core::RulePassFailure::numeric_hold};
@@ -114,7 +103,7 @@ core::RuleOwnerResult ServerFileRuleActions::apply(const SqliteWorkSession &sess
         return hold;
     if (l.running.timer.lifecycle == core::TimerLifecycle::Finished)
         return core::RuleOwnerRefusal{finished_reason};
-    if (l.cut.paused)
+    if (l.cut.paused && !l.reviewed)
         return hold;
     const core::RuleDeltaAction *delta = nullptr;
     const auto *fixed = fixed_delta(request.payload, &delta);
@@ -165,9 +154,11 @@ core::RuleOwnerResult ServerFileRuleActions::apply(const SqliteWorkSession &sess
             balance->units = checked_add(balance->units, requested);
             effect.unit = core::RequestedUnit::micro_points;
             effect.components = {{ApplicationComponentKind::score, requested, delta->target_ref}};
-            observed.change = core::RuleQuantityObservation{"micro_points",
-                                                            rational(fixed->original_decimal),
-                                                            {std::to_string(requested), "1"}};
+            observed.change =
+                core::RuleQuantityObservation{"micro_points",
+                                              {boost::multiprecision::numerator(exact).str(),
+                                               boost::multiprecision::denominator(exact).str()},
+                                              {std::to_string(requested), "1"}};
         }
         l.requests.push_back({request.key.action_ref, request.key.action_version,
                               request.key.rule_ref, delta->target_ref, effect.unit, false, exact,

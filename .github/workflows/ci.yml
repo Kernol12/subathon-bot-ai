@@ -6,10 +6,12 @@ on:
   pull_request:
     branches: [main]
   schedule:
-    # UTC. Nightly at 02:17 CET and every three hours from 05:17 to 23:17 CET.
-    # Summer time moves both schedules one hour later locally.
-    - cron: '17 1 * * *'
-    - cron: '17 4-22/3 * * *'
+    # Four fixed local times; GitHub follows summer time. The 04:47 run is always
+    # full. The others finish early if this commit already has a green full run.
+    - cron: '47 4 * * *'
+      timezone: 'Europe/Berlin'
+    - cron: '47 11,18,23 * * *'
+      timezone: 'Europe/Berlin'
   workflow_dispatch:
 permissions:
   contents: read
@@ -131,7 +133,7 @@ jobs:
         run: ctest --preset schema-validation-debug -L '^schema-validation$' --no-tests=error --verbose
       - name: Check ordinary repository infrastructure
         run: ctest --preset schema-validation-debug -L '^scaffold$' --no-tests=error --verbose
-  # Classify PRs and check the daytime schedule. Scheduled and manual runs are
+  # Classify PRs and check the schedule of 11:47, 18:47 and 23:47. Scheduled and manual runs are
   # never docs-only. If this job fails, all five dependent jobs run in full.
   changes:
     runs-on: ubuntu-24.04
@@ -147,7 +149,7 @@ jobs:
       deployment_assembled: ${{ steps.classify.outputs.deployment_assembled || 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request' || github.event.schedule == '17 4-22/3 * * *'
+        if: github.event_name == 'pull_request' || github.event.schedule == '47 11,18,23 * * *'
         with:
           persist-credentials: false
           # Only PRs need the full history to find the merge base.
@@ -155,7 +157,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Check the previous full run
         id: previous
-        if: github.event_name == 'schedule' && github.event.schedule == '17 4-22/3 * * *'
+        if: github.event_name == 'schedule' && github.event.schedule == '47 11,18,23 * * *'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

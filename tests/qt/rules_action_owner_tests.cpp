@@ -180,7 +180,13 @@ core::PermissionRational rational(const std::string &v) {
     if (v == "30000")
         return {"30000", "1"};
     if (v == "2.5")
-        return {"25", "10"};
+        return {"5", "2"};
+    if (v == "1000.5")
+        return {"2001", "2"};
+    if (v == "2500.0")
+        return {"2500", "1"};
+    if (v == "1.5e3")
+        return {"1500", "1"};
     if (v == "250")
         return {"250", "1"};
     if (v == "1")
@@ -636,6 +642,39 @@ class RulesActionOwner : public QObject {
             QCOMPARE(u.effects.after.timer.main_remaining_ms, std::int64_t{3600000});
             QCOMPARE(u.effects.after.balances.size(), std::size_t{1});
             QCOMPARE(u.effects.after.balances[0].units, std::int64_t{250});
+        });
+    }
+    void microPointObservation_data() {
+        using namespace Qt::Literals::StringLiterals;
+        QTest::addColumn<QByteArray>("amount");
+        QTest::addColumn<QByteArray>("requestedNumerator");
+        QTest::addColumn<QByteArray>("requestedDenominator");
+        QTest::addColumn<QByteArray>("actualNumerator");
+        QTest::newRow("1000.5") << "1000.5"_ba << "2001"_ba << "2"_ba << "1000"_ba;
+        QTest::newRow("2500.0") << "2500.0"_ba << "2500"_ba << "1"_ba << "2500"_ba;
+        QTest::newRow("1.5e3") << "1.5e3"_ba << "1500"_ba << "1"_ba << "1500"_ba;
+    }
+    void microPointObservation() {
+        QFETCH(QByteArray, amount);
+        QFETCH(QByteArray, requestedNumerator);
+        QFETCH(QByteArray, requestedDenominator);
+        QFETCH(QByteArray, actualNumerator);
+        guarded([&] {
+            Store store;
+            const auto f = resolved();
+            FakeClock k;
+            ServerFileRuleActions owner(f, k);
+            const auto u =
+                run_unit(store, owner, {request(D(up, "track-a", amount.toStdString()))});
+            const auto *o = observed(u.results.at(0));
+            QVERIFY(o);
+            const auto *q = std::get_if<core::RuleQuantityObservation>(&o->change);
+            QVERIFY(q);
+            QCOMPARE(q->unit, std::string("micro_points"));
+            QCOMPARE(q->requested.numerator, requestedNumerator.toStdString());
+            QCOMPARE(q->requested.denominator, requestedDenominator.toStdString());
+            QCOMPARE(q->actual.numerator, actualNumerator.toStdString());
+            QCOMPARE(q->actual.denominator, std::string("1"));
         });
     }
     // A6: two deltas in one unit build on each other under the cap 3680000; K is asked once.
