@@ -7,6 +7,8 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/negotiate_client.hpp
     include/subathon/desktop/connection_model.hpp
     include/subathon/desktop/login_model.hpp
+    include/subathon/desktop/provider_status_model.hpp
+    include/subathon/desktop/guided_setup_model.hpp
     include/subathon/desktop/owner_setup_model.hpp
     include/subathon/desktop/contribution_list_model.hpp
     include/subathon/desktop/contribution_command_preview_model.hpp
@@ -31,6 +33,12 @@ add_library(subathon_desktop_client STATIC
     src/negotiate_client.cpp
     src/connection_model.cpp
     src/login_model.cpp
+    src/guided_setup_model.cpp
+    src/guided_setup_json.hpp
+    src/guided_setup_json.cpp
+    src/provider_status_model.cpp
+    src/provider_status_json.hpp
+    src/provider_status_json.cpp
     src/owner_setup_model.cpp
     src/contribution_list_model.cpp
     src/contribution_command_preview_model.cpp
@@ -83,9 +91,10 @@ qt_add_resources(subathon_desktop_client subathon_desktop_catalogs
 
 # Static QML module; consumers link subathon_desktop_shellplugin and import the plugin. The QML
 # files are aliased to the module root so they see the module's C++ types (Connection).
-foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView)
+foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView ProviderView ProviderSteps)
     set_source_files_properties(qml/${sbt_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${sbt_qml}.qml)
 endforeach()
+set_source_files_properties(qml/GuidedSetup.qml PROPERTIES QT_RESOURCE_ALIAS GuidedSetup.qml)
 set_source_files_properties(qml/MilestoneView.qml PROPERTIES QT_RESOURCE_ALIAS MilestoneView.qml)
 set_source_files_properties(qml/TimerView.qml PROPERTIES QT_RESOURCE_ALIAS TimerView.qml)
 qt_add_library(subathon_desktop_shell STATIC)
@@ -95,8 +104,9 @@ qt_add_qml_module(subathon_desktop_shell
     VERSION 1.0
     RESOURCE_PREFIX /qt/qml
     QML_FILES qml/ShellWindow.qml qml/ConnectionStatus.qml qml/AppearanceSelector.qml qml/LoginView.qml
+              qml/GuidedSetup.qml
               qml/TimerView.qml
-              qml/MilestoneView.qml
+              qml/MilestoneView.qml qml/ProviderView.qml qml/ProviderSteps.qml
     SOURCES src/qml_registration.hpp src/retranslation.hpp src/retranslation.cpp)
 target_include_directories(subathon_desktop_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(subathon_desktop_shell PUBLIC subathon_desktop_client Qt6::Gui Qt6::Qml Qt6::Quick)
@@ -108,7 +118,9 @@ add_library(subathon_desktop_runtime STATIC
     include/subathon/desktop/desktop_application.hpp
     include/subathon/desktop/http_transport.hpp
     src/desktop_application.cpp
+    src/guided_setup_http.hpp
     src/milestone_http.hpp
+    src/provider_http.hpp
     src/http_transport.cpp)
 set_target_properties(subathon_desktop_runtime PROPERTIES AUTOMOC ON)
 target_link_libraries(subathon_desktop_runtime PUBLIC subathon_desktop_shell Qt6::Network)

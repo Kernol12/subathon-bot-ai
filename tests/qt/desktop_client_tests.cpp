@@ -70,15 +70,18 @@
 //    kQuietMs (10 intervals); no row depends on scheduler jitter (1154.6).
 // clang-format on
 #include "desktop_client_fake_server.hpp"
+#include "desktop_guided_setup_fixture.hpp"
 
 #include "subathon/desktop/appearance_model.hpp"
 #include "subathon/desktop/connection_model.hpp"
 #include "subathon/desktop/language_model.hpp"
 
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <stdexcept>
@@ -134,12 +137,422 @@ constexpr int kGenerousMs = 5000; // upper bound for "fired"
 
 const QByteArray kNearMissVersion = R"({"selected_version":"reference.v1","capabilities":[]})";
 
+bool seedFile(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.flush();
+}
+
+QByteArray fileBytes(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+// Inspect the bytes while the model is alive, independently of Qt's settings cache.
+QByteArray savedValue(const QByteArray &bytes, const QByteArray &key) {
+    for (const auto &line : bytes.split('\n')) {
+        const auto parts = line.split('=');
+        if (parts.size() == 2 && parts.first().trimmed() == key)
+            return parts.last().trimmed();
+    }
+    return {};
+}
+
 } // namespace
 
 class DesktopClientTests : public QObject {
     Q_OBJECT
 
   private slots:
+    void A_setupCapabilities() {
+        for (bool status : {false, true}) {
+            for (bool trial : {false, true}) {
+                SetupRig r(!status && !trial
+                               ? negotiatedWith({"api.login.v1", "api.setup-status.v10",
+                                                 "api.setup-trial.v10"})
+                               : setupCapabilities(status, trial));
+                auto &m = r.guide;
+                m.submit();
+                QVERIFY(r.cleared() && m.statusId().isEmpty() && !m.offered());
+                QCOMPARE(r.get.sent + r.postTrial.sent, 0);
+                r.signIn();
+                QCOMPARE(m.statusId(), status ? "guided.checking" : "guided.absent");
+                QCOMPARE(m.offered(), trial);
+                QCOMPARE(r.get.sent, int(status));
+                QCOMPARE(r.postTrial.sent, 0);
+                if (status)
+                    QVERIFY(r.get.deliver(setupSample()));
+                QCOMPARE(m.expanded(), status || trial);
+                QCOMPARE(m.trialId(), status && !trial ? "guided.no_trial" : "");
+                m.submit();
+                QCOMPARE(r.postTrial.sent, int(trial));
+                QVERIFY(r.validSetup && r.wire.calls.isEmpty());
+            }
+        }
+    }
+
+    void C_resumeSetup() {
+        {
+            SetupRig r;
+            QVERIFY(r.first());
+            const auto s = r.guide.status();
+            QCOMPARE(s["currency"], "EUR");
+            QCOMPARE(s["initial"], "1:00:00");
+            QVERIFY(s["maximum"].toString().isEmpty());
+            QCOMPARE(s["rules"], "1");
+            QCOMPARE(s["targets"], "2");
+            QCOMPARE(s["services"], "guided.open");
+            QCOMPARE(s["start"], "guided.open");
+            for (auto key : {"twitch", "elements"})
+                QCOMPARE(s[key], "provider.no");
+            for (auto key : {"linked", "stored"})
+                QCOMPARE(s[key], "provider.unknown");
+            QVERIFY(r.trial());
+            r.guide.edit("987");
+        }
+        auto changed = setupSample();
+        changed.body.replace("EUR", "USD")
+            .replace("maximum_ms\": null", "maximum_ms\": \"3900000\"")
+            .replace("rule_count\": \"1", "rule_count\": \"0")
+            .replace("milestone_count\": \"2", "milestone_count\": \"0")
+            .replace("rules\", \"state\": \"done", "rules\", \"state\": \"open")
+            .replace("milestones\", \"state\": \"done", "milestones\", \"state\": \"open");
+        SetupRig r;
+        QVERIFY(r.first(changed));
+        auto s = r.guide.status();
+        QCOMPARE(s["currency"], "USD");
+        QCOMPARE(s["initial"], "1:00:00");
+        QCOMPARE(s["maximum"], "1:05:00");
+        QCOMPARE(s["rules"], "0");
+        QCOMPARE(s["targets"], "0");
+        QCOMPARE(s["ruleState"], "guided.open");
+        QCOMPARE(s["targetState"], "guided.open");
+        QVERIFY(r.next(setupSample(true)));
+        s = r.guide.status();
+        QCOMPARE(s["start"], "guided.done");
+        QCOMPARE(s["currency"], "EUR");
+        QCOMPARE(s["initial"], "1:00:00");
+        QVERIFY(s["maximum"].toString().isEmpty());
+        QCOMPARE(s["rules"], "1");
+        QCOMPARE(s["targets"], "2");
+        QCOMPARE(r.guide.bits(), "100");
+        QVERIFY(r.guide.result().isEmpty() && r.submitted.isEmpty());
+    }
+
+    void D_setupFlags() {
+        struct Case {
+            bool twitch, elements;
+            QJsonValue consent, token;
+            QString linked, stored;
+        };
+        const Case rows[]{{true, false, false, {}, "provider.no", "provider.unknown"},
+                          {false, true, {}, false, "provider.unknown", "provider.no"},
+                          {true, true, {}, {}, "provider.unknown", "provider.unknown"},
+                          {true, true, true, true, "provider.yes", "provider.yes"}};
+        for (const auto &row : rows) {
+            auto o = QJsonDocument::fromJson(setupSample().body).object();
+            o["providers"] = QJsonArray{QJsonObject{{"provider", "twitch"},
+                                                    {"configured", row.twitch},
+                                                    {"linked", row.consent}},
+                                        QJsonObject{{"provider", "streamelements"},
+                                                    {"configured", row.elements},
+                                                    {"linked", row.token}}};
+            auto steps = o["steps"].toArray();
+            steps[5] = QJsonObject{{"step", "services"}, {"state", "not_available"}};
+            const bool rules = row.twitch;
+            o["rule_count"] = rules ? "4096" : "0";
+            o["milestone_count"] = rules ? "0" : "4096";
+            steps[rules ? 8 : 7] =
+                QJsonObject{{"step", rules ? "milestones" : "rules"}, {"state", "open"}};
+            o["steps"] = steps;
+            SetupRig r;
+            QVERIFY(r.first(reply(200, QJsonDocument(o).toJson())));
+            const auto s = r.guide.status();
+            QCOMPARE(s["services"], "guided.console");
+            QCOMPARE(s["twitch"], row.twitch ? "provider.yes" : "provider.no");
+            QCOMPARE(s["elements"], row.elements ? "provider.yes" : "provider.no");
+            QCOMPARE(s["linked"].toString(), row.linked);
+            QCOMPARE(s["stored"].toString(), row.stored);
+            QCOMPARE(s["rules"], rules ? "4096" : "0");
+            QCOMPARE(s["targets"], rules ? "0" : "4096");
+            QCOMPARE(s["ruleState"], rules ? "guided.done" : "guided.open");
+            QCOMPARE(s["targetState"], rules ? "guided.open" : "guided.done");
+        }
+    }
+
+    void E_setupBlockers() {
+        SetupRig r(setupCapabilities(true, true, true));
+        QVERIFY(r.first() && r.wire.read(ready()));
+        QVERIFY(r.guide.blockerIds().isEmpty());
+        QVERIFY(r.next(blockedSetup({"hard_end_reached"})));
+        QCOMPARE(r.guide.blockerIds(), QStringList{"guided.deadline"});
+        QVERIFY(r.next(blockedSetup({"start_not_permitted"})));
+        QCOMPARE(r.guide.blockerIds(), QStringList{"guided.permission"});
+        QVERIFY(r.next(blockedSetup()));
+        QCOMPARE(r.guide.blockerIds(), (QStringList{"guided.deadline", "guided.permission"}));
+        QVERIFY(r.next(setupSample(true)));
+        QVERIFY(r.guide.blockerIds().isEmpty() && r.timer.canStart());
+        QCOMPARE(r.wire.calls.size(), 1);
+    }
+
+    void F_invalidSetup() {
+        const auto good = setupSample().body;
+        const auto owner = R"({"step": "owner", "state": "done"})";
+        const auto url = R"({"step": "public_url", "state": "done"})";
+        const QByteArray marker(17, 'x');
+        const QList<QByteArray> invalid{
+            QByteArray(good).replace(QByteArray(owner) + ",", ""),
+            QByteArray(good).replace(owner, "swap").replace(url, owner).replace("swap", url),
+            QByteArray(good).insert(1, "\"extra\":\"" + marker + "\","),
+            QByteArray(good).insert(1, "\"rule_count\":\"1\","),
+            QByteArray(good).replace("not_available", "unavailable"),
+            QByteArray(good).replace("false", "true"),
+            QByteArray(good).replace("null}", "true}"),
+            QByteArray(good).replace("rule_count\": \"1", "rule_count\": \"0"),
+            blockedSetup({"start_not_permitted", "hard_end_reached"}).body,
+            setupSample(true).body.replace("[]", "[\"hard_end_reached\"]"),
+            QByteArray(good).replace("3600000", "9223372036854775808"),
+            QByteArray(good).replace("maximum_ms\": null", "maximum_ms\": \"3599999\"")};
+        SetupRig r;
+        QVERIFY(r.first(blockedSetup()));
+        for (const auto &bad : invalid) {
+            QVERIFY(bad != good && r.next(reply(200, bad)));
+            QVERIFY(r.guide.status().isEmpty() && r.guide.blockerIds().isEmpty());
+            QCOMPARE(r.guide.statusId(), "guided.invalid");
+            QVERIFY(r.next(blockedSetup()) && !r.guide.status().isEmpty());
+        }
+    }
+
+    void G_setupCadence() {
+        using namespace std::chrono_literals;
+        SetupRig r;
+        QVERIFY(r.first(blockedSetup()));
+        r.poll.advance(999ms);
+        QCOMPARE(r.get.sent, 1);
+        r.poll.advance(1ms);
+        QCOMPARE(r.get.sent, 2);
+        r.guide.submit();
+        r.poll.advance(2s);
+        QVERIFY(!r.guide.status().isEmpty() && r.guide.pending());
+        r.poll.advance(1ms);
+        QVERIFY(r.guide.status().isEmpty() && r.guide.blockerIds().isEmpty());
+        QCOMPARE(r.guide.statusId(), "guided.unavailable");
+        r.poll.advance(5s);
+        QVERIFY(r.get.deliver(unavailable()));
+        QCOMPARE(r.get.sent, 2);
+        QCOMPARE(r.guide.statusId(), "guided.unavailable");
+        QVERIFY(r.postTrial.deliver(trialSample()));
+        QVERIFY(r.next(setupSample()) && !r.guide.status().isEmpty());
+        QVERIFY(!r.guide.result().isEmpty() && r.validSetup);
+        QCOMPARE(r.get.sent, 3);
+        QCOMPARE(r.postTrial.sent, 1);
+    }
+
+    void H_setupSession() {
+        using namespace std::chrono_literals;
+        SetupRig r;
+        auto &m = r.guide;
+        QVERIFY(r.first(blockedSetup()));
+        m.toggle();
+        for (const auto mode : {"retry", "loss", "account", "detach"}) {
+            m.edit("42");
+            m.submit();
+            r.poll.advance(1s);
+            QVERIFY(r.get.pending && r.postTrial.pending);
+            const QByteArray action(mode);
+            if (action == "account")
+                r.login.invalidateSession();
+            else if (action == "detach")
+                m.detach();
+            else {
+                r.server.replies.clear();
+                r.connection.transportLost();
+            }
+            QVERIFY(r.cleared() && m.statusId().isEmpty() && m.trialId().isEmpty());
+            QVERIFY(r.get.late && r.postTrial.late && !r.get.pending && !r.postTrial.pending);
+            if (action == "account")
+                r.login.signIn(QString(9, 'v'), QString(9, 'p'));
+            else if (action == "detach")
+                m.bind(r.connection, r.login, r);
+            else {
+                r.server.replies = {setupCapabilities(true, action != "loss")};
+                r.reconnect.advance(2s);
+            }
+            r.get.late(blockedSetup());
+            r.postTrial.late(reply(401, {}));
+            QVERIFY(m.status().isEmpty() && m.result().isEmpty() && !m.pending());
+            QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+            if (action == "loss") {
+                QVERIFY(!m.offered() && m.bits().isEmpty());
+                r.server.replies = {setupCapabilities()};
+                r.connection.transportLost();
+            }
+            if (action == "account" || action == "detach")
+                QCOMPARE(m.statusId(), "guided.checking");
+            QVERIFY(r.get.deliver(setupSample()));
+            QCOMPARE(m.expanded(), action == "account" || action == "detach");
+            if (m.expanded())
+                m.toggle();
+        }
+        QCOMPARE(r.postTrial.sent, 4);
+    }
+
+    void I_setupFailures() {
+        for (bool trial : {false, true}) {
+            SetupRig r;
+            auto &m = r.guide;
+            QVERIFY(r.first(blockedSetup()) && r.trial());
+            for (int status : {403, 401}) {
+                r.poll.advance(std::chrono::seconds(1));
+                if (trial)
+                    m.submit();
+                QVERIFY((trial ? r.postTrial : r.get).deliver(reply(status, {})));
+                QVERIFY(r.cleared() && !r.get.pending);
+                if (status == 401) {
+                    QCOMPARE(r.login.state(), LoginModel::State::SignedOut);
+                    QVERIFY(m.statusId().isEmpty() && m.trialId().isEmpty());
+                    break;
+                }
+                QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+                QCOMPARE(m.statusId(), "guided.denied");
+                QCOMPARE(m.trialId(), "guided.trial_denied");
+                QVERIFY(r.next(setupSample()) && r.trial() && !m.result().isEmpty());
+            }
+        }
+        SetupRig r;
+        QVERIFY(r.first());
+        const auto badBits = reply(400, R"({"code":"invalid_primitive","correlation_id":null})");
+        for (auto failure : {badBits, unavailable(), reply(503, "{}"),
+                             reply(200, trialSample().body, "text/plain")}) {
+            QVERIFY(r.trial() && r.trial(failure));
+            QVERIFY(r.guide.result().isEmpty() && !r.guide.status().isEmpty());
+            QCOMPARE(r.guide.trialId(), failure.status == 400 ? "guided.refused"
+                                        : failure.body == unavailable().body
+                                            ? "guided.trial_unavailable"
+                                            : "guided.trial_invalid");
+        }
+    }
+
+    void J_setupBits() {
+        SetupRig r;
+        r.signIn();
+        auto &m = r.guide;
+        for (const auto &bad :
+             QStringList{"", "0", "01", "+1", "-1", "1 ", "١", "1000001", QString(40000, '1')}) {
+            m.edit(bad);
+            m.submit();
+            QCOMPARE(m.trialId(), "guided.bad_bits");
+            QCOMPARE(r.postTrial.sent, 0);
+        }
+        for (const auto &n : QStringList{"1", "1000000"}) {
+            m.edit(n);
+            QVERIFY(m.result().isEmpty());
+            m.submit();
+            m.edit("42");
+            m.submit();
+            QCOMPARE(m.bits(), n);
+            QVERIFY(m.pending());
+            auto sample = trialSample();
+            sample.body.replace("\"100\"", "\"" + n.toLatin1() + "\"");
+            QVERIFY(r.postTrial.deliver(sample) && !m.result().isEmpty());
+        }
+        QCOMPARE(r.submitted, (QStringList{"1", "1000000"}));
+        QVERIFY(r.validSetup);
+    }
+
+    void K_setupFigures_data() {
+        QTest::addColumn<QString>("bits");
+        QTest::addColumn<QString>("matched");
+        QTest::addColumn<QString>("delta");
+        QTest::addColumn<QString>("after");
+        QTest::addColumn<bool>("limited");
+        QTest::addColumn<QString>("change");
+        QTest::addColumn<QString>("time");
+        QTest::newRow("K-match") << QString("100") << QString("1") << QString("60000")
+                                 << QString("3660000") << false << QString("+0:01:00")
+                                 << QString("1:01:00");
+        QTest::newRow("K-none") << QString("99") << QString("0") << QString("0")
+                                << QString("3600000") << false << QString("0:00:00")
+                                << QString("1:00:00");
+        QTest::newRow("K-cap") << QString("100") << QString("1") << QString("10000")
+                               << QString("3610000") << true << QString("+0:00:10")
+                               << QString("1:00:10");
+        QTest::newRow("K1") << QString("100") << QString("1") << QString("10250")
+                            << QString("3610250") << false << QString("+0:00:10.250")
+                            << QString("1:00:10.250");
+        QTest::newRow("K2-display")
+            << QString("100") << QString("1") << QString("-60000") << QString("3540000") << false
+            << QString("-0:01:00") << QString("0:59:00");
+    }
+    void K_setupFigures() {
+        QFETCH(QString, bits);
+        QFETCH(QString, matched);
+        QFETCH(QString, delta);
+        QFETCH(QString, after);
+        QFETCH(bool, limited);
+        QFETCH(QString, change);
+        QFETCH(QString, time);
+        SetupRig r(setupCapabilities(true, true, true));
+        QVERIFY(r.first() && r.wire.read(ready()));
+        auto &m = r.guide;
+        const auto original = m.status();
+        auto o = QJsonDocument::fromJson(trialSample().body).object();
+        o["bits"] = bits;
+        o["matched_rules"] = matched;
+        o["main_delta_ms"] = delta;
+        o["main_after_ms"] = after;
+        o["limited"] = limited;
+        m.edit(bits);
+        m.submit();
+        QVERIFY(r.postTrial.deliver(reply(200, QJsonDocument(o).toJson())));
+        for (bool de : {false, true}) {
+            if (de) {
+                QVERIFY(r.language.setLanguage("de"));
+                change.replace('.', ',');
+                time.replace('.', ',');
+            }
+            const auto result = m.result();
+            QCOMPARE(result["bits"].toString(), bits);
+            QCOMPARE(result["matched"].toString(), matched);
+            QCOMPARE(result["change"].toString(), change);
+            QCOMPARE(result["after"].toString(), time);
+            QCOMPARE(result["score"], de ? "0,000000" : "0.000000");
+            QCOMPARE(qtTrId(result["limited"].toString().toLatin1().constData()),
+                     de ? (limited ? "Ja" : "Nein") : (limited ? "Yes" : "No"));
+            QCOMPARE(m.status(), original);
+            QVERIFY(r.timer.canStart() && r.wire.calls.size() == 1);
+            QCOMPARE(r.postTrial.sent, 1);
+        }
+    }
+
+    void L_setupResults() {
+        SetupRig r;
+        r.signIn();
+        auto &m = r.guide;
+        for (auto reason : {"limit_reached", "missing_fact", "unsupported_rule"}) {
+            QVERIFY(r.trial() && !m.result().isEmpty());
+            QVERIFY(r.trial(refusedTrial(reason)) && m.result().isEmpty());
+            QCOMPARE(m.trialId(), QString("guided.") + reason);
+        }
+        auto exact = trialSample();
+        exact.body.replace("\"0\"", "\"9007199254740993\"");
+        QVERIFY(r.trial(exact));
+        QCOMPARE(m.result()["score"], "9007199254.740993");
+        QVERIFY(r.language.setLanguage("de"));
+        QCOMPARE(m.result()["score"], "9007199254,740993");
+        const auto good = trialSample().body;
+        for (const auto &bad : {QByteArray(good).replace("\"100\"", "\"101\""),
+                                QByteArray(good).replace("true", "false"),
+                                QByteArray(good).replace("\"permissions\",\"milestones\"",
+                                                         "\"milestones\",\"permissions\""),
+                                QByteArray(good).insert(1, "\"reason\":\"limit_reached\","),
+                                refusedTrial("other").body, QByteArray(good).replace("\"0\"", "0"),
+                                QByteArray(good).replace("\"0\"", "\"9223372036854775808\"")}) {
+            QVERIFY(bad != good && r.trial(reply(200, bad)));
+            QVERIFY(m.result().isEmpty());
+            QCOMPARE(m.trialId(), "guided.trial_invalid");
+        }
+    }
+
     void request_data() {
         QTest::addColumn<QStringList>("required");
         QTest::addColumn<QByteArray>("expected");
@@ -656,6 +1069,117 @@ class DesktopClientTests : public QObject {
         model.setSystemDark(flipTo);
         QCOMPARE(model.dark(), darkAfter);
         QCOMPARE(spy.count(), darkSignals);
+    }
+
+    void explicitAppearance_data() {
+        QTest::addColumn<Appearance>("choice");
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QByteArray>("value");
+        QTest::newRow("light") << Appearance::Light << false << QByteArray("light");
+        QTest::newRow("dark") << Appearance::Dark << true << QByteArray("dark");
+    }
+
+    void explicitAppearance() {
+        QFETCH(Appearance, choice);
+        QFETCH(bool, dark);
+        QFETCH(QByteArray, value);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("profile/preferences.ini");
+        AppearanceModel model(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light, path);
+        model.setAppearance(choice);
+        QCOMPARE(savedValue(fileBytes(path), "appearance"), value);
+        AppearanceModel reopened(dark ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark, path);
+        QCOMPARE(reopened.appearance(), choice);
+        QCOMPARE(reopened.dark(), dark);
+    }
+
+    void savedSystemAppearance() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        QVERIFY(seedFile(path, "[General]\nappearance=dark\nother=keep\n"));
+        AppearanceModel model(Qt::ColorScheme::Unknown, path);
+        QCOMPARE(model.appearance(), Appearance::Dark);
+        QVERIFY(model.dark());
+        model.setAppearance(Appearance::System);
+        QCOMPARE(model.appearance(), Appearance::System);
+        QVERIFY(!model.dark());
+        const auto bytes = fileBytes(path);
+        QCOMPARE(savedValue(bytes, "appearance"), QByteArray("system"));
+        QCOMPARE(savedValue(bytes, "other"), QByteArray("keep"));
+        AppearanceModel reopened(Qt::ColorScheme::Unknown, path);
+        QCOMPARE(reopened.appearance(), Appearance::System);
+        QVERIFY(!reopened.dark());
+        reopened.setSystemDark(true);
+        QVERIFY(reopened.dark());
+        QCOMPARE(fileBytes(path), bytes);
+    }
+
+    void appearanceFallback_data() {
+        QTest::addColumn<QByteArray>("input");
+        QTest::addColumn<bool>("blocked");
+        QTest::newRow("missing-file") << QByteArray{} << false;
+        QTest::newRow("missing-key") << QByteArray("[General]\nother=keep\n") << false;
+        QTest::newRow("unknown") << QByteArray("[General]\nappearance=Dark\n") << false;
+        QTest::newRow("malformed") << QByteArray("[unfinished\n") << false;
+        QTest::newRow("inaccessible") << QByteArray("regular file") << true;
+    }
+
+    void appearanceFallback() {
+        QFETCH(QByteArray, input);
+        QFETCH(bool, blocked);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto firstPath = dir.filePath("first.ini");
+        AppearanceModel first(Qt::ColorScheme::Dark, firstPath);
+        first.setAppearance(Appearance::Light);
+        const auto seed = dir.filePath("second");
+        if (!input.isEmpty())
+            QVERIFY(seedFile(seed, input));
+        const auto path = blocked ? seed + "/preferences.ini" : seed;
+        AppearanceModel second(Qt::ColorScheme::Dark, path);
+        QCOMPARE(second.appearance(), Appearance::System);
+        QVERIFY(second.dark());
+        QCOMPARE(QFile::exists(seed), !input.isEmpty());
+        QCOMPARE(fileBytes(seed), input);
+        second.setAppearance(Appearance::Light);
+        QCOMPARE(second.appearance(), Appearance::Light);
+        QVERIFY(!second.dark());
+        if (blocked) {
+            QVERIFY(!QFile::exists(path));
+            QCOMPARE(fileBytes(seed), input);
+        }
+        QCOMPARE(savedValue(fileBytes(firstPath), "appearance"), QByteArray("light"));
+        AppearanceModel reopened(Qt::ColorScheme::Dark, firstPath);
+        QCOMPARE(reopened.appearance(), Appearance::Light);
+        QVERIFY(!reopened.dark());
+    }
+
+    void independentAppearances() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto a = dir.filePath("a.ini");
+        const auto b = dir.filePath("b.ini");
+        AppearanceModel first(Qt::ColorScheme::Dark, a);
+        AppearanceModel second(Qt::ColorScheme::Dark, b);
+        first.setAppearance(Appearance::Light);
+        second.setAppearance(Appearance::Dark);
+        QCOMPARE(first.appearance(), Appearance::Light);
+        QVERIFY(!first.dark());
+        QCOMPARE(second.appearance(), Appearance::Dark);
+        QVERIFY(second.dark());
+        first.setAppearance(Appearance::System);
+        QCOMPARE(first.appearance(), Appearance::System);
+        QVERIFY(first.dark());
+        QCOMPARE(second.appearance(), Appearance::Dark);
+        QVERIFY(second.dark());
+        QCOMPARE(savedValue(fileBytes(a), "appearance"), QByteArray("system"));
+        QCOMPARE(savedValue(fileBytes(b), "appearance"), QByteArray("dark"));
+        AppearanceModel reopenedA(Qt::ColorScheme::Dark, a);
+        AppearanceModel reopenedB(Qt::ColorScheme::Dark, b);
+        QCOMPARE(reopenedA.appearance(), Appearance::System);
+        QCOMPARE(reopenedB.appearance(), Appearance::Dark);
     }
 
     void language_data() {

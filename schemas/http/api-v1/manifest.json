@@ -8,6 +8,16 @@
   ],
   "examples": [
     {
+      "path": "examples/provider-status-unknown.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ProviderStatus"
+    },
+    {
+      "path": "examples/provider-status-known.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ProviderStatus"
+    },
+    {
       "path": "examples/negotiate-minimum.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/NegotiateRequest"

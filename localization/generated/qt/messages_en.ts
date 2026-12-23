@@ -77,6 +77,361 @@
       <extracomment>Status label while a lost connection is being re-established.</extracomment>
       <translation>Reconnecting</translation>
     </message>
+    <message id="guided.absent">
+      <source>This server does not offer setup status.</source>
+      <extracomment>Guided setup, absent.</extracomment>
+      <translation>This server does not offer setup status.</translation>
+    </message>
+    <message id="guided.address">
+      <source>The public address is set on the server. This app does not show it.</source>
+      <extracomment>Guided setup, address.</extracomment>
+      <translation>The public address is set on the server. This app does not show it.</translation>
+    </message>
+    <message id="guided.after">
+      <source>Time after the trial</source>
+      <extracomment>Guided setup, after.</extracomment>
+      <translation>Time after the trial</translation>
+    </message>
+    <message id="guided.bad_bits">
+      <source>Enter 1 to 1000000 Bits using digits only, without leading zeros.</source>
+      <extracomment>Guided setup, bad bits.</extracomment>
+      <translation>Enter 1 to 1000000 Bits using digits only, without leading zeros.</translation>
+    </message>
+    <message id="guided.bits">
+      <source>Bits</source>
+      <extracomment>Guided setup, bits.</extracomment>
+      <translation>Bits</translation>
+    </message>
+    <message id="guided.blockers">
+      <source>Start blockers</source>
+      <extracomment>Guided setup, blockers.</extracomment>
+      <translation>Start blockers</translation>
+    </message>
+    <message id="guided.change">
+      <source>Time change after the cap</source>
+      <extracomment>Guided setup, change.</extracomment>
+      <translation>Time change after the cap</translation>
+    </message>
+    <message id="guided.check">
+      <source>Check each connection in the provider panel.</source>
+      <extracomment>Guided setup, check.</extracomment>
+      <translation>Check each connection in the provider panel.</translation>
+    </message>
+    <message id="guided.checking">
+      <source>Guided setup · Checking setup…</source>
+      <extracomment>Guided setup, checking.</extracomment>
+      <translation>Guided setup · Checking setup…</translation>
+    </message>
+    <message id="guided.clear">
+      <source>No blockers reported. The server checks again when you start.</source>
+      <extracomment>Guided setup, clear.</extracomment>
+      <translation>No blockers reported. The server checks again when you start.</translation>
+    </message>
+    <message id="guided.console">
+      <source>Set up in the server console</source>
+      <extracomment>Guided setup, console.</extracomment>
+      <translation>Set up in the server console</translation>
+    </message>
+    <message id="guided.conversion">
+      <source>Currency conversion is not available yet.</source>
+      <extracomment>Guided setup, conversion.</extracomment>
+      <translation>Currency conversion is not available yet.</translation>
+    </message>
+    <message id="guided.currency">
+      <source>Reporting currency</source>
+      <extracomment>Guided setup, currency.</extracomment>
+      <translation>Reporting currency</translation>
+    </message>
+    <message id="guided.deadline">
+      <source>The hard end has been reached. Before the first Start you can change it in the server file.</source>
+      <extracomment>Guided setup, deadline.</extracomment>
+      <translation>The hard end has been reached. Before the first Start you can change it in the server file.</translation>
+    </message>
+    <message id="guided.definitions">
+      <source>Rule definitions</source>
+      <extracomment>Guided setup, definitions.</extracomment>
+      <translation>Rule definitions</translation>
+    </message>
+    <message id="guided.denied">
+      <source>Setup status is restricted to the signed-in owner.</source>
+      <extracomment>Guided setup, denied.</extracomment>
+      <translation>Setup status is restricted to the signed-in owner.</translation>
+    </message>
+    <message id="guided.disabled">
+      <source>Check the timer below. Start is not available right now.</source>
+      <extracomment>Guided setup, disabled.</extracomment>
+      <translation>Check the timer below. Start is not available right now.</translation>
+    </message>
+    <message id="guided.done">
+      <source>Done</source>
+      <extracomment>Guided setup, done.</extracomment>
+      <translation>Done</translation>
+    </message>
+    <message id="guided.excludes">
+      <source>The trial excludes other events, live state including the hard end, permissions, milestones and providers.</source>
+      <extracomment>Guided setup, excludes.</extracomment>
+      <translation>The trial excludes other events, live state including the hard end, permissions, milestones and providers.</translation>
+    </message>
+    <message id="guided.file">
+      <source>Set in the server file.</source>
+      <extracomment>Guided setup, file.</extracomment>
+      <translation>Set in the server file.</translation>
+    </message>
+    <message id="guided.file_help">
+      <source>The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</source>
+      <extracomment>Guided setup, file help.</extracomment>
+      <translation>The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</translation>
+    </message>
+    <message id="guided.hide">
+      <source>Hide setup</source>
+      <extracomment>Guided setup, hide.</extracomment>
+      <translation>Hide setup</translation>
+    </message>
+    <message id="guided.initial">
+      <source>Initial time</source>
+      <extracomment>Guided setup, initial.</extracomment>
+      <translation>Initial time</translation>
+    </message>
+    <message id="guided.invalid">
+      <source>The server sent an invalid setup status.</source>
+      <extracomment>Guided setup, invalid.</extracomment>
+      <translation>The server sent an invalid setup status.</translation>
+    </message>
+    <message id="guided.jump">
+      <source>Show console steps</source>
+      <extracomment>Guided setup, jump.</extracomment>
+      <translation>Show console steps</translation>
+    </message>
+    <message id="guided.language">
+      <source>Setup language</source>
+      <extracomment>Guided setup, language.</extracomment>
+      <translation>Setup language</translation>
+    </message>
+    <message id="guided.later">
+      <source>Not available yet</source>
+      <extracomment>Guided setup, later.</extracomment>
+      <translation>Not available yet</translation>
+    </message>
+    <message id="guided.limit_reached">
+      <source>Trial only · A simulation limit was reached.</source>
+      <extracomment>Guided setup, limit reached.</extracomment>
+      <translation>Trial only · A simulation limit was reached.</translation>
+    </message>
+    <message id="guided.limited">
+      <source>Time limited by the cap</source>
+      <extracomment>Guided setup, limited.</extracomment>
+      <translation>Time limited by the cap</translation>
+    </message>
+    <message id="guided.link">
+      <source>Use the server console to link Twitch and enter the StreamElements token.</source>
+      <extracomment>Guided setup, link.</extracomment>
+      <translation>Use the server console to link Twitch and enter the StreamElements token.</translation>
+    </message>
+    <message id="guided.local">
+      <source>The language selector changes this desktop only.</source>
+      <extracomment>Guided setup, local.</extracomment>
+      <translation>The language selector changes this desktop only.</translation>
+    </message>
+    <message id="guided.lock">
+      <source>You can change the server file only before the timer first starts. Stop the server before editing, then restart it to load changes. After the first Start, leave the file unchanged.</source>
+      <extracomment>Guided setup, lock.</extracomment>
+      <translation>You can change the server file only before the timer first starts. Stop the server before editing, then restart it to load changes. After the first Start, leave the file unchanged.</translation>
+    </message>
+    <message id="guided.matched">
+      <source>Matched rules</source>
+      <extracomment>Guided setup, matched.</extracomment>
+      <translation>Matched rules</translation>
+    </message>
+    <message id="guided.maximum">
+      <source>Maximum time</source>
+      <extracomment>Guided setup, maximum.</extracomment>
+      <translation>Maximum time</translation>
+    </message>
+    <message id="guided.missing_fact">
+      <source>Trial only · A rule needs information this cheer does not provide.</source>
+      <extracomment>Guided setup, missing fact.</extracomment>
+      <translation>Trial only · A rule needs information this cheer does not provide.</translation>
+    </message>
+    <message id="guided.no_guide">
+      <source>Console steps are unavailable. Check provider status below.</source>
+      <extracomment>Guided setup, no guide.</extracomment>
+      <translation>Console steps are unavailable. Check provider status below.</translation>
+    </message>
+    <message id="guided.no_timer">
+      <source>Timer controls are unavailable.</source>
+      <extracomment>Guided setup, no timer.</extracomment>
+      <translation>Timer controls are unavailable.</translation>
+    </message>
+    <message id="guided.no_trial">
+      <source>A trial cheer is not available yet on this server.</source>
+      <extracomment>Guided setup, no trial.</extracomment>
+      <translation>A trial cheer is not available yet on this server.</translation>
+    </message>
+    <message id="guided.open">
+      <source>Open</source>
+      <extracomment>Guided setup, open.</extracomment>
+      <translation>Open</translation>
+    </message>
+    <message id="guided.overlay">
+      <source>The overlay uses separate timer and progress links.</source>
+      <extracomment>Guided setup, overlay.</extracomment>
+      <translation>The overlay uses separate timer and progress links.</translation>
+    </message>
+    <message id="guided.owner">
+      <source>Owner account</source>
+      <extracomment>Guided setup, owner.</extracomment>
+      <translation>Owner account</translation>
+    </message>
+    <message id="guided.permission">
+      <source>The server does not allow this account to start the timer. This app cannot change that.</source>
+      <extracomment>Guided setup, permission.</extracomment>
+      <translation>The server does not allow this account to start the timer. This app cannot change that.</translation>
+    </message>
+    <message id="guided.refused">
+      <source>The server refused the trial Bits value.</source>
+      <extracomment>Guided setup, refused.</extracomment>
+      <translation>The server refused the trial Bits value.</translation>
+    </message>
+    <message id="guided.reminders">
+      <source>Open steps are reminders. See Start blockers for the server’s latest check.</source>
+      <extracomment>Guided setup, reminders.</extracomment>
+      <translation>Open steps are reminders. See Start blockers for the server’s latest check.</translation>
+    </message>
+    <message id="guided.result">
+      <source>Trial result · No live changes</source>
+      <extracomment>Guided setup, result.</extracomment>
+      <translation>Trial result · No live changes</translation>
+    </message>
+    <message id="guided.resume">
+      <source>To continue later, reconnect to this server and sign in. The server checks your setup again. Trial results are not saved.</source>
+      <extracomment>Guided setup, resume.</extracomment>
+      <translation>To continue later, reconnect to this server and sign in. The server checks your setup again. Trial results are not saved.</translation>
+    </message>
+    <message id="guided.rules">
+      <source>Rules</source>
+      <extracomment>Guided setup, rules.</extracomment>
+      <translation>Rules</translation>
+    </message>
+    <message id="guided.run">
+      <source>Run trial</source>
+      <extracomment>Guided setup, run.</extracomment>
+      <translation>Run trial</translation>
+    </message>
+    <message id="guided.running">
+      <source>Running trial…</source>
+      <extracomment>Guided setup, running.</extracomment>
+      <translation>Running trial…</translation>
+    </message>
+    <message id="guided.scene">
+      <source>Scene publication</source>
+      <extracomment>Guided setup, scene.</extracomment>
+      <translation>Scene publication</translation>
+    </message>
+    <message id="guided.score">
+      <source>Score change (points)</source>
+      <extracomment>Guided setup, score.</extracomment>
+      <translation>Score change (points)</translation>
+    </message>
+    <message id="guided.services">
+      <source>Services</source>
+      <extracomment>Guided setup, services.</extracomment>
+      <translation>Services</translation>
+    </message>
+    <message id="guided.show">
+      <source>Show setup</source>
+      <extracomment>Guided setup, show.</extracomment>
+      <translation>Show setup</translation>
+    </message>
+    <message id="guided.signed_in">
+      <source>You are signed in as the owner.</source>
+      <extracomment>Guided setup, signed in.</extracomment>
+      <translation>You are signed in as the owner.</translation>
+    </message>
+    <message id="guided.simulation">
+      <source>Full simulation</source>
+      <extracomment>Guided setup, simulation.</extracomment>
+      <translation>Full simulation</translation>
+    </message>
+    <message id="guided.start">
+      <source>Review the open steps. When you are ready, choose Start in the timer below.</source>
+      <extracomment>Guided setup, start.</extracomment>
+      <translation>Review the open steps. When you are ready, choose Start in the timer below.</translation>
+    </message>
+    <message id="guided.started">
+      <source>Guided setup · The timer has already started</source>
+      <extracomment>Guided setup, started.</extracomment>
+      <translation>Guided setup · The timer has already started</translation>
+    </message>
+    <message id="guided.synthetic">
+      <source>Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.</source>
+      <extracomment>Guided setup, synthetic.</extracomment>
+      <translation>Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.</translation>
+    </message>
+    <message id="guided.targets">
+      <source>Targets</source>
+      <extracomment>Guided setup, targets.</extracomment>
+      <translation>Targets</translation>
+    </message>
+    <message id="guided.timer">
+      <source>Timer settings</source>
+      <extracomment>Guided setup, timer.</extracomment>
+      <translation>Timer settings</translation>
+    </message>
+    <message id="guided.title">
+      <source>Guided setup</source>
+      <extracomment>Guided setup, title.</extracomment>
+      <translation>Guided setup</translation>
+    </message>
+    <message id="guided.token">
+      <source>A stored token does not confirm a connection.</source>
+      <extracomment>Guided setup, token.</extracomment>
+      <translation>A stored token does not confirm a connection.</translation>
+    </message>
+    <message id="guided.trial">
+      <source>Trial only · Twitch cheer</source>
+      <extracomment>Guided setup, trial.</extracomment>
+      <translation>Trial only · Twitch cheer</translation>
+    </message>
+    <message id="guided.trial_denied">
+      <source>Trials are restricted to the signed-in owner.</source>
+      <extracomment>Guided setup, trial denied.</extracomment>
+      <translation>Trials are restricted to the signed-in owner.</translation>
+    </message>
+    <message id="guided.trial_invalid">
+      <source>The server sent an invalid trial result.</source>
+      <extracomment>Guided setup, trial invalid.</extracomment>
+      <translation>The server sent an invalid trial result.</translation>
+    </message>
+    <message id="guided.trial_unavailable">
+      <source>Trials are temporarily unavailable.</source>
+      <extracomment>Guided setup, trial unavailable.</extracomment>
+      <translation>Trials are temporarily unavailable.</translation>
+    </message>
+    <message id="guided.unavailable">
+      <source>Setup status is temporarily unavailable.</source>
+      <extracomment>Guided setup, unavailable.</extracomment>
+      <translation>Setup status is temporarily unavailable.</translation>
+    </message>
+    <message id="guided.unlimited">
+      <source>No limit</source>
+      <extracomment>Guided setup, unlimited.</extracomment>
+      <translation>No limit</translation>
+    </message>
+    <message id="guided.unsupported_rule">
+      <source>Trial only · A rule could not be simulated.</source>
+      <extracomment>Guided setup, unsupported rule.</extracomment>
+      <translation>Trial only · A rule could not be simulated.</translation>
+    </message>
+    <message id="guided.url">
+      <source>Public URL</source>
+      <extracomment>Guided setup, url.</extracomment>
+      <translation>Public URL</translation>
+    </message>
+    <message id="guided.zone">
+      <source>Time zone</source>
+      <extracomment>Guided setup, zone.</extracomment>
+      <translation>Time zone</translation>
+    </message>
     <message id="login.action.sign_in">
       <source>Sign in</source>
       <extracomment>Submit the local sign-in form.</extracomment>
@@ -231,6 +586,756 @@
       <source>Setup not possible: check the code, or issue a new one on the server console.</source>
       <extracomment>Use the same message for every setup refusal; it names no cause (http-api-owner-setup-v1 §4).</extracomment>
       <translation>Setup not possible: check the code, or issue a new one on the server console.</translation>
+    </message>
+    <message id="provider.absent">
+      <source>Provider status is unavailable. This server does not offer it.</source>
+      <extracomment>Desktop provider panel, absent.</extracomment>
+      <translation>Provider status is unavailable. This server does not offer it.</translation>
+    </message>
+    <message id="provider.api_key_setup">
+      <source>API key setup</source>
+      <extracomment>Desktop provider panel, api key setup.</extracomment>
+      <translation>API key setup</translation>
+    </message>
+    <message id="provider.application_registration">
+      <source>Application registration</source>
+      <extracomment>Desktop provider panel, application registration.</extracomment>
+      <translation>Application registration</translation>
+    </message>
+    <message id="provider.browser_link">
+      <source>Browser link</source>
+      <extracomment>Desktop provider panel, browser link.</extracomment>
+      <translation>Browser link</translation>
+    </message>
+    <message id="provider.closed">
+      <source>Closed</source>
+      <extracomment>Desktop provider panel, closed.</extracomment>
+      <translation>Closed</translation>
+    </message>
+    <message id="provider.complete">
+      <source>None missing</source>
+      <extracomment>Desktop provider panel, complete.</extracomment>
+      <translation>None missing</translation>
+    </message>
+    <message id="provider.configured">
+      <source>Configured</source>
+      <extracomment>Desktop provider panel, configured.</extracomment>
+      <translation>Configured</translation>
+    </message>
+    <message id="provider.connection">
+      <source>Connection</source>
+      <extracomment>Desktop provider panel, connection.</extracomment>
+      <translation>Connection</translation>
+    </message>
+    <message id="provider.connection_closed">
+      <source>Connection closed</source>
+      <extracomment>Desktop provider panel, connection closed.</extracomment>
+      <translation>Connection closed</translation>
+    </message>
+    <message id="provider.console">
+      <source>Linking Twitch and entering a StreamElements token are unavailable here. Use the server console.</source>
+      <extracomment>Desktop provider panel, console.</extracomment>
+      <translation>Linking Twitch and entering a StreamElements token are unavailable here. Use the server console.</translation>
+    </message>
+    <message id="provider.coverage">
+      <source>Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries.</source>
+      <extracomment>Desktop provider panel, coverage.</extracomment>
+      <translation>Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries.</translation>
+    </message>
+    <message id="provider.create_failed">
+      <source>Subscription creation failed</source>
+      <extracomment>Desktop provider panel, create failed.</extracomment>
+      <translation>Subscription creation failed</translation>
+    </message>
+    <message id="provider.deadline">
+      <source>Deadline exceeded</source>
+      <extracomment>Desktop provider panel, deadline.</extracomment>
+      <translation>Deadline exceeded</translation>
+    </message>
+    <message id="provider.denied">
+      <source>Only the signed-in owner can view provider status.</source>
+      <extracomment>Desktop provider panel, denied.</extracomment>
+      <translation>Only the signed-in owner can view provider status.</translation>
+    </message>
+    <message id="provider.end">
+      <source>End (UTC ms)</source>
+      <extracomment>Desktop provider panel, end.</extracomment>
+      <translation>End (UTC ms)</translation>
+    </message>
+    <message id="provider.evidence">
+      <source>Event fields and payment evidence are unknown. This server does not report them.</source>
+      <extracomment>Desktop provider panel, evidence.</extracomment>
+      <translation>Event fields and payment evidence are unknown. This server does not report them.</translation>
+    </message>
+    <message id="provider.gap_replay">
+      <source>Gap replay</source>
+      <extracomment>Desktop provider panel, gap replay.</extracomment>
+      <translation>Gap replay</translation>
+    </message>
+    <message id="provider.gaps">
+      <source>Coverage gaps</source>
+      <extracomment>Desktop provider panel, gaps.</extracomment>
+      <translation>Coverage gaps</translation>
+    </message>
+    <message id="provider.grants">
+      <source>Missing permissions</source>
+      <extracomment>Desktop provider panel, grants.</extracomment>
+      <translation>Missing permissions</translation>
+    </message>
+    <message id="provider.guide.before.expected">
+      <source>These examples use the native Linux installation. Its server account is subathon-server. The directory after --runtime-directory must match the running service.</source>
+      <extracomment>Server console guide, before expected.</extracomment>
+      <translation>These examples use the native Linux installation. Its server account is subathon-server. The directory after --runtime-directory must match the running service.</translation>
+    </message>
+    <message id="provider.guide.before.help">
+      <source>If your installation differs, use its paths and account throughout. If unsure, stop and ask your administrator.</source>
+      <extracomment>Server console guide, before help.</extracomment>
+      <translation>If your installation differs, use its paths and account throughout. If unsure, stop and ask your administrator.</translation>
+    </message>
+    <message id="provider.guide.before.instruction">
+      <source>Before you begin · Read steps 1 to 10 before you stop the server. If you run the server yourself, you are the administrator; the checks are in the installation guide.</source>
+      <extracomment>Server console guide, before instruction.</extracomment>
+      <translation>Before you begin · Read steps 1 to 10 before you stop the server. If you run the server yourself, you are the administrator; the checks are in the installation guide.</translation>
+    </message>
+    <message id="provider.guide.elements1.expected">
+      <source>The channel_id that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.</source>
+      <extracomment>Server console guide, elements1 expected.</extracomment>
+      <translation>The channel_id that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.</translation>
+    </message>
+    <message id="provider.guide.elements1.help">
+      <source>If a token is already stored, skip to step 4. If storage is unknown or the channel is wrong, stop and ask the administrator. Entry can replace existing access.</source>
+      <extracomment>Server console guide, elements1 help.</extracomment>
+      <translation>If a token is already stored, skip to step 4. If storage is unknown or the channel is wrong, stop and ask the administrator. Entry can replace existing access.</translation>
+    </message>
+    <message id="provider.guide.elements1.instruction">
+      <source>StreamElements 1. Check the channel before entering a token.</source>
+      <extracomment>Server console guide, elements1 instruction.</extracomment>
+      <translation>StreamElements 1. Check the channel before entering a token.</translation>
+    </message>
+    <message id="provider.guide.elements2.expected">
+      <source>You have copied one long line. Keep it private.</source>
+      <extracomment>Server console guide, elements2 expected.</extracomment>
+      <translation>You have copied one long line. Keep it private.</translation>
+    </message>
+    <message id="provider.guide.elements2.help">
+      <source>Take the JWT, not the overlay token. With several linked accounts, switch to the one whose events you want to receive.</source>
+      <extracomment>Server console guide, elements2 help.</extracomment>
+      <translation>Take the JWT, not the overlay token. With several linked accounts, switch to the one whose events you want to receive.</translation>
+    </message>
+    <message id="provider.guide.elements2.instruction">
+      <source>StreamElements 2. In the StreamElements dashboard, click your avatar at the top right, select your channel name, choose the correct channel and copy the JWT.</source>
+      <extracomment>Server console guide, elements2 instruction.</extracomment>
+      <translation>StreamElements 2. In the StreamElements dashboard, click your avatar at the top right, select your channel name, choose the correct channel and copy the JWT.</translation>
+    </message>
+    <message id="provider.guide.elements3.expected">
+      <source>Expect stored. This confirms the server saved the token. StreamElements may still refuse it.</source>
+      <extracomment>Server console guide, elements3 expected.</extracomment>
+      <translation>Expect stored. This confirms the server saved the token. StreamElements may still refuse it.</translation>
+    </message>
+    <message id="provider.guide.elements3.help">
+      <source>On busy, unavailable or no clear reply, stop. Check step 4 before considering another entry.</source>
+      <extracomment>Server console guide, elements3 help.</extracomment>
+      <translation>On busy, unavailable or no clear reply, stop. Check step 4 before considering another entry.</translation>
+    </message>
+    <message id="provider.guide.elements3.instruction">
+      <source>StreamElements 3. Run the command. Paste only the JWT as one line into the waiting program and press Enter.</source>
+      <extracomment>Server console guide, elements3 instruction.</extracomment>
+      <translation>StreamElements 3. Run the command. Paste only the JWT as one line into the waiting program and press Enter.</translation>
+    </message>
+    <message id="provider.guide.elements4.expected">
+      <source>After the server loads the token, Token stored shows “Yes”. Check Connection separately for “Connected”.</source>
+      <extracomment>Server console guide, elements4 expected.</extracomment>
+      <translation>After the server loads the token, Token stored shows “Yes”. Check Connection separately for “Connected”.</translation>
+    </message>
+    <message id="provider.guide.elements4.help">
+      <source>“Unknown” means the server cannot confirm the value yet. If Token stored still shows “No” after a failed entry, check the JWT and enter it once more. If it fails again, stop. If storage stays unknown or the connection does not come up, ask the administrator to check the channel and service. Do not send the token.</source>
+      <extracomment>Server console guide, elements4 help.</extracomment>
+      <translation>“Unknown” means the server cannot confirm the value yet. If Token stored still shows “No” after a failed entry, check the JWT and enter it once more. If it fails again, stop. If storage stays unknown or the connection does not come up, ask the administrator to check the channel and service. Do not send the token.</translation>
+    </message>
+    <message id="provider.guide.elements4.instruction">
+      <source>StreamElements 4. Watch this panel update.</source>
+      <extracomment>Server console guide, elements4 instruction.</extracomment>
+      <translation>StreamElements 4. Watch this panel update.</translation>
+    </message>
+    <message id="provider.guide.failure.expected">
+      <source>busy means another command is running. Wait for it to finish. unavailable means that the command could not finish: a pasted value was empty, incomplete or held a space, or the running service, account, runtime directory or key is wrong. Follow the help of that step.</source>
+      <extracomment>Server console guide, failure expected.</extracomment>
+      <translation>busy means another command is running. Wait for it to finish. unavailable means that the command could not finish: a pasted value was empty, incomplete or held a space, or the running service, account, runtime directory or key is wrong. Follow the help of that step.</translation>
+    </message>
+    <message id="provider.guide.failure.help">
+      <source>For refused: keep only the reason word. If a reply is lost, the change may have happened. Check Twitch status or the StreamElements panel before doing anything else. Never repeat a write just to check.</source>
+      <extracomment>Server console guide, failure help.</extracomment>
+      <translation>For refused: keep only the reason word. If a reply is lost, the change may have happened. Check Twitch status or the StreamElements panel before doing anything else. Never repeat a write just to check.</translation>
+    </message>
+    <message id="provider.guide.failure.instruction">
+      <source>If a command fails, stop before entering anything else.</source>
+      <extracomment>Server console guide, failure instruction.</extracomment>
+      <translation>If a command fails, stop before entering anything else.</translation>
+    </message>
+    <message id="provider.guide.finish.expected">
+      <source>The shell prompt of your normal account returns. Close the terminal.</source>
+      <extracomment>Server console guide, finish expected.</extracomment>
+      <translation>The shell prompt of your normal account returns. Close the terminal.</translation>
+    </message>
+    <message id="provider.guide.finish.help">
+      <source>If the terminal closes at once, that is fine too.</source>
+      <extracomment>Server console guide, finish help.</extracomment>
+      <translation>If the terminal closes at once, that is fine too.</translation>
+    </message>
+    <message id="provider.guide.finish.instruction">
+      <source>When you are finished · Close the private browser window and clear the clipboard. Then leave the server account.</source>
+      <extracomment>Server console guide, finish instruction.</extracomment>
+      <translation>When you are finished · Close the private browser window and clear the clipboard. Then leave the server account.</translation>
+    </message>
+    <message id="provider.guide.shared1.expected">
+      <source>The file shows &quot;revision&quot;: 2 and a providers section. If the entries of steps 5 and 6 are already correct, leave the server running and go to step 11.</source>
+      <extracomment>Server console guide, shared1 expected.</extracomment>
+      <translation>The file shows &quot;revision&quot;: 2 and a providers section. If the entries of steps 5 and 6 are already correct, leave the server running and go to step 11.</translation>
+    </message>
+    <message id="provider.guide.shared1.help">
+      <source>If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If an entry is missing then, stop and ask the administrator.</source>
+      <extracomment>Server console guide, shared1 help.</extracomment>
+      <translation>If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If an entry is missing then, stop and ask the administrator.</translation>
+    </message>
+    <message id="provider.guide.shared1.instruction">
+      <source>1. In a terminal on the server, in your normal account, look at the server file.</source>
+      <extracomment>Server console guide, shared1 instruction.</extracomment>
+      <translation>1. In a terminal on the server, in your normal account, look at the server file.</translation>
+    </message>
+    <message id="provider.guide.shared10.expected">
+      <source>Configured shows “Yes” for the service. Leave the server running.</source>
+      <extracomment>Server console guide, shared10 expected.</extracomment>
+      <translation>Configured shows “Yes” for the service. Leave the server running.</translation>
+    </message>
+    <message id="provider.guide.shared10.help">
+      <source>For “No”, check the entry of step 5 or 6. For “Unknown”, stop and ask the administrator.</source>
+      <extracomment>Server console guide, shared10 help.</extracomment>
+      <translation>For “No”, check the entry of step 5 or 6. For “Unknown”, stop and ask the administrator.</translation>
+    </message>
+    <message id="provider.guide.shared10.instruction">
+      <source>10. Sign in to this desktop again.</source>
+      <extracomment>Server console guide, shared10 instruction.</extracomment>
+      <translation>10. Sign in to this desktop again.</translation>
+    </message>
+    <message id="provider.guide.shared11.expected">
+      <source>The terminal may ask for the password of your own account. Then a new shell prompt appears.</source>
+      <extracomment>Server console guide, shared11 expected.</extracomment>
+      <translation>The terminal may ask for the password of your own account. Then a new shell prompt appears.</translation>
+    </message>
+    <message id="provider.guide.shared11.help">
+      <source>On an error, stop. The commands below work only in the server account.</source>
+      <extracomment>Server console guide, shared11 help.</extracomment>
+      <translation>On an error, stop. The commands below work only in the server account.</translation>
+    </message>
+    <message id="provider.guide.shared11.instruction">
+      <source>11. Open a private terminal on the server and change to the server account. Use this terminal for all commands below.</source>
+      <extracomment>Server console guide, shared11 instruction.</extracomment>
+      <translation>11. Open a private terminal on the server and change to the server account. Use this terminal for all commands below.</translation>
+    </message>
+    <message id="provider.guide.shared12.expected">
+      <source>Expect subathon-server.</source>
+      <extracomment>Server console guide, shared12 expected.</extracomment>
+      <translation>Expect subathon-server.</translation>
+    </message>
+    <message id="provider.guide.shared12.help">
+      <source>If it shows another name, stop. The server answers unavailable to every other account.</source>
+      <extracomment>Server console guide, shared12 help.</extracomment>
+      <translation>If it shows another name, stop. The server answers unavailable to every other account.</translation>
+    </message>
+    <message id="provider.guide.shared12.instruction">
+      <source>12. Check the account.</source>
+      <extracomment>Server console guide, shared12 instruction.</extracomment>
+      <translation>12. Check the account.</translation>
+    </message>
+    <message id="provider.guide.shared13.help">
+      <source>On an error, stop and check the installation paths with the administrator.</source>
+      <extracomment>Server console guide, shared13 help.</extracomment>
+      <translation>On an error, stop and check the installation paths with the administrator.</translation>
+    </message>
+    <message id="provider.guide.shared13.instruction">
+      <source>13. Set the library path for this terminal.</source>
+      <extracomment>Server console guide, shared13 instruction.</extracomment>
+      <translation>13. Set the library path for this terminal.</translation>
+    </message>
+    <message id="provider.guide.shared14.instruction">
+      <source>14. Set the plugin path in the same terminal.</source>
+      <extracomment>Server console guide, shared14 instruction.</extracomment>
+      <translation>14. Set the plugin path in the same terminal.</translation>
+    </message>
+    <message id="provider.guide.shared15.expected">
+      <source>Commands that take private input wait silently. There is no prompt, echo, count or confirmation. Paste one line at a time without a trailing newline. Press Enter once per line. Run each command on its own.</source>
+      <extracomment>Server console guide, shared15 expected.</extracomment>
+      <translation>Commands that take private input wait silently. There is no prompt, echo, count or confirmation. Paste one line at a time without a trailing newline. Press Enter once per line. Run each command on its own.</translation>
+    </message>
+    <message id="provider.guide.shared15.help">
+      <source>If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, the desktop, a message or a log.</source>
+      <extracomment>Server console guide, shared15 help.</extracomment>
+      <translation>If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, the desktop, a message or a log.</translation>
+    </message>
+    <message id="provider.guide.shared15.instruction">
+      <source>15. Learn how to paste private values. Paste with right-click or Ctrl+Shift+V. Ctrl+V does not paste in most terminals. Copy with Ctrl+Shift+C.</source>
+      <extracomment>Server console guide, shared15 instruction.</extracomment>
+      <translation>15. Learn how to paste private values. Paste with right-click or Ctrl+Shift+V. Ctrl+V does not paste in most terminals. Copy with Ctrl+Shift+C.</translation>
+    </message>
+    <message id="provider.guide.shared2.expected">
+      <source>The shell prompt returns without an error. This desktop loses its connection. The steps stay visible.</source>
+      <extracomment>Server console guide, shared2 expected.</extracomment>
+      <translation>The shell prompt returns without an error. This desktop loses its connection. The steps stay visible.</translation>
+    </message>
+    <message id="provider.guide.shared2.help">
+      <source>On an error, stop. Do not change the file while the server runs.</source>
+      <extracomment>Server console guide, shared2 help.</extracomment>
+      <translation>On an error, stop. Do not change the file while the server runs.</translation>
+    </message>
+    <message id="provider.guide.shared2.instruction">
+      <source>2. Only before the first timer Start: stop the server.</source>
+      <extracomment>Server console guide, shared2 instruction.</extracomment>
+      <translation>2. Only before the first timer Start: stop the server.</translation>
+    </message>
+    <message id="provider.guide.shared3.expected">
+      <source>Expect inactive twice.</source>
+      <extracomment>Server console guide, shared3 expected.</extracomment>
+      <translation>Expect inactive twice.</translation>
+    </message>
+    <message id="provider.guide.shared3.help">
+      <source>For deactivating, wait a few seconds and run it again. For active or failed, stop and ask the administrator.</source>
+      <extracomment>Server console guide, shared3 help.</extracomment>
+      <translation>For deactivating, wait a few seconds and run it again. For active or failed, stop and ask the administrator.</translation>
+    </message>
+    <message id="provider.guide.shared3.instruction">
+      <source>3. Check that both services have stopped.</source>
+      <extracomment>Server console guide, shared3 instruction.</extracomment>
+      <translation>3. Check that both services have stopped.</translation>
+    </message>
+    <message id="provider.guide.shared4.expected">
+      <source>The editor shows the file from step 1. If it shows &quot;revision&quot;: 1, change the number to 2.</source>
+      <extracomment>Server console guide, shared4 expected.</extracomment>
+      <translation>The editor shows the file from step 1. If it shows &quot;revision&quot;: 1, change the number to 2.</translation>
+    </message>
+    <message id="provider.guide.shared4.help">
+      <source>If the file is empty or cannot be opened, close the editor without saving and stop.</source>
+      <extracomment>Server console guide, shared4 help.</extracomment>
+      <translation>If the file is empty or cannot be opened, close the editor without saving and stop.</translation>
+    </message>
+    <message id="provider.guide.shared4.instruction">
+      <source>4. Open the server file in the editor.</source>
+      <extracomment>Server console guide, shared4 instruction.</extracomment>
+      <translation>4. Open the server file in the editor.</translation>
+    </message>
+    <message id="provider.guide.shared5.expected">
+      <source>Use your own server’s public HTTPS name and a path of your choice. The page need not exist. This is your return address. Twitch needs exactly the same one later.</source>
+      <extracomment>Server console guide, shared5 expected.</extracomment>
+      <translation>Use your own server’s public HTTPS name and a path of your choice. The page need not exist. This is your return address. Twitch needs exactly the same one later.</translation>
+    </message>
+    <message id="provider.guide.shared5.help">
+      <source>Never use the address of another website, because Twitch sends private data to it.</source>
+      <extracomment>Server console guide, shared5 help.</extracomment>
+      <translation>Never use the address of another website, because Twitch sends private data to it.</translation>
+    </message>
+    <message id="provider.guide.shared5.instruction">
+      <source>5. For Twitch, put this entry into the providers section. Replace the address with your own.</source>
+      <extracomment>Server console guide, shared5 instruction.</extracomment>
+      <translation>5. For Twitch, put this entry into the providers section. Replace the address with your own.</translation>
+    </message>
+    <message id="provider.guide.shared6.expected">
+      <source>The entry holds your exact StreamElements channel ID. Keep the settlement_policy that is already in your file.</source>
+      <extracomment>Server console guide, shared6 expected.</extracomment>
+      <translation>The entry holds your exact StreamElements channel ID. Keep the settlement_policy that is already in your file.</translation>
+    </message>
+    <message id="provider.guide.shared6.help">
+      <source>The channel ID is not the channel name. If you are unsure of the channel ID, stop before saving. Keep tokens and other secrets out of this file.</source>
+      <extracomment>Server console guide, shared6 help.</extracomment>
+      <translation>The channel ID is not the channel name. If you are unsure of the channel ID, stop before saving. Keep tokens and other secrets out of this file.</translation>
+    </message>
+    <message id="provider.guide.shared6.instruction">
+      <source>6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your channel ID.</source>
+      <extracomment>Server console guide, shared6 instruction.</extracomment>
+      <translation>6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your channel ID.</translation>
+    </message>
+    <message id="provider.guide.shared7.expected">
+      <source>The shell prompt returns without an error.</source>
+      <extracomment>Server console guide, shared7 expected.</extracomment>
+      <translation>The shell prompt returns without an error.</translation>
+    </message>
+    <message id="provider.guide.shared7.help">
+      <source>If the editor reports that the file was not saved, stop and ask the administrator.</source>
+      <extracomment>Server console guide, shared7 help.</extracomment>
+      <translation>If the editor reports that the file was not saved, stop and ask the administrator.</translation>
+    </message>
+    <message id="provider.guide.shared7.instruction">
+      <source>7. Check that a comma separates the entries. Save the file and close the editor.</source>
+      <extracomment>Server console guide, shared7 instruction.</extracomment>
+      <translation>7. Check that a comma separates the entries. Save the file and close the editor.</translation>
+    </message>
+    <message id="provider.guide.shared8.expected">
+      <source>The shell prompt returns without an error and this desktop connects again. Go to step 10.</source>
+      <extracomment>Server console guide, shared8 expected.</extracomment>
+      <translation>The shell prompt returns without an error and this desktop connects again. Go to step 10.</translation>
+    </message>
+    <message id="provider.guide.shared8.help">
+      <source>If the command fails or the desktop does not connect, go to step 9.</source>
+      <extracomment>Server console guide, shared8 help.</extracomment>
+      <translation>If the command fails or the desktop does not connect, go to step 9.</translation>
+    </message>
+    <message id="provider.guide.shared8.instruction">
+      <source>8. Go through the checks of the installation guide. Then start the server.</source>
+      <extracomment>Server console guide, shared8 instruction.</extracomment>
+      <translation>8. Go through the checks of the installation guide. Then start the server.</translation>
+    </message>
+    <message id="provider.guide.shared9.expected">
+      <source>Look for listening. It means that the server has started.</source>
+      <extracomment>Server console guide, shared9 expected.</extracomment>
+      <translation>Look for listening. It means that the server has started.</translation>
+    </message>
+    <message id="provider.guide.shared9.help">
+      <source>For configuration.invalid, check the file. For configuration.changed-after-start, providers.unavailable or a missing setting warning for this service, stop. Ask the administrator to check the file, the key and the startup messages. For any other message, stop and use the installation guide.</source>
+      <extracomment>Server console guide, shared9 help.</extracomment>
+      <translation>For configuration.invalid, check the file. For configuration.changed-after-start, providers.unavailable or a missing setting warning for this service, stop. Ask the administrator to check the file, the key and the startup messages. For any other message, stop and use the installation guide.</translation>
+    </message>
+    <message id="provider.guide.shared9.instruction">
+      <source>9. Only if the start failed: read the last server messages.</source>
+      <extracomment>Server console guide, shared9 instruction.</extracomment>
+      <translation>9. Only if the start failed: read the last server messages.</translation>
+    </message>
+    <message id="provider.guide.twitch1.expected">
+      <source>For first setup, expect application: absent, callback: configured and broadcaster: absent. Continue to step 2.</source>
+      <extracomment>Server console guide, twitch1 expected.</extracomment>
+      <translation>For first setup, expect application: absent, callback: configured and broadcaster: absent. Continue to step 2.</translation>
+    </message>
+    <message id="provider.guide.twitch1.help">
+      <source>With application: validated and callback: configured, go to step 7 for broadcaster: absent or broadcaster: reauthorization_required. Go to step 11 for broadcaster: healthy. For unconfigured, unreadable, unknown, unverified, uncertain, an unexpected login or any other combination, stop and ask the administrator.</source>
+      <extracomment>Server console guide, twitch1 help.</extracomment>
+      <translation>With application: validated and callback: configured, go to step 7 for broadcaster: absent or broadcaster: reauthorization_required. Go to step 11 for broadcaster: healthy. For unconfigured, unreadable, unknown, unverified, uncertain, an unexpected login or any other combination, stop and ask the administrator.</translation>
+    </message>
+    <message id="provider.guide.twitch1.instruction">
+      <source>Twitch 1. Check the installation. Type nothing after the command.</source>
+      <extracomment>Server console guide, twitch1 instruction.</extracomment>
+      <translation>Twitch 1. Check the installation. Type nothing after the command.</translation>
+    </message>
+    <message id="provider.guide.twitch10.expected">
+      <source>Allow about 30 seconds, up to 60. Do not press anything. Expect linked: followed by the intended login. Check it privately.</source>
+      <extracomment>Server console guide, twitch10 expected.</extracomment>
+      <translation>Allow about 30 seconds, up to 60. Do not press anything. Expect linked: followed by the intended login. Check it privately.</translation>
+    </message>
+    <message id="provider.guide.twitch10.help">
+      <source>On a different login, stop and ask the administrator. If the reply is unclear or unavailable, use step 11. Never reuse the address.</source>
+      <extracomment>Server console guide, twitch10 help.</extracomment>
+      <translation>On a different login, stop and ask the administrator. If the reply is unclear or unavailable, use step 11. Never reuse the address.</translation>
+    </message>
+    <message id="provider.guide.twitch10.instruction">
+      <source>Twitch 10. Run the command. Paste the entire return address into the waiting program and press Enter.</source>
+      <extracomment>Server console guide, twitch10 instruction.</extracomment>
+      <translation>Twitch 10. Run the command. Paste the entire return address into the waiting program and press Enter.</translation>
+    </message>
+    <message id="provider.guide.twitch11.expected">
+      <source>Expect application: validated, callback: configured, broadcaster: healthy and login: with the intended login. Check connection health and missing permissions separately in this panel.</source>
+      <extracomment>Server console guide, twitch11 expected.</extracomment>
+      <translation>Expect application: validated, callback: configured, broadcaster: healthy and login: with the intended login. Check connection health and missing permissions separately in this panel.</translation>
+    </message>
+    <message id="provider.guide.twitch11.help">
+      <source>With broadcaster: absent, linking did not finish: go back to step 7 for a new link. If broadcaster: reauthorization_required appears, verify the app and account before returning to step 7. For any other mismatch, stop and ask the administrator. Keep the login private.</source>
+      <extracomment>Server console guide, twitch11 help.</extracomment>
+      <translation>With broadcaster: absent, linking did not finish: go back to step 7 for a new link. If broadcaster: reauthorization_required appears, verify the app and account before returning to step 7. For any other mismatch, stop and ask the administrator. Keep the login private.</translation>
+    </message>
+    <message id="provider.guide.twitch11.instruction">
+      <source>Twitch 11. Check the result. Type nothing after the command.</source>
+      <extracomment>Server console guide, twitch11 instruction.</extracomment>
+      <translation>Twitch 11. Check the result. Type nothing after the command.</translation>
+    </message>
+    <message id="provider.guide.twitch2.expected">
+      <source>Your account has a verified email and two-factor authentication.</source>
+      <extracomment>Server console guide, twitch2 expected.</extracomment>
+      <translation>Your account has a verified email and two-factor authentication.</translation>
+    </message>
+    <message id="provider.guide.twitch2.help">
+      <source>If Twitch asks for either of them, set it up first.</source>
+      <extracomment>Server console guide, twitch2 help.</extracomment>
+      <translation>If Twitch asks for either of them, set it up first.</translation>
+    </message>
+    <message id="provider.guide.twitch2.instruction">
+      <source>Twitch 2. As the installation owner, sign in to the Twitch developer console in a private browser window.</source>
+      <extracomment>Server console guide, twitch2 instruction.</extracomment>
+      <translation>Twitch 2. As the installation owner, sign in to the Twitch developer console in a private browser window.</translation>
+    </message>
+    <message id="provider.guide.twitch3.expected">
+      <source>Under OAuth Redirect URLs add the exact return address from the server file. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications.</source>
+      <extracomment>Server console guide, twitch3 expected.</extracomment>
+      <translation>Under OAuth Redirect URLs add the exact return address from the server file. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications.</translation>
+    </message>
+    <message id="provider.guide.twitch3.help">
+      <source>If the address is refused or you cannot verify it, stop before creating a secret. Never guess the address.</source>
+      <extracomment>Server console guide, twitch3 help.</extracomment>
+      <translation>If the address is refused or you cannot verify it, stop before creating a secret. Never guess the address.</translation>
+    </message>
+    <message id="provider.guide.twitch3.instruction">
+      <source>Twitch 3. Choose Applications → Register Your Application. Choose a unique name, the appropriate category and Confidential.</source>
+      <extracomment>Server console guide, twitch3 instruction.</extracomment>
+      <translation>Twitch 3. Choose Applications → Register Your Application. Choose a unique name, the appropriate category and Confidential.</translation>
+    </message>
+    <message id="provider.guide.twitch4.expected">
+      <source>Both are as you entered them. Find the Client ID.</source>
+      <extracomment>Server console guide, twitch4 expected.</extracomment>
+      <translation>Both are as you entered them. Find the Client ID.</translation>
+    </message>
+    <message id="provider.guide.twitch4.help">
+      <source>If anything differs, stop. Changing the application can break an existing link.</source>
+      <extracomment>Server console guide, twitch4 help.</extracomment>
+      <translation>If anything differs, stop. Changing the application can break an existing link.</translation>
+    </message>
+    <message id="provider.guide.twitch4.instruction">
+      <source>Twitch 4. Choose Manage for that app. Check the saved return address and Confidential again.</source>
+      <extracomment>Server console guide, twitch4 instruction.</extracomment>
+      <translation>Twitch 4. Choose Manage for that app. Check the saved return address and Confidential again.</translation>
+    </message>
+    <message id="provider.guide.twitch5.expected">
+      <source>Twitch shows the client secret. Keep the Client ID and the secret private in the browser.</source>
+      <extracomment>Server console guide, twitch5 expected.</extracomment>
+      <translation>Twitch shows the client secret. Keep the Client ID and the secret private in the browser.</translation>
+    </message>
+    <message id="provider.guide.twitch5.help">
+      <source>If you already have a secret for this app, do not generate a replacement. Stop and check step 1.</source>
+      <extracomment>Server console guide, twitch5 help.</extracomment>
+      <translation>If you already have a secret for this app, do not generate a replacement. Stop and check step 1.</translation>
+    </message>
+    <message id="provider.guide.twitch5.instruction">
+      <source>Twitch 5. Choose New Secret once.</source>
+      <extracomment>Server console guide, twitch5 instruction.</extracomment>
+      <translation>Twitch 5. Choose New Secret once.</translation>
+    </message>
+    <message id="provider.guide.twitch6.expected">
+      <source>Allow about 30 seconds, up to 60. Do not press anything. Wait for validated. The server has checked the application with Twitch.</source>
+      <extracomment>Server console guide, twitch6 expected.</extracomment>
+      <translation>Allow about 30 seconds, up to 60. Do not press anything. Wait for validated. The server has checked the application with Twitch.</translation>
+    </message>
+    <message id="provider.guide.twitch6.help">
+      <source>Without validated, run the command of step 1. With application: validated, go on to step 7. With application: absent, nothing was saved: check the Client ID and the secret in the browser and do step 6 once more with the same app. Do not register a second app. If it fails again, stop.</source>
+      <extracomment>Server console guide, twitch6 help.</extracomment>
+      <translation>Without validated, run the command of step 1. With application: validated, go on to step 7. With application: absent, nothing was saved: check the Client ID and the secret in the browser and do step 6 once more with the same app. Do not register a second app. If it fails again, stop.</translation>
+    </message>
+    <message id="provider.guide.twitch6.instruction">
+      <source>Twitch 6. Run the command. Paste the Client ID and press Enter. With the program still waiting silently, paste the client secret and press Enter.</source>
+      <extracomment>Server console guide, twitch6 instruction.</extracomment>
+      <translation>Twitch 6. Run the command. Paste the Client ID and press Enter. With the program still waiting silently, paste the client secret and press Enter.</translation>
+    </message>
+    <message id="provider.guide.twitch7.expected">
+      <source>Expect authorize: followed by a private address. Finish step 10 within ten minutes. A new link replaces the previous attempt.</source>
+      <extracomment>Server console guide, twitch7 expected.</extracomment>
+      <translation>Expect authorize: followed by a private address. Finish step 10 within ten minutes. A new link replaces the previous attempt.</translation>
+    </message>
+    <message id="provider.guide.twitch7.help">
+      <source>If the address is missing, stop. If the attempt expires, check step 1 before requesting a fresh link.</source>
+      <extracomment>Server console guide, twitch7 help.</extracomment>
+      <translation>If the address is missing, stop. If the attempt expires, check step 1 before requesting a fresh link.</translation>
+    </message>
+    <message id="provider.guide.twitch7.instruction">
+      <source>Twitch 7. Ask for a broadcaster link. Type nothing after the command.</source>
+      <extracomment>Server console guide, twitch7 instruction.</extracomment>
+      <translation>Twitch 7. Ask for a broadcaster link. Type nothing after the command.</translation>
+    </message>
+    <message id="provider.guide.twitch8.expected">
+      <source>Everything matches. Allow nothing yet.</source>
+      <extracomment>Server console guide, twitch8 expected.</extracomment>
+      <translation>Everything matches. Allow nothing yet.</translation>
+    </message>
+    <message id="provider.guide.twitch8.help">
+      <source>If anything differs, close the page and stop.</source>
+      <extracomment>Server console guide, twitch8 help.</extracomment>
+      <translation>If anything differs, close the page and stop.</translation>
+    </message>
+    <message id="provider.guide.twitch8.instruction">
+      <source>Twitch 8. Open only that address in your private browser. Check Twitch, the intended broadcaster, the app, the exact return address and only bits:read and channel:read:subscriptions.</source>
+      <extracomment>Server console guide, twitch8 instruction.</extracomment>
+      <translation>Twitch 8. Open only that address in your private browser. Check Twitch, the intended broadcaster, the app, the exact return address and only bits:read and channel:read:subscriptions.</translation>
+    </message>
+    <message id="provider.guide.twitch9.expected">
+      <source>The browser returns to the configured address followed by ? and private data. The page may fail to load.</source>
+      <extracomment>Server console guide, twitch9 expected.</extracomment>
+      <translation>The browser returns to the configured address followed by ? and private data. The page may fail to load.</translation>
+    </message>
+    <message id="provider.guide.twitch9.help">
+      <source>If the address differs, the query is missing or access was denied, stop. Do not reload, share or paste the address.</source>
+      <extracomment>Server console guide, twitch9 help.</extracomment>
+      <translation>If the address differs, the query is missing or access was denied, stop. Do not reload, share or paste the address.</translation>
+    </message>
+    <message id="provider.guide.twitch9.instruction">
+      <source>Twitch 9. Allow the access. Then copy the entire address from the address bar unchanged.</source>
+      <extracomment>Server console guide, twitch9 instruction.</extracomment>
+      <translation>Twitch 9. Allow the access. Then copy the entire address from the address bar unchanged.</translation>
+    </message>
+    <message id="provider.handoff_lost">
+      <source>Connection handoff lost</source>
+      <extracomment>Desktop provider panel, handoff lost.</extracomment>
+      <translation>Connection handoff lost</translation>
+    </message>
+    <message id="provider.help">
+      <source>If it looks different</source>
+      <extracomment>Desktop provider panel, help.</extracomment>
+      <translation>If it looks different</translation>
+    </message>
+    <message id="provider.history">
+      <source>History</source>
+      <extracomment>Desktop provider panel, history.</extracomment>
+      <translation>History</translation>
+    </message>
+    <message id="provider.keepalive_expired">
+      <source>Keepalive expired</source>
+      <extracomment>Desktop provider panel, keepalive expired.</extracomment>
+      <translation>Keepalive expired</translation>
+    </message>
+    <message id="provider.linked">
+      <source>Broadcaster linked</source>
+      <extracomment>Desktop provider panel, linked.</extracomment>
+      <translation>Broadcaster linked</translation>
+    </message>
+    <message id="provider.loading">
+      <source>Loading provider status…</source>
+      <extracomment>Desktop provider panel, loading.</extracomment>
+      <translation>Loading provider status…</translation>
+    </message>
+    <message id="provider.no">
+      <source>No</source>
+      <extracomment>Desktop provider panel, no.</extracomment>
+      <translation>No</translation>
+    </message>
+    <message id="provider.none">
+      <source>None</source>
+      <extracomment>Desktop provider panel, none.</extracomment>
+      <translation>None</translation>
+    </message>
+    <message id="provider.open">
+      <source>Open</source>
+      <extracomment>Desktop provider panel, open.</extracomment>
+      <translation>Open</translation>
+    </message>
+    <message id="provider.policies">
+      <source>Source selection, catch-up and import settings are unavailable. This server does not share or edit them here.</source>
+      <extracomment>Desktop provider panel, policies.</extracomment>
+      <translation>Source selection, catch-up and import settings are unavailable. This server does not share or edit them here.</translation>
+    </message>
+    <message id="provider.protocol">
+      <source>The server sent an invalid provider status.</source>
+      <extracomment>Desktop provider panel, protocol.</extracomment>
+      <translation>The server sent an invalid provider status.</translation>
+    </message>
+    <message id="provider.protocol_error">
+      <source>Protocol error</source>
+      <extracomment>Desktop provider panel, protocol error.</extracomment>
+      <translation>Protocol error</translation>
+    </message>
+    <message id="provider.public_client_setup">
+      <source>Public client setup</source>
+      <extracomment>Desktop provider panel, public client setup.</extracomment>
+      <translation>Public client setup</translation>
+    </message>
+    <message id="provider.reconnect_rejected">
+      <source>Reconnection rejected</source>
+      <extracomment>Desktop provider panel, reconnect rejected.</extracomment>
+      <translation>Reconnection rejected</translation>
+    </message>
+    <message id="provider.recovered">
+      <source>Recovered</source>
+      <extracomment>Desktop provider panel, recovered.</extracomment>
+      <translation>Recovered</translation>
+    </message>
+    <message id="provider.refunds">
+      <source>Refunds</source>
+      <extracomment>Desktop provider panel, refunds.</extracomment>
+      <translation>Refunds</translation>
+    </message>
+    <message id="provider.removal">
+      <source>Removal and recovery reset are unavailable. This server offers neither action to the desktop.</source>
+      <extracomment>Desktop provider panel, removal.</extracomment>
+      <translation>Removal and recovery reset are unavailable. This server offers neither action to the desktop.</translation>
+    </message>
+    <message id="provider.restart">
+      <source>Restart</source>
+      <extracomment>Desktop provider panel, restart.</extracomment>
+      <translation>Restart</translation>
+    </message>
+    <message id="provider.revoked">
+      <source>Access revoked</source>
+      <extracomment>Desktop provider panel, revoked.</extracomment>
+      <translation>Access revoked</translation>
+    </message>
+    <message id="provider.send_chat">
+      <source>Send chat</source>
+      <extracomment>Desktop provider panel, send chat.</extracomment>
+      <translation>Send chat</translation>
+    </message>
+    <message id="provider.setup_required">
+      <source>Setup required</source>
+      <extracomment>Desktop provider panel, setup required.</extracomment>
+      <translation>Setup required</translation>
+    </message>
+    <message id="provider.start">
+      <source>Start (UTC ms)</source>
+      <extracomment>Desktop provider panel, start.</extracomment>
+      <translation>Start (UTC ms)</translation>
+    </message>
+    <message id="provider.stored">
+      <source>Token stored</source>
+      <extracomment>Desktop provider panel, stored.</extracomment>
+      <translation>Token stored</translation>
+    </message>
+    <message id="provider.streamelements">
+      <source>StreamElements</source>
+      <extracomment>Desktop provider panel, streamelements.</extracomment>
+      <translation>StreamElements</translation>
+    </message>
+    <message id="provider.supported">
+      <source>Supported</source>
+      <extracomment>Desktop provider panel, supported.</extracomment>
+      <translation>Supported</translation>
+    </message>
+    <message id="provider.token_ended">
+      <source>Token no longer valid</source>
+      <extracomment>Desktop provider panel, token ended.</extracomment>
+      <translation>Token no longer valid</translation>
+    </message>
+    <message id="provider.total">
+      <source>Total gaps</source>
+      <extracomment>Desktop provider panel, total.</extracomment>
+      <translation>Total gaps</translation>
+    </message>
+    <message id="provider.twitch">
+      <source>Twitch</source>
+      <extracomment>Desktop provider panel, twitch.</extracomment>
+      <translation>Twitch</translation>
+    </message>
+    <message id="provider.unavailable">
+      <source>Provider status is temporarily unavailable.</source>
+      <extracomment>Desktop provider panel, unavailable.</extracomment>
+      <translation>Provider status is temporarily unavailable.</translation>
+    </message>
+    <message id="provider.unknown">
+      <source>Unknown</source>
+      <extracomment>Desktop provider panel, unknown.</extracomment>
+      <translation>Unknown</translation>
+    </message>
+    <message id="provider.unrecoverable">
+      <source>Unrecoverable</source>
+      <extracomment>Desktop provider panel, unrecoverable.</extracomment>
+      <translation>Unrecoverable</translation>
+    </message>
+    <message id="provider.unsupported">
+      <source>Unsupported</source>
+      <extracomment>Desktop provider panel, unsupported.</extracomment>
+      <translation>Unsupported</translation>
+    </message>
+    <message id="provider.webhook_setup">
+      <source>Webhook setup</source>
+      <extracomment>Desktop provider panel, webhook setup.</extracomment>
+      <translation>Webhook setup</translation>
+    </message>
+    <message id="provider.welcome_expired">
+      <source>Welcome timed out</source>
+      <extracomment>Desktop provider panel, welcome expired.</extracomment>
+      <translation>Welcome timed out</translation>
+    </message>
+    <message id="provider.yes">
+      <source>Yes</source>
+      <extracomment>Desktop provider panel, yes.</extracomment>
+      <translation>Yes</translation>
     </message>
     <message id="scene.modifier.active.false">
       <source>Modifier inactive</source>

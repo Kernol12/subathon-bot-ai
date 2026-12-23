@@ -1,4 +1,4 @@
-# HTTP API — setup status v1, revision 1
+# HTTP API — setup status v1, revision 2
 
 [API-007](https://github.com/Kernol12/subathon-bot-ai/issues/290), decisions
 290.2–290.4, specification v0.45 §16 SETUP-01. Identity
@@ -10,7 +10,7 @@ GET `/api/v1/setup/status` imports [HTTP API v1](http-api-v1.md) §§1–6 inclu
 the envelope, limits, correlation, failure priority and §4.1 account access.
 Use DesktopAccountSession or BrowserAccountSession without fresh authentication.
 Only the current enrolled owner can read the status. There is no permission key
-for this read. The server advertises `api.setup-status.v1` last, only with the
+for this read. The server advertises `api.setup-status.v1` only with the
 verified edge and while the family is enabled.
 
 The [reference GET](reference-http-v1.md) rules prohibit a body, Content-Type,
@@ -35,8 +35,10 @@ closed. Every member is required. Arrays have the order given here.
 | `providers` | Two objects with `provider` (`twitch` then `streamelements`), `configured` (boolean), `linked` (boolean or null) |
 
 Configured means the file supplies the Twitch installation callback URL or
-StreamElements channel ID respectively. Link status is unavailable and always
-null until #978. No rate provider, URL, identifier, private name, credential,
+StreamElements channel ID respectively. Read `linked` from the same snapshot as
+[provider status](http-api-provider-status-v1.md) §2. Without a reader it is null.
+The `services` step depends only on configuration, regardless of the link.
+No rate provider, URL, identifier, private name, credential,
 hard end or observation time appears in the reply or request logs.
 
 | Step in order | State |
@@ -89,7 +91,7 @@ An unknown commit outcome withholds publication. No partial status is served.
 | ID | Input or condition | Required result |
 | --- | --- | --- |
 | P01 | Empty configuration lists, neither provider, no head | Services, rules, milestones and start open, other eight as in §2 |
-| P02 | Either or both configured | Exact flags, links null, services unavailable |
+| P02 | Either or both configured without a reader | Exact flags, links null, services unavailable |
 | P03 | One rule, one milestone or a head separately | Only the corresponding step changes to done |
 | P04 | Absent or present limit | Null or exact decimal string |
 | P05 | Hard end relative to now +1, 0, −1 ms or absent | Deadline blocker only at 0 and −1 |
@@ -109,7 +111,7 @@ An unknown commit outcome withholds publication. No partial status is served.
 | H09 | Owner loses timer.start | Permission blocker, Start returns 403 |
 | H10 | Repeated reads before and after Start | Unchanged store and timer, intervening Start works |
 | H11 | Private markers in file and request | None in response or request logs |
-| H12 | Negotiation with and without edge | Five entries in registry order or none |
+| H12 | Negotiation with and without edge | Seven entries in registry order or none |
 
 Shared GET refusals are covered by `api-1331-host`. Schema examples establish
 shape only. Trial runs (#1527), stored drafts (#1528) and installation settings

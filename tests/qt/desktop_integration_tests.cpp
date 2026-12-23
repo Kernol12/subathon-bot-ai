@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "desktop_provider_fixture.hpp"
 #include "subathon/desktop/integration_policy_preview_model.hpp"
 #include "subathon/desktop/language_model.hpp"
 
@@ -172,10 +173,230 @@ void checkSave(const Example &example, const std::optional<IntegrationStatusSnap
     }
 }
 
+QJsonArray providerPair() {
+    return QJsonDocument::fromJson(test::providers().body).object().value("providers").toArray();
+}
+
+HttpReply sample(const QJsonArray &rows) {
+    return test::reply(200, QJsonDocument(QJsonObject{{"providers", rows}}).toJson());
+}
+
 class DesktopIntegrationTests : public QObject {
     Q_OBJECT
 
   private slots:
+    void A_providerCapability() {
+        test::ProviderRig near(test::negotiatedWith({"api.login.v1", "api.provider-status.v10"}));
+        near.signIn();
+        QCOMPARE(near.peer.reads, 0);
+        QVERIFY(near.model.rows().isEmpty() && !near.model.showSteps());
+        QCOMPARE(near.model.statusId(), "provider.absent");
+
+        test::ProviderRig rig;
+        QVERIFY(rig.model.statusId().isEmpty() && rig.model.rows().isEmpty());
+        QCOMPARE(rig.peer.reads, 0);
+        const auto body = QJsonDocument::fromJson(rig.server.calls.first().body).object();
+        QCOMPARE(body.value("required_capabilities"), QJsonValue(QJsonArray{}));
+        rig.signIn();
+        QCOMPARE(rig.peer.reads, 1);
+        QVERIFY(rig.peer.valid && !rig.model.showSteps());
+        QCOMPARE(rig.model.statusId(), "provider.loading");
+    }
+
+    void C_providerExamples() {
+        test::ProviderRig rig;
+        QVERIFY(rig.first());
+        const QString unknown = "provider.unknown";
+        QStringList expected{"provider.twitch",
+                             "provider.yes",
+                             "provider.yes",
+                             "connection.status.connected",
+                             "provider.complete",
+                             unknown,
+                             "provider.unsupported",
+                             unknown,
+                             "provider.supported",
+                             unknown,
+                             unknown,
+                             "provider.supported",
+                             "provider.unsupported",
+                             unknown,
+                             "provider.unrecoverable",
+                             "1",
+                             "provider.closed",
+                             unknown,
+                             "1000",
+                             "provider.streamelements",
+                             "provider.yes",
+                             "provider.no",
+                             "provider.setup_required"};
+        expected.append(QStringList(12, unknown));
+        QCOMPARE(rig.values(), expected);
+        QCOMPARE(rig.model.rows()[16].toMap().value("label").toString(), "provider.restart");
+        QVERIFY(rig.next(test::providers(false)));
+        expected.clear();
+        for (auto name : {"provider.twitch", "provider.streamelements"}) {
+            expected << name << "provider.no";
+            expected.append(QStringList(14, unknown));
+        }
+        QCOMPARE(rig.values(), expected);
+        QVERIFY(rig.model.showSteps());
+    }
+
+    void D_grantsAndItemLoss() {
+        test::ProviderRig rig;
+        rig.signIn();
+        auto data = providerPair();
+        auto se = data[1].toObject();
+        se["linked"] = true;
+        se["health"] = "disconnected";
+        se["gap"] = "unrecoverable";
+        se["gap_count"] = "3";
+        data[1] = se;
+        auto twitch = data[0].toObject();
+        twitch["linked"] = false;
+        twitch["missing_grants"] = QJsonArray{"bits:read", "channel:read:subscriptions"};
+        data[0] = twitch;
+        QVERIFY(rig.peer.deliver(sample(data)));
+        QCOMPARE(rig.values().mid(2, 3), QStringList({"provider.no", "connection.status.connected",
+                                                      "bits:read, channel:read:subscriptions"}));
+        QCOMPARE(
+            rig.values().mid(21, 3),
+            QStringList({"provider.yes", "connection.status.disconnected", "provider.unknown"}));
+        QCOMPARE(rig.values().last(), "3");
+        twitch["linked"] = true;
+        twitch["missing_grants"] = QJsonArray{"bits:read"};
+        data[0] = twitch;
+        QVERIFY(rig.next(sample(data)));
+        QCOMPARE(rig.values().value(4), "bits:read");
+        twitch["linked"] = QJsonValue::Null;
+        twitch["missing_grants"] = QJsonValue::Null;
+        data[0] = twitch;
+        QVERIFY(rig.next(sample(data)));
+        QCOMPARE(rig.values().value(4), "provider.unknown");
+    }
+
+    void E_recentIntervals() {
+        test::ProviderRig rig;
+        rig.signIn();
+        auto data = providerPair();
+        auto twitch = data[0].toObject();
+        twitch["gap"] = "open";
+        twitch["gap_count"] = "18446744073709551616";
+        QJsonArray gaps;
+        gaps.append(QJsonObject{{"reason", "revoked"},
+                                {"open", true},
+                                {"started_at_ms", "9223372036854775807"},
+                                {"ended_at_ms", QJsonValue::Null}});
+        for (int i = 14; i >= 1; --i)
+            gaps.append(QJsonObject{{"reason", "closed"},
+                                    {"open", false},
+                                    {"started_at_ms", QJsonValue::Null},
+                                    {"ended_at_ms", QString::number(i)}});
+        gaps.append(QJsonObject{{"reason", "protocol_error"},
+                                {"open", false},
+                                {"started_at_ms", "-9223372036854775808"},
+                                {"ended_at_ms", QJsonValue::Null}});
+        twitch["recent_gaps"] = gaps;
+        data[0] = twitch;
+        QVERIFY(rig.peer.deliver(sample(data)));
+        const auto values = rig.values();
+        QCOMPARE(values.size(), 80);
+        QCOMPARE(values.mid(14, 5),
+                 QStringList({"provider.open", "18446744073709551616", "provider.open",
+                              "9223372036854775807", "provider.unknown"}));
+        for (int i = 0; i < 14; ++i)
+            QCOMPARE(values.mid(19 + 3 * i, 3),
+                     QStringList({"provider.closed", "provider.unknown", QString::number(14 - i)}));
+        QCOMPARE(values.mid(61, 3),
+                 QStringList({"provider.closed", "-9223372036854775808", "provider.unknown"}));
+        QCOMPARE(rig.model.rows()[16].toMap().value("label").toString(), "provider.revoked");
+        QCOMPARE(rig.model.rows()[61].toMap().value("label").toString(), "provider.protocol_error");
+    }
+
+    void F_invalidProvider_data() {
+        QTest::addColumn<QByteArray>("body");
+        auto pair = providerPair();
+        const auto twitch = pair[0].toObject();
+        auto invalid = [&](const char *name, const char *key, QJsonValue value) {
+            auto row = twitch;
+            row[key] = value;
+            QTest::newRow(name) << sample({row, pair.at(1)}).body;
+        };
+        invalid("extra", "private", QString(12, 'x'));
+        invalid("enum", "health", "ready");
+        invalid("grant-type", "missing_grants", false);
+        invalid("count", "gap_count", "0");
+        QTest::newRow("order") << sample({pair.at(1), twitch}).body;
+        auto record = twitch.value("recent_gaps").toArray().first().toObject();
+        auto bad = record;
+        bad["reason"] = "deadline";
+        invalid("reason", "recent_gaps", QJsonArray{bad});
+        bad = record;
+        bad["started_at_ms"] = "9223372036854775808";
+        invalid("timestamp", "recent_gaps", QJsonArray{bad});
+        QJsonArray excess;
+        for (int i = 0; i < 17; ++i)
+            excess.append(record);
+        auto many = twitch;
+        many["gap_count"] = "17";
+        many["recent_gaps"] = excess;
+        QTest::newRow("limit") << sample({many, pair.at(1)}).body;
+    }
+
+    void F_invalidProvider() {
+        QFETCH(QByteArray, body);
+        test::ProviderRig rig;
+        QVERIFY(rig.first());
+        QVERIFY(rig.next(test::reply(200, body)));
+        QVERIFY(rig.model.rows().isEmpty() && rig.model.showSteps());
+        QCOMPARE(rig.model.statusId(), "provider.protocol");
+    }
+
+    void G_providerAccess() {
+        test::ProviderRig rig;
+        QVERIFY(rig.first());
+        QVERIFY(rig.next(test::reply(403, {})));
+        QCOMPARE(rig.model.statusId(), "provider.denied");
+        QVERIFY(rig.model.rows().isEmpty() && !rig.model.showSteps());
+        QVERIFY(rig.next(test::providers()));
+        QVERIFY(!rig.model.rows().isEmpty() && rig.model.showSteps());
+        QVERIFY(rig.next(test::unavailable()));
+        QCOMPARE(rig.model.statusId(), "provider.unavailable");
+        QVERIFY(rig.model.rows().isEmpty() && rig.model.showSteps());
+        QVERIFY(rig.next(test::providers()));
+        QVERIFY(rig.next(test::reply(401, {})));
+        QCOMPARE(rig.login.state(), LoginModel::State::SignedOut);
+        QVERIFY(rig.model.rows().isEmpty() && !rig.model.showSteps() &&
+                rig.model.statusId().isEmpty());
+    }
+
+    void H_providerExpiry() {
+        using namespace std::chrono_literals;
+        test::ProviderRig rig;
+        QVERIFY(rig.first());
+        rig.poll.advance(999ms);
+        QCOMPARE(rig.peer.reads, 1);
+        rig.poll.advance(1ms);
+        QCOMPARE(rig.peer.reads, 2);
+        rig.poll.advance(2s);
+        QVERIFY(!rig.model.rows().isEmpty());
+        rig.poll.advance(1ms);
+        QVERIFY(rig.model.rows().isEmpty() && rig.model.showSteps());
+        QCOMPARE(rig.model.statusId(), "provider.unavailable");
+        QCOMPARE(rig.peer.reads, 2);
+        rig.server.replies = {TransportFailure{}, test::negotiatedLogin()};
+        rig.connection.transportLost();
+        QVERIFY(rig.model.showSteps() && rig.peer.stale);
+        rig.reconnect.advance(2s);
+        QVERIFY(!rig.model.showSteps());
+        rig.peer.stale(test::providers());
+        rig.poll.advance(5s);
+        QCOMPARE(rig.peer.reads, 2);
+        QVERIFY(rig.model.rows().isEmpty() && !rig.model.showSteps());
+        QCOMPARE(rig.model.statusId(), "provider.absent");
+    }
+
     void orderedSnapshot() {
         IntegrationStatusModel model;
         QSignalSpy changes(&model, &IntegrationStatusModel::changed);

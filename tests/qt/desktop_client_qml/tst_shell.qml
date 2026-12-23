@@ -119,6 +119,21 @@ TestCase {
         verifyTheme(window, true)
     }
 
+    function test_savedAppearance() {
+        try {
+            const first = milestoneScenario.openWithPreferences(true)
+            verify(first)
+            milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
+            milestoneScenario.close()
+            const second = milestoneScenario.openWithPreferences(false)
+            verify(second)
+            compare(milestoneScenario.appearanceModel().appearance, AppearanceModel.Dark)
+            verifyTheme(second, true)
+        } finally {
+            milestoneScenario.close()
+        }
+    }
+
     function test_shellShowsNegotiatedState() {
         const window = createTemporaryObject(windowComponent, testCase)
         connectionModel.start()

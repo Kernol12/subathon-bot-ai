@@ -2,8 +2,12 @@
 // DESKTOP-001A (#1154): Qt Quick Test runner for the Subathon.Desktop shell module. The tests
 // live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml.
 #include "desktop_client_fake_server.hpp"
+#include "desktop_guided_setup_fixture.hpp"
 #include "desktop_milestone_view_fixture.hpp"
+#include "desktop_provider_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
+#include <QClipboard>
+#include <QGuiApplication>
 
 #include "subathon/desktop/appearance_model.hpp"
 #include "subathon/desktop/connection_model.hpp"
@@ -14,6 +18,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QTemporaryDir>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtQuickTest>
 
@@ -64,7 +69,8 @@ class LoginFixture : public QObject {
         if (scenario == u"409" || scenario == u"422") {
             const auto *file = scenario == u"409" ? "failure-incompatible-version.json"
                                                   : "failure-unsupported-capability.json";
-            server_.replies = {test::reply(scenario.toInt(), test::example(file), "application/json",
+            server_.replies = {test::reply(scenario.toInt(), test::example(file),
+                                           "application/json",
                                            {"X-Subathon-Upgrade: compatible-client-or-server"})};
         } else if (scenario == u"offline" || scenario == u"reconnecting") {
             server_.replies.clear();
@@ -78,8 +84,8 @@ class LoginFixture : public QObject {
             server_.loginReplies = {test::reply(503, test::example("failure-unavailable.json"))};
         }
         desktop_ = std::make_unique<DesktopApplication>(server_, clock_);
-        connection_ = std::make_unique<ConnectionModel>(server_, QStringList{}, RetryPolicy{2s, 2},
-                                                        clock_);
+        connection_ =
+            std::make_unique<ConnectionModel>(server_, QStringList{}, RetryPolicy{2s, 2}, clock_);
         login_ = std::make_unique<LoginModel>(*connection_, server_);
         setup_ = std::make_unique<OwnerSetupModel>(*connection_, server_);
         if (scenario != u"connecting")
@@ -143,7 +149,11 @@ class TimerScenario final : public QObject {
 class MilestoneScenario final : public QObject {
     Q_OBJECT
 
-    struct Server : test::FakeServer, test::ProgressPeer, TimerTransport {
+    struct Server : test::FakeServer,
+                    test::ProgressPeer,
+                    test::ProviderPeer,
+                    test::SetupPeer,
+                    TimerTransport {
         void request(Kind kind, const QByteArray &, const QByteArray &,
                      TimerTransport::Completion completion) override {
             if (kind == Kind::Read)
@@ -157,14 +167,63 @@ class MilestoneScenario final : public QObject {
         DesktopApplication desktop{server, reconnect};
         QQmlApplicationEngine engine;
     };
+    std::unique_ptr<QTemporaryDir> profile;
     std::unique_ptr<Shell> shell;
 
   public:
-    Q_INVOKABLE QObject *open() {
+    Q_INVOKABLE QObject *open() { return load({}); }
+    Q_INVOKABLE QObject *openWithPreferences(bool fresh) {
+        if (fresh)
+            profile = std::make_unique<QTemporaryDir>();
+        if (!profile || !profile->isValid())
+            return nullptr;
+        return load(profile->filePath("preferences.ini"));
+    }
+    Q_INVOKABLE QObject *openProviders() { return load({}, true); }
+    Q_INVOKABLE bool providersPending() const { return bool(shell->server.current); }
+    Q_INVOKABLE bool answerProviders(bool known) {
+        return shell->server.deliver(test::providers(known));
+    }
+    Q_INVOKABLE QString copiedLine() const { return QGuiApplication::clipboard()->text(); }
+
+    Q_INVOKABLE QObject *openGuide(bool status, bool trial, bool panels) {
+        return load({}, false, test::setupCapabilities(status, trial, panels));
+    }
+    Q_INVOKABLE bool setupPending() const { return bool(shell->server.get.pending); }
+    Q_INVOKABLE bool setupReply(int code) {
+        auto &read = shell->server.get;
+        if (code == 0 || code == 1)
+            return read.deliver(test::setupSample(code == 1));
+        if (code == 2)
+            return read.deliver(test::blockedSetup());
+        return read.deliver(code == 503 ? test::unavailable() : test::reply(code, {}));
+    }
+    Q_INVOKABLE bool trialReply(bool numeric) {
+        return !shell->server.submitted.isEmpty() && shell->server.submitted.last() == "100" &&
+               shell->server.postTrial.deliver(numeric ? test::trialSample()
+                                                       : test::refusedTrial("missing_fact"));
+    }
+    Q_INVOKABLE void loseServer() {
+        shell->server.replies.clear();
+        shell->desktop.connection()->transportLost();
+    }
+    Q_INVOKABLE bool reconnectGuide(bool replace) {
+        shell->server.replies = {test::setupCapabilities()};
+        if (replace)
+            return shell->desktop.connectToServer("http://127.0.0.1");
+        shell->reconnect.advance(std::chrono::seconds(2));
+        return shell->desktop.connection()->state() == ConnectionState::Connected;
+    }
+
+    QObject *load(const QString &preferences, bool providers = false,
+                  std::optional<HttpReply> guide = {}) {
         shell = std::make_unique<Shell>();
-        shell->server.replies = {test::bothCapabilities()};
+        shell->server.replies = {providers ? test::providerCapabilities()
+                                           : test::bothCapabilities()};
+        if (guide)
+            shell->server.replies = {*guide};
         shell->server.loginReplies = {test::loginSuccess()};
-        if (!shell->desktop.loadShell(shell->engine) ||
+        if (!shell->desktop.loadShell(shell->engine, preferences) ||
             !shell->desktop.connectToServer("http://127.0.0.1"))
             return nullptr;
         auto *window = shell->engine.rootObjects().first();
@@ -172,12 +231,20 @@ class MilestoneScenario final : public QObject {
         return window;
     }
     Q_INVOKABLE void close() { shell.reset(); }
+
+    // Qt 6.12.0 exposes var values from the window's other QML engine, whose memory
+    // close() frees (QTBUG-60984). Read them here and keep both models owned by C++.
+    Q_INVOKABLE QObject *appearanceModel() const { return windowModel("appearance"); }
+    Q_INVOKABLE QObject *languageModel() const { return windowModel("language"); }
+
     Q_INVOKABLE bool signIn() {
         auto *login = shell->desktop.login();
         login->signIn(QString(8, 'u'), QString(8, 'p'));
         return login->state() == LoginModel::State::SignedIn;
     }
-    Q_INVOKABLE int reads() const { return static_cast<const test::ProgressPeer &>(shell->server).calls; }
+    Q_INVOKABLE int reads() const {
+        return static_cast<const test::ProgressPeer &>(shell->server).calls;
+    }
     Q_INVOKABLE bool pending() const { return bool(shell->server.pending); }
     Q_INVOKABLE bool answer(int row) {
         if (row == 403)
@@ -187,6 +254,16 @@ class MilestoneScenario final : public QObject {
         if (row == 400)
             return shell->server.answer(test::reply(400, {}));
         return row >= 1 && row <= 5 && shell->server.answer(test::progressExample(row));
+    }
+
+  private:
+    QObject *windowModel(const char *name) const {
+        if (!shell || shell->engine.rootObjects().isEmpty())
+            return nullptr;
+        auto *model = shell->engine.rootObjects().first()->property(name).value<QObject *>();
+        if (model)
+            QQmlEngine::setObjectOwnership(model, QQmlEngine::CppOwnership);
+        return model;
     }
 };
 

@@ -7,7 +7,7 @@ namespace subathon::desktop {
 
 // The user's Light/Dark/System choice (default System) and the effective dark flag the shell
 // binds to. System follows the injected system appearance; every change applies immediately
-// (specification §12). Persisting the choice is outside DESKTOP-001A.
+// (specification §12). An empty preferences filename keeps the choice in memory only.
 class AppearanceModel : public QObject {
     Q_OBJECT
     Q_PROPERTY(Appearance appearance READ appearance WRITE setAppearance NOTIFY appearanceChanged)
@@ -20,6 +20,7 @@ class AppearanceModel : public QObject {
     // `systemDark` is the current system appearance; the platform adapter reports later
     // changes through setSystemDark().
     explicit AppearanceModel(bool systemDark, QObject *parent = nullptr);
+    AppearanceModel(Qt::ColorScheme scheme, const QString &preferences, QObject *parent = nullptr);
 
     Appearance appearance() const;
     void setAppearance(Appearance appearance);

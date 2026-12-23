@@ -106,7 +106,12 @@ their own work.
   the open `hardening` issues under the standing workflow, the other sections of
   this file, without this section, even if it is still in force then. That the
   owner confirms every use of real providers, live credentials, real chat or
-  payments is unchanged.
+  payments is unchanged. The pass also completes every task whose issue says "Must
+  be done before the first real subathon" (owner decision, 2026-12-23): among them
+  currency conversion, the release of held tips, removal and repair of stored access,
+  and backup and restore. A free place may take such a task earlier, as "Free places"
+  in [AGENTS.md](../AGENTS.md) says; while this section is in force, it then applies
+  to that task.
 - **End.** This section ends on the owner's word. A documentation PR then removes
   it.
 

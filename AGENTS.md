@@ -55,10 +55,11 @@ Keep permanent rules here, in the workflow and in
 [docs/COORDINATION.md](docs/COORDINATION.md), task status and prerequisites on
 GitHub and review receipts in the PR. The checkpoint holds current state only.
 
-**First milestone: the MVP (owner decision, 2026-11-25).** Until the MVP runs, take
-only Ready tasks labelled `mvp`. The MVP is the server on Linux, the Twitch API and
-chat and StreamElements integrations, the browser overlay for OBS, the desktop
-management application on Linux, English, and Frankfurter as the rate provider. The
+**First milestone: the MVP (owner decisions, 2026-11-25 and 2026-12-23).** Until the
+MVP runs, take only Ready tasks labelled `mvp`, except as "Free places" below allows.
+The MVP is the server on Linux, the integrations for Twitch events and StreamElements,
+the browser overlay for OBS, the desktop management application on Linux, and English.
+Twitch chat and currency conversion with Frankfurter follow after the MVP. The
 release scope is unchanged: everything else in the specification follows after the
 MVP and is not dropped. The rule applies to every pick of Ready work.
 Until the MVP runs, among eligible Ready `mvp` tasks pick first a task that the
@@ -69,6 +70,14 @@ checkpoint. If no such task is eligible, the normal pick order applies.
 The slot and module limits below apply to every pick under this priority, and a
 task already In progress is not interrupted for this.
 Tasks that were already In progress or Parked on that day may be finished.
+
+**Free places (owner decisions, 2026-12-22 and 2026-12-23).** Tasks that the desktop
+target depends on go first, then the other `mvp` tasks. When no `mvp` task can start,
+a free place may take a Ready task whose issue says "Must be done before the first
+real subathon"; these tasks have the label `hardening`. The advisor names it. Such a
+task never merges while a pull request of an `mvp` task waits for CI or merge, and an
+`mvp` task outside the path to the desktop target never merges while a pull request on
+that path waits for CI or merge. The slot, module and migration limits stay.
 
 **Design exploration (owner decision, 2026-12-14).** The section of that name in
 `docs/COORDINATION.md` allows two additional In progress slots reserved for design

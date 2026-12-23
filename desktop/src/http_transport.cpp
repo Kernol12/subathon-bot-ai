@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/http_transport.hpp"
+#include "guided_setup_http.hpp"
 #include "milestone_http.hpp"
+#include "provider_http.hpp"
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <QEventLoop>
 #include <QHostAddress>
@@ -128,6 +132,64 @@ void cancelProtected(QPointer<QNetworkReply> &pending) {
     }
 }
 
+class GuidedSetupHttp final : public GuidedSetupTransport {
+  public:
+    explicit GuidedSetupHttp(const QUrl &origin) : origin_(origin) {
+        configureNetwork(origin_, network_);
+    }
+    ~GuidedSetupHttp() override {
+        cancelSetup();
+        cancelTrial();
+    }
+    void readSetup(const QByteArray &authorization, Completion completion) override {
+        if (status_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "GET",
+                                   "/api/v1/setup/status", {{"Authorization", authorization}}, {});
+        finishProtected(status_, reply, std::move(completion));
+    }
+    void runTrial(const QByteArray &authorization, const QString &bits,
+                  Completion completion) override {
+        if (trial_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        const auto body = QJsonDocument(QJsonObject{{"bits", bits}}).toJson(QJsonDocument::Compact);
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                                   "/api/v1/setup/trial", {{"Authorization", authorization}}, body);
+        finishProtected(trial_, reply, std::move(completion));
+    }
+    void cancelSetup() override { cancelProtected(status_); }
+    void cancelTrial() override { cancelProtected(trial_); }
+
+  private:
+    QUrl origin_;
+    QPointer<QNetworkReply> status_, trial_;
+    QNetworkAccessManager network_;
+};
+
+class ProviderHttp final : public ProviderTransport {
+  public:
+    explicit ProviderHttp(const QUrl &origin) : origin_(origin) {
+        configureNetwork(origin_, network_);
+    }
+    ~ProviderHttp() override { cancelProviders(); }
+
+    void readProviders(const QByteArray &authorization, Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "GET",
+                         "/api/v1/providers/status", {{"Authorization", authorization}}, {});
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void cancelProviders() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 class MilestoneHttp final : public MilestoneTransport {
   public:
     explicit MilestoneHttp(const QUrl &origin) : origin_(origin) {
@@ -153,6 +215,14 @@ class MilestoneHttp final : public MilestoneTransport {
 };
 
 } // namespace
+
+std::unique_ptr<GuidedSetupTransport> makeGuidedSetupHttp(const QUrl &origin) {
+    return std::make_unique<GuidedSetupHttp>(origin);
+}
+
+std::unique_ptr<ProviderTransport> makeProviderHttp(const QUrl &origin) {
+    return std::make_unique<ProviderHttp>(origin);
+}
 
 std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
     return std::make_unique<MilestoneHttp>(origin);

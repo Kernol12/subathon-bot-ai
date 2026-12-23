@@ -155,6 +155,716 @@
       }
     },
     {
+      "id": "guided.absent",
+      "description": "Guided setup, absent.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This server does not offer setup status."},
+        "de": {"text": "Dieser Server bietet keinen Einrichtungsstatus an."}
+      }
+    },
+    {
+      "id": "guided.address",
+      "description": "Guided setup, address.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The public address is set on the server. This app does not show it."},
+        "de": {"text": "Die öffentliche Adresse ist auf dem Server festgelegt. Diese App zeigt sie nicht an."}
+      }
+    },
+    {
+      "id": "guided.after",
+      "description": "Guided setup, after.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time after the trial"},
+        "de": {"text": "Zeit nach dem Test"}
+      }
+    },
+    {
+      "id": "guided.bad_bits",
+      "description": "Guided setup, bad bits.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter 1 to 1000000 Bits using digits only, without leading zeros."},
+        "de": {"text": "Geben Sie 1 bis 1000000 Bits ein. Verwenden Sie nur Ziffern ohne führende Nullen."}
+      }
+    },
+    {
+      "id": "guided.bits",
+      "description": "Guided setup, bits.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Bits"},
+        "de": {"text": "Bits"}
+      }
+    },
+    {
+      "id": "guided.blockers",
+      "description": "Guided setup, blockers.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Start blockers"},
+        "de": {"text": "Starthindernisse"}
+      }
+    },
+    {
+      "id": "guided.change",
+      "description": "Guided setup, change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time change after the cap"},
+        "de": {"text": "Zeitänderung nach Begrenzung"}
+      }
+    },
+    {
+      "id": "guided.check",
+      "description": "Guided setup, check.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check each connection in the provider panel."},
+        "de": {"text": "Prüfen Sie jede Verbindung in der Anbieterübersicht."}
+      }
+    },
+    {
+      "id": "guided.checking",
+      "description": "Guided setup, checking.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Guided setup · Checking setup…"},
+        "de": {"text": "Geführte Einrichtung · Einrichtung wird geprüft…"}
+      }
+    },
+    {
+      "id": "guided.clear",
+      "description": "Guided setup, clear.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No blockers reported. The server checks again when you start."},
+        "de": {"text": "Keine Hindernisse gemeldet. Der Server prüft beim Start erneut."}
+      }
+    },
+    {
+      "id": "guided.console",
+      "description": "Guided setup, console.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Set up in the server console"},
+        "de": {"text": "In der Serverkonsole einrichten"}
+      }
+    },
+    {
+      "id": "guided.conversion",
+      "description": "Guided setup, conversion.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Currency conversion is not available yet."},
+        "de": {"text": "Währungsumrechnung ist noch nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.currency",
+      "description": "Guided setup, currency.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reporting currency"},
+        "de": {"text": "Berichtswährung"}
+      }
+    },
+    {
+      "id": "guided.deadline",
+      "description": "Guided setup, deadline.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The hard end has been reached. Before the first Start you can change it in the server file."},
+        "de": {"text": "Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern."}
+      }
+    },
+    {
+      "id": "guided.definitions",
+      "description": "Guided setup, definitions.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Rule definitions"},
+        "de": {"text": "Regeldefinitionen"}
+      }
+    },
+    {
+      "id": "guided.denied",
+      "description": "Guided setup, denied.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup status is restricted to the signed-in owner."},
+        "de": {"text": "Nur der angemeldete Inhaber darf den Einrichtungsstatus sehen."}
+      }
+    },
+    {
+      "id": "guided.disabled",
+      "description": "Guided setup, disabled.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check the timer below. Start is not available right now."},
+        "de": {"text": "Prüfen Sie unten den Timer. Start ist momentan nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.done",
+      "description": "Guided setup, done.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Done"},
+        "de": {"text": "Erledigt"}
+      }
+    },
+    {
+      "id": "guided.excludes",
+      "description": "Guided setup, excludes.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The trial excludes other events, live state including the hard end, permissions, milestones and providers."},
+        "de": {"text": "Der Test berücksichtigt keine anderen Ereignisse, keinen Livezustand einschließlich des festen Endes, keine Berechtigungen, Meilensteine oder Anbieter."}
+      }
+    },
+    {
+      "id": "guided.file",
+      "description": "Guided setup, file.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Set in the server file."},
+        "de": {"text": "In der Serverdatei festgelegt."}
+      }
+    },
+    {
+      "id": "guided.file_help",
+      "description": "Guided setup, file help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."},
+        "de": {"text": "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel."}
+      }
+    },
+    {
+      "id": "guided.hide",
+      "description": "Guided setup, hide.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Hide setup"},
+        "de": {"text": "Einrichtung ausblenden"}
+      }
+    },
+    {
+      "id": "guided.initial",
+      "description": "Guided setup, initial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Initial time"},
+        "de": {"text": "Anfangszeit"}
+      }
+    },
+    {
+      "id": "guided.invalid",
+      "description": "Guided setup, invalid.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server sent an invalid setup status."},
+        "de": {"text": "Der Server hat einen ungültigen Einrichtungsstatus gesendet."}
+      }
+    },
+    {
+      "id": "guided.jump",
+      "description": "Guided setup, jump.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Show console steps"},
+        "de": {"text": "Konsolenanleitung anzeigen"}
+      }
+    },
+    {
+      "id": "guided.language",
+      "description": "Guided setup, language.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup language"},
+        "de": {"text": "Sprache der Einrichtung"}
+      }
+    },
+    {
+      "id": "guided.later",
+      "description": "Guided setup, later.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not available yet"},
+        "de": {"text": "Noch nicht verfügbar"}
+      }
+    },
+    {
+      "id": "guided.limit_reached",
+      "description": "Guided setup, limit reached.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial only · A simulation limit was reached."},
+        "de": {"text": "Nur ein Test · Ein Simulationslimit wurde erreicht."}
+      }
+    },
+    {
+      "id": "guided.limited",
+      "description": "Guided setup, limited.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time limited by the cap"},
+        "de": {"text": "Zeit durch Höchstzeit begrenzt"}
+      }
+    },
+    {
+      "id": "guided.link",
+      "description": "Guided setup, link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Use the server console to link Twitch and enter the StreamElements token."},
+        "de": {"text": "Verknüpfen Sie Twitch in der Serverkonsole und geben Sie dort das StreamElements-Token ein."}
+      }
+    },
+    {
+      "id": "guided.local",
+      "description": "Guided setup, local.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The language selector changes this desktop only."},
+        "de": {"text": "Die Sprachauswahl gilt nur für diese Desktop-App."}
+      }
+    },
+    {
+      "id": "guided.lock",
+      "description": "Guided setup, lock.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You can change the server file only before the timer first starts. Stop the server before editing, then restart it to load changes. After the first Start, leave the file unchanged."},
+        "de": {"text": "Sie können die Serverdatei nur vor dem ersten Timerstart ändern. Halten Sie den Server vor dem Bearbeiten an und starten Sie ihn danach neu, um die Änderungen zu laden. Lassen Sie die Datei nach dem ersten Start unverändert."}
+      }
+    },
+    {
+      "id": "guided.matched",
+      "description": "Guided setup, matched.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Matched rules"},
+        "de": {"text": "Zutreffende Regeln"}
+      }
+    },
+    {
+      "id": "guided.maximum",
+      "description": "Guided setup, maximum.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Maximum time"},
+        "de": {"text": "Höchstzeit"}
+      }
+    },
+    {
+      "id": "guided.missing_fact",
+      "description": "Guided setup, missing fact.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial only · A rule needs information this cheer does not provide."},
+        "de": {"text": "Nur ein Test · Eine Regel benötigt Informationen, die dieser Cheer nicht liefert."}
+      }
+    },
+    {
+      "id": "guided.no_guide",
+      "description": "Guided setup, no guide.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Console steps are unavailable. Check provider status below."},
+        "de": {"text": "Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie unten den Anbieterstatus."}
+      }
+    },
+    {
+      "id": "guided.no_timer",
+      "description": "Guided setup, no timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer controls are unavailable."},
+        "de": {"text": "Die Timersteuerung ist nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.no_trial",
+      "description": "Guided setup, no trial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A trial cheer is not available yet on this server."},
+        "de": {"text": "Auf diesem Server ist ein Test-Cheer noch nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.open",
+      "description": "Guided setup, open.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Open"},
+        "de": {"text": "Offen"}
+      }
+    },
+    {
+      "id": "guided.overlay",
+      "description": "Guided setup, overlay.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The overlay uses separate timer and progress links."},
+        "de": {"text": "Das Overlay verwendet separate Links für Timer und Fortschritt."}
+      }
+    },
+    {
+      "id": "guided.owner",
+      "description": "Guided setup, owner.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Owner account"},
+        "de": {"text": "Inhaberkonto"}
+      }
+    },
+    {
+      "id": "guided.permission",
+      "description": "Guided setup, permission.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server does not allow this account to start the timer. This app cannot change that."},
+        "de": {"text": "Der Server erlaubt diesem Konto nicht, den Timer zu starten. Diese App kann das nicht ändern."}
+      }
+    },
+    {
+      "id": "guided.refused",
+      "description": "Guided setup, refused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server refused the trial Bits value."},
+        "de": {"text": "Der Server hat die Anzahl der Bits für den Test abgelehnt."}
+      }
+    },
+    {
+      "id": "guided.reminders",
+      "description": "Guided setup, reminders.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Open steps are reminders. See Start blockers for the server’s latest check."},
+        "de": {"text": "Offene Schritte dienen als Erinnerung. Unter „Starthindernisse“ sehen Sie die letzte Prüfung des Servers."}
+      }
+    },
+    {
+      "id": "guided.result",
+      "description": "Guided setup, result.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial result · No live changes"},
+        "de": {"text": "Testergebnis · Keine Änderungen am Livebetrieb"}
+      }
+    },
+    {
+      "id": "guided.resume",
+      "description": "Guided setup, resume.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "To continue later, reconnect to this server and sign in. The server checks your setup again. Trial results are not saved."},
+        "de": {"text": "Um später fortzufahren, verbinden Sie sich erneut mit diesem Server und melden Sie sich an. Der Server prüft Ihre Einrichtung erneut. Testergebnisse werden nicht gespeichert."}
+      }
+    },
+    {
+      "id": "guided.rules",
+      "description": "Guided setup, rules.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Rules"},
+        "de": {"text": "Regeln"}
+      }
+    },
+    {
+      "id": "guided.run",
+      "description": "Guided setup, run.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Run trial"},
+        "de": {"text": "Test starten"}
+      }
+    },
+    {
+      "id": "guided.running",
+      "description": "Guided setup, running.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Running trial…"},
+        "de": {"text": "Test läuft…"}
+      }
+    },
+    {
+      "id": "guided.scene",
+      "description": "Guided setup, scene.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Scene publication"},
+        "de": {"text": "Szenenveröffentlichung"}
+      }
+    },
+    {
+      "id": "guided.score",
+      "description": "Guided setup, score.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Score change (points)"},
+        "de": {"text": "Änderung des Punktestands (Punkte)"}
+      }
+    },
+    {
+      "id": "guided.services",
+      "description": "Guided setup, services.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Services"},
+        "de": {"text": "Dienste"}
+      }
+    },
+    {
+      "id": "guided.show",
+      "description": "Guided setup, show.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Show setup"},
+        "de": {"text": "Einrichtung anzeigen"}
+      }
+    },
+    {
+      "id": "guided.signed_in",
+      "description": "Guided setup, signed in.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You are signed in as the owner."},
+        "de": {"text": "Sie sind als Inhaber angemeldet."}
+      }
+    },
+    {
+      "id": "guided.simulation",
+      "description": "Guided setup, simulation.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Full simulation"},
+        "de": {"text": "Vollständige Simulation"}
+      }
+    },
+    {
+      "id": "guided.start",
+      "description": "Guided setup, start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Review the open steps. When you are ready, choose Start in the timer below."},
+        "de": {"text": "Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie unten beim Timer „Start“."}
+      }
+    },
+    {
+      "id": "guided.started",
+      "description": "Guided setup, started.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Guided setup · The timer has already started"},
+        "de": {"text": "Geführte Einrichtung · Der Timer wurde bereits gestartet"}
+      }
+    },
+    {
+      "id": "guided.synthetic",
+      "description": "Guided setup, synthetic.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."},
+        "de": {"text": "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."}
+      }
+    },
+    {
+      "id": "guided.targets",
+      "description": "Guided setup, targets.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Targets"},
+        "de": {"text": "Ziele"}
+      }
+    },
+    {
+      "id": "guided.timer",
+      "description": "Guided setup, timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer settings"},
+        "de": {"text": "Timer-Einstellungen"}
+      }
+    },
+    {
+      "id": "guided.title",
+      "description": "Guided setup, title.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Guided setup"},
+        "de": {"text": "Geführte Einrichtung"}
+      }
+    },
+    {
+      "id": "guided.token",
+      "description": "Guided setup, token.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A stored token does not confirm a connection."},
+        "de": {"text": "Ein gespeichertes Token bestätigt keine Verbindung."}
+      }
+    },
+    {
+      "id": "guided.trial",
+      "description": "Guided setup, trial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial only · Twitch cheer"},
+        "de": {"text": "Nur ein Test · Twitch-Cheer"}
+      }
+    },
+    {
+      "id": "guided.trial_denied",
+      "description": "Guided setup, trial denied.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trials are restricted to the signed-in owner."},
+        "de": {"text": "Nur der angemeldete Inhaber darf Tests durchführen."}
+      }
+    },
+    {
+      "id": "guided.trial_invalid",
+      "description": "Guided setup, trial invalid.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server sent an invalid trial result."},
+        "de": {"text": "Der Server hat ein ungültiges Testergebnis gesendet."}
+      }
+    },
+    {
+      "id": "guided.trial_unavailable",
+      "description": "Guided setup, trial unavailable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trials are temporarily unavailable."},
+        "de": {"text": "Tests sind vorübergehend nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.unavailable",
+      "description": "Guided setup, unavailable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup status is temporarily unavailable."},
+        "de": {"text": "Der Einrichtungsstatus ist vorübergehend nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.unlimited",
+      "description": "Guided setup, unlimited.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No limit"},
+        "de": {"text": "Keine Begrenzung"}
+      }
+    },
+    {
+      "id": "guided.unsupported_rule",
+      "description": "Guided setup, unsupported rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial only · A rule could not be simulated."},
+        "de": {"text": "Nur ein Test · Eine Regel konnte nicht simuliert werden."}
+      }
+    },
+    {
+      "id": "guided.url",
+      "description": "Guided setup, url.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Public URL"},
+        "de": {"text": "Öffentliche URL"}
+      }
+    },
+    {
+      "id": "guided.zone",
+      "description": "Guided setup, zone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time zone"},
+        "de": {"text": "Zeitzone"}
+      }
+    },
+    {
       "id": "login.action.sign_in",
       "description": "Submit the local sign-in form.",
       "parameters": {},
@@ -462,6 +1172,1506 @@
       "translations": {
         "en": {"text": "Setup not possible: check the code, or issue a new one on the server console."},
         "de": {"text": "Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben."}
+      }
+    },
+    {
+      "id": "provider.absent",
+      "description": "Desktop provider panel, absent.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Provider status is unavailable. This server does not offer it."},
+        "de": {"text": "Der Anbieterstatus ist nicht verfügbar. Dieser Server bietet ihn nicht an."}
+      }
+    },
+    {
+      "id": "provider.api_key_setup",
+      "description": "Desktop provider panel, api key setup.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "API key setup"},
+        "de": {"text": "Einrichtung per API-Schlüssel"}
+      }
+    },
+    {
+      "id": "provider.application_registration",
+      "description": "Desktop provider panel, application registration.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Application registration"},
+        "de": {"text": "Anwendungsregistrierung"}
+      }
+    },
+    {
+      "id": "provider.browser_link",
+      "description": "Desktop provider panel, browser link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Browser link"},
+        "de": {"text": "Verknüpfung im Browser"}
+      }
+    },
+    {
+      "id": "provider.closed",
+      "description": "Desktop provider panel, closed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Closed"},
+        "de": {"text": "Geschlossen"}
+      }
+    },
+    {
+      "id": "provider.complete",
+      "description": "Desktop provider panel, complete.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "None missing"},
+        "de": {"text": "Keine fehlen"}
+      }
+    },
+    {
+      "id": "provider.configured",
+      "description": "Desktop provider panel, configured.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Configured"},
+        "de": {"text": "Konfiguriert"}
+      }
+    },
+    {
+      "id": "provider.connection",
+      "description": "Desktop provider panel, connection.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Connection"},
+        "de": {"text": "Verbindung"}
+      }
+    },
+    {
+      "id": "provider.connection_closed",
+      "description": "Desktop provider panel, connection closed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Connection closed"},
+        "de": {"text": "Verbindung geschlossen"}
+      }
+    },
+    {
+      "id": "provider.console",
+      "description": "Desktop provider panel, console.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Linking Twitch and entering a StreamElements token are unavailable here. Use the server console."},
+        "de": {"text": "Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole."}
+      }
+    },
+    {
+      "id": "provider.coverage",
+      "description": "Desktop provider panel, coverage.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries."},
+        "de": {"text": "Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge."}
+      }
+    },
+    {
+      "id": "provider.create_failed",
+      "description": "Desktop provider panel, create failed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Subscription creation failed"},
+        "de": {"text": "Ereignisabonnement fehlgeschlagen"}
+      }
+    },
+    {
+      "id": "provider.deadline",
+      "description": "Desktop provider panel, deadline.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Deadline exceeded"},
+        "de": {"text": "Frist überschritten"}
+      }
+    },
+    {
+      "id": "provider.denied",
+      "description": "Desktop provider panel, denied.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Only the signed-in owner can view provider status."},
+        "de": {"text": "Nur der angemeldete Inhaber kann den Anbieterstatus sehen."}
+      }
+    },
+    {
+      "id": "provider.end",
+      "description": "Desktop provider panel, end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "End (UTC ms)"},
+        "de": {"text": "Ende (UTC in ms)"}
+      }
+    },
+    {
+      "id": "provider.evidence",
+      "description": "Desktop provider panel, evidence.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Event fields and payment evidence are unknown. This server does not report them."},
+        "de": {"text": "Ereignisfelder und Zahlungsnachweise sind unbekannt. Dieser Server meldet sie nicht."}
+      }
+    },
+    {
+      "id": "provider.gap_replay",
+      "description": "Desktop provider panel, gap replay.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Gap replay"},
+        "de": {"text": "Nachlieferung fehlender Ereignisse"}
+      }
+    },
+    {
+      "id": "provider.gaps",
+      "description": "Desktop provider panel, gaps.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Coverage gaps"},
+        "de": {"text": "Erfassungslücken"}
+      }
+    },
+    {
+      "id": "provider.grants",
+      "description": "Desktop provider panel, grants.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Missing permissions"},
+        "de": {"text": "Fehlende Berechtigungen"}
+      }
+    },
+    {
+      "id": "provider.guide.before.expected",
+      "description": "Server console guide, before expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "These examples use the native Linux installation. Its server account is subathon-server. The directory after --runtime-directory must match the running service."},
+        "de": {"text": "Diese Beispiele verwenden die native Linux-Installation mit dem Serverkonto subathon-server. Das Verzeichnis nach --runtime-directory muss dem des laufenden Dienstes entsprechen."}
+      }
+    },
+    {
+      "id": "provider.guide.before.help",
+      "description": "Server console guide, before help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If your installation differs, use its paths and account throughout. If unsure, stop and ask your administrator."},
+        "de": {"text": "Bei einer anderen Installation verwenden Sie durchgehend deren Pfade und Konto. Halten Sie bei Unsicherheit an und fragen Sie Ihren Administrator."}
+      }
+    },
+    {
+      "id": "provider.guide.before.instruction",
+      "description": "Server console guide, before instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Before you begin · Read steps 1 to 10 before you stop the server. If you run the server yourself, you are the administrator; the checks are in the installation guide."},
+        "de": {"text": "Bevor Sie beginnen · Lesen Sie die Schritte 1 bis 10, bevor Sie den Server anhalten. Wenn Sie den Server selbst betreiben, sind Sie der Administrator. Die Prüfungen finden Sie in der Installationsanleitung."}
+      }
+    },
+    {
+      "id": "provider.guide.elements1.expected",
+      "description": "Server console guide, elements1 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The channel_id that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”."},
+        "de": {"text": "Die channel_id aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen."}
+      }
+    },
+    {
+      "id": "provider.guide.elements1.help",
+      "description": "Server console guide, elements1 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If a token is already stored, skip to step 4. If storage is unknown or the channel is wrong, stop and ask the administrator. Entry can replace existing access."},
+        "de": {"text": "Ist bereits ein Token gespeichert, gehen Sie zu Schritt 4. Bei unbekanntem Speicherstatus oder falschem Kanal halten Sie an und fragen den Administrator. Die Eingabe kann einen bestehenden Zugriff ersetzen."}
+      }
+    },
+    {
+      "id": "provider.guide.elements1.instruction",
+      "description": "Server console guide, elements1 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements 1. Check the channel before entering a token."},
+        "de": {"text": "StreamElements 1. Prüfen Sie den Kanal vor der Eingabe eines Tokens."}
+      }
+    },
+    {
+      "id": "provider.guide.elements2.expected",
+      "description": "Server console guide, elements2 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You have copied one long line. Keep it private."},
+        "de": {"text": "Sie haben eine lange Zeile kopiert. Halten Sie sie privat."}
+      }
+    },
+    {
+      "id": "provider.guide.elements2.help",
+      "description": "Server console guide, elements2 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Take the JWT, not the overlay token. With several linked accounts, switch to the one whose events you want to receive."},
+        "de": {"text": "Verwenden Sie das JWT und nicht das Overlay-Token. Bei mehreren verknüpften Konten wechseln Sie zu dem Konto, dessen Ereignisse Sie empfangen möchten."}
+      }
+    },
+    {
+      "id": "provider.guide.elements2.instruction",
+      "description": "Server console guide, elements2 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements 2. In the StreamElements dashboard, click your avatar at the top right, select your channel name, choose the correct channel and copy the JWT."},
+        "de": {"text": "StreamElements 2. Klicken Sie im StreamElements-Dashboard oben rechts auf Ihr Profilbild, wählen Sie Ihren Kanalnamen, dann den richtigen Kanal und kopieren Sie das JWT."}
+      }
+    },
+    {
+      "id": "provider.guide.elements3.expected",
+      "description": "Server console guide, elements3 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Expect stored. This confirms the server saved the token. StreamElements may still refuse it."},
+        "de": {"text": "Sie sollten stored sehen. Damit bestätigt der Server die Speicherung des Tokens. StreamElements kann es weiterhin ablehnen."}
+      }
+    },
+    {
+      "id": "provider.guide.elements3.help",
+      "description": "Server console guide, elements3 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "On busy, unavailable or no clear reply, stop. Check step 4 before considering another entry."},
+        "de": {"text": "Bei busy, unavailable oder einer unklaren Antwort halten Sie an. Prüfen Sie Schritt 4, bevor Sie eine erneute Eingabe erwägen."}
+      }
+    },
+    {
+      "id": "provider.guide.elements3.instruction",
+      "description": "Server console guide, elements3 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements 3. Run the command. Paste only the JWT as one line into the waiting program and press Enter."},
+        "de": {"text": "StreamElements 3. Führen Sie den Befehl aus. Fügen Sie nur das JWT als eine Zeile in das wartende Programm ein und drücken Sie die Eingabetaste."}
+      }
+    },
+    {
+      "id": "provider.guide.elements4.expected",
+      "description": "Server console guide, elements4 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "After the server loads the token, Token stored shows “Yes”. Check Connection separately for “Connected”."},
+        "de": {"text": "Sobald der Server das Token geladen hat, steht unter „Token gespeichert“ „Ja“. Prüfen Sie separat, ob unter „Verbindung“ „Verbunden“ steht."}
+      }
+    },
+    {
+      "id": "provider.guide.elements4.help",
+      "description": "Server console guide, elements4 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "“Unknown” means the server cannot confirm the value yet. If Token stored still shows “No” after a failed entry, check the JWT and enter it once more. If it fails again, stop. If storage stays unknown or the connection does not come up, ask the administrator to check the channel and service. Do not send the token."},
+        "de": {"text": "„Unbekannt“ bedeutet, dass der Server den Wert noch nicht bestätigen kann. Steht nach einer fehlgeschlagenen Eingabe unter „Token gespeichert“ weiterhin „Nein“, prüfen Sie das JWT und geben Sie es noch einmal ein. Halten Sie bei erneutem Fehlschlag an. Bleibt der Speicherstatus unbekannt oder kommt keine Verbindung zustande, bitten Sie den Administrator, Kanal und Dienst zu prüfen. Senden Sie das Token nicht mit."}
+      }
+    },
+    {
+      "id": "provider.guide.elements4.instruction",
+      "description": "Server console guide, elements4 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements 4. Watch this panel update."},
+        "de": {"text": "StreamElements 4. Beobachten Sie die Aktualisierung dieser Ansicht."}
+      }
+    },
+    {
+      "id": "provider.guide.failure.expected",
+      "description": "Server console guide, failure expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "busy means another command is running. Wait for it to finish. unavailable means that the command could not finish: a pasted value was empty, incomplete or held a space, or the running service, account, runtime directory or key is wrong. Follow the help of that step."},
+        "de": {"text": "busy bedeutet, dass ein anderer Befehl läuft. Warten Sie, bis er fertig ist. Bei unavailable konnte der Befehl nicht abgeschlossen werden. Ein eingefügter Wert war leer, unvollständig oder enthielt ein Leerzeichen, oder Dienst, Konto, Laufzeitverzeichnis oder Schlüssel stimmen nicht. Folgen Sie der Hilfe für diesen Schritt."}
+      }
+    },
+    {
+      "id": "provider.guide.failure.help",
+      "description": "Server console guide, failure help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "For refused: keep only the reason word. If a reply is lost, the change may have happened. Check Twitch status or the StreamElements panel before doing anything else. Never repeat a write just to check."},
+        "de": {"text": "Behalten Sie bei refused nur das Wort für den Grund. Geht eine Antwort verloren, kann die Änderung bereits erfolgt sein. Prüfen Sie zuerst den Twitch-Status oder die StreamElements-Anzeige. Wiederholen Sie einen Schreibvorgang niemals nur zur Kontrolle."}
+      }
+    },
+    {
+      "id": "provider.guide.failure.instruction",
+      "description": "Server console guide, failure instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If a command fails, stop before entering anything else."},
+        "de": {"text": "Wenn ein Befehl fehlschlägt, halten Sie vor jeder weiteren Eingabe an."}
+      }
+    },
+    {
+      "id": "provider.guide.finish.expected",
+      "description": "Server console guide, finish expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The shell prompt of your normal account returns. Close the terminal."},
+        "de": {"text": "Die Eingabeaufforderung Ihres normalen Kontos erscheint wieder. Schließen Sie das Terminal."}
+      }
+    },
+    {
+      "id": "provider.guide.finish.help",
+      "description": "Server console guide, finish help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If the terminal closes at once, that is fine too."},
+        "de": {"text": "Es ist auch in Ordnung, wenn sich das Terminal sofort schließt."}
+      }
+    },
+    {
+      "id": "provider.guide.finish.instruction",
+      "description": "Server console guide, finish instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "When you are finished · Close the private browser window and clear the clipboard. Then leave the server account."},
+        "de": {"text": "Zum Abschluss · Schließen Sie das private Browserfenster und leeren Sie die Zwischenablage. Verlassen Sie dann das Serverkonto."}
+      }
+    },
+    {
+      "id": "provider.guide.shared1.expected",
+      "description": "Server console guide, shared1 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The file shows \"revision\": 2 and a providers section. If the entries of steps 5 and 6 are already correct, leave the server running and go to step 11."},
+        "de": {"text": "Die Datei enthält \"revision\": 2 und einen Abschnitt providers. Stimmen die Einträge aus Schritt 5 und 6 bereits, lassen Sie den Server laufen und gehen Sie zu Schritt 11."}
+      }
+    },
+    {
+      "id": "provider.guide.shared1.help",
+      "description": "Server console guide, shared1 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If an entry is missing then, stop and ask the administrator."},
+        "de": {"text": "Wurde der Timer schon einmal gestartet, darf sich kein einziges Byte ändern. Eine Änderung nach dem ersten Start kann den Serverstart verhindern. Fehlt dann ein Eintrag, halten Sie an und fragen Sie den Administrator."}
+      }
+    },
+    {
+      "id": "provider.guide.shared1.instruction",
+      "description": "Server console guide, shared1 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "1. In a terminal on the server, in your normal account, look at the server file."},
+        "de": {"text": "1. Sehen Sie sich die Serverdatei in einem Terminal auf dem Server unter Ihrem normalen Konto an."}
+      }
+    },
+    {
+      "id": "provider.guide.shared10.expected",
+      "description": "Server console guide, shared10 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Configured shows “Yes” for the service. Leave the server running."},
+        "de": {"text": "Unter „Konfiguriert“ steht für den Dienst „Ja“. Lassen Sie den Server laufen."}
+      }
+    },
+    {
+      "id": "provider.guide.shared10.help",
+      "description": "Server console guide, shared10 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "For “No”, check the entry of step 5 or 6. For “Unknown”, stop and ask the administrator."},
+        "de": {"text": "Prüfen Sie bei „Nein“ den Eintrag aus Schritt 5 oder 6. Halten Sie bei „Unbekannt“ an und fragen Sie den Administrator."}
+      }
+    },
+    {
+      "id": "provider.guide.shared10.instruction",
+      "description": "Server console guide, shared10 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "10. Sign in to this desktop again."},
+        "de": {"text": "10. Melden Sie sich erneut in dieser Desktop-App an."}
+      }
+    },
+    {
+      "id": "provider.guide.shared11.expected",
+      "description": "Server console guide, shared11 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The terminal may ask for the password of your own account. Then a new shell prompt appears."},
+        "de": {"text": "Das Terminal fragt eventuell nach dem Passwort Ihres eigenen Kontos. Danach erscheint eine neue Eingabeaufforderung."}
+      }
+    },
+    {
+      "id": "provider.guide.shared11.help",
+      "description": "Server console guide, shared11 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "On an error, stop. The commands below work only in the server account."},
+        "de": {"text": "Halten Sie bei einem Fehler an. Die folgenden Befehle funktionieren nur im Serverkonto."}
+      }
+    },
+    {
+      "id": "provider.guide.shared11.instruction",
+      "description": "Server console guide, shared11 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "11. Open a private terminal on the server and change to the server account. Use this terminal for all commands below."},
+        "de": {"text": "11. Öffnen Sie auf dem Server ein privates Terminal und wechseln Sie zum Serverkonto. Verwenden Sie dieses Terminal für alle folgenden Befehle."}
+      }
+    },
+    {
+      "id": "provider.guide.shared12.expected",
+      "description": "Server console guide, shared12 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Expect subathon-server."},
+        "de": {"text": "Sie sollten subathon-server sehen."}
+      }
+    },
+    {
+      "id": "provider.guide.shared12.help",
+      "description": "Server console guide, shared12 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If it shows another name, stop. The server answers unavailable to every other account."},
+        "de": {"text": "Halten Sie bei einem anderen Namen an. Für jedes andere Konto antwortet der Server mit unavailable."}
+      }
+    },
+    {
+      "id": "provider.guide.shared12.instruction",
+      "description": "Server console guide, shared12 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "12. Check the account."},
+        "de": {"text": "12. Prüfen Sie das Konto."}
+      }
+    },
+    {
+      "id": "provider.guide.shared13.help",
+      "description": "Server console guide, shared13 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "On an error, stop and check the installation paths with the administrator."},
+        "de": {"text": "Halten Sie bei einem Fehler an und prüfen Sie die Installationspfade mit dem Administrator."}
+      }
+    },
+    {
+      "id": "provider.guide.shared13.instruction",
+      "description": "Server console guide, shared13 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "13. Set the library path for this terminal."},
+        "de": {"text": "13. Setzen Sie den Bibliothekspfad für dieses Terminal."}
+      }
+    },
+    {
+      "id": "provider.guide.shared14.instruction",
+      "description": "Server console guide, shared14 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "14. Set the plugin path in the same terminal."},
+        "de": {"text": "14. Setzen Sie den Plugin-Pfad im selben Terminal."}
+      }
+    },
+    {
+      "id": "provider.guide.shared15.expected",
+      "description": "Server console guide, shared15 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Commands that take private input wait silently. There is no prompt, echo, count or confirmation. Paste one line at a time without a trailing newline. Press Enter once per line. Run each command on its own."},
+        "de": {"text": "Befehle mit privater Eingabe warten still. Es gibt weder Aufforderung noch Anzeige, Zähler oder Bestätigung. Fügen Sie jeweils eine Zeile ohne abschließenden Zeilenumbruch ein. Drücken Sie pro Zeile einmal die Eingabetaste. Führen Sie jeden Befehl einzeln aus."}
+      }
+    },
+    {
+      "id": "provider.guide.shared15.help",
+      "description": "Server console guide, shared15 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, the desktop, a message or a log."},
+        "de": {"text": "Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, die Desktop-App, Nachrichten oder Protokolle ein."}
+      }
+    },
+    {
+      "id": "provider.guide.shared15.instruction",
+      "description": "Server console guide, shared15 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "15. Learn how to paste private values. Paste with right-click or Ctrl+Shift+V. Ctrl+V does not paste in most terminals. Copy with Ctrl+Shift+C."},
+        "de": {"text": "15. Machen Sie sich mit dem Einfügen privater Werte vertraut. Verwenden Sie die rechte Maustaste oder Strg+Umschalt+V. Strg+V funktioniert in den meisten Terminals nicht. Kopieren Sie mit Strg+Umschalt+C."}
+      }
+    },
+    {
+      "id": "provider.guide.shared2.expected",
+      "description": "Server console guide, shared2 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The shell prompt returns without an error. This desktop loses its connection. The steps stay visible."},
+        "de": {"text": "Die Eingabeaufforderung erscheint wieder ohne Fehlermeldung. Diese Desktop-App verliert die Verbindung. Die Schritte bleiben sichtbar."}
+      }
+    },
+    {
+      "id": "provider.guide.shared2.help",
+      "description": "Server console guide, shared2 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "On an error, stop. Do not change the file while the server runs."},
+        "de": {"text": "Halten Sie bei einem Fehler an. Ändern Sie die Datei niemals bei laufendem Server."}
+      }
+    },
+    {
+      "id": "provider.guide.shared2.instruction",
+      "description": "Server console guide, shared2 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "2. Only before the first timer Start: stop the server."},
+        "de": {"text": "2. Halten Sie den Server nur vor dem allerersten Timerstart an."}
+      }
+    },
+    {
+      "id": "provider.guide.shared3.expected",
+      "description": "Server console guide, shared3 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Expect inactive twice."},
+        "de": {"text": "Sie sollten zweimal inactive sehen."}
+      }
+    },
+    {
+      "id": "provider.guide.shared3.help",
+      "description": "Server console guide, shared3 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "For deactivating, wait a few seconds and run it again. For active or failed, stop and ask the administrator."},
+        "de": {"text": "Bei deactivating warten Sie einige Sekunden und wiederholen die Prüfung. Bei active oder failed halten Sie an und fragen den Administrator."}
+      }
+    },
+    {
+      "id": "provider.guide.shared3.instruction",
+      "description": "Server console guide, shared3 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "3. Check that both services have stopped."},
+        "de": {"text": "3. Prüfen Sie, ob beide Dienste angehalten wurden."}
+      }
+    },
+    {
+      "id": "provider.guide.shared4.expected",
+      "description": "Server console guide, shared4 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The editor shows the file from step 1. If it shows \"revision\": 1, change the number to 2."},
+        "de": {"text": "Der Editor zeigt die Datei aus Schritt 1. Steht dort \"revision\": 1, ändern Sie die Zahl auf 2."}
+      }
+    },
+    {
+      "id": "provider.guide.shared4.help",
+      "description": "Server console guide, shared4 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If the file is empty or cannot be opened, close the editor without saving and stop."},
+        "de": {"text": "Ist die Datei leer oder lässt sie sich nicht öffnen, schließen Sie den Editor ohne zu speichern und halten Sie an."}
+      }
+    },
+    {
+      "id": "provider.guide.shared4.instruction",
+      "description": "Server console guide, shared4 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "4. Open the server file in the editor."},
+        "de": {"text": "4. Öffnen Sie die Serverdatei im Editor."}
+      }
+    },
+    {
+      "id": "provider.guide.shared5.expected",
+      "description": "Server console guide, shared5 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Use your own server’s public HTTPS name and a path of your choice. The page need not exist. This is your return address. Twitch needs exactly the same one later."},
+        "de": {"text": "Verwenden Sie den öffentlichen HTTPS-Namen Ihres eigenen Servers und einen Pfad Ihrer Wahl. Die Seite muss nicht existieren. Dies ist Ihre Rücksprungadresse. Twitch braucht später genau dieselbe Adresse."}
+      }
+    },
+    {
+      "id": "provider.guide.shared5.help",
+      "description": "Server console guide, shared5 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Never use the address of another website, because Twitch sends private data to it."},
+        "de": {"text": "Verwenden Sie niemals die Adresse einer fremden Website. Twitch sendet private Daten dorthin."}
+      }
+    },
+    {
+      "id": "provider.guide.shared5.instruction",
+      "description": "Server console guide, shared5 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "5. For Twitch, put this entry into the providers section. Replace the address with your own."},
+        "de": {"text": "5. Fügen Sie für Twitch diesen Eintrag in den Abschnitt providers ein. Ersetzen Sie die Adresse durch Ihre eigene."}
+      }
+    },
+    {
+      "id": "provider.guide.shared6.expected",
+      "description": "Server console guide, shared6 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The entry holds your exact StreamElements channel ID. Keep the settlement_policy that is already in your file."},
+        "de": {"text": "Der Eintrag enthält Ihre genaue StreamElements-Kanal-ID. Behalten Sie den bisherigen Wert von settlement_policy bei."}
+      }
+    },
+    {
+      "id": "provider.guide.shared6.help",
+      "description": "Server console guide, shared6 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The channel ID is not the channel name. If you are unsure of the channel ID, stop before saving. Keep tokens and other secrets out of this file."},
+        "de": {"text": "Die Kanal-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Kanal-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei."}
+      }
+    },
+    {
+      "id": "provider.guide.shared6.instruction",
+      "description": "Server console guide, shared6 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your channel ID."},
+        "de": {"text": "6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Kanal-ID."}
+      }
+    },
+    {
+      "id": "provider.guide.shared7.expected",
+      "description": "Server console guide, shared7 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The shell prompt returns without an error."},
+        "de": {"text": "Die Eingabeaufforderung erscheint wieder ohne Fehlermeldung."}
+      }
+    },
+    {
+      "id": "provider.guide.shared7.help",
+      "description": "Server console guide, shared7 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If the editor reports that the file was not saved, stop and ask the administrator."},
+        "de": {"text": "Meldet der Editor, dass die Datei nicht gespeichert wurde, halten Sie an und fragen Sie den Administrator."}
+      }
+    },
+    {
+      "id": "provider.guide.shared7.instruction",
+      "description": "Server console guide, shared7 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "7. Check that a comma separates the entries. Save the file and close the editor."},
+        "de": {"text": "7. Prüfen Sie, ob zwischen den Einträgen ein Komma steht. Speichern Sie die Datei und schließen Sie den Editor."}
+      }
+    },
+    {
+      "id": "provider.guide.shared8.expected",
+      "description": "Server console guide, shared8 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The shell prompt returns without an error and this desktop connects again. Go to step 10."},
+        "de": {"text": "Die Eingabeaufforderung erscheint wieder ohne Fehlermeldung und diese Desktop-App verbindet sich erneut. Gehen Sie zu Schritt 10."}
+      }
+    },
+    {
+      "id": "provider.guide.shared8.help",
+      "description": "Server console guide, shared8 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If the command fails or the desktop does not connect, go to step 9."},
+        "de": {"text": "Schlägt der Befehl fehl oder verbindet sich die Desktop-App nicht, gehen Sie zu Schritt 9."}
+      }
+    },
+    {
+      "id": "provider.guide.shared8.instruction",
+      "description": "Server console guide, shared8 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "8. Go through the checks of the installation guide. Then start the server."},
+        "de": {"text": "8. Führen Sie die Prüfungen der Installationsanleitung durch. Starten Sie danach den Server."}
+      }
+    },
+    {
+      "id": "provider.guide.shared9.expected",
+      "description": "Server console guide, shared9 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Look for listening. It means that the server has started."},
+        "de": {"text": "Suchen Sie nach listening. Das bedeutet, dass der Server gestartet ist."}
+      }
+    },
+    {
+      "id": "provider.guide.shared9.help",
+      "description": "Server console guide, shared9 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "For configuration.invalid, check the file. For configuration.changed-after-start, providers.unavailable or a missing setting warning for this service, stop. Ask the administrator to check the file, the key and the startup messages. For any other message, stop and use the installation guide."},
+        "de": {"text": "Prüfen Sie bei configuration.invalid die Datei. Bei configuration.changed-after-start, providers.unavailable oder einer Warnung über eine fehlende Einstellung für diesen Dienst halten Sie an. Bitten Sie den Administrator, Datei, Schlüssel und Startmeldungen zu prüfen. Halten Sie bei jeder anderen Meldung an und ziehen Sie die Installationsanleitung heran."}
+      }
+    },
+    {
+      "id": "provider.guide.shared9.instruction",
+      "description": "Server console guide, shared9 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "9. Only if the start failed: read the last server messages."},
+        "de": {"text": "9. Lesen Sie die letzten Servermeldungen nur bei einem fehlgeschlagenen Start."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch1.expected",
+      "description": "Server console guide, twitch1 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "For first setup, expect application: absent, callback: configured and broadcaster: absent. Continue to step 2."},
+        "de": {"text": "Bei der ersten Einrichtung erwarten Sie application: absent, callback: configured und broadcaster: absent. Weiter mit Schritt 2."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch1.help",
+      "description": "Server console guide, twitch1 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "With application: validated and callback: configured, go to step 7 for broadcaster: absent or broadcaster: reauthorization_required. Go to step 11 for broadcaster: healthy. For unconfigured, unreadable, unknown, unverified, uncertain, an unexpected login or any other combination, stop and ask the administrator."},
+        "de": {"text": "Bei application: validated und callback: configured gehen Sie für broadcaster: absent oder broadcaster: reauthorization_required zu Schritt 7. Bei broadcaster: healthy gehen Sie zu Schritt 11. Bei unconfigured, unreadable, unknown, unverified, uncertain, einem unerwarteten Anmeldenamen oder jeder anderen Kombination halten Sie an und fragen den Administrator."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch1.instruction",
+      "description": "Server console guide, twitch1 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 1. Check the installation. Type nothing after the command."},
+        "de": {"text": "Twitch 1. Prüfen Sie die Installation. Geben Sie nach dem Befehl nichts ein."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch10.expected",
+      "description": "Server console guide, twitch10 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Allow about 30 seconds, up to 60. Do not press anything. Expect linked: followed by the intended login. Check it privately."},
+        "de": {"text": "Warten Sie etwa 30, höchstens 60 Sekunden. Drücken Sie keine Taste. Sie sollten linked: gefolgt vom gewünschten Anmeldenamen sehen. Prüfen Sie ihn privat."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch10.help",
+      "description": "Server console guide, twitch10 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "On a different login, stop and ask the administrator. If the reply is unclear or unavailable, use step 11. Never reuse the address."},
+        "de": {"text": "Bei einem anderen Anmeldenamen halten Sie an und fragen den Administrator. Bei einer unklaren Antwort oder unavailable folgen Sie Schritt 11. Verwenden Sie die Adresse nie erneut."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch10.instruction",
+      "description": "Server console guide, twitch10 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 10. Run the command. Paste the entire return address into the waiting program and press Enter."},
+        "de": {"text": "Twitch 10. Führen Sie den Befehl aus. Fügen Sie die gesamte Rücksprungadresse in das wartende Programm ein und drücken Sie die Eingabetaste."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch11.expected",
+      "description": "Server console guide, twitch11 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Expect application: validated, callback: configured, broadcaster: healthy and login: with the intended login. Check connection health and missing permissions separately in this panel."},
+        "de": {"text": "Sie sollten application: validated, callback: configured, broadcaster: healthy und login: mit dem gewünschten Anmeldenamen sehen. Prüfen Sie Verbindungsstatus und fehlende Berechtigungen separat in dieser Ansicht."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch11.help",
+      "description": "Server console guide, twitch11 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "With broadcaster: absent, linking did not finish: go back to step 7 for a new link. If broadcaster: reauthorization_required appears, verify the app and account before returning to step 7. For any other mismatch, stop and ask the administrator. Keep the login private."},
+        "de": {"text": "Bei broadcaster: absent wurde die Verknüpfung nicht abgeschlossen. Gehen Sie für einen neuen Link zurück zu Schritt 7. Bei broadcaster: reauthorization_required prüfen Sie zuerst App und Konto, bevor Sie zu Schritt 7 zurückkehren. Bei jeder anderen Abweichung halten Sie an und fragen den Administrator. Halten Sie den Anmeldenamen privat."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch11.instruction",
+      "description": "Server console guide, twitch11 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 11. Check the result. Type nothing after the command."},
+        "de": {"text": "Twitch 11. Prüfen Sie das Ergebnis. Geben Sie nach dem Befehl nichts ein."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch2.expected",
+      "description": "Server console guide, twitch2 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Your account has a verified email and two-factor authentication."},
+        "de": {"text": "Ihr Konto hat eine bestätigte E-Mail-Adresse und Zwei-Faktor-Authentifizierung."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch2.help",
+      "description": "Server console guide, twitch2 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If Twitch asks for either of them, set it up first."},
+        "de": {"text": "Falls Twitch danach fragt, richten Sie das Fehlende zuerst ein."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch2.instruction",
+      "description": "Server console guide, twitch2 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 2. As the installation owner, sign in to the Twitch developer console in a private browser window."},
+        "de": {"text": "Twitch 2. Melden Sie sich als Inhaber der Installation in einem privaten Browserfenster an der Twitch-Entwicklerkonsole an."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch3.expected",
+      "description": "Server console guide, twitch3 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Under OAuth Redirect URLs add the exact return address from the server file. Choose Add, complete the human check and choose Create. Look for the app under Developer Applications."},
+        "de": {"text": "Tragen Sie unter OAuth Redirect URLs die genaue Rücksprungadresse aus der Serverdatei ein. Wählen Sie Add, bestätigen Sie, dass Sie ein Mensch sind, und wählen Sie Create. Suchen Sie die App unter Developer Applications."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch3.help",
+      "description": "Server console guide, twitch3 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If the address is refused or you cannot verify it, stop before creating a secret. Never guess the address."},
+        "de": {"text": "Wird die Adresse abgelehnt oder können Sie sie nicht überprüfen, halten Sie vor der Erstellung eines Geheimnisses an. Raten Sie niemals die Adresse."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch3.instruction",
+      "description": "Server console guide, twitch3 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 3. Choose Applications → Register Your Application. Choose a unique name, the appropriate category and Confidential."},
+        "de": {"text": "Twitch 3. Wählen Sie Applications → Register Your Application. Wählen Sie einen eindeutigen Namen, die passende Kategorie und Confidential."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch4.expected",
+      "description": "Server console guide, twitch4 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Both are as you entered them. Find the Client ID."},
+        "de": {"text": "Beides entspricht Ihren Angaben. Suchen Sie die Client ID."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch4.help",
+      "description": "Server console guide, twitch4 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If anything differs, stop. Changing the application can break an existing link."},
+        "de": {"text": "Halten Sie bei Abweichungen an. Eine Änderung der Anwendung kann eine bestehende Verknüpfung unterbrechen."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch4.instruction",
+      "description": "Server console guide, twitch4 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 4. Choose Manage for that app. Check the saved return address and Confidential again."},
+        "de": {"text": "Twitch 4. Wählen Sie für diese App Manage. Prüfen Sie erneut die gespeicherte Rücksprungadresse und Confidential."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch5.expected",
+      "description": "Server console guide, twitch5 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch shows the client secret. Keep the Client ID and the secret private in the browser."},
+        "de": {"text": "Twitch zeigt das Client-Geheimnis an. Halten Sie Client ID und Geheimnis im Browser privat."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch5.help",
+      "description": "Server console guide, twitch5 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If you already have a secret for this app, do not generate a replacement. Stop and check step 1."},
+        "de": {"text": "Haben Sie bereits ein Geheimnis für diese App, erstellen Sie keinen Ersatz. Halten Sie an und prüfen Sie Schritt 1."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch5.instruction",
+      "description": "Server console guide, twitch5 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 5. Choose New Secret once."},
+        "de": {"text": "Twitch 5. Wählen Sie einmal New Secret."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch6.expected",
+      "description": "Server console guide, twitch6 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Allow about 30 seconds, up to 60. Do not press anything. Wait for validated. The server has checked the application with Twitch."},
+        "de": {"text": "Warten Sie etwa 30, höchstens 60 Sekunden. Drücken Sie keine Taste. Warten Sie auf validated. Der Server hat die Anwendung bei Twitch geprüft."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch6.help",
+      "description": "Server console guide, twitch6 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Without validated, run the command of step 1. With application: validated, go on to step 7. With application: absent, nothing was saved: check the Client ID and the secret in the browser and do step 6 once more with the same app. Do not register a second app. If it fails again, stop."},
+        "de": {"text": "Bleibt validated aus, führen Sie den Befehl aus Schritt 1 aus. Bei application: validated weiter mit Schritt 7. Bei application: absent wurde nichts gespeichert. Prüfen Sie Client ID und Geheimnis im Browser und wiederholen Sie Schritt 6 einmal mit derselben App. Registrieren Sie keine zweite App. Halten Sie bei erneutem Fehlschlag an."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch6.instruction",
+      "description": "Server console guide, twitch6 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 6. Run the command. Paste the Client ID and press Enter. With the program still waiting silently, paste the client secret and press Enter."},
+        "de": {"text": "Twitch 6. Führen Sie den Befehl aus. Fügen Sie die Client ID ein und drücken Sie die Eingabetaste. Während das Programm weiter still wartet, fügen Sie das Client-Geheimnis ein und drücken die Eingabetaste."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch7.expected",
+      "description": "Server console guide, twitch7 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Expect authorize: followed by a private address. Finish step 10 within ten minutes. A new link replaces the previous attempt."},
+        "de": {"text": "Sie sollten authorize: gefolgt von einer privaten Adresse sehen. Schließen Sie Schritt 10 innerhalb von zehn Minuten ab. Ein neuer Link ersetzt den vorigen Versuch."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch7.help",
+      "description": "Server console guide, twitch7 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If the address is missing, stop. If the attempt expires, check step 1 before requesting a fresh link."},
+        "de": {"text": "Halten Sie an, wenn die Adresse fehlt. Läuft der Versuch ab, prüfen Sie Schritt 1, bevor Sie einen neuen Link anfordern."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch7.instruction",
+      "description": "Server console guide, twitch7 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 7. Ask for a broadcaster link. Type nothing after the command."},
+        "de": {"text": "Twitch 7. Fordern Sie eine Kanalverknüpfung an. Geben Sie nach dem Befehl nichts ein."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch8.expected",
+      "description": "Server console guide, twitch8 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Everything matches. Allow nothing yet."},
+        "de": {"text": "Alles stimmt überein. Erlauben Sie noch nichts."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch8.help",
+      "description": "Server console guide, twitch8 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If anything differs, close the page and stop."},
+        "de": {"text": "Bei Abweichungen schließen Sie die Seite und halten an."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch8.instruction",
+      "description": "Server console guide, twitch8 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 8. Open only that address in your private browser. Check Twitch, the intended broadcaster, the app, the exact return address and only bits:read and channel:read:subscriptions."},
+        "de": {"text": "Twitch 8. Öffnen Sie nur diese Adresse in Ihrem privaten Browser. Prüfen Sie Twitch, den gewünschten Kanal, die App, die genaue Rücksprungadresse und ausschließlich bits:read und channel:read:subscriptions."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch9.expected",
+      "description": "Server console guide, twitch9 expected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The browser returns to the configured address followed by ? and private data. The page may fail to load."},
+        "de": {"text": "Der Browser kehrt zur eingestellten Adresse zurück, gefolgt von ? und privaten Daten. Die Seite lässt sich eventuell nicht laden."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch9.help",
+      "description": "Server console guide, twitch9 help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If the address differs, the query is missing or access was denied, stop. Do not reload, share or paste the address."},
+        "de": {"text": "Weicht die Adresse ab, fehlt der Abfrageteil oder wurde der Zugriff verweigert, halten Sie an. Laden Sie die Adresse nicht neu, teilen Sie sie nicht und fügen Sie sie nicht ein."}
+      }
+    },
+    {
+      "id": "provider.guide.twitch9.instruction",
+      "description": "Server console guide, twitch9 instruction.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch 9. Allow the access. Then copy the entire address from the address bar unchanged."},
+        "de": {"text": "Twitch 9. Erlauben Sie den Zugriff. Kopieren Sie dann die gesamte Adresse unverändert aus der Adressleiste."}
+      }
+    },
+    {
+      "id": "provider.handoff_lost",
+      "description": "Desktop provider panel, handoff lost.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Connection handoff lost"},
+        "de": {"text": "Verbindungsübergabe fehlgeschlagen"}
+      }
+    },
+    {
+      "id": "provider.help",
+      "description": "Desktop provider panel, help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If it looks different"},
+        "de": {"text": "Bei Abweichungen"}
+      }
+    },
+    {
+      "id": "provider.history",
+      "description": "Desktop provider panel, history.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "History"},
+        "de": {"text": "Verlauf"}
+      }
+    },
+    {
+      "id": "provider.keepalive_expired",
+      "description": "Desktop provider panel, keepalive expired.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Keepalive expired"},
+        "de": {"text": "Lebenszeichen ausgeblieben"}
+      }
+    },
+    {
+      "id": "provider.linked",
+      "description": "Desktop provider panel, linked.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Broadcaster linked"},
+        "de": {"text": "Kanal verknüpft"}
+      }
+    },
+    {
+      "id": "provider.loading",
+      "description": "Desktop provider panel, loading.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Loading provider status…"},
+        "de": {"text": "Anbieterstatus wird geladen…"}
+      }
+    },
+    {
+      "id": "provider.no",
+      "description": "Desktop provider panel, no.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No"},
+        "de": {"text": "Nein"}
+      }
+    },
+    {
+      "id": "provider.none",
+      "description": "Desktop provider panel, none.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "None"},
+        "de": {"text": "Keine"}
+      }
+    },
+    {
+      "id": "provider.open",
+      "description": "Desktop provider panel, open.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Open"},
+        "de": {"text": "Offen"}
+      }
+    },
+    {
+      "id": "provider.policies",
+      "description": "Desktop provider panel, policies.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Source selection, catch-up and import settings are unavailable. This server does not share or edit them here."},
+        "de": {"text": "Quellenauswahl, Nachholen und Import können hier nicht eingestellt werden. Dieser Server stellt diese Einstellungen weder zur Ansicht noch zur Bearbeitung bereit."}
+      }
+    },
+    {
+      "id": "provider.protocol",
+      "description": "Desktop provider panel, protocol.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server sent an invalid provider status."},
+        "de": {"text": "Der Server hat einen ungültigen Anbieterstatus gesendet."}
+      }
+    },
+    {
+      "id": "provider.protocol_error",
+      "description": "Desktop provider panel, protocol error.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Protocol error"},
+        "de": {"text": "Protokollfehler"}
+      }
+    },
+    {
+      "id": "provider.public_client_setup",
+      "description": "Desktop provider panel, public client setup.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Public client setup"},
+        "de": {"text": "Einrichtung eines öffentlichen Clients"}
+      }
+    },
+    {
+      "id": "provider.reconnect_rejected",
+      "description": "Desktop provider panel, reconnect rejected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reconnection rejected"},
+        "de": {"text": "Erneute Verbindung abgelehnt"}
+      }
+    },
+    {
+      "id": "provider.recovered",
+      "description": "Desktop provider panel, recovered.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Recovered"},
+        "de": {"text": "Wiederhergestellt"}
+      }
+    },
+    {
+      "id": "provider.refunds",
+      "description": "Desktop provider panel, refunds.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Refunds"},
+        "de": {"text": "Rückerstattungen"}
+      }
+    },
+    {
+      "id": "provider.removal",
+      "description": "Desktop provider panel, removal.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Removal and recovery reset are unavailable. This server offers neither action to the desktop."},
+        "de": {"text": "Entfernen und Zurücksetzen zur Wiederherstellung sind nicht verfügbar. Dieser Server bietet der Desktop-App keine dieser Aktionen an."}
+      }
+    },
+    {
+      "id": "provider.restart",
+      "description": "Desktop provider panel, restart.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Restart"},
+        "de": {"text": "Neustart"}
+      }
+    },
+    {
+      "id": "provider.revoked",
+      "description": "Desktop provider panel, revoked.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Access revoked"},
+        "de": {"text": "Zugriff widerrufen"}
+      }
+    },
+    {
+      "id": "provider.send_chat",
+      "description": "Desktop provider panel, send chat.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Send chat"},
+        "de": {"text": "Chatnachrichten senden"}
+      }
+    },
+    {
+      "id": "provider.setup_required",
+      "description": "Desktop provider panel, setup required.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup required"},
+        "de": {"text": "Einrichtung erforderlich"}
+      }
+    },
+    {
+      "id": "provider.start",
+      "description": "Desktop provider panel, start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Start (UTC ms)"},
+        "de": {"text": "Beginn (UTC in ms)"}
+      }
+    },
+    {
+      "id": "provider.stored",
+      "description": "Desktop provider panel, stored.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Token stored"},
+        "de": {"text": "Token gespeichert"}
+      }
+    },
+    {
+      "id": "provider.streamelements",
+      "description": "Desktop provider panel, streamelements.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements"},
+        "de": {"text": "StreamElements"}
+      }
+    },
+    {
+      "id": "provider.supported",
+      "description": "Desktop provider panel, supported.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Supported"},
+        "de": {"text": "Unterstützt"}
+      }
+    },
+    {
+      "id": "provider.token_ended",
+      "description": "Desktop provider panel, token ended.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Token no longer valid"},
+        "de": {"text": "Token nicht mehr gültig"}
+      }
+    },
+    {
+      "id": "provider.total",
+      "description": "Desktop provider panel, total.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Total gaps"},
+        "de": {"text": "Lücken insgesamt"}
+      }
+    },
+    {
+      "id": "provider.twitch",
+      "description": "Desktop provider panel, twitch.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch"},
+        "de": {"text": "Twitch"}
+      }
+    },
+    {
+      "id": "provider.unavailable",
+      "description": "Desktop provider panel, unavailable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Provider status is temporarily unavailable."},
+        "de": {"text": "Der Anbieterstatus ist vorübergehend nicht verfügbar."}
+      }
+    },
+    {
+      "id": "provider.unknown",
+      "description": "Desktop provider panel, unknown.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unknown"},
+        "de": {"text": "Unbekannt"}
+      }
+    },
+    {
+      "id": "provider.unrecoverable",
+      "description": "Desktop provider panel, unrecoverable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unrecoverable"},
+        "de": {"text": "Nicht wiederherstellbar"}
+      }
+    },
+    {
+      "id": "provider.unsupported",
+      "description": "Desktop provider panel, unsupported.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unsupported"},
+        "de": {"text": "Nicht unterstützt"}
+      }
+    },
+    {
+      "id": "provider.webhook_setup",
+      "description": "Desktop provider panel, webhook setup.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Webhook setup"},
+        "de": {"text": "Webhook-Einrichtung"}
+      }
+    },
+    {
+      "id": "provider.welcome_expired",
+      "description": "Desktop provider panel, welcome expired.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Welcome timed out"},
+        "de": {"text": "Begrüßung ausgeblieben"}
+      }
+    },
+    {
+      "id": "provider.yes",
+      "description": "Desktop provider panel, yes.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Yes"},
+        "de": {"text": "Ja"}
       }
     },
     {

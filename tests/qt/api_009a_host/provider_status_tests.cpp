@@ -1,0 +1,551 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../support/credential_key_fixture.hpp"
+#include "../twitch_001/flows.hpp"
+#include "assembly_fixture.hpp"
+#include "program/intake.hpp"
+#include <QUrlQuery>
+#include <iostream>
+
+using namespace assembly;
+using namespace subathon::server;
+namespace p = pg::provider;
+namespace ws978 = websocket_client;
+namespace tt = twitch_test;
+using T = twitch_eventsub_session::GapReason;
+using A = streamelements_astro_session::GapReason;
+using Consent = ConnectorConsent;
+using Conn = ConnectorConnection;
+using Gap = ConnectorGap;
+using Installation = ConnectorInstallation;
+
+void open978(AssemblyRig &, p::Reader, bool);
+int runHost978(int, char **);
+QJsonObject example978(QString);
+QByteArray read978(QString);
+
+namespace {
+auto file978(bool tw = true, bool se = true) {
+    auto f = std::get<ServerFileConfiguration>(decode_server_file(read978(API_009A_SAMPLE)));
+    if (tw)
+        f.twitch_installation_callback_url = "https://example.test/cb";
+    if (se)
+        f.streamelements_channel_id = "room-1";
+    return f;
+}
+QJsonObject row(const p::Snapshot &s, int i = 0) {
+    auto reply = p::project(file978(), s);
+    return QJsonDocument::fromJson(bytes_of(reply.body))
+        .object()["providers"]
+        .toArray()
+        .at(i)
+        .toObject();
+}
+QJsonArray both{"bits:read", "channel:read:subscriptions"};
+struct Consoles : AssemblyRig {
+    QTemporaryDir keys{QStringLiteral(API_009A_KEY_PARENT "/keys-XXXXXX")};
+    tt::Harness script;
+    bool hold = false;
+    std::unique_ptr<pg::ProviderConsoles> consoles;
+    std::atomic<int> calls{}, sends{}, tick{};
+    const std::string user = std::string(9, '7'), loginMarker = std::string(9, 'l'),
+                      scope = std::string(9, 's'), jwt = std::string(24, 'x');
+    struct Lane {
+        std::function<void(ws978::Event)> receive;
+        std::function<void()> retry;
+        std::atomic<QObject *> port{};
+        std::atomic<uint64_t> id{};
+        void invoke(std::function<void()> f) {
+            if (port.load()->thread() == QThread::currentThread())
+                f();
+            else
+                QMetaObject::invokeMethod(port.load(), f, Qt::BlockingQueuedConnection);
+        }
+        void lose() {
+            invoke([&] { receive(ws978::Closed{id.load(), {}}); });
+        }
+        void resume() {
+            invoke([&] {
+                auto wake = retry;
+                wake();
+            });
+        }
+    } tw, se;
+    struct Socket : QObject, ws978::Port {
+        Consoles &r;
+        Lane &lane;
+        Socket(Consoles &owner, Lane &l) : r(owner), lane(l) { lane.port = this; }
+        ~Socket() {
+            lane.port = nullptr;
+            lane.id = 0;
+        }
+        void execute(const ws978::Command &cmd) override {
+            ++r.sends;
+            if (auto o = std::get_if<ws978::Open>(&cmd)) {
+                lane.id = o->id;
+                if (&lane == &r.se && r.hold)
+                    return;
+                QTimer::singleShot(0, this, [this, id = o->id] {
+                    lane.receive(ws978::Opened{id});
+                    lane.receive(ws978::Text{
+                        id,
+                        &lane == &r.tw
+                            ? R"({"metadata":{"message_type":"session_welcome"},"payload":{"session":{"id":"room","keepalive_timeout_seconds":10}}})"
+                            : R"({"type":"welcome"})"});
+                });
+            } else if (auto send = std::get_if<ws978::Send>(&cmd)) {
+                auto nonce = QJsonDocument::fromJson(bytes_of(send->text))
+                                 .object()["nonce"]
+                                 .toString()
+                                 .toStdString();
+                QTimer::singleShot(0, this, [this, nonce, id = send->id] {
+                    lane.receive(ws978::Text{
+                        id, R"({"type":"response","nonce":")" + nonce +
+                                R"(","data":{"topic":"channel.tips","room":"room-1"}})"});
+                });
+            }
+        }
+    };
+    Lane &lane() { return QThread::currentThread() == qApp->thread() ? se : tw; }
+    explicit Consoles(bool twitch = true) {
+        open978(*this, [this] { return consoles ? consoles->providers() : p::Snapshot{}; }, twitch);
+        using namespace credential_test_support;
+        KeyFixture::write(QFile::encodeName(keys.filePath("key")));
+        auto other = blob(v::key_file);
+        other.back() ^= 1;
+        KeyFixture::write(QFile::encodeName(keys.filePath("wrong")), other);
+        using E = tt::Endpoint;
+        auto &http = script.http;
+        http.on_exchange = [&](const auto &request) {
+            ++calls;
+            if (tt::endpoint_of(request.url) == E::other) {
+                auto type = QJsonDocument::fromJson(bytes_of(request.form_body))
+                                .object()["type"]
+                                .toString()
+                                .toStdString();
+                script.http.reply(
+                    E::other, 202,
+                    R"({"data":[{"type":")" + type +
+                        R"(","version":"1","status":"enabled","transport":{"session_id":"room"}}]})");
+            }
+        };
+        http.reply(E::token, 200, R"({"access_token":"app-1"})");
+        http.reply(
+            E::validate, 200,
+            R"({"client_id":"cid-A","login":null,"scopes":[],"user_id":null,"expires_in":5011271})");
+        auto validate = [&](std::string scopes) {
+            http.reply(E::validate, 200,
+                       R"({"client_id":"cid-A","login":")" + loginMarker + R"(","scopes":)" +
+                           scopes + R"(,"user_id":")" + user + R"(","expires_in":5011271})");
+        };
+        auto full = R"(["bits:read","channel:read:subscriptions"])";
+        tt::link_ok(script, user, full, loginMarker);
+        validate("[\"" + scope + "\"]");
+        tt::link_ok(script, user, full, loginMarker);
+        validate(full);
+        resetConsole();
+    }
+    void drain() {
+        bool done = false;
+        consoles->stop([&] { done = true; });
+        if (!QTest::qWaitFor([&] { return done; }, 30000))
+            std::_Exit(90);
+    }
+    ~Consoles() {
+        drain();
+        consoles.reset();
+    }
+    void resetConsole() {
+        if (consoles) {
+            drain();
+            consoles.reset();
+        }
+        pg::ProviderIO io{
+            [this](auto sink) {
+                lane().receive = std::move(sink);
+                return std::make_unique<Socket>(*this, lane());
+            },
+            script.http,
+            [this] { return twitch_eventsub_session::Now{tick.load(), 1000 + tick.load()}; },
+            [this](auto, auto callback) { lane().retry = std::move(callback); }};
+        pg::Program::Bound bound{"I", run, *program->configuration(), *writer, {}, *program, db};
+        consoles =
+            std::make_unique<pg::ProviderConsoles>(bound, io, rule_chain_state::ChainStoreLimits{});
+    }
+    bool listen(QString key = "key") {
+        std::optional<pg::ConsoleReport> report;
+        consoles->listen({"--credential-key", keys.filePath(key)}, [&](auto r) { report = r; });
+        require(QTest::qWaitFor([&] { return report.has_value(); }, 10000), "listen");
+        if (report->state != pg::IntakeState::admitted)
+            return false;
+        return QTest::qWaitFor([&] { return consoles->status().loads > 0; }, 10000);
+    }
+    std::string client(QString name, std::string input = {}) {
+        QProcess child;
+        child.start(qApp->applicationFilePath(), {name, "--runtime-directory", run});
+        require(child.waitForStarted(), "client");
+        child.write(bytes_of(input));
+        child.closeWriteChannel();
+        require(QTest::qWaitFor([&] { return child.state() == QProcess::NotRunning; }, 30000) &&
+                    child.exitCode() == 0,
+                "command");
+        return child.readAllStandardOutput().toStdString();
+    }
+    bool linkUser(bool first = true) {
+        if (first &&
+            client("twitch-application", "cid-A\n" + std::string(20, 'z') + "\n") != "validated\n")
+            return false;
+        auto url = client("twitch-link");
+        QUrlQuery query(QUrl(QString::fromStdString(url.substr(11, url.size() - 12))));
+        auto state = query.queryItemValue("state").toStdString();
+        return client("twitch-complete",
+                      "https://example.test/privatecb?code=" + std::string(12, 'q') +
+                          "&state=" + state + "\n") == "linked: " + loginMarker + "\n";
+    }
+    QJsonObject statusOf(int i) {
+        auto reply = p::project(*program->configuration(), consoles->providers());
+        return QJsonDocument::fromJson(bytes_of(reply.body))
+            .object()["providers"]
+            .toArray()
+            .at(i)
+            .toObject();
+    }
+    bool connected() {
+        return QTest::qWaitFor(
+            [&] {
+                return statusOf(0)["health"] == "connected" && statusOf(1)["health"] == "connected";
+            },
+            10000);
+    }
+    bool connectBoth() {
+        return listen() && linkUser() && client("streamelements-jwt", jwt + "\n") == "stored\n" &&
+               startTimer() && connected();
+    }
+    void checkLinks(QJsonValue a, QJsonValue b, bool repeated) {
+        const auto before = read978(db), wal = read978(db + "-wal");
+        int requests = calls + sends;
+        auto loads = consoles->status().loads;
+        for (int j = 0; j < (repeated ? 50 : 1); ++j) {
+            auto snap = consoles->providers();
+            QCOMPARE(row(snap).value("linked"), a);
+            QCOMPARE(row(snap, 1).value("linked"), b);
+        }
+        QCOMPARE(calls + sends, requests);
+        QCOMPARE(consoles->status().loads, loads);
+        QVERIFY(read978(db) == before && read978(db + "-wal") == wal);
+    }
+};
+void lifecycle(bool repeat) {
+    Consoles r;
+    QJsonValue unknown(QJsonValue::Null);
+    r.checkLinks(unknown, unknown, repeat);
+    if (QTest::currentTestFailed())
+        return;
+    QVERIFY(r.listen());
+    r.checkLinks(false, false, repeat);
+    QVERIFY(r.linkUser());
+    QTRY_VERIFY(r.statusOf(0)["linked"] == true);
+    r.checkLinks(true, false, repeat);
+    QVERIFY(r.client("streamelements-jwt", r.jwt + "\n") == "stored\n");
+    QTRY_VERIFY(r.statusOf(1)["linked"] == true);
+    r.checkLinks(true, true, repeat);
+    if (repeat) {
+        QVERIFY(r.startTimer() && r.connected());
+        r.hold = true;
+        QVERIFY(r.client("streamelements-jwt", std::string(24, 'y') + "\n") == "stored\n");
+        QVERIFY(r.statusOf(1)["health"] != "connected");
+        QTRY_VERIFY(r.statusOf(1)["linked"] == true);
+        r.checkLinks(true, true, true);
+    }
+    r.tick = 3600000;
+    QTRY_VERIFY(r.statusOf(0)["linked"].isNull());
+    r.checkLinks(unknown, true, repeat);
+    QTRY_VERIFY(r.statusOf(0)["linked"] == false);
+    r.checkLinks(false, true, repeat);
+    r.resetConsole();
+    QVERIFY(r.listen("wrong"));
+    r.checkLinks(unknown, unknown, repeat);
+    r.resetConsole();
+    QVERIFY(r.listen());
+    r.checkLinks(false, true, repeat);
+}
+} // namespace
+class ProviderTests final : public QObject {
+    Q_OBJECT
+  private slots:
+    void P01() {
+        for (bool tw : {false, true})
+            for (bool se : {false, true}) {
+                auto expected = example978("unknown");
+                auto rows = expected["providers"].toArray();
+                for (int i = 0; i < 2; ++i) {
+                    auto obj = rows.at(i).toObject();
+                    obj["configured"] = i ? se : tw;
+                    rows[i] = obj;
+                }
+                expected["providers"] = rows;
+                auto reply = p::project(file978(tw, se), {});
+                QCOMPARE(reply.status, 200);
+                QCOMPARE(QJsonDocument::fromJson(bytes_of(reply.body)), QJsonDocument(expected));
+            }
+    }
+    void P02() {
+        p::Snapshot s;
+        for (auto [consent, value] : {std::pair<Consent, QJsonValue>{Consent::granted, true},
+                                      {Consent::missing, false},
+                                      {Consent::unknown, QJsonValue::Null}}) {
+            s.grant.consent = consent;
+            QCOMPARE(row(s)["linked"], value);
+        }
+    }
+    void P03() {
+        p::Snapshot s;
+        auto missing = [&](Consent c, bool bits, bool subs) {
+            s.grant = {c, Installation::validated, bits, subs, {}};
+            return row(s).value("missing_grants");
+        };
+        QCOMPARE(missing(Consent::granted, false, false), QJsonValue(QJsonArray{}));
+        QCOMPARE(missing(Consent::granted, true, false), QJsonValue(QJsonArray{"bits:read"}));
+        QCOMPARE(missing(Consent::granted, false, true),
+                 QJsonValue(QJsonArray{"channel:read:subscriptions"}));
+        QCOMPARE(missing(Consent::granted, true, true), QJsonValue(both));
+        QCOMPARE(missing(Consent::missing, true, true), QJsonValue(both));
+        QVERIFY(missing(Consent::unknown, true, true).isNull());
+    }
+    void P04() {
+        p::Snapshot s;
+        for (auto v : {std::optional<bool>{true}, {false}, {}}) {
+            s.token = v;
+            auto se = row(s, 1);
+            QCOMPARE(se["linked"], v ? QJsonValue(*v) : QJsonValue(QJsonValue::Null));
+            QVERIFY(se["missing_grants"].isNull());
+        }
+    }
+    void P05() {
+        p::Snapshot s;
+        s.grant.installation = Installation::validated;
+        for (auto [c, code] : {std::pair{Conn::unknown, "unknown"},
+                               {Conn::connecting, "connecting"},
+                               {Conn::connected, "connected"},
+                               {Conn::disconnected, "disconnected"}}) {
+            s.twitch.connection = c;
+            QCOMPARE(row(s)["health"].toString(), code);
+        }
+        s.grant.installation = Installation::unknown;
+        QCOMPARE(row(s)["health"].toString(), "disconnected");
+        s.twitch.connection = Conn::connected;
+        s.grant.installation = Installation::missing;
+        QCOMPARE(row(s)["health"].toString(), "setup_required");
+    }
+    void P06() {
+        tt::Harness h;
+        auto grant = h.auth->report(twitch::GrantRole::broadcaster);
+        p::Snapshot s;
+        s.grant.features = grant.capabilities.features;
+        s.twitch.features = twitch_eventsub_session::Session{}.report(grant).capabilities.features;
+        s.astro.features =
+            streamelements_astro_session::Session{}.report({true}).capabilities.features;
+        auto expected = example978("known")["providers"].toArray();
+        for (int i : {0, 1})
+            QCOMPARE(row(s, i)["capabilities"], expected.at(i).toObject()["capabilities"]);
+    }
+    void P07() {
+        p::Snapshot s;
+        s.twitch.connection = Conn::connected;
+        for (auto [gap, code] : {std::pair{Gap::unknown, "unknown"},
+                                 {Gap::none, "none"},
+                                 {Gap::open, "open"},
+                                 {Gap::unrecoverable, "unrecoverable"},
+                                 {Gap::recovered, "recovered"}}) {
+            s.twitch.gap = gap;
+            if (gap != Gap::none && gap != Gap::unknown)
+                s.twitch.records = {{T::closed, 1, 2}};
+            QCOMPARE(row(s)["gap"].toString(), code);
+        }
+    }
+    void P08() {
+        p::Snapshot s;
+        for (auto [n, count] :
+             {std::pair{0, "0"}, {1, "1"}, {16, "16"}, {17, "17"}, {256, "259"}}) {
+            auto &d = s.twitch;
+            d.gap = n ? Gap::unrecoverable : Gap::none;
+            d.dropped = n == 256 ? 3 : 0;
+            d.records.clear();
+            for (int i = 1; i <= n; ++i)
+                d.records.push_back({T::closed, i, i + 1});
+            auto out = row(s);
+            QCOMPARE(out["gap_count"].toString(), count);
+            auto list = out["recent_gaps"].toArray();
+            QCOMPARE(list.size(), std::min(n, 16));
+            for (int i = 0; i < list.size(); ++i)
+                QCOMPARE(list.at(i).toObject()["started_at_ms"].toString(), QString::number(n - i));
+        }
+        s.astro.gap = Gap::unrecoverable;
+        s.item_gaps = 2;
+        QCOMPARE(row(s, 1)["gap_count"].toString(), "2");
+        QCOMPARE(row(s, 1)["recent_gaps"], QJsonValue(QJsonArray{}));
+        s.astro.records = {{A::closed, {}, {}, true}};
+        ++s.item_gaps;
+        auto se = row(s, 1);
+        QCOMPARE(se["gap_count"].toString(), "3");
+        auto last = se["recent_gaps"].toArray().first().toObject();
+        QVERIFY(last["open"].toBool() && last["started_at_ms"].isNull() &&
+                last["ended_at_ms"].isNull());
+        s.astro_restart = true;
+        s.astro.dropped = 1;
+        s.astro.records.assign(256, {A::closed, 1, 2});
+        s.item_gaps = 258;
+        QCOMPARE(row(s, 1)["gap_count"].toString(), "259");
+    }
+    void P09() {
+        p::Snapshot s;
+        s.twitch.gap = s.astro.gap = Gap::unrecoverable;
+        auto reason = [&](int i) {
+            return row(s, i)["recent_gaps"].toArray().at(0).toObject()["reason"].toString();
+        };
+        for (auto [v, code] : {std::pair{T::closed, "closed"},
+                               {T::keepalive_expired, "keepalive_expired"},
+                               {T::welcome_expired, "welcome_expired"},
+                               {T::protocol_error, "protocol_error"},
+                               {T::revoked, "revoked"},
+                               {T::token_ended, "token_ended"},
+                               {T::create_failed, "create_failed"},
+                               {T::restart, "restart"}}) {
+            s.twitch.records = {{v, {}, 1}};
+            QCOMPARE(reason(0), code);
+        }
+        for (auto [v, code] : {std::pair{A::closed, "closed"},
+                               {A::deadline, "deadline"},
+                               {A::reconnect_rejected, "reconnect_rejected"},
+                               {A::handoff_lost, "handoff_lost"},
+                               {A::restart, "restart"}}) {
+            s.astro.records = {{v, {}, 1}};
+            s.astro_restart = v == A::restart;
+            s.item_gaps = s.astro_restart ? 0 : 1;
+            QCOMPARE(reason(1), code);
+        }
+    }
+    void P10() {
+        p::Snapshot s;
+        s.grant = {Consent::missing, Installation::missing, true, true, {}};
+        s.token = false;
+        s.twitch.gap = s.astro.gap = Gap::unrecoverable;
+        s.twitch.dropped = s.item_gaps = UINT64_MAX - 256;
+        s.twitch.records.assign(256, {T::keepalive_expired, INT64_MIN, INT64_MIN});
+        s.astro.records.assign(256, {A::reconnect_rejected, INT64_MIN, INT64_MIN});
+        for (int i = 0; i < 9; ++i)
+            s.grant.features[ConnectorFeature(i)] = s.astro.features[ConnectorFeature(i)] =
+                ConnectorSupport::unsupported;
+        auto reply = p::project(file978(), s);
+        QCOMPARE(reply.status, 200);
+        qInfo("Maximum provider reply: %zu bytes", reply.body.size());
+        QVERIFY(reply.body.size() < 65536);
+    }
+    void C01() { lifecycle(false); }
+    void C02() {
+        Consoles r;
+        QCOMPARE(r.statusOf(0)["health"].toString(), "unknown");
+        QVERIFY(r.connectBoth());
+        QCOMPARE(r.statusOf(0)["missing_grants"], QJsonValue(QJsonArray{}));
+        r.tick = 3600000;
+        QTRY_VERIFY(r.statusOf(0)["linked"].isNull());
+        QTRY_VERIFY(r.statusOf(0)["linked"] == false);
+        QCOMPARE(r.statusOf(0)["missing_grants"], QJsonValue(both));
+        QVERIFY(r.linkUser(false) && r.connected());
+        QCOMPARE(r.statusOf(0)["gap"].toString(), "unrecoverable");
+        QCOMPARE(r.statusOf(0)["recent_gaps"].toArray().at(0).toObject()["reason"].toString(),
+                 "restart");
+    }
+    void C03() {
+        Consoles r(false);
+        QVERIFY(r.statusOf(1)["linked"].isNull() && r.listen());
+        QVERIFY(r.statusOf(1)["linked"] == false);
+        QVERIFY(r.client("streamelements-jwt", r.jwt + "\n") == "stored\n" && r.startTimer());
+        QTRY_VERIFY(r.statusOf(1)["health"] == "connected");
+        QVERIFY(r.statusOf(1)["linked"] == true);
+        r.hold = true;
+        QVERIFY(r.client("streamelements-jwt", std::string(24, 'y') + "\n") == "stored\n");
+        QVERIFY(r.statusOf(1)["health"] != "connected");
+        QTRY_VERIFY(r.statusOf(1)["linked"] == true);
+        QVERIFY(r.statusOf(1)["health"] != "connected");
+        r.resetConsole();
+        QVERIFY(r.listen("wrong") && r.statusOf(1)["linked"].isNull());
+    }
+    void C04() {
+        Consoles r(false);
+        QVERIFY(!r.listen("missing"));
+        for (int i : {0, 1}) {
+            QVERIFY(r.statusOf(i)["linked"].isNull());
+            QCOMPARE(r.statusOf(i)["health"].toString(), "unknown");
+        }
+        r.resetConsole();
+        QVERIFY(r.listen());
+        QVERIFY(r.statusOf(0)["linked"].isNull() && r.statusOf(1)["linked"] == false);
+        QCOMPARE(r.statusOf(1)["health"].toString(), "setup_required");
+    }
+    void C05() {
+        Consoles r;
+        QCOMPARE(r.statusOf(0)["health"].toString(), "unknown");
+        QVERIFY(r.connectBoth());
+        r.tw.lose();
+        r.se.lose();
+        QTRY_VERIFY(r.statusOf(0)["health"] == "disconnected" &&
+                    r.statusOf(1)["health"] == "disconnected");
+        r.tick = 2000;
+        r.tw.resume();
+        r.se.resume();
+        QVERIFY(r.connected());
+        for (int i : {0, 1}) {
+            auto o = r.statusOf(i);
+            QCOMPARE(o["gap"].toString(), "unrecoverable");
+            QCOMPARE(o["gap_count"].toString(), "1");
+            auto gaps = o["recent_gaps"].toArray();
+            QCOMPARE(gaps.size(), 1);
+            QCOMPARE(gaps.at(0).toObject()["open"], QJsonValue(false));
+        }
+    }
+    void C06() { lifecycle(true); }
+    void C07() {
+        Consoles r;
+        QVERIFY(r.listen() && r.linkUser());
+        r.drain();
+        for (int i : {0, 1}) {
+            QCOMPARE(r.statusOf(i)["health"].toString(), "unknown");
+            QVERIFY(r.statusOf(i)["linked"].isNull());
+        }
+    }
+    void H06() {
+        Consoles r;
+        QVERIFY(r.listen() && r.linkUser() &&
+                r.client("streamelements-jwt", r.jwt + "\n") == "stored\n");
+        auto check = [&] {
+            for (auto path : {"/api/v1/providers/status", "/api/v1/setup/status"}) {
+                auto reply = r.wire(request("GET", path, r.auth()));
+                QVERIFY(reply.bytes == ok_reply(payload(reply)));
+                for (auto marker : {r.jwt, r.user, r.scope, r.loginMarker, std::string("privatecb"),
+                                    std::string("room-1"), r.token}) {
+                    QVERIFY(reply.bytes.find(marker) == std::string::npos);
+                    for (auto &line : messages())
+                        QVERIFY(line.find(marker) == std::string::npos);
+                }
+            }
+        };
+        check();
+        if (QTest::currentTestFailed())
+            return;
+        r.tick = 3600000;
+        QTRY_VERIFY(r.statusOf(0)["linked"] == false);
+        check();
+    }
+};
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    auto args = app.arguments().mid(1);
+    if (args.contains("--runtime-directory"))
+        return std::get<std::optional<int>>(pg::provider_client(args, STDIN_FILENO, std::cout))
+            .value_or(2);
+    if (args.value(0).startsWith("H") && args.value(0) != "H06")
+        return runHost978(argc, argv);
+    ProviderTests tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+#include "provider_status_tests.moc"
