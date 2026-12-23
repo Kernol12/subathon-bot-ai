@@ -2,6 +2,8 @@
 #pragma once
 #include "credit_fixture.hpp"
 #include <algorithm>
+#include <subathon/server/sqlite_contributions.hpp>
+#include <subathon/server/sqlite_receipts.hpp>
 
 namespace subathon::server::program {
 struct ReviewFixture {
@@ -55,7 +57,7 @@ inline QByteArray goals(int count = 3, int last = 4) {
 
 struct Review : rc::Reviewer {
     Credit &c;
-    rc::Request q{{ApplicationPrincipalKind::account, "I", "B"}, {{1}, {1}}, I::accept};
+    rc::Request q{{ApplicationPrincipalKind::account, "I", "B"}, {{0}, {1}}, I::accept};
     std::optional<rc::Check> deny;
     std::string revision = "one";
     Checks checks;
@@ -84,9 +86,18 @@ struct Review : rc::Reviewer {
         }
         return {deny == step ? rc::Access::denied : rc::Access::permit, revision};
     }
+    // Contributions start at zero and receipts at one. A correction can consume only a receipt.
+    void checkPair(rc::Selector pair) {
+        require(c.r.inspect("SELECT contribution_id,receipt_id FROM subathon_rule_intake "
+                            "ORDER BY receipt_id DESC LIMIT 1") ==
+                    SqlRows{{encode_contribution_id(pair.cid),
+                             encode_receipt_uint64(pair.receipt.value)}},
+                "expected original pair in custody");
+    }
     void held(Cheer &lane, int bits = 250) {
         c.manual(true);
         lane.ready(1, bits, 3);
+        checkPair(q.subject);
         require(c.enter().status == rs::ChainRefusal::none, "started host");
     }
     rc::Preview call() {
@@ -349,6 +360,7 @@ inline void access(QByteArray tag) {
     if (tag == "G_author") {
         c.manual(true);
         missingAuthor(lane, true);
+        review.checkPair(review.q.subject);
         c.enter();
         review.refuseSelection();
         return;
@@ -435,6 +447,7 @@ inline void selection(QByteArray tag) {
     Review review(c);
     if (tag == "I_live" || tag == "I_claimed") {
         lane.ready();
+        review.checkPair(review.q.subject);
         c.enter();
         if (tag == "I_claimed")
             require(c.turn(Outcome::committed) && c.r.count("subathon_app_claims") == 1,
@@ -443,10 +456,12 @@ inline void selection(QByteArray tag) {
         review.held(lane);
         if (tag == "I_receipt" || tag == "I_cid") {
             lane.ready(2, 250, 3);
+            const rc::Selector other{{1}, {2}};
+            review.checkPair(other);
             if (tag == "I_receipt")
-                review.q.subject.receipt = {2};
+                review.q.subject.receipt = other.receipt;
             else
-                review.q.subject.cid = {2};
+                review.q.subject.cid = other.cid;
         } else if (tag == "I_installation")
             review.q.account.installation_ref = "other";
         else if (tag == "I_rejected")
@@ -495,14 +510,16 @@ inline void clock(QByteArray tag) {
     Cheer lane(c, true);
     Review review(c);
     review.held(lane);
+    c.manual(false);
     if (tag == "L_sample") {
+        require(c.r.inspect("SELECT phase FROM subathon_rule_intake") == SqlRows{{3}},
+                "resuming the timer leaves the contribution held");
         require(bool(c.r.wake), "armed before failing sample");
         c.r.qualified = false;
         review.expect(S::unavailable);
         require(c.r.program->unavailable() == Off::unqualified && !c.r.wake, "unqualified latch");
         return;
     }
-    c.manual(false);
     int id = 2;
     if (tag == "L_after_credit") {
         lane.ready(id++);

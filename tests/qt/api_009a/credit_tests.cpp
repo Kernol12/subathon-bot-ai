@@ -322,7 +322,8 @@ class CreditTests final : public QObject {
                 held.ready(1, 250, 3);
                 c.enter();
                 preview::Review review(c);
-                review.q.subject = {{2}, {3}};
+                review.q.subject = {{1}, {3}};
+                review.checkPair(review.q.subject);
                 preview::timeAward(review.award(), 5000, 2000, 3000, 0);
                 return;
             }
