@@ -35,5 +35,12 @@ struct Snapshot {
     bool astro_restart{};
 };
 using Reader = std::function<Snapshot()>;
+struct Links {
+    std::optional<bool> twitch, astro;
+};
+Links links(const ServerFileConfiguration &, const Snapshot &);
+inline const char *boolean(std::optional<bool> value) {
+    return !value ? "null" : *value ? "true" : "false";
+}
 api_negotiation::Reply project(const ServerFileConfiguration &, const Snapshot &);
 } // namespace subathon::server::program::provider

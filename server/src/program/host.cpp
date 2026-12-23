@@ -56,9 +56,11 @@ constexpr std::string_view setup_capability = "api.setup-status.v1";
 constexpr std::string_view setup_target = "/api/v1/setup/status";
 constexpr std::string_view trial_capability = "api.setup-trial.v1";
 constexpr std::string_view trial_target = "/api/v1/setup/trial";
+constexpr std::string_view provider_capability = "api.provider-status.v1";
+constexpr std::string_view provider_target = "/api/v1/providers/status";
 // All GETs precede POSTs on the transport. The timer dispatcher retains local indices 0–2.
-constexpr std::uint32_t progress_index = 1, setup_index = 2, start_index = 3, pause_index = 4,
-                        trial_index = 5;
+constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3, start_index = 4,
+                        pause_index = 5, trial_index = 6;
 constexpr std::string_view timer_state_target = "/api/v1/timer";
 constexpr std::string_view timer_start_target = "/api/v1/timer/start";
 constexpr std::string_view timer_pause_target = "/api/v1/timer/manual-pause";
@@ -115,7 +117,7 @@ std::optional<auth_body::BodyCause> check_trial(std::span<const std::byte> body)
     return trial_body(body, bits);
 }
 
-// Timer, milestone progress, setup status, trials and self-logout. Other commands, including
+// Timer, milestones, setup, providers, trials and self-logout. Other commands, including
 // internal POST paths and /api-host/ws (Q5 = A, 1467.3), still end without a reply. One timer
 // command: a forwarded unit resolves the session again and checks the route's permission in its
 // own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
@@ -131,6 +133,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     session_clock::HostClock *clock = nullptr;    // the units' execution clock
     CurrentSessionClock *session_clock = nullptr; // TimerPorts' session clock
     SqliteReader *reader = nullptr;
+    provider::Reader providers;
     const std::vector<std::string> *advertised = nullptr;
     sp::Policy *policy = nullptr;
     sp::Pin pin;
@@ -219,7 +222,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                     if (route == progress_index)
                         return milestone::current_use(session, actor, file->milestones.track_ref);
                     const auto access = setup_owner(session, actor);
-                    if (access != milestone::Access::permit || route == trial_index)
+                    if (access != milestone::Access::permit || route != setup_index)
                         return access;
                     return setup_facts(session, lookup, *now, file->timer.timer_ref, result.facts);
                 });
@@ -231,21 +234,32 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
             const auto reply = milestone::complete(
                 work, result.access, policy && policy->is_current(pin),
                 [this, route] {
-                    const auto capability = route == trial_index   ? trial_capability
-                                            : route == setup_index ? setup_capability
-                                                                   : progress_capability;
+                    const auto capability = route == provider_index ? provider_capability
+                                            : route == trial_index  ? trial_capability
+                                            : route == setup_index  ? setup_capability
+                                                                    : progress_capability;
                     return std::ranges::find(*advertised, capability) != advertised->end();
                 },
                 [this, route, bits, facts = result.facts] {
                     if (route == trial_index)
                         return setup::trial(*file, bits);
                     const auto reason = program->unavailable();
-                    if (route == setup_index) {
-                        std::optional<std::int64_t> utc;
-                        if ((!reason || *reason == detail::LiveUnavailable::not_started) &&
-                            !facts.started && file->timer.config.hard_end_utc_ms)
-                            utc = program->sample_utc_ms();
-                        return setup::project(*file, facts, reason, utc);
+                    if (route == setup_index || route == provider_index) {
+                        if (reason && *reason != detail::LiveUnavailable::not_started)
+                            return public_reply::failure(503, "unavailable");
+                        try {
+                            const auto snapshot = providers ? providers() : provider::Snapshot{};
+                            if (route == provider_index)
+                                return provider::project(*file, snapshot);
+                            auto observed = facts;
+                            observed.links = provider::links(*file, snapshot);
+                            std::optional<std::int64_t> utc;
+                            if (!facts.started && file->timer.config.hard_end_utc_ms)
+                                utc = program->sample_utc_ms();
+                            return setup::project(*file, observed, reason, utc);
+                        } catch (const std::bad_alloc &) {
+                            return public_reply::failure(503, "unavailable");
+                        }
                     }
                     if (!reader || reason)
                         return public_reply::failure(503, "unavailable");
@@ -288,7 +302,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
             body = std::move(input->body);
         }
     } else if (auto get = protected_route::decode_command(view.bytes)) {
-        if (get->route == progress_index || get->route == setup_index)
+        if (get->route == progress_index || get->route == setup_index ||
+            get->route == provider_index)
             return read(std::move(handle), std::move(*get));
         if (get->route == std::uint32_t(tl::Route::state))
             command = std::move(*get);
@@ -569,8 +584,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
 
     std::vector<std::string_view> enabled;
     if (d.edge)
-        enabled = {progress_capability, tl::capability,   owner_setup_capability,
-                   login_capability,    setup_capability, trial_capability};
+        enabled = {progress_capability, tl::capability,   owner_setup_capability, login_capability,
+                   setup_capability,    trial_capability, provider_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -596,7 +611,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         protected_post::Composition composition;
         composition.base.commands = {{std::string(timer_state_target), false},
                                      {std::string(progress_target), false},
-                                     {std::string(setup_target), false}};
+                                     {std::string(setup_target), false},
+                                     {std::string(provider_target), false}};
         composition.posts = {{std::string(timer_start_target), false, nullptr},
                              {std::string(timer_pause_target), false, nullptr},
                              {std::string(trial_target), false, check_trial}};
@@ -651,6 +667,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     auto timer = std::make_unique<TimerDispatcher>();
     timer->program = &bound.program;
     timer->reader = i.reader.get();
+    timer->providers = d.providers;
     timer->advertised = &i.advertised;
     timer->file = &bound.configuration;
     timer->session_clock = i.grant_clock.get();
