@@ -155,6 +155,716 @@
       }
     },
     {
+      "id": "guided.absent",
+      "description": "Guided setup, absent.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This server does not offer setup status."},
+        "de": {"text": "Dieser Server bietet keinen Einrichtungsstatus an."}
+      }
+    },
+    {
+      "id": "guided.address",
+      "description": "Guided setup, address.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The public address is set on the server. This app does not show it."},
+        "de": {"text": "Die öffentliche Adresse ist auf dem Server festgelegt. Diese App zeigt sie nicht an."}
+      }
+    },
+    {
+      "id": "guided.after",
+      "description": "Guided setup, after.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time after the trial"},
+        "de": {"text": "Zeit nach dem Test"}
+      }
+    },
+    {
+      "id": "guided.bad_bits",
+      "description": "Guided setup, bad bits.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter 1 to 1000000 Bits using digits only, without leading zeros."},
+        "de": {"text": "Geben Sie 1 bis 1000000 Bits ein. Verwenden Sie nur Ziffern ohne führende Nullen."}
+      }
+    },
+    {
+      "id": "guided.bits",
+      "description": "Guided setup, bits.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Bits"},
+        "de": {"text": "Bits"}
+      }
+    },
+    {
+      "id": "guided.blockers",
+      "description": "Guided setup, blockers.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Start blockers"},
+        "de": {"text": "Starthindernisse"}
+      }
+    },
+    {
+      "id": "guided.change",
+      "description": "Guided setup, change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time change after the cap"},
+        "de": {"text": "Zeitänderung nach Begrenzung"}
+      }
+    },
+    {
+      "id": "guided.check",
+      "description": "Guided setup, check.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check each connection in the provider panel."},
+        "de": {"text": "Prüfen Sie jede Verbindung in der Anbieterübersicht."}
+      }
+    },
+    {
+      "id": "guided.checking",
+      "description": "Guided setup, checking.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Guided setup · Checking setup…"},
+        "de": {"text": "Geführte Einrichtung · Einrichtung wird geprüft…"}
+      }
+    },
+    {
+      "id": "guided.clear",
+      "description": "Guided setup, clear.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No blockers reported. The server checks again when you start."},
+        "de": {"text": "Keine Hindernisse gemeldet. Der Server prüft beim Start erneut."}
+      }
+    },
+    {
+      "id": "guided.console",
+      "description": "Guided setup, console.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Set up in the server console"},
+        "de": {"text": "In der Serverkonsole einrichten"}
+      }
+    },
+    {
+      "id": "guided.conversion",
+      "description": "Guided setup, conversion.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Currency conversion is not available yet."},
+        "de": {"text": "Währungsumrechnung ist noch nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.currency",
+      "description": "Guided setup, currency.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reporting currency"},
+        "de": {"text": "Berichtswährung"}
+      }
+    },
+    {
+      "id": "guided.deadline",
+      "description": "Guided setup, deadline.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The hard end has been reached. Before the first Start you can change it in the server file."},
+        "de": {"text": "Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern."}
+      }
+    },
+    {
+      "id": "guided.definitions",
+      "description": "Guided setup, definitions.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Rule definitions"},
+        "de": {"text": "Regeldefinitionen"}
+      }
+    },
+    {
+      "id": "guided.denied",
+      "description": "Guided setup, denied.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup status is restricted to the signed-in owner."},
+        "de": {"text": "Nur der angemeldete Inhaber darf den Einrichtungsstatus sehen."}
+      }
+    },
+    {
+      "id": "guided.disabled",
+      "description": "Guided setup, disabled.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check the timer below. Start is not available right now."},
+        "de": {"text": "Prüfen Sie unten den Timer. Start ist momentan nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.done",
+      "description": "Guided setup, done.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Done"},
+        "de": {"text": "Erledigt"}
+      }
+    },
+    {
+      "id": "guided.excludes",
+      "description": "Guided setup, excludes.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The trial excludes other events, live state including the hard end, permissions, milestones and providers."},
+        "de": {"text": "Der Test berücksichtigt keine anderen Ereignisse, keinen Livezustand einschließlich des festen Endes, keine Berechtigungen, Meilensteine oder Anbieter."}
+      }
+    },
+    {
+      "id": "guided.file",
+      "description": "Guided setup, file.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Set in the server file."},
+        "de": {"text": "In der Serverdatei festgelegt."}
+      }
+    },
+    {
+      "id": "guided.file_help",
+      "description": "Guided setup, file help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."},
+        "de": {"text": "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel."}
+      }
+    },
+    {
+      "id": "guided.hide",
+      "description": "Guided setup, hide.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Hide setup"},
+        "de": {"text": "Einrichtung ausblenden"}
+      }
+    },
+    {
+      "id": "guided.initial",
+      "description": "Guided setup, initial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Initial time"},
+        "de": {"text": "Anfangszeit"}
+      }
+    },
+    {
+      "id": "guided.invalid",
+      "description": "Guided setup, invalid.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server sent an invalid setup status."},
+        "de": {"text": "Der Server hat einen ungültigen Einrichtungsstatus gesendet."}
+      }
+    },
+    {
+      "id": "guided.jump",
+      "description": "Guided setup, jump.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Show console steps"},
+        "de": {"text": "Konsolenanleitung anzeigen"}
+      }
+    },
+    {
+      "id": "guided.language",
+      "description": "Guided setup, language.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup language"},
+        "de": {"text": "Sprache der Einrichtung"}
+      }
+    },
+    {
+      "id": "guided.later",
+      "description": "Guided setup, later.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not available yet"},
+        "de": {"text": "Noch nicht verfügbar"}
+      }
+    },
+    {
+      "id": "guided.limit_reached",
+      "description": "Guided setup, limit reached.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial only · A simulation limit was reached."},
+        "de": {"text": "Nur ein Test · Ein Simulationslimit wurde erreicht."}
+      }
+    },
+    {
+      "id": "guided.limited",
+      "description": "Guided setup, limited.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time limited by the cap"},
+        "de": {"text": "Zeit durch Höchstzeit begrenzt"}
+      }
+    },
+    {
+      "id": "guided.link",
+      "description": "Guided setup, link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Use the server console to link Twitch and enter the StreamElements token."},
+        "de": {"text": "Verknüpfen Sie Twitch in der Serverkonsole und geben Sie dort das StreamElements-Token ein."}
+      }
+    },
+    {
+      "id": "guided.local",
+      "description": "Guided setup, local.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The language selector changes this desktop only."},
+        "de": {"text": "Die Sprachauswahl gilt nur für diese Desktop-App."}
+      }
+    },
+    {
+      "id": "guided.lock",
+      "description": "Guided setup, lock.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You can change the server file only before the timer first starts. Stop the server before editing, then restart it to load changes. After the first Start, leave the file unchanged."},
+        "de": {"text": "Sie können die Serverdatei nur vor dem ersten Timerstart ändern. Halten Sie den Server vor dem Bearbeiten an und starten Sie ihn danach neu, um die Änderungen zu laden. Lassen Sie die Datei nach dem ersten Start unverändert."}
+      }
+    },
+    {
+      "id": "guided.matched",
+      "description": "Guided setup, matched.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Matched rules"},
+        "de": {"text": "Zutreffende Regeln"}
+      }
+    },
+    {
+      "id": "guided.maximum",
+      "description": "Guided setup, maximum.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Maximum time"},
+        "de": {"text": "Höchstzeit"}
+      }
+    },
+    {
+      "id": "guided.missing_fact",
+      "description": "Guided setup, missing fact.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial only · A rule needs information this cheer does not provide."},
+        "de": {"text": "Nur ein Test · Eine Regel benötigt Informationen, die dieser Cheer nicht liefert."}
+      }
+    },
+    {
+      "id": "guided.no_guide",
+      "description": "Guided setup, no guide.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Console steps are unavailable. Check provider status below."},
+        "de": {"text": "Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie unten den Anbieterstatus."}
+      }
+    },
+    {
+      "id": "guided.no_timer",
+      "description": "Guided setup, no timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer controls are unavailable."},
+        "de": {"text": "Die Timersteuerung ist nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.no_trial",
+      "description": "Guided setup, no trial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A trial cheer is not available yet on this server."},
+        "de": {"text": "Auf diesem Server ist ein Test-Cheer noch nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.open",
+      "description": "Guided setup, open.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Open"},
+        "de": {"text": "Offen"}
+      }
+    },
+    {
+      "id": "guided.overlay",
+      "description": "Guided setup, overlay.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The overlay uses separate timer and progress links."},
+        "de": {"text": "Das Overlay verwendet separate Links für Timer und Fortschritt."}
+      }
+    },
+    {
+      "id": "guided.owner",
+      "description": "Guided setup, owner.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Owner account"},
+        "de": {"text": "Inhaberkonto"}
+      }
+    },
+    {
+      "id": "guided.permission",
+      "description": "Guided setup, permission.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server does not allow this account to start the timer. This app cannot change that."},
+        "de": {"text": "Der Server erlaubt diesem Konto nicht, den Timer zu starten. Diese App kann das nicht ändern."}
+      }
+    },
+    {
+      "id": "guided.refused",
+      "description": "Guided setup, refused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server refused the trial Bits value."},
+        "de": {"text": "Der Server hat die Anzahl der Bits für den Test abgelehnt."}
+      }
+    },
+    {
+      "id": "guided.reminders",
+      "description": "Guided setup, reminders.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Open steps are reminders. See Start blockers for the server’s latest check."},
+        "de": {"text": "Offene Schritte dienen als Erinnerung. Unter „Starthindernisse“ sehen Sie die letzte Prüfung des Servers."}
+      }
+    },
+    {
+      "id": "guided.result",
+      "description": "Guided setup, result.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial result · No live changes"},
+        "de": {"text": "Testergebnis · Keine Änderungen am Livebetrieb"}
+      }
+    },
+    {
+      "id": "guided.resume",
+      "description": "Guided setup, resume.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "To continue later, reconnect to this server and sign in. The server checks your setup again. Trial results are not saved."},
+        "de": {"text": "Um später fortzufahren, verbinden Sie sich erneut mit diesem Server und melden Sie sich an. Der Server prüft Ihre Einrichtung erneut. Testergebnisse werden nicht gespeichert."}
+      }
+    },
+    {
+      "id": "guided.rules",
+      "description": "Guided setup, rules.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Rules"},
+        "de": {"text": "Regeln"}
+      }
+    },
+    {
+      "id": "guided.run",
+      "description": "Guided setup, run.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Run trial"},
+        "de": {"text": "Test starten"}
+      }
+    },
+    {
+      "id": "guided.running",
+      "description": "Guided setup, running.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Running trial…"},
+        "de": {"text": "Test läuft…"}
+      }
+    },
+    {
+      "id": "guided.scene",
+      "description": "Guided setup, scene.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Scene publication"},
+        "de": {"text": "Szenenveröffentlichung"}
+      }
+    },
+    {
+      "id": "guided.score",
+      "description": "Guided setup, score.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Score change (points)"},
+        "de": {"text": "Änderung des Punktestands (Punkte)"}
+      }
+    },
+    {
+      "id": "guided.services",
+      "description": "Guided setup, services.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Services"},
+        "de": {"text": "Dienste"}
+      }
+    },
+    {
+      "id": "guided.show",
+      "description": "Guided setup, show.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Show setup"},
+        "de": {"text": "Einrichtung anzeigen"}
+      }
+    },
+    {
+      "id": "guided.signed_in",
+      "description": "Guided setup, signed in.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You are signed in as the owner."},
+        "de": {"text": "Sie sind als Inhaber angemeldet."}
+      }
+    },
+    {
+      "id": "guided.simulation",
+      "description": "Guided setup, simulation.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Full simulation"},
+        "de": {"text": "Vollständige Simulation"}
+      }
+    },
+    {
+      "id": "guided.start",
+      "description": "Guided setup, start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Review the open steps. When you are ready, choose Start in the timer below."},
+        "de": {"text": "Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie unten beim Timer „Start“."}
+      }
+    },
+    {
+      "id": "guided.started",
+      "description": "Guided setup, started.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Guided setup · The timer has already started"},
+        "de": {"text": "Geführte Einrichtung · Der Timer wurde bereits gestartet"}
+      }
+    },
+    {
+      "id": "guided.synthetic",
+      "description": "Guided setup, synthetic.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."},
+        "de": {"text": "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."}
+      }
+    },
+    {
+      "id": "guided.targets",
+      "description": "Guided setup, targets.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Targets"},
+        "de": {"text": "Ziele"}
+      }
+    },
+    {
+      "id": "guided.timer",
+      "description": "Guided setup, timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer settings"},
+        "de": {"text": "Timer-Einstellungen"}
+      }
+    },
+    {
+      "id": "guided.title",
+      "description": "Guided setup, title.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Guided setup"},
+        "de": {"text": "Geführte Einrichtung"}
+      }
+    },
+    {
+      "id": "guided.token",
+      "description": "Guided setup, token.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A stored token does not confirm a connection."},
+        "de": {"text": "Ein gespeichertes Token bestätigt keine Verbindung."}
+      }
+    },
+    {
+      "id": "guided.trial",
+      "description": "Guided setup, trial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial only · Twitch cheer"},
+        "de": {"text": "Nur ein Test · Twitch-Cheer"}
+      }
+    },
+    {
+      "id": "guided.trial_denied",
+      "description": "Guided setup, trial denied.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trials are restricted to the signed-in owner."},
+        "de": {"text": "Nur der angemeldete Inhaber darf Tests durchführen."}
+      }
+    },
+    {
+      "id": "guided.trial_invalid",
+      "description": "Guided setup, trial invalid.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server sent an invalid trial result."},
+        "de": {"text": "Der Server hat ein ungültiges Testergebnis gesendet."}
+      }
+    },
+    {
+      "id": "guided.trial_unavailable",
+      "description": "Guided setup, trial unavailable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trials are temporarily unavailable."},
+        "de": {"text": "Tests sind vorübergehend nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.unavailable",
+      "description": "Guided setup, unavailable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Setup status is temporarily unavailable."},
+        "de": {"text": "Der Einrichtungsstatus ist vorübergehend nicht verfügbar."}
+      }
+    },
+    {
+      "id": "guided.unlimited",
+      "description": "Guided setup, unlimited.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No limit"},
+        "de": {"text": "Keine Begrenzung"}
+      }
+    },
+    {
+      "id": "guided.unsupported_rule",
+      "description": "Guided setup, unsupported rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trial only · A rule could not be simulated."},
+        "de": {"text": "Nur ein Test · Eine Regel konnte nicht simuliert werden."}
+      }
+    },
+    {
+      "id": "guided.url",
+      "description": "Guided setup, url.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Public URL"},
+        "de": {"text": "Öffentliche URL"}
+      }
+    },
+    {
+      "id": "guided.zone",
+      "description": "Guided setup, zone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time zone"},
+        "de": {"text": "Zeitzone"}
+      }
+    },
+    {
       "id": "login.action.sign_in",
       "description": "Submit the local sign-in form.",
       "parameters": {},

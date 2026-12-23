@@ -10,6 +10,7 @@ Window {
     property var connection: desktop ? desktop.connection : null
     property var login: desktop ? desktop.login : null
     property var milestoneView: null
+    property var guidedSetup: null
     property var providerStatus: null
     property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
@@ -31,12 +32,14 @@ Window {
     minimumHeight: 360
 
     ScrollView {
+        id: scroll
         anchors.fill: parent
         anchors.margins: 20
         contentWidth: availableWidth
 
         Column {
             width: parent.width
+            id: panels
             spacing: 16
 
             Row {
@@ -67,7 +70,39 @@ Window {
                 login: window.login
                 ownerSetup: window.ownerSetup
             }
+            GuidedSetup {
+                id: setup
+                width: parent.width
+                model: window.guidedSetup
+                timerVisible: timer.visible
+                canStart: !!window.timerView?.canStart
+                providerFacts: providers.hasFacts
+                guide: providers.guide
+                onShowGuide: {
+                    panels.forceLayout()
+                    const view = scroll.contentItem
+                    view.contentY = guide.mapToItem(view.contentItem, 0, 0).y
+                }
+            }
+            Column {
+                objectName: "setupBlockers"
+                visible: !timer.visible && setup.blockers.length > 0
+                width: parent.width
+                spacing: 8
+                Repeater {
+                    model: timer.visible ? [] : setup.blockers
+                    Label {
+                        required property string modelData
+                        width: setup.width
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        text: qsTrId(modelData)
+                    }
+                }
+            }
             TimerView {
+                id: timer
+                blockerIds: visible ? setup.blockers : []
                 model: window.timerView
             }
             MilestoneView {
@@ -76,6 +111,7 @@ Window {
             }
             ProviderView {
                 width: parent.width
+                id: providers
                 status: window.providerStatus
             }
         }

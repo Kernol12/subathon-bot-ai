@@ -108,6 +108,503 @@
         "text": "Reconnecting"
       }
     },
+    "guided.absent": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This server does not offer setup status."
+      }
+    },
+    "guided.address": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The public address is set on the server. This app does not show it."
+      }
+    },
+    "guided.after": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time after the trial"
+      }
+    },
+    "guided.bad_bits": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter 1 to 1000000 Bits using digits only, without leading zeros."
+      }
+    },
+    "guided.bits": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bits"
+      }
+    },
+    "guided.blockers": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Start blockers"
+      }
+    },
+    "guided.change": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time change after the cap"
+      }
+    },
+    "guided.check": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Check each connection in the provider panel."
+      }
+    },
+    "guided.checking": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Guided setup · Checking setup…"
+      }
+    },
+    "guided.clear": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No blockers reported. The server checks again when you start."
+      }
+    },
+    "guided.console": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Set up in the server console"
+      }
+    },
+    "guided.conversion": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Currency conversion is not available yet."
+      }
+    },
+    "guided.currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Reporting currency"
+      }
+    },
+    "guided.deadline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The hard end has been reached. Before the first Start you can change it in the server file."
+      }
+    },
+    "guided.definitions": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rule definitions"
+      }
+    },
+    "guided.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Setup status is restricted to the signed-in owner."
+      }
+    },
+    "guided.disabled": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Check the timer below. Start is not available right now."
+      }
+    },
+    "guided.done": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Done"
+      }
+    },
+    "guided.excludes": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The trial excludes other events, live state including the hard end, permissions, milestones and providers."
+      }
+    },
+    "guided.file": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Set in the server file."
+      }
+    },
+    "guided.file_help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."
+      }
+    },
+    "guided.hide": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Hide setup"
+      }
+    },
+    "guided.initial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Initial time"
+      }
+    },
+    "guided.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server sent an invalid setup status."
+      }
+    },
+    "guided.jump": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Show console steps"
+      }
+    },
+    "guided.language": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Setup language"
+      }
+    },
+    "guided.later": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Not available yet"
+      }
+    },
+    "guided.limit_reached": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Trial only · A simulation limit was reached."
+      }
+    },
+    "guided.limited": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time limited by the cap"
+      }
+    },
+    "guided.link": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Use the server console to link Twitch and enter the StreamElements token."
+      }
+    },
+    "guided.local": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The language selector changes this desktop only."
+      }
+    },
+    "guided.lock": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You can change the server file only before the timer first starts. Stop the server before editing, then restart it to load changes. After the first Start, leave the file unchanged."
+      }
+    },
+    "guided.matched": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Matched rules"
+      }
+    },
+    "guided.maximum": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Maximum time"
+      }
+    },
+    "guided.missing_fact": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Trial only · A rule needs information this cheer does not provide."
+      }
+    },
+    "guided.no_guide": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Console steps are unavailable. Check provider status below."
+      }
+    },
+    "guided.no_timer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer controls are unavailable."
+      }
+    },
+    "guided.no_trial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "A trial cheer is not available yet on this server."
+      }
+    },
+    "guided.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Open"
+      }
+    },
+    "guided.overlay": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The overlay uses separate timer and progress links."
+      }
+    },
+    "guided.owner": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Owner account"
+      }
+    },
+    "guided.permission": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server does not allow this account to start the timer. This app cannot change that."
+      }
+    },
+    "guided.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server refused the trial Bits value."
+      }
+    },
+    "guided.reminders": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Open steps are reminders. See Start blockers for the server’s latest check."
+      }
+    },
+    "guided.result": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Trial result · No live changes"
+      }
+    },
+    "guided.resume": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "To continue later, reconnect to this server and sign in. The server checks your setup again. Trial results are not saved."
+      }
+    },
+    "guided.rules": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rules"
+      }
+    },
+    "guided.run": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Run trial"
+      }
+    },
+    "guided.running": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Running trial…"
+      }
+    },
+    "guided.scene": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Scene publication"
+      }
+    },
+    "guided.score": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Score change (points)"
+      }
+    },
+    "guided.services": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Services"
+      }
+    },
+    "guided.show": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Show setup"
+      }
+    },
+    "guided.signed_in": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You are signed in as the owner."
+      }
+    },
+    "guided.simulation": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Full simulation"
+      }
+    },
+    "guided.start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Review the open steps. When you are ready, choose Start in the timer below."
+      }
+    },
+    "guided.started": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Guided setup · The timer has already started"
+      }
+    },
+    "guided.synthetic": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."
+      }
+    },
+    "guided.targets": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Targets"
+      }
+    },
+    "guided.timer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer settings"
+      }
+    },
+    "guided.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Guided setup"
+      }
+    },
+    "guided.token": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "A stored token does not confirm a connection."
+      }
+    },
+    "guided.trial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Trial only · Twitch cheer"
+      }
+    },
+    "guided.trial_denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Trials are restricted to the signed-in owner."
+      }
+    },
+    "guided.trial_invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server sent an invalid trial result."
+      }
+    },
+    "guided.trial_unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Trials are temporarily unavailable."
+      }
+    },
+    "guided.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Setup status is temporarily unavailable."
+      }
+    },
+    "guided.unlimited": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No limit"
+      }
+    },
+    "guided.unsupported_rule": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Trial only · A rule could not be simulated."
+      }
+    },
+    "guided.url": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Public URL"
+      }
+    },
+    "guided.zone": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time zone"
+      }
+    },
     "login.action.sign_in": {
       "parameters": {},
       "plural": null,

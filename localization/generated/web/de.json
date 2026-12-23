@@ -108,6 +108,503 @@
         "text": "Verbindung wird wiederhergestellt"
       }
     },
+    "guided.absent": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dieser Server bietet keinen Einrichtungsstatus an."
+      }
+    },
+    "guided.address": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die öffentliche Adresse ist auf dem Server festgelegt. Diese App zeigt sie nicht an."
+      }
+    },
+    "guided.after": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeit nach dem Test"
+      }
+    },
+    "guided.bad_bits": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie 1 bis 1000000 Bits ein. Verwenden Sie nur Ziffern ohne führende Nullen."
+      }
+    },
+    "guided.bits": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bits"
+      }
+    },
+    "guided.blockers": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Starthindernisse"
+      }
+    },
+    "guided.change": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeitänderung nach Begrenzung"
+      }
+    },
+    "guided.check": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie jede Verbindung in der Anbieterübersicht."
+      }
+    },
+    "guided.checking": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geführte Einrichtung · Einrichtung wird geprüft…"
+      }
+    },
+    "guided.clear": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Keine Hindernisse gemeldet. Der Server prüft beim Start erneut."
+      }
+    },
+    "guided.console": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "In der Serverkonsole einrichten"
+      }
+    },
+    "guided.conversion": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Währungsumrechnung ist noch nicht verfügbar."
+      }
+    },
+    "guided.currency": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Berichtswährung"
+      }
+    },
+    "guided.deadline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern."
+      }
+    },
+    "guided.definitions": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Regeldefinitionen"
+      }
+    },
+    "guided.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur der angemeldete Inhaber darf den Einrichtungsstatus sehen."
+      }
+    },
+    "guided.disabled": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie unten den Timer. Start ist momentan nicht verfügbar."
+      }
+    },
+    "guided.done": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erledigt"
+      }
+    },
+    "guided.excludes": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Test berücksichtigt keine anderen Ereignisse, keinen Livezustand einschließlich des festen Endes, keine Berechtigungen, Meilensteine oder Anbieter."
+      }
+    },
+    "guided.file": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "In der Serverdatei festgelegt."
+      }
+    },
+    "guided.file_help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel."
+      }
+    },
+    "guided.hide": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtung ausblenden"
+      }
+    },
+    "guided.initial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anfangszeit"
+      }
+    },
+    "guided.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat einen ungültigen Einrichtungsstatus gesendet."
+      }
+    },
+    "guided.jump": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Konsolenanleitung anzeigen"
+      }
+    },
+    "guided.language": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sprache der Einrichtung"
+      }
+    },
+    "guided.later": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Noch nicht verfügbar"
+      }
+    },
+    "guided.limit_reached": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur ein Test · Ein Simulationslimit wurde erreicht."
+      }
+    },
+    "guided.limited": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeit durch Höchstzeit begrenzt"
+      }
+    },
+    "guided.link": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verknüpfen Sie Twitch in der Serverkonsole und geben Sie dort das StreamElements-Token ein."
+      }
+    },
+    "guided.local": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Sprachauswahl gilt nur für diese Desktop-App."
+      }
+    },
+    "guided.lock": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie können die Serverdatei nur vor dem ersten Timerstart ändern. Halten Sie den Server vor dem Bearbeiten an und starten Sie ihn danach neu, um die Änderungen zu laden. Lassen Sie die Datei nach dem ersten Start unverändert."
+      }
+    },
+    "guided.matched": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zutreffende Regeln"
+      }
+    },
+    "guided.maximum": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Höchstzeit"
+      }
+    },
+    "guided.missing_fact": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur ein Test · Eine Regel benötigt Informationen, die dieser Cheer nicht liefert."
+      }
+    },
+    "guided.no_guide": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie unten den Anbieterstatus."
+      }
+    },
+    "guided.no_timer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Timersteuerung ist nicht verfügbar."
+      }
+    },
+    "guided.no_trial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Auf diesem Server ist ein Test-Cheer noch nicht verfügbar."
+      }
+    },
+    "guided.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Offen"
+      }
+    },
+    "guided.overlay": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Overlay verwendet separate Links für Timer und Fortschritt."
+      }
+    },
+    "guided.owner": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Inhaberkonto"
+      }
+    },
+    "guided.permission": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server erlaubt diesem Konto nicht, den Timer zu starten. Diese App kann das nicht ändern."
+      }
+    },
+    "guided.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Anzahl der Bits für den Test abgelehnt."
+      }
+    },
+    "guided.reminders": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Offene Schritte dienen als Erinnerung. Unter „Starthindernisse“ sehen Sie die letzte Prüfung des Servers."
+      }
+    },
+    "guided.result": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Testergebnis · Keine Änderungen am Livebetrieb"
+      }
+    },
+    "guided.resume": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Um später fortzufahren, verbinden Sie sich erneut mit diesem Server und melden Sie sich an. Der Server prüft Ihre Einrichtung erneut. Testergebnisse werden nicht gespeichert."
+      }
+    },
+    "guided.rules": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Regeln"
+      }
+    },
+    "guided.run": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Test starten"
+      }
+    },
+    "guided.running": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Test läuft…"
+      }
+    },
+    "guided.scene": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Szenenveröffentlichung"
+      }
+    },
+    "guided.score": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Änderung des Punktestands (Punkte)"
+      }
+    },
+    "guided.services": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dienste"
+      }
+    },
+    "guided.show": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtung anzeigen"
+      }
+    },
+    "guided.signed_in": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie sind als Inhaber angemeldet."
+      }
+    },
+    "guided.simulation": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Vollständige Simulation"
+      }
+    },
+    "guided.start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie unten beim Timer „Start“."
+      }
+    },
+    "guided.started": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geführte Einrichtung · Der Timer wurde bereits gestartet"
+      }
+    },
+    "guided.synthetic": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."
+      }
+    },
+    "guided.targets": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ziele"
+      }
+    },
+    "guided.timer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer-Einstellungen"
+      }
+    },
+    "guided.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geführte Einrichtung"
+      }
+    },
+    "guided.token": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein gespeichertes Token bestätigt keine Verbindung."
+      }
+    },
+    "guided.trial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur ein Test · Twitch-Cheer"
+      }
+    },
+    "guided.trial_denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur der angemeldete Inhaber darf Tests durchführen."
+      }
+    },
+    "guided.trial_invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat ein ungültiges Testergebnis gesendet."
+      }
+    },
+    "guided.trial_unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Tests sind vorübergehend nicht verfügbar."
+      }
+    },
+    "guided.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Einrichtungsstatus ist vorübergehend nicht verfügbar."
+      }
+    },
+    "guided.unlimited": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Keine Begrenzung"
+      }
+    },
+    "guided.unsupported_rule": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur ein Test · Eine Regel konnte nicht simuliert werden."
+      }
+    },
+    "guided.url": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Öffentliche URL"
+      }
+    },
+    "guided.zone": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeitzone"
+      }
+    },
     "login.action.sign_in": {
       "parameters": {},
       "plural": null,
