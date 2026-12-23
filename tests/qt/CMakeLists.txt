@@ -1013,6 +1013,24 @@ if(SUBATHON_BUILD_RATES_015_STAGE1)
         LABELS "rates-015;acceptance;server" TIMEOUT 300)
 endif()
 
+option(SUBATHON_BUILD_RATES_009_STAGE2 "Build exact plan store acceptance" OFF)
+if(SUBATHON_BUILD_RATES_009_STAGE2)
+    if(NOT SUBATHON_BUILD_STORAGE_021_STAGE1)
+        message(FATAL_ERROR "RATES-009 plan store needs the STORAGE-021 donor fixture")
+    endif()
+    subathon_add_qt_suite(server_rates_009_plan_store
+        NAME rates-009-plan-store SOURCES rates_009/plan_store_tests.cpp
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_contribution_review subathon_sqlite_rate_overrides subathon_exact_valuation Qt6::Sql
+        LABELS "rates-009-plan-store;acceptance;qt;server" TIMEOUT 180)
+    target_include_directories(server_rates_009_plan_store PRIVATE "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    target_compile_definitions(server_rates_009_plan_store PRIVATE
+        STORAGE_021_CAPTURE_VECTOR="${PROJECT_SOURCE_DIR}/tests/fixtures/sqlite_reference_capture_vectors.json"
+        RATES_009_DONOR="${storage_021_donors}/v22-1024.sqlite")
+    set_tests_properties(rates-009-plan-store.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor)
+endif()
+
 # RATES-016 (#872 codec stage, #1017) tests stage: the codec contract rows (default OFF).
 option(SUBATHON_BUILD_RATES_016_STAGE1 "Build the RATES-016 codec rows" OFF)
 if(SUBATHON_BUILD_RATES_016_STAGE1)

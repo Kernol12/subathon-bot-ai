@@ -34,7 +34,11 @@ enum class SqlitePlanInputError {
     invalid_valuation,
     invalid_rule,
     invalid_modifier,
-    invalid_request
+    invalid_request,
+    invalid_exact_valuation,
+    unsupported_valuation_format,
+    valuation_resource_limit,
+    valuation_allocation_failure
 };
 class SqlitePlanInputFailure final : public std::invalid_argument {
   public:
@@ -55,7 +59,12 @@ enum class SqlitePlanStorageReason {
     missing_contribution,
     receipt_mismatch,
     invalid_stored_data,
-    revision_exhausted
+    revision_exhausted,
+    snapshot_identity_conflict,
+    missing_valuation_snapshot,
+    unsupported_valuation_format,
+    unsupported_valuation_schema,
+    valuation_allocation_failure
 };
 // A known-uncommitted port error, only after actual rollback is established.
 // Actual capability/protocol/unknown-durability errors stay SqliteWorkFailure.
