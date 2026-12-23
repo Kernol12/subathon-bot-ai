@@ -680,8 +680,9 @@ separate owner authorization.
 - Allow at most ten merges without a green full run (owner decision,
   2026-12-23, "GW: A"). Count the merges that the commit of the last green full
   run does not contain. After the tenth, the coordinator starts a manual run at
-  once, unless a full run on that commit is already running, and the next merge
-  waits until it is green. The coordinator may start a manual run at any time.
+  once, unless a full run on that commit is already running, and the next
+  merge, except the correction of a red full run and its test, waits until it
+  is green. The coordinator may start a manual run at any time.
   The advisor starts a run in place of a scheduled one that is missing (step 6
   of the [advisor loop](#advisor-loop)).
 - If the latest PR run prints `moved_tests_local_run=yes` or the line is
