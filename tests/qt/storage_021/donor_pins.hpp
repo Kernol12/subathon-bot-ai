@@ -15,10 +15,11 @@ inline QByteArray storage_021_donor_pin(int pages) {
     const auto version = identity.value(0).toString();
     const auto source = identity.value(1).toString();
     require(pages == 1024 || pages == 1025, "Recognize pinned donor extent");
-    if (version == "3.54.1" &&
-        source == "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6alt1")
-        return pages == 1024 ? "729cec12d8abada51bb92459f5bb1f8b4580a236c585be29cf6ce08669218d11"
-                             : "e34c69cbaa282f18f173b52e4051688c6523e7f2f9315f271bffb59ca85b01da";
+    if (version == "3.55.0" &&
+        source ==
+            "2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56alt1")
+        return pages == 1024 ? "fa18e65c156ff2ed71c71b701abccb29eac9abe80f1bf8094932908225711dab"
+                             : "dd96c90fa64344cb6e1355bf47c8d61116be1d5a7f0eebd6cdd65667cc816966";
     require(version == "3.53.4" &&
                 source == "2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
             "Recognize pinned hosted QSQLITE engine");
