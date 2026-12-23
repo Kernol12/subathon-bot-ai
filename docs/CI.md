@@ -1,12 +1,14 @@
 # Continuous integration
 
 [CI](../.github/workflows/ci.yml) runs a short check on each PR to `main`.
-On `main` it runs at 01:17 UTC every night and every three hours from 04:17
-through 22:17 UTC. Pushes do not start CI. The nightly run and a manual run
-always run in full. Start one with `gh workflow run ci.yml --ref main`.
+On `main` it runs at 04:47, 11:47, 18:47 and 23:47 local time (`Europe/Berlin`,
+summer time included). Pushes do not start CI. The 04:47 run and a manual run
+always run in full. Start one with `gh workflow run ci.yml --ref main`. GitHub
+can start a scheduled run late or not at all; the advisor checks each one
+("Advisor loop" in [the coordination page](COORDINATION.md#advisor-loop)).
 
 A full run is a scheduled or manual CI run on `main` whose `native` job was
-not skipped. On the daytime schedule, `changes` sets `already_green` only
+not skipped. At 11:47, 18:47 and 23:47, `changes` sets `already_green` only
 if the newest completed full run on the same commit succeeded. It checks
 up to 100 completed runs, newest first. A failure, cancellation, timeout or
 uncertain lookup keeps the full run. If already green, `web`, `core`, `qt`,
