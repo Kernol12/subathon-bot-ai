@@ -305,8 +305,10 @@ endif()
 if(SUBATHON_BUILD_EXACT_NUMERIC_TESTS)
     add_executable(core_exact_numeric_acceptance
         acceptance/exact_decimal_tests.cpp
-        acceptance/exact_decimal_regression_tests.cpp)
-    target_link_libraries(core_exact_numeric_acceptance PRIVATE subathon_exact_numeric GTest::gtest_main)
+        acceptance/exact_decimal_regression_tests.cpp
+        acceptance/historical_display_tests.cpp)
+    target_link_libraries(core_exact_numeric_acceptance PRIVATE
+        subathon_exact_numeric subathon_rate_snapshots GTest::gtest_main)
     subathon_target_options(core_exact_numeric_acceptance)
     subathon_discover_gtests(core_exact_numeric_acceptance
         LABELS "exact-numeric;acceptance;core")
