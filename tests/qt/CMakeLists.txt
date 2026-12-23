@@ -93,6 +93,11 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         NAME desktop-integration.models SOURCES desktop_integration_tests.cpp
         LIBRARIES subathon_desktop_client
         LABELS "desktop-integration;acceptance;qt;desktop")
+
+    subathon_add_qt_suite(desktop_rate_tests
+        NAME desktop-rate.models SOURCES desktop_rate_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-rate;acceptance;qt;desktop")
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
