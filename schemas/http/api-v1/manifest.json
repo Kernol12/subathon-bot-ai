@@ -133,6 +133,16 @@
       "schema_pointer": "/components/schemas/TimerEditorialResult"
     },
     {
+      "path": "examples/setup-status-before.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupStatus"
+    },
+    {
+      "path": "examples/setup-status-after.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupStatus"
+    },
+    {
       "path": "examples/milestone-progress-before-first.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/MilestoneProgress"

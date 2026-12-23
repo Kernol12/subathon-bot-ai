@@ -1130,6 +1130,13 @@ owner ends that item.
   Claude takeover that "Codex authors and helpers" allows. For
   restricted material, follow "Restricted material" in the advisor part.
   Preserve every open refusal and apply the refusal rules to the refused step.
+- **Time-out of the Codex approval review (owner decision, 2026-12-22, "FV: A").**
+  When the approval review of a Codex session runs out of time without a verdict,
+  that is not a refusal. The same session may run exactly the same command once
+  more, unchanged. If the review runs out of time again or refuses, apply
+  "Refused steps". The session reports every time-out with its full text to the
+  coordinator, who forwards it to the advisor for the owner's next digest. A
+  refusal stays a stop at once.
 - **Plain second attempt (owner decision, 2026-11-29, "perm rule yes").** This
   item applies only when the permission check of a Claude session's runner refuses
   a command, either its automatic check or its built-in command guard. It never

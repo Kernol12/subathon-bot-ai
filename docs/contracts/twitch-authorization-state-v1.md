@@ -200,9 +200,12 @@ stored row follows the landed COMMIT.
 1. **Client credentials** with the submitted pair (D2). A 200 must have a JSON object body with `access_token` a
    String of 1–4096 bytes; other fields are ignored. A missing, empty, mistyped or oversized token, or a non-object
    body, → `provider_unclassified` with no validate request.
-2. **Validate that token** with §1's order and the setup expectation: `client_id` equals the submitted one;
-   `user_id` and `login` are null; `scopes` is present and of type String[] (each element a String), with no element
-   bound, duplicate or content check; `expires_in` and the clock rules apply.
+2. **Validate that token** in §1's order. `client_id` must equal the submitted one. Each of `user_id` and
+   `login` may independently be absent or JSON null. Any other value fails. `scopes` must be present and
+   either JSON null or a String[] (each element a String), with no element bound, duplicate or content check.
+   A repeated named field fails (C333-DUP). The `expires_in` and clock rules still apply.
+   This expectation applies only to the setup probe (#1545) and leaves user-token validation (§1) unchanged.
+   The reply form without either identity field has been reported but we have not observed it ourselves.
 3. **Discard the token.** It is erased, never stored or leased, and not revoked. Keeping an app token is #965.
 
 **Probe failures** write nothing and refuse as mapped in PR body §4 (probe mapping).

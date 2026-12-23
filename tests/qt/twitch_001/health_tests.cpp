@@ -106,6 +106,30 @@ class TwitchHealth : public QObject {
         QCOMPARE(lease->generation, 1u);
     }
 
+    // #1545: start-up validation still requires the stored user_id (§1, §5).
+    void startup_requires_user_id_data() {
+        QTest::addColumn<bool>("present");
+        QTest::newRow("user_id_absent") << false;
+        QTest::newRow("user_id_null") << true;
+    }
+    void startup_requires_user_id() {
+        QFETCH(bool, present);
+        Harness h;
+        h.store.values[Slot::bot] = grant_bytes(bot_g1);
+        std::string body = R"({"client_id":"cid-A","login":"botty","scopes":["chat:read"],)";
+        if (present)
+            body += R"("user_id":null,)";
+        h.http.reply(Endpoint::validate, 200, body + R"("expires_in":5011271})");
+        ready(h);
+        QVERIFY(refused_with(h.auth->acquire_user_token(GrantRole::bot, chat),
+                             Refusal::grant_unavailable));
+        QVERIFY(!h.auth->lease_current(GrantRole::bot, 1));
+        settle(h);
+        QVERIFY(same_grant(h.store.values.at(Slot::bot), with(bot_g1, 3, 1, 2, "", "")));
+        QCOMPARE(h.auth->health(GrantRole::bot).reason,
+                 std::optional<ReauthorizationReason>(ReauthorizationReason::rejected));
+    }
+
     // Ex. 28 (D3; §5 l.197-206): report_rejected validates at once; a stale report is ignored.
     void EX28_report_rejected_data() {
         QTest::addColumn<int>("variant");

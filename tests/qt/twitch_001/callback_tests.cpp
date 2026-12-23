@@ -336,6 +336,41 @@ class TwitchCallback : public QObject {
         QCOMPARE(h.store.staged.size() + status.store.staged.size() + lost.store.staged.size(), 0u);
     }
 
+    // #1545: a new link still needs both identity strings and an exact scope set (§1).
+    void link_validate_fields_data() {
+        QTest::addColumn<QString>("fields");
+        QTest::addColumn<Refusal>("expected");
+        const auto row = [](const char *name, const char *fields, Refusal expected) {
+            QTest::newRow(name) << QString::fromLatin1(fields) << expected;
+        };
+        row("user_id_absent", R"("login":"caster","scopes":["chat:read"])",
+            Refusal::provider_unclassified);
+        row("user_id_null", R"("user_id":null,"login":"caster","scopes":["chat:read"])",
+            Refusal::provider_unclassified);
+        row("login_absent", R"("user_id":"u-100","scopes":["chat:read"])",
+            Refusal::provider_unclassified);
+        row("login_null", R"("user_id":"u-100","login":null,"scopes":["chat:read"])",
+            Refusal::provider_unclassified);
+        row("scopes_null", R"("user_id":"u-100","login":"caster","scopes":null)",
+            Refusal::scope_mismatch);
+    }
+    void link_validate_fields() {
+        QFETCH(QString, fields);
+        QFETCH(Refusal, expected);
+        Harness h;
+        ready(h);
+        const auto state = begin(h, GrantRole::broadcaster);
+        h.http.reply(Endpoint::token, 200,
+                     json({{"access_token", "\"at-1\""}, {"refresh_token", "\"rt-1\""}}));
+        h.http.reply(Endpoint::validate, 200,
+                     R"({"client_id":"cid-A",)" + fields.toStdString() +
+                         R"(,"expires_in":5011271})");
+        QVERIFY(refused_with(cb(h, state), expected));
+        QCOMPARE(h.http.count(Endpoint::validate), 1);
+        QVERIFY(h.store.staged.empty());
+        QVERIFY(!h.store.values.contains(Slot::broadcaster));
+    }
+
     // Ex. 42 (D2; §7 step 11): the exchange uses the attempt's recorded redirect_uri.
     void EX42_recorded_redirect_uri() {
         Harness h;

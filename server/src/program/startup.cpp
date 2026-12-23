@@ -180,8 +180,10 @@ void Program::bind(bool fresh) {
                               [this](std::function<void()> drained) { stop(std::move(drained)); },
                               *this, database_},
                         [this, bound](bool proceed) {
-                            if (!proceed || stopping_)
+                            if (!proceed)
                                 return finish(Status::unavailable);
+                            if (stopping_)
+                                return finish(Status::stopped);
                             enter(bound);
                         });
     enter(bound);
