@@ -363,24 +363,9 @@ bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::Sto
 // ---- Bound requests: the catalog of permission-rules-v1 (rule_action_authority.hpp, #1113). ----
 
 core::PermissionRational rational(const std::string &decimal) {
-    // A JSON-number spelling: an optional sign, digits, an optional fraction.
-    std::string digits, sign;
-    std::size_t scale = 0;
-    bool fraction = false;
-    for (const char c : decimal) {
-        if (c == '-' && digits.empty() && sign.empty())
-            sign = "-";
-        else if (c == '.' && !fraction)
-            fraction = true;
-        else {
-            digits += c;
-            if (fraction)
-                ++scale;
-        }
-    }
-    const auto first = digits.find_first_not_of('0');
-    digits = first == std::string::npos ? "0" : digits.substr(first);
-    return {digits == "0" ? digits : sign + digits, "1" + std::string(scale, '0')};
+    const auto value = core::parse_decimal(decimal).value();
+    return {boost::multiprecision::numerator(value).str(),
+            boost::multiprecision::denominator(value).str()};
 }
 
 core::RuleActionBinding bind(const core::RuleActionPayload &payload) {
