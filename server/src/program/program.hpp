@@ -22,6 +22,7 @@ enum class Status {
     installation_missing,
     configuration_changed,
     clock_unavailable,
+    stopped, // Program stop during clock entry or before a successful activation reply.
     ready
 };
 struct Startup {
@@ -57,7 +58,8 @@ class Program final {
     // writer opened with `writer_limits`. After the acknowledged installation bind and before
     // clock entry it calls `activate` once on the owner thread; no other work of this program
     // is enqueued until proceed runs. proceed(true): clock entry, then ready as start();
-    // proceed(false): `unavailable` with no clock entry. Ready thus means verified head,
+    // a stop before proceed(true) or during entry completes with `stopped`.
+    // proceed(false) always gives `unavailable` without entry. Ready means verified head,
     // acknowledged installation, activated Host, clock entry. `writer` and `drain` (stop) are
     // lent only to this call, for api_host::ProductionStore; no getter exists. `configuration`
     // is the validated server file (the owner grant reads it). #1468: `program` (the timer
