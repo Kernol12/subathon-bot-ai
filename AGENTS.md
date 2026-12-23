@@ -77,7 +77,7 @@ a free place may take a Ready task whose issue says "Must be done before the fir
 real subathon"; these tasks have the label `hardening`. The advisor names it. Such a
 task never merges while a pull request of an `mvp` task waits for CI or merge, and an
 `mvp` task outside the path to the desktop target never merges while a pull request on
-that path waits. The slot, module and migration limits stay.
+that path waits for CI or merge. The slot, module and migration limits stay.
 
 **Design exploration (owner decision, 2026-12-14).** The section of that name in
 `docs/COORDINATION.md` allows two additional In progress slots reserved for design
