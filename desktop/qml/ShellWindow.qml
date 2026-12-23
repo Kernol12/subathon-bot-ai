@@ -10,6 +10,7 @@ Window {
     property var connection: desktop ? desktop.connection : null
     property var login: desktop ? desktop.login : null
     property var milestoneView: null
+    property var providerStatus: null
     property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
 
@@ -72,6 +73,10 @@ Window {
             MilestoneView {
                 width: parent.width
                 model: window.milestoneView
+            }
+            ProviderView {
+                width: parent.width
+                status: window.providerStatus
             }
         }
     }

@@ -3,7 +3,10 @@
 // live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml.
 #include "desktop_client_fake_server.hpp"
 #include "desktop_milestone_view_fixture.hpp"
+#include "desktop_provider_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
+#include <QClipboard>
+#include <QGuiApplication>
 
 #include "subathon/desktop/appearance_model.hpp"
 #include "subathon/desktop/connection_model.hpp"
@@ -65,7 +68,8 @@ class LoginFixture : public QObject {
         if (scenario == u"409" || scenario == u"422") {
             const auto *file = scenario == u"409" ? "failure-incompatible-version.json"
                                                   : "failure-unsupported-capability.json";
-            server_.replies = {test::reply(scenario.toInt(), test::example(file), "application/json",
+            server_.replies = {test::reply(scenario.toInt(), test::example(file),
+                                           "application/json",
                                            {"X-Subathon-Upgrade: compatible-client-or-server"})};
         } else if (scenario == u"offline" || scenario == u"reconnecting") {
             server_.replies.clear();
@@ -79,8 +83,8 @@ class LoginFixture : public QObject {
             server_.loginReplies = {test::reply(503, test::example("failure-unavailable.json"))};
         }
         desktop_ = std::make_unique<DesktopApplication>(server_, clock_);
-        connection_ = std::make_unique<ConnectionModel>(server_, QStringList{}, RetryPolicy{2s, 2},
-                                                        clock_);
+        connection_ =
+            std::make_unique<ConnectionModel>(server_, QStringList{}, RetryPolicy{2s, 2}, clock_);
         login_ = std::make_unique<LoginModel>(*connection_, server_);
         setup_ = std::make_unique<OwnerSetupModel>(*connection_, server_);
         if (scenario != u"connecting")
@@ -144,7 +148,7 @@ class TimerScenario final : public QObject {
 class MilestoneScenario final : public QObject {
     Q_OBJECT
 
-    struct Server : test::FakeServer, test::ProgressPeer, TimerTransport {
+    struct Server : test::FakeServer, test::ProgressPeer, test::ProviderPeer, TimerTransport {
         void request(Kind kind, const QByteArray &, const QByteArray &,
                      TimerTransport::Completion completion) override {
             if (kind == Kind::Read)
@@ -170,9 +174,17 @@ class MilestoneScenario final : public QObject {
             return nullptr;
         return load(profile->filePath("preferences.ini"));
     }
-    QObject *load(const QString &preferences) {
+    Q_INVOKABLE QObject *openProviders() { return load({}, true); }
+    Q_INVOKABLE bool providersPending() const { return bool(shell->server.current); }
+    Q_INVOKABLE bool answerProviders(bool known) {
+        return shell->server.deliver(test::providers(known));
+    }
+    Q_INVOKABLE QString copiedLine() const { return QGuiApplication::clipboard()->text(); }
+
+    QObject *load(const QString &preferences, bool providers = false) {
         shell = std::make_unique<Shell>();
-        shell->server.replies = {test::bothCapabilities()};
+        shell->server.replies = {providers ? test::providerCapabilities()
+                                           : test::bothCapabilities()};
         shell->server.loginReplies = {test::loginSuccess()};
         if (!shell->desktop.loadShell(shell->engine, preferences) ||
             !shell->desktop.connectToServer("http://127.0.0.1"))
@@ -193,7 +205,9 @@ class MilestoneScenario final : public QObject {
         login->signIn(QString(8, 'u'), QString(8, 'p'));
         return login->state() == LoginModel::State::SignedIn;
     }
-    Q_INVOKABLE int reads() const { return static_cast<const test::ProgressPeer &>(shell->server).calls; }
+    Q_INVOKABLE int reads() const {
+        return static_cast<const test::ProgressPeer &>(shell->server).calls;
+    }
     Q_INVOKABLE bool pending() const { return bool(shell->server.pending); }
     Q_INVOKABLE bool answer(int row) {
         if (row == 403)

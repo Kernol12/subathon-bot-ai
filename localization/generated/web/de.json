@@ -325,6 +325,1056 @@
         "text": "Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben."
       }
     },
+    "provider.absent": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Anbieterstatus ist nicht verfügbar. Dieser Server bietet ihn nicht an."
+      }
+    },
+    "provider.api_key_setup": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtung per API-Schlüssel"
+      }
+    },
+    "provider.application_registration": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anwendungsregistrierung"
+      }
+    },
+    "provider.browser_link": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verknüpfung im Browser"
+      }
+    },
+    "provider.closed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geschlossen"
+      }
+    },
+    "provider.complete": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Keine fehlen"
+      }
+    },
+    "provider.configured": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Konfiguriert"
+      }
+    },
+    "provider.connection": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verbindung"
+      }
+    },
+    "provider.connection_closed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verbindung geschlossen"
+      }
+    },
+    "provider.console": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole."
+      }
+    },
+    "provider.coverage": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eine erneute Verbindung stellt verpasste Ereignisse nicht wieder her. Diese Liste zeigt bis zu 16 der letzten Lücken. Für manche Verluste gibt es kein Zeitintervall. Ein Serverneustart löscht frühere Einträge."
+      }
+    },
+    "provider.create_failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ereignisabonnement fehlgeschlagen"
+      }
+    },
+    "provider.deadline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Frist überschritten"
+      }
+    },
+    "provider.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur der angemeldete Inhaber kann den Anbieterstatus sehen."
+      }
+    },
+    "provider.end": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ende (UTC in ms)"
+      }
+    },
+    "provider.evidence": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ereignisfelder und Zahlungsnachweise sind unbekannt. Dieser Server meldet sie nicht."
+      }
+    },
+    "provider.gap_replay": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nachlieferung fehlender Ereignisse"
+      }
+    },
+    "provider.gaps": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erfassungslücken"
+      }
+    },
+    "provider.grants": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fehlende Berechtigungen"
+      }
+    },
+    "provider.guide.before.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Beispiele verwenden die native Linux-Installation mit dem Serverkonto subathon-server. Das Verzeichnis nach --runtime-directory muss dem des laufenden Dienstes entsprechen."
+      }
+    },
+    "provider.guide.before.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei einer anderen Installation verwenden Sie durchgehend deren Pfade und Konto. Halten Sie bei Unsicherheit an und fragen Sie Ihren Administrator."
+      }
+    },
+    "provider.guide.before.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bevor Sie beginnen · Lesen Sie die Schritte 1 bis 10, bevor Sie den Server anhalten. Wenn Sie den Server selbst betreiben, sind Sie der Administrator. Die Prüfungen finden Sie in der Installationsanleitung."
+      }
+    },
+    "provider.guide.elements1.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die channel_id aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen."
+      }
+    },
+    "provider.guide.elements1.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ist bereits ein Token gespeichert, gehen Sie zu Schritt 4. Bei unbekanntem Speicherstatus oder falschem Kanal halten Sie an und fragen den Administrator. Die Eingabe kann einen bestehenden Zugriff ersetzen."
+      }
+    },
+    "provider.guide.elements1.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements 1. Prüfen Sie den Kanal vor der Eingabe eines Tokens."
+      }
+    },
+    "provider.guide.elements2.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie haben eine lange Zeile kopiert. Halten Sie sie privat."
+      }
+    },
+    "provider.guide.elements2.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verwenden Sie das JWT und nicht das Overlay-Token. Bei mehreren verknüpften Konten wechseln Sie zu dem Konto, dessen Ereignisse Sie empfangen möchten."
+      }
+    },
+    "provider.guide.elements2.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements 2. Klicken Sie im StreamElements-Dashboard oben rechts auf Ihr Profilbild, wählen Sie Ihren Kanalnamen, dann den richtigen Kanal und kopieren Sie das JWT."
+      }
+    },
+    "provider.guide.elements3.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie sollten stored sehen. Damit bestätigt der Server die Speicherung des Tokens. StreamElements kann es weiterhin ablehnen."
+      }
+    },
+    "provider.guide.elements3.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei busy, unavailable oder einer unklaren Antwort halten Sie an. Prüfen Sie Schritt 4, bevor Sie eine erneute Eingabe erwägen."
+      }
+    },
+    "provider.guide.elements3.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements 3. Führen Sie den Befehl aus. Fügen Sie nur das JWT als eine Zeile in das wartende Programm ein und drücken Sie die Eingabetaste."
+      }
+    },
+    "provider.guide.elements4.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sobald der Server das Token geladen hat, steht unter „Token gespeichert“ „Ja“. Prüfen Sie separat, ob unter „Verbindung“ „Verbunden“ steht."
+      }
+    },
+    "provider.guide.elements4.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "„Unbekannt“ bedeutet, dass der Server den Wert noch nicht bestätigen kann. Steht nach einer fehlgeschlagenen Eingabe unter „Token gespeichert“ weiterhin „Nein“, prüfen Sie das JWT und geben Sie es noch einmal ein. Halten Sie bei erneutem Fehlschlag an. Bleibt der Speicherstatus unbekannt oder kommt keine Verbindung zustande, bitten Sie den Administrator, Kanal und Dienst zu prüfen. Senden Sie das Token nicht mit."
+      }
+    },
+    "provider.guide.elements4.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements 4. Beobachten Sie die Aktualisierung dieser Ansicht."
+      }
+    },
+    "provider.guide.failure.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "busy bedeutet, dass ein anderer Befehl läuft. Warten Sie, bis er fertig ist. Bei unavailable konnte der Befehl nicht abgeschlossen werden. Ein eingefügter Wert war leer, unvollständig oder enthielt ein Leerzeichen, oder Dienst, Konto, Laufzeitverzeichnis oder Schlüssel stimmen nicht. Folgen Sie der Hilfe für diesen Schritt."
+      }
+    },
+    "provider.guide.failure.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Behalten Sie bei refused nur das Wort für den Grund. Geht eine Antwort verloren, kann die Änderung bereits erfolgt sein. Prüfen Sie zuerst den Twitch-Status oder die StreamElements-Anzeige. Wiederholen Sie einen Schreibvorgang niemals nur zur Kontrolle."
+      }
+    },
+    "provider.guide.failure.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wenn ein Befehl fehlschlägt, halten Sie vor jeder weiteren Eingabe an."
+      }
+    },
+    "provider.guide.finish.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Eingabeaufforderung Ihres normalen Kontos erscheint wieder. Schließen Sie das Terminal."
+      }
+    },
+    "provider.guide.finish.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es ist auch in Ordnung, wenn sich das Terminal sofort schließt."
+      }
+    },
+    "provider.guide.finish.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zum Abschluss · Schließen Sie das private Browserfenster und leeren Sie die Zwischenablage. Verlassen Sie dann das Serverkonto."
+      }
+    },
+    "provider.guide.shared1.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Datei enthält \"revision\": 2 und einen Abschnitt providers. Stimmen die Einträge aus Schritt 5 und 6 bereits, lassen Sie den Server laufen und gehen Sie zu Schritt 11."
+      }
+    },
+    "provider.guide.shared1.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wurde der Timer schon einmal gestartet, darf sich kein einziges Byte ändern. Eine Änderung nach dem ersten Start kann den Serverstart verhindern. Fehlt dann ein Eintrag, halten Sie an und fragen Sie den Administrator."
+      }
+    },
+    "provider.guide.shared1.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "1. Sehen Sie sich die Serverdatei in einem Terminal auf dem Server unter Ihrem normalen Konto an."
+      }
+    },
+    "provider.guide.shared10.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unter „Konfiguriert“ steht für den Dienst „Ja“. Lassen Sie den Server laufen."
+      }
+    },
+    "provider.guide.shared10.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie bei „Nein“ den Eintrag aus Schritt 5 oder 6. Halten Sie bei „Unbekannt“ an und fragen Sie den Administrator."
+      }
+    },
+    "provider.guide.shared10.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "10. Melden Sie sich erneut in dieser Desktop-App an."
+      }
+    },
+    "provider.guide.shared11.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Terminal fragt eventuell nach dem Passwort Ihres eigenen Kontos. Danach erscheint eine neue Eingabeaufforderung."
+      }
+    },
+    "provider.guide.shared11.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Halten Sie bei einem Fehler an. Die folgenden Befehle funktionieren nur im Serverkonto."
+      }
+    },
+    "provider.guide.shared11.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "11. Öffnen Sie auf dem Server ein privates Terminal und wechseln Sie zum Serverkonto. Verwenden Sie dieses Terminal für alle folgenden Befehle."
+      }
+    },
+    "provider.guide.shared12.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie sollten subathon-server sehen."
+      }
+    },
+    "provider.guide.shared12.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Halten Sie bei einem anderen Namen an. Für jedes andere Konto antwortet der Server mit unavailable."
+      }
+    },
+    "provider.guide.shared12.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "12. Prüfen Sie das Konto."
+      }
+    },
+    "provider.guide.shared13.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Halten Sie bei einem Fehler an und prüfen Sie die Installationspfade mit dem Administrator."
+      }
+    },
+    "provider.guide.shared13.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "13. Setzen Sie den Bibliothekspfad für dieses Terminal."
+      }
+    },
+    "provider.guide.shared14.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "14. Setzen Sie den Plugin-Pfad im selben Terminal."
+      }
+    },
+    "provider.guide.shared15.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Befehle mit privater Eingabe warten still. Es gibt weder Aufforderung noch Anzeige, Zähler oder Bestätigung. Fügen Sie jeweils eine Zeile ohne abschließenden Zeilenumbruch ein. Drücken Sie pro Zeile einmal die Eingabetaste. Führen Sie jeden Befehl einzeln aus."
+      }
+    },
+    "provider.guide.shared15.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, die Desktop-App, Nachrichten oder Protokolle ein."
+      }
+    },
+    "provider.guide.shared15.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "15. Machen Sie sich mit dem Einfügen privater Werte vertraut. Verwenden Sie die rechte Maustaste oder Strg+Umschalt+V. Strg+V funktioniert in den meisten Terminals nicht. Kopieren Sie mit Strg+Umschalt+C."
+      }
+    },
+    "provider.guide.shared2.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Eingabeaufforderung erscheint wieder ohne Fehlermeldung. Diese Desktop-App verliert die Verbindung. Die Schritte bleiben sichtbar."
+      }
+    },
+    "provider.guide.shared2.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Halten Sie bei einem Fehler an. Ändern Sie die Datei niemals bei laufendem Server."
+      }
+    },
+    "provider.guide.shared2.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "2. Halten Sie den Server nur vor dem allerersten Timerstart an."
+      }
+    },
+    "provider.guide.shared3.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie sollten zweimal inactive sehen."
+      }
+    },
+    "provider.guide.shared3.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei deactivating warten Sie einige Sekunden und wiederholen die Prüfung. Bei active oder failed halten Sie an und fragen den Administrator."
+      }
+    },
+    "provider.guide.shared3.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "3. Prüfen Sie, ob beide Dienste angehalten wurden."
+      }
+    },
+    "provider.guide.shared4.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Editor zeigt die Datei aus Schritt 1. Steht dort \"revision\": 1, ändern Sie die Zahl auf 2."
+      }
+    },
+    "provider.guide.shared4.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ist die Datei leer oder lässt sie sich nicht öffnen, schließen Sie den Editor ohne zu speichern und halten Sie an."
+      }
+    },
+    "provider.guide.shared4.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "4. Öffnen Sie die Serverdatei im Editor."
+      }
+    },
+    "provider.guide.shared5.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verwenden Sie den öffentlichen HTTPS-Namen Ihres eigenen Servers und einen Pfad Ihrer Wahl. Die Seite muss nicht existieren. Dies ist Ihre Rücksprungadresse. Twitch braucht später genau dieselbe Adresse."
+      }
+    },
+    "provider.guide.shared5.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verwenden Sie niemals die Adresse einer fremden Website. Twitch sendet private Daten dorthin."
+      }
+    },
+    "provider.guide.shared5.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "5. Fügen Sie für Twitch diesen Eintrag in den Abschnitt providers ein. Ersetzen Sie die Adresse durch Ihre eigene."
+      }
+    },
+    "provider.guide.shared6.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Eintrag enthält Ihre genaue StreamElements-Kanal-ID. Behalten Sie den bisherigen Wert von settlement_policy bei."
+      }
+    },
+    "provider.guide.shared6.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Kanal-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Kanal-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei."
+      }
+    },
+    "provider.guide.shared6.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Kanal-ID."
+      }
+    },
+    "provider.guide.shared7.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Eingabeaufforderung erscheint wieder ohne Fehlermeldung."
+      }
+    },
+    "provider.guide.shared7.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Meldet der Editor, dass die Datei nicht gespeichert wurde, halten Sie an und fragen Sie den Administrator."
+      }
+    },
+    "provider.guide.shared7.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "7. Prüfen Sie, ob zwischen den Einträgen ein Komma steht. Speichern Sie die Datei und schließen Sie den Editor."
+      }
+    },
+    "provider.guide.shared8.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Eingabeaufforderung erscheint wieder ohne Fehlermeldung und diese Desktop-App verbindet sich erneut. Gehen Sie zu Schritt 10."
+      }
+    },
+    "provider.guide.shared8.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Schlägt der Befehl fehl oder verbindet sich die Desktop-App nicht, gehen Sie zu Schritt 9."
+      }
+    },
+    "provider.guide.shared8.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "8. Führen Sie die Prüfungen der Installationsanleitung durch. Starten Sie danach den Server."
+      }
+    },
+    "provider.guide.shared9.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Suchen Sie nach listening. Das bedeutet, dass der Server gestartet ist."
+      }
+    },
+    "provider.guide.shared9.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie bei configuration.invalid die Datei. Bei configuration.changed-after-start, providers.unavailable oder einer Warnung über eine fehlende Einstellung für diesen Dienst halten Sie an. Bitten Sie den Administrator, Datei, Schlüssel und Startmeldungen zu prüfen. Halten Sie bei jeder anderen Meldung an und ziehen Sie die Installationsanleitung heran."
+      }
+    },
+    "provider.guide.shared9.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "9. Lesen Sie die letzten Servermeldungen nur bei einem fehlgeschlagenen Start."
+      }
+    },
+    "provider.guide.twitch1.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei der ersten Einrichtung erwarten Sie application: absent, callback: configured und broadcaster: absent. Weiter mit Schritt 2."
+      }
+    },
+    "provider.guide.twitch1.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei application: validated und callback: configured gehen Sie für broadcaster: absent oder broadcaster: reauthorization_required zu Schritt 7. Bei broadcaster: healthy gehen Sie zu Schritt 11. Bei unconfigured, unreadable, unknown, unverified, uncertain, einem unerwarteten Anmeldenamen oder jeder anderen Kombination halten Sie an und fragen den Administrator."
+      }
+    },
+    "provider.guide.twitch1.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 1. Prüfen Sie die Installation. Geben Sie nach dem Befehl nichts ein."
+      }
+    },
+    "provider.guide.twitch10.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Warten Sie etwa 30, höchstens 60 Sekunden. Drücken Sie keine Taste. Sie sollten linked: gefolgt vom gewünschten Anmeldenamen sehen. Prüfen Sie ihn privat."
+      }
+    },
+    "provider.guide.twitch10.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei einem anderen Anmeldenamen halten Sie an und fragen den Administrator. Bei einer unklaren Antwort oder unavailable folgen Sie Schritt 11. Verwenden Sie die Adresse nie erneut."
+      }
+    },
+    "provider.guide.twitch10.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 10. Führen Sie den Befehl aus. Fügen Sie die gesamte Rücksprungadresse in das wartende Programm ein und drücken Sie die Eingabetaste."
+      }
+    },
+    "provider.guide.twitch11.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie sollten application: validated, callback: configured, broadcaster: healthy und login: mit dem gewünschten Anmeldenamen sehen. Prüfen Sie Verbindungsstatus und fehlende Berechtigungen separat in dieser Ansicht."
+      }
+    },
+    "provider.guide.twitch11.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei broadcaster: absent wurde die Verknüpfung nicht abgeschlossen. Gehen Sie für einen neuen Link zurück zu Schritt 7. Bei broadcaster: reauthorization_required prüfen Sie zuerst App und Konto, bevor Sie zu Schritt 7 zurückkehren. Bei jeder anderen Abweichung halten Sie an und fragen den Administrator. Halten Sie den Anmeldenamen privat."
+      }
+    },
+    "provider.guide.twitch11.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 11. Prüfen Sie das Ergebnis. Geben Sie nach dem Befehl nichts ein."
+      }
+    },
+    "provider.guide.twitch2.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ihr Konto hat eine bestätigte E-Mail-Adresse und Zwei-Faktor-Authentifizierung."
+      }
+    },
+    "provider.guide.twitch2.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Falls Twitch danach fragt, richten Sie das Fehlende zuerst ein."
+      }
+    },
+    "provider.guide.twitch2.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 2. Melden Sie sich als Inhaber der Installation in einem privaten Browserfenster an der Twitch-Entwicklerkonsole an."
+      }
+    },
+    "provider.guide.twitch3.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Tragen Sie unter OAuth Redirect URLs die genaue Rücksprungadresse aus der Serverdatei ein. Wählen Sie Add, bestätigen Sie, dass Sie ein Mensch sind, und wählen Sie Create. Suchen Sie die App unter Developer Applications."
+      }
+    },
+    "provider.guide.twitch3.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wird die Adresse abgelehnt oder können Sie sie nicht überprüfen, halten Sie vor der Erstellung eines Geheimnisses an. Raten Sie niemals die Adresse."
+      }
+    },
+    "provider.guide.twitch3.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 3. Wählen Sie Applications → Register Your Application. Wählen Sie einen eindeutigen Namen, die passende Kategorie und Confidential."
+      }
+    },
+    "provider.guide.twitch4.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Beides entspricht Ihren Angaben. Suchen Sie die Client ID."
+      }
+    },
+    "provider.guide.twitch4.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Halten Sie bei Abweichungen an. Eine Änderung der Anwendung kann eine bestehende Verknüpfung unterbrechen."
+      }
+    },
+    "provider.guide.twitch4.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 4. Wählen Sie für diese App Manage. Prüfen Sie erneut die gespeicherte Rücksprungadresse und Confidential."
+      }
+    },
+    "provider.guide.twitch5.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch zeigt das Client-Geheimnis an. Halten Sie Client ID und Geheimnis im Browser privat."
+      }
+    },
+    "provider.guide.twitch5.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Haben Sie bereits ein Geheimnis für diese App, erstellen Sie keinen Ersatz. Halten Sie an und prüfen Sie Schritt 1."
+      }
+    },
+    "provider.guide.twitch5.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 5. Wählen Sie einmal New Secret."
+      }
+    },
+    "provider.guide.twitch6.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Warten Sie etwa 30, höchstens 60 Sekunden. Drücken Sie keine Taste. Warten Sie auf validated. Der Server hat die Anwendung bei Twitch geprüft."
+      }
+    },
+    "provider.guide.twitch6.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bleibt validated aus, führen Sie den Befehl aus Schritt 1 aus. Bei application: validated weiter mit Schritt 7. Bei application: absent wurde nichts gespeichert. Prüfen Sie Client ID und Geheimnis im Browser und wiederholen Sie Schritt 6 einmal mit derselben App. Registrieren Sie keine zweite App. Halten Sie bei erneutem Fehlschlag an."
+      }
+    },
+    "provider.guide.twitch6.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 6. Führen Sie den Befehl aus. Fügen Sie die Client ID ein und drücken Sie die Eingabetaste. Während das Programm weiter still wartet, fügen Sie das Client-Geheimnis ein und drücken die Eingabetaste."
+      }
+    },
+    "provider.guide.twitch7.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie sollten authorize: gefolgt von einer privaten Adresse sehen. Schließen Sie Schritt 10 innerhalb von zehn Minuten ab. Ein neuer Link ersetzt den vorigen Versuch."
+      }
+    },
+    "provider.guide.twitch7.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Halten Sie an, wenn die Adresse fehlt. Läuft der Versuch ab, prüfen Sie Schritt 1, bevor Sie einen neuen Link anfordern."
+      }
+    },
+    "provider.guide.twitch7.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 7. Fordern Sie eine Kanalverknüpfung an. Geben Sie nach dem Befehl nichts ein."
+      }
+    },
+    "provider.guide.twitch8.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Alles stimmt überein. Erlauben Sie noch nichts."
+      }
+    },
+    "provider.guide.twitch8.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei Abweichungen schließen Sie die Seite und halten an."
+      }
+    },
+    "provider.guide.twitch8.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 8. Öffnen Sie nur diese Adresse in Ihrem privaten Browser. Prüfen Sie Twitch, den gewünschten Kanal, die App, die genaue Rücksprungadresse und ausschließlich bits:read und channel:read:subscriptions."
+      }
+    },
+    "provider.guide.twitch9.expected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Browser kehrt zur eingestellten Adresse zurück, gefolgt von ? und privaten Daten. Die Seite lässt sich eventuell nicht laden."
+      }
+    },
+    "provider.guide.twitch9.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Weicht die Adresse ab, fehlt der Abfrageteil oder wurde der Zugriff verweigert, halten Sie an. Laden Sie die Adresse nicht neu, teilen Sie sie nicht und fügen Sie sie nicht ein."
+      }
+    },
+    "provider.guide.twitch9.instruction": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch 9. Erlauben Sie den Zugriff. Kopieren Sie dann die gesamte Adresse unverändert aus der Adressleiste."
+      }
+    },
+    "provider.handoff_lost": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verbindungsübergabe fehlgeschlagen"
+      }
+    },
+    "provider.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei Abweichungen"
+      }
+    },
+    "provider.history": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verlauf"
+      }
+    },
+    "provider.keepalive_expired": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Lebenszeichen ausgeblieben"
+      }
+    },
+    "provider.linked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kanal verknüpft"
+      }
+    },
+    "provider.loading": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anbieterstatus wird geladen…"
+      }
+    },
+    "provider.no": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nein"
+      }
+    },
+    "provider.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Keine"
+      }
+    },
+    "provider.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Offen"
+      }
+    },
+    "provider.policies": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Quellenauswahl, Nachholen und Import können hier nicht eingestellt werden. Dieser Server stellt diese Einstellungen weder zur Ansicht noch zur Bearbeitung bereit."
+      }
+    },
+    "provider.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat einen ungültigen Anbieterstatus gesendet."
+      }
+    },
+    "provider.protocol_error": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Protokollfehler"
+      }
+    },
+    "provider.public_client_setup": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtung eines öffentlichen Clients"
+      }
+    },
+    "provider.reconnect_rejected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erneute Verbindung abgelehnt"
+      }
+    },
+    "provider.recovered": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wiederhergestellt"
+      }
+    },
+    "provider.refunds": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rückerstattungen"
+      }
+    },
+    "provider.removal": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Entfernen und Zurücksetzen zur Wiederherstellung sind nicht verfügbar. Dieser Server bietet der Desktop-App keine dieser Aktionen an."
+      }
+    },
+    "provider.restart": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Neustart"
+      }
+    },
+    "provider.revoked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zugriff widerrufen"
+      }
+    },
+    "provider.send_chat": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Chatnachrichten senden"
+      }
+    },
+    "provider.setup_required": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtung erforderlich"
+      }
+    },
+    "provider.start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Beginn (UTC in ms)"
+      }
+    },
+    "provider.stored": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Token gespeichert"
+      }
+    },
+    "provider.streamelements": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements"
+      }
+    },
+    "provider.supported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unterstützt"
+      }
+    },
+    "provider.token_ended": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Token nicht mehr gültig"
+      }
+    },
+    "provider.total": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Lücken insgesamt"
+      }
+    },
+    "provider.twitch": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch"
+      }
+    },
+    "provider.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Anbieterstatus ist vorübergehend nicht verfügbar."
+      }
+    },
+    "provider.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unbekannt"
+      }
+    },
+    "provider.unrecoverable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nicht wiederherstellbar"
+      }
+    },
+    "provider.unsupported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nicht unterstützt"
+      }
+    },
+    "provider.webhook_setup": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Webhook-Einrichtung"
+      }
+    },
+    "provider.welcome_expired": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Begrüßung ausgeblieben"
+      }
+    },
+    "provider.yes": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ja"
+      }
+    },
     "scene.modifier.active.false": {
       "parameters": {},
       "plural": null,

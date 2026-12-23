@@ -52,9 +52,7 @@ class Peer : public QTcpServer {
     }
 
     bool start() { return listen(QHostAddress::LocalHost, 0); }
-    QUrl origin() const {
-        return QUrl(QStringLiteral("http://127.0.0.1:%1").arg(serverPort()));
-    }
+    QUrl origin() const { return QUrl(QStringLiteral("http://127.0.0.1:%1").arg(serverPort())); }
 
   private:
     void read(QTcpSocket *socket) {
@@ -86,7 +84,8 @@ class Peer : public QTcpServer {
 // Peer stores lowercased field names and retains every occurrence. Never print
 // the recorded request or a credential in an assertion diagnostic.
 bool protectedEnvelope(const Request &r, const QByteArray &line, quint16 port) {
-    if (r.line != line || r.fields.values("authorization") != QByteArrayList{timerAuthorization()} ||
+    if (r.line != line ||
+        r.fields.values("authorization") != QByteArrayList{timerAuthorization()} ||
         r.fields.values("host") != QByteArrayList{"127.0.0.1:" + QByteArray::number(port)})
         return false;
     const QRegularExpression conditional(QRegularExpression::anchoredPattern("if-.*"));
@@ -136,6 +135,29 @@ class DesktopTransportTests : public QObject {
     Q_OBJECT
 
   private slots:
+    void B_providerRead() {
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", "api.provider-status.v1"}), loginSuccess(),
+                        reply(200, example("provider-status-known.json"))};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        const bool received = QTest::qWaitFor([&] { return peer.requests.size() >= 3; }, 2000);
+        QVERIFY2(received, "No provider GET after a successful login");
+        QCOMPARE(peer.requests.size(), 3);
+        const auto &r = peer.requests.at(2);
+        QVERIFY(r.line == "GET /api/v1/providers/status HTTP/1.1" && r.body.isEmpty());
+        QVERIFY(r.fields.values("authorization") == QByteArrayList{timerAuthorization()});
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        for (auto key : {"content-type", "origin", "x-subathon-csrf", "cookie", "range",
+                         "idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+        for (const auto &key : r.fields.keys())
+            QVERIFY(!key.startsWith("if-"));
+    }
+
     void G3_protectedMilestoneRead() {
         Peer peer;
         QVERIFY2(peer.start(), qPrintable(peer.errorString()));
@@ -165,8 +187,15 @@ class DesktopTransportTests : public QObject {
     void T19_protectedTimerRequests() {
         Peer peer;
         QVERIFY2(peer.start(), qPrintable(peer.errorString()));
-        peer.answers = {timerCapabilities(), loginSuccess(), ready(), disposition("started"),
-                        active(), disposition("applied"), paused(), disposition("applied"), resumed()};
+        peer.answers = {timerCapabilities(),
+                        loginSuccess(),
+                        ready(),
+                        disposition("started"),
+                        active(),
+                        disposition("applied"),
+                        paused(),
+                        disposition("applied"),
+                        resumed()};
         DesktopApplication desktop;
         QVERIFY(desktop.connectToServer(peer.origin().toString()));
         desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
@@ -213,7 +242,8 @@ class DesktopTransportTests : public QObject {
         QVERIFY(operationId(R"({"operation_id":"01","extra":0})").isEmpty());
         QVERIFY(operationId(R"({"operation_id":"01","operation_id":"01"})").isEmpty());
         for (const auto &hex : {"", "0", "AB", "01z0", "01\n"})
-            QVERIFY(operationId(QJsonDocument(QJsonObject{{"operation_id", hex}}).toJson()).isEmpty());
+            QVERIFY(
+                operationId(QJsonDocument(QJsonObject{{"operation_id", hex}}).toJson()).isEmpty());
     }
 
     void D13_destroyDuringLogin() {
@@ -301,8 +331,8 @@ class DesktopTransportTests : public QObject {
     void D19_incompatible() {
         Peer peer;
         QVERIFY2(peer.start(), qPrintable(peer.errorString()));
-        peer.answers = {reply(409, example("failure-incompatible-version.json"),
-                              "application/json", {"X-Subathon-Upgrade: compatible-client-or-server"})};
+        peer.answers = {reply(409, example("failure-incompatible-version.json"), "application/json",
+                              {"X-Subathon-Upgrade: compatible-client-or-server"})};
         QtHttpTransport transport(peer.origin());
         const auto outcome = NegotiateClient(transport, {}).negotiate();
         QCOMPARE(outcome.state, ConnectionState::Incompatible);
@@ -350,7 +380,8 @@ class DesktopTransportTests : public QObject {
         QVERIFY(desktop.connection() && desktop.login());
         QCOMPARE(desktop.connection()->state(), ConnectionState::Connected);
         const auto fields = QJsonDocument::fromJson(loginBody()).object();
-        desktop.login()->signIn(fields.value("username").toString(), fields.value("password").toString());
+        desktop.login()->signIn(fields.value("username").toString(),
+                                fields.value("password").toString());
         QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
         QCOMPARE(peer.requests.size(), 2);
         checkPost(peer.requests[0], "/api/v1/negotiate");
