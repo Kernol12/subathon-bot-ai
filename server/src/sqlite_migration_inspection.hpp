@@ -101,6 +101,7 @@ class CatalogWriterAccess final {
     // #484: exact v31 overlay grant identity (L5).
     [[nodiscard]] static bool verified_v31(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v32(const SqliteWorkSession &);
+    [[nodiscard]] static bool verified_v33(const SqliteWorkSession &);
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);
 

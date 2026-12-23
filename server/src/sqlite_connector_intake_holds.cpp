@@ -106,7 +106,8 @@ bool available(const SqliteWorkSession &session) {
            server::detail::CatalogWriterAccess::verified_v29(session) ||
            server::detail::CatalogWriterAccess::verified_v30(session) ||
            server::detail::CatalogWriterAccess::verified_v31(session) ||
-           server::detail::CatalogWriterAccess::verified_v32(session);
+           server::detail::CatalogWriterAccess::verified_v32(session) ||
+           server::detail::CatalogWriterAccess::verified_v33(session);
 }
 
 Amount classify(const QByteArray &token) {
