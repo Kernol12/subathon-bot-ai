@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 
 // Localized label for one Connection state and, only when Incompatible, the upgrade guidance
 // (http-api-v1 §6). Labels come from the shared catalog through qsTrId.
-// `detail` follows the label, e.g. the server's address.
+// `detail`, the server's address, follows the label as text to mark and copy.
 Column {
     id: status
     property int connectionState: Connection.Connecting
@@ -57,14 +57,30 @@ Column {
                  : [Connection.Offline, Connection.Incompatible].includes(status.connectionState)
                    ? palette.linkVisited : palette.windowText
         }
-        Label {
+        TextEdit {
             visible: text.length > 0
             width: Math.min(implicitWidth, status.width)
-            wrapMode: Text.WrapAnywhere
-            textFormat: Text.PlainText
+            wrapMode: TextEdit.WrapAnywhere
+            textFormat: TextEdit.PlainText
             text: status.detail
+            readOnly: true
+            selectByMouse: true
+            selectByKeyboard: true
+            activeFocusOnTab: true
             font.pixelSize: 16
             color: palette.placeholderText
+            selectionColor: palette.highlight
+            selectedTextColor: palette.highlightedText
+            Accessible.name: qsTrId("server.address")
+            Rectangle {
+                visible: parent.activeFocus
+                anchors.fill: parent
+                anchors.margins: -3
+                radius: 6
+                color: "transparent"
+                border.width: 2
+                border.color: palette.highlight
+            }
         }
     }
     Label {

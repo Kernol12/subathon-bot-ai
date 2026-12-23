@@ -3,7 +3,8 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // A labelled input. `secret` masks it; `revealable` adds the button that shows the entry on
-// purpose. Object names: `name` for the input, `name` + "Label" for its label.
+// purpose, beside the input or below it when a whole code would not fit. Object names: `name`
+// for the input, `name` + "Label" for its label.
 Column {
     id: entry
     property string name
@@ -11,6 +12,12 @@ Column {
     property bool secret: false
     property bool revealable: false
     property bool revealed: false
+    // Room for 26 characters beside the longer of the button's two labels, so that neither
+    // showing the code nor its text moves the button.
+    readonly property bool beside: width >= inputFont.advanceWidth("W".repeat(26))
+        + input.leftPadding + input.rightPadding + line.spacing + 2 * toggle.horizontalPadding + 4
+        + Math.max(buttonFont.advanceWidth(qsTrId("owner_setup.code_hide")),
+                   buttonFont.advanceWidth(qsTrId("owner_setup.code_show")))
     property alias text: input.text
     property alias readOnly: input.readOnly
     property alias font: input.font
@@ -19,6 +26,8 @@ Column {
 
     spacing: 7
     Retranslation {}
+    FontMetrics { id: inputFont; font: input.font }
+    FontMetrics { id: buttonFont; font: toggle.font }
 
     // Two assignments: the second always drops the undo history, even of an emptied field.
     function wipe() {
@@ -36,12 +45,15 @@ Column {
         font.pixelSize: 14
         font.weight: Font.DemiBold
     }
-    Row {
+    Grid {
+        id: line
+        columns: entry.beside ? 2 : 1
         spacing: 6
+        verticalItemAlignment: Grid.AlignVCenter
         TextField {
             id: input
             objectName: entry.name
-            width: entry.width - (toggle.visible ? toggle.width + parent.spacing : 0)
+            width: entry.width - (entry.revealable && entry.beside ? toggle.width + line.spacing : 0)
             height: 47
             leftPadding: 15
             rightPadding: 15
@@ -61,9 +73,7 @@ Column {
             id: toggle
             objectName: entry.revealable ? "codeToggle" : ""
             visible: entry.revealable
-            anchors.verticalCenter: parent.verticalCenter
             compact: true
-            // Leaves a shown 26-character code readable in the initial window.
             horizontalPadding: 10
             primary: false
             text: entry.revealed ? qsTrId("owner_setup.code_hide") : qsTrId("owner_setup.code_show")
