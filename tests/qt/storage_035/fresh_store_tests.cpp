@@ -231,6 +231,10 @@ FreshSchedule derived_schedule() {
 }
 } // namespace
 
+#ifdef SUBATHON_SNAPSHOT_CASES
+#include "snapshot_cases.hpp"
+#endif
+
 class Storage035FreshStoreTests final : public QObject {
     Q_OBJECT
 
@@ -249,6 +253,14 @@ class Storage035FreshStoreTests final : public QObject {
                 "The schema equals the sealed v32 projection");
     }
 
+#ifdef SUBATHON_SNAPSHOT_CASES
+    static void snapshotRows(std::initializer_list<const char *> names) {
+        QTest::addColumn<QString>("kind");
+        for (const auto *name : names)
+            QTest::newRow(name) << QString::fromLatin1(name);
+    }
+#endif
+
   private slots:
     void initTestCase() {
         row([this] {
@@ -257,6 +269,45 @@ class Storage035FreshStoreTests final : public QObject {
             rebuild_v23(empty_v23_);
         });
     }
+
+#ifdef SUBATHON_SNAPSHOT_CASES
+    void snapshotA() { row(snapshots::committed_cut); }
+    void snapshotB() { row(snapshots::installed); }
+
+    void snapshotC_data() { snapshotRows({"rules", "file", "installation", "history"}); }
+    void snapshotC() {
+        QFETCH(QString, kind);
+        row([&] { snapshots::invalid_source(kind); });
+    }
+    void snapshotD_data() { snapshotRows({"same", "different", "length"}); }
+    void snapshotD() {
+        QFETCH(QString, kind);
+        row([&] { snapshots::credentials(kind); });
+    }
+    void snapshotE_data() { snapshotRows({"equal", "source", "output"}); }
+    void snapshotE() {
+        QFETCH(QString, kind);
+        row([&] { snapshots::extent(kind); });
+    }
+    void snapshotF() { row(snapshots::disk_full); }
+    void snapshotG_data() { snapshotRows({"before", "during", "after"}); }
+    void snapshotG() {
+        QFETCH(QString, kind);
+        row([&] { snapshots::cancellation(kind); });
+    }
+    void snapshotH_mode() {
+        row([] { snapshots::unsafe_path(false); });
+    }
+    void snapshotH_link() {
+        row([] { snapshots::unsafe_path(true); });
+    }
+    void snapshotH_overlap() { row(snapshots::overlap); }
+    void snapshotJ_data() { snapshotRows({"orphan", "begin", "end", "prior"}); }
+    void snapshotJ() {
+        QFETCH(QString, kind);
+        row([&] { snapshots::cleanup(kind); });
+    }
+#endif
 
     // E41: verify intermediate projections independently of the runner's final inspection.
     void e41_each_production_projection() {

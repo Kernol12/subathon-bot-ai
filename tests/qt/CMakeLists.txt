@@ -807,6 +807,17 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
         LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
     target_include_directories(server_storage_035_suite PRIVATE
         "${PROJECT_SOURCE_DIR}/server/src" storage_021)
+    # #320 uses the production catalog and CONFIG fixtures together in the full qt job.
+    if(SUBATHON_BUILD_CONFIG_1305_TESTS)
+        if(NOT TARGET subathon_sqlite_snapshot)
+            message(FATAL_ERROR "Snapshot cases require the server file and successor catalog")
+        endif()
+        target_link_libraries(server_storage_035_suite PRIVATE
+            subathon_sqlite_snapshot subathon_server_file_configuration)
+        target_compile_definitions(server_storage_035_suite PRIVATE
+            SUBATHON_SNAPSHOT_CASES
+            CONFIG_1305_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/config_1305/fixtures")
+    endif()
     set_tests_properties(storage-035.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
     # The fixture list (N = 25). Only this executable defines the macro for #943's list (943.2;
