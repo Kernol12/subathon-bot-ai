@@ -35,7 +35,7 @@ still using synthetic data and supplied policy/authority facts.
 | `core-acceptance-debug` | whole preset | Ordinary passing pure GoogleTest suites in one build, also used by the CI `core` job |
 | `core-acceptance-debug` | `-L '^modifier-stacking$'` | 52 exact stacking and captured-proposal cases using supplied policies and selected revisions |
 | `core-acceptance-debug` | `-L '^modifier-clock$'` | 39 independent modifier-clock cases, including the 28 frozen MODIFIERTEST-002 cases |
-| `exact-numeric-debug` | `-L '^exact-numeric$'` | 33 exact decimal/half-even conversion cases |
+| `exact-numeric-debug` | `-L '^exact-numeric$'` | 33 exact decimal/half-even conversion cases and 26 historical display conversion cases (RATES-008) |
 | `timer-lifecycle-debug` | `-L '^timer-lifecycle$'` | 39 Main/Grace transition proposals |
 | `pause-policy-debug` | `-L '^pause-policy$'` | 37 independent pause-reason/delay proposals |
 | `time-debt-debug` | `-L '^time-debt$'` | 32 debt/reversal and debt-first addition proposals |

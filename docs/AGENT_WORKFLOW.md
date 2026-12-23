@@ -52,9 +52,10 @@ their own work.
     For fix checks, follow "Two fix rounds".
   - When the class is unclear, the advisor decides and records the reason on the
     issue.
-  - Who reviews is the same for both classes (owner decision, 2026-12-18): a
-    fresh Claude session, as "Reviews" in "Roles and providers — Claude default"
-    in [the coordination page](COORDINATION.md) says.
+  - Who reviews is the same for both classes (owner decisions, 2026-12-18 and
+    2026-12-23): a fresh session of the reviewer's provider, as "Roles" and
+    "Reviews" in "Roles and providers — Claude default" in
+    [the coordination page](COORDINATION.md) say.
 - **What blocks.** A finding blocks the merge only if it shows one of these, and
   the reviewer marks it with the letter:
   - (a) behaviour that a user of the product would see as wrong;
@@ -186,9 +187,6 @@ task uses one PR for both stages:
    runs them red. Only the final head merges, with all required checks passing
    under the [merge and local-run rule](COORDINATION.md#ci-and-merges).
 
-For a task in the trial's fourth slot, apply "Fourth slot" in [the coordination page](COORDINATION.md) when
-the tests stage closes, before starting implementation.
-
 The tests stage adds at most 800 lines of tests and fixtures unless the issue names
 a larger number and the reason. Write one test per row of the examples table and
 per named edge case. The test reviewer names every test that could be removed
@@ -224,10 +222,9 @@ continues under its recorded limits and review sequence.
   tests, and then checks that each row's test asserts the row's result, all under
   the normal blocker rules. A stage that requires a table and has none is sent
   back before review. The review order of the sweep rule still applies.
-- **All kinds in the first Codex review.** The brief of the first Codex review of
+- **All kinds in the first review.** The brief of the first review of
   a tests stage asks for every kind of gap in one pass, and for the kind of each
-  finding. That is the verification in tier A, and the independent review in
-  tier B when it is assigned to Codex. The recorded review sequence and the
+  finding. The recorded review sequence and the
   blocker rules are unchanged, and a blocker found later is reported as usual.
 - **Size from a draft.** For a stage that requires a case table, the author
   drafts the tests and fixtures from the table and counts the lines the stage
@@ -383,14 +380,16 @@ implementation and gaps.
   combined diff to the reviewer. Send every other CI conflict to the owner.
 - An author never approves their own work. A reviewer who writes a fix cannot approve
   that fix.
-- Codex sessions author and Claude sessions review (owner decision,
-  2026-12-18); a Claude author is the fallback after a refusal by OpenAI's
-  content filter. The details are in "Roles and providers — Claude default" in
-  [the coordination page](COORDINATION.md), in its items "Roles", "Reviews" and
-  "Codex authors and helpers", with the design exception under "Design
-  exploration (owner decision, 2026-12-14)". The coordinator chooses the model for each
-  review within these rules and records the actual provider/model in the review
-  comment.
+- The table in "Roles" in "Roles and providers — Claude default" in
+  [the coordination page](COORDINATION.md) names the provider that writes, the
+  provider that reviews and the provider that helps (owner decision,
+  2026-12-23). After a refusal by OpenAI's content filter one fresh Claude
+  session takes the refused Codex session's brief. The details are in the items
+  "Roles", "Reviews", "Claude session after a filter-refused Codex session" and
+  "Authors, reviewers and helpers" there, with the design exception under
+  "Design exploration (owner decision, 2026-12-14)". The table also names the
+  model and the effort; the coordinator records the actual provider and model
+  in the review comment.
 - Use a fresh implementation session per task and separate worktrees for concurrent
   writers. Never assume an old assignment is a live session.
 - If no authorized model is available for a required review, leave the gate pending
@@ -407,7 +406,7 @@ the PR description when the PR opens.
 
 | Tier | Applies to | Review |
 | --- | --- | --- |
-| A — full cycle | Accounting (including exact accounting, rounding and reversal), authentication, sessions, credentials, permissions, migrations (including SQL migrations), the single writer, concurrency (including thread ownership, host lifecycle and shutdown), and contracts that define any of these. | Claude initial review → the author's fixes with a separate Codex verification → fresh Claude closing review |
+| A — full cycle | Accounting (including exact accounting, rounding and reversal), authentication, sessions, credentials, permissions, migrations (including SQL migrations), the single writer, concurrency (including thread ownership, host lifecycle and shutdown), and contracts that define any of these. | Initial review → the author's fixes with a separate verification → fresh closing review, each by its own session of the reviewer's provider |
 | B — single review | All other code, tests, contracts, build and CI changes. | One independent review; the same reviewer re-checks the fixes |
 | C — checks only | Documentation, briefs, checkpoint and comments that change no requirement, test, build, evidence claim or instruction for agents | Required CI |
 
@@ -460,8 +459,8 @@ the PR description when the PR opens.
   Every other escalation rule and every review gate still applies. The advisor
   records each such approval in the owner's next digest.
 - A material change after approval needs a re-review of the changed part. In tier A
-  that means Codex verification plus a new closing review, not a new initial review.
-- In tier A, if the initial review finds no blockers, still obtain the Codex
+  that means the verification plus a new closing review, not a new initial review.
+- In tier A, if the initial review finds no blockers, still obtain the
   verification before closing. Do not invent changes to exercise the cycle.
 
 ## Review handoffs and receipts
