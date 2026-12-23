@@ -354,7 +354,8 @@
         "tests/acceptance/frankfurter_adapter_tests.cpp",
         "tests/acceptance/historical_display_tests.cpp",
         "tests/acceptance/rates_003/rate_reply_tests.cpp",
-        "tests/acceptance/rates_004/rate_reply_tests.cpp"
+        "tests/acceptance/rates_004/rate_reply_tests.cpp",
+        "tests/qt/storage_035/history_day_tests.cpp"
       ],
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/pull/756#issuecomment-7055764242",
