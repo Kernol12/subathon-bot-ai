@@ -220,6 +220,31 @@ if(SUBATHON_BUILD_API_290_HOST_TESTS)
     endforeach()
 endif()
 
+if(SUBATHON_BUILD_API_1527_HOST_TESTS)
+    set(target server_api_009a_host_setup_trial)
+    add_executable(${target} setup_trial_tests.cpp)
+    add_dependencies(${target} subathon_server)
+    set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(${target} PRIVATE QT_NO_KEYWORDS
+        $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+        SETUP_EXAMPLES="${PROJECT_SOURCE_DIR}/schemas/http/api-v1/examples")
+    target_link_libraries(${target} PRIVATE subathon_rule_simulator Qt6::Network subathon_clock_start_checkpoint
+        subathon_keyed_recovery_store subathon_combined_permissions
+        $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+    subathon_target_options(${target})
+    foreach(row plain W01 W02 W03 W04 W05 W06 W07 W08 W09)
+        if(row STREQUAL "plain")
+            add_test(NAME api-1527-host.plain COMMAND ${target} T01 T02 T03 T04 T05 T06 T07 T08 T09 T10 T11 T12)
+        else()
+            add_test(NAME api-1527-host.${row} COMMAND ${target} ${row})
+        endif()
+        set_tests_properties(api-1527-host.${row} PROPERTIES
+            LABELS "api-1527-host;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()
+
 # #1331. One native lifetime per selector, with the same host dependencies as assembly.
 if(SUBATHON_BUILD_API_1331_HOST_TESTS)
     set(milestone_rows CAP_negotiation M02_assembled_paused M06_missing M07_bearer_origin M07_cookie_marker
