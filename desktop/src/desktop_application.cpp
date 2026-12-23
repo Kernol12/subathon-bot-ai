@@ -49,10 +49,9 @@ DesktopApplication::DesktopApplication(NegotiateTransport &transport, Clock &clo
 
 DesktopApplication::~DesktopApplication() = default;
 
-bool DesktopApplication::loadShell(QQmlApplicationEngine &engine) {
+bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString &preferences) {
     auto *hints = QGuiApplication::styleHints();
-    models_->appearance =
-        std::make_unique<AppearanceModel>(hints->colorScheme() == Qt::ColorScheme::Dark);
+    models_->appearance = std::make_unique<AppearanceModel>(hints->colorScheme(), preferences);
     auto *appearance = models_->appearance.get();
     connect(hints, &QStyleHints::colorSchemeChanged, appearance,
             [appearance](Qt::ColorScheme scheme) {
