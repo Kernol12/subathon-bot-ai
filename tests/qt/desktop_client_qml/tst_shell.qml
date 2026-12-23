@@ -123,11 +123,11 @@ TestCase {
         try {
             const first = milestoneScenario.openWithPreferences(true)
             verify(first)
-            first.appearance.appearance = AppearanceModel.Dark
+            milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
             milestoneScenario.close()
             const second = milestoneScenario.openWithPreferences(false)
             verify(second)
-            compare(second.appearance.appearance, AppearanceModel.Dark)
+            compare(milestoneScenario.appearanceModel().appearance, AppearanceModel.Dark)
             verifyTheme(second, true)
         } finally {
             milestoneScenario.close()

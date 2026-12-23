@@ -22,8 +22,8 @@ TestCase {
         verify(!!win && win.visible)
         win.width = win.minimumWidth
         win.height = 1000
-        verify(win.language.setLanguage("en"))
-        win.appearance.appearance = AppearanceModel.Light
+        verify(milestoneScenario.languageModel().setLanguage("en"))
+        milestoneScenario.appearanceModel().appearance = AppearanceModel.Light
         const root = win.contentItem
         const before = findChild(root, "milestonePanel")
         verify(!before || !before.visible)
@@ -61,7 +61,7 @@ TestCase {
         wait(30)
         const labels = []
         inspect(panel, labels)
-        const fixed = win.language.language === "en"
+        const fixed = milestoneScenario.languageModel().language === "en"
             ? ["Milestones", "Editing and actions are unavailable."]
             : ["Meilensteine", "Bearbeitung und Aktionen sind nicht verfügbar."]
         compare(labels.sort(), fixed.concat(expected).sort())
@@ -98,9 +98,9 @@ TestCase {
 
     function bilingual(en, de, fraction) {
         const reads = milestoneScenario.reads()
-        verify(win.language.setLanguage("en"))
+        verify(milestoneScenario.languageModel().setLanguage("en"))
         check(en, fraction)
-        verify(win.language.setLanguage("de"))
+        verify(milestoneScenario.languageModel().setLanguage("de"))
         check(de, fraction)
         compare(milestoneScenario.reads(), reads)
     }
@@ -115,12 +115,12 @@ TestCase {
         bilingual(values.concat(["Score", "Completed", "Between targets", "Last target reached",
                   "Next target", "Points to go", "Deficit"]), german, 0)
         const reads = milestoneScenario.reads()
-        win.appearance.appearance = AppearanceModel.Dark
+        milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
         verify(win.color.hslLightness < 0.4)
         check(german, 0)
-        win.appearance.setSystemDark(true)
-        win.appearance.appearance = AppearanceModel.System
-        win.appearance.setSystemDark(false)
+        milestoneScenario.appearanceModel().setSystemDark(true)
+        milestoneScenario.appearanceModel().appearance = AppearanceModel.System
+        milestoneScenario.appearanceModel().setSystemDark(false)
         verify(win.color.hslLightness > 0.6)
         check(german, 0)
         compare(milestoneScenario.reads(), reads)

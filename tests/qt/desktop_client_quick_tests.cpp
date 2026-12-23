@@ -182,6 +182,12 @@ class MilestoneScenario final : public QObject {
         return window;
     }
     Q_INVOKABLE void close() { shell.reset(); }
+
+    // Qt 6.12.0 exposes var values from the window's other QML engine, whose memory
+    // close() frees (QTBUG-60984). Read them here and keep both models owned by C++.
+    Q_INVOKABLE QObject *appearanceModel() const { return windowModel("appearance"); }
+    Q_INVOKABLE QObject *languageModel() const { return windowModel("language"); }
+
     Q_INVOKABLE bool signIn() {
         auto *login = shell->desktop.login();
         login->signIn(QString(8, 'u'), QString(8, 'p'));
@@ -197,6 +203,16 @@ class MilestoneScenario final : public QObject {
         if (row == 400)
             return shell->server.answer(test::reply(400, {}));
         return row >= 1 && row <= 5 && shell->server.answer(test::progressExample(row));
+    }
+
+  private:
+    QObject *windowModel(const char *name) const {
+        if (!shell || shell->engine.rootObjects().isEmpty())
+            return nullptr;
+        auto *model = shell->engine.rootObjects().first()->property(name).value<QObject *>();
+        if (model)
+            QQmlEngine::setObjectOwnership(model, QQmlEngine::CppOwnership);
+        return model;
     }
 };
 
