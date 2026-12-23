@@ -95,14 +95,11 @@ branch and capacity and runs only while the main track is paused. Admission of i
 work to `main` follows "Before anything reaches `main`" in that section.
 
 Keep at most three In progress in different modules, including work waiting for CI
-or merge, and at most one migration at a time. While the trial item "Codex authors and
-helpers" in `docs/COORDINATION.md` is in force, its paragraph "Fourth
-slot" allows one more In progress task under the conditions stated there. Keep at most eight Parked, counted
+or merge, and at most one migration at a time. Keep at most eight Parked, counted
 separately from In progress. Park a task when it waits on an escalated owner
 answer, and start another only within both limits. When the Parked limit is
 reached, a task that would park for any reason stays In progress instead, with the
-reason recorded on its issue, and keeps its slot; for a task in the fourth slot,
-"Leaving the slot" in "Fourth slot" of that page decides instead. Wait for the owner only when no
+reason recorded on its issue, and keeps its slot. Wait for the owner only when no
 In progress task can continue and no eligible Ready task can start. Blocked tasks name the
 prerequisite issue and use neither limit. Update the board at every start, park,
 block and merge. Process or tooling work needs an owner decision per task.
