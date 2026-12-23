@@ -13,6 +13,9 @@
 #include <vector>
 
 namespace subathon::server {
+namespace program {
+class RulePorts;
+}
 // Gate #944 (API-036 r5 rule 6): the RCF1 configuration document limit, derived in
 // code and never a literal. Defined by API-036 in arrival_rule_configuration.cpp.
 [[nodiscard]] qsizetype rule_configuration_document_limit() noexcept; // As #944 r5.
@@ -371,6 +374,15 @@ class AuthorityPort {
     facts(const SqliteWorkSession &, std::string_view author, const core::PermissionRequest &) = 0;
 };
 
+// Result of preparing and discarding a reviewed first unit. No admission or attempt.
+struct FirstTrial {
+    enum class Result { unavailable, needs_resume, capacity, numeric, unsupported, prepared };
+    Result result{Result::unavailable};
+    bool recovery{};
+    std::string last_resume;
+    std::vector<std::string> snapshots;
+    core::RuleStagedPass pass;
+};
 struct HostPorts {
     ArrivalPort &arrivals;
     ActionOwner &actions;
@@ -452,6 +464,9 @@ class RuleChainHost {
                                              const std::string &reset_ref, const Decision &);
 
   private:
+    friend class program::RulePorts;
+    FirstTrial trial(const SqliteWorkSession &, const Arrival &, const RootCapture &,
+                     ActionOwner &) const;
     struct State;
     std::unique_ptr<State> state_;
     friend class testing::ChainStoreAccess; // Acceptance-only seam (testing/).

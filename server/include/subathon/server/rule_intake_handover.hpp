@@ -68,6 +68,15 @@ class Arrivals final : public PagedArrivals {
     rules::Resolved resolve(const SqliteWorkSession &, core::ReceiptId) override;
     std::optional<rules::RootCapture> in_force(const SqliteWorkSession &) override;
 
+    struct Paused {
+        rules::Arrival arrival;
+        rules::RootCapture capture;
+        std::string author;
+        ApplicationBundleInputs inputs;
+    };
+    [[nodiscard]] Paused reviewed(const SqliteWorkSession &, std::string_view installation,
+                                  core::ContributionId, core::ReceiptId) const;
+
   private:
     QByteArray installation_;
     const rules::RootCapture &current_;
