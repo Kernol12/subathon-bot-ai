@@ -488,7 +488,8 @@ when they are otherwise eligible.
     protection of this list. Where a Codex session cannot run a test because
     of a technical limit of its sandbox, not because a command was refused, the
     coordinator runs it on the reviewed commit and gives the session the log.
-    For a refused command, "Refused steps" under "Roles and providers — Claude
+    What it gives obeys every protection of this list, and the rules for a
+    sandbox exception are unchanged. For a refused command, "Refused steps" under "Roles and providers — Claude
     default" applies.
     A change to the SDK or its patches still needs the owner's admission,
     whoever the author is.
@@ -907,7 +908,7 @@ governs the track until the owner ends it.
   Count each side task from claim through its pending checks, reviews, holds and
   cleanup. A wait keeps its slot until the side coordinator records a release on
   the issue. Resume or start a task only within this cap and the
-  different-module limit. Side work draws no ordinary, fourth, design or Parked
+  different-module limit. Side work draws no ordinary, design or Parked
   place from the main track. Preserve the standing migration limit and serialized
   local test execution. Record owned paths before dispatch. If an active main or
   side assignment owns a needed path, defer the side change until that ownership
@@ -1080,9 +1081,16 @@ that table.
   | Helper: the read-only work that "Helpers" below lists | Codex, `gpt-6.3-astra`, high | 2026-12-04, kept on 2026-12-23 | "GT: A" |
 
   From 2026-12-18 to the merge of the change of 2026-12-23 the roles were the
-  other way round: Codex sessions wrote and Claude sessions reviewed. A stage
-  started before the merge of a change to this table keeps its author's
-  provider and its recorded review sequence, fix rounds included. The table
+  other way round: Codex sessions wrote and Claude sessions reviewed. A task
+  that had started before the merge of a change to this table keeps its
+  author's and its reviewer's provider until it closes: later stages, fix
+  rounds, unstarted reviews and fix checks included ("Tasks in work stay as
+  they are"). For such a task "the author's provider" and "the reviewer's
+  provider" mean the providers it keeps. A task has started when its first
+  author session has started; preparation by a helper does not start it. A
+  Parked task that has started counts too. A replacement or reassignment that
+  was authorized before the merge stays, and its fixes stay with that
+  provider. The table
   names no end date; it stands until the owner says otherwise. "Design
   exploration (owner decision, 2026-12-14)" and "Codex side track (owner
   decision, 2026-12-14)" keep their own rules for who writes and who reviews.
@@ -1092,10 +1100,7 @@ that table.
 - **Reviews.** Every review, verification, fix check and closing review of
   product work is done by a session of the reviewer's provider, in every tier
   and class (owner decisions, 2026-12-18, "no difference between normal and
-  careful", and 2026-12-23). Where a rule of this page or of
-  [the workflow](AGENT_WORKFLOW.md) names a Claude review or a Codex
-  verification of product work, a session of the reviewer's provider does that
-  step. "Independence" below says which of these assignments need a fresh
+  careful", and 2026-12-23). "Independence" below says which of these assignments need a fresh
   session, and the workflow says which reviewer checks the fixes. Tier A keeps
   its order: an initial review, a verification and a closing review, each by a
   separate session of the reviewer's provider. Tier B is one review. An author
@@ -1104,14 +1109,15 @@ that table.
   first, also for restricted material and for login code; nothing is given to
   the other provider in advance (owner decision, 2026-12-23: "No precaution for
   Codex reviews: only when Codex refuses a review, fall back to Claude").
-  One rule covers a change to the table in "Roles": a review that completed or
-  started before the merge of the change stays valid, and that same session
-  does every re-check its review still owes; a stage started before that merge
-  keeps its recorded review sequence; every review of a stage that starts after
-  it goes to the reviewer's provider. A Codex session cannot reach GitHub from
-  here, so the coordinator posts a Codex review's receipt on the pull request
-  unchanged, as a relay under "Post a review receipt" in
-  [AGENTS.md](../AGENTS.md). A change to instructions for agents still requires
+  One rule covers a change to the table in "Roles": a task that had started
+  before the merge of the change keeps its reviewer's provider for every
+  review, as "Roles" says; a review that completed or started before that
+  merge stays valid, and that same session does every re-check its review
+  still owes; every review of a task that starts after the merge goes to the
+  reviewer's provider that the table then names. When a reviewer session cannot post its
+  receipt itself, the coordinator posts it on the pull request unchanged, as a
+  relay under "Post a review receipt" in [AGENTS.md](../AGENTS.md) and with
+  every check that rule requires. A change to instructions for agents still requires
   its independent Codex review.
 - **Independence.** Each new review assignment and each investigation goes to a
   fresh session that is neither the coordinator thread nor a session that
@@ -1122,10 +1128,11 @@ that table.
   when it wrote part of it.
 - **Models.** The table in "Roles" names the model and the effort of every
   author, reviewer and helper session (owner decisions, 2026-12-18, "Astra 6.3
-  fallback opus", and 2026-12-23). The table has no row for two kinds of
-  session: every new Codex review of a change to instructions for agents and
-  every new Codex investigation uses `gpt-6.3-astra` with high reasoning effort
-  ("Your process-rules Review: astra 6.3"). For new sessions this replaces "Codex model" above and
+  fallback opus", and 2026-12-23). An investigation is helper work and follows
+  the helper's row. The table has no row for one kind of session: every new
+  Codex review of a change to instructions for agents uses `gpt-6.3-astra`
+  with high reasoning effort ("Your process-rules Review: astra 6.3"). For new
+  sessions this replaces "Codex model" above and
   the owner's decision of 2026-11-30 ("Sol for all reviews"). A review that
   started on another model stays valid and needs no rerun because of a model
   change alone. When such a review still owes a re-check, the same reviewer
@@ -1166,13 +1173,7 @@ that table.
   step is not a usage limit and is
   never resumed by the hourly attempt. A refused Codex review leaves its gate
   pending like one at a usage limit, unless "Claude session after a
-  filter-refused Codex session" applies to it. When the Codex approval review
-  refuses a single command of a reviewer, the reviewer leaves that command out
-  and says so in its review. Nobody runs the refused command in its place. The
-  coordinator may give the reviewer the logs of the runs that the workflow
-  requires anyway on the reviewed commit, such as the recorded local run, the
-  intended red and CI. If the review cannot be finished that way, this rule
-  applies to the review. For a refused step, this rule takes the place of
+  filter-refused Codex session" applies to it. For a refused step, this rule takes the place of
   steps 2 to 4 of "Security-blocked tasks" and of the
   sentence in point 2 of
   [ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md) by which
@@ -1226,10 +1227,7 @@ that table.
   OpenAI's content filter refuses a Codex session, as reviewer, author or
   helper, one fresh Claude session takes the same brief unchanged. The filter's
   usual message says that the content was flagged for possible cybersecurity
-  risk; that message is the case this item was approved for. A Codex reviewer
-  that itself declines the content of its review counts the same (owner
-  decision, 2026-12-23: "only when Codex refuses a review, fall back to
-  Claude"). The item applies only to an otherwise authorized session, and to an
+  risk; that message is the case this item was approved for. The item applies only to an otherwise authorized session, and to an
   author or helper only when the session had stayed inside the files and
   behaviour recorded in its assignment. It applies to every review that
   "Reviews" assigns: the one review of a careful or normal task, a tier B
@@ -1251,18 +1249,19 @@ that table.
   that review is refused, leave the gate pending and escalate under "Refused
   steps". The Claude session works under all of these conditions:
   - No session retries the Codex session, and no session rewords its brief.
-  - The coordinator records the refused Codex attempt in a comment on the task's
-    issue: the time, the session and its role, the stage, the reviewed commit
-    or, for an author, the starting commit and the session's last local commit,
-    and the provider's message word for word. The same comment quotes this
-    owner decision. Nothing else from the session goes on the issue.
-  - For an author, the coordinator keeps the session's local commits and saves
-    its staged, unstaged and untracked work as one patch against the last local
-    commit in ignored storage under `build/evidence/`. That patch is evidence
-    and is not published.
+  - The coordinator stops the refused assignment and records the refused Codex
+    attempt in a comment on the task's issue: the time, the session and its
+    role, the stage and the provider's message word for word; for a reviewer
+    the reviewed commit; for an author or helper the starting commit and the
+    session's last local commit. The same comment quotes this owner decision.
+    Nothing else from the session goes on the issue.
+  - For an author or helper, the coordinator keeps the session's local commits
+    and saves its staged, unstaged and untracked work as one patch against the
+    last local commit in ignored storage under `build/evidence/`. That patch
+    is evidence and is not published.
   - The coordinator starts exactly one fresh Claude session with the refused
-    brief word for word, for an author on the refused session's last local
-    commit. That session is not the coordinator thread, and it has taken no
+    brief word for word, for an author or helper on the refused session's last
+    local commit. That session is not the coordinator thread, and it has taken no
     other part in the task: it did not author, fix, review or help on any part
     of it. Its work names its actual provider and model.
   - A replacement reviewer applies the same pass and fail rules. When its
@@ -1338,8 +1337,8 @@ that table.
     `Author: <provider> <model>, <reasoning effort>`, with `not applicable`
     where the provider offers no such setting. When the provider is not the
     author's provider of the table in "Roles", the same line also names the
-    provision that allows it: a stage started before the merge of a change to
-    that table, which keeps its provider; the advisor's Claude track; or a
+    provision that allows it: a task started before the merge of a change to
+    that table, which keeps its providers; the advisor's Claude track; or a
     replacement after a filter refusal, with a link to the refusal comment.
     The line names the provision only and quotes no restricted material.
     The coordinator then checks that the provider, model and effort of the
@@ -1367,10 +1366,12 @@ that table.
     sequence. When the tier is raised under "Review tiers" in
     [the workflow](AGENT_WORKFLOW.md), the coordinator updates the assignment
     and obtains the reviews of the higher tier. Fixes on a stage go to a
-    session of the provider that started the stage. Only after a Claude
+    session of the provider that started the stage. After a Claude
     replacement author under "Claude session after a filter-refused Codex
-    session" do the later fixes of a Codex-started stage go to a Claude
-    author; the coordinator's suite enrolment does not change who fixes. A
+    session", or after a reassignment that was authorized before the merge of
+    a change to the table in "Roles", the later fixes of that stage go to the
+    provider of that replacement or reassignment; the coordinator's suite
+    enrolment does not change who fixes. A
     stage on the advisor's Claude track keeps a Claude author for its fix
     rounds. "Independence" applies unchanged: no session that authored, fixed
     or helped on the task reviews or verifies it.
@@ -1410,8 +1411,9 @@ that table.
     provider because of the limit: a stage that has not started waits to
     start, and a started stage waits and is not moved.
   - **Report.** The advisor lists in every digest each filter refusal and each
-    replacement with the counts of "Refusal count", and the fix rounds of each
-    stage started since the previous digest. Since the owner's decision of
+    replacement, with the counts of "Refusal count" and, separate from them,
+    the count of replacements, and every fix round since the previous digest
+    with its stage, whenever that stage started. Since the owner's decision of
     2026-12-20 every digest also gives the author count: the number of stages
     started since the previous digest with a Codex author and the number
     started with a Claude author, and for each stage whose author is not of
@@ -1424,13 +1426,11 @@ that table.
     invalid or mismatched line counts under the provider that actually ran and
     is listed as a slip, and a provider that cannot be established is reported
     as unknown. When no stage started with a provider, the digest says "none"
-    for that provider, and it says so too when no stage started at all. One
-    week after the merge of the change of 2026-12-23 the advisor reports to
-    the owner how much both providers really used.
+    for that provider, and it says so too when no stage started at all.
   - **Changing the roles.** Only the owner changes the table in "Roles". A
     documentation pull request then edits the table and records the day and
     the owner's words. Completed work and receipts stay valid, and each started
-    stage keeps its author's provider and its recorded review sequence. Every
+    task keeps its providers, as "Roles" says. Every
     refusal stop that is still open is carried forward, and the refused step
     resumes only after the owner's disposition.
 - **Waiting reviews.** When any review has waited more than five hours
