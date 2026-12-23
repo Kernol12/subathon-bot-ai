@@ -64,6 +64,11 @@ QByteArray encode(const HistoryDayKey &key, const HistoryDayBatch &batch) {
     auto groups = number(batch.groups.size());
     std::set<std::string_view> returned, observations;
     std::set<core::DisplayDay> days;
+    // One budget for the whole reply, charged as read_rates in frankfurter_rates.cpp does.
+    std::size_t logical = 0;
+    const auto charge = [&](std::size_t size) {
+        rate_sql::charge(logical, size, rate_sql::logical_bytes);
+    };
     const auto &first = batch.groups.front().observation.data().context;
     for (const auto &[day, observation] : batch.groups) {
         const auto date = iso(day);
@@ -76,11 +81,18 @@ QByteArray encode(const HistoryDayKey &key, const HistoryDayBatch &batch) {
              context.request_ref == first.request_ref &&
              context.source_evidence_ref == first.source_evidence_ref &&
              context.fetched_at_utc_ms && context.fetched_at_utc_ms == first.fetched_at_utc_ms);
-        for (const auto &quote : quotes)
+        charge(context.observation_ref.size() + provider.size() + date.size() + 8);
+        charge(context.configuration_ref.size() + context.request_ref.size() +
+               context.source_evidence_ref.size());
+        for (const auto &quote : quotes) {
             need(quote.from_currency == base &&
                  (quote.to_currency != base || quote.rate.value() == 1) &&
                  std::ranges::binary_search(codes, quote.to_currency) &&
                  returned.insert(quote.to_currency).second);
+            charge(base.size() + quote.to_currency.size() + quote.rate.original().size());
+            charge(numerator(quote.rate.value()).str().size());
+            charge(denominator(quote.rate.value()).str().size());
+        }
         groups +=
             blob(date) + sized(rate_sql::encode("ROB1", rate_sql::document_bytes,
                                                 observation.data(), rate_sql::observation_fields,

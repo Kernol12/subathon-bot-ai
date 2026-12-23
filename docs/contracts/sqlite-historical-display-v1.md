@@ -75,6 +75,8 @@ Only the provider `Frankfurter/ECB` is defined. A write and a read both require:
 * 1–16 groups with distinct days, each with quotes from EUR. A quote of EUR itself is 1. No code twice in the batch.
 * Per observation the group's date as source date text, the key's provider and configuration, distinct observation
   IDs, one request, one evidence and the same known fetch time. An unknown publication time stays absent.
+* At most 24,576 logical bytes for all groups together, counted as the adapter counts one reply: per group its
+  references, date and 8 for the fetch time, per rate its codes, spelling and the digits of numerator and denominator.
 
 A write also requires a requested day before `today`. Returned days outside the window of #408 are kept, and #408
 rejects them. Its exact decimal spelling, order and references come back unchanged.
