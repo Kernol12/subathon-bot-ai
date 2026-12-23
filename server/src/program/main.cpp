@@ -61,11 +61,14 @@ int main(int argc, char **argv) {
     const auto args = app.arguments().mid(1);
     if (args.value(0) == "issue-overlay-link") {
         if (args.size() != 4 || (args[1] != "timer" && args[1] != "progress") ||
-            args[2] != "--runtime-directory" || args[3].isEmpty() || args[3].contains(QChar::Null)) {
-            std::fprintf(stderr, "Expected issue-overlay-link timer|progress --runtime-directory DIR\n");
+            args[2] != "--runtime-directory" || args[3].isEmpty() ||
+            args[3].contains(QChar::Null)) {
+            std::fprintf(stderr,
+                         "Expected issue-overlay-link timer|progress --runtime-directory DIR\n");
             return EXIT_FAILURE;
         }
-        const auto p = args[1] == "timer" ? overlay::Projection::timer : overlay::Projection::progress;
+        const auto p =
+            args[1] == "timer" ? overlay::Projection::timer : overlay::Projection::progress;
         return overlay::run_client(QDir(args[3]).filePath(overlay::socket_name), p);
     }
     if (args.value(0) == "issue-setup-code") {
@@ -194,6 +197,13 @@ int main(int argc, char **argv) {
                     return proceed(false);
                 }
                 deployment->host.writer_limits = host;
+#ifdef SUBATHON_SERVER_PROVIDERS
+                if (bound.configuration.twitch_installation_callback_url ||
+                    bound.configuration.streamelements_channel_id)
+                    deployment->providers = [&consoles] {
+                        return consoles ? consoles->providers() : program::provider::Snapshot{};
+                    };
+#endif
                 qInfo("writer profile QP (%s)", program::production_profile.provenance.data());
                 serving = std::make_unique<program::Serving>(std::move(*deployment));
                 auto active = bound;

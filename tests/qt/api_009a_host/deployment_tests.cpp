@@ -200,7 +200,8 @@ class DeploymentTests : public QObject {
             QCOMPARE(body.value("selected_version").toString(), QString("api.v1"));
             const QJsonArray capabilities{"api.milestone-progress.v1", "api.timer-lifecycle.v1",
                                           "api.owner-setup.v1",        "api.login.v1",
-                                          "api.setup-status.v1",       "api.setup-trial.v1"};
+                                          "api.setup-status.v1",       "api.setup-trial.v1",
+                                          "api.provider-status.v1"};
             QCOMPARE(body.value("capabilities").toArray(), capabilities);
         } else {
             QCOMPARE(body.value("code").toString(), QString("not_authorized"));

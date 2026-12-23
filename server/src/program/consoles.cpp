@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "intake.hpp"
+#include "provider_status.hpp"
 #include "streamelements_console.hpp"
 #include "twitch_console.hpp"
 #include "writer_profile.hpp"
 #include <QDir>
+#include <QPointer>
 #include <QThread>
 #include <QTimer>
+#include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <sodium.h>
 #include <subathon/server/detail/twitch_sqlite_grant_store.hpp>
@@ -42,7 +46,7 @@ struct AuthorizationWorker final : QObject,
                                    twitch::AuditPort {
     ProviderIO io;
     ConnectorSetupContext context;
-    std::function<void(std::optional<std::string>)> changed;
+    std::function<void(std::optional<std::string>, bool, provider::Grant)> changed;
     std::function<void(std::uint64_t)> endedCallback;
     std::optional<std::string> user;
     QTimer maintenance;
@@ -75,7 +79,7 @@ struct AuthorizationWorker final : QObject,
         if (role != broadcaster)
             return;
         // Revoke the cross-thread identity before any queued writer decision.
-        changed(std::nullopt);
+        changed(std::nullopt, true, {});
         if (endedCallback)
             endedCallback(generation);
         QTimer::singleShot(0, this, [this] { refresh(true); });
@@ -87,8 +91,18 @@ struct AuthorizationWorker final : QObject,
     void refresh(bool force) {
         auto health = auth.health(broadcaster);
         auto value = health.state == twitch::GrantState::healthy ? health.user_id : std::nullopt;
-        if (force || user != value)
-            changed(user = value);
+        const bool rebuild = force || user != value;
+        user = value;
+        auto facts = auth.report(broadcaster);
+        // Session declarations apply even before the driver has a connection.
+        auto session = twitch_eventsub_session::Session{}.report(facts);
+        facts.capabilities.features.merge(session.capabilities.features);
+        const auto &missing = health.missing.values;
+        changed(value, rebuild,
+                {facts.account_consent, facts.installation,
+                 std::ranges::find(missing, "bits:read") != missing.end(),
+                 std::ranges::find(missing, "channel:read:subscriptions") != missing.end(),
+                 facts.capabilities.features});
     }
     bool listen() {
         auth.register_required_scopes(broadcaster, "EventSub",
@@ -142,6 +156,11 @@ struct ProviderConsoles::State : QObject {
     QObject worker;
     std::unique_ptr<AuthorizationWorker> authorization;
     std::unique_ptr<Intake> intake;
+    // The worker invalidates the old grant before notifying Qt. A queued snapshot
+    // from an earlier generation can never restore a revoked link.
+    std::atomic<std::uint64_t> generation{};
+    std::uint64_t published{};
+    provider::Snapshot snapshot;
     std::mutex identityMutex;
     std::optional<std::string> user;
     bool listening{}, stopping{}, changing{}, reload{}, restart{}, grantChanged{};
@@ -172,6 +191,8 @@ struct ProviderConsoles::State : QObject {
             sc::Options options{dir.filePath(astroPath), geteuid(), bound.installation, &*key};
             stream = std::make_unique<sc::Console>(bound.writer, options, [this] {
                 ++report.replacements;
+                snapshot.token.reset();
+                snapshot.astro.connection = ConnectorConnection::unknown;
                 if (intake)
                     intake->credential({});
                 reload = true;
@@ -207,16 +228,27 @@ struct ProviderConsoles::State : QObject {
             &worker,
             [this, options, ready] {
                 authorization = std::make_unique<AuthorizationWorker>(
-                    io, *store, deny, options, [this](auto id) {
-                        {
+                    io, *store, deny, options, [this](auto id, bool rebuild, auto grant) {
+                        if (rebuild) {
+                            ++generation;
                             std::lock_guard lock(identityMutex);
                             user = std::move(id);
                         }
                         QMetaObject::invokeMethod(
                             this,
-                            [this] {
-                                grantChanged = true;
-                                update();
+                            [this, version = generation.load(), rebuild, grant = std::move(grant)] {
+                                if (stopping)
+                                    return;
+                                published = version;
+                                snapshot.grant = grant;
+                                if (rebuild) {
+                                    snapshot.twitch = {};
+                                    snapshot.astro = {};
+                                    snapshot.item_gaps = 0;
+                                    snapshot.astro_restart = false;
+                                    grantChanged = true;
+                                    update();
+                                }
                             },
                             Qt::QueuedConnection);
                     });
@@ -257,12 +289,43 @@ struct ProviderConsoles::State : QObject {
             },
             [this, slot](auto work) {
                 ++report.loads;
+                const bool absent = *slot && std::holds_alternative<CredentialMissing>(**slot) &&
+                                    work.transaction == TransactionOutcome::committed &&
+                                    work.error == WorkError::none && work.value;
                 jwt = finish_credential_load(std::move(*slot), work);
+                if (!stopping && !reload && (jwt || absent))
+                    snapshot.token = jwt.has_value();
                 start();
             });
         if (error != StorageError::none) {
             report.reason = IntakeReason::storage;
             changing = false;
+        }
+    }
+    template <class Reason, class Report>
+    static void collect(provider::Driver<Reason> &driver, const Report &source) {
+        driver.connection = source.connector.connection;
+        driver.gap = source.connector.gap;
+        driver.features = source.connector.capabilities.features;
+        driver.records.clear();
+        driver.dropped = source.dropped;
+        for (const auto &gap : source.gaps)
+            driver.records.push_back({gap.reason, gap.start_utc_ms, gap.end_utc_ms, gap.open});
+    }
+    void publishDrivers() {
+        if (!intake || stopping || changing || grantChanged)
+            return;
+        const auto current = intake->status();
+        if (current.twitch && published == generation.load())
+            collect(snapshot.twitch, *current.twitch);
+        if (current.astro && snapshot.token == true) {
+            const auto &astro = *current.astro;
+            collect(snapshot.astro, astro);
+            snapshot.item_gaps = astro.item_gaps;
+            // The first interval can be evicted before the first GET.
+            if (!astro.gaps.empty() &&
+                astro.gaps.front().reason == streamelements_astro_session::GapReason::restart)
+                snapshot.astro_restart = true;
         }
     }
     void start() {
@@ -279,14 +342,47 @@ struct ProviderConsoles::State : QObject {
                 if (jwt)
                     use(jwt->bytes());
             };
-        if (intake)
-            return intake->credential(std::move(policy.with_jwt));
+        if (intake) {
+            intake->credential(std::move(policy.with_jwt));
+            return publishDrivers();
+        }
+        // Intake queues its Twitch report from start, socket and timer callbacks.
+        // Queue observation behind that publication, never from a GET. Astro runs
+        // on Qt and reschedules after every transition, including its first ack.
+        auto publish = [self = QPointer(this)] {
+            if (self)
+                QMetaObject::invokeMethod(self, &State::publishDrivers, Qt::QueuedConnection);
+        };
         if (store)
-            policy.on_authorization_thread = [this](auto call) {
+            policy.on_authorization_thread = [this, publish](auto call) {
                 QMetaObject::invokeMethod(
-                    &worker, [this, call] { call(authorization->grant()); }, Qt::QueuedConnection);
+                    &worker,
+                    [this, call, publish] {
+                        call(authorization->grant());
+                        publish();
+                    },
+                    Qt::QueuedConnection);
             };
-        intake = std::make_unique<Intake>(bound.program, io, std::move(policy));
+        auto ports = io;
+        ports.socket = [this, publish](auto sink) {
+            if (QThread::currentThread() != &thread)
+                return io.socket(std::move(sink));
+            return io.socket([sink = std::move(sink), publish](auto event) {
+                sink(std::move(event));
+                publish();
+            });
+        };
+        ports.schedule = [this, publish](auto at, auto wake) {
+            if (QThread::currentThread() != &thread) {
+                publishDrivers();
+                return io.schedule(at, std::move(wake));
+            }
+            io.schedule(at, [wake = std::move(wake), publish] {
+                wake();
+                publish();
+            });
+        };
+        intake = std::make_unique<Intake>(bound.program, std::move(ports), std::move(policy));
         intake->enroll();
     }
     void stop(Intake::Drained done) {
@@ -296,6 +392,7 @@ struct ProviderConsoles::State : QObject {
         if (stopping)
             return;
         stopping = true;
+        snapshot = {};
         stream.reset();
         if (store)
             QMetaObject::invokeMethod(
@@ -353,6 +450,17 @@ void ProviderConsoles::listen(const QStringList &args, std::function<void(Consol
     state_->listen(args, std::move(done));
 }
 ConsoleReport ProviderConsoles::status() const { return state_->report; }
+provider::Snapshot ProviderConsoles::providers() const {
+    const auto &s = *state_;
+    if (s.stopping || s.report.state != IntakeState::admitted)
+        return {};
+    auto current = s.snapshot;
+    if (s.published != s.generation.load()) {
+        current.grant = {};
+        current.twitch = {};
+    }
+    return current;
+}
 void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }
 
 std::variant<Inert, std::optional<int>> provider_client(const QStringList &args, int fd,

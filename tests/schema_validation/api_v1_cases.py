@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 12,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 13,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 1, http-api-owner-setup-v1 revision 1 and
-http-api-login-v1 revision 1, http-api-setup-status-v1 revision 1,
-http-api-setup-trial-v1 revision 1).
+http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
+http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -55,7 +55,36 @@ def _failure(code, correlation=None):
 
 
 # Each tuple is (name, real component name, JSON value, expected validity).
+_FEATURES = dict.fromkeys(("history", "gap_replay", "refunds", "application_registration",
+                           "api_key_setup", "webhook_setup", "browser_link", "public_client_setup",
+                           "send_chat"), "unknown")
+_UNKNOWN = dict(health="unknown", missing_grants=None, capabilities=_FEATURES,
+                gap="unknown", gap_count=None, recent_gaps=[])
+_RECORD = dict(reason="closed", started_at_ms="-1", ended_at_ms=None, open=True)
+_LOSS = dict(gap="unrecoverable", gap_count="16", recent_gaps=[_RECORD] * 16)
+
+
+def _providers(twitch=None, astro=None):
+    return {"providers": [{**_TWITCH, **_UNKNOWN, **(twitch or {})},
+                          {**_SE, **_UNKNOWN, **(astro or {})}]}
+
+
 API_V1_CASES = (
+    ("providers.unknown", "ProviderStatus", _providers(), True),
+    ("providers.full", "ProviderStatus", _providers(_LOSS, _LOSS), True),
+    ("providers.order", "ProviderStatus", _providers(_SE, _TWITCH), False),
+    ("providers.overflow", "ProviderStatus",
+     _providers({**_LOSS, "recent_gaps": [_RECORD] * 17}), False),
+    ("providers.reason_tw", "ProviderStatus",
+     _providers({**_LOSS, "recent_gaps": [dict(_RECORD, reason="deadline")]}), False),
+    ("providers.reason_se", "ProviderStatus",
+     _providers(astro={**_LOSS, "recent_gaps": [dict(_RECORD, reason="revoked")]}), False),
+    ("providers.scope", "ProviderStatus", _providers(dict(missing_grants=["other"])), False),
+    ("providers.se_scope", "ProviderStatus", _providers(astro=dict(missing_grants=[])), False),
+    ("providers.count", "ProviderStatus", _providers(dict(_LOSS, gap_count="01")), False),
+    ("providers.zero", "ProviderStatus", _providers(dict(gap_count="0")), False),
+    ("providers.extra", "ProviderStatus", _providers(dict(login="")), False),
+    ("providers.feature", "ProviderStatus", _providers(dict(capabilities={})), False),
     ("trial.minimum", "SetupTrialRequest", {"bits": "1"}, True),
     ("trial.maximum", "SetupTrialRequest", {"bits": "1000000"}, True),
     ("trial.zero", "SetupTrialRequest", {"bits": "0"}, False),
