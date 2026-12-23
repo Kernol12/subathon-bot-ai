@@ -91,7 +91,8 @@ qt_add_resources(subathon_desktop_client subathon_desktop_catalogs
 
 # Static QML module; consumers link subathon_desktop_shellplugin and import the plugin. The QML
 # files are aliased to the module root so they see the module's C++ types (Connection).
-foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView ProviderView ProviderSteps)
+foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView ProviderView ProviderSteps
+        OrbitBackdrop OrbitButton OrbitCard OrbitField)
     set_source_files_properties(qml/${sbt_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${sbt_qml}.qml)
 endforeach()
 set_source_files_properties(qml/GuidedSetup.qml PROPERTIES QT_RESOURCE_ALIAS GuidedSetup.qml)
@@ -107,7 +108,9 @@ qt_add_qml_module(subathon_desktop_shell
               qml/GuidedSetup.qml
               qml/TimerView.qml
               qml/MilestoneView.qml qml/ProviderView.qml qml/ProviderSteps.qml
-    SOURCES src/qml_registration.hpp src/retranslation.hpp src/retranslation.cpp)
+              qml/OrbitBackdrop.qml qml/OrbitButton.qml qml/OrbitCard.qml qml/OrbitField.qml
+    SOURCES src/qml_registration.hpp src/retranslation.hpp src/retranslation.cpp
+            src/orbit_clipboard.hpp)
 target_include_directories(subathon_desktop_shell PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(subathon_desktop_shell PUBLIC subathon_desktop_client Qt6::Gui Qt6::Qml Qt6::Quick)
 subathon_target_options(subathon_desktop_shell)

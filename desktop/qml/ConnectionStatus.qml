@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
+import QtQuick.Controls.Basic
 
 // Localized label for one Connection state and, only when Incompatible, the upgrade guidance
 // (http-api-v1 §6). Labels come from the shared catalog through qsTrId.
-Item {
+// `detail` follows the label, e.g. the server's address.
+Column {
+    id: status
     property int connectionState: Connection.Connecting
-    property color textColor: "black"
+    property string detail: ""
 
     readonly property string label: {
         switch (connectionState) {
@@ -24,14 +27,51 @@ Item {
     readonly property string guidance: connectionState === Connection.Incompatible
                                        ? qsTrId("connection.guidance.upgrade") : ""
 
+    width: 460
+    spacing: 6
     Retranslation {}
-    implicitWidth: column.implicitWidth
-    implicitHeight: column.implicitHeight
 
-    Column {
-        id: column
-        spacing: 4
-        Text { text: label; color: textColor; font.bold: true }
-        Text { text: guidance; color: textColor; visible: guidance !== "" }
+    Flow {
+        width: parent.width
+        spacing: 10
+        Rectangle {
+            width: 10
+            height: name.height
+            color: "transparent"
+            Rectangle {
+                anchors.centerIn: parent
+                width: 10
+                height: 10
+                radius: 5
+                color: name.color
+            }
+        }
+        Label {
+            id: name
+            width: Math.min(implicitWidth, status.width - 20)
+            wrapMode: Text.Wrap
+            text: status.label
+            font.pixelSize: 16
+            font.bold: true
+            color: status.connectionState === Connection.Connected ? palette.link
+                 : [Connection.Offline, Connection.Incompatible].includes(status.connectionState)
+                   ? palette.linkVisited : palette.windowText
+        }
+        Label {
+            visible: text.length > 0
+            width: Math.min(implicitWidth, status.width)
+            wrapMode: Text.WrapAnywhere
+            textFormat: Text.PlainText
+            text: status.detail
+            font.pixelSize: 16
+            color: palette.placeholderText
+        }
+    }
+    Label {
+        visible: text.length > 0
+        width: parent.width
+        wrapMode: Text.Wrap
+        text: status.guidance
+        font.pixelSize: 16
     }
 }
