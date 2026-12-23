@@ -11,9 +11,212 @@
 // otherwise; each states its own.
 #include "chain_state_cases.hpp"
 
+#include <QScopeGuard>
+#include <QSqlError>
+
+namespace {
+// #1142: operate on the disposable file only while both owners are stopped.
+void stopped_sql(Scenario &s, auto work) {
+    s.host.reset();
+    s.writer.reset();
+    const auto name = "rules007-order-" + s.path();
+    const auto cleanup = qScopeGuard([&] { QSqlDatabase::removeDatabase(name); });
+    auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+    db.setDatabaseName(s.path());
+    require(db.open(), "Open the stopped store");
+    QSqlQuery q(db);
+    require(q.exec("PRAGMA foreign_keys=ON") && q.exec("PRAGMA foreign_keys") && q.next() &&
+                q.value(0).toInt() == 1,
+            "Enable foreign keys");
+    q.finish();
+    work(q);
+}
+
+// VACUUM need not renumber rows. First force and verify the opposite physical order.
+void check_order(Scenario &s, const QString &table, const QString &key,
+                 const std::vector<std::string> &keys, auto check) {
+    const auto before = s.rows("R");
+    stopped_sql(s, [&](QSqlQuery &q) {
+        const auto select =
+            QString("SELECT rowid,%1 FROM subathon_rule_chain_%2 ORDER BY rowid").arg(key, table);
+        require(q.exec(select), "Read physical IDs");
+        std::vector<qint64> ids;
+        for (const auto &expected : keys) {
+            require(q.next() && q.value(1).toByteArray().toStdString() == expected,
+                    "Physical order matches the scripted inserts");
+            const auto id = q.value(0).toLongLong();
+            require(id > (ids.empty() ? 0 : ids.back()), "Positive increasing rowids");
+            ids.push_back(id);
+        }
+        require(!q.next() && !q.lastError().isValid(), "Exactly the scripted rows");
+        require(q.exec(QString("UPDATE subathon_rule_chain_%1 SET rowid=-rowid").arg(table)) &&
+                    q.numRowsAffected() == int(keys.size()),
+                "Reverse only the target table");
+        require(q.exec(select + " DESC"), "Read reversed IDs");
+        for (std::size_t i = 0; i < keys.size(); ++i)
+            require(q.next() && q.value(0).toLongLong() == -ids[i] &&
+                        q.value(1).toByteArray().toStdString() == keys[i],
+                    "Each key has its negated rowid");
+        require(!q.next() && !q.lastError().isValid(), "No extra rows after reversal");
+    });
+    CHAIN_OK(s.restart());
+    const auto reversed = s.rows("R");
+    stopped_sql(s, [](QSqlQuery &q) {
+        require(q.exec("VACUUM"), "Vacuum the reversed store");
+        require(q.exec("PRAGMA foreign_key_check") && !q.next() && !q.lastError().isValid(),
+                "Foreign keys intact after VACUUM");
+    });
+    CHAIN_OK(s.restart());
+    const auto vacuumed = s.rows("R");
+    check(before, "before reversal");
+    check(reversed, "after rowid reversal");
+    check(vacuumed, "after VACUUM");
+}
+
+const std::vector<std::string> failed_units{"U1", "U2", "U3", "U4", "U5",
+                                            "U6", "U7", "U8", "U9", "U10"};
+
+core::ReceiptId ten_rollbacks(Scenario &s) {
+    const auto receipt = s.arrive("R", milestones());
+    for (std::size_t i = 0; i < failed_units.size(); ++i) {
+        if (i >= 2) { // [75,79,80]: only the first retry is automatic.
+            const auto held = s.review();
+            require(held.size() == 1 && held.front().receipt == receipt &&
+                        held.front().reason == HoldReason::automatic_attempts_stopped &&
+                        held.front().attempt_unit == failed_units[i - 1],
+                    "Current stopped first unit");
+            const Decision decision{"retry-" + std::to_string(i), "operator"};
+            require(s.host->resume(held.front(), decision) == ChainRefusal::none,
+                    "Release one more attempt");
+        }
+        require(s.fail_next_unit() == ChainRefusal::none &&
+                    s.step().outcome == TurnOutcome::rolled_back,
+                "Known first-unit rollback");
+    }
+    require(s.scalar("SELECT count(*) FROM subathon_rule_chain_roots") == 0 &&
+                s.rows("R").units.empty(),
+            "No root or committed unit");
+    return receipt;
+}
+} // namespace
+
 namespace {
 // The case bodies. RulesChainState below runs each one as a slot through guard() (776.95).
 struct ChainCases {
+    void attemptsFollowWriteOrder() {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        const auto receipt = ten_rollbacks(s);
+        check_order(s, "attempts", "unit_ref", failed_units, [&](const ChainRows &r, auto phase) {
+            QCOMPARE(r.attempts.size(), failed_units.size());
+            for (std::size_t i = 0; i < failed_units.size(); ++i) {
+                const auto &a = r.attempts[i];
+                QVERIFY2(a.unit == failed_units[i] && a.receipt == receipt && a.anchor == "R",
+                         phase);
+            }
+        });
+    }
+
+    void closuresFollowAttemptOrder() {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        ten_rollbacks(s);
+        check_order(s, "closures", "unit_ref", failed_units, [](const ChainRows &r, auto phase) {
+            QCOMPARE(r.closures.size(), failed_units.size());
+            for (std::size_t i = 0; i < failed_units.size(); ++i) {
+                const auto &c = r.closures[i];
+                QVERIFY2(c.unit == failed_units[i] && c.kind == ClosureKind::rolled_back &&
+                             !c.decision,
+                         phase);
+            }
+        });
+    }
+
+    void pendingPrecedesFinalCancellation() {
+        QFETCH(bool, applied);
+        Scenario s;
+        CHAIN_OK(s.vn());
+        // A pass with no matching rules has the cancellation pass shape (§6).
+        s.arrive("R", applied ? configure({32, 256}, {rule("S", Kind::cheer, {}, {add("r", 1)})})
+                              : milestones());
+        stage(s, "R", {"M2"});
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        s.group("O2-R", GroupState::released);
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        const auto event = s.event("R", 1);
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        const auto units = s.rows("R").units;
+        QVERIFY(units.size() == 3 && units[2].unit == "U3" && units[2].anchor == event &&
+                units[2].pass && units[2].pass->rules.empty() == applied);
+        const auto finalKind = applied ? CancellationKind::applied : CancellationKind::voided;
+        // Seed only the read model. Reset itself belongs to #1027.
+        stopped_sql(s, [&](QSqlQuery &q) {
+            require(q.prepare("INSERT INTO subathon_rule_chain_cancellations(installation_ref,"
+                              "root_ref,event_ref,kind,unit_ref,decision_ref) VALUES(?,?,?,?,?,?)"),
+                    "Prepare cancellation fixture");
+            for (const auto kind : {CancellationKind::pending, finalKind}) {
+                q.bindValue(0, QByteArray("I"));
+                q.bindValue(1, QByteArray("R"));
+                q.bindValue(2, QByteArray::fromStdString(event));
+                q.bindValue(3, int(kind));
+                q.bindValue(4, kind == CancellationKind::applied
+                                   ? QVariant(QByteArray("U3"))
+                                   : QVariant(QMetaType::fromType<QByteArray>()));
+                q.bindValue(5, QByteArray("reset-decision"));
+                require(q.exec() && q.numRowsAffected() == 1, "Seed cancellation");
+            }
+        });
+        CHAIN_OK(s.restart());
+        const auto unit = applied ? std::optional<std::string>{"U3"} : std::nullopt;
+        check_order(s, "cancellations", "kind", {"1", applied ? "0" : "2"},
+                    [&](const ChainRows &r, auto phase) {
+                        const auto &c = r.cancellations;
+                        QCOMPARE(c.size(), std::size_t{2});
+                        QVERIFY2(c[0].event == event && c[0].kind == CancellationKind::pending &&
+                                     !c[0].unit,
+                                 phase);
+                        QVERIFY2(c[1].event == event && c[1].kind == finalKind && c[1].unit == unit,
+                                 phase);
+                    });
+    }
+
+    void occurrencesFollowReleaseThenRank() {
+        Scenario s;
+        CHAIN_OK(s.vn());
+        s.arrive("R", configure({32, 256}, {rule("S", Kind::cheer, {}, {spawn("to-a", "a")}),
+                                            rule("A", Kind::named_event, "a", {add("a", 1)})}));
+        stage(s, "R", {"M3"});
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        const auto child = s.event("R", 1);
+        stage(s, child, {"M2", "M1"});
+        QVERIFY(s.step().outcome == TurnOutcome::committed);
+        const auto second = "O2-" + child;
+        const auto first = "O1-" + child;
+        s.group(second, GroupState::released);
+        s.group(first, GroupState::released);
+        const auto pair = s.step();
+        QVERIFY(pair.outcome == TurnOutcome::committed &&
+                pair.purpose == UnitPurpose::released_occurrences && pair.anchor == child);
+        s.group("O3-R", GroupState::released);
+        const auto last = s.step();
+        QVERIFY(last.outcome == TurnOutcome::committed &&
+                last.purpose == UnitPurpose::released_occurrences && last.anchor == "R");
+
+        const std::vector<chain::MilestoneOccurrence> expected{
+            {"U2", second, 0}, {"U2", first, 1}, {"U1", "O3-R", 0}};
+        check_order(s, "occurrences", "occurrence_ref", {second, first, "O3-R"},
+                    [&](const ChainRows &r, auto phase) {
+                        QCOMPARE(r.occurrences.size(), expected.size());
+                        for (std::size_t i = 0; i < expected.size(); ++i) {
+                            const auto &o = r.occurrences[i];
+                            QVERIFY2(o.occurrence == expected[i] &&
+                                         o.disposition == OccurrenceDisposition::admitted &&
+                                         o.event == r.events.at(i + 2).event.binding.event,
+                                     phase);
+                        }
+                    });
+    }
+
     void c1CommittedRestartKeepsCutoffAndDuplicate() {
         Scenario s;
         CHAIN_OK(s.vn());
@@ -751,6 +954,19 @@ struct GuardedCases : ChainCases {
 class RulesChainState : public QObject, GuardedCases {
     Q_OBJECT
   private slots:
+    void attemptsFollowWriteOrder() { guard(&ChainCases::attemptsFollowWriteOrder); }
+    void closuresFollowAttemptOrder() { guard(&ChainCases::closuresFollowAttemptOrder); }
+    void pendingPrecedesFinalCancellation_data() {
+        QTest::addColumn<bool>("applied");
+        QTest::newRow("applied") << true;
+        QTest::newRow("voided") << false;
+    }
+    void pendingPrecedesFinalCancellation() {
+        guard(&ChainCases::pendingPrecedesFinalCancellation);
+    }
+    void occurrencesFollowReleaseThenRank() {
+        guard(&ChainCases::occurrencesFollowReleaseThenRank);
+    }
     void c1CommittedRestartKeepsCutoffAndDuplicate() {
         guard(&ChainCases::c1CommittedRestartKeepsCutoffAndDuplicate);
     }
