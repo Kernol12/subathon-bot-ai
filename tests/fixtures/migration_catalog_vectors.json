@@ -91,6 +91,17 @@
     "manifest_utf8_bytes": 1127
   },
   "vectors": {
+    "scene_drafts": {
+      "version": 32,
+      "id": "scene-drafts-v1",
+      "sql": [
+        "CREATE TABLE subathon_scene_drafts(\n installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),\n scene_id BLOB NOT NULL CHECK(typeof(scene_id)='blob' AND length(scene_id) BETWEEN 1 AND 65536),\n draft_id BLOB NOT NULL CHECK(typeof(draft_id)='blob' AND length(draft_id) BETWEEN 1 AND 65536),\n head_id BLOB NOT NULL CHECK(typeof(head_id)='blob' AND length(head_id) BETWEEN 1 AND 65536),\n base_id BLOB CHECK(base_id IS NULL OR (typeof(base_id)='blob' AND length(base_id) BETWEEN 1 AND 65536)),\n PRIMARY KEY(installation_ref,scene_id,draft_id),\n FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref),\n FOREIGN KEY(installation_ref,scene_id,draft_id,head_id) REFERENCES subathon_scene_revisions(installation_ref,scene_id,draft_id,revision_id))",
+        "CREATE TABLE subathon_scene_revisions(\n installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),\n scene_id BLOB NOT NULL CHECK(typeof(scene_id)='blob' AND length(scene_id) BETWEEN 1 AND 65536),\n revision_id BLOB NOT NULL CHECK(typeof(revision_id)='blob' AND length(revision_id) BETWEEN 1 AND 65536),\n draft_id BLOB NOT NULL CHECK(typeof(draft_id)='blob' AND length(draft_id) BETWEEN 1 AND 65536),\n parent_id BLOB CHECK(parent_id IS NULL OR (typeof(parent_id)='blob' AND length(parent_id) BETWEEN 1 AND 65536 AND parent_id<>revision_id)),\n content BLOB NOT NULL CHECK(typeof(content)='blob' AND length(content) BETWEEN 1 AND 18874368),\n PRIMARY KEY(installation_ref,scene_id,revision_id),\n UNIQUE(installation_ref,scene_id,draft_id,revision_id),\n FOREIGN KEY(installation_ref,scene_id,draft_id) REFERENCES subathon_scene_drafts(installation_ref,scene_id,draft_id) DEFERRABLE INITIALLY DEFERRED,\n FOREIGN KEY(installation_ref,scene_id,draft_id,parent_id) REFERENCES subathon_scene_revisions(installation_ref,scene_id,draft_id,revision_id))"
+      ],
+      "objects": 380,
+      "sha256_hex": "1c6938eb118e9a451555e276850ae52c6b8b818ce467054fb1245ac5956273c9",
+      "prefix_hex": "a675b1d72398ef2d247e2b2f6b9b0a265588a97b5fe6a7c15ce1b034f200c807"
+    },
     "m1": {
       "version": 1,
       "id": "m1",
