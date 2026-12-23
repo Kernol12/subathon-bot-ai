@@ -26,6 +26,7 @@ class ProgramMilestones final : public chain_state::MilestonePort {
   public:
     ProgramMilestones();
     explicit ProgramMilestones(OperationReader);
+    [[nodiscard]] std::optional<Groups> planned() const;
     Groups stage(const SqliteWorkSession &, const chain_state::chain::EventBinding &) override;
     std::optional<chain_state::GroupState> state(const SqliteWorkSession &,
                                                  const std::string &) override;

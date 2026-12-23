@@ -1053,6 +1053,84 @@ std::shared_ptr<LoadedCapture> in_force_capture(host::HostState &st, const Sqlit
     return capture;
 }
 
+// One evaluator through prepare_unit. Only the live caller publishes its result.
+void evaluate_event(host::HostState &st, const SqliteWorkSession &s, OpenChain &oc,
+                    const chain::EventBinding &anchor, chain::Unit &unit, ActionOwner &actions,
+                    std::optional<chain::UnitResult> &prepared,
+                    std::optional<core::RuleStagedPass> &staged, bool &owner_hold,
+                    FirstTrial *trial = nullptr) {
+    bool owner_fault = false; // An owner result no non-named action can have (C17).
+    const auto anchor_capture = oc.captures->at(anchor.capture);
+    const auto plan = chain::plan_event(unit, [trial](const core::RuleActionKey &,
+                                                      const core::RuleActionPayload &p,
+                                                      const core::RuleCapturedInput &) {
+        if (trial && std::holds_alternative<core::RuleNamedEvent>(p))
+            trial->result = FirstTrial::Result::unsupported;
+        return bind(p);
+    });
+    if (trial && trial->result == FirstTrial::Result::unsupported)
+        return;
+    core::RuleActionChecks checks;
+    checks.authority =
+        [&](std::string_view author, const core::RuleActionKey &,
+            const core::RuleBoundAction &bound) -> std::optional<core::RuleActionAuthorityFacts> {
+        if (!st.ports.authority) // [69]: no port is authority_unavailable.
+            return std::nullopt;
+        auto facts = st.ports.authority->facts(s, author, bound.request);
+        if (trial && facts)
+            trial->snapshots.push_back(facts->snapshot);
+        return facts;
+    };
+    checks.execution = [&](const core::RuleBoundAction &bound, std::string_view snapshot) {
+        return actions.execution(bound, snapshot);
+    };
+    // 1026.6: no target check unless the owner has one (core: unresolved_input).
+    if (actions.checks_target())
+        checks.valid_target = [&](const core::RuleBoundAction &bound) {
+            return actions.valid_target(bound);
+        };
+    checks.capability = [&](const core::RuleBoundAction &bound) {
+        return actions.capability(bound);
+    };
+    const auto propose = [&](const core::RuleActionKey &key, const core::RuleNamedEvent &named) {
+        const auto event = host::child_event_ref(anchor.event, key);
+        const auto ref = host::capture_ref(event);
+        if (!oc.captures->contains(ref))
+            if (auto capture = in_force_capture(
+                    st, s, core::RuleTriggerKind::named_event,
+                    {core::RuleText{core::RuleTextField::event_name, named.event_name}}))
+                (*oc.captures)[ref] = std::move(capture);
+        return chain::EventBinding{oc.key, event, anchor.event, ref, chain::NamedAction{key}};
+    };
+    const auto submit_named = [](const chain::AdmittedEvent &child, const core::RuleNamedEvent &,
+                                 std::string_view) -> chain::NamedOutcome {
+        return core::RuleOwnerResult{core::RuleOwnerAcceptance{core::RuleEventLineage{
+            child.binding.event, child.binding.parent, child.binding.chain.root,
+            std::get<chain::NamedAction>(*child.binding.cause).key}}};
+    };
+    const auto submit_other = [&](const core::RuleEventLineage &, const core::RuleActionKey &key,
+                                  const core::RuleBoundAction &bound,
+                                  std::string_view) -> core::RuleOwnerResult {
+        auto applied = actions.apply(
+            s, {anchor, key, bound.payload, anchor_capture->document.context_modifiers});
+        // Only a named action generates an event: an owner that reports a lineage
+        // here gave an invalid result, which blocks the unit as a conflict, as the
+        // core's invalid_owner_result does for a named child.
+        const auto *accepted = std::get_if<core::RuleOwnerAcceptance>(&applied);
+        if (accepted && std::holds_alternative<core::RuleEventLineage>(accepted->observed))
+            owner_fault = true;
+        return applied;
+    };
+    auto pass = core::consume_rule_actions(
+        plan, checks, chain::chain_action_submit(unit, propose, submit_named, submit_other));
+    if (auto *complete = std::get_if<core::RuleStagedPass>(&pass))
+        staged = std::move(*complete);
+    owner_hold = std::holds_alternative<core::RulePassFailure>(pass);
+    prepared = owner_fault ? chain::UnitResult{chain::Conflict{}}
+               : staged    ? chain::prepare_unit(unit, staged)
+                           : chain::UnitResult{chain::RolledBack{}};
+}
+
 // §5 for one unit of `oc`: commit the attempt, run the unit in one queue turn and commit its
 // rows with its operation, or roll it back and close the attempt with kind 0.
 Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
@@ -1131,7 +1209,6 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     std::optional<chain::UnitResult> prepared;
     std::optional<core::RuleStagedPass> staged;
     std::optional<ChainRefusal> refused;
-    bool owner_fault = false; // An owner result no non-named action can have (C17).
     // #1121 (advisor 1121.2): the pass failed with an action owner's numeric_hold. The host's
     // named submit always accepts, so only ActionOwner::apply gives a RulePassFailure here.
     // #1336: also set when unit_effects() holds (UnitEffects::hold, OwnerHold).
@@ -1147,75 +1224,8 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
         try {
             std::shared_ptr<LoadedCapture> release_capture;
             if (purpose == chain::UnitPurpose::event_pass) {
-                const auto anchor_capture = oc.captures->at(anchor.capture);
-                const auto plan = chain::plan_event(
-                    unit, [](const core::RuleActionKey &, const core::RuleActionPayload &p,
-                             const core::RuleCapturedInput &) { return bind(p); });
-                core::RuleActionChecks checks;
-                checks.authority = [&](std::string_view author, const core::RuleActionKey &,
-                                       const core::RuleBoundAction &bound)
-                    -> std::optional<core::RuleActionAuthorityFacts> {
-                    if (!st.ports.authority) // [69]: no port is authority_unavailable.
-                        return std::nullopt;
-                    return st.ports.authority->facts(s, author, bound.request);
-                };
-                checks.execution = [&](const core::RuleBoundAction &bound,
-                                       std::string_view snapshot) {
-                    return st.ports.actions.execution(bound, snapshot);
-                };
-                // 1026.6: no target check unless the owner has one (core: unresolved_input).
-                if (st.ports.actions.checks_target())
-                    checks.valid_target = [&](const core::RuleBoundAction &bound) {
-                        return st.ports.actions.valid_target(bound);
-                    };
-                checks.capability = [&](const core::RuleBoundAction &bound) {
-                    return st.ports.actions.capability(bound);
-                };
-                const auto propose = [&](const core::RuleActionKey &key,
-                                         const core::RuleNamedEvent &named) {
-                    const auto event = host::child_event_ref(anchor.event, key);
-                    const auto ref = host::capture_ref(event);
-                    if (!oc.captures->contains(ref))
-                        if (auto capture =
-                                in_force_capture(st, s, core::RuleTriggerKind::named_event,
-                                                 {core::RuleText{core::RuleTextField::event_name,
-                                                                 named.event_name}}))
-                            (*oc.captures)[ref] = std::move(capture);
-                    return chain::EventBinding{oc.key, event, anchor.event, ref,
-                                               chain::NamedAction{key}};
-                };
-                const auto submit_named = [](const chain::AdmittedEvent &child,
-                                             const core::RuleNamedEvent &,
-                                             std::string_view) -> chain::NamedOutcome {
-                    return core::RuleOwnerResult{core::RuleOwnerAcceptance{core::RuleEventLineage{
-                        child.binding.event, child.binding.parent, child.binding.chain.root,
-                        std::get<chain::NamedAction>(*child.binding.cause).key}}};
-                };
-                const auto submit_other = [&](const core::RuleEventLineage &,
-                                              const core::RuleActionKey &key,
-                                              const core::RuleBoundAction &bound,
-                                              std::string_view) -> core::RuleOwnerResult {
-                    auto applied =
-                        st.ports.actions.apply(s, {anchor, key, bound.payload,
-                                                   anchor_capture->document.context_modifiers});
-                    // Only a named action generates an event: an owner that reports a lineage
-                    // here gave an invalid result, which blocks the unit as a conflict, as the
-                    // core's invalid_owner_result does for a named child.
-                    const auto *accepted = std::get_if<core::RuleOwnerAcceptance>(&applied);
-                    if (accepted &&
-                        std::holds_alternative<core::RuleEventLineage>(accepted->observed))
-                        owner_fault = true;
-                    return applied;
-                };
-                auto pass = core::consume_rule_actions(
-                    plan, checks,
-                    chain::chain_action_submit(unit, propose, submit_named, submit_other));
-                if (auto *complete = std::get_if<core::RuleStagedPass>(&pass))
-                    staged = std::move(*complete);
-                owner_hold = std::holds_alternative<core::RulePassFailure>(pass);
-                prepared = owner_fault ? chain::UnitResult{chain::Conflict{}}
-                           : staged    ? chain::prepare_unit(unit, staged)
-                                       : chain::UnitResult{chain::RolledBack{}};
+                evaluate_event(st, s, oc, anchor, unit, st.ports.actions, prepared, staged,
+                               owner_hold);
             } else {
                 // A release unit offers the source unit's groups in rank order, up to the
                 // first one still awaiting release (§6 restart order, §3.1 ranks).
@@ -1702,6 +1712,130 @@ std::string admission_ref(core::ReceiptId receipt) {
 }
 
 } // namespace
+
+FirstTrial RuleChainHost::trial(const SqliteWorkSession &s, const Arrival &arrival,
+                                const RootCapture &capture, ActionOwner &actions) const {
+    using Result = FirstTrial::Result;
+    auto &st = *state_;
+    FirstTrial out;
+    const auto id = arrival.receipt;
+    const chain::ChainKey key{st.installation, arrival.root_ref};
+    const auto installation = bytes(key.installation);
+    const auto root = bytes(key.root);
+    const auto receipt = encode_receipt_uint64(id.value);
+    if (!st.started || st.stopped || st.chains.contains(key.root) ||
+        st.conflicted_receipts.contains(id.value) || store::receipt_has_operation(s, id) ||
+        !s.execute({"SELECT 1 FROM main.subathon_rule_chain_roots WHERE installation_ref=? AND "
+                    "(root_ref=? OR normalized_occurrence_ref=? OR admission_ref=?) LIMIT 1",
+                    {installation, root, bytes(arrival.normalized_occurrence),
+                     bytes(admission_ref(id))}})
+             .empty())
+        return out;
+
+    // Before first publication only contiguous first attempts can exist. Never copy
+    // arbitrary history out of SQLite. A single last attempt may still be open.
+    auto rows = s.execute({R"(WITH attempts AS (
+ SELECT a.root_ref=? AND a.purpose=0 AND a.anchor_ref=? AND a.receipt_id=?
+        AND a.normalized_occurrence_ref=? AS paired,
+        CASE WHEN typeof(a.unit_ref)='blob' AND length(a.unit_ref) BETWEEN 2 AND 11
+             THEN a.unit_ref END AS unit,
+        CASE WHEN c.unit_ref IS NULL THEN -1
+             WHEN c.kind=0 AND c.decision_ref IS NULL THEN 0
+             WHEN c.kind=1 AND typeof(c.decision_ref)='blob'
+                  AND length(c.decision_ref) BETWEEN 1 AND 4096 THEN 1 END AS closure,
+        CASE WHEN c.kind=1 AND typeof(c.decision_ref)='blob'
+                  AND length(c.decision_ref) BETWEEN 1 AND 4096 THEN c.decision_ref END AS decision,
+        row_number() OVER (ORDER BY length(a.unit_ref),a.unit_ref) AS n
+ FROM main.subathon_rule_chain_attempts a
+ LEFT JOIN main.subathon_rule_chain_closures c USING(installation_ref,root_ref,unit_ref)
+ WHERE a.installation_ref=? AND (a.root_ref=? OR a.receipt_id=? OR a.normalized_occurrence_ref=?))
+ SELECT count(*), count(CASE WHEN paired AND unit=CAST('U'||n AS BLOB)
+                             AND closure IS NOT NULL THEN 1 END),
+ count(CASE WHEN closure>=0 THEN 1 END), min(CASE WHEN closure=-1 THEN n END),
+ (SELECT CAST(unit||':'||decision AS BLOB) FROM attempts WHERE closure=1 ORDER BY n DESC LIMIT 1)
+ FROM attempts)",
+                           {root, root, receipt, bytes(arrival.normalized_occurrence), installation,
+                            root, receipt, bytes(arrival.normalized_occurrence)}});
+    if (rows.size() != 1)
+        return out;
+    const auto &row = rows.front();
+    const auto count = row[0].toLongLong();
+    if (count != row[1].toLongLong() || count >= UINT32_MAX || row[0].isNull())
+        return out;
+    out.last_resume = row[4].toByteArray().toStdString();
+    if (count != row[2].toLongLong()) {
+        if (count == row[2].toLongLong() + 1 && row[3].toLongLong() == count &&
+            store::receipt_has_open_attempt(s, st.installation, id))
+            out.result = Result::needs_resume;
+        return out;
+    }
+    out.recovery = st.marker_hold || store::uncleared_marker(s);
+    if (st.held_receipts.contains(id.value)) {
+        out.result = Result::capacity;
+        return out;
+    }
+    auto captures = std::make_shared<Captures>();
+    auto loaded = std::make_shared<LoadedCapture>();
+    loaded->configuration = std::make_shared<const core::RuleConfiguration>(capture.configuration);
+    loaded->configuration_ref = capture.configuration.data().configuration_ref;
+    loaded->document = {arrival.kind, arrival.facts, capture.authors, arrival.context_modifiers};
+    if (std::size_t(codec::encode_capture(loaded->document).size()) > st.limits.capture_bytes ||
+        std::size_t(encode_rule_configuration(capture.configuration).size()) >
+            st.limits.configuration_bytes)
+        return out;
+    const chain::EventBinding anchor{key, key.root, {}, std::string(host::root_capture_ref), {}};
+    captures->emplace(anchor.capture, loaded);
+    const chain::RootBinding binding{anchor, arrival.normalized_occurrence};
+    auto opened =
+        chain::open_chain(binding, st.limits.profile, chain::VerifiedNew{admission_ref(id)},
+                          owner_view(st, captures));
+    if (auto *r = std::get_if<chain::OpenRefusal>(&opened)) {
+        if (*r == chain::OpenRefusal::capacity_hold)
+            out.result = Result::capacity;
+        return out;
+    }
+    OpenChain oc{key, binding, captures, std::move(std::get<chain::OpenedChain>(opened).chain),
+                 1,   false,   false,    false,
+                 {},  {},      {}};
+    auto begun = chain::begin_event(*oc.core, anchor, "U" + std::to_string(count + 1));
+    if (auto *r = std::get_if<chain::BeginDisposition>(&begun)) {
+        if (*r == chain::BeginDisposition::capacity_hold)
+            out.result = Result::capacity;
+        return out;
+    }
+    auto &unit = std::get<chain::Unit>(begun);
+    std::optional<chain::UnitResult> prepared;
+    std::optional<core::RuleStagedPass> staged;
+    bool held = false;
+    try {
+        evaluate_event(st, s, oc, anchor, unit, actions, prepared, staged, held, &out);
+    } catch (...) {
+        (void)chain::finish_unit(std::move(unit), staged, core::RuleCompletion::rolled_back);
+        throw;
+    }
+    (void)chain::finish_unit(std::move(unit), staged, core::RuleCompletion::rolled_back);
+    if (!prepared)
+        return out;
+    if (held)
+        out.result = Result::numeric;
+    else if (auto *p = std::get_if<chain::Publication>(&*prepared)) {
+        if (!p->pass || !p->children.empty() || !p->occurrences.empty() ||
+            !p->named_suppressions.empty() || p->cutoff ||
+            std::size_t(codec::encode_pass({*p->pass, {}}).size()) > st.limits.pass_bytes ||
+            !std::ranges::all_of(staged->rules, [](const auto &rule) {
+                return std::ranges::all_of(rule.accepted, [](const auto &a) {
+                    return std::holds_alternative<core::RuleEffectObservation>(a.observed);
+                });
+            }))
+            out.result = Result::unsupported;
+        else {
+            out.result = Result::prepared;
+            out.pass = std::move(*staged);
+        }
+    } else if (std::holds_alternative<chain::RolledBack>(*prepared))
+        out.result = Result::capacity;
+    return out;
+}
 
 // One authoritative queue turn (§5, §6 restart order), or idle. No turn runs until start() has
 // completed ([66], V1026b1-2): that is `stopped` without the latch, so a later start() lets

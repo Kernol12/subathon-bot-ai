@@ -33,9 +33,12 @@ std::optional<Groups> operation_groups(const SqliteWorkSession &s, const std::st
 } // namespace
 ProgramMilestones::ProgramMilestones() : read_(operation_groups) {}
 ProgramMilestones::ProgramMilestones(OperationReader r) : read_(std::move(r)) {}
+std::optional<Groups> ProgramMilestones::planned() const {
+    return Groups{}; // S7 has no milestone jobs.
+}
 Groups ProgramMilestones::stage(const SqliteWorkSession &,
                                 const chain_state::chain::EventBinding &) {
-    return {}; // S7 has no milestone jobs.
+    return planned().value();
 }
 std::optional<chain_state::GroupState> ProgramMilestones::state(const SqliteWorkSession &s,
                                                                 const std::string &id) {
