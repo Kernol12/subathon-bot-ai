@@ -56,15 +56,27 @@ struct Rig {
     qint64 maximum = 64 * 1024 * 1024;
     Controls controls;
 
-    Rig() {
+    // A donor is a v23 store, taken to v32 by the frozen steps and then advanced.
+    explicit Rig(const s3::DisposableFile *donor = nullptr) {
         qt_test_support::fail_on_sql_warnings();
         require(scratch.isValid() && ::mkdir(QFile::encodeName(staging).constData(), 0700) == 0,
                 "Private staging");
         write_file(unrelated, "unrelated");
+        const WriteBatch installation{
+            {"INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')", {}}};
+        if (donor) {
+            donor->copy_to(store.file);
+            v33::build_v32(store.file);
+            store.open();
+            commit(installation);
+            s3::expect_current(advance(store.writer), head_n, 1);
+            store.open();
+            return;
+        }
         store.open();
         s3::expect_current(fresh(store.writer), head_n, head_n);
         store.open();
-        commit({{"INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')", {}}});
+        commit(installation);
     }
     void commit(const WriteBatch &batch) {
         in_session(store.writer, [&](const auto &session) {
@@ -118,9 +130,9 @@ struct Rig {
         require(std::holds_alternative<Image>(result),
                 "Expected a snapshot image (missing in tests-stage stub)");
         auto image = std::get<Image>(std::move(result));
-        require(image.installation == "I" && image.catalog == 32 && image.file && image.bytes > 0 &&
+        require(image.installation == "I" && image.catalog == 33 && image.file && image.bytes > 0 &&
                     image.bytes <= maximum,
-                "Installed v32 image within budget");
+                "Installed v33 image within budget");
         struct stat st{};
         const int fd = fileno(image.file.get());
         require(fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0600 &&
@@ -207,7 +219,7 @@ void committed_cut() {
             "Entire image read");
     copy.close();
     Raw db(copy.fileName());
-    s3::expect_rows(db.run(s3::select_history), v32::history32(), "All sealed migrations");
+    s3::expect_rows(db.run(s3::select_history), v33::history33(), "All sealed migrations");
     require(db.run("SELECT installation_ref FROM subathon_account_installation") ==
                     SqlRows{{QByteArray("I")}} &&
                 db.run("SELECT configuration_ref FROM subathon_app_head JOIN subathon_app_states "
@@ -227,8 +239,8 @@ void committed_cut() {
         "Only marker 7 and F's exact bytes and rules");
 }
 
-void installed() {
-    Rig rig;
+void installed(const s3::DisposableFile *donor) {
+    Rig rig(donor);
     int fd;
     {
         const auto image = rig.success(rig.run());

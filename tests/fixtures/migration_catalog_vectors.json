@@ -102,6 +102,18 @@
       "sha256_hex": "1c6938eb118e9a451555e276850ae52c6b8b818ce467054fb1245ac5956273c9",
       "prefix_hex": "a675b1d72398ef2d247e2b2f6b9b0a265588a97b5fe6a7c15ce1b034f200c807"
     },
+    "historical_display": {
+      "version": 33,
+      "id": "historical-display-v1",
+      "sql": [
+        "CREATE TABLE subathon_reporting_currency(\n installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),\n revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>=1),\n currency BLOB NOT NULL CHECK(typeof(currency)='blob' AND length(currency)=3 AND CAST(currency AS TEXT) GLOB '[A-Z][A-Z][A-Z]'),\n actor BLOB NOT NULL CHECK(typeof(actor)='blob' AND length(actor) BETWEEN 1 AND 256),\n utc_ms INTEGER NOT NULL CHECK(typeof(utc_ms)='integer'),\n operation BLOB NOT NULL CHECK(typeof(operation)='blob' AND length(operation) BETWEEN 1 AND 256),\n PRIMARY KEY(installation_ref,revision),\n UNIQUE(installation_ref,operation),\n FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref))",
+        "CREATE TABLE subathon_manual_history(\n installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),\n day INTEGER NOT NULL CHECK(typeof(day)='integer'),\n src BLOB NOT NULL CHECK(typeof(src)='blob' AND length(src) BETWEEN 1 AND 64),\n dst BLOB NOT NULL CHECK(typeof(dst)='blob' AND length(dst) BETWEEN 1 AND 64 AND dst<>src),\n revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>=1),\n decimal BLOB CHECK(decimal IS NULL OR (typeof(decimal)='blob' AND length(decimal) BETWEEN 1 AND 512)),\n actor BLOB NOT NULL CHECK(typeof(actor)='blob' AND length(actor) BETWEEN 1 AND 256),\n utc_ms INTEGER NOT NULL CHECK(typeof(utc_ms)='integer'),\n operation BLOB NOT NULL CHECK(typeof(operation)='blob' AND length(operation) BETWEEN 1 AND 256),\n PRIMARY KEY(installation_ref,day,src,dst,revision),\n UNIQUE(installation_ref,operation),\n FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref))",
+        "CREATE TABLE subathon_history_days(\n installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),\n provider BLOB NOT NULL CHECK(typeof(provider)='blob' AND length(provider) BETWEEN 1 AND 256),\n configuration BLOB NOT NULL CHECK(typeof(configuration)='blob' AND length(configuration) BETWEEN 1 AND 256),\n requested_day INTEGER NOT NULL CHECK(typeof(requested_day)='integer'),\n batch BLOB NOT NULL CHECK(typeof(batch)='blob' AND length(batch) BETWEEN 1 AND 532480),\n PRIMARY KEY(installation_ref,provider,configuration,requested_day),\n FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref))"
+      ],
+      "objects": 388,
+      "sha256_hex": "14089ebb1f6769fae537bee5b739c39b1042eb7029066e5cd2954667a9836fe3",
+      "prefix_hex": "2c708c6596d078e142520c0263628940373c7149762fdd8d24e0a3e835bd2bb5"
+    },
     "m1": {
       "version": 1,
       "id": "m1",
