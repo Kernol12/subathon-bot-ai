@@ -77,6 +77,361 @@
       <extracomment>Status label while a lost connection is being re-established.</extracomment>
       <translation>Verbindung wird wiederhergestellt</translation>
     </message>
+    <message id="guided.absent">
+      <source>This server does not offer setup status.</source>
+      <extracomment>Guided setup, absent.</extracomment>
+      <translation>Dieser Server bietet keinen Einrichtungsstatus an.</translation>
+    </message>
+    <message id="guided.address">
+      <source>The public address is set on the server. This app does not show it.</source>
+      <extracomment>Guided setup, address.</extracomment>
+      <translation>Die öffentliche Adresse ist auf dem Server festgelegt. Diese App zeigt sie nicht an.</translation>
+    </message>
+    <message id="guided.after">
+      <source>Time after the trial</source>
+      <extracomment>Guided setup, after.</extracomment>
+      <translation>Zeit nach dem Test</translation>
+    </message>
+    <message id="guided.bad_bits">
+      <source>Enter 1 to 1000000 Bits using digits only, without leading zeros.</source>
+      <extracomment>Guided setup, bad bits.</extracomment>
+      <translation>Geben Sie 1 bis 1000000 Bits ein. Verwenden Sie nur Ziffern ohne führende Nullen.</translation>
+    </message>
+    <message id="guided.bits">
+      <source>Bits</source>
+      <extracomment>Guided setup, bits.</extracomment>
+      <translation>Bits</translation>
+    </message>
+    <message id="guided.blockers">
+      <source>Start blockers</source>
+      <extracomment>Guided setup, blockers.</extracomment>
+      <translation>Starthindernisse</translation>
+    </message>
+    <message id="guided.change">
+      <source>Time change after the cap</source>
+      <extracomment>Guided setup, change.</extracomment>
+      <translation>Zeitänderung nach Begrenzung</translation>
+    </message>
+    <message id="guided.check">
+      <source>Check each connection in the provider panel.</source>
+      <extracomment>Guided setup, check.</extracomment>
+      <translation>Prüfen Sie jede Verbindung in der Anbieterübersicht.</translation>
+    </message>
+    <message id="guided.checking">
+      <source>Guided setup · Checking setup…</source>
+      <extracomment>Guided setup, checking.</extracomment>
+      <translation>Geführte Einrichtung · Einrichtung wird geprüft…</translation>
+    </message>
+    <message id="guided.clear">
+      <source>No blockers reported. The server checks again when you start.</source>
+      <extracomment>Guided setup, clear.</extracomment>
+      <translation>Keine Hindernisse gemeldet. Der Server prüft beim Start erneut.</translation>
+    </message>
+    <message id="guided.console">
+      <source>Set up in the server console</source>
+      <extracomment>Guided setup, console.</extracomment>
+      <translation>In der Serverkonsole einrichten</translation>
+    </message>
+    <message id="guided.conversion">
+      <source>Currency conversion is not available yet.</source>
+      <extracomment>Guided setup, conversion.</extracomment>
+      <translation>Währungsumrechnung ist noch nicht verfügbar.</translation>
+    </message>
+    <message id="guided.currency">
+      <source>Reporting currency</source>
+      <extracomment>Guided setup, currency.</extracomment>
+      <translation>Berichtswährung</translation>
+    </message>
+    <message id="guided.deadline">
+      <source>The hard end has been reached. Before the first Start you can change it in the server file.</source>
+      <extracomment>Guided setup, deadline.</extracomment>
+      <translation>Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern.</translation>
+    </message>
+    <message id="guided.definitions">
+      <source>Rule definitions</source>
+      <extracomment>Guided setup, definitions.</extracomment>
+      <translation>Regeldefinitionen</translation>
+    </message>
+    <message id="guided.denied">
+      <source>Setup status is restricted to the signed-in owner.</source>
+      <extracomment>Guided setup, denied.</extracomment>
+      <translation>Nur der angemeldete Inhaber darf den Einrichtungsstatus sehen.</translation>
+    </message>
+    <message id="guided.disabled">
+      <source>Check the timer below. Start is not available right now.</source>
+      <extracomment>Guided setup, disabled.</extracomment>
+      <translation>Prüfen Sie unten den Timer. Start ist momentan nicht verfügbar.</translation>
+    </message>
+    <message id="guided.done">
+      <source>Done</source>
+      <extracomment>Guided setup, done.</extracomment>
+      <translation>Erledigt</translation>
+    </message>
+    <message id="guided.excludes">
+      <source>The trial excludes other events, live state including the hard end, permissions, milestones and providers.</source>
+      <extracomment>Guided setup, excludes.</extracomment>
+      <translation>Der Test berücksichtigt keine anderen Ereignisse, keinen Livezustand einschließlich des festen Endes, keine Berechtigungen, Meilensteine oder Anbieter.</translation>
+    </message>
+    <message id="guided.file">
+      <source>Set in the server file.</source>
+      <extracomment>Guided setup, file.</extracomment>
+      <translation>In der Serverdatei festgelegt.</translation>
+    </message>
+    <message id="guided.file_help">
+      <source>The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</source>
+      <extracomment>Guided setup, file help.</extracomment>
+      <translation>Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.</translation>
+    </message>
+    <message id="guided.hide">
+      <source>Hide setup</source>
+      <extracomment>Guided setup, hide.</extracomment>
+      <translation>Einrichtung ausblenden</translation>
+    </message>
+    <message id="guided.initial">
+      <source>Initial time</source>
+      <extracomment>Guided setup, initial.</extracomment>
+      <translation>Anfangszeit</translation>
+    </message>
+    <message id="guided.invalid">
+      <source>The server sent an invalid setup status.</source>
+      <extracomment>Guided setup, invalid.</extracomment>
+      <translation>Der Server hat einen ungültigen Einrichtungsstatus gesendet.</translation>
+    </message>
+    <message id="guided.jump">
+      <source>Show console steps</source>
+      <extracomment>Guided setup, jump.</extracomment>
+      <translation>Konsolenanleitung anzeigen</translation>
+    </message>
+    <message id="guided.language">
+      <source>Setup language</source>
+      <extracomment>Guided setup, language.</extracomment>
+      <translation>Sprache der Einrichtung</translation>
+    </message>
+    <message id="guided.later">
+      <source>Not available yet</source>
+      <extracomment>Guided setup, later.</extracomment>
+      <translation>Noch nicht verfügbar</translation>
+    </message>
+    <message id="guided.limit_reached">
+      <source>Trial only · A simulation limit was reached.</source>
+      <extracomment>Guided setup, limit reached.</extracomment>
+      <translation>Nur ein Test · Ein Simulationslimit wurde erreicht.</translation>
+    </message>
+    <message id="guided.limited">
+      <source>Time limited by the cap</source>
+      <extracomment>Guided setup, limited.</extracomment>
+      <translation>Zeit durch Höchstzeit begrenzt</translation>
+    </message>
+    <message id="guided.link">
+      <source>Use the server console to link Twitch and enter the StreamElements token.</source>
+      <extracomment>Guided setup, link.</extracomment>
+      <translation>Verknüpfen Sie Twitch in der Serverkonsole und geben Sie dort das StreamElements-Token ein.</translation>
+    </message>
+    <message id="guided.local">
+      <source>The language selector changes this desktop only.</source>
+      <extracomment>Guided setup, local.</extracomment>
+      <translation>Die Sprachauswahl gilt nur für diese Desktop-App.</translation>
+    </message>
+    <message id="guided.lock">
+      <source>You can change the server file only before the timer first starts. Stop the server before editing, then restart it to load changes. After the first Start, leave the file unchanged.</source>
+      <extracomment>Guided setup, lock.</extracomment>
+      <translation>Sie können die Serverdatei nur vor dem ersten Timerstart ändern. Halten Sie den Server vor dem Bearbeiten an und starten Sie ihn danach neu, um die Änderungen zu laden. Lassen Sie die Datei nach dem ersten Start unverändert.</translation>
+    </message>
+    <message id="guided.matched">
+      <source>Matched rules</source>
+      <extracomment>Guided setup, matched.</extracomment>
+      <translation>Zutreffende Regeln</translation>
+    </message>
+    <message id="guided.maximum">
+      <source>Maximum time</source>
+      <extracomment>Guided setup, maximum.</extracomment>
+      <translation>Höchstzeit</translation>
+    </message>
+    <message id="guided.missing_fact">
+      <source>Trial only · A rule needs information this cheer does not provide.</source>
+      <extracomment>Guided setup, missing fact.</extracomment>
+      <translation>Nur ein Test · Eine Regel benötigt Informationen, die dieser Cheer nicht liefert.</translation>
+    </message>
+    <message id="guided.no_guide">
+      <source>Console steps are unavailable. Check provider status below.</source>
+      <extracomment>Guided setup, no guide.</extracomment>
+      <translation>Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie unten den Anbieterstatus.</translation>
+    </message>
+    <message id="guided.no_timer">
+      <source>Timer controls are unavailable.</source>
+      <extracomment>Guided setup, no timer.</extracomment>
+      <translation>Die Timersteuerung ist nicht verfügbar.</translation>
+    </message>
+    <message id="guided.no_trial">
+      <source>A trial cheer is not available yet on this server.</source>
+      <extracomment>Guided setup, no trial.</extracomment>
+      <translation>Auf diesem Server ist ein Test-Cheer noch nicht verfügbar.</translation>
+    </message>
+    <message id="guided.open">
+      <source>Open</source>
+      <extracomment>Guided setup, open.</extracomment>
+      <translation>Offen</translation>
+    </message>
+    <message id="guided.overlay">
+      <source>The overlay uses separate timer and progress links.</source>
+      <extracomment>Guided setup, overlay.</extracomment>
+      <translation>Das Overlay verwendet separate Links für Timer und Fortschritt.</translation>
+    </message>
+    <message id="guided.owner">
+      <source>Owner account</source>
+      <extracomment>Guided setup, owner.</extracomment>
+      <translation>Inhaberkonto</translation>
+    </message>
+    <message id="guided.permission">
+      <source>The server does not allow this account to start the timer. This app cannot change that.</source>
+      <extracomment>Guided setup, permission.</extracomment>
+      <translation>Der Server erlaubt diesem Konto nicht, den Timer zu starten. Diese App kann das nicht ändern.</translation>
+    </message>
+    <message id="guided.refused">
+      <source>The server refused the trial Bits value.</source>
+      <extracomment>Guided setup, refused.</extracomment>
+      <translation>Der Server hat die Anzahl der Bits für den Test abgelehnt.</translation>
+    </message>
+    <message id="guided.reminders">
+      <source>Open steps are reminders. See Start blockers for the server’s latest check.</source>
+      <extracomment>Guided setup, reminders.</extracomment>
+      <translation>Offene Schritte dienen als Erinnerung. Unter „Starthindernisse“ sehen Sie die letzte Prüfung des Servers.</translation>
+    </message>
+    <message id="guided.result">
+      <source>Trial result · No live changes</source>
+      <extracomment>Guided setup, result.</extracomment>
+      <translation>Testergebnis · Keine Änderungen am Livebetrieb</translation>
+    </message>
+    <message id="guided.resume">
+      <source>To continue later, reconnect to this server and sign in. The server checks your setup again. Trial results are not saved.</source>
+      <extracomment>Guided setup, resume.</extracomment>
+      <translation>Um später fortzufahren, verbinden Sie sich erneut mit diesem Server und melden Sie sich an. Der Server prüft Ihre Einrichtung erneut. Testergebnisse werden nicht gespeichert.</translation>
+    </message>
+    <message id="guided.rules">
+      <source>Rules</source>
+      <extracomment>Guided setup, rules.</extracomment>
+      <translation>Regeln</translation>
+    </message>
+    <message id="guided.run">
+      <source>Run trial</source>
+      <extracomment>Guided setup, run.</extracomment>
+      <translation>Test starten</translation>
+    </message>
+    <message id="guided.running">
+      <source>Running trial…</source>
+      <extracomment>Guided setup, running.</extracomment>
+      <translation>Test läuft…</translation>
+    </message>
+    <message id="guided.scene">
+      <source>Scene publication</source>
+      <extracomment>Guided setup, scene.</extracomment>
+      <translation>Szenenveröffentlichung</translation>
+    </message>
+    <message id="guided.score">
+      <source>Score change (points)</source>
+      <extracomment>Guided setup, score.</extracomment>
+      <translation>Änderung des Punktestands (Punkte)</translation>
+    </message>
+    <message id="guided.services">
+      <source>Services</source>
+      <extracomment>Guided setup, services.</extracomment>
+      <translation>Dienste</translation>
+    </message>
+    <message id="guided.show">
+      <source>Show setup</source>
+      <extracomment>Guided setup, show.</extracomment>
+      <translation>Einrichtung anzeigen</translation>
+    </message>
+    <message id="guided.signed_in">
+      <source>You are signed in as the owner.</source>
+      <extracomment>Guided setup, signed in.</extracomment>
+      <translation>Sie sind als Inhaber angemeldet.</translation>
+    </message>
+    <message id="guided.simulation">
+      <source>Full simulation</source>
+      <extracomment>Guided setup, simulation.</extracomment>
+      <translation>Vollständige Simulation</translation>
+    </message>
+    <message id="guided.start">
+      <source>Review the open steps. When you are ready, choose Start in the timer below.</source>
+      <extracomment>Guided setup, start.</extracomment>
+      <translation>Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie unten beim Timer „Start“.</translation>
+    </message>
+    <message id="guided.started">
+      <source>Guided setup · The timer has already started</source>
+      <extracomment>Guided setup, started.</extracomment>
+      <translation>Geführte Einrichtung · Der Timer wurde bereits gestartet</translation>
+    </message>
+    <message id="guided.synthetic">
+      <source>Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.</source>
+      <extracomment>Guided setup, synthetic.</extracomment>
+      <translation>Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat.</translation>
+    </message>
+    <message id="guided.targets">
+      <source>Targets</source>
+      <extracomment>Guided setup, targets.</extracomment>
+      <translation>Ziele</translation>
+    </message>
+    <message id="guided.timer">
+      <source>Timer settings</source>
+      <extracomment>Guided setup, timer.</extracomment>
+      <translation>Timer-Einstellungen</translation>
+    </message>
+    <message id="guided.title">
+      <source>Guided setup</source>
+      <extracomment>Guided setup, title.</extracomment>
+      <translation>Geführte Einrichtung</translation>
+    </message>
+    <message id="guided.token">
+      <source>A stored token does not confirm a connection.</source>
+      <extracomment>Guided setup, token.</extracomment>
+      <translation>Ein gespeichertes Token bestätigt keine Verbindung.</translation>
+    </message>
+    <message id="guided.trial">
+      <source>Trial only · Twitch cheer</source>
+      <extracomment>Guided setup, trial.</extracomment>
+      <translation>Nur ein Test · Twitch-Cheer</translation>
+    </message>
+    <message id="guided.trial_denied">
+      <source>Trials are restricted to the signed-in owner.</source>
+      <extracomment>Guided setup, trial denied.</extracomment>
+      <translation>Nur der angemeldete Inhaber darf Tests durchführen.</translation>
+    </message>
+    <message id="guided.trial_invalid">
+      <source>The server sent an invalid trial result.</source>
+      <extracomment>Guided setup, trial invalid.</extracomment>
+      <translation>Der Server hat ein ungültiges Testergebnis gesendet.</translation>
+    </message>
+    <message id="guided.trial_unavailable">
+      <source>Trials are temporarily unavailable.</source>
+      <extracomment>Guided setup, trial unavailable.</extracomment>
+      <translation>Tests sind vorübergehend nicht verfügbar.</translation>
+    </message>
+    <message id="guided.unavailable">
+      <source>Setup status is temporarily unavailable.</source>
+      <extracomment>Guided setup, unavailable.</extracomment>
+      <translation>Der Einrichtungsstatus ist vorübergehend nicht verfügbar.</translation>
+    </message>
+    <message id="guided.unlimited">
+      <source>No limit</source>
+      <extracomment>Guided setup, unlimited.</extracomment>
+      <translation>Keine Begrenzung</translation>
+    </message>
+    <message id="guided.unsupported_rule">
+      <source>Trial only · A rule could not be simulated.</source>
+      <extracomment>Guided setup, unsupported rule.</extracomment>
+      <translation>Nur ein Test · Eine Regel konnte nicht simuliert werden.</translation>
+    </message>
+    <message id="guided.url">
+      <source>Public URL</source>
+      <extracomment>Guided setup, url.</extracomment>
+      <translation>Öffentliche URL</translation>
+    </message>
+    <message id="guided.zone">
+      <source>Time zone</source>
+      <extracomment>Guided setup, zone.</extracomment>
+      <translation>Zeitzone</translation>
+    </message>
     <message id="login.action.sign_in">
       <source>Sign in</source>
       <extracomment>Submit the local sign-in form.</extracomment>

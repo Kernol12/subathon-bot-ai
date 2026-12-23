@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic
 Column {
     id: panel
     objectName: "providerPanel"
+    readonly property Item guide: steps.active ? steps.item : null
     required property var status
     readonly property bool hasFacts: (status?.rows.length ?? 0) > 0
     visible: hasFacts || !!status?.statusId || !!status?.showSteps
@@ -53,6 +54,8 @@ Column {
     }
     Loader {
         width: panel.width
+        id: steps
+        objectName: "consoleGuide"
         active: !!panel.status?.showSteps
         sourceComponent: ProviderSteps {}
     }
