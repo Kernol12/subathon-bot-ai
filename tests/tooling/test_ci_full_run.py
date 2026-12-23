@@ -183,14 +183,15 @@ class ScheduledRun(unittest.TestCase):
                                      "core", "qt", "deployment-assembled", "native"})
         self.assertNotIn("  push:", triggers)
         self.assertEqual(re.findall(r"""cron: ['"]([^'"]+)""", triggers),
-                         ["17 1 * * *", "17 4-22/3 * * *"])
+                         ["47 4 * * *", "47 11,18,23 * * *"])
+        self.assertEqual(triggers.count("'\n      timezone: 'Europe/Berlin'\n"), 2)
         self.assertIn("    timeout-minutes: 150\n", jobs["native"])
         self.assertIn("    timeout-minutes: 120\n", jobs["qt"])
         self.assertEqual([name for name, body in jobs.items()
                           for _ in re.findall(r"(?m)^    if: .*already_green.*$", body)],
                          ["web", "core", "qt", "deployment-assembled", "native"])
-        self.assertIn("github.event.schedule == '17 4-22/3 * * *'", jobs["changes"])
-        self.assertNotIn("17 1 * * *", jobs["changes"])
+        self.assertIn("github.event.schedule == '47 11,18,23 * * *'", jobs["changes"])
+        self.assertNotIn("47 4 * * *", jobs["changes"])
 
         def guarded(job, condition):
             steps = jobs[job].split("      - name: ")[1:]

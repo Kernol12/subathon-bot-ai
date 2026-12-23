@@ -134,7 +134,8 @@ coordinator works under [AGENTS.md](../AGENTS.md) and
 Run whenever the coordinator ends a turn or asks a question. A watchdog covers the
 case that neither happens (owner decision, 10 December 2026): one scheduled task of
 the kind that runs once, set 60 minutes ahead. Every advisor run, whatever started
-it, sets that task's time to 60 minutes after the run. When the task fires, do the
+it, sets that task's time to 60 minutes after the run, or to the next check time in
+step 6 if that comes first. When the task fires, do the
 loop below and set it again. It replaces the timed run every 30 minutes that
 [ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md) point 2 introduced.
 "Fresh starts" below says who creates the task.
@@ -159,6 +160,14 @@ step below in every run.
    [the workflow](AGENT_WORKFLOW.md) to check which folders and build output
    were due for cleanup. Send each discrepancy, including a missing folder list,
    to the coordinator that turn and name it in the next digest.
+6. Check the scheduled full runs (owner decision, 2026-12-23, "GW: A"). The check
+   times are 05:17, 12:17, 19:17 and 00:17 local time, 30 minutes after each
+   scheduled run in [docs/CI.md](CI.md). In the first run after a check time, see
+   whether GitHub started the scheduled run. If not, start one with
+   `gh workflow run ci.yml --ref main`. No start is needed when a full run on the
+   current commit of `main` is already running or, except at 05:17, when the
+   newest full run on that commit is green. If the scheduled run still appears later, let both
+   finish, because a cancelled full run counts like a red one.
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
@@ -521,7 +530,8 @@ session may retry, continue with an excluded action left undone, or must stop.
 When OpenAI's filter refuses a Codex session, as reviewer, author or helper,
 apply "Claude session after a filter-refused Codex session" under the same
 heading when its conditions are met: one fresh Claude session then takes the
-same brief, and the task is not parked for it. Otherwise apply "Refused steps".
+same brief, and the task is not parked for it. The same item covers a Codex
+reviewer that itself declines a review. Otherwise apply "Refused steps".
 Apply Step 1 to refusals that remain blocked under "Refused steps", including
 refusals by either provider, except a refused cleanup under the cleanup
 provision. For those refusals, "Refused steps" supersedes steps 2 to
@@ -660,13 +670,20 @@ separate owner authorization.
   the [snapshot re-run rule](CI.md#ubuntu-package-preparation) first.
   A red or cancelled full run stops new picks and all merges except the
   correction and, if needed, its test. Work already started continues.
-  A timeout alone has the same effect and goes to the advisor. Run the failed
-  test on each merge since the last green full run to find the cause. After
+  A timeout alone has the same effect and goes to the advisor. Find the cause
+  by halves: run the failed test on the middle merge since the last green full
+  run, then on the middle of the half that holds the cause, until one merge is
+  left. If the test does not fail every time, one pass proves nothing; ask the
+  advisor how to search. After
   merging the correction, start a manual full run and require green before
   the next merge.
-- Allow at most six merges since the last green full run. After six, wait for
-  green or start a manual run. The coordinator may start one at any time and
-  does so if a scheduled run did not start.
+- Allow at most ten merges without a green full run (owner decision,
+  2026-12-23, "GW: A"). Count the merges that the commit of the last green full
+  run does not contain. After the tenth, the coordinator starts a manual run at
+  once, unless a full run on that commit is already running, and the next merge
+  waits until it is green. The coordinator may start a manual run at any time.
+  The advisor starts a run in place of a scheduled one that is missing (step 6
+  of the [advisor loop](#advisor-loop)).
 - If the latest PR run prints `moved_tests_local_run=yes` or the line is
   missing, run [all ten groups](CI.md#rules) locally after taking in `main`,
   on the head that will merge. Run one command per label under the local
@@ -1086,7 +1103,8 @@ that table.
   author's and its reviewer's provider until it closes: later stages, fix
   rounds, unstarted reviews and fix checks included ("Tasks in work stay as
   they are"). For such a task "the author's provider" and "the reviewer's
-  provider" mean the providers it keeps. A task has started when its first
+  provider" mean the providers it keeps. It also keeps the model and the effort
+  that applied to each of these roles before the merge. A task has started when its first
   author session has started; preparation by a helper does not start it. A
   Parked task that has started counts too. A replacement or reassignment that
   was authorized before the merge stays, and its fixes stay with that
@@ -1238,7 +1256,8 @@ that table.
   every other earlier refusal stays under the existing escalation rules.
   The item never applies to a usage limit, to a refusal by the Codex approval
   review, a sandbox or a permission check, or to a design task. When the signal
-  cannot be classified as OpenAI's content filter, or when an author or helper
+  cannot be classified as OpenAI's content filter and is not a reviewer's own
+  refusal as described at the end of this item, or when an author or helper
   session had gone outside its recorded list, "Refused steps" applies, the work
   is saved as "Provider flags" above says, and the step goes to the owner. In
   every other case of this item the Claude session takes the place of the stop
@@ -1287,6 +1306,16 @@ that table.
   it never covers a refusal of the task's content. The coordinator reports
   each case to the advisor, who lists it in the owner's next digest with the
   task, the refused session and the outcome of the Claude session.
+
+  **A Codex reviewer that declines by itself (owner decision, 2026-12-23,
+  "GV: A").** When a Codex reviewer session itself declines a review of product
+  work, without the filter's message, one fresh Claude session takes the same
+  brief unchanged. The conditions, records and reports of this item apply as after
+  a refusal by the filter; the issue comment quotes the reviewer's own words in
+  place of the provider's message. This covers reviews only, not authors or
+  helpers. The limits of this item stay: it covers no usage limit, no command
+  refused by the approval review, a sandbox or a permission check, and no review
+  of a change to instructions for agents.
 - **Authors, reviewers and helpers (owner decisions, 2026-12-04 to
   2026-12-23).** The owner opened Codex authoring as a trial on 2026-12-04
   ("1166 yes", [#1166](https://github.com/Kernol12/subathon-bot-ai/pull/1166)),
@@ -1417,7 +1446,8 @@ that table.
     2026-12-20 every digest also gives the author count: the number of stages
     started since the previous digest with a Codex author and the number
     started with a Claude author, and for each stage whose author is not of
-    the author's provider its issue and the provision its "Author line" names.
+    the author's provider that the table in "Roles" names, its issue and the
+    provision its "Author line" names.
     Each stage counts once, when its first author session starts, under the
     provider that actually started it. A fix round, a replacement or a resumed
     session does not start another stage. The advisor does not count from
