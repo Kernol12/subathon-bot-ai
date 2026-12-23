@@ -936,7 +936,8 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         PRIVATE subathon_combined_permissions
         subathon_session_clock subathon_session_host subathon_session_resolution Sodium::Sodium)
     target_compile_definitions(subathon_server_host PRIVATE QT_NO_KEYWORDS)
-    target_link_libraries(subathon_server_host PRIVATE subathon_server_milestones)
+    target_link_libraries(subathon_server_host PRIVATE subathon_server_milestones
+        subathon_rule_simulator subathon_auth_body_decoders)
     subathon_target_options(subathon_server_host)
     # The process entry serves through this composition where it exists (main.cpp).
     target_link_libraries(subathon_server PRIVATE subathon_server_host)
