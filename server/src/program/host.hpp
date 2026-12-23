@@ -30,6 +30,7 @@
 #pragma once
 #include "auth_budget.hpp"
 #include "program.hpp"
+#include "provider_status.hpp"
 #include "session_policy.hpp"
 
 #include <QString>
@@ -59,6 +60,8 @@ struct Deployment {
     std::optional<EdgeDeployment> edge;
     bool network_auth = false; // network AUTH requested: without `edge` it refuses (A10)
     bool stop_on_signal = false; // the process entry: StopSignalBridge before Host::start
+    // Qt only, bound before consoles start.
+    provider::Reader providers{};
 };
 // Named reasons (no secret): "" (serving with edge), "auth.unavailable" (no edge),
 // "auth.budget_unavailable" (budget registration refused), "host.invalid_options",

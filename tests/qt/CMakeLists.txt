@@ -171,6 +171,11 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
         message(FATAL_ERROR "Overlay reads require the native API-009a host suite")
     endif()
+    option(SUBATHON_BUILD_API_978_HOST_TESTS "Build the owner provider status rows" OFF)
+    if(SUBATHON_BUILD_API_978_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_4_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "Provider status requires the native provider console rows")
+    endif()
     option(SUBATHON_BUILD_API_1527_HOST_TESTS "Build the owner setup trial rows" OFF)
     if(SUBATHON_BUILD_API_1527_HOST_TESTS AND
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))

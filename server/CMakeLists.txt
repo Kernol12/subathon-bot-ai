@@ -931,7 +931,8 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         AND TARGET subathon_server_timer_ports AND TARGET subathon_protected_post)
     add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp
         src/program/deployment.cpp src/overlay_console.cpp src/program/overlay_read.cpp)
-    target_sources(subathon_server_host PRIVATE src/program/setup_status.cpp src/program/setup_trial.cpp)
+    target_sources(subathon_server_host PRIVATE src/program/setup_status.cpp src/program/setup_trial.cpp
+        src/program/provider_status.cpp)
     target_include_directories(subathon_server_host PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program

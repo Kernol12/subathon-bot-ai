@@ -1,0 +1,26 @@
+{
+  "providers": [
+    {
+      "provider": "twitch",
+      "configured": false,
+      "linked": null,
+      "health": "unknown",
+      "missing_grants": null,
+      "capabilities": { "history": "unknown", "gap_replay": "unknown", "refunds": "unknown", "application_registration": "unknown", "api_key_setup": "unknown", "webhook_setup": "unknown", "browser_link": "unknown", "public_client_setup": "unknown", "send_chat": "unknown" },
+      "gap": "unknown",
+      "gap_count": null,
+      "recent_gaps": []
+    },
+    {
+      "provider": "streamelements",
+      "configured": false,
+      "linked": null,
+      "health": "unknown",
+      "missing_grants": null,
+      "capabilities": { "history": "unknown", "gap_replay": "unknown", "refunds": "unknown", "application_registration": "unknown", "api_key_setup": "unknown", "webhook_setup": "unknown", "browser_link": "unknown", "public_client_setup": "unknown", "send_chat": "unknown" },
+      "gap": "unknown",
+      "gap_count": null,
+      "recent_gaps": []
+    }
+  ]
+}

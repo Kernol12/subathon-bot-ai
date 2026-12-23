@@ -1,7 +1,7 @@
-# HTTP API — v1, revision 12
+# HTTP API — v1, revision 13
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
-Revision 12 (#1527) adds setup trials in §§6 and 8 and moves #990 after the MVP. See git history for earlier revisions.
+Revision 13 (#978) adds provider status in §§6 and 8. See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -203,6 +203,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.login.v1` | Login and logout, [http-api-login-v1](http-api-login-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.setup-status.v1` | Setup status, [http-api-setup-status-v1](http-api-setup-status-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.setup-trial.v1` | Setup trial, [http-api-setup-trial-v1](http-api-setup-trial-v1.md) | Registered; advertised only once implemented and enabled |
+| `api.provider-status.v1` | Provider status, [http-api-provider-status-v1](http-api-provider-status-v1.md) | Registered, advertised only with the verified edge when enabled |
 
 Supported combinations:
 
@@ -269,7 +270,7 @@ and imports §§1–6 unchanged.
 | Recovery and ownership transfer | §10 | [#975](https://github.com/Kernol12/subathon-bot-ai/issues/975) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: ownership transfer depends on open #255 | mvp |
 | Sessions, roles, delegation, audit | §10 | [#976](https://github.com/Kernol12/subathon-bot-ai/issues/976) | [session-lifecycle](session-lifecycle-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | mvp |
 | Twitch authorization flows | §10, §14 | [#977](https://github.com/Kernol12/subathon-bot-ai/issues/977) | None merged | mvp |
-| Twitch and StreamElements setup, credentials, health | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978) | [credential-removal-logic](credential-removal-logic-v1.md), [server-credential-storage](server-credential-storage-v1.md); partly: StreamElements health depends on open #371/#374 | mvp |
+| Twitch and StreamElements status | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), [http-api-provider-status-v1](http-api-provider-status-v1.md) | [Setup access](http-api-setup-status-v1.md). Credential entry, linking, removal and recovery reset over HTTP remain open | mvp |
 | Other five integrations' setup, credentials, health | §10, §14 | [#979](https://github.com/Kernol12/subathon-bot-ai/issues/979) | None merged | after-mvp |
 | Milestone progress read | §8, §10 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980), [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | [milestone-progression-api](milestone-progression-api-v1.md); the server file (#1305) | mvp |
 | Review, reversals, rules, modifiers, milestone editing | §3, §5–§8 | [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly: the integrated path depends on open #294 | after-mvp |
