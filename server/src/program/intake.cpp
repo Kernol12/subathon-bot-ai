@@ -2,6 +2,9 @@
 #include "intake.hpp"
 #include "timer_ports.hpp"
 #include "writer_profile.hpp"
+#ifdef SUBATHON_TWITCH_OBSERVER
+#include "twitch_observer.hpp"
+#endif
 #ifdef SUBATHON_STREAMELEMENTS_OBSERVER
 #include "streamelements_observer.hpp"
 #endif
@@ -236,6 +239,8 @@ struct Intake::State : QObject {
     std::unique_ptr<RulePorts> rules;
 #ifdef SUBATHON_STREAMELEMENTS_OBSERVER
     StreamElementsObserver observer{file.currency};
+#elif defined(SUBATHON_TWITCH_OBSERVER)
+    TwitchObserver observer;
 #endif
     std::unique_ptr<AstroDriver> astro;
     // Accessed on the authorization thread only, including destruction.
@@ -276,7 +281,7 @@ struct Intake::State : QObject {
         busy = false;
         result.state = stopping ? IntakeState::stopped : state;
         result.reason = reason;
-#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+#if defined(SUBATHON_STREAMELEMENTS_OBSERVER) || defined(SUBATHON_TWITCH_OBSERVER)
         if (!stopping)
             observer.activation(state, reason, started ? std::optional(resumed) : std::nullopt);
 #endif
@@ -487,7 +492,7 @@ struct Intake::State : QObject {
                     if (stopping || entry.status != chain_state::ChainRefusal::none)
                         return failed();
                     started = true;
-#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+#if defined(SUBATHON_STREAMELEMENTS_OBSERVER) || defined(SUBATHON_TWITCH_OBSERVER)
                     observer.activation(IntakeState::committed, IntakeReason::none, resumed);
 #endif
                     result.lanes = lanes;
@@ -586,7 +591,11 @@ struct Intake::State : QObject {
         return support;
     }
     void receive(ci::Selection source, ci::Item item, core::ReceiptArrival arrival,
+#ifdef SUBATHON_TWITCH_OBSERVER
+                 Completion done, std::uint64_t number = 0) {
+#else
                  Completion done) {
+#endif
         if (stopping || !started || program.unavailable() || !lanes.twitch ||
             source.scope != lanes.twitch->active.scope ||
             arrival.configuration_ref != file.configuration_ref ||
@@ -594,6 +603,9 @@ struct Intake::State : QObject {
             result.state = IntakeState::refused;
             result.reason = IntakeReason::authority;
             result.intake.reset();
+#ifdef SUBATHON_TWITCH_OBSERVER
+            observer.refused(number);
+#endif
             auto out = snapshot();
             if (done)
                 done(out);
@@ -627,7 +639,12 @@ struct Intake::State : QObject {
             return {};
         };
         ++deliveries;
+#ifdef SUBATHON_TWITCH_OBSERVER
+        auto complete = [this, in, done, source, number](ci::IntakeOutcome o) {
+            observer.complete(number, o, acknowledged(o));
+#else
         auto complete = [this, in, done, source](ci::IntakeOutcome o) {
+#endif
             --deliveries;
             result.reason = IntakeReason::none;
             result.lane = source;
@@ -728,15 +745,28 @@ struct Intake::State : QObject {
                         publish();
                     });
                 };
+#ifdef SUBATHON_TWITCH_OBSERVER
+                std::optional<TwitchObserver::Scope> scope(std::in_place, &observer);
+#endif
                 twitch = std::make_unique<TwitchDriver>(
                     ports, std::move(grant), binding, [this](auto s, auto i, auto a) {
                         QMetaObject::invokeMethod(
                             this,
+#ifdef SUBATHON_TWITCH_OBSERVER
+                            [this, s = std::move(s), i = std::move(i), a = std::move(a),
+                             number = observer.arrival()]() mutable {
+                                receive(std::move(s), std::move(i), std::move(a), {}, number);
+                            },
+#else
                             [this, s = std::move(s), i = std::move(i), a = std::move(a)]() mutable {
                                 receive(std::move(s), std::move(i), std::move(a), {});
                             },
+#endif
                             Qt::QueuedConnection);
                     });
+#ifdef SUBATHON_TWITCH_OBSERVER
+                scope.reset();
+#endif
                 twitch->start();
                 publish();
             });
@@ -772,7 +802,7 @@ struct Intake::State : QObject {
     void drain() {
         if (threadStarted || deliveries || busy || scheduled)
             return;
-#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+#if defined(SUBATHON_STREAMELEMENTS_OBSERVER) || defined(SUBATHON_TWITCH_OBSERVER)
         observer.end();
 #endif
         result.state = IntakeState::stopped;
