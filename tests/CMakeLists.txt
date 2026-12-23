@@ -386,7 +386,7 @@ if(SUBATHON_BUILD_CONTRIBUTION_EVIDENCE_TESTS)
     subathon_discover_gtests(server_acct_012_settlement_policy
         LABELS "acct-012;acceptance;simulation;server")
 endif()
-if(TARGET subathon_rule_simulator)
+if(SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
     add_executable(server_acct_012_simulator_budget acct_012/simulator_budget_tests.cpp)
     target_link_libraries(server_acct_012_simulator_budget PRIVATE subathon_rule_simulator GTest::gtest_main)
     subathon_target_options(server_acct_012_simulator_budget)

@@ -181,10 +181,10 @@ void commit_v23(Fixture &f, V23RebuildBudget budget = {}) {
     expect_current(result, 23, 1);
 }
 
-void commit_and_stop_v23(Fixture &f) {
+void commit_and_stop_v23(Fixture &f, int expected_revisions = 128) {
     commit_v23(f);
     shutdown_writer(f.writer);
-    authenticate_stopped_v23(f.file);
+    authenticate_stopped_v23(f.file, expected_revisions);
 }
 
 void require_not_v22(const DisposableFile &file) {

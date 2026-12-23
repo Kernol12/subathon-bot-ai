@@ -237,6 +237,31 @@ class DesktopLoginTests : public QObject {
         }
     }
 
+    void D37_noMessageWithoutConnection() {
+        Session s;
+        QCOMPARE(s.connection.state(), ConnectionState::Connecting);
+        QCOMPARE(s.login.state(), State::SignedOut);
+        QCOMPARE(s.login.labelId(), QString{});
+
+        s.connection.start();
+        QCOMPARE(s.connection.state(), ConnectionState::Offline);
+        QCOMPARE(s.login.state(), State::SignedOut);
+        QCOMPARE(s.login.labelId(), QString{});
+
+        s.clock.advance(2s);
+        QCOMPARE(s.connection.state(), ConnectionState::Reconnecting);
+        QCOMPARE(s.login.state(), State::SignedOut);
+        QCOMPARE(s.login.labelId(), QString{});
+
+        s.server.replies = {reply(409, example("failure-incompatible-version.json"),
+                                  "application/json",
+                                  {"X-Subathon-Upgrade: compatible-client-or-server"})};
+        s.clock.advance(2s);
+        QCOMPARE(s.connection.state(), ConnectionState::Incompatible);
+        QCOMPARE(s.login.state(), State::SignedOut);
+        QCOMPARE(s.login.labelId(), QString{});
+    }
+
     void D10_loginAdvertised() {
         Session s;
         s.start(loginSuccess());

@@ -13,7 +13,7 @@
 #include "../access_001a/v27_entry.hpp"
 #include "../api_014/fixture.hpp"
 #include "../session_016/v26_entry.hpp"
-#include "../storage_035/v30_entry.hpp"
+#include "../storage_035/v31_entry.hpp"
 #include "identity_enrollment.hpp"
 #include "identity_store.hpp"
 #include "sqlite_migration_inspection.hpp"
@@ -628,11 +628,17 @@ class Access001bTests : public QObject {
         });
     }
     // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control. A v29 store with
-    // one stored key advances 29 -> 31 through the shipped successor advance (two entries above the
-    // head). At 31 the bound producers answer as at v27 (R01, R03), never unavailable as at v26
-    // (R06): the stored key is found with its exact entry and a near-miss key is missing.
-    void R20_upgraded_v31() {
-        scenario([] {
+    // one stored key advances directly to v32 or takes the frozen v30 and v31 steps (two above the
+    // head) and optionally advances to v32. At both the bound producers answer as at v27 (R01,
+    // R03), never unavailable as at v26 (R06): the stored key is found with its exact entry and a
+    // near-miss key is missing.
+    void R20_upgraded_v31() { producerUpgrade(0); }
+    void R20_upgraded_v32() { producerUpgrade(31); }
+    void R20_upgraded_from_v29() { producerUpgrade(29); }
+
+  private:
+    void producerUpgrade(int from) {
+        scenario([from] {
             V27Store s(V27Store::sealed_v26);
             s.stop();
             api_882_v28::build_v27(s.file);
@@ -642,25 +648,30 @@ class Access001bTests : public QObject {
             s.open();
             require(storage_035_fixture::head(*s.writer) == 29, "Setup: the store is at v29");
             s.key("streamer", A, "bind-a", "rev-a");
-            const auto advanced = storage_035_fixture::advance(*s.writer);
-            s.stop();
-            storage_003_fixture::expect_current(advanced, 31, 2);
+            upgrade(s, from);
             s.open();
-            require(storage_035_fixture::head(*s.writer) == 31, "The reopened store is at v31");
+            require(storage_035_fixture::head(*s.writer) == (from ? 32 : 31),
+                    "Reopened at exact head");
             id::SqlIdentityProducers p;
             std::optional<Answer> found, near_miss;
             s.bound(p, [&](auto &) {
                 found = p.resolve(I, "streamer");
                 near_miss = p.resolve(I, "streamers");
             });
-            require(entry(*found, A, "bind-a", "rev-a"), "v31: P6 finds the stored entry");
-            require(failed(*near_miss, RF::missing), "v31: P6 answers missing for a near miss");
+            require(entry(*found, A, "bind-a", "rev-a"), "P6 finds the stored entry");
+            require(failed(*near_miss, RF::missing), "P6 answers missing for a near miss");
         });
     }
     // R14 v31 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 31 the v10 host
     // still refuses. One host start per process: the native profile installs once (1470.12).
-    void R14_host_upgraded_v31() {
-        scenario([] {
+  private slots:
+    void R14_host_upgraded_v31() { hostUpgrade(0); }
+    void R14_host_upgraded_v32() { hostUpgrade(31); }
+    void R14_host_upgraded_from_v29() { hostUpgrade(29); }
+
+  private:
+    void hostUpgrade(int from) {
+        scenario([from] {
             const auto refuses = [](const QString &path, const char *what) {
                 Rig r("fresh", [&](auto &o) {
                     o.store_path = path.toStdString();
@@ -679,12 +690,31 @@ class Access001bTests : public QObject {
             session_016_v26::apply_step(s.file, std::array{twitch_963_v29::statement}, 29,
                                         twitch_963_v29::id, twitch_963_v29::digest);
             s.open();
-            const auto advanced = storage_035_fixture::advance(*s.writer);
-            s.stop();
-            storage_003_fixture::expect_current(advanced, 31, 2);
-            refuses(s.path, "At v31 host start is still operation_refused/unavailable");
+            upgrade(s, from);
+            refuses(s.path, "At upgraded head host start is still operation_refused/unavailable");
         });
     }
+    static void upgrade(V27Store &s, int from) {
+        if (from == 29) {
+            const auto advanced = storage_035_fixture::advance(*s.writer);
+            s.stop();
+            storage_003_fixture::expect_current(advanced, 32, 3);
+            return;
+        }
+        s.stop();
+        session_016_v26::apply_step(s.file, rule_intake_v30::statements, 30, rule_intake_v30::id,
+                                    rule_intake_v30::digest);
+        session_016_v26::apply_step(s.file, overlay_v31::statements, 31, overlay_v31::id,
+                                    overlay_v31::digest);
+        if (from == 31) {
+            s.open();
+            require(storage_035_fixture::head(*s.writer) == 31, "Authenticated v31");
+            const auto advanced = storage_035_fixture::advance(*s.writer);
+            s.stop();
+            storage_003_fixture::expect_current(advanced, 32, 1);
+        }
+    }
+  private slots:
     // R14 v29 (#1470, 1470.12 pt 2): the v10 host refuses a store at v29 (control).
     void R14_host_v29() {
         scenario([] {

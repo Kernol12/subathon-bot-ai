@@ -72,6 +72,8 @@ inline constexpr SuccessorIdentity rule_intake_v30_identity{
 inline constexpr SuccessorIdentity overlay_v31_identity{
     31, "overlay-grants-v1",
     "28f12036a1a5f6050007aa2f71423205e7323407365eb6a0b69730b7fee45a4a"};
+inline constexpr SuccessorIdentity scene_v32_identity{
+    32, "scene-drafts-v1", "1c6938eb118e9a451555e276850ae52c6b8b818ce467054fb1245ac5956273c9"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.

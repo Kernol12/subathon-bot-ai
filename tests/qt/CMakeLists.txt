@@ -88,6 +88,16 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         LABELS "desktop-rule;acceptance;qt;desktop")
     target_compile_definitions(desktop_rule_tests PRIVATE
         SUBATHON_DESKTOP_RULE_FIXTURES="${PROJECT_SOURCE_DIR}/tests/fixtures/desktop/rule")
+
+    subathon_add_qt_suite(desktop_integration_tests
+        NAME desktop-integration.models SOURCES desktop_integration_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-integration;acceptance;qt;desktop")
+
+    subathon_add_qt_suite(desktop_rate_tests
+        NAME desktop-rate.models SOURCES desktop_rate_tests.cpp
+        LIBRARIES subathon_desktop_client
+        LABELS "desktop-rate;acceptance;qt;desktop")
 endif()
 
 if(SUBATHON_BUILD_API_HOST_TESTS)
@@ -160,6 +170,11 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     if(SUBATHON_BUILD_API_982_HOST_TESTS AND
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
         message(FATAL_ERROR "Overlay reads require the native API-009a host suite")
+    endif()
+    option(SUBATHON_BUILD_API_1527_HOST_TESTS "Build the owner setup trial rows" OFF)
+    if(SUBATHON_BUILD_API_1527_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "Setup trials require the native API-009a host suite")
     endif()
     option(SUBATHON_BUILD_API_290_HOST_TESTS "Build the owner setup status rows" OFF)
     if(SUBATHON_BUILD_API_290_HOST_TESTS AND
@@ -1176,4 +1191,9 @@ if(SUBATHON_BUILD_API_882_TESTS)
         message(FATAL_ERROR "API-882 tests need the RULES-007 host, the Qt SQL successor and the connector libraries (for example sqlite-reference-capture-debug)")
     endif()
     add_subdirectory(api_882)
+endif()
+
+option(SUBATHON_BUILD_SCENE_DRAFTS_1262_TESTS "Durable scene drafts" OFF)
+if(SUBATHON_BUILD_SCENE_DRAFTS_1262_TESTS)
+    add_subdirectory(scene_drafts_1262)
 endif()

@@ -336,6 +336,37 @@ constexpr V23SchemaObject v31_objects[]{
     {"table", "subathon_overlay_grant_audit", "subathon_overlay_grant_audit", v31_statements[1]},
     {"index", "sqlite_autoindex_subathon_overlay_grant_audit_1", "subathon_overlay_grant_audit", std::nullopt},
 };
+
+// #1262, sqlite-scene-drafts-v1 §2.
+constexpr std::string_view v32_statements[]{
+R"sql(CREATE TABLE subathon_scene_drafts(
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ scene_id BLOB NOT NULL CHECK(typeof(scene_id)='blob' AND length(scene_id) BETWEEN 1 AND 65536),
+ draft_id BLOB NOT NULL CHECK(typeof(draft_id)='blob' AND length(draft_id) BETWEEN 1 AND 65536),
+ head_id BLOB NOT NULL CHECK(typeof(head_id)='blob' AND length(head_id) BETWEEN 1 AND 65536),
+ base_id BLOB CHECK(base_id IS NULL OR (typeof(base_id)='blob' AND length(base_id) BETWEEN 1 AND 65536)),
+ PRIMARY KEY(installation_ref,scene_id,draft_id),
+ FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref),
+ FOREIGN KEY(installation_ref,scene_id,draft_id,head_id) REFERENCES subathon_scene_revisions(installation_ref,scene_id,draft_id,revision_id)))sql",
+R"sql(CREATE TABLE subathon_scene_revisions(
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ scene_id BLOB NOT NULL CHECK(typeof(scene_id)='blob' AND length(scene_id) BETWEEN 1 AND 65536),
+ revision_id BLOB NOT NULL CHECK(typeof(revision_id)='blob' AND length(revision_id) BETWEEN 1 AND 65536),
+ draft_id BLOB NOT NULL CHECK(typeof(draft_id)='blob' AND length(draft_id) BETWEEN 1 AND 65536),
+ parent_id BLOB CHECK(parent_id IS NULL OR (typeof(parent_id)='blob' AND length(parent_id) BETWEEN 1 AND 65536 AND parent_id<>revision_id)),
+ content BLOB NOT NULL CHECK(typeof(content)='blob' AND length(content) BETWEEN 1 AND 18874368),
+ PRIMARY KEY(installation_ref,scene_id,revision_id),
+ UNIQUE(installation_ref,scene_id,draft_id,revision_id),
+ FOREIGN KEY(installation_ref,scene_id,draft_id) REFERENCES subathon_scene_drafts(installation_ref,scene_id,draft_id) DEFERRABLE INITIALLY DEFERRED,
+ FOREIGN KEY(installation_ref,scene_id,draft_id,parent_id) REFERENCES subathon_scene_revisions(installation_ref,scene_id,draft_id,revision_id)))sql"
+};
+constexpr V23SchemaObject v32_objects[]{
+    {"table", "subathon_scene_drafts", "subathon_scene_drafts", v32_statements[0]},
+    {"index", "sqlite_autoindex_subathon_scene_drafts_1", "subathon_scene_drafts", std::nullopt},
+    {"table", "subathon_scene_revisions", "subathon_scene_revisions", v32_statements[1]},
+    {"index", "sqlite_autoindex_subathon_scene_revisions_1", "subathon_scene_revisions", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_scene_revisions_2", "subathon_scene_revisions", std::nullopt},
+};
 // clang-format on
 #endif
 
@@ -485,9 +516,17 @@ std::array<V23SchemaObject, 375> v31_projection(const std::array<V23SchemaObject
     return projection;
 }
 
+std::array<V23SchemaObject, 380> v32_projection(const std::array<V23SchemaObject, 375> &p31) {
+    std::array<V23SchemaObject, 380> projection{};
+    const auto rest = std::ranges::copy(p31, projection.begin()).out;
+    std::ranges::copy(v32_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
 // The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a),
-// v28 (API-882), v29 (#963), v30 (#1470) and v31 (#484), placed by L2.
-// Limits and allowances sealed at N = 31 (#943 §4, §5, §8a and K17).
+// v28 (API-882), v29 (#963), v30 (#1470), v31 (#484) and v32 (#1262), placed by L2.
+// Limits and allowances sealed at N = 32 (#943 §4, §5, §8a and K17).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -497,6 +536,7 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p29 = v29_projection(p28);
     static const auto p30 = v30_projection(p29);
     static const auto p31 = v31_projection(p30);
+    static const auto p32 = v32_projection(p31);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -521,14 +561,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "bb718a1ce6c1f9633c7c149c247a4829ccf820deb34be75f7075686b49fbbe17"},
         {overlay_v31_identity.version, overlay_v31_identity.id, v31_statements, p31,
          overlay_v31_identity.step_sha256_hex,
-         "0622d6c4314bb08520e90ba9e2fa50c8174af2e7ba532e61f25460d1703e4656"}};
-    // K21: 12 inspection statements plus 37 DDL statements and 8 appends from v23.
-    // Two inspections at v31 each return 409 rows and 438,240 value bytes.
-    // FS6: 4 + 3 + (182 + 31) + 6 statements, width 8,804 (v6), 2 + (375 + 31 + 3)
-    // rows and 23 + 438,240 value bytes.
+         "0622d6c4314bb08520e90ba9e2fa50c8174af2e7ba532e61f25460d1703e4656"},
+        {scene_v32_identity.version, scene_v32_identity.id, v32_statements, p32,
+         scene_v32_identity.step_sha256_hex,
+         "a675b1d72398ef2d247e2b2f6b9b0a265588a97b5fe6a7c15ce1b034f200c807"}};
+    // K21: 12 inspection statements plus 39 DDL statements and 9 appends from v23.
+    // At v32 each inspection returns 415 rows and 443,415 value bytes.
+    // FS6: 4 + 3 + (184 + 32) + 6 statements, 2 extra rows and 23 extra bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{31, 55, 375, 3'583'515}, {57, 3'564, 818, 876'480}},
-                                          SuccessorAllowance{226, 8'804, 411, 438'263}};
+                                          {{32, 55, 380, 3'783'363}, {60, 3'564, 830, 886'830}},
+                                          SuccessorAllowance{229, 8'804, 417, 443'438}};
     return catalog;
 }
 #endif

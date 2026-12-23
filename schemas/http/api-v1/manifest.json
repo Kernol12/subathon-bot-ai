@@ -133,6 +133,16 @@
       "schema_pointer": "/components/schemas/TimerEditorialResult"
     },
     {
+      "path": "examples/setup-trial-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupTrialRequest"
+    },
+    {
+      "path": "examples/setup-trial-result.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupTrialResult"
+    },
+    {
       "path": "examples/setup-status-before.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SetupStatus"

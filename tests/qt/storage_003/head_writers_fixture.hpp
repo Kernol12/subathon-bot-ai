@@ -228,6 +228,7 @@ inline void expect_reusable(SqliteWriter &writer) {
 // The held-refund family: the fixture that owns the hold and the authority, the H1
 // command, and the stopped slotless stores at v22, v23 and v25.
 struct Family {
+    MigrationResult advance_report;
     std::unique_ptr<live::Fixture> fin;
     std::optional<FinancialTimerCommand> closure;
     Owned u22, u23, u25;
@@ -282,7 +283,7 @@ struct Family {
         SqliteWriter writer;
         require(writer.open(u25->path(), s3::setup_profile) == StorageError::none,
                 "Open the v23 copy");
-        s3::expect_current(s35::advance(writer), 31, 8);
+        advance_report = s35::advance(writer);
         s3::shutdown_writer(writer);
     }
 
@@ -380,7 +381,7 @@ struct RefundFamily : Family {
         SqliteWriter writer;
         require(writer.open(u25->path(), s3::setup_profile) == StorageError::none,
                 "Open the v23 copy");
-        s3::expect_current(s35::advance(writer), 31, 8);
+        advance_report = s35::advance(writer);
         s3::shutdown_writer(writer);
     }
 

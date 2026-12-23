@@ -5,8 +5,11 @@ name: CI
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
+  schedule:
+    # UTC. Nightly at 02:17 CET and every three hours from 05:17 to 23:17 CET.
+    # Summer time moves both schedules one hour later locally.
+    - cron: '17 1 * * *'
+    - cron: '17 4-22/3 * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -34,8 +37,7 @@ jobs:
   # pages and never runs Node.js.
   web:
     needs: changes
-    # Docs-only PRs skip this job (#1300); any other classification result runs it.
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && (needs.changes.outputs.already_green == 'true' || needs.changes.outputs.docs_only == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -129,24 +131,36 @@ jobs:
         run: ctest --preset schema-validation-debug -L '^schema-validation$' --no-tests=error --verbose
       - name: Check ordinary repository infrastructure
         run: ctest --preset schema-validation-debug -L '^scaffold$' --no-tests=error --verbose
-  # Classifies a PR as docs-only (#1300) under the rule in docs/CI.md. core, qt and
-  # native then skip through a job-level if:, so their required checks report
-  # "skipped", never "pending". Pushes and manual runs are never docs-only. Not a
-  # required check: unless this job succeeds with docs_only=true, the three jobs run.
+  # Classify PRs and check the daytime schedule. Scheduled and manual runs are
+  # never docs-only. If this job fails, all five dependent jobs run in full.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      already_green: ${{ steps.previous.outputs.already_green || 'false' }}
+      api013_all: ${{ steps.classify.outputs.api013_all || 'true' }}
+      caddy_edge: ${{ steps.classify.outputs.caddy_edge || 'true' }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
       deployment_assembled: ${{ steps.classify.outputs.deployment_assembled || 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event.schedule == '17 4-22/3 * * *'
         with:
           persist-credentials: false
-          # Full history, so that the merge base of the PR base and head is present.
-          fetch-depth: 0
-          ref: ${{ github.event.pull_request.head.sha }}
+          # Only PRs need the full history to find the merge base.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check the previous full run
+        id: previous
+        if: github.event_name == 'schedule' && github.event.schedule == '17 4-22/3 * * *'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          green="$(python3 tools/ci_full_run.py already-green --repository "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA")"
+          echo "already_green=$green" >> "$GITHUB_OUTPUT"
       - name: Classify the changed paths
         id: classify
         env:
@@ -159,6 +173,9 @@ jobs:
           set -euo pipefail
           docs_only=false
           deployment_assembled=true
+          api013_all=true
+          caddy_edge=true
+          moved_tests_local_run=yes
           if [ "$EVENT_NAME" = pull_request ]; then
             # The PR's own change list: from the merge base of base and head to head.
             # --no-renames lists both sides of a rename; -z ends every path with NUL.
@@ -170,11 +187,27 @@ jobs:
               # The paths read, each ended by NUL, must be the whole list byte for
               # byte: this rejects a partial read and a last path without its NUL.
               printf '%s\0' "${changed[@]}" | cmp -s - "$paths"
-              printf '%s\n' "${changed[@]}"
+              printf '%q\n' "${changed[@]}"
               # Advisor ruling 1300.1 (see docs/CI.md): an allow-list.
               qualified=yes
               deployment_assembled=false
+              api013_all=false
+              caddy_edge=false
+              moved_tests_local_run=no
               for path in "${changed[@]}"; do
+                case "$path" in
+                  server/src/api_host_auth* | tests/qt/api_013/*) api013_all=true ;;
+                esac
+                case "$path" in
+                  deploy/* | tests/deployment_007/* | .github/workflows/ci.yml) caddy_edge=true ;;
+                esac
+                case "$path" in
+                  server/src/api_host* | server/include/subathon/server/api_host* | server/src/program/*) ;;
+                  core/* | server/src/* | server/include/* | tests/qt/milestone_006*/* | \
+                  tests/qt/storage_021/* | tests/qt/storage_025/* | tests/qt/storage_026/* | \
+                  tests/qt/storage_027/* | tests/qt/storage_041/* | tests/qt/storage_836/* | \
+                  tests/qt/api_006/* | tests/qt/api_029/* | tests/qt/api_030/*) moved_tests_local_run=yes ;;
+                esac
                 case "$path" in
                   deploy/* | server/* | tests/deployment_001/* | cmake/* | CMakeLists.txt | CMakePresets.json | .github/workflows/ci.yml)
                     deployment_assembled=true ;;
@@ -191,7 +224,13 @@ jobs:
                 docs_only=true
               fi
             fi
+            echo "moved_tests_local_run=$moved_tests_local_run"
+            if [ "$moved_tests_local_run" = yes ]; then
+              echo "::notice::Run all ten moved groups locally on the merge head and post results before merge (docs/COORDINATION.md)."
+            fi
           fi
+          echo "api013_all=$api013_all" >> "$GITHUB_OUTPUT"
+          echo "caddy_edge=$caddy_edge" >> "$GITHUB_OUTPUT"
           echo "docs_only=$docs_only"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "deployment_assembled=$deployment_assembled" >> "$GITHUB_OUTPUT"
@@ -199,8 +238,7 @@ jobs:
   # editorial, milestones, permissions, rates, receipts, evidence and plans.
   core:
     needs: changes
-    # Docs-only PRs skip this job (#1300); any other classification result runs it.
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && (needs.changes.outputs.already_green == 'true' || needs.changes.outputs.docs_only == 'true')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -498,10 +536,10 @@ jobs:
   # the development server executable.
   qt:
     needs: changes
-    # Docs-only PRs skip this job (#1300); any other classification result runs it.
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && (needs.changes.outputs.already_green == 'true' || needs.changes.outputs.docs_only == 'true')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    # Full qt run, owner decision GI (23 December 2026).
+    timeout-minutes: 120
     env:
       # Every ctest call in this job runs four tests at a time (#1300).
       CTEST_PARALLEL_LEVEL: 4
@@ -636,6 +674,7 @@ jobs:
           -DSUBATHON_BUILD_OVERLAY_GRANTS_484_TESTS=ON
           -DSUBATHON_BUILD_TWITCH_007_TESTS=ON
           -DSUBATHON_BUILD_STREAMELEMENTS_005_TESTS=ON
+          -DSUBATHON_BUILD_SCENE_DRAFTS_1262_TESTS=ON
           -DSUBATHON_BUILD_WRITER_PROFILE_889_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1417_TESTS=ON
           -DSUBATHON_BUILD_API_009A_2A_TESTS=ON
@@ -675,6 +714,7 @@ jobs:
           --build-dir build/sqlite-reference-capture-debug --root QT_PREFIX="$QT_PREFIX" --root RUNNER_TEMP="$RUNNER_TEMP"
           --patch-out "$RUNNER_TEMP/closure-patches/sqlite-reference-capture-debug.patch"
       - name: Run milestone replacement and interruption acceptance
+        if: github.event_name != 'pull_request'
         run: >-
           ctest --preset sqlite-reference-capture-debug
           -L '^milestone-006(-slice[2-6])?$' --no-tests=error --verbose
@@ -758,7 +798,7 @@ jobs:
               "storage-003-w1-admission-supplement.suite": "4",
               "storage-003-w2-w4.suite": "14",
               "storage-003-w2-w4-probes.suite": "10",
-              "storage-003-head-writers.suite": "52",
+              "storage-003-head-writers.suite": "55",
               "storage-033-stage1.suite": "53",
           }
           root = ET.parse("build/sqlite-reference-capture-debug/storage-003-w1-results.xml").getroot()
@@ -819,7 +859,7 @@ jobs:
 
           # #882: each suite exactly once, every reviewed invocation plus both Qt hooks. #963 adds
           # the step suite's rows M1 and M2 (four invocations).
-          expected = {"api-882-step.suite": "28", "api-882-repeat.suite": "25", "api-882-overflow.suite": "35",
+          expected = {"api-882-step.suite": "30", "api-882-repeat.suite": "25", "api-882-overflow.suite": "35",
                       "api-882-order.suite": "28", "api-882-sweep.suite": "55"}
           cases = ET.parse("build/sqlite-reference-capture-debug/api-882-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
@@ -998,7 +1038,7 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          expected = {"overlay-grants-484-grants.suite": "19", "overlay-grants-484-upgrade.suite": "4"}
+          expected = {"overlay-grants-484-grants.suite": "19", "overlay-grants-484-upgrade.suite": "5"}
           cases = ET.parse("build/sqlite-reference-capture-debug/overlay-grants-484-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1024,6 +1064,32 @@ jobs:
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^streamelements-005$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 3
           ctest --preset sqlite-reference-capture-debug -L '^streamelements-005$' --no-tests=error --output-on-failure
+      - name: Run and verify SQLite scene drafts (#1262)
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^scene-drafts-1262$' \
+            --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
+            --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/scene-drafts-1262-results.xml"
+          python3 - <<'PYTHON'
+          import re
+          import xml.etree.ElementTree as ET
+
+          expected = {"scene-drafts-1262-drafts.suite": "27", "scene-drafts-1262-bytes.suite": "42",
+                      "scene-drafts-1262-upgrade.suite": "4"}
+          cases = ET.parse("build/sqlite-reference-capture-debug/scene-drafts-1262-results.xml").getroot().findall("testcase")
+          names = [case.get("name") for case in cases]
+          if sorted(names) != sorted(expected):
+              raise SystemExit(f"Scene drafts ran {sorted(names)}, expected {sorted(expected)}")
+          for case in cases:
+              name = case.get("name")
+              if case.find("failure") is not None or case.find("skipped") is not None:
+                  raise SystemExit(f"{name} failed or skipped")
+              output = case.findtext("system-out", "")
+              totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+              if totals != [(expected[name], "0", "0", "0")]:
+                  raise SystemExit(f"{name} must pass every row and both Qt hooks")
+              if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
+                  raise SystemExit(f"Unexpected Qt warning in {name}")
+          PYTHON
       - name: Run production writer profile acceptance (#889)
         # 25 rows in two Qt suites.
         run: |
@@ -1095,8 +1161,8 @@ jobs:
               raise SystemExit("API-009a-4a failed or skipped")
           output = case.findtext("system-out", "")
           totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
-          if totals != [("21", "0", "0", "0")]:
-              raise SystemExit("Expected 19 handover cases and both Qt hooks")
+          if totals != [("22", "0", "0", "0")]:
+              raise SystemExit("Expected 20 handover cases and both Qt hooks")
           if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
               raise SystemExit("Unexpected Qt warning in API-009a-4a")
           PYTHON
@@ -1187,6 +1253,7 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run and verify the STORAGE-041 keyed recovery store acceptance
+        if: github.event_name != 'pull_request'
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-041$' \
             --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
@@ -1213,6 +1280,7 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run and verify the STORAGE-003 live clock store and runtime acceptance
+        if: github.event_name != 'pull_request'
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-836$' \
             --output-on-failure --no-tests=error --verbose --test-output-size-passed 1048576 \
@@ -1241,12 +1309,14 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run STORAGE-025 guarded shared-reader acceptance
+        if: github.event_name != 'pull_request'
         # Every storage-025 suite is implemented since I3, so none keeps intentional-red
         # and the step no longer excludes it (advisor 750.47 Q4).
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^storage-025$'
           --output-on-failure --no-tests=error --verbose
       - name: Run rate sync publication catalog controls
+        if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
       - name: Run and verify the rate sync codec acceptance
         run: |
@@ -1334,18 +1404,22 @@ jobs:
           test "$count" = 23 || { echo "Expected exactly 23 TWITCH-WS rows, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^twitch-ws$' --output-on-failure --no-tests=error
       - name: Run durable connector intake storage acceptance
+        if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-026$' --output-on-failure --no-tests=error
       - name: Run command-bound award port acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^acct-009$' --output-on-failure --no-tests=error
       - name: Run connector intake startup and first checkpoint acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-031$' --output-on-failure --no-tests=error
       - name: Run trusted connector history profile acceptance
+        if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^api-029$' --output-on-failure --no-tests=error
       - name: Run authoritative intake recovery acceptance
+        if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^api-030$' --output-on-failure --no-tests=error
       - name: Run later connector enrollment acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-034$' --output-on-failure --no-tests=error
       - name: Run connector intake owner acceptance
+        if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^api-006$' --output-on-failure --no-tests=error
       - name: Run API-004 negotiation and overlay page acceptance (#284, #451)
         # Rows N01-N23, S01-S03 and #451's S06 (the built pages are the tracked
@@ -1378,7 +1452,7 @@ jobs:
               "acct-012-codec-settlement.suite": "36",
               "acct-012-modifier-budget-settlement.suite": "14",
               "acct-012-reference-settlement.suite": "71",
-              "acct-012-reader-controls.suite": "22",
+              "acct-012-reader-controls.suite": "39",
           }
           root = ET.parse("build/sqlite-reference-capture-debug/acct-012-results.xml").getroot()
           cases = root.findall("testcase")
@@ -1396,6 +1470,7 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run all reviewed milestone interruption storage suites
+        if: github.event_name != 'pull_request'
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^storage-027$' \
             --no-tests=error --verbose --test-output-size-passed 1048576 \
@@ -1534,6 +1609,10 @@ jobs:
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-modifier$' --no-tests=error
       - name: Run reviewed desktop rule acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^desktop-rule$' --no-tests=error
+      - name: Run reviewed desktop integration acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-integration$' --no-tests=error
+      - name: Run reviewed desktop rate acceptance
+        run: ctest --preset sqlite-reference-capture-debug -L '^desktop-rate$' --no-tests=error
       - name: Run reviewed initial-capture codec acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^reference-capture-values$' --no-tests=error
       - name: Run reviewed initial-capture SQL acceptance
@@ -1938,7 +2017,7 @@ jobs:
   # #509. The units and site are installed only on this disposable hosted VM.
   deployment-assembled:
     needs: changes
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.deployment_assembled == 'false') }}
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && (needs.changes.outputs.already_green == 'true' || needs.changes.outputs.deployment_assembled == 'false')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -2077,12 +2156,10 @@ jobs:
   # The separate API-012 candidate4 regression lane remains unchanged.
   native:
     needs: changes
-    # Docs-only PRs skip this job (#1300); any other classification result runs it.
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.docs_only == 'true') }}
+    if: ${{ !cancelled() && !(needs.changes.result == 'success' && (needs.changes.outputs.already_green == 'true' || needs.changes.outputs.docs_only == 'true')) }}
     runs-on: ubuntu-24.04
-    # 120: raised from 90 by owner decision DJ = A on #1378; the job took 60-81 min when it
-    # passed and was cancelled at 90 min twice.
-    timeout-minutes: 120
+    # Full native run, owner decision GI (23 December 2026).
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2314,6 +2391,7 @@ jobs:
             dir="$(dirname "$dir")"
           done
       - name: Run required-success DEPLOYMENT-007 bundled Caddy edge tests (#593)
+        if: ${{ !(needs.changes.result == 'success' && needs.changes.outputs.caddy_edge == 'false') }}
         run: |
           ctest_command="$(command -v ctest)"
           run_ctest() {
@@ -2396,6 +2474,7 @@ jobs:
             -DSUBATHON_BUILD_API_009A_FINAL_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_982_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_1331_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_API_1527_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_290_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
@@ -2483,6 +2562,8 @@ jobs:
       - name: Run required-success API-013 host auth continuation acceptance
         # -j4: the runner's four cores (#1273); still one process per case. Cases that rest on
         # wall-clock windows carry RUN_SERIAL in tests/qt/api_013/CMakeLists.txt.
+        env:
+          SAMPLE: ${{ needs.changes.result == 'success' && needs.changes.outputs.api013_all == 'false' }}
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_ctest() {
@@ -2492,7 +2573,17 @@ jobs:
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 35700 || { echo "Expected exactly 35700 API-013 tests, found $count"; exit 1; }
-          run_ctest -j4 --no-tests=error --output-on-failure
+          expected=$count
+          selection=()
+          if [ "$SAMPLE" = true ]; then
+            sample="$(python3 tools/ci_full_run.py sample --run-number "$GITHUB_RUN_NUMBER" --registered "$count")"
+            read -r start expected <<< "$sample"
+            echo "API-013 run=$GITHUB_RUN_NUMBER start=$start stride=50 expected=$expected"
+            selection=(-I "$start,,50")
+          fi
+          report="$RUNNER_TEMP/api-013-results.xml"
+          run_ctest -j4 --no-tests=error --output-on-failure "${selection[@]}" --output-junit "$report"
+          python3 tools/ci_full_run.py check-count "$report" "$expected"
       - name: Run required-success API-014 guarded enrollment acceptance (#603)
         # -j4: the runner's four cores, as API-013; one process per row.
         run: |
@@ -2530,7 +2621,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 41 || { echo "Expected exactly 41 ACCESS-001b tests, found $count"; exit 1; }
+          test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013
@@ -2705,6 +2796,17 @@ jobs:
           count="$(run_setup_status -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 13 || { echo "Expected 13 setup status tests, found $count"; exit 1; }
           run_setup_status --no-tests=error --output-on-failure
+      - name: Run owner setup trial (#1527)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_setup_trial() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-1527-host$' "$@"
+          }
+          count="$(run_setup_trial -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 10 || { echo "Expected 10 setup trial tests, found $count"; exit 1; }
+          run_setup_trial --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed
         # program (advertising, GET, Start, manual pause, bodies, credentials, permission and a
