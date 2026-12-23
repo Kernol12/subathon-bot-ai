@@ -207,14 +207,15 @@ class Api009aWireTests : public QObject {
         r.launch(r.deployment(true));
         QCOMPARE(r.startup->status, Status::ready);
         const std::vector<std::string> four{"api.milestone-progress.v1", "api.timer-lifecycle.v1",
-                                             "api.owner-setup.v1", "api.login.v1",
-                                             "api.setup-status.v1"};
-        QCOMPARE(
-            bytes_of(r.send(negotiate("/api/v1/negotiate", "api.v1", ""))),
-            QByteArray::fromStdString(ok_json(
-                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-                R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
-                R"("api.login.v1","api.setup-status.v1"]})")));
+                                            "api.owner-setup.v1",        "api.login.v1",
+                                            "api.setup-status.v1",       "api.setup-trial.v1",
+                                            "api.provider-status.v1"};
+        QCOMPARE(bytes_of(r.send(negotiate("/api/v1/negotiate", "api.v1", ""))),
+                 QByteArray::fromStdString(ok_json(
+                     R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
+                     R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
+                     R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
+                     R"("api.provider-status.v1"]})")));
         QCOMPARE(r.serving->advertised(), four);
     }
     // D07 (284.2; overlay_assets.hpp D10): both tracked pages, without credentials, byte for

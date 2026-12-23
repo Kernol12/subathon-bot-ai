@@ -8,6 +8,16 @@
   ],
   "examples": [
     {
+      "path": "examples/provider-status-unknown.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ProviderStatus"
+    },
+    {
+      "path": "examples/provider-status-known.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ProviderStatus"
+    },
+    {
       "path": "examples/negotiate-minimum.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/NegotiateRequest"
@@ -131,6 +141,16 @@
       "path": "examples/timer-result-start-blocked.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/TimerEditorialResult"
+    },
+    {
+      "path": "examples/setup-trial-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupTrialRequest"
+    },
+    {
+      "path": "examples/setup-trial-result.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupTrialResult"
     },
     {
       "path": "examples/setup-status-before.json",
