@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 11,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 12,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 1, http-api-owner-setup-v1 revision 1 and
-http-api-login-v1 revision 1, http-api-setup-status-v1 revision 1).
+http-api-login-v1 revision 1, http-api-setup-status-v1 revision 1,
+http-api-setup-trial-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -19,6 +20,10 @@ _SE = {"provider": "streamelements", "configured": False, "linked": None}
 _STATUS = {"steps": _STEPS, "start_blockers": [], "reporting_currency": "EUR",
            "timer_initial_ms": "1", "timer_maximum_ms": None, "rule_count": "0",
            "milestone_count": "0", "providers": [_TWITCH, _SE]}
+_TRIAL = {"simulated": True, "bits": "1", "matched_rules": "0", "main_delta_ms": "0",
+          "main_after_ms": "1", "score_delta_micro_points": "0", "limited": False,
+          "not_covered": ["other_events", "live_state", "permissions", "milestones", "providers"]}
+_REFUSED = {"simulated": True, "disposition": "not_simulated", "reason": "missing_fact"}
 _OFFER = {"supported_versions": ["api.v1"], "required_capabilities": []}
 _SELECTED = {"selected_version": "api.v1", "capabilities": []}
 _IDENTIFIERS_16 = [f"example.v{index}" for index in range(16)]
@@ -51,6 +56,21 @@ def _failure(code, correlation=None):
 
 # Each tuple is (name, real component name, JSON value, expected validity).
 API_V1_CASES = (
+    ("trial.minimum", "SetupTrialRequest", {"bits": "1"}, True),
+    ("trial.maximum", "SetupTrialRequest", {"bits": "1000000"}, True),
+    ("trial.zero", "SetupTrialRequest", {"bits": "0"}, False),
+    ("trial.over", "SetupTrialRequest", {"bits": "1000001"}, False),
+    ("trial.leading_zero", "SetupTrialRequest", {"bits": "01"}, False),
+    ("trial.number", "SetupTrialRequest", {"bits": 1}, False),
+    ("trial.missing", "SetupTrialRequest", {}, False),
+    ("trial.extra", "SetupTrialRequest", {"bits": "1", "operation_id": "01"}, False),
+    ("trial.complete", "SetupTrialResult", _TRIAL, True),
+    ("trial.refusal", "SetupTrialResult", _REFUSED, True),
+    ("trial.partial", "SetupTrialResult", {**_REFUSED, "matched_rules": "1"}, False),
+    ("trial.unknown", "SetupTrialResult", {**_REFUSED, "reason": "other"}, False),
+    ("trial.live", "SetupTrialResult", {**_TRIAL, "simulated": False}, False),
+    ("trial.coverage", "SetupTrialResult", {**_TRIAL, "not_covered": []}, False),
+    ("trial.score", "SetupTrialResult", {**_TRIAL, "score_delta_micro_points": 0}, False),
     ("status.link_unknown", "SetupStatus", _STATUS, True),
     ("status.link_known", "SetupStatus",
      {**_STATUS, "providers": [{**_TWITCH, "linked": True}, {**_SE, "linked": False}]}, True),

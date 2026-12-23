@@ -115,7 +115,7 @@ if(TARGET subathon_milestone_progression)
     subathon_target_options(subathon_milestone_timeline)
 endif()
 
-if(BUILD_TESTING AND SUBATHON_BUILD_RULE_SIMULATOR_TESTS)
+if(TARGET subathon_modifier_clock AND TARGET subathon_milestone_timeline)
     add_library(subathon_rule_simulator STATIC EXCLUDE_FROM_ALL src/rule_simulator.cpp)
     target_include_directories(subathon_rule_simulator PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
     target_link_libraries(subathon_rule_simulator PUBLIC
@@ -927,7 +927,7 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         AND TARGET subathon_server_timer_ports AND TARGET subathon_protected_post)
     add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp
         src/program/deployment.cpp src/overlay_console.cpp src/program/overlay_read.cpp)
-    target_sources(subathon_server_host PRIVATE src/program/setup_status.cpp)
+    target_sources(subathon_server_host PRIVATE src/program/setup_status.cpp src/program/setup_trial.cpp)
     target_include_directories(subathon_server_host PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program
