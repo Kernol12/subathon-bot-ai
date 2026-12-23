@@ -222,12 +222,9 @@ continues under its recorded limits and review sequence.
   tests, and then checks that each row's test asserts the row's result, all under
   the normal blocker rules. A stage that requires a table and has none is sent
   back before review. The review order of the sweep rule still applies.
-- **All kinds in the first Codex review.** The brief of the first Codex review of
+- **All kinds in the first review.** The brief of the first review of
   a tests stage asks for every kind of gap in one pass, and for the kind of each
-  finding. Since 2026-12-23 that is the initial review in tier A and the
-  independent review in tier B and in both classes; in a stage that keeps an
-  earlier review sequence it is the first review that the sequence assigns to
-  Codex. The recorded review sequence and the
+  finding. The recorded review sequence and the
   blocker rules are unchanged, and a blocker found later is reported as usual.
 - **Size from a draft.** For a stage that requires a case table, the author
   drafts the tests and fixtures from the table and counts the lines the stage
@@ -390,9 +387,9 @@ implementation and gaps.
   session takes the refused Codex session's brief. The details are in the items
   "Roles", "Reviews", "Claude session after a filter-refused Codex session" and
   "Authors, reviewers and helpers" there, with the design exception under
-  "Design exploration (owner decision, 2026-12-14)". The coordinator chooses the model for each
-  review within these rules and records the actual provider/model in the review
-  comment.
+  "Design exploration (owner decision, 2026-12-14)". The table also names the
+  model and the effort; the coordinator records the actual provider and model
+  in the review comment.
 - Use a fresh implementation session per task and separate worktrees for concurrent
   writers. Never assume an old assignment is a live session.
 - If no authorized model is available for a required review, leave the gate pending

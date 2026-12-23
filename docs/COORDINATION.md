@@ -485,8 +485,11 @@ when they are otherwise eligible.
   - Claude sessions may build and run the material locally, and CI runs it as
     before. Since 2026-12-20 (owner decision: "Codex authors: B") Codex
     sessions work on it too, as author, reviewer or helper, under every
-    protection of this list. Where a Codex session cannot run a test here, the
+    protection of this list. Where a Codex session cannot run a test because
+    of a technical limit of its sandbox, not because a command was refused, the
     coordinator runs it on the reviewed commit and gives the session the log.
+    For a refused command, "Refused steps" under "Roles and providers — Claude
+    default" applies.
     A change to the SDK or its patches still needs the owner's admission,
     whoever the author is.
 - **Refusals.** Handle every refusal under "Security-blocked tasks" below and
@@ -1117,12 +1120,12 @@ that table.
   separate fresh session. In tier A, the pull request lists as authors every
   session that wrote any part of the stage, including the coordinator thread
   when it wrote part of it.
-- **Models.** The table in "Roles" names the model and the effort of each role
-  (owner decisions, 2026-12-18, "Astra 6.3 fallback opus", and 2026-12-23).
-  Every new Codex session for a review, for helper work or for an
-  investigation, and every new Codex review of a change to instructions for
-  agents, uses `gpt-6.3-astra` with high reasoning effort ("Your process-rules
-  Review: astra 6.3"). For new sessions this replaces "Codex model" above and
+- **Models.** The table in "Roles" names the model and the effort of every
+  author, reviewer and helper session (owner decisions, 2026-12-18, "Astra 6.3
+  fallback opus", and 2026-12-23). The table has no row for two kinds of
+  session: every new Codex review of a change to instructions for agents and
+  every new Codex investigation uses `gpt-6.3-astra` with high reasoning effort
+  ("Your process-rules Review: astra 6.3"). For new sessions this replaces "Codex model" above and
   the owner's decision of 2026-11-30 ("Sol for all reviews"). A review that
   started on another model stays valid and needs no rerun because of a model
   change alone. When such a review still owes a re-check, the same reviewer
@@ -1165,8 +1168,10 @@ that table.
   pending like one at a usage limit, unless "Claude session after a
   filter-refused Codex session" applies to it. When the Codex approval review
   refuses a single command of a reviewer, the reviewer leaves that command out
-  and says so in its review, and the coordinator may give it the log of its own
-  run of that command; if the review cannot be finished that way, this rule
+  and says so in its review. Nobody runs the refused command in its place. The
+  coordinator may give the reviewer the logs of the runs that the workflow
+  requires anyway on the reviewed commit, such as the recorded local run, the
+  intended red and CI. If the review cannot be finished that way, this rule
   applies to the review. For a refused step, this rule takes the place of
   steps 2 to 4 of "Security-blocked tasks" and of the
   sentence in point 2 of
@@ -1291,9 +1296,7 @@ that table.
   reason. The table in "Roles" above says who does what now, and this item says
   how the work is assigned. The fourth slot of the trial (owner decision,
   2026-12-06) ended with the switch ("GT: A"): three In progress places remain,
-  as [AGENTS.md](../AGENTS.md) says. A task that holds the fourth slot at the
-  merge of that change keeps its place until its current stage closes or the
-  task parks, and no task takes a fourth place after the merge.
+  as [AGENTS.md](../AGENTS.md) says.
   - **Kinds of work.** Authors write product code, tests, fixes, documentation
     and contract wording in every module, and helpers do the read-only work
     under "Helpers".
@@ -1430,7 +1433,7 @@ that table.
     stage keeps its author's provider and its recorded review sequence. Every
     refusal stop that is still open is carried forward, and the refused step
     resumes only after the owner's disposition.
-- **Waiting reviews.** When any Codex review has waited more than five hours
+- **Waiting reviews.** When any review has waited more than five hours
   because of a usage limit or a refusal, the coordinator sends the advisor a note
   for the owner's next digest.
 - **Ending the trial.** The owner made the Claude trial the normal rule on
