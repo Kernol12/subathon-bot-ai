@@ -37,8 +37,12 @@ class Upgrade : public QObject {
                     "A new store runs v1-v33");
             require(euro && euro->currency == "EUR", "The file's EUR applies");
             rig.stop();
-            account_sessions_fixture::Observer(rig.db).rows(
-                "INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
+            const auto installation = [&] {
+                return account_sessions_fixture::Observer(rig.db).rows(
+                    "SELECT * FROM subathon_account_installation");
+            };
+            const auto identity = installation();
+            require(identity.size() == 1, "The first start writes its installation");
             rig.write(rig.file,
                       api_009a::edit(rig.bytes, R"("currency": "EUR")", R"("currency": "GBP")"));
             const auto second = rig.launch();
@@ -47,6 +51,7 @@ class Upgrade : public QObject {
                         second.report->applied == 0 && pound && pound->currency == "GBP",
                     "The changed file's GBP applies before Start");
             rig.stop();
+            s3::expect_rows(installation(), identity, "A restart keeps the installation");
             emptyPastDays(rig.db);
             account_sessions_fixture::Observer db(rig.db);
             require(db.rows("SELECT * FROM subathon_app_head").empty(), "No application head");

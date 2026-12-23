@@ -228,7 +228,7 @@ const Row<Reply> refusals[]{
     {"no-groups", [](Reply &r) { r.groups = {}, r.omitted = r.quotes; }},
     {"empty-group", [](Reply &r) { r.add(2026y / 12 / 17, "c", {}); }},
     {"17-days", [](Reply &r) { r = many(17, 1); }, "limit"},
-    {"257-codes", [](Reply &r) { r = many(1, 257); }, "limit"},
+    {"257-codes", [](Reply &r) { r = many(1, 256); }, "limit"},
     {"logical-bytes", [](Reply &r) { r = many(1, 100, 255); }, "limit"}};
 const Row<QByteArray> damages[]{
     {"magic", [](QByteArray &b) { b[3] = '2'; }},
@@ -264,7 +264,9 @@ class HistoryDayTests final : public QObject {
     void keeps() {
         QFETCH(int, index);
         row([index] {
-            const auto reply = index == 0 ? one() : index == 1 ? split() : many(16, 16);
+            auto reply = index == 0 ? one() : index == 1 ? split() : many(16, 16);
+            if (index == 2) // 255 codes besides EUR are the most.
+                reply.quotes.pop_back(), reply.rates().pop_back();
             Db db;
             same(db.store(reply), "staged");
             if (index == 0) // Composed separately from §3.
