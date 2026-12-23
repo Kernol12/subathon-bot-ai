@@ -601,8 +601,9 @@ setup exception in `docs/CI.md`; routine in-scope choices, self-caught mistakes 
 filing planned issues are not stops.
 
 **Test runs.** Since [ADR-0014](decisions/0014-plain-test-runs-and-leaner-tasks.md)
-a credited pass is required CI on the reviewed head and intended red is one plain
-local run recorded in the PR with commit, command and failure summary. A suite that
+required CI on the reviewed head earns credit, with the
+[exception for tests left out of PR CI](AGENT_WORKFLOW.md#continuous-integration).
+Intended red is one plain local run recorded in the PR with commit, command and failure summary. A suite that
 no CI job runs joins a CI job in its implementation PR. The former standing
 test-binary admission, its `readelf` rules and the pinned local runs are retired;
 their records keep their recorded meaning. No merge hold or pin is set for a test
@@ -643,7 +644,7 @@ SQLite WAL under an inherited cap. The original
   force, "Reviews come first" governs those hourly Codex attempts across all
   tasks, including ready reviews in ordinary slots on their existing
   allocations.
-- Main CI stops new work on a build or test failure. A failure in
+- Follow [CI and merges](#ci-and-merges) before each merge or new pick. A failure in
   **Prepare authenticated Ubuntu package acquisition** before build or test
   does not stop new work. The authorized [main rerun](https://github.com/Kernol12/subathon-bot-ai/pull/714#issuecomment-6993941079)
   passed after the original APT timeout on `c8674545`.
@@ -653,6 +654,33 @@ SQLite WAL under an inherited cap. The original
 Keep credentials and supporter data out of source, fixtures, reports and HTML.
 Use synthetic or redacted fixtures. Live chat and payment side effects need
 separate owner authorization.
+
+### CI and merges
+
+- Every PR, including careful work, merges on its own current short CI and
+  passing reviews. No PR needs full CI first. Merging does not wait for a
+  run on `main`. If `main` moved since the last PR run, take it into the PR once before
+  merging and run PR CI again. GitHub protections still apply.
+- Before each merge and each new task pick, the coordinator reads the last
+  completed [full run on `main`](CI.md). Apply the setup exceptions above and
+  the [snapshot re-run rule](CI.md#ubuntu-package-preparation) first.
+  A red or cancelled full run stops new picks and all merges except the
+  correction and, if needed, its test. Work already started continues.
+  A timeout alone has the same effect and goes to the advisor. Run the failed
+  test on each merge since the last green full run to find the cause. After
+  merging the correction, start a manual full run and require green before
+  the next merge.
+- Allow at most six merges since the last green full run. After six, wait for
+  green or start a manual run. The coordinator may start one at any time and
+  does so if a scheduled run did not start.
+- If the latest PR run prints `moved_tests_local_run=yes` or the line is
+  missing, run [all ten groups](CI.md#rules) locally after taking in `main`,
+  on the head that will merge. Run one command per label under the local
+  test lock. PR CI may run alongside. Post a PR comment with the commit,
+  all ten commands and the number passed per command. A missing comment or
+  a failed required test blocks the merge. If the head changes again, repeat
+  only when the new commits themselves meet the `yes` rule. CI selects Caddy
+  separately and no local Caddy run is required.
 
 ### Design exploration (owner decision, 2026-12-14)
 
@@ -858,7 +886,7 @@ governs the track until the owner ends it.
   work and obtain a re-review for any subsequent material change. The coordinator
   and every session that authored or fixed the work are ineligible to approve it.
 - **Checks.** The CI workflow automatically runs for PRs against `main` and
-  pushes to `main`. For a PR into `side/codex-track`, run the applicable suites
+  on a schedule for `main`. For a PR into `side/codex-track`, run the applicable suites
   locally against the exact merge candidate and record the base SHA, head SHA,
   tested commit, commands and outcomes in the PR. Refresh the affected checks when
   the candidate changes. These runs are local side-track evidence. Merge only when
@@ -970,7 +998,8 @@ review packet and fix assignment.
 CI run on its branch with the cause. No author re-runs a failed required check
 without the coordinator's say. The review packets name those runs. Never merge on a
 green re-run of a failed check; find the cause first. Rerun failed CI only
-under the setup exception in `docs/CI.md`. A change to a frozen
+under the [setup exception](CI.md#ubuntu-package-preparation). For full runs,
+apply [CI and merges](#ci-and-merges). A change to a frozen
 test follows "Test-first and review gates" in [AGENTS.md](../AGENTS.md): the
 advisor may approve the correction of a genuine test defect, with an independent
 test review and fresh intended red, and a change that makes a test easier to pass
