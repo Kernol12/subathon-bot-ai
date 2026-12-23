@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "contribution_review_wire.hpp"
 #include "rule_intake_p.hpp"
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_receipt_read.hpp"
 
 #include <subathon/server/arrival_rule_configuration.hpp>
+#include <subathon/server/sqlite_contributions.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
 #include <subathon/server/sqlite_retained_context.hpp>
 #include <subathon/server/twitch_eventsub.hpp>
+#include <subathon/server/twitch_intake_profile.hpp>
 
 namespace subathon::server::rule_intake {
 namespace {
@@ -49,6 +52,9 @@ bool matches(const core::ReceiptFacts &source, const twitch_eventsub::RuleInput 
     return false;
 }
 
+rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut,
+                         const QByteArray &input_bytes);
+
 rules::Arrival read_arrival(const SqliteWorkSession &s, core::ReceiptId id,
                             const QByteArray &installation) {
     const auto record = read_receipt(s, id);
@@ -61,14 +67,19 @@ rules::Arrival read_arrival(const SqliteWorkSession &s, core::ReceiptId id,
          {encode_receipt_uint64(id.value), installation, QByteArray::fromStdString(context(id))}});
     if (!record || entry.size() != 1)
         invalid();
-    const auto cut = read_cut(s, *record);
-    auto decoded = twitch_eventsub::rule_input(entry.front()[0].toByteArray().toStdString());
+    return normalize(*record, read_cut(s, *record), entry.front()[0].toByteArray());
+}
+
+rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut,
+                         const QByteArray &input_bytes) {
+    const auto id = receipt.id;
+    auto decoded = twitch_eventsub::rule_input(input_bytes.toStdString());
     auto *input = std::get_if<twitch_eventsub::RuleInput>(&decoded);
-    const auto &source = record->original_facts;
+    const auto &source = receipt.original_facts;
     if (!input || !matches(source, *input))
         invalid();
-    const auto &origin = record->identity.origin;
-    const auto &arrival = record->original_arrival;
+    const auto &origin = receipt.identity.origin;
+    const auto &arrival = receipt.original_arrival;
     auto &facts = input->facts;
     facts.emplace_back(core::RuleText{core::RuleTextField::provider, origin.provider});
     facts.emplace_back(core::RuleText{core::RuleTextField::source_account, origin.source_account});
@@ -147,6 +158,82 @@ rules::Resolved Arrivals::resolve(const SqliteWorkSession &s, core::ReceiptId id
             rules::RootCapture{*original.configuration,
                                std::vector<std::string>(original.configuration->data().rules.size(),
                                                         *cut.author)}};
+}
+
+Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view installation,
+                                    core::ContributionId cid, core::ReceiptId id) const {
+    if (!id.value || installation != installation_.toStdString())
+        invalid();
+    // #288 stores the stream, role and provider namespace as three framed fields.
+    review_detail::Encode identity;
+    identity.b(twitch_intake::stream);
+    identity.b(twitch_intake::item_role);
+    identity.b(twitch_intake::identifier_namespace);
+    const auto record = read_receipt(s, id);
+    if (!record || record->identity.origin.provider != twitch_intake::provider ||
+        record->identity.identifier_namespace != identity.data.toStdString())
+        invalid();
+    const auto cut = read_cut(s, *record);
+    const auto &arrival = record->original_arrival;
+    const auto entry = s.execute(
+        {"SELECT e.input FROM main.subathon_rule_intake r "
+         "JOIN main.subathon_intake_entries e "
+         "USING(receipt_id,attempt_ordinal,installation,contribution_id) "
+         "WHERE r.receipt_id=? AND r.installation=? AND r.contribution_id=? AND r.capture_ref=? "
+         "AND r.phase=3 AND r.attempt_ordinal=1 AND e.phase=3 AND e.disposition=0 "
+         "AND e.provider=? AND e.account=? AND e.stream=? "
+         "AND e.configuration_ref=? AND e.modifier_context_ref=? "
+         "AND e.arrival_ms=? AND typeof(e.input)='blob' AND length(e.input) BETWEEN 1 AND 32768 "
+         "LIMIT 2",
+         {encode_receipt_uint64(id.value), installation_, encode_contribution_id(cid),
+          QByteArray::fromStdString(context(id)),
+          QByteArray::fromStdString(record->identity.origin.provider),
+          QByteArray::fromStdString(record->identity.origin.source_account),
+          QByteArray::fromStdString(std::string(twitch_intake::stream)),
+          QByteArray::fromStdString(arrival.configuration_ref),
+          QByteArray::fromStdString(arrival.modifier_context_ref),
+          qint64(arrival.server_timestamp_utc_ms)}});
+    if (entry.size() != 1 || !s.execute({"SELECT 1 FROM main.subathon_review_entries WHERE "
+                                         "contribution_id=? AND decision_kind IS NOT NULL LIMIT 1",
+                                         {encode_contribution_id(cid)}})
+                                  .empty())
+        invalid();
+    const auto modifiers = SqliteRetainedContextStore(s, {4096, 4100})
+                               .find({RetainedKind::arrival_context, arrival.modifier_context_ref});
+    auto original = resolve_arrival_rule_configuration(s, id);
+    if (!cut.paused || !cut.author || !original.configuration || !modifiers ||
+        !modifiers->configuration ||
+        modifiers->configuration->reference != arrival.configuration_ref ||
+        modifiers->document != "empty.v1")
+        invalid();
+    const SqliteApplicationBundleStore bundles(s);
+    using Kind = ApplicationSubjectKind;
+    auto selected = bundles.read_inputs({plan(id), 1}, Kind::contribution);
+    if (!selected.inputs || !selected.inputs->current_contribution ||
+        bundles.lookup_original_claim({Kind::contribution, id, cid}) ||
+        bundles.lookup_original_claim({Kind::receipt, id, {}}))
+        invalid();
+    const auto &current = selected.inputs->current_contribution->contribution;
+    const auto &conditions = current.state.conditions;
+    const auto &revision = selected.inputs->selected_plan;
+    const auto &event = revision.captured.event;
+    if (current.id != cid || current.original_receipt_id != id ||
+        conditions.review != core::ContributionReview::pending ||
+        conditions.application != core::ContributionApplication::not_applied ||
+        conditions.reversal != core::ContributionReversal::none || event.receipt_id != id ||
+        event.contribution_id != cid || event.identity != record->identity ||
+        event.facts != record->original_facts || event.arrival != arrival ||
+        current.original_facts != event.facts || current.original_arrival != arrival ||
+        !revision.captured.requested_effects.empty() || !revision.modifiers.empty() ||
+        !revision.rules.empty() || revision.override_decision || revision.parent_revision ||
+        revision.captured.valuation.state != core::PlanValuationState::not_applicable ||
+        revision.captured.contribution_state.conditions.review != core::ContributionReview::pending)
+        invalid();
+    std::vector<std::string> authors(original.configuration->data().rules.size(), *cut.author);
+    return {normalize(*record, cut, entry.front()[0].toByteArray()),
+            {std::move(*original.configuration), std::move(authors)},
+            *cut.author,
+            std::move(*selected.inputs)};
 }
 
 std::optional<rules::RootCapture> Arrivals::in_force(const SqliteWorkSession &) { return current_; }

@@ -158,7 +158,7 @@ struct Cheer final : ci::StartupAuthority, ci::StartupProfileRegistry {
                    : nullptr;
     }
     ci::StartupOwner startup;
-    explicit Cheer(Credit &credit)
+    explicit Cheer(Credit &credit, bool production_context = false)
         : c(credit),
           startup(*c.r.writer, cfg, *this, *this, ci::StartupExecutionAccount{"I", "A"}) {
         auto frame = [](QByteArray b) { return QByteArray(3, 0) + char(b.size()) + b; };
@@ -190,7 +190,7 @@ struct Cheer final : ci::StartupAuthority, ci::StartupProfileRegistry {
                         {{RetainedKind::configuration, "policy"}, "require_evidence_review", {}}) ==
                             RetainDisposition::inserted &&
                         refs.retain({{RetainedKind::arrival_context, "context"},
-                                     "empty",
+                                     production_context ? "empty.v1" : "empty",
                                      ConfigurationReference{c.file.configuration_ref}}) ==
                             RetainDisposition::inserted,
                     "retain arrival parents");
@@ -306,9 +306,8 @@ struct Recovery : twitch::HttpPort {
     IntakeResult reopen(Credit &c, IntakePolicy::Enrollment enrollment) {
         c.reopen();
         require(c.r.program->providers().is_open() && c.follows(80000), "restart on saved W1");
-        ProviderIO offline{[](auto) { return std::unique_ptr<websocket_client::Port>{}; },
-                           *this, [] { return twitch_eventsub_session::Now{0, 1000}; },
-                           [](auto, auto) {}};
+        ProviderIO offline{[](auto) { return std::unique_ptr<websocket_client::Port>{}; }, *this,
+                           [] { return twitch_eventsub_session::Now{0, 1000}; }, [](auto, auto) {}};
         IntakePolicy policy{"I", [] { return "1001"; }, nullptr, rs::ChainStoreLimits{}, {}, {}};
         policy.enrollment = std::move(enrollment);
         Intake intake(*c.r.program, offline, policy);
@@ -322,22 +321,23 @@ struct Recovery : twitch::HttpPort {
 
 // #1466 real receive with the author absent at the original cut. Advance
 // through evidence and capture only. No update of a retained row.
-inline void missingAuthor(Cheer &lane) {
+inline void missingAuthor(Cheer &lane, bool paused = false) {
     const auto text = R"({"metadata":{"message_id":"m","message_type":"notification",
 "subscription_type":"channel.cheer","subscription_version":"1"},"payload":{"subscription":{
 "type":"channel.cheer","version":"1","condition":{"broadcaster_user_id":"1001"}},"event":{
 "broadcaster_user_id":"1001","user_id":"2001","user_name":"Viewer","is_anonymous":false,"bits":250}}})";
     auto item = tw::to_item(std::get<es::Event>(es::normalize(text, {"1001"}, lane.arrival())));
     auto receipt = lane.submit([&](auto &owner, auto done) {
-        return rule_intake::receive(owner, lane.selected, item,
-                                    [](const auto &) { return rule_intake::Cut{false, {}}; }, done);
+        return rule_intake::receive(
+            owner, lane.selected, item,
+            [paused](const auto &) { return rule_intake::Cut{paused, {}}; }, done);
     });
     require(receipt.status == ci::IntakeStatus::committed, "receipt without author");
     for (int i = 0; i < 2; ++i)
-        require(lane.submit([](auto &owner, auto done) {
-                    return rule_intake::advance(owner, done);
-                }).attempt.has_value(),
-                "committed custody before restart");
+        require(
+            lane.submit([](auto &owner, auto done) { return rule_intake::advance(owner, done); })
+                .attempt.has_value(),
+            "committed custody before restart");
 }
 inline ContributionReceipt receipt(Credit &c, std::string id, std::string kind,
                                    std::optional<core::ReceiptMoney> money = {}) {
