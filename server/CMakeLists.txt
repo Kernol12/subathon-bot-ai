@@ -154,6 +154,12 @@ if(TARGET Sodium::Sodium)
     target_link_libraries(subathon_credential_record PUBLIC subathon_connector_lifecycle PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_credential_record)
 
+    # #1593: writes and opens the encrypted backup file. No Qt, SQL or path; only tests call it.
+    add_library(subathon_backup_envelope STATIC EXCLUDE_FROM_ALL src/backup_envelope.cpp)
+    target_include_directories(subathon_backup_envelope PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+    target_link_libraries(subathon_backup_envelope PRIVATE subathon_connector_lifecycle Sodium::Sodium)
+    subathon_target_options(subathon_backup_envelope)
+
     # TWITCH-001 (#333): the Authorization service, its private wire layer (strict JSON reader,
     # validation classifier, codecs), guarded secret bytes and the TWA1 codec; no Qt, SQL or
     # network code.
