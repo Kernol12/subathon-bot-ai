@@ -356,6 +356,34 @@ class HistoryDayTests final : public QObject {
             require(bytes != wire(one()) && db.rows()[0][4] == bytes, "The damage is not repaired");
         });
     }
+    // All groups together hold 24,576 logical bytes, counted as the adapter counts one reply. A
+    // group costs 2 + 15 + 6 + 7 + 8 + 10 + 8 = 56 here and a rate 3 + 3 + 257 + 1 + 1 = 265.
+    // 2 * (56 + 46 * 265) = 24,492, so 84 more bytes in an observation ID reach the limit.
+    void combined_data() { rows({"above", "exact", "damaged"}); }
+    void combined() {
+        QFETCH(int, index);
+        row([index] {
+            auto reply = many(2, 46, 255);
+            if (index < 2)
+                reply.context().observation_ref += std::string(std::size_t(85 - index), 'x');
+            Db db;
+            same(db.store(reply), index ? "staged" : "limit");
+            if (index == 0) {
+                require(db.rows().empty(), "Nothing was written");
+                return;
+            }
+            auto bytes = wire(reply);
+            s3::expect_rows(db.rows(), {row_of(reply)}, "One row with the exact batch");
+            if (index == 2) {
+                // The last rate, 2.0...01, has 256 + 256 digits instead of 1 + 1: 25,002 bytes.
+                bytes.back() = '1';
+                db.sql("UPDATE subathon_history_days SET batch=X'" + bytes.toHex() + "'");
+            }
+            db.reopen();
+            same(db.find(reply.key), index == 1 ? bytes : "corrupt");
+            require(db.rows()[0][4] == bytes, "The row stays as it is");
+        });
+    }
     void unavailable_data() { rows({"installation", "v32"}); }
     void unavailable() {
         QFETCH(int, index);
