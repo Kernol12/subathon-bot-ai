@@ -122,7 +122,9 @@ QString LoginModel::labelId() const {
     case State::Failed:
         return QStringLiteral("login.failed");
     case State::SignedOut:
-        if (connection_.hasCapability("api.login.v1"))
+        // Only a connected server can tell us that sign-in is unavailable.
+        if (connection_.state() != ConnectionState::Connected ||
+            connection_.hasCapability("api.login.v1"))
             return {};
         break;
     case State::Unavailable:
