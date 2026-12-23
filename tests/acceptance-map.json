@@ -352,15 +352,17 @@
       "status": "partial",
       "tests": [
         "tests/acceptance/frankfurter_adapter_tests.cpp",
+        "tests/acceptance/historical_display_tests.cpp",
         "tests/acceptance/rates_003/rate_reply_tests.cpp",
         "tests/acceptance/rates_004/rate_reply_tests.cpp"
       ],
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/pull/756#issuecomment-7055764242",
         "https://github.com/Kernol12/subathon-bot-ai/issues/398",
-        "https://github.com/Kernol12/subathon-bot-ai/issues/400"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/400",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/408"
       ],
-      "scope": "Frankfurter historical normalization records exact rates, requested and returned dates, and match facts through fake HTTP. RATES-008 owns eligibility for historical reporting. RATES-003 verifies matched date-only history, typed profile admission and exact quote evidence through synthetic replies. RATES-004 verifies closed-day history and exact date-matched timestamps with qualified synthetic profile evidence."
+      "scope": "Frankfurter historical normalization records exact rates, requested and returned dates, and match facts through fake HTTP. RATES-008 authors 26 pure cases for eligibility, exact display conversion and visible gaps; storage, retrieval and wire use stay with later tasks. RATES-003 verifies matched date-only history, typed profile admission and exact quote evidence through synthetic replies. RATES-004 verifies closed-day history and exact date-matched timestamps with qualified synthetic profile evidence."
     },
     {
       "id": "FX-04",

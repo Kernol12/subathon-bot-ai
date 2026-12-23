@@ -538,6 +538,14 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
+if(TARGET subathon_server_file_configuration AND TARGET subathon_sqlite_successor_advance)
+    add_library(subathon_sqlite_snapshot STATIC EXCLUDE_FROM_ALL src/sqlite_snapshot.cpp)
+    target_link_libraries(subathon_sqlite_snapshot PRIVATE subathon_sqlite_writer
+        subathon_sqlite_successor_advance subathon_sqlite_catalog_inspection
+        subathon_server_file_configuration)
+    subathon_target_options(subathon_sqlite_snapshot)
+endif()
+
 if(TARGET subathon_rule_action_authority AND TARGET subathon_server_file_configuration
         AND TARGET subathon_sqlite_rate_overrides)
     add_library(subathon_combined_permissions STATIC EXCLUDE_FROM_ALL src/combined_permissions.cpp)
