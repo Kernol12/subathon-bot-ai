@@ -75,10 +75,12 @@
 #include "subathon/desktop/connection_model.hpp"
 #include "subathon/desktop/language_model.hpp"
 
+#include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocale>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <stdexcept>
@@ -133,6 +135,26 @@ constexpr int kQuietMs = 500;     // "did not fire" waits 10 intervals
 constexpr int kGenerousMs = 5000; // upper bound for "fired"
 
 const QByteArray kNearMissVersion = R"({"selected_version":"reference.v1","capabilities":[]})";
+
+bool seedFile(const QString &path, const QByteArray &bytes) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.flush();
+}
+
+QByteArray fileBytes(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray{};
+}
+
+// Inspect the bytes while the model is alive, independently of Qt's settings cache.
+QByteArray savedValue(const QByteArray &bytes, const QByteArray &key) {
+    for (const auto &line : bytes.split('\n')) {
+        const auto parts = line.split('=');
+        if (parts.size() == 2 && parts.first().trimmed() == key)
+            return parts.last().trimmed();
+    }
+    return {};
+}
 
 } // namespace
 
@@ -656,6 +678,117 @@ class DesktopClientTests : public QObject {
         model.setSystemDark(flipTo);
         QCOMPARE(model.dark(), darkAfter);
         QCOMPARE(spy.count(), darkSignals);
+    }
+
+    void explicitAppearance_data() {
+        QTest::addColumn<Appearance>("choice");
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<QByteArray>("value");
+        QTest::newRow("light") << Appearance::Light << false << QByteArray("light");
+        QTest::newRow("dark") << Appearance::Dark << true << QByteArray("dark");
+    }
+
+    void explicitAppearance() {
+        QFETCH(Appearance, choice);
+        QFETCH(bool, dark);
+        QFETCH(QByteArray, value);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("profile/preferences.ini");
+        AppearanceModel model(dark ? Qt::ColorScheme::Dark : Qt::ColorScheme::Light, path);
+        model.setAppearance(choice);
+        QCOMPARE(savedValue(fileBytes(path), "appearance"), value);
+        AppearanceModel reopened(dark ? Qt::ColorScheme::Light : Qt::ColorScheme::Dark, path);
+        QCOMPARE(reopened.appearance(), choice);
+        QCOMPARE(reopened.dark(), dark);
+    }
+
+    void savedSystemAppearance() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto path = dir.filePath("preferences.ini");
+        QVERIFY(seedFile(path, "[General]\nappearance=dark\nother=keep\n"));
+        AppearanceModel model(Qt::ColorScheme::Unknown, path);
+        QCOMPARE(model.appearance(), Appearance::Dark);
+        QVERIFY(model.dark());
+        model.setAppearance(Appearance::System);
+        QCOMPARE(model.appearance(), Appearance::System);
+        QVERIFY(!model.dark());
+        const auto bytes = fileBytes(path);
+        QCOMPARE(savedValue(bytes, "appearance"), QByteArray("system"));
+        QCOMPARE(savedValue(bytes, "other"), QByteArray("keep"));
+        AppearanceModel reopened(Qt::ColorScheme::Unknown, path);
+        QCOMPARE(reopened.appearance(), Appearance::System);
+        QVERIFY(!reopened.dark());
+        reopened.setSystemDark(true);
+        QVERIFY(reopened.dark());
+        QCOMPARE(fileBytes(path), bytes);
+    }
+
+    void appearanceFallback_data() {
+        QTest::addColumn<QByteArray>("input");
+        QTest::addColumn<bool>("blocked");
+        QTest::newRow("missing-file") << QByteArray{} << false;
+        QTest::newRow("missing-key") << QByteArray("[General]\nother=keep\n") << false;
+        QTest::newRow("unknown") << QByteArray("[General]\nappearance=Dark\n") << false;
+        QTest::newRow("malformed") << QByteArray("[unfinished\n") << false;
+        QTest::newRow("inaccessible") << QByteArray("regular file") << true;
+    }
+
+    void appearanceFallback() {
+        QFETCH(QByteArray, input);
+        QFETCH(bool, blocked);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto firstPath = dir.filePath("first.ini");
+        AppearanceModel first(Qt::ColorScheme::Dark, firstPath);
+        first.setAppearance(Appearance::Light);
+        const auto seed = dir.filePath("second");
+        if (!input.isEmpty())
+            QVERIFY(seedFile(seed, input));
+        const auto path = blocked ? seed + "/preferences.ini" : seed;
+        AppearanceModel second(Qt::ColorScheme::Dark, path);
+        QCOMPARE(second.appearance(), Appearance::System);
+        QVERIFY(second.dark());
+        QCOMPARE(QFile::exists(seed), !input.isEmpty());
+        QCOMPARE(fileBytes(seed), input);
+        second.setAppearance(Appearance::Light);
+        QCOMPARE(second.appearance(), Appearance::Light);
+        QVERIFY(!second.dark());
+        if (blocked) {
+            QVERIFY(!QFile::exists(path));
+            QCOMPARE(fileBytes(seed), input);
+        }
+        QCOMPARE(savedValue(fileBytes(firstPath), "appearance"), QByteArray("light"));
+        AppearanceModel reopened(Qt::ColorScheme::Dark, firstPath);
+        QCOMPARE(reopened.appearance(), Appearance::Light);
+        QVERIFY(!reopened.dark());
+    }
+
+    void independentAppearances() {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto a = dir.filePath("a.ini");
+        const auto b = dir.filePath("b.ini");
+        AppearanceModel first(Qt::ColorScheme::Dark, a);
+        AppearanceModel second(Qt::ColorScheme::Dark, b);
+        first.setAppearance(Appearance::Light);
+        second.setAppearance(Appearance::Dark);
+        QCOMPARE(first.appearance(), Appearance::Light);
+        QVERIFY(!first.dark());
+        QCOMPARE(second.appearance(), Appearance::Dark);
+        QVERIFY(second.dark());
+        first.setAppearance(Appearance::System);
+        QCOMPARE(first.appearance(), Appearance::System);
+        QVERIFY(first.dark());
+        QCOMPARE(second.appearance(), Appearance::Dark);
+        QVERIFY(second.dark());
+        QCOMPARE(savedValue(fileBytes(a), "appearance"), QByteArray("system"));
+        QCOMPARE(savedValue(fileBytes(b), "appearance"), QByteArray("dark"));
+        AppearanceModel reopenedA(Qt::ColorScheme::Dark, a);
+        AppearanceModel reopenedB(Qt::ColorScheme::Dark, b);
+        QCOMPARE(reopenedA.appearance(), Appearance::System);
+        QCOMPARE(reopenedB.appearance(), Appearance::Dark);
     }
 
     void language_data() {

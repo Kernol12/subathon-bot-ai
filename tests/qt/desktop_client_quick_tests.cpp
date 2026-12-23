@@ -14,6 +14,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QTemporaryDir>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtQuickTest>
 
@@ -157,14 +158,23 @@ class MilestoneScenario final : public QObject {
         DesktopApplication desktop{server, reconnect};
         QQmlApplicationEngine engine;
     };
+    std::unique_ptr<QTemporaryDir> profile;
     std::unique_ptr<Shell> shell;
 
   public:
-    Q_INVOKABLE QObject *open() {
+    Q_INVOKABLE QObject *open() { return load({}); }
+    Q_INVOKABLE QObject *openWithPreferences(bool fresh) {
+        if (fresh)
+            profile = std::make_unique<QTemporaryDir>();
+        if (!profile || !profile->isValid())
+            return nullptr;
+        return load(profile->filePath("preferences.ini"));
+    }
+    QObject *load(const QString &preferences) {
         shell = std::make_unique<Shell>();
         shell->server.replies = {test::bothCapabilities()};
         shell->server.loginReplies = {test::loginSuccess()};
-        if (!shell->desktop.loadShell(shell->engine) ||
+        if (!shell->desktop.loadShell(shell->engine, preferences) ||
             !shell->desktop.connectToServer("http://127.0.0.1"))
             return nullptr;
         auto *window = shell->engine.rootObjects().first();
