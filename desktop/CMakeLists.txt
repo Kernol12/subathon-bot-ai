@@ -26,6 +26,8 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/rule_simulation_inspector_model.hpp
     include/subathon/desktop/integration_status_model.hpp
     include/subathon/desktop/integration_policy_preview_model.hpp
+    include/subathon/desktop/rate_status_model.hpp
+    include/subathon/desktop/rate_command_preview_model.hpp
     src/negotiate_client.cpp
     src/connection_model.cpp
     src/login_model.cpp
@@ -52,6 +54,8 @@ add_library(subathon_desktop_client STATIC
     src/rule_simulation_inspector_model.cpp
     src/integration_status_model.cpp
     src/integration_policy_preview_model.cpp
+    src/rate_status_model.cpp
+    src/rate_command_preview_model.cpp
     src/timer_command_preview_model.cpp)
 set_target_properties(subathon_desktop_client PROPERTIES AUTOMOC ON)
 target_include_directories(subathon_desktop_client PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
