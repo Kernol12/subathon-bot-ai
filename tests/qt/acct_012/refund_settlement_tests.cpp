@@ -93,8 +93,8 @@ FinancialWorkReply refund_once(File &f, Effects &effects) {
 // W1) in place of the v15 catalog; the v15 setup's head and empty history are preconditions.
 void accepted(const SettlementAdmission &a) {
     File f({}, {.fresh_head = fresh_head_fixture::production()});
-    require(f.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{31}},
-            "Precondition: the store is at catalog head 31");
+    require(f.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{32}},
+            "Precondition: the store is at catalog head 32");
     f.check_head(300000, 0, 40000000, 7);
     require(!f.history(), "Precondition: no refund yet, so no payment history");
     seed(f, a);
@@ -126,8 +126,8 @@ void accepted(const SettlementAdmission &a) {
 void refused(const SettlementAdmission &a,
              core::ContributionApplication application = core::ContributionApplication::applied) {
     File f({}, {.fresh_head = fresh_head_fixture::production()});
-    require(f.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{31}},
-            "Precondition: the store is at catalog head 31");
+    require(f.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{32}},
+            "Precondition: the store is at catalog head 32");
     f.check_head(300000, 0, 40000000, 7);
     require(!f.history(), "Precondition: no refund yet, so no payment history");
     seed(f, a, application);

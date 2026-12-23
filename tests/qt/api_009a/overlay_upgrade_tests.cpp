@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../session_016/v26_entry.hpp"
-#include "../storage_035/v31_entry.hpp"
+#include "../storage_035/v32_entry.hpp"
 #include "../storage_035/w1_heads.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "overlay_grants.hpp"
@@ -106,8 +106,14 @@ struct Database {
 class Upgrade final : public QObject {
     Q_OBJECT
   private slots:
+    void M03_data() {
+        QTest::addColumn<int>("start");
+        QTest::newRow("custody") << 30;
+        QTest::newRow("overlay") << 31;
+    }
     void M03() {
-        row([] {
+        QFETCH(int, start);
+        row([start] {
             Database old, copy;
             auto &f = old.file;
             build_empty_v22(f);
@@ -119,18 +125,21 @@ class Upgrade final : public QObject {
             v29::build_v28(f);
             session_016_v26::apply_step(f, std::array{v29::statement}, 29, v29::id, v29::digest);
             session_016_v26::apply_step(f, v30::statements, 30, v30::id, v30::digest);
-            old.open(30);
+            if (start == 31)
+                session_016_v26::apply_step(f, overlay_v31::statements, 31, overlay_v31::id,
+                                            overlay_v31::digest);
+            old.open(start);
             old.populate();
             refuse(f.path(),
                    {StorageError::invalid_options, MigrationReason::feature_not_implemented},
                    [&](auto done) { return sd::enqueue_fresh_store(old.writer, {}, done); });
             s3::shutdown_writer(old.writer);
             f.copy_to(copy.file);
-            copy.open(30);
-            s3::expect_current(advance(copy.writer), 31, 1);
+            copy.open(start);
+            s3::expect_current(advance(copy.writer), 32, 32 - start);
             require(copy.writer.enqueue_work({}, {}) == StorageError::not_open, "Advance closes");
-            s3::expect_rows(s3::read_stopped(copy.file, s3::select_history, 32),
-                            overlay_v31::history31(), "All 31 history rows");
+            s3::expect_rows(s3::read_stopped(copy.file, s3::select_history, 33),
+                            scene_v32::history32(), "All 32 history rows");
             sql::Observer a(f.path()), b(copy.file.path());
             for (const auto &table : a.rows("SELECT name FROM sqlite_schema WHERE type='table'")) {
                 const auto query = "SELECT * FROM \"" + table.front().toString() + "\"";
@@ -138,7 +147,11 @@ class Upgrade final : public QObject {
                     require(a.rows(query) == b.rows(query), "Every predecessor row preserved");
                 }
             }
-            copy.open(31);
+            copy.open(32);
+            (void)s3::owner_pragmas(copy.writer, {{"PRAGMA foreign_keys", {}}});
+            for (auto table : scene_v32::tables)
+                require(b.rows("SELECT * FROM " + rates_015::qtext(table)).empty(),
+                        "Empty scene tables");
             copy.issue();
             copy.retainedReaders();
         });
@@ -150,8 +163,8 @@ class Upgrade final : public QObject {
             s3::expect_current(s3::collect_migration<MigrationResult>([&](auto done) {
                                    return sd::enqueue_fresh_store(db.writer, {}, done);
                                }),
-                               31, 31);
-            db.open(31);
+                               32, 32);
+            db.open(32);
             db.populate();
             db.issue();
             const auto before = db.grants();

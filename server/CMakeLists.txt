@@ -213,6 +213,10 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
             subathon_sqlite_v23_step subathon_sqlite_catalog_inspection)
     subathon_target_options(subathon_sqlite_writer)
 
+    add_library(subathon_sqlite_scene_drafts STATIC src/sqlite_scene_drafts.cpp src/scene_draft_codec.cpp)
+    target_link_libraries(subathon_sqlite_scene_drafts PUBLIC subathon_scene subathon_sqlite_writer)
+    subathon_target_options(subathon_sqlite_scene_drafts)
+
     if(TARGET subathon_credential_record)
         add_library(subathon_credential_storage STATIC src/credential_storage.cpp)
         target_link_libraries(subathon_credential_storage PUBLIC

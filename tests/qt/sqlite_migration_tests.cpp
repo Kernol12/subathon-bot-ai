@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "../../server/src/sqlite_successor_catalog.hpp"
 #include "support/sqlite_test_support.hpp"
 #include "support/writer_connections.hpp"
 #include <QFile>
@@ -306,6 +307,27 @@ class SqliteMigrationTests final : public QObject {
         literals_ = QJsonDocument::fromJson(file.readAll(), &parse).object();
         QCOMPARE(parse.error, QJsonParseError::NoError);
         QCOMPARE(literals_["base"].toObject()["steps"].toArray().size(), 2);
+    }
+    void sceneDraftsVector() {
+        const auto vector = literals_["vectors"].toObject()["scene_drafts"].toObject();
+        auto step = step_from_json(vector);
+        const auto entries = detail::sqlite_successor_catalog().entries;
+        QCOMPARE(entries.size(), 9u);
+        const auto &tail = entries.back();
+        const auto text = [](std::string_view v) { return QString::fromUtf8(v.data(), v.size()); };
+        QCOMPARE(tail.version, step.version);
+        QCOMPARE(text(tail.id), step.id);
+        QCOMPARE(qsizetype(tail.statements.size()), step.sql.size());
+        for (qsizetype i = 0; i < step.sql.size(); ++i)
+            QCOMPARE(text(tail.statements[i]), step.sql[i]);
+        for (const auto &o : tail.projection)
+            step.expected_schema.append({text(o.type), text(o.name), text(o.table_name),
+                                         o.sql ? std::optional{text(*o.sql)} : std::nullopt});
+        QCOMPARE(step.expected_schema.size(), vector["objects"].toInt());
+        QCOMPARE(text(tail.prefix_sha256_hex), vector["prefix_hex"].toString());
+        QCOMPARE(text(tail.step_sha256_hex), vector["sha256_hex"].toString());
+        QCOMPARE(migration_content_sha256(step).toHex(),
+                 vector["sha256_hex"].toString().toLatin1());
     }
     void init() {
         qt_test_support::fail_on_sql_warnings();
