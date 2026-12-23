@@ -343,7 +343,8 @@ class OverlayReadTests final : public QObject {
             r.exchange(negotiate) ==
             ok_reply(R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
                      R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
-                     R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1"]})"));
+                     R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
+                     R"("api.provider-status.v1"]})"));
     }
 
     void E23() {

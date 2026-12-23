@@ -222,8 +222,10 @@ class Api013RegPureTests final : public QObject {
     // a server advertises them only when enabled. Control: a registered entry before #1280.
     void he3_registry_entries() {
         const std::vector<std::string_view> expected{
-            "api.timer-editorial.v1", "api.milestone-progress.v1", "api.timer-lifecycle.v1",
-            "api.owner-setup.v1", "api.login.v1", "api.setup-status.v1", "api.setup-trial.v1"};
+            "api.timer-editorial.v1", "api.milestone-progress.v1",
+            "api.timer-lifecycle.v1", "api.owner-setup.v1",
+            "api.login.v1",           "api.setup-status.v1",
+            "api.setup-trial.v1",     "api.provider-status.v1"};
         const std::vector<std::string_view> actual(api_negotiation::registry.begin(),
                                                    api_negotiation::registry.end());
         QCOMPARE(actual.size(), expected.size());

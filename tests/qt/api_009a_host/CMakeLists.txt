@@ -195,6 +195,32 @@ if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS)
     target_sources(server_api_009a_host_assembly_rollback PRIVATE ../api_014/stub.cpp)
 endif()
 
+if(SUBATHON_BUILD_API_978_HOST_TESTS)
+    set(target server_api_009a_host_provider_status)
+    add_executable(${target} provider_status_tests.cpp provider_host_tests.cpp)
+    add_dependencies(${target} subathon_server)
+    set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(${target} PRIVATE
+        $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+        API_009A_KEY_PARENT="${CMAKE_CURRENT_BINARY_DIR}"
+        SETUP_EXAMPLES="${PROJECT_SOURCE_DIR}/schemas/http/api-v1/examples")
+    target_link_libraries(${target} PRIVATE Qt6::Network subathon_server_intake
+        subathon_clock_start_checkpoint subathon_keyed_recovery_store subathon_combined_permissions
+        $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+    subathon_target_options(${target})
+    foreach(row plain C01 C02 C03 C04 C05 C06 C07 H01 H02 H03 H04 H05 H06 H07)
+        if(row STREQUAL "plain")
+            add_test(NAME api-978-host.plain COMMAND ${target} P01 P02 P03 P04 P05 P06 P07 P08 P09 P10)
+        else()
+            add_test(NAME api-978-host.${row} COMMAND ${target} ${row})
+        endif()
+        set_tests_properties(api-978-host.${row} PROPERTIES
+            LABELS "api-978-host;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()
+
 if(SUBATHON_BUILD_API_290_HOST_TESTS)
     set(target server_api_009a_host_setup_status)
     add_executable(${target} setup_status_tests.cpp)

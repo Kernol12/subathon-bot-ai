@@ -255,6 +255,9 @@ struct ConsoleReport {
     IntakeReason reason{};
     std::uint64_t loads{}, replacements{};
 };
+namespace provider {
+struct Snapshot;
+}
 class ProviderConsoles final {
   public:
     ProviderConsoles(const Program::Bound &, ProviderIO,
@@ -262,6 +265,7 @@ class ProviderConsoles final {
     ~ProviderConsoles();
     void listen(const QStringList &arguments, std::function<void(ConsoleReport)>);
     ConsoleReport status() const;
+    provider::Snapshot providers() const;
     void stop(Intake::Drained);
 
   private:

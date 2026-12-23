@@ -171,6 +171,11 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
         message(FATAL_ERROR "Overlay reads require the native API-009a host suite")
     endif()
+    option(SUBATHON_BUILD_API_978_HOST_TESTS "Build the owner provider status rows" OFF)
+    if(SUBATHON_BUILD_API_978_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_4_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "Provider status requires the native provider console rows")
+    endif()
     option(SUBATHON_BUILD_API_1527_HOST_TESTS "Build the owner setup trial rows" OFF)
     if(SUBATHON_BUILD_API_1527_HOST_TESTS AND
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
@@ -1021,6 +1026,10 @@ option(SUBATHON_BUILD_API_009A_TESTS "Build the API-009a server program suite" O
 # #1468 (API-009a-3): the first Start and timer port rows in api_009a (needs the option above).
 option(SUBATHON_BUILD_API_009A_3_TESTS "Build the API-009a-3 Start and timer port rows" OFF)
 option(SUBATHON_BUILD_API_009A_4_TESTS "Build API-009a-4 intake and rule credit rows" OFF)
+option(SUBATHON_BUILD_TWITCH_007_TESTS "Twitch EventSub observer checks" OFF)
+if(SUBATHON_BUILD_TWITCH_007_TESTS AND NOT SUBATHON_BUILD_API_009A_4_TESTS)
+    message(FATAL_ERROR "Twitch observer checks need API-009a-4")
+endif()
 option(SUBATHON_BUILD_STREAMELEMENTS_005_TESTS "StreamElements observer checks" OFF)
 if(SUBATHON_BUILD_STREAMELEMENTS_005_TESTS AND NOT SUBATHON_BUILD_API_009A_4_TESTS)
     message(FATAL_ERROR "StreamElements observer checks need API-009a-4")

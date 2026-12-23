@@ -896,6 +896,14 @@ if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
     subathon_target_options(subathon_server_milestones)
 endif()
 
+option(SUBATHON_TWITCH_OBSERVER "Log Twitch EventSub observer codes" OFF)
+if(SUBATHON_TWITCH_OBSERVER AND SUBATHON_BUILD_TWITCH_007_TESTS)
+    message(FATAL_ERROR "Twitch observer tests need the default intake archive")
+endif()
+if(SUBATHON_TWITCH_OBSERVER AND SUBATHON_STREAMELEMENTS_OBSERVER)
+    message(FATAL_ERROR "Select only one provider observer")
+endif()
+
 option(SUBATHON_STREAMELEMENTS_OBSERVER "Log StreamElements observer codes" OFF)
 if(SUBATHON_STREAMELEMENTS_OBSERVER AND SUBATHON_BUILD_STREAMELEMENTS_005_TESTS)
     message(FATAL_ERROR "Observer tests need the default intake archive")
@@ -915,6 +923,10 @@ if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
         subathon_rule_intake_handover subathon_twitch_authorization
         subathon_twitch_eventsub_session PRIVATE subathon_sqlite_milestone_groups
         subathon_combined_permissions subathon_rule_action_owner)
+    if(SUBATHON_TWITCH_OBSERVER)
+        target_compile_definitions(subathon_server_intake PRIVATE SUBATHON_TWITCH_OBSERVER)
+        target_sources(subathon_server_intake PRIVATE src/program/twitch_observer.cpp)
+    endif()
     if(SUBATHON_STREAMELEMENTS_OBSERVER)
         target_compile_definitions(subathon_server_intake PRIVATE SUBATHON_STREAMELEMENTS_OBSERVER)
         target_sources(subathon_server_intake PRIVATE src/program/streamelements_observer.cpp)
@@ -931,7 +943,8 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         AND TARGET subathon_server_timer_ports AND TARGET subathon_protected_post)
     add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp
         src/program/deployment.cpp src/overlay_console.cpp src/program/overlay_read.cpp)
-    target_sources(subathon_server_host PRIVATE src/program/setup_status.cpp src/program/setup_trial.cpp)
+    target_sources(subathon_server_host PRIVATE src/program/setup_status.cpp src/program/setup_trial.cpp
+        src/program/provider_status.cpp)
     target_include_directories(subathon_server_host PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program

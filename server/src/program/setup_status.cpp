@@ -62,9 +62,13 @@ std::string encode(const ServerFileConfiguration &file, Observation facts, bool 
     body += R"(","milestone_count":")" + std::to_string(milestones);
     body += R"(","providers":[{"provider":"twitch","configured":)";
     body += twitch ? "true" : "false";
-    body += R"(,"linked":null},{"provider":"streamelements","configured":)";
+    body += R"(,"linked":)";
+    body += provider::boolean(facts.links.twitch);
+    body += R"(},{"provider":"streamelements","configured":)";
     body += se ? "true" : "false";
-    body += R"(,"linked":null}]})";
+    body += R"(,"linked":)";
+    body += provider::boolean(facts.links.astro);
+    body += "}]}";
     return body;
 }
 } // namespace

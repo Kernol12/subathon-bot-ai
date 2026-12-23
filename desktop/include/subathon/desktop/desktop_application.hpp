@@ -27,7 +27,7 @@ class DesktopApplication final : public QObject {
     DesktopApplication(NegotiateTransport &transport, Clock &clock, QObject *parent = nullptr);
     ~DesktopApplication() override;
 
-    bool loadShell(QQmlApplicationEngine &engine);
+    bool loadShell(QQmlApplicationEngine &engine, const QString &preferences = {});
     // False rejects the address before sending anything. An accepted address starts negotiation.
     Q_INVOKABLE bool connectToServer(const QString &address);
     ConnectionModel *connection() const;
