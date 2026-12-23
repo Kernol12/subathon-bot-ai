@@ -41,6 +41,29 @@ if(SUBATHON_BUILD_API_009A_4_TESTS)
     target_include_directories(server_api_009a_4_intake PRIVATE "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
 endif()
 
+if(SUBATHON_BUILD_TWITCH_007_TESTS)
+    set(program "${PROJECT_SOURCE_DIR}/server/src/program")
+    foreach(part observer twitch intake)
+        set(target server_twitch_007_${part})
+        set(source ${part}_tests.cpp)
+        if(part STREQUAL "observer")
+            set(source twitch_observer_tests.cpp)
+        endif()
+        subathon_add_qt_suite(${target} NAME twitch-007-${part}
+            SOURCES ${source} ${program}/intake.cpp ${program}/twitch.cpp ${program}/twitch_observer.cpp
+            LIBRARIES $<TARGET_PROPERTY:server_api_009a_4_credit,LINK_LIBRARIES> Sodium::Sodium
+            LABELS "twitch-007;acceptance;qt;server" TIMEOUT 300)
+        target_compile_definitions(${target} PRIVATE SUBATHON_TWITCH_OBSERVER
+            CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
+        target_include_directories(${target} PRIVATE ../storage_021)
+    endforeach()
+    target_compile_definitions(server_twitch_007_observer PRIVATE WRITER_PROFILE_889)
+    add_test(NAME twitch-007.scan COMMAND ${CMAKE_COMMAND}
+        -Darchive=$<TARGET_FILE:subathon_server_intake> -Dprogram=$<TARGET_FILE:server_twitch_007_intake>
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/scan_twitch_observer.cmake)
+    set_tests_properties(twitch-007.scan PROPERTIES LABELS twitch-007)
+endif()
+
 if(SUBATHON_BUILD_STREAMELEMENTS_005_TESTS)
     set(program "${PROJECT_SOURCE_DIR}/server/src/program")
     foreach(part observer intake)

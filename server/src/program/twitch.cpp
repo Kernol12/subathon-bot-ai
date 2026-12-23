@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "intake.hpp"
+#ifdef SUBATHON_TWITCH_OBSERVER
+#include "twitch_observer.hpp"
+#endif
 #include <QPointer>
 #include <QScopeGuard>
 #include <sodium.h>
@@ -22,6 +25,15 @@ struct TwitchDriver::State : QObject {
     std::unique_ptr<ws::Port> socket;
     std::optional<std::uint64_t> generation;
     const std::string user;
+#ifdef SUBATHON_TWITCH_OBSERVER
+    TwitchObserver *observer = TwitchObserver::current();
+
+    es::CreateOutcome noToken(const es::Create &effect) {
+        if (observer)
+            observer->subscription(effect, nullptr);
+        return es::CreateOutcome::no_token;
+    }
+#endif
 
     State(ProviderIO i, BroadcasterGrant g, TwitchBinding b, Delivery d)
         : io(std::move(i)), grant(std::move(g)), binding(std::move(b)), deliver(std::move(d)),
@@ -32,7 +44,11 @@ struct TwitchDriver::State : QObject {
         auto lease = std::get_if<TwitchLease>(&result);
         if (!lease || !generation || lease->token.generation != generation ||
             lease->token.user_id != user || !grant.current(*generation))
+#ifdef SUBATHON_TWITCH_OBSERVER
+            return noToken(effect);
+#else
             return es::CreateOutcome::no_token;
+#endif
         auto request = es::create_request(effect.type, user, effect.session_id);
         auto erase = qScopeGuard([&] {
             for (auto &header : request.headers)
@@ -52,12 +68,25 @@ struct TwitchDriver::State : QObject {
                     wipe(header.second);
             }
         });
+#ifdef SUBATHON_TWITCH_OBSERVER
+        if (observer)
+            observer->subscription(effect, &reply);
+#endif
         return es::classify_create(reply, effect.type, effect.session_id);
     }
 
+#ifdef SUBATHON_TWITCH_OBSERVER
+    void advance(es::Input input, bool failed = false) {
+        auto now = io.now();
+        auto effects = session.advance(input, now);
+        if (observer)
+            observer->advance(input, effects, failed);
+        for (auto &effect : effects) {
+#else
     void advance(es::Input input) {
         auto now = io.now();
         for (auto &effect : session.advance(input, now)) {
+#endif
             if (auto open = std::get_if<es::Open>(&effect))
                 socket->execute(ws::Open{open->connection, std::move(open->url)});
             else if (auto close = std::get_if<es::Close>(&effect))
@@ -79,10 +108,22 @@ struct TwitchDriver::State : QObject {
                                              "eventsub-" + std::to_string(frame->connection),
                                              binding.configuration, binding.modifier_context};
                 auto value = twitch_eventsub::normalize(frame->frame, {user}, arrival);
+#ifdef SUBATHON_TWITCH_OBSERVER
+                if (observer)
+                    observer->notification(*frame, user, &value, true);
+#endif
                 if (auto event = std::get_if<twitch_eventsub::Event>(&value))
                     deliver(binding.active, twitch_intake::to_item(*event), std::move(arrival));
             }
+#ifdef SUBATHON_TWITCH_OBSERVER
+            else if (frame && observer)
+                observer->notification(*frame, user, nullptr, now.utc_ms.has_value());
+#endif
         }
+#ifdef SUBATHON_TWITCH_OBSERVER
+        if (observer)
+            observer->state(session);
+#endif
         io.schedule(session.next_deadline_ms(), [self = QPointer(this)] {
             if (self && self->generation)
                 self->advance(es::Tick{});
@@ -130,6 +171,10 @@ void TwitchDriver::on_event(ws::Event e) {
                 state_->advance(es::Opened{v.id});
             else if constexpr (std::is_same_v<T, ws::Text>)
                 state_->advance(es::Text{v.id, v.frame});
+#ifdef SUBATHON_TWITCH_OBSERVER
+            else if constexpr (std::is_same_v<T, ws::Failed>)
+                state_->advance(es::Closed{v.id, v.end.close_code}, true);
+#endif
             else if constexpr (std::is_same_v<T, ws::Closed> || std::is_same_v<T, ws::Failed>)
                 state_->advance(es::Closed{v.id, v.end.close_code});
             else if constexpr (std::is_same_v<T, ws::Binary>)
