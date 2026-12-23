@@ -93,6 +93,8 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         NAME desktop-integration.models SOURCES desktop_integration_tests.cpp
         LIBRARIES subathon_desktop_client
         LABELS "desktop-integration;acceptance;qt;desktop")
+    target_compile_definitions(desktop_integration_tests PRIVATE
+        SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
 
     subathon_add_qt_suite(desktop_rate_tests
         NAME desktop-rate.models SOURCES desktop_rate_tests.cpp
