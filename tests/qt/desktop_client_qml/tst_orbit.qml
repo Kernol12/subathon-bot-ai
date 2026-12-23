@@ -313,6 +313,60 @@ TestCase {
         verify(Math.abs(left + right - win.width) <= 2 && right - left <= 514, "centred card")
     }
 
+    // B. The accepted address stays in the strip as text to mark and copy, also after sign-in.
+    function openStrip(state) {
+        open(state === "signed-in" ? everything : both, 640, 600)
+        reach(state)
+        orbit.setClipboard("untouched")
+        const holds = parent => parent.visible && (parent.text === origin ? parent
+            : Array.from(parent.children).reduce((found, child) => found || holds(child), null))
+        const address = holds(win.contentItem)
+        verify(!!address, "the address is shown")
+        return address
+    }
+
+    function test_B_addressMouse_data() { return [{tag: "connected"}, {tag: "signed-in"}] }
+
+    function test_B_addressMouse(row) {
+        const address = openStrip(row.tag)
+        mouseDrag(address, 2, address.height / 2, address.width / 2, 0)
+        const part = address.selectedText ?? ""
+        verify(part.length > 0 && part.length < origin.length && origin.includes(part), "part marked with the mouse")
+        compare(orbit.copiedLine(), "untouched")
+        keyClick(Qt.Key_C, Qt.ControlModifier)
+        compare(orbit.copiedLine(), part)
+    }
+
+    function test_B_addressKeyboard_data() { return [{tag: "connected"}, {tag: "signed-in"}] }
+
+    function test_B_addressKeyboard(row) {
+        const address = openStrip(row.tag)
+        item("languageChoice").forceActiveFocus(Qt.TabFocusReason)
+        settle()
+        const unmarked = orbit.framePixels(address, light.accent)
+        keyClick(Qt.Key_Tab)
+        settle()
+        verify(win.activeFocusItem === address, "Tab reaches the address")
+        verify(orbit.framePixels(address, light.accent) > unmarked, "focus mark")
+        verify(orbit.inView(address))
+        compare(orbit.nameOf(address), "Server address")
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        settle()
+        compare(orbit.problems(win.contentItem), "")
+        verify(orbit.capture("address-640x600-" + row.tag), "picture")
+        keyClick(Qt.Key_C, Qt.ControlModifier)
+        compare(orbit.copiedLine(), origin)
+        orbit.setClipboard("other")
+        keyClick(Qt.Key_X)
+        keyClick(Qt.Key_Backspace)
+        keyClick(Qt.Key_V, Qt.ControlModifier)
+        compare(address.text, origin, "read-only")
+        verify(orbit.languageModel().setLanguage("de"))
+        compare(orbit.nameOf(address), "Serveradresse")
+        orbit.loseServer()
+        compare(item("address").text, origin, "accepted address kept")
+    }
+
     function test_B_mismatch_data() { return [{tag: "409"}, {tag: "422"}] }
 
     function test_B_mismatch(row) {
@@ -400,6 +454,51 @@ TestCase {
         }
         verify(code.text === "" && item("setupPassword").text === "", "secrets cleared")
         state(false)
+    }
+
+    // D. A shown code can be compared as a whole: all 26 characters, as drawn, inside the field.
+    function verifyWholeCode() {
+        const code = shown("setupCode"), toggle = shown("codeToggle")
+        compare(code.echoMode, TextInput.Normal)
+        // Positions count from the inner left edge and move with the scrolled text.
+        const start = code.positionToRectangle(0).x, end = code.positionToRectangle(26).x
+        const inner = code.width - code.leftPadding - code.rightPadding
+        verify(end > start && start >= -1 && end <= inner + 1, win.width + " px: code drawn from "
+               + Math.round(start) + " to " + Math.round(end) + " in " + Math.round(inner) + " px")
+        verify(orbit.inView(code) && orbit.inView(toggle), win.width + " px: field and button in view")
+    }
+
+    function showCode(language, width, height) {
+        open(both, width, height)
+        choose(language, language === "de")
+        connectTo()
+        fill("W".repeat(26))
+        shown("codeToggle").forceActiveFocus(Qt.TabFocusReason)
+        click("codeToggle")
+    }
+
+    function test_D_wholeCode_data() {
+        return [["de", 540, 600], ["de", 640, 600], ["de", 799, 650], ["de", 800, 650], ["de", 1100, 650],
+                ["en", 540, 600], ["en", 800, 650]].map(([language, width, height]) => (
+            {tag: "code-" + width + "x" + height + "-" + language, language, width, height}))
+    }
+
+    function test_D_wholeCode(row) {
+        showCode(row.language, row.width, row.height)
+        verifyWholeCode()
+        compare(orbit.problems(win.contentItem), "")
+        verify(orbit.capture(row.tag), "picture")
+    }
+
+    // D. The same while an open window grows across the change to two columns and on.
+    function test_D_wholeCodeWidening() {
+        showCode("de", 799, 1100)
+        verifyWholeCode()
+        for (let width = 800; width <= 1100; width += 20) {
+            win.width = width
+            settle()
+            verifyWholeCode()
+        }
     }
 
     // E. Only spaces, CR and LF around the code go; everything else is sent as entered.
