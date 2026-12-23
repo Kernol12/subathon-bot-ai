@@ -2,6 +2,9 @@
 #include "intake.hpp"
 #include "timer_ports.hpp"
 #include "writer_profile.hpp"
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+#include "streamelements_observer.hpp"
+#endif
 #include <QCryptographicHash>
 #include <QPointer>
 #include <QThread>
@@ -231,6 +234,9 @@ struct Intake::State : QObject {
     std::unique_ptr<IntakeAuthority> authority;
     std::unique_ptr<ci::StartupOwner> startup;
     std::unique_ptr<RulePorts> rules;
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+    StreamElementsObserver observer{file.currency};
+#endif
     std::unique_ptr<AstroDriver> astro;
     // Accessed on the authorization thread only, including destruction.
     std::unique_ptr<TwitchDriver> twitch;
@@ -270,6 +276,10 @@ struct Intake::State : QObject {
         busy = false;
         result.state = stopping ? IntakeState::stopped : state;
         result.reason = reason;
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+        if (!stopping)
+            observer.activation(state, reason, started ? std::optional(resumed) : std::nullopt);
+#endif
         if (!stopping && std::exchange(again, false) && state != IntakeState::unknown)
             return wake();
         auto out = snapshot();
@@ -477,6 +487,9 @@ struct Intake::State : QObject {
                     if (stopping || entry.status != chain_state::ChainRefusal::none)
                         return failed();
                     started = true;
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+                    observer.activation(IntakeState::committed, IntakeReason::none, resumed);
+#endif
                     result.lanes = lanes;
                     advance();
                 });
@@ -655,6 +668,9 @@ struct Intake::State : QObject {
             !allowed())
             return;
         if (!astro) {
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+            StreamElementsObserver::Scope scope(&observer);
+#endif
             astro = std::make_unique<AstroDriver>(
                 io, *lanes.astro, resumed, policy.with_jwt,
                 [this](auto context, auto frame, auto generation, auto &route, auto &journal,
@@ -663,8 +679,16 @@ struct Intake::State : QObject {
                         return StorageError::shutting_down;
                     if (program.unavailable())
                         return StorageError::invalid_work;
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+                    auto capture = [this, call = observer.arrival()](auto &item) {
+                        StreamElementsObserver::valuation(call, item.facts.source_timestamp_utc_ms);
+                        return valuation(item);
+                    };
+                    auto in = inputs(context.source.scope, std::move(capture));
+#else
                     auto in = inputs(context.source.scope,
                                      [this](auto &item) { return valuation(item); });
+#endif
                     auto service = owner(in);
                     auto admission = se::deliver(service, context, frame, generation, route,
                                                  journal, [this, done](auto out) {
@@ -748,6 +772,9 @@ struct Intake::State : QObject {
     void drain() {
         if (threadStarted || deliveries || busy || scheduled)
             return;
+#ifdef SUBATHON_STREAMELEMENTS_OBSERVER
+        observer.end();
+#endif
         result.state = IntakeState::stopped;
         for (auto &done : std::exchange(drains, {}))
             QTimer::singleShot(0, this, std::move(done));

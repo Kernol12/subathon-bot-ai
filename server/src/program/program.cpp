@@ -25,6 +25,8 @@ void Program::finish(Status status) {
 // serves with the timer family unavailable (1468.2 Q4); every other latch stays unready.
 void Program::await_entry() {
     using detail::LiveUnavailable;
+    if (stopping_)
+        return finish(Status::stopped);
     const auto reason = unavailable();
     if (reason == LiveUnavailable::entering) {
         QTimer::singleShot(1, &writer_, [this] { await_entry(); });
@@ -65,6 +67,13 @@ std::optional<detail::LiveUnavailable> Program::unavailable() const {
     if (!clock_)
         return detail::LiveUnavailable::stopped;
     return clock_->unavailable();
+}
+
+std::optional<std::int64_t> Program::sample_utc_ms() const {
+    const auto result = sampler_.sample();
+    if (const auto *sample = std::get_if<ReferenceClockSample>(&result))
+        return sample->utc_ms;
+    return std::nullopt;
 }
 
 std::variant<detail::LiveCut, detail::LiveUnavailable>

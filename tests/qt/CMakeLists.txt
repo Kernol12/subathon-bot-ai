@@ -166,6 +166,11 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
         message(FATAL_ERROR "Overlay reads require the native API-009a host suite")
     endif()
+    option(SUBATHON_BUILD_API_290_HOST_TESTS "Build the owner setup status rows" OFF)
+    if(SUBATHON_BUILD_API_290_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "Setup status requires the native API-009a host suite")
+    endif()
     option(SUBATHON_BUILD_API_1331_HOST_TESTS "Build the milestone progress read rows" OFF)
     if(SUBATHON_BUILD_API_1331_HOST_TESTS AND
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
@@ -807,6 +812,19 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     # The writer-lifecycle rows build their populated v23 store from the donor.
     set_tests_properties(storage-035-fixture.suite PROPERTIES FIXTURES_REQUIRED storage_021_donor
         ENVIRONMENT "STORAGE_035_DONOR=${storage_021_donors}/v22-1024.sqlite")
+
+    # K21: a separate leaf with a sealed projection that disagrees with its DDL.
+    subathon_add_qt_suite(server_storage_035_mismatch
+        NAME storage-035-mismatch
+        SOURCES storage_035/mismatch_tests.cpp
+            "${PROJECT_SOURCE_DIR}/server/src/sqlite_successor_entries.cpp"
+            storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
+        LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
+            subathon_sqlite_v23_rebuild_support Qt6::Sql
+        LABELS "storage-035;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_storage_035_mismatch PRIVATE SUBATHON_SUCCESSOR_FIXTURE_CATALOG)
+    target_include_directories(server_storage_035_mismatch PRIVATE
+        "${PROJECT_SOURCE_DIR}/server/src" storage_021 storage_035/mismatch)
 endif()
 
 # #1252 (default OFF; the CI reviewed SQL suites job turns it on): the keyed recovery writer
@@ -993,6 +1011,10 @@ option(SUBATHON_BUILD_API_009A_TESTS "Build the API-009a server program suite" O
 # #1468 (API-009a-3): the first Start and timer port rows in api_009a (needs the option above).
 option(SUBATHON_BUILD_API_009A_3_TESTS "Build the API-009a-3 Start and timer port rows" OFF)
 option(SUBATHON_BUILD_API_009A_4_TESTS "Build API-009a-4 intake and rule credit rows" OFF)
+option(SUBATHON_BUILD_STREAMELEMENTS_005_TESTS "StreamElements observer checks" OFF)
+if(SUBATHON_BUILD_STREAMELEMENTS_005_TESTS AND NOT SUBATHON_BUILD_API_009A_4_TESTS)
+    message(FATAL_ERROR "StreamElements observer checks need API-009a-4")
+endif()
 if(SUBATHON_BUILD_API_009A_4_TESTS AND NOT SUBATHON_BUILD_API_009A_TESTS)
     message(FATAL_ERROR "API-009a-4 requires SUBATHON_BUILD_API_009A_TESTS")
 endif()

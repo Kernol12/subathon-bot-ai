@@ -44,9 +44,9 @@ constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
 constexpr MigrationAdmission unsupported{StorageError::invalid_options,
                                          MigrationReason::unsupported_version};
 // 872.18 E01 at N = 24, script-derived from the shipped v23 literals and the contract DDL
-// (PR body): limits {24, 55, 297, 2,073,591 + 812 + 157,899} and allowance {6 + 3 + 6,
-// max(187, 812, 188), 320 + 297 + 324, 350,156 + 349,062 + 352,879}, both at h = 23.
-constexpr sd::SealedSuccessorLimits v24_seal{{24, 55, 297, 2'232'302}, {15, 812, 941, 1'052'097}};
+// (PR body): limits {24, 55, 297, 2,073,591 + 812 + 157,899} and allowance {6 + 2 + 6,
+// max(187, 812, 188), 2 × 324, 2 × 352,879} under K21.
+constexpr sd::SealedSuccessorLimits v24_seal{{24, 55, 297, 2'232'302}, {14, 812, 648, 705'758}};
 namespace v25 = rules_007_v25;
 namespace v26 = acct_012_v26;
 namespace v27 = access_001a_v27;
@@ -98,7 +98,7 @@ void build_v23(const s3::DisposableFile &file) {
 constexpr std::string_view table_a =
     "CREATE TABLE fixture_successor_a(id INTEGER PRIMARY KEY, label TEXT NOT NULL)";
 constexpr sd::SealedSuccessorLimits one_entry_seal{{24, 55, 295, 2'230'570},
-                                                   {15, 187, 937, 1'047'655}};
+                                                   {14, 187, 644, 701'310}};
 EntrySpec entry_a(std::string_view id, std::string_view digest, std::string_view prefix) {
     return {24,        id,
             {table_a}, {{"table", "fixture_successor_a", "fixture_successor_a", table_a}},
@@ -325,6 +325,18 @@ class Storage035SuiteTests final : public QObject {
         });
     }
 
+    void e01_earlier_production_seals() {
+        row([] {
+            const auto entries = production().entries;
+            require(entries.size() >= 7, "Production entries through v30");
+            for (const auto &seal :
+                 {v24_seal, v25::seal, v26::seal, v27::seal, v28::seal, v29::seal, v30::seal}) {
+                const auto count = static_cast<std::size_t>(seal.migration.versions - 23);
+                shipped_list_gate({entries.first(count), seal}, seal);
+            }
+        });
+    }
+
     void e01_shipped_list_gate() {
         row([] {
             require_not_stub(production());
@@ -492,6 +504,15 @@ class Storage035SuiteTests final : public QObject {
             s3::expect_current(advance(s->writer, read), 31, 0);
             require(reading && reading->statement_utf8_bytes == 3'564,
                     "The reading's width equals the sealed 3,564");
+            require(
+                reading->statements == 45 && reading->bindings == 0 && reading->rows == 0 &&
+                    reading->values == 0,
+                QString(
+                    "v31 remaining statements/bindings/rows/bytes %1/%2/%3/%4, expected 45/0/0/0")
+                    .arg(reading->statements)
+                    .arg(reading->bindings)
+                    .arg(reading->rows)
+                    .arg(reading->values));
             require(head(s->writer) == 31, "The writer stays open at head 31");
             s3::expect_rows(history(s->writer), v31::history31(), "Verify-only appends nothing");
             (void)s3::owner_pragmas(s->writer, probe_batch); // a WriteBatch is admitted and runs

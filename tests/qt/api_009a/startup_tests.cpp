@@ -10,6 +10,32 @@ constexpr auto slotSql =
 constexpr auto identitySql =
     "SELECT installation_ref,session_epoch_ref,revision_ref FROM subathon_account_installation";
 
+struct Entry {
+    int completions = 0, drains = 0;
+    Status status{};
+    Rig r;
+
+    void start(Program::Activate activate) {
+        r.program = std::make_unique<Program>(r, r, r);
+        r.program->start({"--configuration", r.file, "--database", r.db, "--installation", "I",
+                          "--runtime-directory", r.dir.path()},
+                         {}, std::move(activate), [&](Startup s) {
+                             status = s.status;
+                             ++completions;
+                         });
+    }
+
+    void late(bool accepted, Status expected) {
+        std::function<void(bool)> proceed;
+        start([&](const Program::Bound &, auto next) { proceed = std::move(next); });
+        QVERIFY(QTest::qWaitFor([&] { return bool(proceed); }, 10000));
+        r.stop();
+        proceed(accepted);
+        QVERIFY(QTest::qWaitFor([&] { return completions != 0; }, 10000));
+        QCOMPARE(status, expected);
+    }
+};
+
 class ProgramTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -260,6 +286,44 @@ class ProgramTests final : public QObject {
             r.stop();
             const int n = foreign ? 2 : 1;
             QCOMPARE(r.inspect(slotSql), (SqlRows{{n, n, 3600000, 120000}}));
+        });
+    }
+
+    void A12_stopDuringEntry() {
+        row([] {
+            Entry e;
+            e.start([&](const Program::Bound &, auto proceed) {
+                proceed(true);
+                e.r.program->stop([&] { ++e.drains; });
+            });
+            QVERIFY(QTest::qWaitFor([&] { return e.completions && e.drains; }, 10000));
+            QCOMPARE(e.completions, 1);
+            QCOMPARE(e.drains, 1);
+            QVERIFY(!e.r.wake);
+            QCOMPARE(e.status, Status::stopped);
+        });
+    }
+    void A13_proceedAfterStop() {
+        row([] { Entry{}.late(true, Status::stopped); });
+    }
+    void A14_refuseAfterStop() {
+        row([] { Entry{}.late(false, Status::unavailable); });
+    }
+    void B10_lostRollbackAck() {
+        row([] {
+            using namespace subathon::server::testing;
+            Entry e;
+            e.start([](const Program::Bound &bound, auto proceed) {
+                QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                             bound.writer, WorkControlFault::lose_next_rollback_ack),
+                         StorageError::none);
+                proceed(true);
+            });
+            QVERIFY(QTest::qWaitFor([&] { return e.completions != 0; }, 10000));
+            const auto reason = e.r.program->unavailable();
+            e.r.stop();
+            QCOMPARE(e.status, Status::clock_unavailable);
+            QCOMPARE(reason, Off::stopped);
         });
     }
 
