@@ -162,6 +162,17 @@ int main(int argc, char **argv) {
             case Status::clock_unavailable:
                 qCritical("clock.unavailable");
                 break;
+            case Status::stopped:
+#ifdef SUBATHON_SERVER_HOST
+                return serving->stop([&] {
+                    if (serving->host()->inspect().state == api_host::State::stopped)
+                        return app.exit(EXIT_SUCCESS);
+                    qCritical("host.unavailable");
+                    app.exit(EXIT_FAILURE);
+                });
+#else
+                return app.exit(EXIT_FAILURE);
+#endif
             case Status::unavailable:
                 qCritical("startup.unavailable");
                 break;

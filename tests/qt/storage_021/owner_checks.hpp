@@ -39,11 +39,11 @@ inline void shutdown_writer(SqliteWriter &writer) {
             "Writer closes before stopped-store inspection");
 }
 
-inline void authenticate_stopped_v23(const DisposableFile &file) {
+inline void authenticate_stopped_v23(const DisposableFile &file, int expected_revisions = 128) {
     expect_rows(read_stopped(file, select_history, 24), history23(),
                 "Complete ordered typed v23 history on a stopped store");
     expect_rows(read_stopped(file, "SELECT count(*) FROM subathon_plan_revisions", 1),
-                {{integer(128)}}, "Populated donor retains all 128 plan revisions");
+                {{integer(expected_revisions)}}, "Exact plan revision count on stopped store");
 }
 
 inline void expect_v23_inspection(const DisposableFile &file, MigrationReason expected) {

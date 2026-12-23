@@ -569,11 +569,17 @@ class Handover final : public QObject {
                     "C10 no second credit");
         });
     }
+    void M05_upgrade_and_resume_data() {
+        QTest::addColumn<int>("start");
+        QTest::newRow("custody") << 30;
+        QTest::newRow("overlay") << 31;
+    }
     void M05_upgrade_and_resume() {
-        check([] {
-            require(sd::sqlite_successor_catalog().entries.back().version == 31,
-                    "Overlay migration available for the custody upgrade");
-            const auto upgrade = [](auto &db, StorageLimits profile, auto prepare) {
+        QFETCH(int, start);
+        check([start] {
+            require(sd::sqlite_successor_catalog().entries.back().version == 32,
+                    "Scene migration available for the custody upgrade");
+            const auto upgrade = [start](auto &db, StorageLimits profile, auto prepare) {
                 // Prepare a stopped predecessor by removing exactly the empty additive delta.
                 storage_003_fixture::shutdown_writer(db.writer());
                 {
@@ -581,25 +587,34 @@ class Handover final : public QObject {
                     c.setDatabaseName(db.path());
                     require(c.open() && c.transaction(), "Open disposable predecessor");
                     QSqlQuery q(c);
-                    require(q.exec("DROP TABLE subathon_overlay_grants") &&
+                    require(q.exec("DROP TABLE subathon_scene_drafts") &&
+                                q.exec("DROP TABLE subathon_scene_revisions") &&
+                                q.exec("DELETE FROM subathon_migration_history WHERE version=32") &&
+                                q.numRowsAffected() == 1,
+                            "Remove scene delta");
+                    if (start == 30)
+                        require(
+                            q.exec("DROP TABLE subathon_overlay_grants") &&
                                 q.exec("DROP TABLE subathon_overlay_grant_audit") &&
                                 q.exec("DELETE FROM subathon_migration_history WHERE version=31") &&
-                                q.numRowsAffected() == 1 && c.commit(),
+                                q.numRowsAffected() == 1,
                             "Exact v30 schema and history");
+                    require(c.commit(), "Commit predecessor");
                 }
                 QSqlDatabase::removeDatabase("handover-predecessor");
                 db.reopen(profile);
-                require(storage_035_fixture::head(db.writer()) == 30, "Authenticated custody head");
+                require(storage_035_fixture::head(db.writer()) == start,
+                        "Authenticated custody head");
                 prepare();
-                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 31,
-                                                    1);
+                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 32,
+                                                    32 - start);
                 db.reopen(profile);
             };
             Rig r;
             auto &db = r.f.store.db;
             upgrade(db, limits, [&] {
                 r.ready();
-                require(r.phase(2), "Capture pending on v30");
+                require(r.phase(2), "Capture pending on predecessor");
             });
             r.restart();
             db.write([&](const auto &s) {

@@ -25,6 +25,8 @@ void Program::finish(Status status) {
 // serves with the timer family unavailable (1468.2 Q4); every other latch stays unready.
 void Program::await_entry() {
     using detail::LiveUnavailable;
+    if (stopping_)
+        return finish(Status::stopped);
     const auto reason = unavailable();
     if (reason == LiveUnavailable::entering) {
         QTimer::singleShot(1, &writer_, [this] { await_entry(); });
