@@ -243,6 +243,33 @@ class CreditTests final : public QObject {
             QVERIFY(c.follows(77000));
         });
     }
+    void liveFixedDecimal_data() {
+        QTest::addColumn<QByteArray>("amount");
+        QTest::addColumn<bool>("points");
+        QTest::addColumn<int>("mainAfter");
+        QTest::addColumn<int>("scoreAfter");
+        QTest::newRow("time_half_even") << QByteArray("1000.5") << false << 81000 << 0;
+        QTest::newRow("time_whole") << QByteArray("2500.0") << false << 82500 << 0;
+        QTest::newRow("score_half_even") << QByteArray("1000.5") << true << 80000 << 1000;
+        QTest::newRow("score_whole") << QByteArray("2500.0") << true << 80000 << 2500;
+    }
+    void liveFixedDecimal() {
+        QFETCH(QByteArray, amount);
+        QFETCH(bool, points);
+        QFETCH(int, mainAfter);
+        QFETCH(int, scoreAfter);
+        row([&] {
+            Credit c(fileFor(80000, false, amount, points));
+            Cheer lane(c, true);
+            lane.ready();
+            require(c.enter().status == rs::ChainRefusal::none, "started host");
+            QVERIFY(c.turn(Outcome::committed));
+            const auto head = c.head();
+            QCOMPARE(head.timer.main_remaining_ms, mainAfter);
+            QCOMPARE(head.balances.at(0).units, scoreAfter);
+            QVERIFY(c.follows(mainAfter, scoreAfter));
+        });
+    }
     void reviewedCredit_data() {
         QTest::addColumn<QByteArray>("example");
         const QByteArray cases =
