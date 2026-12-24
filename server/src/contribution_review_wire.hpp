@@ -327,7 +327,7 @@ template <class W, class T> void options(W &w, T &i) {
                     d.policy != core::RefundDeficitPolicy::RequireReview);
         });
     });
-    std::string_view previous;
+    std::string previous;
     w.sequence(i.ordinary_closures, [&](auto &c) {
         w.ref(c.hold_ref);
         require(previous.empty() || previous < c.hold_ref);

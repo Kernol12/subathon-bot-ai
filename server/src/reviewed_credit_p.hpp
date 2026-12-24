@@ -99,6 +99,8 @@ inline std::optional<Record> find_record(const SqliteWorkSession &s, const Decis
          "USING(receipt_id,attempt_ordinal,installation,contribution_id) "
          "JOIN main.subathon_plan_headers p "
          "ON p.receipt_id=r.receipt_id AND p.contribution_id=c.contribution_id "
+         "JOIN main.subathon_plan_revisions v ON v.plan_ref=p.plan_ref "
+         "AND v.revision=X'0000000000000001' AND v.parent_revision IS NULL "
          "WHERE c.contribution_id=? AND c.original_receipt_id=? AND c.review=3 "
          "AND c.application=0 AND c.reversal=0 AND r.installation=? AND r.phase=3 AND e.phase=3 "
          "AND p.plan_ref=? AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u "
