@@ -32,6 +32,10 @@ class ProgramMilestones final : public chain_state::MilestonePort {
                                                  const std::string &) override;
     std::optional<Groups> staged(const SqliteWorkSession &, const std::string &,
                                  const std::string &) override;
+    // One statement for the whole installation. Only for the program's own reader: any other or a
+    // missing one cannot tell, so each chain is then asked through staged().
+    std::optional<std::vector<std::string>> uncertified_roots(const SqliteWorkSession &,
+                                                              const std::string &) override;
     // Internal G2 projection only. Verify the immutable Start R and targets,
     // one score, <=64 targets and no lowering path in the same read.
     Answer<core::MilestoneProgressionData>
@@ -40,6 +44,7 @@ class ProgramMilestones final : public chain_state::MilestonePort {
 
   private:
     OperationReader read_;
+    bool own_reader_ = false;
 };
 
 struct RuleEntry {
@@ -66,6 +71,8 @@ class RulePorts final {
     void start(std::function<void(RuleEntry)>);
     void drive_one(std::function<void(RuleTurn)>);
     std::variant<Inert, RuleReview> review(std::optional<chain_state::chain::ChainKey> = {}) const;
+    // Only the held work, for every idle turn. The other lists grow with all stored chains (#1622).
+    [[nodiscard]] RuleReview held() const;
     Answer<RuleCreditCut> credit_cut(const SqliteWorkSession &, const ApplicationStateSnapshot &);
     [[nodiscard]] reviewed_credit::Preview preview_review(const reviewed_credit::Request &,
                                                           const SessionLookupRequest &,

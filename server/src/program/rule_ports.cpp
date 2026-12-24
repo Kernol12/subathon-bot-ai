@@ -114,6 +114,7 @@ std::variant<Inert, RuleReview> RulePorts::review(std::optional<rs::chain::Chain
     return RuleReview{host.review(), host.audits(), host.notices(),
                       key ? host.rows(*key) : std::nullopt};
 }
+RuleReview RulePorts::held() const { return {state_->host.review(), {}, {}, {}}; }
 Answer<RuleCreditCut> RulePorts::credit_cut(const SqliteWorkSession &s,
                                             const ApplicationStateSnapshot &head) {
     return state_->cut(s, head);

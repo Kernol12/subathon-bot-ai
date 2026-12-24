@@ -439,6 +439,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_4_credit": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_4_intake": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_4_progress": "qt-sql-test",
+    "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_4_recovery": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_4_refund": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_api_009a_4_twitch": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/api_009a/server_overlay_484_grants": "qt-sql-test",

@@ -215,6 +215,18 @@ class MilestonePort {
            const std::string & /*operation_ref*/) {
         return std::nullopt;
     }
+    // #1622: the roots of this installation that the owner does not certify, from one read on this
+    // session. The owner certifies a root when every group of its event_pass units is one that
+    // staged() would return and has an occurrence row with that source unit and occurrence_ref.
+    // Every other root is in the answer, in any order, except those that an operator ended (`_ends`
+    // kind 0): they need no groups (§6 step 3). An empty answer certifies all the remaining ones.
+    // nullopt means the owner cannot tell: each chain is then read as without this method. It only
+    // selects which chains a listing reads. Reading the groups of one unit still uses staged(),
+    // also for a certified root. The default answers nullopt.
+    [[nodiscard]] virtual std::optional<std::vector<std::string>>
+    uncertified_roots(const SqliteWorkSession &, const std::string & /*installation_ref*/) {
+        return std::nullopt;
+    }
 };
 
 // ---- Durable read-back (Recovery review projection and tests). ----
