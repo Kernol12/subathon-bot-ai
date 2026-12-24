@@ -1575,6 +1575,16 @@
       }
     },
     {
+      "id": "page.attention",
+      "description": "Mark in the menu for screen readers: a service on the page Connections needs the owner.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Needs attention"},
+        "de": {"text": "Braucht Aufmerksamkeit"}
+      }
+    },
+    {
       "id": "page.connections",
       "description": "Page in the menu.",
       "parameters": {},

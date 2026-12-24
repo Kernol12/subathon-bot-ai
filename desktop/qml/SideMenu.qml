@@ -12,6 +12,8 @@ Rectangle {
     required property var offered
     required property var timer
     required property color warn
+    // A service needs the owner: marks Connections.
+    required property bool attention
     readonly property alias foot: foot
     readonly property real room: width - 25
     signal chosen(string page)
@@ -86,6 +88,7 @@ Rectangle {
                 id: entry
                 required property string modelData
                 readonly property bool open: menu.page === modelData
+                readonly property bool marked: menu.attention && modelData === "connections"
                 objectName: "menu" + modelData[0].toUpperCase() + modelData.slice(1)
                 visible: menu.offered.includes(modelData)
                 width: menu.room
@@ -93,6 +96,7 @@ Rectangle {
                 text: menu.titles[modelData]
                 Accessible.role: Accessible.PageTab
                 Accessible.name: text
+                Accessible.description: marked ? qsTrId("page.attention") : ""
                 Accessible.selectable: true
                 Accessible.selected: open
                 onClicked: menu.chosen(modelData)
@@ -112,6 +116,15 @@ Rectangle {
                         text: entry.text
                         font.pixelSize: 14
                         font.weight: entry.open ? Font.DemiBold : Font.Normal
+                    }
+                    Rectangle {
+                        objectName: entry.marked ? "menuAttention" : ""
+                        visible: entry.marked
+                        anchors { right: parent.right; rightMargin: 10; verticalCenter: parent.verticalCenter }
+                        width: 7
+                        height: 7
+                        radius: 3.5
+                        color: palette.linkVisited
                     }
                 }
             }

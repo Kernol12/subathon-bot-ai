@@ -1102,6 +1102,13 @@
         "text": "Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben."
       }
     },
+    "page.attention": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Braucht Aufmerksamkeit"
+      }
+    },
     "page.connections": {
       "parameters": {},
       "plural": null,

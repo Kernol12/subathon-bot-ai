@@ -1102,6 +1102,13 @@
         "text": "Setup not possible: check the code, or issue a new one on the server console."
       }
     },
+    "page.attention": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Needs attention"
+      }
+    },
     "page.connections": {
       "parameters": {},
       "plural": null,

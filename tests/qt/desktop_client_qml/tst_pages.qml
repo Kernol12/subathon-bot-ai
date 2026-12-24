@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1663: the menu at the side and its pages in the shipped window. Rows P01-P13 are the examples
+// #1663: the menu at the side and its pages in the shipped window. Rows P01-P14 are the examples
 // table of the pull request; P11 is in tst_overlay_links.qml. Every answer is scripted.
 import QtQuick
 import QtTest
@@ -352,5 +352,21 @@ TestCase {
         press("retry")
         verify(hidden("retry") && !texts(view().contentItem).includes("Disconnected"))
         compare(shown("pageTitle").text, titles.en[row.tag])
+    }
+
+    // P14. The red mark, only while a present fact asks for the owner.
+    function test_P14_mark_data() {
+        return [{tag: "setup", services: ["connected", "setup_required"], mark: true},
+                {tag: "disconnected", services: ["disconnected", "connected"], mark: true},
+                {tag: "connected", services: ["connected", "connected"]}, {tag: "connecting", services: ["connecting", "connected"]},
+                {tag: "unavailable", services: ["503"]}]
+    }
+    function test_P14_mark(row) {
+        enter({services: row.services})
+        compare(!hidden("menuAttention"), !!row.mark)
+        for (const [language, text] of [["en", "Needs attention"], ["de", "Braucht Aufmerksamkeit"]]) {
+            choose(language)
+            compare(orbit.describe(item("menuConnections")), row.mark ? text : "")
+        }
     }
 }

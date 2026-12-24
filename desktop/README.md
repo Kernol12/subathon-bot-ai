@@ -47,7 +47,8 @@ Milestones, Connections, Overlay links and Server; the first, second and fourth 
 offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
 Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded
 and go on reading. The menu shows the dial's time and state on every page but Timer, and "Time
-unknown" without a current read. While the connection is lost, every page says so at the top.
+unknown" without a current read. A red mark at Connections means that a service is disconnected or
+needs its setup. While the connection is lost, every page says so at the top.
 
 DESKTOP links for OBS (#1654): when the server advertises `api.overlay-links.v1`, the owner
 makes, replaces and revokes the timer and progress bar links. The program never repeats a

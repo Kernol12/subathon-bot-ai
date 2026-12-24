@@ -787,6 +787,11 @@
       <extracomment>Use the same message for every setup refusal; it names no cause (http-api-owner-setup-v1 §4).</extracomment>
       <translation>Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben.</translation>
     </message>
+    <message id="page.attention">
+      <source>Needs attention</source>
+      <extracomment>Mark in the menu for screen readers: a service on the page Connections needs the owner.</extracomment>
+      <translation>Braucht Aufmerksamkeit</translation>
+    </message>
     <message id="page.connections">
       <source>Connections</source>
       <extracomment>Page in the menu.</extracomment>

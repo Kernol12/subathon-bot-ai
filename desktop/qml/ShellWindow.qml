@@ -197,6 +197,8 @@ Window {
         offered: window.pages
         timer: window.timerView
         warn: tones.warn
+        attention: ["provider.twitch", "provider.streamelements"].some(provider =>
+            ["connection.status.disconnected", "provider.setup_required"].includes(window.connectionOf(provider)))
         onChosen: page => window.picked = page
     }
 
