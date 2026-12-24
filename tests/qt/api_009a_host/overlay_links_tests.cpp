@@ -305,6 +305,11 @@ class OverlayLinksTests final : public QObject {
                 QVERIFY2(reply == invalid, (json + " -> " + reply).c_str());
                 QVERIFY(r.act(path, json, "") == invalid); // before the credentials
             }
+        for (const auto path : {issuePath, revokePath}) {
+            const auto reply = r.act(path, body("timer", "0", std::string(514, 'f')));
+            QVERIFY(reply.starts_with("HTTP/1.1 413 ") &&
+                    reply.ends_with(R"({"code":"resource_limit","correlation_id":null})"));
+        }
         QVERIFY(r.store() == before);
         // Both ends of the accepted range.
         QVERIFY(r.act(issuePath, body("timer", "9223372036854775807")) == conflict);

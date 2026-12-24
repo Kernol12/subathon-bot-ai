@@ -598,10 +598,6 @@ class OverlayGrants final : public QObject {
                      {"ii", account + "subject_ref=CAST('02' AS BLOB) WHERE ordinal=2;" + grant +
                                 "generation=1"},
                      {"ii", account + "utc_ms='none' WHERE ordinal=2;" + grant + "generation=1"},
-                     // 1649.2. The older row alone would be sound.
-                     {"ii", account + "subject_ref=CAST('02' AS BLOB) WHERE ordinal=2;" + grant +
-                                "generation=1"},
-                     {"ii", account + "utc_ms='none' WHERE ordinal=2;" + grant + "generation=1"},
                      {"i", account + "subject_ref=CAST('01' AS BLOB)"}}) {
                 Store s;
                 std::int64_t at = 0;
@@ -661,6 +657,14 @@ class OverlayGrants final : public QObject {
                           "UPDATE subathon_overlay_grants SET generation=9223372036854775807"});
             require(s.shows(State::active, top, 1000), "The highest generation is sound");
             refused(top);
+
+            // 1649.3: a link can be ended without crypto and without random bytes.
+            Store other;
+            require(other.make(0) == Change::written && other.read(T, 1) == yes, "Link");
+            other.crypto = other.entropy = false;
+            require(other.revoke(1) == Change::written, "Revoked without crypto");
+            other.crypto = true;
+            require(other.read(T, 1) == no, "Ended");
         });
     }
 

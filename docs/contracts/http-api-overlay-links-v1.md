@@ -1,7 +1,8 @@
 # HTTP API — overlay links v1, revision 1
 
 [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), specification
-v0.45 §§10, 11 and 13, VIEW-04, owner decision HG = A, decisions board.303 and 1649.1.
+v0.45 §§10, 11 and 13, VIEW-04, owner decision HG = A, decisions board.303 and
+1649.1 to 1649.3.
 Identity `subathon.http-api.overlay-links.v1` in the [api.v1 package](../../schemas/http/api-v1/manifest.json).
 
 ## 1. Routes and access
@@ -45,18 +46,30 @@ The scan bounds of [HTTP API v1](http-api-v1.md) §4 come first, so an
 
 ## 3. Commands
 
-After the checks of §1 the unit reads the store under
-[overlay grants](overlay-grants-v1.md) §4. A damaged store gives 503. A
-generation other than `expected_revision` gives 409 `conflict` without typed
-detail. Refusals change nothing. Every action that changes something raises the
-generation by one and appends one account row (overlay grants §5). At
-9223372036854775807, without the time or without room for the row it gives 503
-and changes nothing. The other overlay stays untouched.
+The unit refuses in this order:
+
+1. The checks of §1: 401, 403 or 503.
+2. Issue only, without the verified origin: 503.
+3. A store that is damaged under [overlay grants](overlay-grants-v1.md) §4: 503.
+4. A generation other than `expected_revision`: 409 `conflict` without typed detail.
+5. The maximum 9223372036854775807, no time and, for issue, no crypto or no
+   random bytes: 503. Then no room for the account row: 503.
+
+None of these refusals changes anything. A revoke that has nothing to end is
+answered after step 4. Revoke needs no origin, no crypto and no random bytes, so
+that a link can always be ended. Every action that changes something raises the
+generation by one and appends one account row (overlay grants §5). The other
+overlay stays untouched.
+
+The client can rely on that only for 400, 401, 403, 409 and 413. A 503 does not
+prove that nothing was written ([HTTP API v1](http-api-v1.md) §5), because the pin can
+change after the commit. After every 503 to a command, and when no answer comes,
+the client reads the state before it does anything else. A link lost in this way
+is replaced by a new one.
 
 - **Issue** stores the digest of 32 new random bytes. The old link ends at
   commit. The 200 [OverlayLinkIssued](../../schemas/http/api-v1/examples/overlay-link-issued.json)
-  has `overlay`, the new `generation` and `link`. Without the verified origin
-  issue gives 503 before anything is written.
+  has `overlay`, the new `generation` and `link`.
 - **Revoke** ends the link. The 200 [OverlayLinkRevoked](../../schemas/http/api-v1/examples/overlay-link-revoked.json)
   has `overlay`, the new `generation` and `disposition` `revoked`. A link that
   is already revoked, with the present generation, and an overlay whose link was
@@ -89,4 +102,4 @@ in the same way. Damage in one overlay makes the whole answer 503.
 | `overlay` | `timer` or `progress` |
 | `state` | `none`, `active` or `revoked` |
 | `generation` | "0" for `none`, otherwise the present generation |
-| `changed_utc_ms` | Null for `none`, otherwise the time of the newest row of the overlay in UTC milliseconds, a decimal string |
+| `changed_utc_ms` | Null for `none`, otherwise the time of the row that decides under overlay grants §4 (the higher generation) in UTC milliseconds, a decimal string |
