@@ -6,7 +6,6 @@ Column {
     id: panel
     objectName: "milestonePanel"
     required property var model
-    required property color rose
     required property color track
     readonly property var sample: model?.display ?? ({})
     // The next target is the heading; without one the position on the track is.
@@ -46,10 +45,9 @@ Column {
 
     Line {
         text: qsTrId("milestone.title")
-        font.bold: true
+        font.weight: Font.DemiBold
         font.pixelSize: 13
-        font.capitalization: Font.AllUppercase
-        font.letterSpacing: 1.6
+        color: palette.placeholderText
     }
     Line {
         font.bold: panel.positioned
@@ -71,32 +69,15 @@ Column {
             to: 1000000
             value: panel.sample.fill ?? 0
             background: Rectangle {
-                y: 3
-                height: 12
                 radius: 6
-                color: panel.track
+                color: "transparent"
+                border.color: panel.track
             }
             contentItem: Item {
-                Rectangle {
-                    y: 3
-                    width: marker.x + marker.width / 2
-                    height: 12
-                    radius: 6
-                    gradient: Gradient {
-                        orientation: Gradient.Horizontal
-                        GradientStop { position: 0; color: palette.highlight }
-                        GradientStop { position: 1; color: panel.rose }
-                    }
-                }
-                Rectangle {
-                    id: marker
-                    x: bar.position * (bar.width - width)
-                    width: 18
-                    height: 18
-                    radius: 9
-                    color: palette.alternateBase
-                    border.width: 4
-                    border.color: panel.rose
+                OrbitGlow {
+                    visible: bar.position > 0
+                    width: Math.max(14, bar.position * parent.width)
+                    height: parent.height
                 }
             }
         }

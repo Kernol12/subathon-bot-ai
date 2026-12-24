@@ -2,12 +2,15 @@
 #pragma once
 
 #include "contribution_review_journal.hpp"
+#include "rule_chain_codec.hpp"
+#include "rule_chain_keys.hpp"
 #include "rule_intake_p.hpp"
 #include <subathon/server/reviewed_credit.hpp>
+#include <subathon/server/rule_chain_state.hpp>
 
-// #1610, #1611. The requests and the stored record of reviewed_credit.hpp: pure #197 codecs and
-// one bounded reader. Everything here throws on data that the format does not allow and repairs
-// nothing. Only a Reject is stored until #1619.
+// #1610, #1611, #1619. The requests and the stored record of reviewed_credit.hpp: pure #197 codecs
+// and one bounded reader. Everything here throws on data that the format does not allow and
+// repairs nothing.
 namespace subathon::server::reviewed_credit {
 namespace rd = review_detail;
 
@@ -46,6 +49,31 @@ inline QByteArray request_document(const DecisionRequest &q) {
     return rd::manifest(command);
 }
 
+// The facts that both final records share. `live` is the head token before the decision.
+inline rd::StoredOutcome outcome(const DecisionRequest &q, ReviewStatus status,
+                                 const std::string &live) {
+    rd::StoredOutcome out;
+    out.outcome = {status, ReviewOutcomeFacts{}};
+    out.outcome.facts->verified = {q.subject.cid, q.subject.receipt};
+    out.decision_ref = q.decision_ref;
+    out.plan = rule_intake::plan(q.subject.receipt);
+    out.original_revision = out.selected_revision = 1;
+    out.live = live;
+    return out;
+}
+// SRO1 of an Accept that was credited as `unit`. The link names the same operation.
+inline ApplicationOperationKey credit_key(const DecisionRequest &q, const std::string &unit) {
+    return {q.account.installation_ref,
+            rule_chain_state::keys::operation(rule_intake::root(q.subject.receipt), unit)};
+}
+inline QByteArray applied_document(const DecisionRequest &q, const std::string &live,
+                                   const std::string &unit) {
+    auto out = outcome(q, ReviewStatus::applied, live);
+    out.outcome.facts->bundle = credit_key(q, unit);
+    auto document = rd::outcome_doc(out);
+    rd::require(document.size() <= rd::entry_limit);
+    return document;
+}
 // SRO1 of a Reject. `blockers` ascend and leave out the review itself.
 inline QByteArray rejected_document(const DecisionRequest &q, const std::string &live,
                                     std::vector<core::ContributionBlocker> blockers,
@@ -53,14 +81,8 @@ inline QByteArray rejected_document(const DecisionRequest &q, const std::string 
     using enum core::ContributionBlocker;
     for (auto blocker : blockers)
         rd::require(blocker < review_pending || blocker > already_applied);
-    rd::StoredOutcome out;
-    out.outcome = {ReviewStatus::rejected, ReviewOutcomeFacts{}};
-    out.outcome.facts->verified = {q.subject.cid, q.subject.receipt};
+    auto out = outcome(q, ReviewStatus::rejected, live);
     out.outcome.facts->blockers = std::move(blockers);
-    out.decision_ref = q.decision_ref;
-    out.plan = rule_intake::plan(q.subject.receipt);
-    out.original_revision = out.selected_revision = 1;
-    out.live = live;
     out.active = std::move(holds);
     return rd::outcome_doc(out);
 }
@@ -70,6 +92,135 @@ struct Record {
     StoredDecision decision;
 };
 
+// Whether the pass keeps exactly these effects: the same count and order, and in each action what
+// ServerFileRuleActions observed when it made the effect.
+inline bool matches(const rule_chain_state::codec::PassDocument &document,
+                    const RecordedApplicationBundle &record) {
+    std::size_t n = 0;
+    auto main = record.advanced_before.timer.main_remaining_ms;
+    for (const auto &rule : document.pass.rules)
+        for (const auto &accepted : rule.accepted) {
+            const auto *seen = std::get_if<core::RuleEffectObservation>(&accepted.observed);
+            if (!seen || n == record.effects.size())
+                return false;
+            const auto &effect = record.effects[n++];
+            const auto &parts = effect.components;
+            if (seen->effect_ref != accepted.key.action_ref + "#" + std::to_string(n) ||
+                effect.request_ordinal != std::int64_t(n))
+                return false;
+            if (const auto *time = std::get_if<core::RuleTimeObservation>(&seen->change)) {
+                if (effect.unit != core::RequestedUnit::milliseconds || parts.size() != 3 ||
+                    __builtin_add_overflow(main, parts[0].units, &main) ||
+                    *time != core::RuleTimeObservation{effect.requested_units, parts[0].units,
+                                                       parts[1].units, parts[2].units, main})
+                    return false;
+                continue;
+            }
+            const auto *points = std::get_if<core::RuleQuantityObservation>(&seen->change);
+            const auto &exact = effect.exact_requested_units;
+            if (!points || effect.unit != core::RequestedUnit::micro_points || parts.size() != 1 ||
+                points->unit != "micro_points" ||
+                points->requested.numerator != boost::multiprecision::numerator(exact).str() ||
+                points->requested.denominator != boost::multiprecision::denominator(exact).str() ||
+                points->actual.numerator != std::to_string(parts[0].units) ||
+                points->actual.denominator != "1")
+                return false;
+        }
+    return document.suppressions.empty() && n == record.effects.size();
+}
+
+// The stored effects of an Applied, after its whole history: contribution, custody, original plan,
+// root, capture, event, attempts, unit, claim, operation, chain plan, audit and pass. The bundle
+// store may end the transaction on a contradiction. The query also bounds every document of the
+// chain, because the caller then lets the rule host replay it (stored_answer).
+inline std::vector<ApplicationEffect> credited(const SqliteWorkSession &s, const DecisionRequest &q,
+                                               const ApplicationOperationKey &link,
+                                               const QByteArray &stored) {
+    const auto id = q.subject.receipt;
+    const auto &installation = q.account.installation_ref;
+    const auto root = rule_intake::root(id);
+    const rule_chain_state::ChainStoreLimits limits;
+    const auto rows = s.execute(
+        {"SELECT CASE WHEN length(u.unit_ref)<=11 THEN u.unit_ref END,"
+         "(SELECT count(*) FROM main.subathon_rule_chain_attempts x "
+         "WHERE x.installation_ref=h.installation_ref AND x.root_ref=h.root_ref),"
+         "(SELECT count(*) FROM main.subathon_rule_chain_closures x "
+         "WHERE x.installation_ref=h.installation_ref AND x.root_ref=h.root_ref "
+         "AND x.kind IN (0,1)),"
+         "CASE WHEN typeof(u.pass_document)='blob' AND length(u.pass_document)<=? "
+         "THEN u.pass_document END FROM main.subathon_contributions c "
+         "JOIN main.subathon_rule_intake r "
+         "ON r.contribution_id=c.contribution_id AND r.receipt_id=c.original_receipt_id "
+         "JOIN main.subathon_intake_entries e "
+         "USING(receipt_id,attempt_ordinal,installation,contribution_id) "
+         "JOIN main.subathon_plan_headers p "
+         "ON p.receipt_id=r.receipt_id AND p.contribution_id=c.contribution_id "
+         "JOIN main.subathon_plan_revisions v ON v.plan_ref=p.plan_ref "
+         "AND v.revision=X'0000000000000001' AND v.parent_revision IS NULL "
+         "JOIN main.subathon_rule_chain_roots h ON h.installation_ref=r.installation "
+         "AND h.root_ref=? AND h.normalized_occurrence_ref=h.root_ref AND h.admission_ref=? "
+         "JOIN main.subathon_rule_chain_events n USING(installation_ref,root_ref) "
+         "JOIN main.subathon_rule_chain_captures k ON k.installation_ref=n.installation_ref "
+         "AND k.root_ref=n.root_ref AND k.capture_ref=n.capture_ref "
+         "JOIN main.subathon_rule_chain_configurations g "
+         "ON g.installation_ref=k.installation_ref AND g.configuration_ref=k.configuration_ref "
+         "JOIN main.subathon_rule_chain_units u USING(installation_ref,root_ref,unit_ref) "
+         "JOIN main.subathon_rule_chain_attempts a USING(installation_ref,root_ref,unit_ref) "
+         "WHERE c.contribution_id=? AND c.original_receipt_id=? AND c.review=2 "
+         "AND c.application=1 AND r.installation=? AND r.phase=4 AND e.phase=3 AND p.plan_ref=? "
+         "AND h.first_unit_ref=u.unit_ref AND n.event_ref=h.root_ref AND n.ordinal=0 "
+         "AND n.depth=0 AND n.parent_ref IS NULL AND n.cause_kind IS NULL "
+         "AND n.receipt_id=r.receipt_id AND k.capture_ref=? AND u.sequence=0 AND u.purpose=0 "
+         "AND u.anchor_ref=h.root_ref AND u.receipt_id=r.receipt_id AND u.pass_format=? "
+         "AND typeof(k.document)='blob' AND length(k.document)<=? "
+         "AND typeof(g.document)='blob' AND length(g.document)<=? "
+         "AND (SELECT count(*) FROM main.subathon_rule_chain_captures x "
+         "WHERE x.installation_ref=h.installation_ref AND x.root_ref=h.root_ref)=1 "
+         "AND (SELECT count(*) FROM main.subathon_rule_chain_units x "
+         "WHERE x.installation_ref=h.installation_ref AND x.root_ref=h.root_ref)=1 "
+         "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_attempts x "
+         "WHERE x.installation_ref=h.installation_ref AND x.root_ref=h.root_ref "
+         "AND (x.purpose IS NOT 0 OR x.anchor_ref IS NOT h.root_ref OR x.receipt_id IS NOT "
+         "r.receipt_id OR x.normalized_occurrence_ref IS NOT h.root_ref)) "
+         "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_closures x "
+         "LEFT JOIN main.subathon_rule_chain_attempts y USING(installation_ref,root_ref,unit_ref) "
+         "WHERE x.installation_ref=h.installation_ref AND x.root_ref=h.root_ref "
+         "AND y.unit_ref IS NULL) "
+         "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_closures x WHERE "
+         "x.installation_ref=h.installation_ref "
+         "AND x.root_ref=h.root_ref AND x.unit_ref=u.unit_ref) AND (SELECT count(*) FROM "
+         "main.subathon_rule_chain_events x WHERE x.installation_ref=h.installation_ref "
+         "AND x.root_ref=h.root_ref)=1 AND (SELECT count(*) FROM main.subathon_app_operations o "
+         "WHERE o.operation_kind=0 AND o.receipt_id=r.receipt_id)=1 AND (SELECT count(*) FROM "
+         "main.subathon_app_claims m WHERE (m.subject_kind,m.subject_id) IN "
+         "(VALUES(0,c.contribution_id),(1,c.original_receipt_id)))=1 LIMIT 2",
+         {qint64(limits.pass_bytes), rd::bytes(root),
+          rd::bytes("rule-chain.admission:" + std::to_string(id.value)),
+          rd::id(q.subject.cid.value), rd::id(id.value), rd::bytes(installation),
+          rd::bytes(rule_intake::plan(id)), QByteArray("C:root"),
+          qint64(rule_chain_state::codec::pass_format), qint64(limits.capture_bytes),
+          qint64(limits.configuration_bytes)}});
+    rd::require(rows.size() == 1 && !rows[0][3].isNull());
+    const auto unit = "U" + std::to_string(rows[0][1].toLongLong());
+    using connector_intake::owner::Credit;
+    const auto claim = SqliteApplicationBundleStore(s).lookup_original_claim(
+        {ApplicationSubjectKind::contribution, id, q.subject.cid});
+    rd::require(
+        rows[0][0] == rd::bytes(unit) && rows[0][2].toLongLong() == rows[0][1].toLongLong() - 1 &&
+        rd::same(credit_key(q, unit), link) && claim &&
+        rd::same(claim->existing.intent.operation, link) &&
+        claim->existing.intent.plan.revision == 1 &&
+        connector_intake::owner::credit_for(s, id, rd::bytes(installation)) == Credit::committed);
+    const auto &record = claim->existing;
+    const auto &audit = record.audit;
+    rd::require(!audit.actor_ref && !audit.decision_ref && !audit.reason &&
+                audit.envelope.format_ref == "rule-chain.unit-audit.v1" &&
+                audit.envelope.document.isEmpty() &&
+                applied_document(q, record.intent.expected_state_token, unit) == stored &&
+                matches(rule_chain_state::codec::decode_pass(rows[0][3].toByteArray()), record));
+    return record.effects;
+}
+
 // The record of the asked key. Empty only when the key is free. SQLite copies no cell above
 // its limit. Both documents must equal the bytes that this format writes for their own facts.
 inline std::optional<Record> find_record(const SqliteWorkSession &s, const DecisionRequest &asked) {
@@ -78,20 +229,28 @@ inline std::optional<Record> find_record(const SqliteWorkSession &s, const Decis
                  "e.application_scope IS NULL AND e.application_ref IS NULL,e.contribution_id,"
                  "e.receipt_id,CASE WHEN typeof(w.manifest)='blob' AND length(w.manifest)<=65536 "
                  "THEN w.manifest END,CASE WHEN typeof(e.outcome)='blob' AND "
-                 "length(e.outcome)<=61440 THEN e.outcome END FROM main.subathon_review_work w "
+                 "length(e.outcome)<=61440 THEN e.outcome END,"
+                 "CASE WHEN length(e.application_scope)<=4096 THEN e.application_scope END,"
+                 "CASE WHEN length(e.application_ref)=64 THEN e.application_ref END "
+                 "FROM main.subathon_review_work w "
                  "LEFT JOIN main.subathon_review_entries e "
                  "USING(installation_ref,work_scope,work_ref) WHERE ") +
              rd::key_where + " LIMIT 2",
          record_args(asked)});
     if (rows.empty())
         return {};
-    rd::require(rows.size() == 1 && rows[0].first(6) == SqlRow{1, 2, 1, 2, 2, 1});
+    rd::require(rows.size() == 1);
+    const bool applied = rows[0].first(6) == SqlRow{1, 2, 1, 1, 1, 0};
+    rd::require(applied || rows[0].first(6) == SqlRow{1, 2, 1, 2, 2, 1});
     const auto document = rows[0][8].toByteArray(), stored = rows[0][9].toByteArray();
     const auto command = rd::decode_manifest(document);
     const auto &entry = command.entries.front();
-    DecisionRequest q{command.principal, {entry.intent.selector.cid, entry.intent.selector.receipt},
-                      Intent::reject,    {},
-                      asked.work_ref,    entry.decision_ref,
+    DecisionRequest q{command.principal,
+                      {entry.intent.selector.cid, entry.intent.selector.receipt},
+                      applied ? Intent::accept : Intent::reject,
+                      {},
+                      asked.work_ref,
+                      entry.decision_ref,
                       entry.reason};
     rd::require(std::size_t(entry.basis.size()) == 4 + q.basis.size());
     std::copy(entry.basis.begin() + 4, entry.basis.end(), q.basis.begin());
@@ -99,13 +258,26 @@ inline std::optional<Record> find_record(const SqliteWorkSession &s, const Decis
                 q.account.installation_ref == asked.account.installation_ref);
 
     const auto cid = rd::id(q.subject.cid.value), receipt = rd::id(q.subject.receipt.value);
-    const auto outcome = rd::parse_outcome(stored);
-    rd::require(rows[0][6] == cid && rows[0][7] == receipt &&
-                rejected_document(q, outcome.live, outcome.outcome.facts->blockers,
-                                  outcome.active) == stored);
-
-    // Keyed reads only. The bundle store would end this transaction on a contradictory claim.
     // The unique index of each decision kind does not exclude the opposite decision.
+    rd::require(rows[0][6] == cid && rows[0][7] == receipt &&
+                s.execute({"SELECT count(*) FROM main.subathon_review_entries "
+                           "WHERE contribution_id=? AND decision_kind IS NOT NULL",
+                           {cid}}) == SqlRows{{1}});
+    Record record{document,
+                  {q.subject, q.intent, q.account.principal_ref, q.decision_ref, q.reason, {}}};
+    if (applied) {
+        rd::require(complete(q.account) && complete(q.decision_ref) &&
+                    complete(q.reason, rd::entry_limit));
+        record.decision.effects = credited(
+            s, q,
+            {rows[0][10].toByteArray().toStdString(), rows[0][11].toByteArray().toStdString()},
+            stored);
+        return record;
+    }
+    const auto outcome = rd::parse_outcome(stored);
+    rd::require(rejected_document(q, outcome.live, outcome.outcome.facts->blockers,
+                                  outcome.active) == stored);
+    // Keyed reads only. The bundle store would end this transaction on a contradictory claim.
     const auto pair = s.execute(
         {"SELECT 1 FROM main.subathon_contributions c JOIN main.subathon_rule_intake r "
          "ON r.contribution_id=c.contribution_id AND r.receipt_id=c.original_receipt_id "
@@ -122,13 +294,10 @@ inline std::optional<Record> find_record(const SqliteWorkSession &s, const Decis
          "main.subathon_app_operations o WHERE o.operation_kind IN (0,1) "
          "AND o.receipt_id=c.original_receipt_id) AND NOT EXISTS(SELECT 1 FROM "
          "main.subathon_app_claims m WHERE (m.subject_kind,m.subject_id) IN "
-         "(VALUES(0,c.contribution_id),(1,c.original_receipt_id))) AND (SELECT count(*) FROM "
-         "main.subathon_review_entries d WHERE d.contribution_id=c.contribution_id "
-         "AND d.decision_kind IS NOT NULL)=1",
+         "(VALUES(0,c.contribution_id),(1,c.original_receipt_id)))",
          {cid, receipt, rd::bytes(q.account.installation_ref),
           rd::bytes(rule_intake::plan(q.subject.receipt))}});
     rd::require(pair.size() == 1);
-    return Record{document,
-                  {q.subject, q.intent, q.account.principal_ref, q.decision_ref, q.reason, {}}};
+    return record;
 }
 } // namespace subathon::server::reviewed_credit

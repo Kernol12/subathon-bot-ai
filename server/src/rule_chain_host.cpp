@@ -586,12 +586,12 @@ struct OwnerHold {};
 // Only the first pass from the durable intake owns a contribution. Read the
 // current dimensions and the original valuation in this same unit transaction.
 void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
-                       core::PlanCapture &capture) {
+                       core::PlanCapture &capture, int phase) {
     const auto receipt = capture.event.receipt_id;
     const auto rows =
         s.execute({"SELECT contribution_id FROM main.subathon_rule_intake WHERE installation=? "
-                   "AND receipt_id=? AND phase=2 AND capture_ref=?",
-                   {bytes(key.installation), encode_receipt_uint64(receipt.value),
+                   "AND receipt_id=? AND phase=? AND capture_ref=?",
+                   {bytes(key.installation), encode_receipt_uint64(receipt.value), phase,
                     bytes(rule_intake::context(receipt))}});
     if (key.root != rule_intake::root(receipt) || rows.size() != 1)
         refuse(ChainRefusal::conflict);
@@ -624,10 +624,12 @@ void bind_contribution(const SqliteWorkSession &s, const chain::ChainKey &key,
 // same plan and bundle owners; a head that moved since the owner read it is a conflict, and an
 // owner hold throws OwnerHold. The cutoff unit's operation carries the notice job ([63]), read
 // back through SqliteDeliveryJobStore::lookup.
+// `handover` is the custody phase that this operation moves to 4: 2 for a live contribution, 3 for
+// an accepted one (#1619). Empty without a contribution.
 void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain::ChainKey &key,
                      const std::string &unit, const chain::EventBinding &anchor,
                      core::ReceiptId receipt, const std::optional<chain::Cutoff> &cutoff,
-                     bool handover) {
+                     std::optional<int> handover) {
     const auto operation = keys::operation(key.root, unit);
     const auto record = read_receipt(s, receipt);
     if (!record)
@@ -650,7 +652,7 @@ void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain
     revision.captured.valuation = {core::PlanValuationState::not_applicable, std::nullopt,
                                    std::nullopt};
     if (handover)
-        bind_contribution(s, key, revision.captured);
+        bind_contribution(s, key, revision.captured, *handover);
     if (fold)
         revision.captured.requested_effects = folded.requests;
     if (SqliteApplicationPlanStore(s).retain_initial(plan_ref, revision) !=
@@ -717,8 +719,8 @@ void write_operation(const SqliteWorkSession &s, ActionOwner &owner, const chain
         refuse(ChainRefusal::conflict);
     if (handover) {
         (void)s.execute({"UPDATE main.subathon_rule_intake SET phase=4 WHERE installation=? AND "
-                         "receipt_id=? AND phase=2 AND contribution_id=?",
-                         {bytes(key.installation), encode_receipt_uint64(receipt.value),
+                         "receipt_id=? AND phase=? AND contribution_id=?",
+                         {bytes(key.installation), encode_receipt_uint64(receipt.value), *handover,
                           encode_contribution_id(*bundle.intent.contribution_id)}});
         const auto changed = s.execute({"SELECT changes()", {}});
         if (changed.size() != 1 || changed.front()[0].toLongLong() != 1)
@@ -892,14 +894,19 @@ ChainRefusal RuleChainHost::advance(SuccessorCatalogPort &port) {
 namespace {
 // §4 Reads for one chain's rows, as load() answers: the select refusal (resource_limit or
 // history_unavailable), capacity_hold or history_unavailable when the core will not open it, or
-// none. Review() lists a chain the host has not opened with this answer ([81]).
-ChainRefusal load_answer(host::HostState &st, const store::StoredChain &stored) {
+// none. Review() lists a chain the host has not opened with this answer ([81]). `alone` leaves the
+// other open chains out of the capacity.
+ChainRefusal load_answer(host::HostState &st, const store::StoredChain &stored,
+                         bool alone = false) {
     auto selected = select_chain(stored, st.limits);
     if (const auto *refused = std::get_if<ChainRefusal>(&selected))
         return *refused;
     auto &chosen = std::get<Selected>(selected);
-    const auto opened = chain::open_chain(chosen.history.root, st.limits.profile, chosen.history,
-                                          owner_view(st, chosen.captures));
+    auto owner = owner_view(st, chosen.captures);
+    if (alone)
+        owner.other_usage = [](const chain::ChainKey &) { return chain::CapacityUse{}; };
+    const auto opened =
+        chain::open_chain(chosen.history.root, st.limits.profile, chosen.history, std::move(owner));
     if (const auto *open = std::get_if<chain::OpenRefusal>(&opened))
         return *open == chain::OpenRefusal::capacity_hold ? ChainRefusal::capacity_hold
                                                           : ChainRefusal::history_unavailable;
@@ -1038,6 +1045,51 @@ struct FirstUnit {
     std::string admission;
 };
 
+// The rows of a first unit before its operation: root capture, root and event.
+void write_root(const SqliteWorkSession &s, const ChainStoreLimits &limits, const OpenChain &oc,
+                const FirstUnit &first, const std::string &unit) {
+    const std::string ref(host::root_capture_ref);
+    write_capture(s, limits, oc.key, ref, *oc.captures->at(ref));
+    const auto &p = limits.profile;
+    (void)s.execute(
+        {"INSERT INTO main.subathon_rule_chain_roots VALUES(?,?,?,?,?,?,?,?,?,?)",
+         {bytes(oc.key.installation), bytes(oc.key.root),
+          bytes(first.arrival.normalized_occurrence), bytes(first.admission),
+          qint64(p.maximum.maximum_depth), qint64(p.maximum.maximum_generated_events),
+          qint64(p.active_roots), qint64(p.pending_events), qint64(p.owned_bytes), bytes(unit)}});
+    write_event(s, {oc.root.event, 0, 0}, unit, first.arrival.receipt);
+}
+
+// The unit row with its pass, after its operation.
+void write_unit(const SqliteWorkSession &s, const ChainStoreLimits &limits,
+                const chain::ChainKey &key, const std::string &unit, chain::UnitPurpose purpose,
+                const std::string &anchor, core::ReceiptId receipt,
+                const chain::Publication &publication) {
+    QVariant document(QMetaType::fromType<QByteArray>());
+    if (publication.pass) {
+        codec::PassDocument pass{*publication.pass, {}};
+        for (const auto &suppression : publication.named_suppressions)
+            pass.suppressions.push_back(
+                {suppression.action,
+                 std::holds_alternative<chain::RetainedPolicyExceedsProfile>(suppression.stop)});
+        const auto encoded = codec::encode_pass(pass);
+        if (std::size_t(encoded.size()) > limits.pass_bytes)
+            refuse(ChainRefusal::resource_limit);
+        document = encoded;
+    }
+    (void)s.execute(
+        {"INSERT INTO main.subathon_rule_chain_units(installation_ref,root_ref,unit_ref,"
+         "sequence,purpose,anchor_ref,receipt_id,operation_scope,operation_ref,"
+         "pass_format,pass_document) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+         {bytes(key.installation), bytes(key.root), bytes(unit), qint64(store::unit_count(s, key)),
+          qint64(purpose == chain::UnitPurpose::event_pass ? 0 : 1), bytes(anchor),
+          encode_receipt_uint64(receipt.value), bytes(key.installation),
+          bytes(keys::operation(key.root, unit)),
+          publication.pass ? QVariant(qint64(codec::pass_format))
+                           : QVariant(QMetaType::fromType<qint64>()),
+          document}});
+}
+
 OccurrenceDisposition stored_disposition(const chain::CommittedOccurrence &disposition) {
     if (std::holds_alternative<chain::AdmittedEvent>(disposition))
         return OccurrenceDisposition::admitted;
@@ -1079,7 +1131,8 @@ std::shared_ptr<LoadedCapture> in_force_capture(host::HostState &st, const Sqlit
     return capture;
 }
 
-// One evaluator through prepare_unit. Only the live caller publishes its result.
+// One evaluator through prepare_unit. A live turn publishes its result itself, an Accept through
+// publish_first().
 void evaluate_event(host::HostState &st, const SqliteWorkSession &s, OpenChain &oc,
                     const chain::EventBinding &anchor, chain::Unit &unit, ActionOwner &actions,
                     std::optional<chain::UnitResult> &prepared,
@@ -1316,18 +1369,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             // §5 step 3: every row derived from the publication, with its operation.
             core::ReceiptId unit_receipt{0};
             if (first) {
-                auto &root_capture = *oc.captures->at(std::string(host::root_capture_ref));
-                write_capture(s, st.limits, oc.key, std::string(host::root_capture_ref),
-                              root_capture);
-                const auto &p = st.limits.profile;
-                (void)s.execute(
-                    {"INSERT INTO main.subathon_rule_chain_roots VALUES(?,?,?,?,?,?,?,?,?,?)",
-                     {bytes(oc.key.installation), bytes(oc.key.root),
-                      bytes(first->arrival.normalized_occurrence), bytes(first->admission),
-                      qint64(p.maximum.maximum_depth), qint64(p.maximum.maximum_generated_events),
-                      qint64(p.active_roots), qint64(p.pending_events), qint64(p.owned_bytes),
-                      bytes(unit_ref)}});
-                write_event(s, {anchor, 0, 0}, unit_ref, first->arrival.receipt);
+                write_root(s, st.limits, oc, *first, unit_ref);
                 unit_receipt = first->arrival.receipt;
             } else if (purpose == chain::UnitPurpose::event_pass) {
                 const auto rows = s.execute(
@@ -1348,34 +1390,13 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                             internal_receipt(s, oc.key, internal_event_namespace,
                                              child.binding.event, child.binding.parent, capture));
             }
-            write_operation(
-                s, st.ports.actions, oc.key, unit_ref, anchor, unit_receipt, publication->cutoff,
-                first && dynamic_cast<rule_intake::PagedArrivals *>(&st.ports.arrivals));
+            const bool handover =
+                first && dynamic_cast<rule_intake::PagedArrivals *>(&st.ports.arrivals);
+            write_operation(s, st.ports.actions, oc.key, unit_ref, anchor, unit_receipt,
+                            publication->cutoff, handover ? std::optional{2} : std::nullopt);
+            write_unit(s, st.limits, oc.key, unit_ref, purpose, anchor.event, unit_receipt,
+                       *publication);
             const QVariant none(QMetaType::fromType<QByteArray>());
-            const QVariant no_int(QMetaType::fromType<qint64>());
-            QVariant document = none;
-            if (publication->pass) {
-                codec::PassDocument pass{*publication->pass, {}};
-                for (const auto &suppression : publication->named_suppressions)
-                    pass.suppressions.push_back(
-                        {suppression.action,
-                         std::holds_alternative<chain::RetainedPolicyExceedsProfile>(
-                             suppression.stop)});
-                const auto encoded = codec::encode_pass(pass);
-                if (std::size_t(encoded.size()) > st.limits.pass_bytes)
-                    refuse(ChainRefusal::resource_limit);
-                document = encoded;
-            }
-            (void)s.execute(
-                {"INSERT INTO main.subathon_rule_chain_units(installation_ref,root_ref,unit_ref,"
-                 "sequence,purpose,anchor_ref,receipt_id,operation_scope,operation_ref,"
-                 "pass_format,pass_document) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                 {bytes(oc.key.installation), bytes(oc.key.root), bytes(unit_ref),
-                  qint64(store::unit_count(s, oc.key)),
-                  qint64(purpose == chain::UnitPurpose::event_pass ? 0 : 1), bytes(anchor.event),
-                  encode_receipt_uint64(unit_receipt.value), bytes(oc.key.installation),
-                  bytes(keys::operation(oc.key.root, unit_ref)),
-                  publication->pass ? QVariant(qint64(codec::pass_format)) : no_int, document}});
             for (const auto &record : publication->occurrences) {
                 const auto *admitted = std::get_if<chain::AdmittedEvent>(&record.disposition);
                 std::optional<std::string> capture;
@@ -1745,6 +1766,28 @@ std::string admission_ref(core::ReceiptId receipt) {
 
 } // namespace
 
+struct FirstCredit {
+    FirstUnit first;
+    OpenChain oc;
+    std::string unit_ref;
+    std::optional<chain::Unit> unit{};
+    std::optional<core::RuleStagedPass> staged{};
+    std::optional<chain::UnitResult> prepared{};
+
+    // Private to the trial: no other chain of the host sees this one.
+    chain::UnitResult finish(core::RuleCompletion completion) {
+        auto ending = std::exchange(unit, std::nullopt);
+        return chain::finish_unit(std::move(*ending), staged, completion);
+    }
+    ~FirstCredit() {
+        try {
+            if (unit)
+                (void)finish(core::RuleCompletion::rolled_back);
+        } catch (...) {
+        }
+    }
+};
+
 std::optional<FirstAttempts> RuleChainHost::first_attempts(const SqliteWorkSession &s,
                                                            const Arrival &arrival) const {
     auto &st = *state_;
@@ -1815,6 +1858,39 @@ void RuleChainHost::first_closed(const chain::ChainKey &key, std::uint32_t closu
         audit_decision(st, key, *resume);
 }
 
+void RuleChainHost::publish_first(const SqliteWorkSession &s, const FirstCredit &credit,
+                                  ActionOwner &actions) const {
+    const auto &limits = state_->limits;
+    const auto &key = credit.oc.key;
+    const auto &root = credit.oc.root.event;
+    const auto receipt = credit.first.arrival.receipt;
+    write_root(s, limits, credit.oc, credit.first, credit.unit_ref);
+    write_operation(s, actions, key, credit.unit_ref, root, receipt, {}, 3);
+    write_unit(s, limits, key, credit.unit_ref, chain::UnitPurpose::event_pass, root.event, receipt,
+               std::get<chain::Publication>(*credit.prepared));
+}
+
+ChainRefusal RuleChainHost::stored_answer(const SqliteWorkSession &s,
+                                          const chain::ChainKey &key) const {
+    return load_answer(*state_, store::read_chain(s, key, false), true);
+}
+
+bool RuleChainHost::first_finished(FirstCredit &credit, TransactionOutcome outcome) {
+    if (outcome == TransactionOutcome::outcome_unknown)
+        credit.unit.reset();
+    if (outcome != TransactionOutcome::committed)
+        return false;
+    // As after a live COMMIT (run_unit): a chain that cannot finish stops the host.
+    try {
+        const auto done = credit.finish(core::RuleCompletion::committed);
+        if (std::holds_alternative<chain::Publication>(done))
+            return true;
+    } catch (...) {
+    }
+    state_->stopped = true;
+    return false;
+}
+
 FirstTrial RuleChainHost::trial(const SqliteWorkSession &s, const Arrival &arrival,
                                 const RootCapture &capture, ActionOwner &actions,
                                 std::uint32_t own) const {
@@ -1863,23 +1939,19 @@ FirstTrial RuleChainHost::trial(const SqliteWorkSession &s, const Arrival &arriv
     OpenChain oc{key, binding, captures, std::move(std::get<chain::OpenedChain>(opened).chain),
                  1,   false,   false,    false,
                  {},  {},      {}};
-    auto begun = chain::begin_event(*oc.core, anchor, "U" + std::to_string(number));
+    const std::shared_ptr<FirstCredit> credit(
+        new FirstCredit{{arrival, admission_ref(id)}, std::move(oc), "U" + std::to_string(number)});
+    auto begun = chain::begin_event(*credit->oc.core, anchor, credit->unit_ref);
     if (auto *r = std::get_if<chain::BeginDisposition>(&begun)) {
         if (*r == chain::BeginDisposition::capacity_hold)
             out.result = Result::capacity;
         return out;
     }
-    auto &unit = std::get<chain::Unit>(begun);
-    std::optional<chain::UnitResult> prepared;
-    std::optional<core::RuleStagedPass> staged;
+    auto &unit = credit->unit.emplace(std::get<chain::Unit>(std::move(begun)));
+    auto &prepared = credit->prepared;
+    auto &staged = credit->staged;
     bool held = false;
-    try {
-        evaluate_event(st, s, oc, anchor, unit, actions, prepared, staged, held, &out);
-    } catch (...) {
-        (void)chain::finish_unit(std::move(unit), staged, core::RuleCompletion::rolled_back);
-        throw;
-    }
-    (void)chain::finish_unit(std::move(unit), staged, core::RuleCompletion::rolled_back);
+    evaluate_event(st, s, credit->oc, anchor, unit, actions, prepared, staged, held, &out);
     if (!prepared)
         return out;
     if (held)
@@ -1896,8 +1968,10 @@ FirstTrial RuleChainHost::trial(const SqliteWorkSession &s, const Arrival &arriv
             out.result = Result::unsupported;
         else {
             out.result = Result::prepared;
-            out.pass = std::move(*staged);
+            out.pass = *staged;
             out.attempt = number;
+            if (own)
+                out.credit = credit;
         }
     } else if (std::holds_alternative<chain::RolledBack>(*prepared))
         out.result = Result::capacity;

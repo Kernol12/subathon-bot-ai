@@ -98,7 +98,9 @@ struct StoredChain {
 [[nodiscard]] std::string text(const QVariant &cell);
 
 // Throws std::runtime_error on a cell that does not decode (a malformed stored row).
-[[nodiscard]] StoredChain read_chain(const SqliteWorkSession &, const chain::ChainKey &);
+// With `attempts` false the rows of attempts and closures, whose number has no bound, stay out.
+[[nodiscard]] StoredChain read_chain(const SqliteWorkSession &, const chain::ChainKey &,
+                                     bool attempts = true);
 // Root refs of the installation's chains: a roots row, or an attempt without one.
 [[nodiscard]] std::vector<std::string> chain_roots(const SqliteWorkSession &,
                                                    const std::string &installation);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1601: the Orbit look of the shipped window, connecting, first setup, recovery and sign-in.
+// #1601, #1656: the look of the shipped window, connecting, first setup, recovery and sign-in.
 // Rows A-J are the examples table of the pull request. All values are synthetic.
 import QtQuick
 import QtQuick.Controls.Basic
@@ -15,8 +15,8 @@ TestCase {
     readonly property var both: ["api.login.v1", "api.owner-setup.v1"]
     readonly property var everything: both.concat(["api.timer-lifecycle.v1", "api.milestone-progress.v1",
         "api.provider-status.v1", "api.setup-status.v1", "api.setup-trial.v1"])
-    readonly property var dark: ({page: "#130f29", panel: "#251e42", input: "#19152d", accent: "#c7acff"})
-    readonly property var light: ({page: "#f2efff", panel: "#fffcff", input: "#f8f5ff", accent: "#673ad1"})
+    readonly property var dark: ({page: "#1c1b1e", panel: "#232226", input: "#19181b", accent: "#52bfe0", ink: "#f1f0f3"})
+    readonly property var light: ({page: "#e9e9eb", panel: "#f7f7f8", input: "#ffffff", accent: "#0b6685", ink: "#1c1b1f"})
     readonly property string created: "Owner created. Sign in with the new username and password."
 
     function cleanup() {
@@ -163,14 +163,14 @@ TestCase {
                 "setup-only": ["setUp", "message"], "neither": ["message"]}[state] ?? ["signIn", "setUp"]
     }
 
-    // A. Every screen and state in the Orbit colours: text at least 4.5:1, nothing cut off.
+    // A. Every screen and state in the plain colours: text at least 4.5:1, nothing cut off.
     // The tag is the picture name (screens in all combinations and sizes, other states once).
     function test_A_states_data() {
         const rows = []
         const add = (state, width, height, language, darkTheme) => rows.push({
             tag: [state, width + "x" + height, language, darkTheme ? "dark" : "light"].join("-"),
             state, width, height, language, darkTheme})
-        for (const screen of ["connect", "connected", "recovery", "signed-in"]) {
+        for (const screen of ["connect", "setup-only", "connected", "recovery", "signed-in"]) {
             for (let i = 0; i < 4; ++i)
                 add(screen, 640, 600, i % 2 ? "de" : "en", i > 1)
             for (const [width, height] of [[540, 360], [1100, 650]]) {
@@ -178,10 +178,11 @@ TestCase {
                 add(screen, width, height, "en", false)
             }
         }
+        // "setup-only" is above already and only keeps its place, so that the others keep theirs.
         ["initial", "invalid", "connecting", "offline", "reconnecting", "mismatch", "login-only", "setup-only",
          "neither", "revealed", "short-code", "setup-refused", "setup-failed", "setup-no-answer", "acknowledged",
          "login-refused", "login-unavailable", "login-failed", "focus", "scrolled"].forEach(
-            (state, i) => add(state, 640, 600, i % 2 ? "de" : "en", i % 4 > 1))
+            (state, i) => state === "setup-only" || add(state, 640, 600, i % 2 ? "de" : "en", i % 4 > 1))
         return rows
     }
 
@@ -240,7 +241,11 @@ TestCase {
 
     // A. Theme and language by keyboard, live, with names; hover and the list stay legible.
     function test_A_liveChoices() {
+        // Offscreen has no hover effects of its own; a control asks for them when it is made.
+        const hints = Application.styleHints, usual = hints.useHoverEffects
+        hints.useHoverEffects = true
         open()
+        hints.useHoverEffects = usual
         const appearance = orbit.appearanceModel()
         const choices = ["appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice"]
         press("appearanceDark")
@@ -263,6 +268,16 @@ TestCase {
                 settle()
                 compare(orbit.problems(item(name)), "", name)
             }
+            // The main button is the last one hovered; released outside, it does nothing.
+            const button = item("connectButton"), ink = (darkTheme ? dark : light).ink
+            const outline = () => [0, 1, 2].filter(y => String(orbit.pixel(button, button.width / 2, y)) === ink).length
+            const hovered = outline()
+            mousePress(button)
+            settle()
+            const pressed = outline()
+            mouseMove(button, button.width / 2, -60, -1, Qt.LeftButton)
+            mouseRelease(button, button.width / 2, -60)
+            compare([hovered, pressed], [1, 2], "outline of the main button")
             press("languageChoice")
             const popup = item("languageChoice").popup
             tryVerify(() => popup.opened)
