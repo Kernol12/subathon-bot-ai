@@ -207,6 +207,18 @@ TestCase {
         compare(orbit.linkCommands(), [(action === "replace" ? "issue" : "revoke") + " 6"])
     }
 
+    // U03. A link that is shown can still be covered while the question is open.
+    function test_U03_hideWhileAsked() {
+        enter("none")
+        make()
+        press("timer-show")
+        press("timer-replace")
+        compare(buttons(), ["timer-cancel", "timer-close", "timer-confirm", "timer-show"])
+        press("timer-show")
+        verify(covered() && says("Replace this link? The present link stops working at once. OBS shows nothing until you put in the new link."))
+        compare(buttons(), ["timer-cancel", "timer-close", "timer-confirm"])
+    }
+
     // U04. Every state in both languages and themes: legible and nothing cut off.
     function test_U04_look_data() {
         const rows = []
