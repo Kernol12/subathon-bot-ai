@@ -13,6 +13,8 @@ Column {
     required property color rose
     property real dialSize: 460
     readonly property real zoom: dialSize / 460
+    // Start was pressed, for the first time or again.
+    signal starting()
     visible: !!model && model.visible
     width: 500
     spacing: 10
@@ -146,7 +148,10 @@ Column {
             objectName: "timerStart"
             text: qsTrId("timer.action.start")
             enabled: !!panel.model?.canStart
-            onClicked: panel.model.start()
+            onClicked: {
+                panel.starting()
+                panel.model.start()
+            }
         }
         Action {
             pauses: true
@@ -168,7 +173,10 @@ Column {
         text: qsTrId("timer.action.retry")
         visible: enabled
         enabled: !!panel.model?.canRetry
-        onClicked: panel.model.retry()
+        onClicked: {
+            panel.starting()
+            panel.model.retry()
+        }
     }
     Notes {
         visible: !!panel.model?.commandMessageId || !!panel.model?.readErrorId

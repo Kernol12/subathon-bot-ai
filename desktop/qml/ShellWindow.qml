@@ -63,16 +63,26 @@ Window {
     minimumWidth: 540
     minimumHeight: 360
 
+    // The Tab stop with the focus; it keeps its place while the whole window is inactive.
+    property Item stop: null
+    // From pressing Start until the setup above the timer has folded.
+    property bool starting: false
+    // The layout as last drawn: its extent, where the Tab stop stood and whether one could see it.
+    property var drawn: ({})
+
+    function within(item, root) {
+        while (item && item !== root)
+            item = item.parent
+        return !!item
+    }
+
     // Scrolls just far enough to show `item` whole, or its top when it is too tall.
     function reveal(item) {
         const view = scroll.contentItem
-        let up = item
-        while (up && up !== view.contentItem)
-            up = up.parent
-        if (!up || !item.visible)
+        if (!within(item, view.contentItem) || !item.visible)
             return
         arrange()
-        const top = item.mapToItem(up, 0, 0).y - 24
+        const top = item.mapToItem(view.contentItem, 0, 0).y - 24
         const bottom = top + item.height + 48
         const low = Math.min(view.contentY, top)
         view.contentY = Math.max(0, Math.min(top, Math.max(low, bottom - view.height)))
@@ -82,6 +92,44 @@ Window {
     function arrange() {
         for (const part of [setup, setupCard, timer, milestones, milestoneCard, dashboard, providers, providerCard, panels])
             part.forceLayout()
+    }
+
+    function inSight(item) {
+        const view = scroll.contentItem, top = item.mapToItem(view, 0, 0).y
+        return top < view.height && top + item.height > 0
+    }
+
+    function survey() {
+        const view = scroll.contentItem, now = {extent: view.contentHeight, room: view.height, item: null}
+        if (stop && stop.visible && within(stop, view.contentItem))
+            Object.assign(now, {item: stop, top: stop.mapToItem(view.contentItem, 0, 0).y, size: stop.height, seen: inSight(stop)})
+        return now
+    }
+
+    // Every layout is finished once a frame is about to be drawn. What it moved comes back into
+    // the window if it could be seen before: the Tab stop, and the timer after the first Start.
+    onAfterAnimating: {
+        const now = survey()
+        if (drawn.seen && drawn.item === now.item
+                && ["room", "top", "size"].some(part => drawn[part] !== now[part]))
+            reveal(stop)
+        if (starting && !setup.open) {
+            starting = false
+            reveal(timer)
+        }
+        drawn = survey()
+    }
+    Connections {
+        target: scroll.contentItem
+        // A new extent can shift the view too; only without one it is a person who scrolls.
+        function onContentYChanged() {
+            const now = window.survey()
+            if (now.extent !== window.drawn.extent || now.room !== window.drawn.room)
+                return
+            window.drawn = now
+            if (!window.inSight(timer))
+                window.starting = false
+        }
     }
 
     // Page keys reach the text between the controls.
@@ -99,11 +147,25 @@ Window {
         return from < 0 ? "" : rows.slice(from).find(row => row.label === "provider.connection").value
     }
 
-    // Follows the keyboard from one Tab stop to the next. A button under the pointer stays
-    // where it was pressed.
+    // Only controls tell why they have the focus. Any other item got it by keyboard or from the
+    // program, unless it is being pressed.
+    function reached(item) {
+        return item.focusReason === undefined ? !pointer.active
+            : [Qt.TabFocusReason, Qt.BacktabFocusReason].includes(item.focusReason)
+    }
+
+    // Follows the keyboard from one Tab stop to the next. What is pressed stays under the
+    // pointer, and coming back to the window moves nothing.
     onActiveFocusItemChanged: {
-        if (activeFocusItem?.activeFocusOnTab && activeFocusItem.visualFocus !== false)
-            reveal(activeFocusItem)
+        const item = activeFocusItem, before = stop
+        if (!item)
+            return
+        stop = item.activeFocusOnTab ? item : null
+        if (stop && stop !== before && reached(stop))
+            reveal(stop)
+        if (stop && !within(stop, timer))
+            starting = false
+        drawn = survey()
     }
 
     OrbitBackdrop {
@@ -279,6 +341,7 @@ Window {
                     rose: window.rose
                     blockerIds: visible ? setup.blockers : []
                     model: window.timerView
+                    onStarting: window.starting = setup.open && !setup.started
                 }
                 OrbitCard {
                     id: milestoneCard
@@ -359,5 +422,11 @@ Window {
                 }
             }
         }
+    }
+
+    // Above everything, so that it hears of a press before the pressed item takes the focus.
+    Item {
+        anchors.fill: parent
+        PointHandler { id: pointer; acceptedButtons: Qt.AllButtons }
     }
 }

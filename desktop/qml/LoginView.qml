@@ -171,7 +171,8 @@ Column {
     OrbitCard {
         id: connectCard
         width: form.abreast ? 500 : form.signedIn ? form.stripWidth : Math.min(514, form.width)
-        height: form.abreast && slim ? cards.height : implicitHeight
+        // As high as the strip beside it, higher when a long address wraps.
+        height: form.abreast && slim ? Math.max(Math.ceil(implicitHeight), cards.height) : implicitHeight
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.horizontalCenterOffset: form.abreast ? (width - form.stripWidth) / 2 : 0
         slim: form.connected
