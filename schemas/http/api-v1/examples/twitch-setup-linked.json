@@ -1,0 +1,18 @@
+{
+  "revision": "4097",
+  "application": "ready",
+  "link": {
+    "state": "link_again",
+    "reason": "application_changed",
+    "login": "example_login"
+  },
+  "attempt": {
+    "state": "none",
+    "address": null
+  },
+  "last_command": {
+    "kind": "application",
+    "state": "done",
+    "refusal": null
+  }
+}

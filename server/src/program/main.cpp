@@ -211,6 +211,15 @@ int main(int argc, char **argv) {
                     deployment->providers = [&consoles] {
                         return consoles ? consoles->providers() : program::provider::Snapshot{};
                     };
+                if (bound.configuration.twitch_installation_callback_url)
+                    deployment->twitch = {
+                        [&consoles] { return consoles ? consoles->setup().read() : std::nullopt; },
+                        [&consoles](auto session, auto pair)
+                            -> std::variant<std::uint64_t, program::twitch_setup::Refused> {
+                            if (!consoles)
+                                return program::twitch_setup::Refused::unavailable;
+                            return consoles->setup().enter(std::move(session), std::move(pair));
+                        }};
 #endif
                 qInfo("writer profile QP (%s)", program::production_profile.provenance.data());
                 serving = std::make_unique<program::Serving>(std::move(*deployment));

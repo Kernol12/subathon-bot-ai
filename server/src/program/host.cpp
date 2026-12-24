@@ -21,6 +21,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QScopeGuard>
 #include <QTimer>
 #include <algorithm>
 #include <mutex>
@@ -59,9 +60,13 @@ constexpr std::string_view trial_capability = "api.setup-trial.v1";
 constexpr std::string_view trial_target = "/api/v1/setup/trial";
 constexpr std::string_view provider_capability = "api.provider-status.v1";
 constexpr std::string_view provider_target = "/api/v1/providers/status";
+constexpr std::string_view twitch_capability = "api.twitch-setup.v1";
+constexpr std::string_view twitch_state_target = "/api/v1/providers/twitch/setup";
+constexpr std::string_view twitch_enter_target = "/api/v1/providers/twitch/application";
 // All GETs precede POSTs on the transport. The timer dispatcher retains local indices 0–2.
 constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
-                        overlay_links_index = 4, start_index = 5, pause_index = 6, trial_index = 7;
+                        overlay_links_index = 4, twitch_state_index = 5, start_index = 6,
+                        pause_index = 7, trial_index = 8, twitch_enter_index = 9;
 constexpr std::string_view timer_state_target = "/api/v1/timer";
 constexpr std::string_view timer_start_target = "/api/v1/timer/start";
 constexpr std::string_view timer_pause_target = "/api/v1/timer/manual-pause";
@@ -118,10 +123,10 @@ std::optional<auth_body::BodyCause> check_trial(std::span<const std::byte> body)
     return trial_body(body, bits);
 }
 
-// Timer, milestones, setup, providers, trials and self-logout. Other commands, including
-// internal POST paths and /api-host/ws (Q5 = A, 1467.3), still end without a reply. One timer
-// command: a forwarded unit resolves the session again and checks the route's permission in its
-// own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
+// Timer, milestones, setup, providers, trials, the Twitch setup and self-logout. Other commands,
+// including internal POST paths and /api-host/ws (Q5 = A, 1467.3), still end without a reply. One
+// timer command: a forwarded unit resolves the session again and checks the route's permission in
+// its own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
 // timer_lifecycle::Dispatcher over the program's TimerPorts. Those ports run their works on the
 // program's writer outside this command, so the command keeps one forwarded no-op unit pending
 // until the reply exists: a command with no pending unit ends without a reply
@@ -135,6 +140,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     CurrentSessionClock *session_clock = nullptr; // TimerPorts' session clock
     SqliteReader *reader = nullptr;
     provider::Reader providers;
+    twitch_setup::Ports twitch;
     const std::vector<std::string> *advertised = nullptr;
     sp::Policy *policy = nullptr;
     sp::Pin pin;
@@ -146,7 +152,10 @@ class TimerDispatcher final : public ah::CommandDispatcher {
 
   private:
     struct Operation;
-    void read(ah::CommandHandle, protected_route::Command, std::uint32_t bits = 0);
+    void read(ah::CommandHandle, protected_route::Command, std::uint32_t bits = 0,
+              std::shared_ptr<twitch_setup::Application> pair = {});
+    api_negotiation::Reply twitch_reply(twitch::SessionBinding,
+                                        std::shared_ptr<twitch_setup::Application>) const;
 };
 
 struct TimerDispatcher::Operation {
@@ -179,6 +188,7 @@ struct TimerDispatcher::Operation {
 struct ReadResult {
     milestone::Access access = milestone::Access::unavailable;
     setup::Observation facts;
+    twitch::SessionBinding actor; // twitch_enter_index: the session that this unit resolved
 };
 
 // The session has just resolved in this unit. Ownership gates the read, while
@@ -210,7 +220,7 @@ milestone::Access setup_facts(const SqliteWorkSession &session, const SessionLoo
 // Progress and setup share the session and publication gates. Only committed
 // setup facts cross to Qt. Progress still reads its snapshot in the completion.
 void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command request,
-                           std::uint32_t bits) {
+                           std::uint32_t bits, std::shared_ptr<twitch_setup::Application> pair) {
     const auto route = request.route;
     auto command = std::make_shared<ah::CommandHandle>(std::move(handle));
     (void)command->forward(
@@ -224,6 +234,9 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                     if (route == progress_index)
                         return milestone::current_use(session, actor, file->milestones.track_ref);
                     const auto access = setup_owner(session, actor);
+                    if (route == twitch_enter_index)
+                        result.actor = {actor.installation_ref, lookup.digest, actor.session_ref,
+                                        actor.account_ref};
                     if (access != milestone::Access::permit || route != setup_index)
                         return access;
                     return setup_facts(session, lookup, *now, file->timer.timer_ref, result.facts);
@@ -231,18 +244,23 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
             session.commit();
             return QVariant::fromValue(result);
         },
-        [this, route, bits, command](SqliteWorkResult work) {
+        [this, route, bits, pair = std::move(pair), command](SqliteWorkResult work) {
             const auto result = work.value ? work.value->value<ReadResult>() : ReadResult{};
             const auto reply = milestone::complete(
                 work, result.access, policy && policy->is_current(pin),
                 [this, route] {
-                    const auto capability = route == provider_index ? provider_capability
-                                            : route == trial_index  ? trial_capability
-                                            : route == setup_index  ? setup_capability
-                                                                    : progress_capability;
+                    const bool twitch_route =
+                        route == twitch_state_index || route == twitch_enter_index;
+                    const auto capability = twitch_route              ? twitch_capability
+                                            : route == provider_index ? provider_capability
+                                            : route == trial_index    ? trial_capability
+                                            : route == setup_index    ? setup_capability
+                                                                      : progress_capability;
                     return std::ranges::find(*advertised, capability) != advertised->end();
                 },
-                [this, route, bits, facts = result.facts] {
+                [this, route, bits, &pair, &result, facts = result.facts] {
+                    if (route == twitch_state_index || route == twitch_enter_index)
+                        return twitch_reply(result.actor, pair);
                     if (route == trial_index)
                         return setup::trial(*file, bits);
                     const auto reason = program->unavailable();
@@ -275,9 +293,43 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
         });
 }
 
+// http-api-twitch-setup-v1 §2 and §4, on Qt after the unit. Neither call waits for Twitch.
+api_negotiation::Reply
+TimerDispatcher::twitch_reply(twitch::SessionBinding actor,
+                              std::shared_ptr<twitch_setup::Application> pair) const {
+    if (!pair) {
+        const auto state = twitch.read ? twitch.read() : std::nullopt;
+        return state ? twitch_setup::project(*state) : public_reply::failure(503, "unavailable");
+    }
+    if (!twitch.enter)
+        return public_reply::failure(503, "unavailable");
+    const auto entered = twitch.enter(std::move(actor), std::move(pair));
+    if (const auto *refused = std::get_if<twitch_setup::Refused>(&entered))
+        return *refused == twitch_setup::Refused::conflict
+                   ? public_reply::failure(409, "conflict")
+                   : public_reply::failure(503, "unavailable");
+    return {200,
+            {public_reply::no_store, public_reply::json, public_reply::nosniff},
+            R"({"revision":")" + std::to_string(std::get<std::uint64_t>(entered)) + R"("})"};
+}
+
 void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     if (view.route != ah::RouteId::protected_route || !program || !file || !clock || !session_clock)
         return;
+    // First the route with a secret: each `handles` below copies the body and does not wipe it.
+    auto input = protected_post::decode_input(view.bytes);
+    if (input && input->command.route == twitch_enter_index) {
+        const auto wipe =
+            qScopeGuard([&body = input->body] { sodium_memzero(body.data(), body.size()); });
+        auto pair = std::make_shared<twitch_setup::Application>();
+        const auto refused = twitch_setup::decode(input->body, *pair);
+        if (refused)
+            return (void)handle.finish();
+        if (!policy || !policy->is_current(pin))
+            return (void)handle.finish(ah::OwnedReply{
+                protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
+        return read(std::move(handle), std::move(input->command), 0, std::move(pair));
+    }
     if (logout && logout->handles(view)) {
         // The service publishes once at startup. Check that same pin on Qt before forwarding.
         if (!policy || !policy->is_current(pin))
@@ -289,7 +341,7 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         return link_routes->execute(std::move(handle), view);
     std::optional<protected_route::Command> command;
     std::vector<std::byte> body;
-    if (auto input = protected_post::decode_input(view.bytes)) {
+    if (input) {
         if (input->command.route == trial_index) {
             std::uint32_t bits{};
             if (trial_body(input->body, bits))
@@ -307,7 +359,7 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         }
     } else if (auto get = protected_route::decode_command(view.bytes)) {
         if (get->route == progress_index || get->route == setup_index ||
-            get->route == provider_index)
+            get->route == provider_index || get->route == twitch_state_index)
             return read(std::move(handle), std::move(*get));
         if (get->route == std::uint32_t(tl::Route::state))
             command = std::move(*get);
@@ -588,9 +640,11 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
 
     std::vector<std::string_view> enabled;
     if (d.edge)
-        enabled = {progress_capability, tl::capability,           owner_setup_capability,
-                   login_capability,    setup_capability,         trial_capability,
-                   provider_capability, overlay_links::capability};
+        enabled = {progress_capability,    tl::capability,
+                   owner_setup_capability, login_capability,
+                   setup_capability,       trial_capability,
+                   provider_capability,    overlay_links::capability,
+                   twitch_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -600,8 +654,6 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     options.installation = bound.installation;
     options.public_routes = ah::compose_public_routes(
         std::get<api_negotiation::Profile>(std::move(profile)), overlay_assets::built());
-    if (d.edge) // answered 503 by the AUTH transport (http-api-login-v1 l.29-31)
-        options.public_routes.push_back({"POST", std::string(ar::reauthenticate_target)});
 
     i.policy = sh::compose_policy(i.lifetime, {1, d.edge ? d.edge->facts.installation : 1},
                                   i.readiness, i.readiness);
@@ -618,10 +670,12 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                      {std::string(progress_target), false},
                                      {std::string(setup_target), false},
                                      {std::string(provider_target), false},
-                                     {std::string(overlay_links::state_target), false}};
+                                     {std::string(overlay_links::state_target), false},
+                                     {std::string(twitch_state_target), false}};
         composition.posts = {{std::string(timer_start_target), false, nullptr},
                              {std::string(timer_pause_target), false, nullptr},
-                             {std::string(trial_target), false, check_trial}};
+                             {std::string(trial_target), false, check_trial},
+                             {std::string(twitch_enter_target), true, twitch_setup::check}};
         const auto logout_index =
             static_cast<std::uint32_t>(composition.base.commands.size() + composition.posts.size());
         composition.posts.push_back(logout_route::route());
@@ -697,6 +751,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     timer->program = &bound.program;
     timer->reader = i.reader.get();
     timer->providers = d.providers;
+    timer->twitch = d.twitch;
     timer->advertised = &i.advertised;
     timer->file = &bound.configuration;
     timer->session_clock = i.grant_clock.get();

@@ -209,14 +209,19 @@ class Api009aWireTests : public QObject {
         const std::vector<std::string> four{"api.milestone-progress.v1", "api.timer-lifecycle.v1",
                                             "api.owner-setup.v1",        "api.login.v1",
                                             "api.setup-status.v1",       "api.setup-trial.v1",
-                                            "api.provider-status.v1",    "api.overlay-links.v1"};
-        QCOMPARE(bytes_of(r.send(negotiate("/api/v1/negotiate", "api.v1", ""))),
-                 QByteArray::fromStdString(ok_json(
-                     R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-                     R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
-                     R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
-                     R"("api.provider-status.v1","api.overlay-links.v1"]})")));
+                                            "api.provider-status.v1",    "api.overlay-links.v1",
+                                            "api.twitch-setup.v1"};
+        QCOMPARE(
+            bytes_of(r.send(negotiate("/api/v1/negotiate", "api.v1", ""))),
+            QByteArray::fromStdString(ok_json(
+                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
+                R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
+                R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
+                R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1"]})")));
         QCOMPARE(r.serving->advertised(), four);
+        // http-api-login-v1 §1 (1573.5): not served until #1445, so an unknown path.
+        QCOMPARE(bytes_of(r.send(post("/api/v1/reauthenticate", "{}"))),
+                 QByteArray(fixed_400.data(), qsizetype(fixed_400.size())));
     }
     // D07 (284.2; overlay_assets.hpp D10): both tracked pages, without credentials, byte for
     // byte. The missing-page 503 stays API-004's (case-table-map.md).

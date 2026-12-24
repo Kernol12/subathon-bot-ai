@@ -8,8 +8,8 @@ specification v0.45 §10, AUTH-01/05/11/12 and decisions 973.1 and 973.3.
 This contract defines wire shapes and outcomes. It supplies no running endpoint.
 
 The MVP covers desktop local login and logout. Under #1303 l.15, 42, 44–45, browser
-cookie issuance and deletion, remembered sessions and fresh re-authentication
-return 503/unavailable. Their acceptance criteria stay in #973's after-MVP
+cookie issuance and deletion and remembered sessions return 503/unavailable, and fresh
+re-authentication is not served. Their acceptance criteria stay in #973's after-MVP
 hardening follow-up, including the owner decision on cookie output (1290.2).
 Twitch sign-in belongs to #977.
 
@@ -19,7 +19,7 @@ Twitch sign-in belongs to #977.
 | --- | --- | --- |
 | POST `/api/v1/login` | Public pre-session guard, `security: []`, trusted purpose `sign_in` | 200 LoginResult |
 | POST `/api/v1/logout` | Protected, DesktopAccountSession or BrowserAccountSession under [HTTP API v1](http-api-v1.md) (H) §4.1. Only desktop is enabled | 200 LogoutResult |
-| POST `/api/v1/reauthenticate` | Unavailable with or without a session | None |
+| POST `/api/v1/reauthenticate` | Not served until #1445 (1573.5) | None |
 
 H §§1, 4 and 6 apply. Advertise `api.login.v1` only after the desktop implementation
 is accepted and while enabled. Negotiation grants no authority. These routes have
@@ -27,8 +27,8 @@ no §5 operation ID, expected revision, stored result or retry guarantee.
 The trusted host selects the route and purpose (973.3 Q5, `api_host_auth.hpp:83`).
 
 Apply [Reference HTTP](reference-http-v1.md) (RH) §4 phases 1–3 first, in order.
-For re-authentication stop there and return 503/unavailable. There is no MVP
-body schema, dispatcher, session change or freshness signal for that route
+Until #1445 `/api/v1/reauthenticate` answers 400 like every unknown path. There is no
+MVP body schema, dispatcher, session change or freshness signal for that route
 (585.2 Q8, `session_lifecycle.hpp:63`). For login and logout run the bounded
 phase 4 scan and closed body checks of §2 before the route guard. No account
 lookup or effect precedes the guard.
@@ -143,7 +143,7 @@ cause is disclosed. Neither 409, 422 nor `outcome_unknown` is a family result.
 | Username fails U1 (directory read failure) | 503/unavailable | IE l.70–74, LA l.486–489 |
 | Busy permit, stopping, records full or allocation failure after scan, missing dispatcher, lifecycle or emitter, disabled capability | 503/unavailable | RB2 l.131–139, BF l.1063–1078, LA l.590–596 |
 | Changed facts at comparison, invalid stored data, unavailable service or clock, cancellation or unknown outcome | 503/unavailable when a reply is possible | RB l.255–261, LA l.590–596 |
-| Browser login or guarded cookie logout, remembered login, fresh re-authentication | 503/unavailable | #1303 l.15, 42, 44–45, 973.1, 973.3 Q3–Q4 |
+| Browser login or guarded cookie logout, remembered login | 503/unavailable | #1303 l.15, 42, 44–45, 973.1, 973.3 Q3–Q4 |
 | Logout with missing, malformed, duplicate, mixed, unknown, revoked or expired session credential, including repeated logout | 401/not_authorized | H §4.1 |
 | Logout Origin/CSRF failure | 403/not_authorized | H §4.1, ST l.412–415 |
 | Changed policy, unavailable crypto, supplier or writer, invalid stored facts, unknown revocation outcome | 503/unavailable when a reply is possible | H §4.1, ST l.426–428, LC l.593–596 |

@@ -221,6 +221,38 @@ if(SUBATHON_BUILD_API_978_HOST_TESTS)
     endforeach()
 endif()
 
+if(SUBATHON_BUILD_API_1573_HOST_TESTS)
+    set(target server_api_009a_host_twitch_setup)
+    add_executable(${target} twitch_setup_tests.cpp)
+    add_dependencies(${target} subathon_server)
+    set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+    # AUTOMOC does not look into the shared rig that twitch_setup_tests.cpp includes. A target of
+    # its own makes that moc, because in ${target} it would depend on its AUTOMOC and back.
+    qt_generate_moc("${CMAKE_CURRENT_SOURCE_DIR}/provider_status_tests.cpp"
+        "${CMAKE_CURRENT_BINARY_DIR}/shared_1573/provider_status_tests.moc")
+    # That call turns AUTOMOC off for the file in this directory; the api-978-host target needs it.
+    set_source_files_properties(provider_status_tests.cpp PROPERTIES SKIP_AUTOMOC OFF)
+    add_custom_target(${target}_moc
+        DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/shared_1573/provider_status_tests.moc")
+    add_dependencies(${target} ${target}_moc)
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src"
+        "${CMAKE_CURRENT_BINARY_DIR}/shared_1573")
+    target_compile_definitions(${target} PRIVATE
+        $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+        API_009A_KEY_PARENT="${CMAKE_CURRENT_BINARY_DIR}"
+        SETUP_EXAMPLES="${PROJECT_SOURCE_DIR}/schemas/http/api-v1/examples")
+    target_link_libraries(${target} PRIVATE Qt6::Network subathon_server_intake
+        subathon_clock_start_checkpoint subathon_keyed_recovery_store subathon_combined_permissions
+        $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+    subathon_target_options(${target})
+    foreach(row H11 H14 H15 H16 H17 H18 H19 H25 H26 H27 H28 H29 H30 H31)
+        add_test(NAME api-1573-host.${row} COMMAND ${target} ${row})
+        set_tests_properties(api-1573-host.${row} PROPERTIES
+            LABELS "api-1573-host;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()
+
 if(SUBATHON_BUILD_API_290_HOST_TESTS)
     set(target server_api_009a_host_setup_status)
     add_executable(${target} setup_status_tests.cpp)

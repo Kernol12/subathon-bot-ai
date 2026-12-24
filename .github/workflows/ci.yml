@@ -720,6 +720,7 @@ jobs:
           -DSUBATHON_BUILD_WRITER_PROFILE_889_TESTS=ON
           -DSUBATHON_BUILD_CONFIG_1417_TESTS=ON
           -DSUBATHON_BUILD_API_009A_2A_TESTS=ON
+          -DSUBATHON_BUILD_MANAGEMENT_1573_TESTS=ON
           -DSUBATHON_BUILD_API_009A_4A_TESTS=ON
           -DSUBATHON_BUILD_API_013_DEC_TESTS=ON
           -DSUBATHON_BUILD_API_013_REG_TESTS=ON
@@ -1209,6 +1210,8 @@ jobs:
           if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
               raise SystemExit("Unexpected Qt warning in API-009a-2a")
           PYTHON
+      - name: Run Twitch management owner check acceptance (#1573)
+        run: ctest --preset sqlite-reference-capture-debug -L '^management-1573$' --output-on-failure --no-tests=error
       - name: Run and verify durable contribution handover
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-4a$' --no-tests=error \
@@ -2577,6 +2580,7 @@ jobs:
             -DSUBATHON_BUILD_API_1331_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_1527_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_978_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_API_1573_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_290_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
@@ -2943,6 +2947,17 @@ jobs:
           count="$(run_provider_status -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 15 || { echo "Expected 15 provider status tests, found $count"; exit 1; }
           run_provider_status --no-tests=error --output-on-failure
+      - name: Run owner Twitch setup (#1573)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_twitch_setup() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-1573-host$' "$@"
+          }
+          count="$(run_twitch_setup -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 14 || { echo "Expected 14 Twitch setup tests, found $count"; exit 1; }
+          run_twitch_setup --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed
         # program (advertising, GET, Start, manual pause, bodies, credentials, permission and a

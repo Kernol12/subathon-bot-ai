@@ -1460,22 +1460,23 @@
     {
       "id": "AUTH-15",
       "status": "partial",
-      "tests": ["tests/qt/connector_lifecycle_tests.cpp", "tests/qt/rates_012/tests.cpp"],
+      "tests": ["tests/qt/connector_lifecycle_tests.cpp", "tests/qt/rates_012/tests.cpp",
+                "tests/qt/management_1573/management_tests.cpp", "tests/qt/api_009a_host/twitch_setup_tests.cpp"],
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/pull/723#issuecomment-7006329998",
         "https://github.com/Kernol12/subathon-bot-ai/pull/723#issuecomment-7006425713"
       ],
-      "scope": "Synthetic connector status covers installation-owned setup, account consent, exact configured callback, supported link guidance and a projection without credential values. RATES-012 covers installation-owned FX credential authority, revocation and exact guarded use through synthetic ports. Live provider composition remains separate."
+      "scope": "Synthetic connector status covers installation-owned setup, account consent, exact configured callback, supported link guidance and a projection without credential values. RATES-012 covers installation-owned FX credential authority, revocation and exact guarded use through synthetic ports. #1573 covers the owner entering the Twitch application from a client with a scripted Twitch. Live provider composition remains separate."
     },
     {
       "id": "INTEGRATION-01",
       "status": "partial",
-      "tests": ["tests/qt/connector_lifecycle_tests.cpp"],
+      "tests": ["tests/qt/connector_lifecycle_tests.cpp", "tests/qt/api_009a_host/twitch_setup_tests.cpp"],
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/pull/723#issuecomment-7006329998",
         "https://github.com/Kernol12/subathon-bot-ai/pull/723#issuecomment-7006425713"
       ],
-      "scope": "Synthetic connector status distinguishes installation setup, account consent, link capability and reconnect gaps for guided onboarding. Client onboarding and provider checks, including public Twitch client feasibility, remain separate."
+      "scope": "Synthetic connector status distinguishes installation setup, account consent, link capability and reconnect gaps for guided onboarding. #1573 covers entering the Twitch application and reading the setup over HTTP with a scripted Twitch. Client onboarding and provider checks, including public Twitch client feasibility, remain separate."
     },
     {
       "id": "DEV-01",

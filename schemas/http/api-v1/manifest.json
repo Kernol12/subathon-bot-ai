@@ -18,6 +18,26 @@
       "schema_pointer": "/components/schemas/ProviderStatus"
     },
     {
+      "path": "examples/twitch-application-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TwitchApplicationRequest"
+    },
+    {
+      "path": "examples/twitch-setup-accepted.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TwitchSetupAccepted"
+    },
+    {
+      "path": "examples/twitch-setup-empty.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TwitchSetup"
+    },
+    {
+      "path": "examples/twitch-setup-linked.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TwitchSetup"
+    },
+    {
       "path": "examples/negotiate-minimum.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/NegotiateRequest"
