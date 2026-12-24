@@ -889,6 +889,79 @@ class RateRequestTests final : public QObject {
         });
     }
 
+    // 1635.3. A late reply to request 10 can have an older receipt than the wait that 11 brought.
+    // Both ends are known in one epoch, and the later one holds.
+    void olderReceipt_data() { rows({"shorter", "unreadable", "longer"}); }
+    void olderReceipt() {
+        QFETCH(int, index);
+        row([this, index] {
+            const char *const late[]{"1", "soon", "300"};
+            const char *const kept[]{"relative=11/120000@E:60000 day=17",
+                                     "hourly=11/3600000@E:60000 day=17",
+                                     "relative=10/300000@E:0 day=17"};
+            const Ms ends[]{180'000, 3'660'000, 300'000};
+            World w(fresh_, counted());
+            w.leave();
+            same(restore(w), "accepted");
+            same(w.day(day18), "accepted 11");
+            w.now.tick->ms = minute;
+            same(w.settle(1, frame(429, {index == 1 ? "soon" : "120"})),
+                 "rejected provider_wait 11");
+            same(w.day(day17), held);
+            w.now.tick->ms = 0;
+            same(w.settle(0, frame(429, {late[index]})),
+                 index == 2 ? "accepted 10" : "unchanged 10");
+            same(w.kept(), kept[index]);
+            w.now.tick->ms = ends[index] - 1;
+            same(w.wake(), held);
+            w.now.tick->ms = ends[index];
+            same(w.wake(), "accepted 12");
+        });
+    }
+    // An earlier tick of the same epoch neither ends a wait nor starts it again.
+    void earlierTick() {
+        row([this] {
+            auto seed = counted();
+            seed.waits.relative = {9, {10 * minute, Tick{"E", 5 * minute}}};
+            World w(fresh_, seed);
+            w.now.tick->ms = 4 * minute;
+            same(w.day(day19), held);
+            same(w.kept(), "relative=9/600000@E:300000 day=19");
+            w.now.tick->ms = 899'999;
+            same(w.wake(), held);
+            w.now.tick->ms = 900'000;
+            same(w.wake(), "accepted 10");
+        });
+    }
+    // A clock that changes between the commit and the send. The day waits again.
+    void beforeSend_data() { rows({"no-utc", "the-day-itself", "through-wake", "hourly-proof"}); }
+    void beforeSend() {
+        QFETCH(int, index);
+        row([this, index] {
+            const Tick then{"E", hour};
+            const Clock later[]{{{}, then},
+                                {start - 48 * hour, then},
+                                {start - 48 * hour, then},
+                                {start, Tick{"N", 0}}};
+            auto seed = counted();
+            if (index == 2)
+                seed.pending = {queued(day19)};
+            if (index == 3)
+                seed.waits.unreadable = {9, {hour, Tick{"E", 0}}};
+            World w(fresh_, seed);
+            w.now.tick = then;
+            w.right = [&](Action, const Ref &) {
+                if (w.last.value && w.counts() == "7/3/1")
+                    w.now = later[index];
+                return true;
+            };
+            same(index == 2 ? w.wake() : w.day(day19),
+                 index == 3 ? "held provider_wait 10" : "held clock_unknown 10");
+            check(w.counts() == "7/2/0" && w.sent.empty() && w.state().pending.size() == 1,
+                  "Not sent, and the day still waits");
+        });
+    }
+
     // After an unreadable time: one attempt per full hour over both kinds of requests, until one
     // succeeds. The store always holds the full hour from its start.
     void hourly_data() { rows({"failure", "restart", "edit", "later-wait", "success", "late"}); }
@@ -1280,6 +1353,42 @@ class RateRequestTests final : public QObject {
                       eligible(Tick{"E", 7 * minute - 1}) == false &&
                       eligible(Tick{"E", 7 * minute}) == true,
                   "Unknown, held and eligible");
+        });
+    }
+    // The store accepts queued days that do not match the current choice, and saved answers that
+    // this owner never gives. Neither is used.
+    void unusable_data() { rows({"only-usd", "older-configuration", "joined", "cadence"}); }
+    void unusable() {
+        QFETCH(int, index);
+        row([this, index] {
+            const bool queue = index < 2;
+            auto seed = counted();
+            if (queue)
+                seed.pending = {queued(day19)};
+            if (index == 0)
+                seed.pending[0].quotes = {"USD"};
+            if (index == 1)
+                seed.configuration = 2;
+            World w(fresh_, seed);
+            const auto c = w.command();
+            if (!queue) {
+                w.now.utc.reset();
+                same(w.day(day19, c), "held clock_unknown");
+                auto s = w.state();
+                const auto expected = s.revision++;
+                s.last_work = {"other", expected, "other", {}};
+                s.last_intent->decision = {Disposition::joined, Reason::none, 9, {}};
+                if (index == 3)
+                    s.last_intent->decision = {Disposition::rejected, Reason::cadence, {}, {}};
+                w.in([&](const auto &session) {
+                    (void)save_state(session, "I", ecb_versions, expected, s);
+                });
+            }
+            const auto before = w.image();
+            if (queue)
+                same(w.wake(), "rejected corrupt");
+            same(w.day(day19, c), "rejected corrupt");
+            check(w.counts() == "7/2/0" && w.image() == before && w.sent.empty(), "As before");
         });
     }
 };
