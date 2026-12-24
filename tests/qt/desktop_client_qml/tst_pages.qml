@@ -18,6 +18,8 @@ TestCase {
         en: {Timer: "Timer", Milestones: "Milestones", Connections: "Connections", Links: "Overlay links", Server: "Server"},
         de: {Timer: "Timer", Milestones: "Meilensteine", Connections: "Verbindungen", Links: "Overlay-Links", Server: "Server"}})
     readonly property var pages: Object.keys(titles.en)
+    // The Tab stops of every page.
+    readonly property var always: pages.map(page => "menu" + page).concat("appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice")
 
     function cleanup() {
         win = null
@@ -104,9 +106,8 @@ TestCase {
             keyClick(Qt.Key_Tab)
         verify(item(name).activeFocus, "reached by Tab: " + name)
     }
-    // Every Tab stop once, from the first entry of the menu on.
-    function stops() {
-        const found = []
+    // Every Tab stop once, from the first entry of the menu on: their names, in `found` the items.
+    function stops(found = []) {
         shown("menuTimer").forceActiveFocus(Qt.TabFocusReason)
         while (found.length < 60 && win.activeFocusItem !== found[0]) {
             found.push(win.activeFocusItem)
@@ -189,7 +190,6 @@ TestCase {
             verify(entry.activeFocus, "focus on the entry")
             view().contentY = page === "Connections" ? 300 : 0
         }
-        const always = pages.map(page => "menu" + page).concat("appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice")
         compare(stops(), always.concat("timerResume"))
         go("Milestones")
         compare(stops(), always)
@@ -332,9 +332,10 @@ TestCase {
                 drawn = drawn.concat(seen.drawn)
             }
             compare(texts().filter(text => !drawn.includes(text) && !/^\d+:\d\d:\d\d$/.test(text)), [], page + ": every text was drawn")
-            const reached = stops(), commands = labels(view().contentItem).filter(label => label instanceof TextEdit)
+            const walked = [], reached = stops(walked), commands = labels(view().contentItem).filter(label => label instanceof TextEdit)
             verify(reached.length >= 9)
-            compare(parts[page].concat(commands.map(line => line.text)).filter(stop => !reached.includes(stop)), [], page + ": Tab stops")
+            compare(always.concat(parts[page]).filter(stop => !reached.includes(stop)), [], page + ": Tab stops")
+            compare(commands.filter(line => !walked.includes(line)).map(line => line.text), [], page + ": lines")
             for (const [width, height] of [[1080, 700], [940, 600]]) {
                 win.width = width
                 win.height = height

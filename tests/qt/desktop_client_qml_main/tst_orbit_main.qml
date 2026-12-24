@@ -818,13 +818,16 @@ TestCase {
         settle()
         verify(texts().includes("Reconnecting") && hidden("retry"))
         frame("loss-reconnecting", null)
-        // One deadline for the three facts.
-        const end = Date.now() + 5000, over = check => tryVerify(check, Math.max(0, end - Date.now()), "within five seconds")
+        // One deadline for the three facts. Without a rest tryVerify would wait its own five seconds.
+        const end = Date.now() + 5000
+        const rest = () => { const left = end - Date.now(); verify(left > 0, "five seconds are over"); return left }
+        const over = check => tryVerify(check, rest(), "within five seconds")
         over(() => !time.visible)
         go("Connections")
         over(() => !services().includes("Connected"))
         go("Milestones")
         over(() => shown("milestonePanel") && hidden("milestoneBar"))
+        console.info("test_I_loss, left of the five seconds:", rest(), "ms")
         settle()
         verify(!everywhere().some(text => /%$/.test(text) || text === "Connected"), "no false health")
         const notices = ["Timer unavailable.", "Milestone progress unavailable.", "Provider status is temporarily unavailable."]
