@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// #1652 (http-api-streamelements-setup-v1): the owner enters or replaces the StreamElements token
+// from a client. The routes are in host.cpp, the stored record and the revision in consoles.cpp.
+#include "auth_json_scan.hpp"
+#include "milestone_read.hpp"
+#include <array>
+#include <functional>
+#include <optional>
+#include <span>
+
+namespace subathon::server::program::streamelements_setup {
+inline constexpr std::string_view capability = "api.streamelements-setup.v1";
+inline constexpr std::string_view state_target = "/api/v1/providers/streamelements/setup";
+inline constexpr std::string_view token_target = "/api/v1/providers/streamelements/token";
+
+// The decoded body. Fixed storage behind one owner, so no move leaves a copy of the token behind.
+struct Request {
+    std::uint64_t expected_revision{};
+    std::array<unsigned char, 2048> token{};
+    std::size_t token_size{};
+    Request() = default;
+    Request(const Request &) = delete;
+    Request &operator=(const Request &) = delete;
+    ~Request(); // wipes the token
+};
+// The closed body of the POST (§2). `check` is the transport's check on its IO owner. The Host
+// decodes the same body again on Qt.
+using Checked = std::optional<auth_body::BodyCause>;
+Checked decode(std::span<const std::byte> body, Request &out) noexcept;
+Checked check(std::span<const std::byte> body) noexcept;
+
+enum class Token { none, stored, unreadable, unknown };
+struct State {
+    bool configured{};
+    std::uint64_t revision{1};
+    Token token{Token::unknown};
+};
+// The 200 body of the state read (§4).
+api_negotiation::Reply project(const State &);
+
+enum class Entry { unavailable, sign_in, conflict, staged };
+// Qt only. An empty port, or one that answers unavailable, gives 503.
+struct Ports {
+    std::function<std::optional<State>()> read;
+    // Inside the writer unit of the authorized owner: readiness, revision, then the write.
+    std::function<Entry(const SqliteWorkSession &, const Request &)> stage;
+    // After the acknowledged commit of a staged write, before its reply.
+    std::function<void()> stored;
+};
+// `entry` counts only with `access` permit.
+struct Outcome {
+    milestone::Access access{};
+    Entry entry{};
+};
+// The checks of one POST in the order of §2, inside its unit. The caller commits.
+Outcome enter(bool pinned, const SqliteWorkSession &, const SessionLookupRequest &,
+              CurrentSessionClock &, const Ports &, const Request &);
+} // namespace subathon::server::program::streamelements_setup

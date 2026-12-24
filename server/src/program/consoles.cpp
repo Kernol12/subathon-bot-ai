@@ -3,6 +3,7 @@
 #include "management_authority.hpp"
 #include "provider_status.hpp"
 #include "streamelements_console.hpp"
+#include "streamelements_setup.hpp"
 #include "twitch_console.hpp"
 #include "twitch_setup.hpp"
 #include "writer_profile.hpp"
@@ -622,6 +623,7 @@ twitch_setup::Ports ProviderConsoles::setup() {
                 return s->enter(std::move(session), std::move(request));
             }};
 }
+streamelements_setup::Ports ProviderConsoles::token_setup() { return {}; }
 void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }
 
 std::variant<Inert, std::optional<int>> provider_client(const QStringList &args, int fd,

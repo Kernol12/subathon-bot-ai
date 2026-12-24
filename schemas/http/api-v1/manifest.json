@@ -18,6 +18,26 @@
       "schema_pointer": "/components/schemas/ProviderStatus"
     },
     {
+      "path": "examples/streamelements-token-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/StreamElementsTokenRequest"
+    },
+    {
+      "path": "examples/streamelements-token-stored.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/StreamElementsTokenStored"
+    },
+    {
+      "path": "examples/streamelements-setup-none.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/StreamElementsSetup"
+    },
+    {
+      "path": "examples/streamelements-setup-stored.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/StreamElementsSetup"
+    },
+    {
       "path": "examples/twitch-application-request.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/TwitchApplicationRequest"

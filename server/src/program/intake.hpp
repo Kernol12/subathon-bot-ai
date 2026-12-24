@@ -368,6 +368,9 @@ struct Snapshot;
 namespace twitch_setup {
 struct Ports;
 }
+namespace streamelements_setup {
+struct Ports;
+}
 class ProviderConsoles final {
   public:
     ProviderConsoles(const Program::Bound &, ProviderIO,
@@ -376,8 +379,9 @@ class ProviderConsoles final {
     void listen(const QStringList &arguments, std::function<void(ConsoleReport)>);
     ConsoleReport status() const;
     provider::Snapshot providers() const;
-    // Qt only (#1573). The ports are valid while this object lives.
+    // Qt only (#1573, #1652). The ports are valid while this object lives.
     twitch_setup::Ports setup();
+    streamelements_setup::Ports token_setup();
     void stop(Intake::Drained);
 
   private:

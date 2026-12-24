@@ -34,6 +34,7 @@
 #include "program.hpp"
 #include "provider_status.hpp"
 #include "session_policy.hpp"
+#include "streamelements_setup.hpp"
 #include "twitch_setup.hpp"
 
 #include <QString>
@@ -66,6 +67,7 @@ struct Deployment {
     // Qt only, bound before consoles start.
     provider::Reader providers{};
     twitch_setup::Ports twitch{};
+    streamelements_setup::Ports streamelements{};
 };
 // Named reasons (no secret): "" (serving with edge), "auth.unavailable" (no edge),
 // "auth.budget_unavailable" (budget registration refused), "host.invalid_options",

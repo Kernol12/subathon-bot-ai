@@ -1,8 +1,8 @@
-# HTTP API — v1, revision 16
+# HTTP API — v1, revision 17
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
-Revision 15 (#1573) adds Twitch setup in §§4.1, 6 and 8. Revision 16 (#1657) adds the Twitch
-link to it in §§4 and 8. See git history for earlier revisions.
+Revision 16 (#1657) adds the Twitch link in §§4 and 8. Revision 17 (#1652) adds StreamElements
+setup in §§4, 6 and 8. See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -108,7 +108,7 @@ Failures use the closed CommonFailure body (≤1024 UTF-8 bytes), restricted per
 | 413, 431 | ResourceLimitFailure | resource_limit | Body, JSON or header bounds |
 | 422 | UnsupportedCapabilityFailure | unsupported_capability | Required capability unknown or not enabled |
 | 503 (negotiate, reads, owner setup, login, logout, re-authentication) | UnavailableFailure | unavailable | Unknown ingress, policy, readiness or output ability; every owner setup refusal (974.1 Q2); a cut login, logout or re-authentication part (#973) |
-| 503 (command) | CommandUnavailableFailure | unavailable, outcome_unknown | Command not served, or its outcome is not known. [Twitch setup](http-api-twitch-setup-v1.md) §2 sends only unavailable and has no `operation_id` |
+| 503 (command) | CommandUnavailableFailure | unavailable, outcome_unknown | Command not served, or its outcome is not known. [Twitch setup](http-api-twitch-setup-v1.md) §2 and [StreamElements setup](http-api-streamelements-setup-v1.md) §3 send only unavailable and have no `operation_id` |
 
 No failure body carries a message, request echo, path, credential, supporter field
 or stack trace. Clients map codes to localized labels. Failure order before routing
@@ -214,6 +214,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.provider-status.v1` | Provider status, [http-api-provider-status-v1](http-api-provider-status-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.overlay-links.v1` | Overlay links, [http-api-overlay-links-v1](http-api-overlay-links-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.twitch-setup.v1` | Twitch setup, [http-api-twitch-setup-v1](http-api-twitch-setup-v1.md) | Registered, advertised only with the verified edge when enabled |
+| `api.streamelements-setup.v1` | StreamElements setup, [http-api-streamelements-setup-v1](http-api-streamelements-setup-v1.md) | Registered, advertised only with the verified edge when enabled |
 
 Supported combinations:
 
@@ -280,7 +281,7 @@ and imports §§1–6 unchanged.
 | Recovery and ownership transfer | §10 | [#975](https://github.com/Kernol12/subathon-bot-ai/issues/975) | [guarded-enrollment-recovery](guarded-enrollment-recovery-v1.md); partly: ownership transfer depends on open #255 | after-mvp |
 | Sessions, roles, delegation, audit | §10 | [#976](https://github.com/Kernol12/subathon-bot-ai/issues/976) | [session-lifecycle](session-lifecycle-v1.md), [effective-permissions-api](effective-permissions-api-v1.md) | after-mvp |
 | Twitch authorization flows | §10, §14 | [#977](https://github.com/Kernol12/subathon-bot-ai/issues/977), [#1573](https://github.com/Kernol12/subathon-bot-ai/issues/1573), [#1657](https://github.com/Kernol12/subathon-bot-ai/issues/1657), [http-api-twitch-setup-v1](http-api-twitch-setup-v1.md) | [Twitch authorization](twitch-authorization-state-v1.md); partly: a callback route, the bot account and disconnecting remain open | mvp |
-| Twitch and StreamElements status | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), [http-api-provider-status-v1](http-api-provider-status-v1.md) | [Setup access](http-api-setup-status-v1.md). Twitch credential entry and linking are in [Twitch setup](http-api-twitch-setup-v1.md). StreamElements entry, removal and recovery reset over HTTP remain open | mvp |
+| Twitch and StreamElements status | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), [http-api-provider-status-v1](http-api-provider-status-v1.md) | [Setup access](http-api-setup-status-v1.md). Twitch credential entry and linking are in [Twitch setup](http-api-twitch-setup-v1.md). Token entry is in [StreamElements setup](http-api-streamelements-setup-v1.md) ([#1652](https://github.com/Kernol12/subathon-bot-ai/issues/1652)). Removal and recovery reset over HTTP remain open | mvp |
 | Other five integrations' setup, credentials, health | §10, §14 | [#979](https://github.com/Kernol12/subathon-bot-ai/issues/979) | None merged | after-mvp |
 | Milestone progress read | §8, §10 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980), [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | [milestone-progression-api](milestone-progression-api-v1.md); the server file (#1305) | mvp |
 | Review, reversals, rules, modifiers, milestone editing | §3, §5–§8 | [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly: the integrated path depends on open #294 | after-mvp |
