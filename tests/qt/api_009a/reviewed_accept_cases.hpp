@@ -333,6 +333,7 @@ inline void conflicts(const std::function<void(Accept &)> &change) {
         x.use(rc::DecisionRequest(x.q));
         x.refuse(D::conflict);
         x.use(first);
+        require(x.r.judged && x.same(*x.r.judged), "asked for the stored Accept");
     });
 }
 inline void deniedRepeat(C step) {

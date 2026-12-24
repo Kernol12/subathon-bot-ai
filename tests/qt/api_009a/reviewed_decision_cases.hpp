@@ -282,6 +282,7 @@ inline void conflict(const Edit &change) {
         x.use(rc::DecisionRequest(x.q));
         x.refuse(D::conflict);
         x.use(first);
+        require(x.r.judged && x.same(*x.r.judged), "asked for the stored record");
     });
 }
 inline void final(const Edit &event, const QByteArray &file = goals()) {
@@ -512,6 +513,41 @@ inline void cell(bool request, const std::function<void(QByteArray &)> &change) 
         });
     });
 }
+// The last character of one stored text is cut off, in every column that has the text. Its length
+// and all other bytes stay. The control reads the same record, with one real hold, before it.
+inline void incomplete(const std::function<QByteArray(Rig &)> &stored,
+                       const std::vector<const char *> &columns, int times = 1) {
+    Rig x;
+    Hold hold(x.c);
+    const auto holds = hold.version("v1");
+    x.consent();
+    x.reject({}, holds);
+    x.repeat();
+    const auto text = stored(x);
+    const auto old = field(text).repeated(times),
+               cut = field(text.chopped(1) + '\xC3').repeated(times);
+    for (const QString column : columns) {
+        const QString table =
+            column == "manifest" ? "subathon_review_work" : "subathon_review_entries";
+        auto bytes = x.c.r.inspect("SELECT " + column + " FROM " + table)[0][0].toByteArray();
+        require(bytes.count(old) == 1, "one stored place");
+        bytes.replace(old, cut);
+        x.r.change("UPDATE " + table + " SET " + column + "=X'" + bytes.toHex() + "'");
+    }
+    x.refuse(D::unavailable, admission);
+}
+// Further entries of the rejected contribution, each under a key of its own.
+inline void others(Rig &x, int count, const QString &status, const QString &kind) {
+    for (int i = 0; i < count; ++i) {
+        const QString key = "X'" + num(quint64('x' + i), 1).toHex() + "'";
+        x.r.change("INSERT INTO subathon_review_work SELECT installation_ref,work_scope," + key +
+                   ",manifest,entry_count,next_ordinal FROM subathon_review_work "
+                   "WHERE length(work_ref)>1");
+        x.r.change("INSERT INTO subathon_review_entries SELECT installation_ref,work_scope," + key +
+                   ",ordinal," + status + ",contribution_id,receipt_id," + kind +
+                   ",outcome,NULL,NULL FROM subathon_review_entries WHERE length(work_ref)>1");
+    }
+}
 
 // L2. Nothing is read for a malformed request, nothing after admission is disclosed otherwise.
 inline void hidden(const Edit &change, const Checks &checks = admission) {
@@ -527,6 +563,34 @@ inline void malformed(const std::function<void(rc::DecisionRequest &)> &change) 
             x.r.q.account = x.q.account;
         },
         {});
+}
+// The proof names the same installation, so only the text check can refuse before admission.
+inline void installed(const std::string &name, const Checks &checks = {}) {
+    Rig x;
+    x.q.account.installation_ref = name;
+    auto proof = StartRig::lookup('B');
+    proof.installation_ref = name;
+    const auto image = x.c.r.image();
+    const auto n = x.r.changes();
+    x.r.checks.clear();
+    const auto a = x.c.rules->decide_review(x.q, proof, &x.r);
+    require(a.status == D::unavailable && !a.stored && !a.details && x.r.checks == checks,
+            "refused at the documented step");
+    require(a.transaction == (checks.empty() ? Tx::not_started : Tx::rolled_back) &&
+                x.c.r.image() == image && x.r.changes() == n,
+            "no write");
+    x.pending();
+}
+// A text of `size` bytes that ends in one whole character of two bytes.
+inline std::string whole(std::size_t size, char fill) {
+    return std::string(size - 2, fill) + "\xC3\xA9";
+}
+// The longest request that the format holds is decided and repeats.
+inline void longest(const Edit &change) {
+    Rig x;
+    change(x);
+    x.reject();
+    x.repeat();
 }
 inline void live() {
     Credit c;
@@ -553,14 +617,17 @@ inline void busy() {
 }
 
 // Q. An interruption with its normal rollback, then the same key again after the restart.
-inline void interrupted(Step step, bool lost = false) {
+// `wrote` rows were changed before it.
+inline void interrupted(Step step, bool lost = false, qint64 wrote = 0) {
     Rig x;
     x.extra().interrupt = step;
     if (lost)
         x.lose(Fault::lose_next_rollback_ack);
     else {
         const auto image = x.c.r.image();
+        const auto n = x.r.changes();
         const auto a = x.decide(D::write_failed);
+        require(x.r.changes() == n + wrote, "interrupted after exactly these writes");
         require(a.transaction == Tx::rolled_back && x.c.r.image() == image, "known rollback");
         x.reopen();
     }
@@ -749,6 +816,21 @@ inline const std::vector<Row> rows = [] {
     outcome("L_outcome_long", [](auto &v) { v += '\0'; });
     outcome("L_outcome_large", [](auto &v) { v.resize(61440, '\0'); });
     outcome("L_outcome_decision", [](auto &v) { v.replace("d1", "d2"); });
+    row("L_reason_cut", [] { incomplete([](Rig &) { return "not eligible"; }, {"manifest"}); });
+    // Principal and actor stand side by side.
+    row("L_principal_cut", [] { incomplete([](Rig &) { return "B"; }, {"manifest"}, 2); });
+    row("L_decision_cut", [] { incomplete([](Rig &) { return "d1"; }, {"manifest", "outcome"}); });
+    row("L_token_cut", [] {
+        incomplete([](Rig &x) { return QByteArray::fromStdString(x.c.head().token); }, {"outcome"});
+    });
+    row("L_hold_cut", [] { incomplete([](Rig &) { return "v1"; }, {"outcome"}); });
+    row("L_undecided", [] {
+        Rig x;
+        x.reject();
+        others(x, 2, "5", "NULL");
+        x.repeat();
+    });
+    row("L_other_kinds", [] { broken([](Rig &x) { others(x, 3, "2", "3"); }); });
 
     row("L2_busy", busy);
     row("L2_live", live);
@@ -777,12 +859,33 @@ inline const std::vector<Row> rows = [] {
     invalid("L2_entry_large", [](auto &q) { q.reason = std::string(61440, 'r'); });
     // Principal and actor alone exceed the 4096 bytes up to the count.
     invalid("L2_envelope_large", [](auto &q) { q.account.principal_ref = std::string(2100, 'B'); });
+    // Bytes: 51 + installation + work_ref + 2 * principal <= 4096.
+    // 75 + decision_ref + reason <= 61440.
+    row("L2_key_whole", [] { longest([](Rig &x) { x.consent(whole(226, 'k')); }); });
+    invalid("L2_key_cut", [](auto &q) { q.work_ref = std::string(225, 'k') + '\xC3'; });
+    row("L2_decision_max", [] { longest([](Rig &x) { x.q.decision_ref = whole(4096, 'd'); }); });
+    invalid("L2_decision_long", [](auto &q) { q.decision_ref = whole(4097, 'd'); });
+    invalid("L2_decision_cut", [](auto &q) { q.decision_ref = "d\xE2\x82"; });
+    row("L2_reason_max", [] { longest([](Rig &x) { x.q.reason = whole(61363, 'r'); }); });
+    invalid("L2_reason_long", [](auto &q) { q.reason = whole(61364, 'r'); });
+    invalid("L2_reason_cut", [](auto &q) { q.reason = "not eligible \xF0\x9F\x98"; });
+    row("L2_principal_max", [] {
+        longest([](Rig &x) {
+            x.r.q.account.principal_ref = whole(2021, 'B');
+            x.consent();
+        });
+    });
+    invalid("L2_principal_long", [](auto &q) { q.account.principal_ref = whole(2022, 'B'); });
+    invalid("L2_principal_cut", [](auto &q) { q.account.principal_ref = "B\xC3"; });
+    row("L2_installation_max", [] { installed(whole(4041, 'I'), admission); });
+    row("L2_installation_long", [] { installed(whole(4042, 'I')); });
+    row("L2_installation_cut", [] { installed("I\xC3"); });
 
-    row("Q_consent", [] { interrupted(Step::consent); });
-    row("Q_patch", [] { interrupted(Step::patch); });
-    row("Q_work", [] { interrupted(Step::work); });
-    row("Q_entry", [] { interrupted(Step::entry); });
-    row("Q_cursor", [] { interrupted(Step::cursor); });
+    row("Q_consent", [] { interrupted(Step::consent, false, 0); });
+    row("Q_patch", [] { interrupted(Step::patch, false, 1); });
+    row("Q_work", [] { interrupted(Step::work, false, 2); });
+    row("Q_entry", [] { interrupted(Step::entry, false, 3); });
+    row("Q_cursor", [] { interrupted(Step::cursor, false, 4); });
     row("Q_rollback_ack", [] { interrupted(Step::patch, true); });
     row("Q_reply", [] { durable(false); });
     row("Q_commit_ack", [] { durable(true); });
