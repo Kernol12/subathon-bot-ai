@@ -181,16 +181,28 @@ std::vector<std::string> chain_roots(const SqliteWorkSession &session,
     return out;
 }
 
-std::vector<std::string> unreviewed_roots(const SqliteWorkSession &session,
-                                          const std::string &installation) {
+std::vector<std::string> stored_roots(const SqliteWorkSession &session,
+                                      const std::string &installation) {
+    std::vector<std::string> out;
+    for (const auto &r :
+         session.execute({"SELECT root_ref FROM main.subathon_rule_chain_roots WHERE "
+                          "installation_ref=? ORDER BY root_ref",
+                          {bytes(installation)}}))
+        out.push_back(text(r[0]));
+    return out;
+}
+
+std::vector<ListedRoot> unreviewed_roots(const SqliteWorkSession &session,
+                                         const std::string &installation) {
     const auto key = bytes(installation);
     // One row per root: its receipt only without a roots row and if every attempt names it.
     const auto roots = session.execute(
         {"SELECT root_ref,CASE WHEN max(rooted)=0 AND count(receipt_id)=count(*) AND "
-         "min(receipt_id)=max(receipt_id) THEN min(receipt_id) END FROM (SELECT root_ref,1 AS "
-         "rooted,NULL AS receipt_id FROM main.subathon_rule_chain_roots WHERE installation_ref=? "
-         "UNION ALL SELECT root_ref,0,receipt_id FROM main.subathon_rule_chain_attempts WHERE "
-         "installation_ref=?) GROUP BY root_ref ORDER BY root_ref",
+         "min(receipt_id)=max(receipt_id) THEN min(receipt_id) END,max(rooted) FROM (SELECT "
+         "root_ref,1 AS rooted,NULL AS receipt_id FROM main.subathon_rule_chain_roots WHERE "
+         "installation_ref=? UNION ALL SELECT root_ref,0,receipt_id FROM "
+         "main.subathon_rule_chain_attempts WHERE installation_ref=?) GROUP BY root_ref ORDER BY "
+         "root_ref",
          {key, key}});
     const auto intake = [](const SqlRow &r) {
         return !r[1].isNull() && text(r[0]) == rule_intake::root(receipt(r[1]));
@@ -205,10 +217,10 @@ std::vector<std::string> unreviewed_roots(const SqliteWorkSession &session,
                   "(SELECT root_ref FROM main.subathon_rule_chain_roots WHERE installation_ref=?))",
                   {key, key, key}}))
             reviewed.insert(r[0].toByteArray());
-    std::vector<std::string> out;
+    std::vector<ListedRoot> out;
     for (const auto &r : roots)
         if (!intake(r) || !reviewed.contains(r[1].toByteArray()))
-            out.push_back(text(r[0]));
+            out.push_back({text(r[0]), r[2].toInt() == 1});
     return out;
 }
 

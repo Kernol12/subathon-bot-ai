@@ -962,7 +962,9 @@ ChainRefusal RuleChainHost::start() {
                     refusal = ChainRefusal::unsupported_version;
                 } else {
                     st.marker_hold = store::uncleared_marker(session);
-                    for (const auto &root : store::unreviewed_roots(session, st.installation)) {
+                    // Without a roots row there is no chain to open (select_chain) and no `_ends`
+                    // row, so first attempts are not read here. Only pending intakes run them.
+                    for (const auto &root : store::stored_roots(session, st.installation)) {
                         const auto stored = store::read_chain(session, {st.installation, root});
                         if (terminal(st.ports.milestones, session, stored) ||
                             has_open_attempt(stored))
@@ -2221,6 +2223,16 @@ std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
     }
     const auto attempt = open_attempt_of(stored);
     if (!stored.root) {
+        // An intake root names the one receipt of its attempts. Any other or missing receipt is
+        // damage: closing such an attempt could release another live event (1611.5). The item
+        // names the root and offers nothing.
+        if (key.root.starts_with("rule-intake:") &&
+            std::ranges::any_of(stored.attempts, [&](const auto &a) {
+                return !a.receipt || rule_intake::root(*a.receipt) != key.root;
+            }))
+            return HeldItem{
+                std::nullopt, std::nullopt, HoldReason::history_unavailable,  {}, key.root,
+                {},           std::nullopt, ChainRefusal::history_unavailable};
         if (attempt)
             return HeldItem{std::nullopt,    attempt->receipt,  HoldReason::first_unit,
                             {Offer::resume}, attempt->unit,     {},
@@ -2297,8 +2309,8 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
     return read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<HeldItem> out;
         MarkerRead marker(s);
-        for (const auto &root : store::unreviewed_roots(s, st.installation))
-            if (auto item = chain_item(st, s, {st.installation, root}, marker))
+        for (const auto &listed : store::unreviewed_roots(s, st.installation))
+            if (auto item = chain_item(st, s, {st.installation, listed.root}, marker))
                 out.push_back(std::move(*item));
         if (!st.ports.actions.undispatched(s)) // [78]: dispatch is held.
             out.push_back({std::nullopt,
@@ -2384,9 +2396,9 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
             if (const auto now = strict_item(st, s, *item.chain, marker); now && now->chain)
                 take(*now, *item.chain);
         } else if (item.receipt) {
-            for (const auto &root : store::unreviewed_roots(s, st.installation)) {
-                const chain::ChainKey key{st.installation, root};
-                if (store::read_chain(s, key).root)
+            for (const auto &listed : store::unreviewed_roots(s, st.installation)) {
+                const chain::ChainKey key{st.installation, listed.root};
+                if (listed.stored)
                     continue; // A first unit has no roots row; rooted chains are not classified.
                 if (const auto now = strict_item(st, s, key, marker);
                     now && !now->chain && now->receipt == item.receipt) {
