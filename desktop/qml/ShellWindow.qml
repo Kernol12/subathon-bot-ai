@@ -12,6 +12,7 @@ Window {
     property var milestoneView: null
     property var guidedSetup: null
     property var providerStatus: null
+    property var overlayLinks: null
     property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
 
@@ -91,7 +92,8 @@ Window {
 
     // Positions everything now; a Column otherwise waits for the next frame.
     function arrange() {
-        for (const part of [setup, setupCard, timer, milestones, milestoneCard, dashboard, providers, providerCard, panels])
+        for (const part of [setup, setupCard, timer, milestones, milestoneCard, dashboard, providers, providerCard,
+                            links, linkCard, panels])
             part.forceLayout()
     }
 
@@ -408,6 +410,19 @@ Window {
                     width: parent.width
                     id: providers
                     status: window.providerStatus
+                }
+            }
+            OrbitCard {
+                id: linkCard
+                visible: access.signedIn && links.offered
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                side: 24
+                rim: 28
+                OverlayLinksView {
+                    id: links
+                    width: parent.width
+                    links: window.overlayLinks
                 }
             }
         }
