@@ -48,10 +48,11 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     add_test(NAME desktop-client.quick-main.suite COMMAND desktop_client_quick)
     set_tests_properties(desktop-client.quick.suite desktop-client.quick-main.suite PROPERTIES
         LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 120)
-    set_tests_properties(desktop-client.models.suite desktop-client.quick.suite PROPERTIES
+    set_tests_properties(desktop-client.models.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # Named although it is the program's default: a value from outside must not choose another.
     set_tests_properties(desktop-client.quick.suite PROPERTIES
-        ENVIRONMENT_MODIFICATION "SUBATHON_QUICK_TEST_FOLDER=unset:")
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml")
     set_tests_properties(desktop-client.quick-main.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_main")
 
