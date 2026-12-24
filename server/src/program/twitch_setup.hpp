@@ -16,6 +16,16 @@ struct Command {
     bool running{};
     std::optional<twitch::Refusal> refusal{};
 };
+// Twitch's address of a waiting attempt and the session that may see it. Never copied: every
+// holder shares this owner, which wipes the text.
+struct Address {
+    twitch::SessionBinding session;
+    std::string text;
+    Address() = default;
+    Address(const Address &) = delete;
+    Address &operator=(const Address &) = delete;
+    ~Address();
+};
 // The facts that the authorization thread reported last, and the last accepted command.
 struct State {
     std::uint64_t revision{};
@@ -24,6 +34,8 @@ struct State {
     std::optional<twitch::ReauthorizationReason> reason{};
     std::optional<std::string> login{};
     std::optional<Command> command{};
+    twitch::AttemptState attempt{};
+    std::shared_ptr<const Address> address{};
 };
 // One decoded request. Fixed storage behind one owner, so no move leaves a copy behind.
 struct Application {
@@ -44,12 +56,13 @@ enum class Refused { unavailable, conflict };
 // Qt only, and never blocking. Without ports, or while they answer unavailable, both routes
 // reply 503.
 struct Ports {
-    std::function<std::optional<State>()> read;
+    // `address` only for the session that began the attempt.
+    std::function<std::optional<State>(const twitch::SessionBinding &)> read;
     // Accepts the command and answers the new revision, or changes nothing.
     std::function<std::variant<std::uint64_t, Refused>(twitch::SessionBinding,
                                                        std::shared_ptr<Application>)>
         enter;
 };
-// The 200 body of the state read (§4).
-api_negotiation::Reply project(const State &);
+// The 200 body of the state read (§4) with the configured callback address.
+api_negotiation::Reply project(const State &, const std::optional<std::string> &callback);
 } // namespace subathon::server::program::twitch_setup

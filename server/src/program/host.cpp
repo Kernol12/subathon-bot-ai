@@ -298,8 +298,9 @@ api_negotiation::Reply
 TimerDispatcher::twitch_reply(twitch::SessionBinding actor,
                               std::shared_ptr<twitch_setup::Application> pair) const {
     if (!pair) {
-        const auto state = twitch.read ? twitch.read() : std::nullopt;
-        return state ? twitch_setup::project(*state) : public_reply::failure(503, "unavailable");
+        const auto state = twitch.read ? twitch.read(actor) : std::nullopt;
+        return state ? twitch_setup::project(*state, file->twitch_installation_callback_url)
+                     : public_reply::failure(503, "unavailable");
     }
     if (!twitch.enter)
         return public_reply::failure(503, "unavailable");

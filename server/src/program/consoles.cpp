@@ -523,7 +523,7 @@ provider::Snapshot ProviderConsoles::providers() const {
     return current;
 }
 twitch_setup::Ports ProviderConsoles::setup() {
-    return {[s = state_.get()] {
+    return {[s = state_.get()](const auto &) {
                 return s->setupReady() ? std::optional(s->twitchSetup) : std::nullopt;
             },
             [s = state_.get()](auto session, auto pair) {

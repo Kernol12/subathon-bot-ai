@@ -1431,6 +1431,13 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     return Refusal::store_failed;
 }
 
+// Stubs until the code of #1657.
+Outcome<GrantHealth> Authorization::complete_callback(const SessionBinding &,
+                                                      const CallbackQuery &) {
+    return Refusal::store_failed;
+}
+AttemptState Authorization::attempt(GrantRole) const { return AttemptState::none; }
+
 void Authorization::register_required_scopes(GrantRole role, std::string_view consumer,
                                              ScopeSet scopes) {
     // C333-REG: a consumer's call replaces its own set; a role's set is the union.

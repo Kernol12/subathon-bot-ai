@@ -2,6 +2,7 @@
 // #1573 rows 14-19, 25-27 and 29 (http-api-twitch-setup-v1): the two Twitch setup routes over the
 // real Host, writer and authorization thread with the scripted Twitch of #978. That suite's rig is
 // shared by include. Its four hooks are defined here, and its main() starts the H rows below.
+// H20 to H24 and H32 to H39 are the start and the completion of the link (#1657).
 #include "provider_status_tests.cpp"
 
 #include "program/writer_profile.hpp"
@@ -28,7 +29,9 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
     d.providers = std::move(reader);
     // The consoles are made after the program and are replaced by a restart.
     auto &made = static_cast<Consoles &>(r).consoles;
-    d.twitch.read = [&made] { return made ? made->setup().read() : std::nullopt; };
+    d.twitch.read = [&made](const auto &who) {
+        return made ? made->setup().read(who) : std::nullopt;
+    };
     d.twitch.enter = [&made](auto who, auto pair) {
         return made->setup().enter(std::move(who), std::move(pair));
     };
@@ -52,15 +55,25 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
 namespace {
 namespace setup1573 = pg::twitch_setup;
 constexpr auto state_path = "/api/v1/providers/twitch/setup"sv,
-               enter_path = "/api/v1/providers/twitch/application"sv;
+               enter_path = "/api/v1/providers/twitch/application"sv,
+               begin_path = "/api/v1/providers/twitch/link/start"sv,
+               complete_path = "/api/v1/providers/twitch/link/complete"sv;
+// The configured callback address, and how each state read names it.
+const std::string callback = "https://example.test/privatecb";
+const std::string callback_member = R"("callback_address":")" + callback + '"';
 const auto conflict = failure("HTTP/1.1 409 Conflict", "conflict");
 const auto invalid = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
 const auto sign_in_again =
     failure("HTTP/1.1 403 Forbidden", "not_authorized", "X-Subathon-Reauthenticate: 1\r\n");
 const QJsonObject no_link{{"state", "none"}, {"reason", {}}, {"login", {}}};
 
-QJsonObject command(const char *state, QJsonValue refusal = {}) {
-    return {{"kind", "application"}, {"state", state}, {"refusal", refusal}};
+QJsonObject command(const char *state, QJsonValue refusal = {}, const char *kind = "application") {
+    return {{"kind", kind}, {"state", state}, {"refusal", refusal}};
+}
+QJsonObject attempt(const char *state, const std::string &address = {}) {
+    return {
+        {"state", state},
+        {"address", address.empty() ? QJsonValue() : QJsonValue(QString::fromStdString(address))}};
 }
 std::string body_of(QJsonObject fields) {
     return QJsonDocument(fields).toJson(QJsonDocument::Compact).toStdString();
@@ -77,8 +90,10 @@ struct SetupRig : Consoles {
     const std::string first = std::string(20, 'x'), second = std::string(20, 'y');
     std::shared_ptr<Gate> gate = std::make_shared<Gate>();
     std::vector<std::string> replies;
+    const bool configured_callback;
+    bool callback_once = true;
 
-    explicit SetupRig(bool twitch = true) : Consoles(twitch) {
+    explicit SetupRig(bool twitch = true) : Consoles(twitch), configured_callback(twitch) {
         script.http.on_exchange = [gate = gate, count = script.http.on_exchange](const auto &r) {
             count(r);
             if (gate->armed.exchange(false)) {
@@ -110,7 +125,18 @@ struct SetupRig : Consoles {
         replies.push_back(wire(text).bytes);
         return replies.back();
     }
-    std::string read(std::string_view lines) { return ask(request("GET", state_path, lines)); }
+    // Every 200 state read names the callback address exactly once. It is kept without that member.
+    std::string read(std::string_view lines) {
+        const auto bytes = ask(request("GET", state_path, lines));
+        if (configured_callback && bytes.starts_with("HTTP/1.1 200 ")) {
+            const auto at = bytes.find(callback_member);
+            callback_once = callback_once && at != std::string::npos &&
+                            bytes.find(callback_member, at + 1) == std::string::npos;
+            if (at != std::string::npos)
+                replies.back().erase(at, callback_member.size());
+        }
+        return bytes;
+    }
     // The state read's body; empty unless it is an exact 200 reply.
     QJsonObject state(std::string_view who = {}) {
         const auto bytes = read(bearer(who.empty() ? token : who));
@@ -131,7 +157,7 @@ struct SetupRig : Consoles {
             10000);
         return now;
     }
-    QString revision() { return state()["revision"].toString(); }
+    QString revision(std::string_view who = {}) { return state(who)["revision"].toString(); }
     static QString next(const QString &revision) {
         return QString::number(revision.toULongLong() + 1);
     }
@@ -146,6 +172,64 @@ struct SetupRig : Consoles {
     static std::string accepted(const QString &revision) {
         return ok_reply(R"({"revision":")" + revision.toStdString() + R"("})");
     }
+    std::string start(const QString &revision, QJsonValue replace = false,
+                      std::string_view who = {}) {
+        return ask(post_json(
+            begin_path, body_of({{"expected_revision", revision}, {"replace_account", replace}}),
+            bearer(who.empty() ? token : who)));
+    }
+    std::string complete(const QString &revision, const std::string &address,
+                         std::string_view who = {}) {
+        return ask(post_json(complete_path,
+                             body_of({{"expected_revision", revision},
+                                      {"address", QString::fromStdString(address)}}),
+                             bearer(who.empty() ? token : who)));
+    }
+    // Starts the link and gives Twitch's address as the same session reads it, else nothing.
+    std::string started(bool replace = false, std::string_view who = {}) {
+        const auto before = revision(who);
+        if (before.isEmpty() || start(before, replace, who) != accepted(next(before)))
+            return {};
+        const auto now = settled(who);
+        return now["last_command"] == command("done", {}, "start") &&
+                       now["attempt"].toObject()["state"] == "waiting"
+                   ? now["attempt"].toObject()["address"].toString().toStdString()
+                   : std::string();
+    }
+    // The result of a completion that must be accepted; "" stands for success.
+    QString completed(const std::string &address, std::string_view who = {}) {
+        const auto before = revision(who);
+        if (before.isEmpty() || complete(before, address, who) != accepted(next(before)))
+            return "not accepted";
+        const auto last = settled(who)["last_command"].toObject();
+        return last == command("done", last["refusal"], "complete") ? last["refusal"].toString()
+                                                                    : "no result";
+    }
+    // Where Twitch sends the browser after `address`.
+    static std::string pasted(const std::string &address, const std::string &rest = {}) {
+        const QUrlQuery query(QUrl(QString::fromStdString(address)));
+        return callback + "?code=" + std::string(12, 'q') +
+               "&state=" + query.queryItemValue("state").toStdString() + rest;
+    }
+    // Twitch accepts the next link, for the account `id` with this login.
+    void link(const std::string &id, const std::string &login) {
+        script.http.replies.clear();
+        tt::link_ok(script, id, R"(["bits:read","channel:read:subscriptions"])", login);
+    }
+    int exchanges() { return script.http.count(Endpoint::token); }
+    // Twitch's address in the reply of the console command twitch-link.
+    std::string console_attempt() {
+        const auto reply = client("twitch-link");
+        return reply.starts_with("authorize: ") ? reply.substr(11, reply.size() - 12)
+                                                : std::string();
+    }
+    // The state after a completed link.
+    QJsonObject linked(const QString &revision, const std::string &login) {
+        auto now = expected(revision, "ready", command("done", {}, "complete"));
+        now["link"] = QJsonObject{
+            {"state", "linked"}, {"reason", {}}, {"login", QString::fromStdString(login)}};
+        return now;
+    }
     // Enters a pair that Twitch and the server accept, and waits for its result.
     bool configured(const std::string &secret, const std::string &client = "cid-A") {
         answer(1, client);
@@ -158,6 +242,7 @@ struct SetupRig : Consoles {
                 {"application", application},
                 {"link", no_link},
                 {"attempt", QJsonObject{{"state", "none"}, {"address", {}}}},
+                {"callback_address", QString::fromStdString(callback)},
                 {"last_command", last}};
     }
     auto stored() { return image("subathon_provider_credentials ORDER BY scope"); }
@@ -197,7 +282,7 @@ struct SetupRig : Consoles {
         return std::ranges::any_of(replies, in) || std::ranges::any_of(messages(), in);
     }
     bool clean() {
-        return !disclosed(first) && !disclosed(second) && !disclosed(token) &&
+        return callback_once && !disclosed(first) && !disclosed(second) && !disclosed(token) &&
                !disclosed("app-1") && !disclosed("privatecb");
     }
 };
@@ -209,7 +294,7 @@ class TwitchSetup final : public QObject {
     void H11() {
         using namespace subathon::server::twitch;
         const auto body = [](const setup1573::State &s) {
-            const auto reply = setup1573::project(s);
+            const auto reply = setup1573::project(s, "https://timer.example/twitch");
             return reply.status == 200 ? QJsonDocument::fromJson(bytes_of(reply.body)).object()
                                        : QJsonObject{};
         };
@@ -224,6 +309,19 @@ class TwitchSetup final : public QObject {
              "example_login",
              setup1573::Command{setup1573::Kind::application, false, {}}};
         QCOMPARE(body(s), example978("twitch-setup-linked"));
+        setup1573::State waiting;
+        waiting.revision = 4098;
+        waiting.application = ApplicationState::validated;
+        waiting.command = setup1573::Command{setup1573::Kind::start, false, {}};
+        waiting.attempt = AttemptState::waiting;
+        auto address = std::make_shared<setup1573::Address>();
+        address->text = "https://id.twitch.tv/oauth2/authorize?client_id=example&state=example";
+        waiting.address = std::move(address);
+        QCOMPARE(body(waiting), example978("twitch-setup-waiting"));
+        waiting.address = {};
+        QCOMPARE(body(waiting)["attempt"].toObject(), attempt("waiting"));
+        waiting.attempt = AttemptState::expired;
+        QCOMPARE(body(waiting)["attempt"].toObject(), attempt("expired"));
 
         const char *applications[]{"none", "ready", "unreadable", "unknown"};
         for (int i = 0; i < 4; ++i) {
@@ -469,9 +567,18 @@ class TwitchSetup final : public QObject {
     void H31() {
         SetupRig r(false);
         QVERIFY(r.listen());
-        QVERIFY(r.read(r.auth()) == unavailable);
+        QCOMPARE(r.state(),
+                 (QJsonObject{
+                     {"revision", "1"},
+                     {"application", "unknown"},
+                     {"link", QJsonObject{{"state", "uncertain"}, {"reason", {}}, {"login", {}}}},
+                     {"attempt", attempt("none")},
+                     {"callback_address", {}},
+                     {"last_command", {}}}));
         QVERIFY(r.enter("1", r.first) == unavailable);
         QCOMPARE(r.calls.load(), 0);
+        QVERIFY(r.start("1") == unavailable);
+        QVERIFY(r.complete("1", callback + "?state=a") == unavailable);
     }
     void H27() {
         SetupRig r;
@@ -551,6 +658,337 @@ class TwitchSetup final : public QObject {
         QTRY_COMPARE(QJsonDocument::fromJson(bytes_of(payload(read())))["application"].toString(),
                      "none");
         QVERIFY(r.shutdown());
+    }
+
+    // --- #1657, §§3.2, 3.3 and 4
+    // ------------------------------------------------------------------
+    void H20() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first));
+        const auto before = r.revision(), started = SetupRig::next(before),
+                   completed = SetupRig::next(started);
+        QVERIFY(r.start(before) == SetupRig::accepted(started));
+        const auto now = r.settled();
+        const auto address = now["attempt"].toObject()["address"].toString().toStdString();
+        QVERIFY(address.starts_with("https://id.twitch.tv/oauth2/authorize?"));
+        const auto sent = tt::decode_params(address.substr(address.find('?') + 1));
+        QCOMPARE(tt::param(sent, "client_id"), std::optional<std::string>("cid-A"));
+        QCOMPARE(tt::param(sent, "redirect_uri"), std::optional(callback));
+        QCOMPARE(tt::param(sent, "state").value_or("").size(), 43U);
+        auto waiting = r.expected(started, "ready", command("done", {}, "start"));
+        waiting["attempt"] = attempt("waiting", address);
+        QCOMPARE(now, waiting);
+
+        const int exchanges = r.exchanges();
+        r.link(r.user, r.loginMarker);
+        r.gate->armed = true;
+        QVERIFY(r.complete(started, SetupRig::pasted(address, "#part")) ==
+                SetupRig::accepted(completed));
+        QVERIFY(r.held());
+        QCOMPARE(r.state()["last_command"].toObject(), command("running", {}, "complete"));
+        r.open();
+        QCOMPARE(r.settled(), r.linked(completed, r.loginMarker));
+        QCOMPARE(r.exchanges(), exchanges + 1);
+        // One link and one audit row for it, beside those of the application.
+        QCOMPARE(r.stored().size(), 2);
+        const auto audited = r.audited();
+        QCOMPARE(audited.size(), 2);
+        QCOMPARE(audited.at(1).at(3).toString(), "link_grant");
+        QCOMPARE(audited.at(1).at(7).toString(), "grant_linked");
+        QVERIFY(audited.at(1).at(4).toByteArray() == r.owner_account());
+    }
+    void H21() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first));
+        const auto old = r.started(), newest = r.started();
+        QVERIFY(!old.empty() && !newest.empty() && old != newest);
+        const int exchanges = r.exchanges();
+        QCOMPARE(r.completed(SetupRig::pasted(old)), "unknown_state");
+        QCOMPARE(r.exchanges(), exchanges);
+        QCOMPARE(r.state()["attempt"].toObject(), attempt("waiting", newest));
+        r.link(r.user, r.loginMarker);
+        QCOMPARE(r.completed(SetupRig::pasted(newest)), "");
+        QCOMPARE(r.state(), r.linked(r.revision(), r.loginMarker));
+    }
+    void H22() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first));
+        auto address = r.started();
+        QVERIFY(!address.empty());
+        r.tick = 599999;
+        r.link(r.user, r.loginMarker);
+        QCOMPARE(r.completed(SetupRig::pasted(address)), "");
+        QCOMPARE(r.state(), r.linked(r.revision(), r.loginMarker));
+
+        const int exchanges = r.exchanges();
+        r.link(r.user, r.loginMarker);
+        address = r.started();
+        QVERIFY(!address.empty());
+        r.tick = 599999 + 600000;
+        QTRY_COMPARE(r.state()["attempt"].toObject(), attempt("expired"));
+        QCOMPARE(r.completed(SetupRig::pasted(address)), "attempt_expired");
+        QCOMPARE(r.state()["attempt"].toObject(), attempt("none"));
+
+        address = r.started();
+        QVERIFY(!address.empty());
+        r.resetConsole();
+        QVERIFY(r.listen());
+        QCOMPARE(r.state()["attempt"].toObject(), attempt("none"));
+        QCOMPARE(r.completed(SetupRig::pasted(address)), "unknown_state");
+
+        address = r.started();
+        QVERIFY(!address.empty());
+        QVERIFY(r.logout(r.auth()) == ok_reply("{}"));
+        const auto old = r.token;
+        r.token = QJsonDocument::fromJson(bytes_of(payload(r.login())))["session_token"]
+                      .toString()
+                      .toStdString();
+        QVERIFY(!r.token.empty() && r.token != old);
+        QCOMPARE(r.completed(SetupRig::pasted(address)), "unknown_state");
+        QCOMPARE(r.state()["attempt"].toObject(), attempt("waiting"));
+        QCOMPARE(r.exchanges(), exchanges);
+    }
+    void H23() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first));
+        const auto address = r.started();
+        QVERIFY(!address.empty());
+        const auto before = r.revision();
+        const int exchanges = r.exchanges();
+        r.link(r.user, r.loginMarker);
+        (void)r.complete(before, SetupRig::pasted(address)); // this answer is lost
+        QVERIFY(r.complete(before, SetupRig::pasted(address)) == conflict);
+        QCOMPARE(r.settled(), r.linked(SetupRig::next(before), r.loginMarker));
+        QVERIFY(r.complete(before, SetupRig::pasted(address)) == conflict);
+        QCOMPARE(r.state(), r.linked(SetupRig::next(before), r.loginMarker));
+        QCOMPARE(r.exchanges(), exchanges + 1);
+        QCOMPARE(r.stored().size(), 2);
+        QCOMPARE(r.audited().size(), 2);
+    }
+    void H24() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first));
+        const std::string other(9, '8'), login(9, 'm');
+        r.link(r.user, r.loginMarker);
+        QCOMPARE(r.completed(SetupRig::pasted(r.started())), "");
+        const auto stored = r.stored(), audited = r.audited();
+        QCOMPARE(stored.size(), 2);
+        r.link(other, login);
+        QCOMPARE(r.completed(SetupRig::pasted(r.started(false))), "account_changed");
+        QCOMPARE(r.state()["link"], r.linked("1", r.loginMarker)["link"]);
+        QVERIFY(r.stored() == stored && r.audited() == audited);
+        r.link(other, login);
+        QCOMPARE(r.completed(SetupRig::pasted(r.started(true))), "");
+        QCOMPARE(r.state(), r.linked(r.revision(), login));
+        QVERIFY(r.stored() != stored);
+        QCOMPARE(r.stored().size(), 2);
+        QCOMPARE(r.audited().size(), audited.size() + 1);
+        QCOMPARE(r.audited().back().at(7).toString(), "grant_replaced");
+    }
+    void H32() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first));
+        const auto address = r.console_attempt();
+        QVERIFY(!address.empty());
+        const auto before = r.revision();
+        const int exchanges = r.exchanges();
+        QCOMPARE(r.state(), r.expected(before, "ready", command("done")));
+        QCOMPARE(r.completed(SetupRig::pasted(address)), "unknown_state");
+        // The facts read after that command know the attempt of the console.
+        QCOMPARE(r.state(), r.expected(SetupRig::next(before), "ready",
+                                       command("done", "unknown_state", "complete")));
+        QCOMPARE(r.exchanges(), exchanges);
+        r.link(r.user, r.loginMarker);
+        QCOMPARE(r.client("twitch-complete", SetupRig::pasted(address) + "\n"),
+                 "linked: " + r.loginMarker + "\n");
+        QTRY_COMPARE(r.state()["link"], r.linked("1", r.loginMarker)["link"]);
+    }
+    // §5: a whole run with success and refusals.
+    void H33() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const std::string second(64, 'e'), absent(64, 'd');
+        r.session(second, r.owner_account(), QDateTime::currentMSecsSinceEpoch());
+        QVERIFY(r.configured(r.first));
+        const auto address = r.started();
+        QVERIFY(!address.empty());
+        const auto pasted = SetupRig::pasted(address);
+        const auto own = "\"address\":\"" + address + '"';
+        // The only place of Twitch's address: once in each state read of its own session.
+        std::size_t seen = 0;
+        int shown = 0;
+        const auto hide = [&] {
+            for (; seen < r.replies.size(); ++seen)
+                if (const auto at = r.replies[seen].find(own); at != std::string::npos) {
+                    r.replies[seen].erase(at, own.size());
+                    ++shown;
+                }
+        };
+        hide();
+        QVERIFY(shown > 0);
+        const auto before = r.revision();
+        QVERIFY(r.complete(before, pasted, absent) == unauthorized);
+        QVERIFY(r.complete("1", pasted) == conflict);
+        QVERIFY(r.complete(before, pasted + std::string(2048, 'a')).starts_with("HTTP/1.1 413 "));
+        QVERIFY(r.ask(SetupRig::post_json(complete_path,
+                                          body_of({{"expected_revision", before},
+                                                   {"address", QString::fromStdString(pasted)},
+                                                   {"code", ""}}),
+                                          r.auth())) == invalid);
+        hide();
+        QVERIFY(!r.state(second).isEmpty());
+        QCOMPARE(r.completed(pasted, second), "unknown_state");
+        seen = r.replies.size(); // nothing is hidden from what the other session got
+        r.link(r.user, r.loginMarker);
+        QCOMPARE(r.completed(pasted), "");
+        hide();
+        const auto refused = r.started();
+        const auto refused_own = "\"address\":\"" + refused + '"';
+        r.script.http.replies.clear();
+        r.script.http.reply(SetupRig::Endpoint::token, 403, R"({"status":403})");
+        QCOMPARE(r.completed(SetupRig::pasted(refused)), "provider_unclassified");
+        for (; seen < r.replies.size(); ++seen)
+            if (const auto at = r.replies[seen].find(refused_own); at != std::string::npos)
+                r.replies[seen].erase(at, refused_own.size());
+
+        // Positive controls: each of the three places is searched and can show a value.
+        qInfo("control-%s", "log-line");
+        const auto in = [](const auto &texts, std::string_view value) {
+            return std::ranges::any_of(
+                texts, [&](const auto &text) { return text.find(value) != std::string::npos; });
+        };
+        std::vector<std::string> audit;
+        for (const auto &row : r.audited())
+            for (const auto &cell : row)
+                audit.push_back(cell.toByteArray().toStdString());
+        QVERIFY(in(r.replies, r.loginMarker));
+        QVERIFY(in(messages(), "control-log-line"));
+        QVERIFY(in(audit, r.owner_account().toStdString()));
+        QVERIFY(std::ranges::any_of(r.script.http.seen, [&](const auto &sent) {
+            return tt::param(sent.form, "code") == std::optional(std::string(12, 'q'));
+        }));
+
+        const auto state = [](const std::string &from) {
+            return tt::param(tt::decode_params(from.substr(from.find('?') + 1)), "state").value();
+        };
+        const auto session = r.image("subathon_account_sessions").at(0);
+        for (const auto &value :
+             {address, pasted, state(address), refused, SetupRig::pasted(refused), state(refused),
+              std::string(12, 'q'), std::string("at-1"), std::string("rt-1"), second,
+              session.at(2).toByteArray().toStdString(),
+              session.at(2).toByteArray().toHex().toStdString()})
+            for (const auto &texts : {r.replies, messages(), audit})
+                QVERIFY(!value.empty() && !in(texts, value));
+        QVERIFY(r.clean());
+    }
+    void H34() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const std::string second(64, 'e');
+        r.session(second, r.owner_account(), QDateTime::currentMSecsSinceEpoch());
+        QVERIFY(r.configured(r.first));
+        const auto address = r.started();
+        QVERIFY(!address.empty());
+        const int exchanges = r.exchanges();
+        QCOMPARE(r.state(second)["attempt"].toObject(), attempt("waiting"));
+        QCOMPARE(r.completed(SetupRig::pasted(address), second), "unknown_state");
+        QCOMPARE(r.exchanges(), exchanges);
+        QCOMPARE(r.state(second)["attempt"].toObject(), attempt("waiting"));
+        QCOMPARE(r.state()["attempt"].toObject(), attempt("waiting", address));
+        r.link(r.user, r.loginMarker);
+        QCOMPARE(r.completed(SetupRig::pasted(address)), "");
+        QCOMPARE(r.state(second), r.linked(r.revision(), r.loginMarker));
+    }
+    void H35() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto before = r.revision();
+        QVERIFY(!before.isEmpty());
+        QVERIFY(r.ask(SetupRig::post_json(begin_path, body_of({{"expected_revision", before}}),
+                                          r.auth())) == invalid);
+        for (const auto &wrong : {QJsonValue("true"), QJsonValue(1), QJsonValue()})
+            QVERIFY(r.start(before, wrong) == invalid);
+        for (const auto &wrong : {std::string(), callback, callback + "#state=a"})
+            QVERIFY(r.complete(before, wrong) == invalid);
+        const auto prefix = callback + "?state=";
+        const auto limit = prefix + std::string(2048 - prefix.size(), 'a');
+        const auto over = r.complete(before, limit + "a");
+        QVERIFY(over.starts_with("HTTP/1.1 413 ") &&
+                over.ends_with(R"({"code":"resource_limit","correlation_id":null})"));
+        QCOMPARE(r.state(), r.expected(before, "none", {}));
+        QCOMPARE(r.calls.load(), 0);
+        QCOMPARE(r.completed(limit), "unknown_state");
+        QCOMPARE(r.revision(), SetupRig::next(before));
+        QCOMPARE(r.calls.load(), 0);
+    }
+    void H36() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first));
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const std::string other(64, 'b'), old(64, 'c'), absent(64, 'd');
+        r.sql_unit("INSERT INTO main.subathon_accounts VALUES(X'49',X'42',1,X'43',X'4b')");
+        r.session(other, "B", now);
+        r.session(old, r.owner_account(), now - 300001);
+        const auto before = r.revision();
+        for (const auto &[who, reply] : {std::pair{absent, unauthorized}, {other, forbidden}}) {
+            QVERIFY(r.start(before, false, who) == reply);
+            QVERIFY(r.complete(before, callback + "?state=a", who) == reply);
+        }
+        QCOMPARE(r.state(), r.expected(before, "ready", command("done")));
+        const auto address = r.started(false, old);
+        QVERIFY(!address.empty());
+        r.link(r.user, r.loginMarker);
+        QCOMPARE(r.completed(SetupRig::pasted(address), old), "");
+        QCOMPARE(r.state(), r.linked(r.revision(), r.loginMarker));
+    }
+    // §§1 and 2: which 400 means what, and a repeat after a lost answer.
+    void H37() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const std::string second(64, 'e');
+        r.session(second, r.owner_account(), QDateTime::currentMSecsSinceEpoch());
+        QVERIFY(r.configured(r.first));
+        const auto before = r.revision();
+        const auto broken = failure("HTTP/1.1 400 Bad Request", "invalid_json");
+        for (const auto &[path, name, value] :
+             {std::tuple{begin_path, "replace_account", QJsonValue(false)},
+              {complete_path, "address", QJsonValue("a?b")}}) {
+            const QJsonObject fields{
+                {"expected_revision", before}, {name, value}, {"operation_id", "01"}};
+            const auto whole = body_of(fields);
+            QVERIFY(r.ask(SetupRig::post_json(path, whole.substr(0, whole.size() - 1), r.auth())) ==
+                    broken);
+            QVERIFY(r.ask(SetupRig::post_json(path, whole, r.auth())) == invalid);
+        }
+        (void)r.start(before); // this answer is lost
+        QVERIFY(r.start(before) == conflict);
+        QVERIFY(!r.settled().isEmpty());
+        QVERIFY(r.start(before) == conflict);
+        auto seen = r.expected(SetupRig::next(before), "ready", command("done", {}, "start"));
+        seen["attempt"] = attempt("waiting");
+        QCOMPARE(r.state(second), seen);
+    }
+    void H38() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first));
+        const auto address = r.started();
+        QVERIFY(!address.empty());
+        const auto usual = r.script.http.on_exchange;
+        r.script.http.on_exchange = [](const auto &) { throw std::runtime_error("synthetic"); };
+        QCOMPARE(r.completed(SetupRig::pasted(address)), "store_failed");
+        r.script.http.on_exchange = usual;
+        QVERIFY(!r.started().empty());
+    }
+    void H39() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto before = r.revision();
+        QCOMPARE(r.state(), r.expected(before, "none", {}));
+        QVERIFY(r.configured(r.first));
+        QVERIFY(!r.console_attempt().empty());
+        QVERIFY(r.configured(r.first)); // the facts read after it know the attempt
+        QCOMPARE(r.state(),
+                 r.expected(SetupRig::next(SetupRig::next(before)), "ready", command("done")));
     }
 };
 } // namespace

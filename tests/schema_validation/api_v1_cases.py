@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 15,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 16,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 1, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
 http-api-overlay-links-v1 revision 1,
-http-api-twitch-setup-v1 revision 1).
+http-api-twitch-setup-v1 revision 2).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -57,11 +57,14 @@ _LOGIN = {"username": "streamer", "password": "aaaaaaaa"}
 _TOKEN = "0" * 64
 _LOGIN_RESULT = {"session_token": _TOKEN}
 _APPLICATION = {"expected_revision": "1", "client_id": "a", "client_secret": "b"}
+_LINK_START = {"expected_revision": "1", "replace_account": False}
+_LINK_COMPLETE = {"expected_revision": "1", "address": "https://timer.example/twitch?code=a&state=b"}
 _NO_TWITCH_LINK = {"state": "none", "reason": None, "login": None}
 _NO_ATTEMPT = {"state": "none", "address": None}
 _DONE = {"kind": "application", "state": "done", "refusal": None}
 _TWITCH_SETUP = {"revision": "4611686018427387904", "application": "ready", "link": _NO_TWITCH_LINK,
-                 "attempt": _NO_ATTEMPT, "last_command": _DONE}
+                 "attempt": _NO_ATTEMPT, "callback_address": "https://timer.example/twitch",
+                 "last_command": _DONE}
 
 
 def _failure(code, correlation=None):
@@ -117,6 +120,20 @@ API_V1_CASES = (
     ("twitch.request_number", "TwitchApplicationRequest", {**_APPLICATION, "expected_revision": 1}, False),
     ("twitch.request_leading_zero", "TwitchApplicationRequest",
      {**_APPLICATION, "expected_revision": "01"}, False),
+    ("twitch.start", "TwitchLinkStartRequest", _LINK_START, True),
+    ("twitch.start_replace", "TwitchLinkStartRequest", {**_LINK_START, "replace_account": True}, True),
+    ("twitch.start_missing", "TwitchLinkStartRequest", {"expected_revision": "1"}, False),
+    ("twitch.start_text", "TwitchLinkStartRequest", {**_LINK_START, "replace_account": "true"}, False),
+    ("twitch.start_null", "TwitchLinkStartRequest", {**_LINK_START, "replace_account": None}, False),
+    ("twitch.start_extra", "TwitchLinkStartRequest", {**_LINK_START, "operation_id": "01"}, False),
+    ("twitch.complete", "TwitchLinkCompleteRequest", _LINK_COMPLETE, True),
+    ("twitch.complete_2048", "TwitchLinkCompleteRequest",
+     {**_LINK_COMPLETE, "address": "?" + "a" * 2047}, True),
+    ("twitch.complete_2049", "TwitchLinkCompleteRequest",
+     {**_LINK_COMPLETE, "address": "?" + "a" * 2048}, False),
+    ("twitch.complete_empty", "TwitchLinkCompleteRequest", {**_LINK_COMPLETE, "address": ""}, False),
+    ("twitch.complete_no_query", "TwitchLinkCompleteRequest", {**_LINK_COMPLETE, "address": "a"}, False),
+    ("twitch.complete_extra", "TwitchLinkCompleteRequest", {**_LINK_COMPLETE, "code": "a"}, False),
     ("twitch.accepted", "TwitchSetupAccepted", {"revision": "2"}, True),
     ("twitch.accepted_extra", "TwitchSetupAccepted", {"revision": "2", "state": "running"}, False),
     ("twitch.done", "TwitchSetup", _TWITCH_SETUP, True),
@@ -138,6 +155,10 @@ API_V1_CASES = (
     ("twitch.binding_refusal", "TwitchSetup",
      {**_TWITCH_SETUP, "last_command": {**_DONE, "refusal": "binding_mismatch"}}, False),
     ("twitch.application_state", "TwitchSetup", {**_TWITCH_SETUP, "application": "absent"}, False),
+    ("twitch.no_callback", "TwitchSetup", {**_TWITCH_SETUP, "callback_address": None}, True),
+    ("twitch.callback_empty", "TwitchSetup", {**_TWITCH_SETUP, "callback_address": ""}, False),
+    ("twitch.callback_missing", "TwitchSetup",
+     {k: v for k, v in _TWITCH_SETUP.items() if k != "callback_address"}, False),
     ("twitch.missing", "TwitchSetup",
      {k: v for k, v in _TWITCH_SETUP.items() if k != "attempt"}, False),
     ("twitch.extra", "TwitchSetup", {**_TWITCH_SETUP, "client_id": "a"}, False),

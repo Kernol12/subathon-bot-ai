@@ -582,6 +582,24 @@ class TwitchConsole977 : public QObject {
         QCOMPARE(r.h.audit.facts.size(), 1u);
     }
 
+    // W28 (#1657, state §7 "Completion with a caller"): no session completes an attempt of the
+    // console or reads that it waits. The console still completes it.
+    void W28_session_completes_no_console_attempt() {
+        Rig r({.stored_app = true});
+        const auto state = link(r);
+        QVERIFY(!state.empty());
+        QCOMPARE(r.h.auth->attempt(GrantRole::broadcaster), AttemptState::none);
+        const auto query = url_of(state).toStdString();
+        for (const auto &caller : {binding(), SessionBinding{}})
+            QVERIFY(refused_with(
+                r.h.auth->complete_callback(caller, {query.substr(query.find('?') + 1)}),
+                Refusal::unknown_state));
+        QCOMPARE(r.h.http.count(Endpoint::token), 0);
+        script_link(r.h);
+        QCOMPARE(exchange(r.socket, complete_req(url_of(state))),
+                 QByteArray("linked: synthetic_login\n"));
+    }
+
   private:
     static std::optional<Bytes> guard_value(const FakeStore::Staged &unit, Slot slot) {
         for (const auto &[s, bytes] : unit.guards)

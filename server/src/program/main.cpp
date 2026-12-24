@@ -213,7 +213,9 @@ int main(int argc, char **argv) {
                     };
                 if (bound.configuration.twitch_installation_callback_url)
                     deployment->twitch = {
-                        [&consoles] { return consoles ? consoles->setup().read() : std::nullopt; },
+                        [&consoles](const auto &who) {
+                            return consoles ? consoles->setup().read(who) : std::nullopt;
+                        },
                         [&consoles](auto session, auto pair)
                             -> std::variant<std::uint64_t, program::twitch_setup::Refused> {
                             if (!consoles)

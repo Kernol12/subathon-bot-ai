@@ -301,12 +301,17 @@ staged without a `UnitAuthority` and audited as in §3 "Console authority". An a
 steps 10 and 16 as written. The callback carries no caller authority of its own, so the TTL, the single-use state and
 the remaining risk above bound a console-begun attempt as they bound any other.
 
+**Completion with a caller** (#1657; decision 1573.1 point 10). The overload of `complete_callback` with a
+`SessionBinding` completes only an attempt whose recorded binding is exactly the caller's. It differs from the
+one-argument form in step 4 alone.
+
 **`complete_callback` order:**
 1. bounds;
 2. parse (`code`, `scope`, `state`, `error`, `error_description`);
 3. store-unavailable → `store_failed` for every callback, whatever its state (attempts were already dropped); no
    exchange and no write;
-4. a missing `state`, or one matching no pending attempt → `unknown_state`: nothing consumed, no exchange (D2);
+4. a missing `state`, or one matching no pending attempt → `unknown_state`: nothing consumed, no exchange (D2). With a
+   caller, an attempt of another session or of the console is `unknown_state` too, before step 5;
 5. busy admission: while another flow is in flight or a service unit is held → `store_failed`. The attempt is not
    consumed and stays usable until its TTL; no exchange request and no write;
 6. consume the attempt;

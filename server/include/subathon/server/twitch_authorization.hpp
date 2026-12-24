@@ -50,6 +50,8 @@ enum class ReauthorizationReason : std::uint8_t {
 // preserved and setup and begin refuse credential_unreadable (clarification C333-UNREAD).
 // unknown: no clean committed load has read the application slot yet (C333-UNLOADED).
 enum class ApplicationState : std::uint8_t { absent, validated, unreadable, unknown };
+// #1657: a role's pending attempt as a client may see it. `none` also for one of the console.
+enum class AttemptState : std::uint8_t { none, waiting, expired };
 enum class Operation : std::uint8_t { configure_application, link_grant, disconnect_grant };
 enum class RevokeResult : std::uint8_t {
     confirmed,
@@ -397,6 +399,11 @@ class Authorization final {
                                              const ConnectorSetupContext &);
     // Uses the attempt's recorded binding.
     Outcome<GrantHealth> complete_callback(const CallbackQuery &);
+    // #1657 (state §7 "Completion with a caller"): only for an attempt that exactly this session
+    // began. Any other attempt is unknown_state and is not used up.
+    Outcome<GrantHealth> complete_callback(const SessionBinding &caller, const CallbackQuery &);
+    // Reads the elapsed time, and asks neither the authority, the store nor Twitch.
+    [[nodiscard]] AttemptState attempt(GrantRole) const;
     // Clarification C333-REG (advisor 333.29): a role's registered scopes are the union over
     // consumers; each consumer's call replaces that consumer's own set.
     void register_required_scopes(GrantRole, std::string_view consumer, ScopeSet scopes);

@@ -40,6 +40,8 @@ Application::~Application() {
     sodium_memzero(client_secret.data(), client_secret.size());
 }
 
+Address::~Address() { sodium_memzero(text.data(), text.size()); }
+
 std::optional<auth_body::BodyCause> decode(std::span<const std::byte> body,
                                            Application &out) noexcept {
     using namespace auth_body;
@@ -80,7 +82,8 @@ std::optional<auth_body::BodyCause> check(std::span<const std::byte> body) noexc
     return decode(body, pair);
 }
 
-api_negotiation::Reply project(const State &state) {
+// The attempt and the callback address follow with the code of #1657.
+api_negotiation::Reply project(const State &state, const std::optional<std::string> &) {
     const auto text = [](const char *value) { return QJsonValue(QString::fromLatin1(value)); };
     const QJsonValue null;
     QJsonValue last;
