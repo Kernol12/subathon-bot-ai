@@ -592,6 +592,7 @@ class OrbitScenario final : public MilestoneScenario {
     }
     // The colour most pixels have. On a gradient the ink of a text can outnumber every single fill
     // colour; its surface is then the corner of its visible box with the lowest contrast to it.
+    // Cut off only at the top or only at the bottom, the box counts without the two corners there.
     QColor surfaceIn(const QImage &image, const QQuickItem *item) const {
         const auto area = visibleRect(item).toRect().intersected(image.rect());
         QHash<QRgb, int> counts;
@@ -605,9 +606,13 @@ class OrbitScenario final : public MilestoneScenario {
         const auto ink = item->property("color").value<QColor>();
         if (!item->inherits("QQuickText") || ink.rgb() != most)
             return QColor(most);
-        const QColor corners[]{image.pixelColor(area.topLeft()), image.pixelColor(area.topRight()),
-                               image.pixelColor(area.bottomLeft()),
-                               image.pixelColor(area.bottomRight())};
+        const auto whole = sceneRect(item).toRect();
+        const bool above = area.top() > whole.top(), below = area.bottom() < whole.bottom();
+        const int top = above && !below ? area.bottom() : area.top();
+        const int bottom = below && !above ? area.top() : area.bottom();
+        const QColor corners[]{
+            image.pixelColor(area.left(), top), image.pixelColor(area.right(), top),
+            image.pixelColor(area.left(), bottom), image.pixelColor(area.right(), bottom)};
         return *std::ranges::min_element(
             corners, {}, [&](const QColor &corner) { return contrast(corner, ink); });
     }
