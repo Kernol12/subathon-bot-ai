@@ -1188,9 +1188,14 @@
     },
     {
       "id": "CRYPTO-02",
-      "status": "planned",
-      "tests": [],
-      "evidence": []
+      "status": "partial",
+      "tests": [
+        "tests/acceptance/backup_envelope_tests.cpp"
+      ],
+      "evidence": [
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1593"
+      ],
+      "scope": "The first part of STORAGE-005 covers the format of the encrypted backup file, sealing it to a public key and opening it with the recovery pair, with synthetic content. Creating and handing over the recovery key, the content of a backup, safe publication, the schedule and restore stay with later tasks."
     },
     {
       "id": "AUTH-13",
