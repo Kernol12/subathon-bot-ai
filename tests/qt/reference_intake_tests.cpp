@@ -120,11 +120,22 @@ class ReferenceIntakeTests final : public QObject {
             auto input = initial_request();
             Completion<ReferenceInitialCompletion> out;
             auto prepared = r.intake.make_initial_work(input, out.callback());
-            r.file.db.clock.now = 301000; // age changes AFTER preparation, BEFORE session read
+            r.file.db.clock.now = 300999; // age changes AFTER preparation, BEFORE session read
             out.run(r.file.db.writer, std::move(prepared));
             normal(out.result->work);
-            require(out.result->anchor.has_value(),
-                    "authenticated1000 age300000 inclusive is fresh");
+            require(out.result->anchor.has_value(), "authenticated1000 age299999 is fresh");
+        });
+        scenario([] {
+            IntakeRig r(false);
+            Completion<ReferenceInitialCompletion> out;
+            auto prepared = r.intake.make_initial_work(initial_request(), out.callback());
+            r.file.db.clock.now = 301000;
+            out.run(r.file.db.writer, std::move(prepared));
+            clean_refusal(*out.result, ReferenceGate::denied, "reference.access-denied.v1");
+            require(!out.result->anchor, "authenticated1000 age300000 is not fresh");
+            require(r.file.count("subathon_app_states") == 0,
+                    "Refused initialization writes no state");
+            no_application(r.file);
         });
     }
     void initialUnsupportedAndMalformedTimerProfiles_data() {

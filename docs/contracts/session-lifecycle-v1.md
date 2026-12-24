@@ -13,6 +13,7 @@ Import [supplier v1](session-resolution-v1.md), blob
 `c5f5a6e71664042e18475068d3caf577b0c8d009`, especially §3/4, and
 [transport v1](session-transport-v1.md), blob
 `2c33c2bbe9052455107c3056783d6bb605a5fef2`, especially §3/4, unchanged.
+#1082 supersedes only the imported session freshness rule.
 Import [password logical v1](password-hashing-v1.md),
 [password API v1](password-hashing-api-v1.md),
 [writer work v1](writer-transactions-v1.md) and
@@ -351,8 +352,9 @@ native review must bound envelope/control-block/framework copies and cleanup;
 Compute signed expiry as mathematical start + positive U64 duration, then check
 INT64_MIN..INT64_MAX; never narrow duration to i64 first, overflow, saturate or use
 floating point. Full-domain nonnegative time differences fit U64 when the two i64
-times are ordered, including INT64_MIN..INT64_MAX. Fresh is inclusive age<=300000;
-expiry is exclusive now<expires. No local timezone, calendar-month or DST arithmetic.
+times are ordered, including INT64_MIN..INT64_MAX. Login acceptance for issuance is
+inclusive age<=300000. Sensitive session resolution requires 0<=age<300000. Expiry
+is exclusive now<expires. No local timezone, calendar-month or DST arithmetic.
 
 ## 4. Exact staged decision priority
 
@@ -630,7 +632,7 @@ ancient acceptance at1000. Rows explicitly testing stale acceptance keep its tim
 | LC05 | Same start, duration18446744073709551614 | Expiry9223372036854775806; duration0 invalid_stored_data. |
 | LC06 | Normal start9223372036768375807, then start+1 | First expires9223372036854775807; second expiry_not_representable, no RNG/write. |
 | LC07 | Rotate base row at301001 | Same session/times/epochs/retention; age300001 stays nonfresh; D0 invalid immediately after D1 commit, no overlap. |
-| LC08 | At301000 versus301001 require freshness in enclosing sensitive workflow | Age300000 fresh, age300001 fresh_authentication_required; rotation cannot repair it. |
+| LC08 | At301000 versus301001 require freshness in enclosing sensitive workflow | Both ages require fresh_authentication_required. Rotation cannot repair it. |
 | LC09 | Accepted fresh reauth at301001, normal | Same session, started=authenticated301001, expires86701001, new digest/revision; D0 invalid. |
 | LC10 | Reauth accepted account b against actor a | stale_authentication before candidate generation; neither session changes. |
 | LC11 | Reset changes credential revision or account epoch while password verification runs | Old result is not accepted; if previously accepted tuple becomes stale before work, stale_authentication, no issue/rehash overwrite. |

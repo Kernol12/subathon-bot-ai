@@ -452,14 +452,17 @@ class Api031StartupTests final : public QObject {
             bad.enrollment.front().generation = "caller-invented";
             const auto before = fixture.store.image();
             const auto changes = fixture.store.changes();
-            fixture.authority.clock.now = 301001;
-            expect_refusal(fixture.submit(bad), IntakeStatus::denied);
-            fixture.authority.clock.now.reset();
             const auto calls = fixture.registry.calls();
+            // Sign-in at 1000: ages 300001 and 300000, then a trusted time before the sign-in.
+            for (const qint64 now : {301001, 301000, 999}) {
+                fixture.authority.clock.now = now;
+                expect_refusal(fixture.submit(bad), IntakeStatus::denied);
+            }
+            fixture.authority.clock.now.reset();
             expect_refusal(fixture.submit(bad), IntakeStatus::unavailable);
             require(fixture.registry.calls() == calls,
-                    "Clock unavailability stops before adapter observation or attestation");
-            fixture.authority.clock.now = 301000;
+                    "Authority refusals stop before adapter observation or attestation");
+            fixture.authority.clock.now = 300999;
             expect_refusal(fixture.submit(bad), IntakeStatus::invalid_input);
             expect_unchanged(fixture, before, changes);
         });
