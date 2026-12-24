@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 13,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 14,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 1, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
-http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1).
+http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
+http-api-twitch-setup-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -48,6 +49,12 @@ _CODES = [digit * 26 for digit in "01234567"]
 _LOGIN = {"username": "streamer", "password": "aaaaaaaa"}
 _TOKEN = "0" * 64
 _LOGIN_RESULT = {"session_token": _TOKEN}
+_APPLICATION = {"expected_revision": "1", "client_id": "a", "client_secret": "b"}
+_NO_LINK = {"state": "none", "reason": None, "login": None}
+_NO_ATTEMPT = {"state": "none", "address": None}
+_DONE = {"kind": "application", "state": "done", "refusal": None}
+_TWITCH_SETUP = {"revision": "4611686018427387904", "application": "ready", "link": _NO_LINK,
+                 "attempt": _NO_ATTEMPT, "last_command": _DONE}
 
 
 def _failure(code, correlation=None):
@@ -85,6 +92,48 @@ API_V1_CASES = (
     ("providers.zero", "ProviderStatus", _providers(dict(gap_count="0")), False),
     ("providers.extra", "ProviderStatus", _providers(dict(login="")), False),
     ("providers.feature", "ProviderStatus", _providers(dict(capabilities={})), False),
+    ("twitch.revision_maximum", "TwitchSetupRevision", "9223372036854775807", True),
+    ("twitch.revision_zero", "TwitchSetupRevision", "0", False),
+    ("twitch.text", "TwitchApplicationText", "a", True),
+    ("twitch.text_empty", "TwitchApplicationText", "", False),
+    ("twitch.request", "TwitchApplicationRequest", _APPLICATION, True),
+    ("twitch.request_256", "TwitchApplicationRequest",
+     {**_APPLICATION, "client_id": "a" * 256, "client_secret": "b" * 256}, True),
+    ("twitch.request_id_257", "TwitchApplicationRequest",
+     {**_APPLICATION, "client_id": "a" * 257}, False),
+    ("twitch.request_secret_257", "TwitchApplicationRequest",
+     {**_APPLICATION, "client_secret": "b" * 257}, False),
+    ("twitch.request_empty", "TwitchApplicationRequest", {**_APPLICATION, "client_secret": ""}, False),
+    ("twitch.request_missing", "TwitchApplicationRequest",
+     {"client_id": "a", "client_secret": "b"}, False),
+    ("twitch.request_extra", "TwitchApplicationRequest", {**_APPLICATION, "operation_id": "01"}, False),
+    ("twitch.request_number", "TwitchApplicationRequest", {**_APPLICATION, "expected_revision": 1}, False),
+    ("twitch.request_leading_zero", "TwitchApplicationRequest",
+     {**_APPLICATION, "expected_revision": "01"}, False),
+    ("twitch.accepted", "TwitchSetupAccepted", {"revision": "2"}, True),
+    ("twitch.accepted_extra", "TwitchSetupAccepted", {"revision": "2", "state": "running"}, False),
+    ("twitch.done", "TwitchSetup", _TWITCH_SETUP, True),
+    ("twitch.no_command", "TwitchSetup", {**_TWITCH_SETUP, "last_command": None}, True),
+    ("twitch.link_again", "TwitchSetup",
+     {**_TWITCH_SETUP, "link": {"state": "link_again", "reason": "rejected", "login": "a"}}, True),
+    ("twitch.waiting", "TwitchSetup",
+     {**_TWITCH_SETUP, "attempt": {"state": "waiting", "address": "a"}}, True),
+    ("twitch.waiting_other_session", "TwitchSetup",
+     {**_TWITCH_SETUP, "attempt": {"state": "waiting", "address": None}}, True),
+    ("twitch.address_without_attempt", "TwitchSetup",
+     {**_TWITCH_SETUP, "attempt": {"state": "expired", "address": "a"}}, False),
+    ("twitch.refused", "TwitchSetup",
+     {**_TWITCH_SETUP, "last_command": {**_DONE, "refusal": "transport"}}, True),
+    ("twitch.running_refused", "TwitchSetup",
+     {**_TWITCH_SETUP, "last_command": {**_DONE, "state": "running", "refusal": "denied"}}, False),
+    ("twitch.sign_in_refusal", "TwitchSetup",
+     {**_TWITCH_SETUP, "last_command": {**_DONE, "refusal": "sign_in_unavailable"}}, False),
+    ("twitch.binding_refusal", "TwitchSetup",
+     {**_TWITCH_SETUP, "last_command": {**_DONE, "refusal": "binding_mismatch"}}, False),
+    ("twitch.application_state", "TwitchSetup", {**_TWITCH_SETUP, "application": "absent"}, False),
+    ("twitch.missing", "TwitchSetup",
+     {k: v for k, v in _TWITCH_SETUP.items() if k != "attempt"}, False),
+    ("twitch.extra", "TwitchSetup", {**_TWITCH_SETUP, "client_id": "a"}, False),
     ("trial.minimum", "SetupTrialRequest", {"bits": "1"}, True),
     ("trial.maximum", "SetupTrialRequest", {"bits": "1000000"}, True),
     ("trial.zero", "SetupTrialRequest", {"bits": "0"}, False),

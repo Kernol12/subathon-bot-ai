@@ -1,0 +1,14 @@
+{
+  "revision": "4096",
+  "application": "none",
+  "link": {
+    "state": "none",
+    "reason": null,
+    "login": null
+  },
+  "attempt": {
+    "state": "none",
+    "address": null
+  },
+  "last_command": null
+}

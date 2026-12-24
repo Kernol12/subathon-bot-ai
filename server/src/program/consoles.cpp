@@ -3,6 +3,7 @@
 #include "provider_status.hpp"
 #include "streamelements_console.hpp"
 #include "twitch_console.hpp"
+#include "twitch_setup.hpp"
 #include "writer_profile.hpp"
 #include <QDir>
 #include <QPointer>
@@ -460,6 +461,13 @@ provider::Snapshot ProviderConsoles::providers() const {
         current.twitch = {};
     }
     return current;
+}
+twitch_setup::Ports ProviderConsoles::setup() {
+    return {[]() -> std::optional<twitch_setup::State> { return {}; },
+            [](twitch::SessionBinding, std::shared_ptr<twitch_setup::Application>)
+                -> std::variant<std::uint64_t, twitch_setup::Refused> {
+                return twitch_setup::Refused::unavailable;
+            }};
 }
 void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }
 
