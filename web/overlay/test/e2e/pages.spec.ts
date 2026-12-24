@@ -3,6 +3,7 @@
 // cadence), C02 (request shape and header), C06 (fragment read) and C08 (no subresource,
 // referrer meta), plus C03 for a redirect, which only a real Fetch can show (R451-2),
 // and K01–K07 (#455, 455.1, 455.2): a page follows a replaced credential in its fragment.
+// V01–V06 (#1661) check the slim bar at 1920 × 1080 and leave pictures of it.
 // Each test serves a tracked output/ page and the fake poll answers on
 // one synthetic origin through page.route; page.clock drives time.
 import { expect, test, type Page, type Request, type Route } from '@playwright/test';
@@ -40,10 +41,10 @@ async function open(page: Page, name: keyof typeof pages, hash: string, answer?:
   return { requests, reads };
 }
 
-test('T02 the timer page renders L02 as Running 1:00:00', async ({ page }) => {
+test('T02 the timer page renders L02 as Time left 1:00:00', async ({ page }) => {
   await open(page, 'timer', fragment);
   await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
-  await expect(page.locator('#label')).toHaveText('Running');
+  await expect(page.locator('#label')).toHaveText('Time left');
   await expect(page.locator('#digits')).toHaveText('1:00:00');
 });
 
@@ -165,7 +166,7 @@ for (const name of ['timer', 'progress'] as const) {
     await expect.poll(() => readsAfter().length).toBeGreaterThanOrEqual(1);
     await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
     if (name === 'timer') {
-      await expect(page.locator('#label')).toHaveText('Running');
+      await expect(page.locator('#label')).toHaveText('Time left');
       await expect(page.locator('#digits')).toHaveText('1:00:00');
     } else {
       await expect(page.locator('#fill')).toHaveAttribute('style', 'width: 50%;');
@@ -198,7 +199,7 @@ test('K03 a revoked credential is unavailable, then the replaced one is shown', 
   await expect(page.locator('#digits')).toHaveText('');
   await changeFragment(page, requests, replaced);
   await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
-  await expect(page.locator('#label')).toHaveText('Running');
+  await expect(page.locator('#label')).toHaveText('Time left');
 });
 
 for (const [row, hash] of [
@@ -244,7 +245,7 @@ test('K06 after a change no request carries a credential in its URL, referer or 
 // and old-credential reads are answered 403. Playwright cannot evaluate in a page whose
 // reload is pending, so the old page reports its display through the console.
 // One common end of observation (R455-5, 455.3): after the release, the replacement
-// shows Running and then logs `K07 end`. Console events arrive in order, so every report
+// shows Time left and then logs `K07 end`. Console events arrive in order, so every report
 // of the old page is in by then. The request and report lists are taken together at that
 // end and checked whole from the change on: no later snapshot exists for a request or
 // report to fall between. Before that end, as at the base, a read must follow the
@@ -257,7 +258,7 @@ test('K07 timer: while the reload is held, the old page sends nothing and stays 
       return route.fulfill({ status: 403, contentType: 'application/json', body: '{"code":"not_authorized","correlation_id":null}' });
     return route.fulfill({ status: 200, contentType: 'application/json', body: L02 });
   });
-  await expect(page.locator('#label')).toHaveText('Running');
+  await expect(page.locator('#label')).toHaveText('Time left');
   const shown: string[] = [];
   page.on('console', (message) => message.text().startsWith('K07 ') && shown.push(message.text()));
   await page.evaluate(() => {
@@ -282,7 +283,7 @@ test('K07 timer: while the reload is held, the old page sends nothing and stays 
   const sent = await Promise.all(after().map(async (r) => [r.resourceType(), r.method(), r.url(), (await r.allHeaders())['authorization']]));
   expect.soft(sent).toStrictEqual([['document', 'GET', `${origin}/overlay/timer`, undefined]]);
   expect(shown.length).toBeGreaterThanOrEqual(1);
-  expect.soft(shown).toStrictEqual(shown.map(() => 'K07 shown Running'));
+  expect.soft(shown).toStrictEqual(shown.map(() => 'K07 shown Time left'));
   // After the release, at least one read beyond every request seen so far, each read
   // whole with credential 2 (R455-6, 455.5).
   const from = after().length;
@@ -290,7 +291,7 @@ test('K07 timer: while the reload is held, the old page sends nothing and stays 
   const reads = () => after().slice(from).filter((r) => r.resourceType() === 'fetch');
   await expect.poll(() => reads().length).toBeGreaterThanOrEqual(1);
   await expect(page.locator('#overlay')).toHaveAttribute('data-state', 'shown');
-  await expect(page.locator('#label')).toHaveText('Running');
+  await expect(page.locator('#label')).toHaveText('Time left');
   expect((await page.evaluate(() => Date.now())) - start).toBeGreaterThanOrEqual(1500);
   const authorizations = await Promise.all(reads().map(async (r) => [r.url(), (await r.allHeaders())['authorization']]));
   expect(authorizations).toStrictEqual(authorizations.map(() => [`${origin}/api/v1/overlay/timer`, 'Bearer overlay-test-credential-2']));
@@ -301,7 +302,7 @@ test('K07 timer: while the reload is held, the old page sends nothing and stays 
   const reports = shown.slice(0, -1);
   // Every report of the old page up to the end: never `Unavailable`.
   expect(reports.length).toBeGreaterThanOrEqual(1);
-  expect.soft(reports).toStrictEqual(reports.map(() => 'K07 shown Running'));
+  expect.soft(reports).toStrictEqual(reports.map(() => 'K07 shown Time left'));
   // Every request from the change to the end, whole: the reload's document request, then
   // only reads with credential 2; none of any URL, method or query with credential 1.
   const all = await Promise.all(ended.map(async (r) => [r.resourceType(), r.method(), r.url(), (await r.allHeaders())['authorization']]));
@@ -310,4 +311,201 @@ test('K07 timer: while the reload is held, the old page sends nothing and stays 
     ['document', 'GET', `${origin}/overlay/timer`, undefined],
     ...all.slice(1).map(() => ['fetch', 'GET', `${origin}/api/v1/overlay/timer`, 'Bearer overlay-test-credential-2']),
   ]);
+});
+
+// V01–V06 (#1661): the slim bar as drawn in design/overlay-plain/slim-bar. The expected
+// numbers and colours come from that drawing, the bodies from the L and M unit rows.
+test.describe('slim bar', () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  const timer = (fields: object) => JSON.stringify({ ...JSON.parse(L02), ...fields });
+  const progress = (fields: object) => JSON.stringify({ ...JSON.parse(M02), ...fields });
+  const interval = (earned: string, span: string) => ({ earned_micro_points: earned, span_micro_points: span });
+  const answer = (body: string, status = 200) => (route: Route) =>
+    route.fulfill({ status, contentType: 'application/json', body });
+  const inState = (page: Page, state: string) => expect(page.locator('#overlay')).toHaveAttribute('data-state', state);
+
+  // Pictures of the page on a bright and on a dark background, for a person to look at.
+  async function pictures(page: Page, name = '') {
+    for (const [ground, a, b] of [['bright', '#ffffff', '#c9d3dc'], ['dark', '#0c0d0f', '#2c2f36']]) {
+      const tiles = `repeating-conic-gradient(${a} 0 25%, ${b} 0 50%) 0 0 / 140px 140px`;
+      await page.addStyleTag({ content: `body { background: ${tiles}; }` });
+      await page.screenshot({ path: test.info().outputPath(`${name}${ground}.png`) });
+    }
+  }
+
+  // What a state changes, read in one step. `bar`: the widths of the milestone box and of
+  // its fill (0 while the fill is not shown); empty on the timer page.
+  const look = (page: Page) =>
+    page.evaluate(() => {
+      const width = (id: string) => document.getElementById(id)!.getBoundingClientRect().width;
+      const box = document.getElementById('overlay')!;
+      const { borderTopColor, backgroundImage } = getComputedStyle(box);
+      const sign = box.querySelector('i')!.id;
+      return {
+        text: [...box.querySelectorAll('span, b')].map((part) => part.textContent),
+        sign: width(sign) > 0 ? sign : '',
+        outline: borderTopColor === 'rgba(0, 0, 0, 0)' ? backgroundImage.replace(/^.*?\)\), /, '') : borderTopColor,
+        bar: sign === 'check' ? [width('overlay'), width('fill')] : [],
+      };
+    });
+
+  // Nothing at all before the first answer, then a value, then a 503.
+  async function loseData(page: Page, name: keyof typeof pages) {
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let polls = 0;
+    await open(page, name, fragment, async (route) => {
+      await released;
+      return ++polls === 1
+        ? answer(pages[name].body)(route)
+        : answer('{"code":"unavailable","correlation_id":null}', 503)(route);
+    });
+    await inState(page, 'pending');
+    await expect(page.locator('#overlay')).toBeHidden();
+    release();
+    await inState(page, 'shown');
+    await page.clock.runFor(1000);
+    await inState(page, 'unavailable');
+  }
+
+  const grey = 'rgb(133, 139, 150)';
+  const coloured = 'linear-gradient(90deg, rgb(43, 191, 230), rgb(184, 96, 200))';
+  const ready = timer({ lifecycle: 'ready', phase: null, main_ms: null, grace_ms: null, observed_utc_ms: null });
+  const finished = timer({ lifecycle: 'finished', phase: 'grace', main_ms: '0', grace_ms: '0' });
+  for (const [state, body, text, sign, outline] of [
+    ['not started', ready, ['Not started', ''], '', grey],
+    ['running', L02, ['Time left', '1:00:00'], '', coloured],
+    ['grace period', timer({ phase: 'grace', main_ms: '0' }), ['Grace period', '0:02:00'], '', coloured],
+    ['paused', timer({ main_ms: '3598000', pause_reasons: ['manual'] }), ['Paused', '0:59:58'], 'pause', grey],
+    ['finished', finished, ['Finished', '0:00:00'], '', grey],
+    ['no data', null, ['Unavailable', ''], '', grey],
+  ] as const) {
+    test(`V01 timer: ${state}`, async ({ page }) => {
+      await (body === null ? loseData(page, 'timer') : open(page, 'timer', fragment, answer(body)));
+      await inState(page, body === null ? 'unavailable' : 'shown');
+      expect(await look(page)).toStrictEqual({ text, sign, outline, bar: [] });
+      await pictures(page);
+    });
+  }
+
+  const zero = progress({ remaining_micro_points: '1200000000', interval: interval('0', '1000000000') });
+  const noOrigin = progress({
+    score_micro_points: '-250000000',
+    milestones: [{ milestone_ref: '61', target_micro_points: '0' }],
+    completed_count: '0',
+    remaining_micro_points: '250000000',
+    interval: null,
+  });
+  const none = { remaining_micro_points: null, interval: null };
+  for (const [state, body, text, sign, bar] of [
+    ['on the way', M02, ['Next milestone', '500 points to go', '50%'], '', [1408, 704]],
+    ['at 0%', zero, ['Next milestone', '1,200 points to go', '0%'], '', [1408, 0]],
+    ['first target 0', noOrigin, ['Next milestone', '250 points to go', ''], '', [1408, 0]],
+    ['no more', progress({ completed_count: '2', ...none }), ['All milestones reached', '', ''], 'check', [1408, 1408]],
+    ['none set up', progress({ milestones: [], completed_count: '0', ...none }), ['No milestones', '', ''], '', [400, 0]],
+    ['no data', null, ['Unavailable', '', ''], '', [400, 0]],
+  ] as const) {
+    test(`V02 milestones: ${state}`, async ({ page }) => {
+      await (body === null ? loseData(page, 'progress') : open(page, 'progress', fragment, answer(body)));
+      await inState(page, body === null ? 'unavailable' : 'shown');
+      expect(await look(page)).toStrictEqual({ text, sign, outline: grey, bar });
+      await pictures(page);
+    });
+  }
+
+  for (const [name, places] of [
+    ['timer', { overlay: { x: 48, y: 960, width: 400, height: 72 } }],
+    ['progress', { overlay: { x: 464, y: 960, width: 1408, height: 72 }, fill: { x: 464, y: 960, width: 704, height: 72 } }],
+  ] as const) {
+    test(`V03 ${name}: drawn place and size on a transparent page`, async ({ page }) => {
+      await open(page, name, fragment);
+      await inState(page, 'shown');
+      for (const [id, place] of Object.entries(places))
+        expect(await page.locator(`#${id}`).boundingBox()).toStrictEqual(place);
+      for (const element of ['html', 'body']) {
+        await expect(page.locator(element)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await expect(page.locator(element)).toHaveCSS('background-image', 'none');
+      }
+    });
+  }
+
+  test('V04 the fill takes 1 s to its new width, and no time with reduced motion', async ({ page }) => {
+    await open(page, 'progress', fragment);
+    await inState(page, 'shown');
+    await expect(page.locator('#fill')).toHaveCSS('transition', 'width 1s ease-out');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(page.locator('#fill')).toHaveCSS('transition-duration', '0s');
+  });
+
+  // Each body has its own observation, so the time does not move between two answers.
+  const hundred = { main_ms: '360000000', observed_utc_ms: '2000' };
+  const longest = progress({ remaining_micro_points: '18446744073709551615', interval: interval('999999999', '1000000000') });
+  for (const [name, values] of [
+    ['timer', [
+      ['Time left 100:00:00', timer(hundred)],
+      ['Paused 100:00:00', timer({ ...hundred, pause_reasons: ['manual'] })],
+      ['Grace period 0:02:00', timer({ phase: 'grace', main_ms: '0', observed_utc_ms: '3000' })],
+      ['Time left 9999:00:00', timer({ main_ms: '35996400000', observed_utc_ms: '4000' })],
+    ]],
+    ['progress', [['Next milestone18,446,744,073,710 points to go100%', longest]]],
+  ] as const) {
+    test(`V05 ${name}: the longest values stay apart and inside the box`, async ({ page }) => {
+      let polls = 0;
+      await open(page, name, fragment, (route) => answer(values[polls++]![1])(route));
+      for (const [index, [text]] of values.entries()) {
+        if (index > 0) await page.clock.runFor(1000);
+        await expect(page.locator('#overlay')).toHaveText(text);
+        // Every edge from the left of the page to its right, and from its top down.
+        const [across, down] = await page.evaluate(() => {
+          const rect = (element: Element) => element.getBoundingClientRect();
+          const box = rect(document.getElementById('overlay')!);
+          const parts = [...document.querySelectorAll('#overlay :is(i, span, b)')].map(rect).filter((part) => part.width > 0);
+          const [top, bottom] = [Math.min(...parts.map((part) => part.top)), Math.max(...parts.map((part) => part.bottom))];
+          return [
+            [0, box.left, ...parts.flatMap((part) => [part.left, part.right]), box.right, innerWidth],
+            [0, box.top, top, bottom, box.bottom, innerHeight],
+          ] as const;
+        });
+        expect(across).toStrictEqual([...across].sort((a, b) => a - b));
+        expect(down).toStrictEqual([...down].sort((a, b) => a - b));
+        await pictures(page, `${index + 1}-`);
+      }
+    });
+  }
+
+  test('V06 all text has a contrast of 4.5 on the opaque box and along the fill', async ({ context }) => {
+    for (const [name, counts] of [['timer', [2, 1]], ['progress', [3, 2]]] as const) {
+      const page = await context.newPage();
+      await open(page, name, fragment);
+      await inState(page, 'shown');
+      const [texts, grounds] = await page.evaluate(() => {
+        const styles = (selector: string) => [...document.querySelectorAll(selector)].map((e) => getComputedStyle(e));
+        return [
+          styles('#overlay :is(span, b)').map((style) => style.color),
+          // The uppermost layer under the text: the first gradient, else the plain colour.
+          styles('#overlay, #fill').map((style) => (style.backgroundImage === 'none' ? style.backgroundColor : style.backgroundImage)),
+        ] as const;
+      });
+      expect([texts.length, grounds.length]).toStrictEqual(counts);
+      const colours = (css: string) => css.match(/rgba?\([^)]*\)/g)!.slice(0, 2);
+      // `rgb(` without an alpha value: opaque.
+      for (const colour of [...texts, ...grounds].flatMap(colours)) expect(colour).toMatch(/^rgb\(\d+, \d+, \d+\)$/);
+      const channels = (colour: string) => colour.match(/\d+/g)!.map(Number);
+      const luminance = (colour: number[]) => {
+        const [r, g, b] = colour.map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      };
+      for (const text of texts)
+        for (const ground of grounds.map(colours)) {
+          const [from, to] = [channels(ground[0]!), channels(ground.at(-1)!)];
+          const ratios = Array.from({ length: 1001 }, (_, step) => {
+            const under = luminance(from.map((c, i) => c + ((to[i]! - c) * step) / 1000));
+            const own = luminance(channels(text));
+            return (Math.max(own, under) + 0.05) / (Math.min(own, under) + 0.05);
+          });
+          expect(Math.min(...ratios)).toBeGreaterThanOrEqual(4.5);
+        }
+    }
+  });
 });
