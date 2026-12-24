@@ -188,6 +188,12 @@ Window {
         drawn = survey()
     }
 
+    // The focus of a menu entry or button that went away goes to the entry of the open page.
+    function passFocus() {
+        if (access.signedIn)
+            menu.focusEntry(page)
+    }
+
     // Before sign-in there is no menu, and the choices at its foot stand at the top instead.
     SideMenu {
         id: menu
@@ -200,6 +206,8 @@ Window {
         attention: ["provider.twitch", "provider.streamelements"].some(provider =>
             ["connection.status.disconnected", "provider.setup_required"].includes(window.connectionOf(provider)))
         onChosen: page => window.picked = page
+        // Later, when the open page is settled too.
+        onAbandoned: Qt.callLater(window.passFocus)
     }
 
     ScrollView {
@@ -370,6 +378,15 @@ Window {
                         compact: true
                         primary: false
                         text: qsTrId("page.open_setup")
+                        // As in the menu. Its `focus` counts only while the scroll view has the focus.
+                        enabled: visible
+                        onVisibleChanged: {
+                            if (!visible && focus) {
+                                focus = false
+                                if (scroll.focus)
+                                    Qt.callLater(window.passFocus)
+                            }
+                        }
                         onClicked: {
                             window.picked = "server"
                             menu.focusEntry("server")

@@ -17,6 +17,8 @@ Rectangle {
     readonly property alias foot: foot
     readonly property real room: width - 25
     signal chosen(string page)
+    // An entry went away and had the focus.
+    signal abandoned()
 
     readonly property var titles: ({timer: qsTrId("page.timer"), milestones: qsTrId("milestone.title"),
                                     connections: qsTrId("page.connections"), links: qsTrId("page.links"),
@@ -91,6 +93,15 @@ Rectangle {
                 readonly property bool marked: menu.attention && modelData === "connections"
                 objectName: "menu" + modelData[0].toUpperCase() + modelData.slice(1)
                 visible: menu.offered.includes(modelData)
+                // Hiding alone leaves it the focus and the keys. `focus` also tells of a focus that
+                // waits for the window to become active.
+                enabled: visible
+                onVisibleChanged: {
+                    if (!visible && focus) {
+                        focus = false
+                        menu.abandoned()
+                    }
+                }
                 width: menu.room
                 height: 34
                 text: menu.titles[modelData]
