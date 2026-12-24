@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1338 rows G01-G03: the host's public routes (bounded-http-foundation correction 21, §5
+// #1338 rows G01-G04: the host's public routes (bounded-http-foundation correction 21, §5
 // "Host public routes") on the real Host, the real Drogon transport and the real successor
 // foundation over loopback. One process per row (the native profile and the Drogon
 // application install once per process). Expected bytes are written out from the contract.
+// Row G04 is #1670 (correction 24).
 #include "../support/api_host_fixture.hpp"
 
 #include <QTemporaryDir>
@@ -147,6 +148,32 @@ class PublicHostTests : public QObject {
         LiveHost live([](host::Options &o) { o.public_routes = {{"GET", "/public/synthetic"}}; });
         const auto got = round_trip(live.http_port, request("POST", "/api-host/diagnostic"));
         QCOMPARE(QByteArray::fromStdString(got.bytes), QByteArray());
+        QVERIFY(got.closed);
+    }
+    // G04 (#1670): the four internal routes and 124 public ones fill the table of 128 (§3,
+    // correction 24). The host starts and the last route answers. No access policy here.
+    void G04_last_of_128_routes() {
+        namespace negotiation = subathon::server::api_negotiation;
+        std::vector<host::PublicRoute> routes;
+        for (int i = 4; i < 128; ++i)
+            routes.push_back({"GET", "/r" + std::to_string(i)});
+        QCOMPARE(4 + routes.size(), std::size_t(128));
+        routes.back().handler = [](const negotiation::Request &) {
+            return negotiation::Reply{200,
+                                      {{"Cache-Control", "no-store"},
+                                       {"Content-Type", "application/json"},
+                                       {"X-Content-Type-Options", "nosniff"}},
+                                      "{\"route\":127}"};
+        };
+        std::optional<LiveHost> live;
+        QVERIFY_THROWS_NO_EXCEPTION(
+            live.emplace([&](host::Options &o) { o.public_routes = routes; }));
+        const auto got = round_trip(
+            live->http_port, "GET /r127 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+        QCOMPARE(QByteArray::fromStdString(got.bytes),
+                 QByteArray("HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n"
+                            "Cache-Control: no-store\r\nContent-Type: application/json\r\n"
+                            "X-Content-Type-Options: nosniff\r\n\r\n{\"route\":127}"));
         QVERIFY(got.closed);
     }
 };

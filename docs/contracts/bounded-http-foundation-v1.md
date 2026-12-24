@@ -4,7 +4,8 @@ Revision R4 comprises corrections 1–18, implemented in API-016 and reviewed in
 [PR #664](https://github.com/Kernol12/subathon-bot-ai/pull/664), correction 19
 (API-024, #685), correction 20 (SESSION-012, #606), correction 21 (#1338,
 public reply profile and route pool, §3 and §5) and correction 22 (#1290,
-AUTH-route refusal reply, §5) and correction 23 (#264, account auth replies, §2 and §5).
+AUTH-route refusal reply, §5) and correction 23 (#264, account auth replies, §2 and §5)
+and correction 24 (#1670, 128 routes, §3 and §4).
 The #664 record covers
 the source/interface, allocation inventory, artifact/recipe/gate and selected Linux
 CI evidence. First-party declarations and the reviewed baseline remain unchanged.
@@ -701,7 +702,7 @@ callback cannot be preempted; supervisors retain their separate terminal policy.
 
 Freeze one listener profile with uniform input capacity B and output wire
 capacity W=E+128; there are no partitioned pools. Route.body_ceiling ≤ B is a
-semantic refusal threshold, not a separate storage partition. At most 24
+semantic refusal threshold, not a separate storage partition. At most 128
 compiled ordinary routes (method token ≤ 16, target ≤ 2048, all targets together
 ≤ 4096 bytes in one shared target pool) and one literal native target ≤ 128 are
 copied once into fixed startup storage. More routes or a larger target sum is
@@ -712,6 +713,13 @@ at the same step of the head decision. Route index is the declaration's zero-bas
 position and is exposed only on admitted RequestView. Current host composition
 uses its four exact internal POST paths, then its composed public routes (§5); the
 generic fixture's separate routes are §7.
+
+Correction 24 (#1670) raises the cap from 24 to 128 ordinary routes, the four internal
+paths included. It changes storage only: all targets together stay ≤ 4096 bytes, and the
+match rule, the head-decision order and every refusal stay as above. The larger table is
+part of the first-party 32768 bytes of G (§4), so no total changes; the build stops if it
+does not fit. A host with an access policy accepts the same number of routes. No SDK
+function, SDK file, patch or first-party header changes.
 
 Ordinary peers reserve one I slot, even for body length zero, before head scanning
 or enabling a first read. If unavailable suspend under accept/idle deadline; a
@@ -851,7 +859,7 @@ Uniform capacities, including unused pool slots, are reserved before allocation.
 | --- | --- |
 | Every peer until actual removal AND last retained handle/post |65544 receive +32768 arena +2064 method/target +1024 records +1024 foundation control =102424 fixed mapped bytes; additional 8192 external native-projection character allowance, unused on HTTP. |
 | Per-peer metadata |16384 bytes, includes connection/channel/socket/parser/control blocks, fixed name, four 128-byte handle States, pending/executing 128-byte mailbox records, removal record, up to two SDK object/control-block owners with two 128-byte deletion records and their fence, one native wrapper/projection when applicable, counters/deadlines, and 128 bytes for its fixed poller record. Retained native strong/weak references pin this charge too. |
-| Global metadata |65536 bytes: two listener/acceptor bindings/idle FDs, fixed route table (24 routes, their targets in one 4096-byte pool, each ≤ 2048, and one native target ≤ 128), source/profile refs, mutex/eventfd/scan timer, free/role/cursor tables, global stop/drain record, and 24 fixed infrastructure poller records×128 (main 16 plus IO infrastructure 8). Peer membership itself is in per-peer metadata. |
+| Global metadata |65536 bytes: two listener/acceptor bindings/idle FDs, fixed route table (128 routes, their targets in one 4096-byte pool, each ≤ 2048, and one native target ≤ 128), source/profile refs, mutex/eventfd/scan timer, free/role/cursor tables, global stop/drain record, and 24 fixed infrastructure poller records×128 (main 16 plus IO infrastructure 8). Peer membership itself is in per-peer metadata. |
 | Input pool |I slots of B bytes and 128 metadata each, one per current ordinary request, including zero body; acquire before head scan/read. Move transfers the same slot; no input copy API. |
 | Output pool |O slots of W=E+128 bytes and 128 metadata each (fixed node/bookkeeping), one per peer. Reserve whole W+128 before fill/render; node retains W until wire_released after actual drain/teardown. |
 | Transient FD |One shared stack RAII token T=1 for both acceptors, no connection metadata/payload. Reserved before accept; always closed/transferred and released before another accept attempt. |

@@ -581,9 +581,9 @@ TEST(PublicProfile, R02_TwentyFourRoutes) {
     auto routes = numbered_routes(24, storage);
     expect_dispatch(routes, {{"GET", "/r23"}}, {23});
 }
-TEST(PublicProfile, R03_TwentyFiveRoutesRefused) {
+TEST(PublicProfile, R03_OneHundredTwentyNineRoutesRefused) {
     std::vector<std::string> storage;
-    EXPECT_EQ(Rig::create_only(numbered_routes(25, storage)),
+    EXPECT_EQ(Rig::create_only(numbered_routes(129, storage)),
               std::optional(bh::Error::invalid_config));
 }
 TEST(PublicProfile, R04_PoolEdge) {

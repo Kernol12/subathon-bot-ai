@@ -30,7 +30,8 @@ set(session_003_host_cases D1_cookie_path_unavailable D2_cookie_origin_unavailab
     D14_no_credentials D15_unrelated_cookie D17_header_bound_first D18_unproven_edge
     D19_revoked_at_execution D19b_expired_at_execution D20_cookie_with_desktop_agent
     E1_reaches_s4_entry E2_policy_not_current E3_preflight_refused E4_unknown_route_options
-    E5_token_absent_from_process_output E6_query_token_refused G1_challenge_head
+    E5_token_absent_from_process_output E6_query_token_refused
+    E7_last_of_128_routes_served G1_challenge_head
     G2_reauthenticate_head G3_401_without_challenge G4_challenge_on_503
     G5_reauthenticate_on_401 G6_existing_reply_unchanged G7_largest_401_head_at_w)
 foreach(session_003_host_case IN LISTS session_003_host_cases)
