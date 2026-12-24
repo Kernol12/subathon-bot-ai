@@ -75,7 +75,7 @@ TestCase {
     }
 
     function points(value) {
-        return value + Qt.locale().decimalPoint + "000000"
+        return String(value)
     }
 
     function test_U1_liveReadOnlyPanel() {
