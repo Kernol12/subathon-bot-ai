@@ -590,6 +590,8 @@ class OrbitScenario final : public MilestoneScenario {
                 rect = rect.intersected(sceneRect(up));
         return rect;
     }
+    // The colour most pixels have. On a gradient the ink of a text can outnumber every single fill
+    // colour; its surface is then the corner of its visible box with the lowest contrast to it.
     QColor surfaceIn(const QImage &image, const QQuickItem *item) const {
         const auto area = visibleRect(item).toRect().intersected(image.rect());
         QHash<QRgb, int> counts;
@@ -600,7 +602,14 @@ class OrbitScenario final : public MilestoneScenario {
                 if (++counts[pixel] > counts.value(most))
                     most = pixel;
             }
-        return QColor(most);
+        const auto ink = item->property("color").value<QColor>();
+        if (!item->inherits("QQuickText") || ink.rgb() != most)
+            return QColor(most);
+        const QColor corners[]{image.pixelColor(area.topLeft()), image.pixelColor(area.topRight()),
+                               image.pixelColor(area.bottomLeft()),
+                               image.pixelColor(area.bottomRight())};
+        return *std::ranges::min_element(
+            corners, {}, [&](const QColor &corner) { return contrast(corner, ink); });
     }
     // Relative luminance and contrast ratio of WCAG 2.
     static double luminance(const QColor &color) {
