@@ -432,6 +432,7 @@ class TwitchSetup final : public QObject {
         const auto link = r.state()["link"].toObject();
         QCOMPARE(link["state"].toString(), "link_again");
         QCOMPARE(link["reason"].toString(), "application_changed");
+        QCOMPARE(link["login"].toString(), QString::fromStdString(r.loginMarker));
         r.script.http.replies.clear();
         QVERIFY(r.enter(r.revision(), r.second) != conflict);
         QCOMPARE(r.settled()["last_command"].toObject()["refusal"].toString(), "transport");

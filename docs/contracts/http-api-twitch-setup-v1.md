@@ -82,7 +82,7 @@ composed on Qt from the facts which that thread has reported. All members of the
 | `application` | `checking` while an application command runs, otherwise `none`, `ready`, `unreadable`, or `unknown` before the stored record has been loaded |
 | `link.state` | `none`, `linked`, `link_again`, `unverified` or `uncertain` for the broadcaster |
 | `link.reason` | `rejected`, `application_changed`, `refresh_uncertain` or null |
-| `link.login` | The linked login, so that the owner notices a wrong account, or null |
+| `link.login` | The login stored with the link, in every state in which the server has it, so also for `link_again`; otherwise null |
 | `attempt` | `state` `none`, `waiting` or `expired`, and `address`, text or null. In part 1 A always `none` and null, also while an attempt of the console waits |
 | `last_command` | null before the first command of this server run, otherwise the three members below |
 | `last_command.kind` | `application`, `start` or `complete` |
