@@ -1167,4 +1167,26 @@ TestCase {
         settle()
         compare(view().contentY, place)
     }
+
+    // N. A button held somewhere else does not keep the next Tab stop out of the window (R1602-6).
+    function test_N_held_data() { return [{tag: "Tab"}, {tag: "Backtab", back: true}] }
+
+    function test_N_held(row) {
+        enter({width: 960, height: 360})
+        const [command, after] = commands(), from = row.back ? after : item("timerResume")
+        from.forceActiveFocus(Qt.TabFocusReason)
+        turnAway(command, !!row.back)
+        mousePress(win.contentItem, 5, 100)
+        settle()
+        const kept = from.activeFocus
+        if (row.back)
+            keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
+        else
+            keyClick(Qt.Key_Tab)
+        settle()
+        mouseRelease(win.contentItem, 5, 100)
+        settle()
+        verify(kept && command.activeFocus, "only the key moved the focus")
+        inWindow(command, "after the release")
+    }
 }
