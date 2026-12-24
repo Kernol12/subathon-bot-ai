@@ -374,6 +374,7 @@ TEST(SessionPreparation, HashErrorAfterRealSuccessIsUnavailableAndErasesScratch)
 TEST(SessionResolution, ExactOwnedProjectionAndOneOrderedSourceClockSample) {
     Source source;
     Clock clock(source.trace);
+    clock.resolution = SessionClockSample{300999};
     const auto result = resolve_current_account_session(source.expected, true, source, clock);
     resolved(result, true);
     EXPECT_EQ(source.calls, 1U);
@@ -419,7 +420,7 @@ TEST(SessionResolution, PeakCeilingBoundaryIsAcceptedWithoutAllocationOfTheBudge
     source.expected_limits = {1, peak_max};
     resolved(resolve_current_account_session(source.expected, false, source, clock,
                                              source.expected_limits),
-             true);
+             false);
     EXPECT_EQ(source.calls, 1U);
     EXPECT_TRUE(source.exact_limits);
 }
@@ -505,6 +506,7 @@ TEST(SessionResolution, RepeatedEqualReferencesStillCountTwelveSeparateOwnedOccu
 TEST(SessionResolution, RequestFactsAndResultHaveSeparatePerValueBudgets) {
     Source source;
     Clock clock(source.trace);
+    clock.resolution = SessionClockSample{300999};
     source.expected_limits = {1, 12};
     // request1 + facts12 + result5 = 18, accepted under per-value12 and peak36.
     resolved(resolve_current_account_session(source.expected, true, source, clock,
@@ -577,7 +579,7 @@ TEST(SessionResolution, MatchingDigestAlsoUsesFixedNativeComparison) {
     Source source;
     Clock clock(source.trace);
     session_native::Controls controls;
-    resolved(resolve_current_account_session(source.expected, false, source, clock), true);
+    resolved(resolve_current_account_session(source.expected, false, source, clock), false);
     EXPECT_GE(session_native::state.observed.comparisons, 1U);
     EXPECT_TRUE(session_native::state.observed.comparisons_fixed32);
 }
@@ -647,13 +649,20 @@ TEST(SessionResolution, OpaqueEpochsAndReferencesAreNotTrimmedOrCaseFolded) {
 }
 
 TEST(SessionResolution, ClockUnavailableAndUnclassifiedExceptionsCannotAuthenticate) {
-    for (const auto exception :
-         {Throw::none, Throw::diagnostic, Throw::allocation, Throw::unknown}) {
+    constexpr std::array<std::pair<Throw, bool>, 8> rows{{{Throw::none, false},
+                                                          {Throw::diagnostic, false},
+                                                          {Throw::allocation, false},
+                                                          {Throw::unknown, false},
+                                                          {Throw::none, true},
+                                                          {Throw::diagnostic, true},
+                                                          {Throw::allocation, true},
+                                                          {Throw::unknown, true}}};
+    for (const auto &[exception, require_fresh] : rows) {
         Source source;
         Clock clock(source.trace);
         clock.failure = exception;
         clock.resolution = SessionSourceUnavailable{};
-        failure(resolve_current_account_session(source.expected, false, source, clock),
+        failure(resolve_current_account_session(source.expected, require_fresh, source, clock),
                 SessionFailure::unavailable);
         EXPECT_EQ(source.calls, 1U);
         EXPECT_EQ(clock.calls, 1U);
@@ -662,14 +671,25 @@ TEST(SessionResolution, ClockUnavailableAndUnclassifiedExceptionsCannotAuthentic
 }
 
 TEST(SessionResolution, ClockBeforeAuthenticationRefusesWithoutUnsignedWrap) {
-    for (const auto now :
-         std::array<std::int64_t, 3>{999, 0, std::numeric_limits<std::int64_t>::min()}) {
-        Source source;
-        Clock clock(source.trace);
-        clock.resolution = SessionClockSample{now};
-        failure(resolve_current_account_session(source.expected, false, source, clock),
-                SessionFailure::unavailable);
-        EXPECT_EQ(clock.calls, 1U);
+    struct Row {
+        std::int64_t authenticated, now;
+    };
+    // The lifetime starts at 1000. The last row is inside it but before the later sign-in.
+    constexpr std::array<Row, 4> rows{
+        {{1000, 999}, {1000, 0}, {1000, std::numeric_limits<std::int64_t>::min()}, {2000, 1500}}};
+    for (const auto &row : rows) {
+        for (const bool require_fresh : {false, true}) {
+            Source source;
+            std::get<CompleteSessionFacts>(source.lookup).session.authenticated_utc_ms =
+                row.authenticated;
+            Clock clock(source.trace);
+            clock.resolution = SessionClockSample{row.now};
+            failure(resolve_current_account_session(source.expected, require_fresh, source, clock),
+                    require_fresh ? SessionFailure::fresh_authentication_required
+                                  : SessionFailure::unavailable);
+            EXPECT_EQ(source.calls, 1U);
+            EXPECT_EQ(clock.calls, 1U);
+        }
     }
 }
 
@@ -681,12 +701,17 @@ TEST(SessionResolution, AuthenticationMayFollowLifetimeStartWithoutSlidingEither
     resolved(resolve_current_account_session(source.expected, true, source, clock), true);
 }
 
-TEST(SessionResolution, FreshnessIsInclusiveAtExactlyFiveMinutes) {
-    for (const auto now : std::array<std::int64_t, 3>{1000, 300999, 301000}) {
+TEST(SessionResolution, FreshnessEndsBeforeExactlyFiveMinutes) {
+    for (const auto now : std::array<std::int64_t, 4>{1000, 300999, 301000, 301001}) {
         Source source;
         Clock clock(source.trace);
         clock.resolution = SessionClockSample{now};
-        resolved(resolve_current_account_session(source.expected, true, source, clock), true);
+        const auto result = resolve_current_account_session(source.expected, true, source, clock);
+        if (now <= 300999)
+            resolved(result, true);
+        else
+            failure(result, SessionFailure::fresh_authentication_required);
+        EXPECT_EQ(clock.calls, 1U);
     }
 }
 
@@ -750,10 +775,15 @@ TEST(SessionResolution, FreshBoundaryAlsoHoldsAtSignedMinimumAndMaximum) {
     };
     constexpr auto min = std::numeric_limits<std::int64_t>::min();
     constexpr auto max = std::numeric_limits<std::int64_t>::max();
-    constexpr std::array<Row, 4> rows{{{min, min + 300000, min + 300002, true},
+    constexpr std::array<Row, 9> rows{{{min, min + 299999, min + 300002, true},
+                                       {min, min + 300000, min + 300002, false},
                                        {min, min + 300001, min + 300002, false},
-                                       {max - 300001, max - 1, max, true},
-                                       {max - 300002, max - 1, max, false}}};
+                                       {max - 300000, max - 1, max, true},
+                                       {max - 300001, max - 1, max, false},
+                                       {max - 300002, max - 1, max, false},
+                                       {1000, 300999, 86401000, true},
+                                       {1000, 301000, 86401000, false},
+                                       {1000, 301001, 86401000, false}}};
     for (const auto &row : rows) {
         Source source;
         auto &session = std::get<CompleteSessionFacts>(source.lookup).session;
@@ -773,13 +803,13 @@ TEST(SessionResolution, ResolvedStringsSurviveDestructionOfAllProducerState) {
         Clock clock(source.trace);
         return resolve_current_account_session(source.expected, false, source, clock);
     }();
-    resolved(result, true);
+    resolved(result, false);
 }
 
 TEST(SessionResolution, EachExecutionResolvesCurrentFactsAndClockAgain) {
     Source source;
     Clock clock(source.trace);
-    resolved(resolve_current_account_session(source.expected, false, source, clock), true);
+    resolved(resolve_current_account_session(source.expected, false, source, clock), false);
     auto revoked = literal_facts();
     revoked.session.state = SessionRecordState::revoked;
     source.lookup = std::move(revoked);
