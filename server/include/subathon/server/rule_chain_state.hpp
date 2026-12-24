@@ -382,6 +382,14 @@ struct FirstTrial {
     std::string last_resume;
     std::vector<std::string> snapshots;
     core::RuleStagedPass pass;
+    std::uint32_t attempt{}; // Its number, "U" + this. Prepared only.
+};
+// The verified first attempts of a receipt without a chain: U1 to U<count>, all closed except
+// possibly the last (#1611).
+struct FirstAttempts {
+    std::uint32_t count{};
+    bool open{};
+    std::string last_resume;
 };
 struct HostPorts {
     ArrivalPort &arrivals;
@@ -406,7 +414,7 @@ class RuleChainHost {
     // §3.4: the vN step through the shared successor mechanism (C15).
     [[nodiscard]] ChainRefusal advance(SuccessorCatalogPort &);
     // §6 on one read-only session that is rolled back: step 1 (unsupported_version unless the
-    // head is in [65]'s set {RULES-007, v26, v27, v28, v29, v30, v31, v32, v33}, last), step 2
+    // head is in [65]'s set {RULES-007, v26, v27, v28, v29, v30, v31, v32, v33, v34}, last), step 2
     // (an uncleared restore marker holds generation and dispatch) and step 3 (open the non-terminal
     // chains with runnable work). Stored chain state is never a cause of `unavailable` ([66]): it
     // means only that startup did not complete, and no turn may run. start() reads no ArrivalPort.
@@ -465,8 +473,16 @@ class RuleChainHost {
 
   private:
     friend class program::RulePorts;
-    FirstTrial trial(const SqliteWorkSession &, const Arrival &, const RootCapture &,
-                     ActionOwner &) const;
+    // `own` is the number of the caller's acknowledged attempt, which must be the open last one.
+    // Without it any open attempt is needs_resume.
+    FirstTrial trial(const SqliteWorkSession &, const Arrival &, const RootCapture &, ActionOwner &,
+                     std::uint32_t own = 0) const;
+    // Empty for a rooted, credited or stopped receipt and for rows outside the format.
+    std::optional<FirstAttempts> first_attempts(const SqliteWorkSession &, const Arrival &) const;
+    // Only after the acknowledged COMMIT of a reviewed attempt's closure. `closures` is the
+    // chain's row count in that transaction. The decision is that of a Resume.
+    void first_closed(const chain::ChainKey &, std::uint32_t closures,
+                      const Decision *resume = nullptr);
     struct State;
     std::unique_ptr<State> state_;
     friend class testing::ChainStoreAccess; // Acceptance-only seam (testing/).

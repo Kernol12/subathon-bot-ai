@@ -115,7 +115,8 @@ std::vector<rules::Arrival> Arrivals::page_after(const SqliteWorkSession &s,
     if (!detail::CatalogWriterAccess::verified_v30(s) &&
         !detail::CatalogWriterAccess::verified_v31(s) &&
         !detail::CatalogWriterAccess::verified_v32(s) &&
-        !detail::CatalogWriterAccess::verified_v33(s))
+        !detail::CatalogWriterAccess::verified_v33(s) &&
+        !detail::CatalogWriterAccess::verified_v34(s))
         invalid();
     const auto keys = s.execute(
         {"SELECT receipt_id FROM main.subathon_rule_intake INDEXED BY subathon_rule_intake_work "
@@ -138,7 +139,8 @@ rules::Resolved Arrivals::resolve(const SqliteWorkSession &s, core::ReceiptId id
     if (!detail::CatalogWriterAccess::verified_v30(s) &&
         !detail::CatalogWriterAccess::verified_v31(s) &&
         !detail::CatalogWriterAccess::verified_v32(s) &&
-        !detail::CatalogWriterAccess::verified_v33(s))
+        !detail::CatalogWriterAccess::verified_v33(s) &&
+        !detail::CatalogWriterAccess::verified_v34(s))
         invalid();
     auto original = resolve_arrival_rule_configuration(s, id);
     if (original.status == ArrivalRuleConfigurationStatus::missing_receipt)

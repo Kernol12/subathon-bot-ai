@@ -530,6 +530,9 @@ struct Fixture {
     // D7 seam (PR #1080, R1002-4): replaces the overlap that validate() derives for each
     // history slot, which otherwise reads `disjoint` from any non-empty proof bytes.
     std::optional<intake::Overlap> slot_overlap;
+    // #1079 seam: the canonical receipt identity the profile proves for a page item, by intake
+    // key. The test declares it; validate() never derives it. No entry leaves the slot without.
+    std::map<QByteArray, core::ReceiptIdentity> canonical_witness;
 
     // 175 A owner composition (288.5), rebuilt per call so no owner outlives its writer (F7).
     // Transcripts, registry, ports and configuration are the fixture's and survive reopen.
@@ -1198,6 +1201,8 @@ Fixture::validate(const intake::PageInvocation &invocation) {
             slot.overlap = *slot_overlap;
         slot.activity = item.activity;
         slot.disjointness = item.disjointness_proof;
+        if (canonical_witness.contains(item.key))
+            slot.canonical_identity = canonical_witness.at(item.key);
         if (item.identifier)
             slot.receipt_identity = core::ReceiptIdentity{
                 {scope.provider.toStdString(), scope.account.toStdString()},

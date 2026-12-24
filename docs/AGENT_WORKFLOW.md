@@ -385,8 +385,10 @@ implementation and gaps.
   provider that reviews and the provider that helps (owner decision,
   2026-12-23). After a refusal by OpenAI's content filter, or when a Codex
   reviewer itself declines a review, one fresh Claude
-  session takes the refused Codex session's brief. The details are in the items
-  "Roles", "Reviews", "Claude session after a filter-refused Codex session" and
+  session takes the refused Codex session's brief. While the weekly limit of
+  Codex is used up, "Codex weekly limit" there says who reviews and who helps.
+  The details are in the items "Roles", "Reviews", "Codex weekly limit",
+  "Claude session after a filter-refused Codex session" and
   "Authors, reviewers and helpers" there, with the design exception under
   "Design exploration (owner decision, 2026-12-14)". The table also names the
   model and the effort; the coordinator records the actual provider and model

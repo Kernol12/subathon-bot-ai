@@ -114,6 +114,16 @@
       "sha256_hex": "14089ebb1f6769fae537bee5b739c39b1042eb7029066e5cd2954667a9836fe3",
       "prefix_hex": "2c708c6596d078e142520c0263628940373c7149762fdd8d24e0a3e835bd2bb5"
     },
+    "rate_sync_state": {
+      "version": 34,
+      "id": "rate-sync-state-v1",
+      "sql": [
+        "CREATE TABLE subathon_rate_sync_state(\n installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),\n document BLOB NOT NULL CHECK(typeof(document)='blob' AND length(document) BETWEEN 1 AND 65536),\n PRIMARY KEY(installation_ref),\n FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref))"
+      ],
+      "objects": 390,
+      "sha256_hex": "60fb4fa4e5f8e10c9ccb16eb6f360c5ee83b442deacad4c0d422e96c2e72782a",
+      "prefix_hex": "81860791a28639a4ce40aa399aafc1cc54419e3d7485c512b920c150f16309ff"
+    },
     "m1": {
       "version": 1,
       "id": "m1",

@@ -313,7 +313,8 @@ std::optional<CapturedPlanRevision> Access::audit(const std::string &ref, const 
                                      detail::CatalogWriterAccess::verified_v30(session_) ||
                                      detail::CatalogWriterAccess::verified_v31(session_) ||
                                      detail::CatalogWriterAccess::verified_v32(session_) ||
-                                     detail::CatalogWriterAccess::verified_v33(session_));
+                                     detail::CatalogWriterAccess::verified_v33(session_) ||
+                                     detail::CatalogWriterAccess::verified_v34(session_));
     auto p = projection();
     const auto e = revision_entries(p, v23);
     std::optional<CapturedPlanRevision> result;

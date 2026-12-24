@@ -52,22 +52,41 @@ Column {
         step("provider.guide.finish", "exit")
     ]
 
+    // Puts the keyboard at the first instruction. It is no Tab stop; Tab goes on to its command.
+    function begin() { entries.itemAt(0).lead.forceActiveFocus(Qt.TabFocusReason) }
+
+    component FocusMark: Rectangle {
+        z: -1
+        anchors.fill: parent
+        radius: 10
+        color: "transparent"
+        border.width: parent.activeFocus ? 2 : 0
+        border.color: palette.highlight
+    }
     component Paragraph: Label {
         width: guide.width
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
+        font.pixelSize: 14
     }
 
     Repeater {
+        id: entries
         model: guide.steps
         delegate: Column {
             id: entry
             required property var modelData
+            readonly property alias lead: lead
             width: guide.width
             spacing: 6
             Paragraph {
+                id: lead
                 font.bold: true
+                font.pixelSize: 16
                 text: qsTrId(entry.modelData.instruction)
+                Keys.onTabPressed: nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+                Keys.onBacktabPressed: nextItemInFocusChain(false).forceActiveFocus(Qt.BacktabFocusReason)
+                FocusMark { anchors.margins: -5 }
             }
             TextEdit {
                 width: guide.width
@@ -77,10 +96,20 @@ Column {
                 wrapMode: TextEdit.Wrap
                 readOnly: true
                 selectByMouse: true
+                selectByKeyboard: true
+                activeFocusOnTab: true
+                padding: 10
                 color: palette.text
                 selectionColor: palette.highlight
                 selectedTextColor: palette.highlightedText
                 font.family: "monospace"
+                font.pixelSize: 16
+                Accessible.name: qsTrId(entry.modelData.instruction)
+                FocusMark {
+                    color: palette.base
+                    border.width: parent.activeFocus ? 2 : 1
+                    border.color: parent.activeFocus ? palette.highlight : palette.mid
+                }
             }
             Paragraph { text: qsTrId(entry.modelData.expected) }
             Paragraph {

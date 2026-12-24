@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "contribution_review_wire.hpp"
 #include "intake.hpp"
 #include "keyed_recovery_store.hpp"
 #include "milestone_read.hpp"
+#include "reviewed_credit_p.hpp"
 #include "rule_chain_codec.hpp"
+#include "rule_chain_store.hpp"
 #include "sqlite_connector_intake_holds.hpp"
 #include <QCryptographicHash>
 #include <QTimer>
@@ -27,6 +28,9 @@ struct RulePorts::State : QObject {
     ServerFileRuleActions actions;
     ProgramMilestones milestones;
     rs::RuleChainHost host;
+    // A decision, attempt or Resume ended uncertain or abnormally after a COMMIT, or this attempt
+    // stayed open. Only a restart clears it.
+    bool stopped{};
 
     State(Program &p, std::string installation, std::string author, ProgramMilestones m,
           rs::ChainStoreLimits limits)
@@ -51,11 +55,24 @@ struct RulePorts::State : QObject {
         return clock.advance(s, head);
     }
 
+    // The writer's report of a work whose outcome is unknown, or that ended abnormally after its
+    // COMMIT. Both stop. Empty for a known rollback and for a normal COMMIT.
+    template <class Status> std::optional<Status> broken(const SqliteWorkResult &work) {
+        const bool committed = work.transaction == TransactionOutcome::committed;
+        if (work.transaction != TransactionOutcome::outcome_unknown &&
+            !(committed && work.error != WorkError::none))
+            return {};
+        stopped = true;
+        return committed ? Status::committed_unavailable : Status::uncertain;
+    }
+
     // Host methods use idle owner work themselves. Always return to the loop
     // before probing, including from the previous transaction's completion.
     using Ready = std::function<void(std::optional<RuleCreditCut>)>;
     void defer(Ready ready, int delay = 0) {
         QTimer::singleShot(delay, this, [this, ready = std::move(ready)] {
+            if (stopped)
+                return ready({});
             if (program.unavailable() == detail::LiveUnavailable::entering)
                 return defer(ready, 1);
             if (program.unavailable())
@@ -336,25 +353,110 @@ rc::Basis basis(const rc::Request &request, const std::string &revision, const P
     std::copy(digest.begin(), digest.end(), answer.begin());
     return answer;
 }
+// Only an Accept reads as finished. inert and ready are no refusals.
+rc::DecisionStatus refusal(PreviewStatus status) {
+    using enum rc::DecisionStatus;
+    switch (status) {
+    case PreviewStatus::stale:
+        return stale;
+    case PreviewStatus::held:
+        return held;
+    case PreviewStatus::finished:
+        return finished;
+    case PreviewStatus::needs_resume:
+        return needs_resume;
+    case PreviewStatus::unsupported:
+        return unsupported;
+    case PreviewStatus::denied:
+        return denied;
+    default:
+        return unavailable;
+    }
+}
+bool addressed(const ApplicationPrincipalBinding &who, const SessionLookupRequest &proof) {
+    return who.kind == ApplicationPrincipalKind::account && !who.installation_ref.empty() &&
+           who.installation_ref.size() <= 4096 && who.installation_ref == proof.installation_ref &&
+           !who.principal_ref.empty() && who.principal_ref.size() <= 4096;
+}
+// Ends a read. A store that met bad data has already rolled back, and a second rollback would
+// replace its normal report. An unknown rollback still reaches the writer's report.
+void settle(const SqliteWorkSession &s) { (void)s.cleanup(); }
+std::string unit_ref(std::uint32_t number) { return "U" + std::to_string(number); }
+
+// The INSERT just before stored its row. Nothing skipped it.
+void one_row(const SqliteWorkSession &s) {
+    review_detail::require(s.execute({"SELECT changes()", {}}) == SqlRows{{1}});
+}
+std::uint32_t close_first(const SqliteWorkSession &s, const rs::chain::ChainKey &key,
+                          const std::string &unit, rs::ClosureKind kind,
+                          const std::optional<std::string> &decision = {}) {
+    rs::store::insert_closure(s, key, unit, int(kind), decision);
+    one_row(s);
+    return rs::store::closure_count(s, key);
+}
 } // namespace
 
-Preview RulePorts::preview_review(const rc::Request &request, const SessionLookupRequest &proof,
-                                  rc::Reviewer *reviewer) {
+struct RulePorts::Deciding {
+    const rc::DecisionRequest &asked;
+    QByteArray request{};
+    rc::DecisionReply known{}; // Of a used key, inert for a free one.
+    QByteArray outcome{};      // Of the Ready projection, written before any row changes.
+    // Of an Accept: the arrival and the number of its attempt when Ready, and for the second
+    // check the attempt that this call committed.
+    std::optional<rs::Arrival> arrival{};
+    std::uint32_t attempt{}, own{};
+
+    // Reauthorize a stored decision under its own facts, then compare the request.
+    bool find(const SqliteWorkSession &s, const SessionLookupRequest &proof, rc::Reviewer &reviewer,
+              const std::string &revision) {
+        const auto record = rc::find_record(s, asked);
+        if (!record)
+            return false;
+        known.status = rc::DecisionStatus::unavailable;
+        for (auto check : {rc::Check::authorize, rc::Check::disclose}) {
+            const auto decision =
+                reviewer.check_stored(s, check, asked.account, proof, record->decision);
+            if (decision.access == rc::Access::denied)
+                known.status = rc::DecisionStatus::denied;
+            if (decision.access != rc::Access::permit || decision.revision != revision)
+                return true;
+        }
+        if (record->request == request)
+            known = {rc::DecisionStatus::repeated, record->decision};
+        else
+            known.status = rc::DecisionStatus::conflict;
+        return true;
+    }
+    void project(const Paused &source, const ApplicationHoldActiveSet &active) {
+        auto state = source.inputs.current_contribution->contribution.state;
+        state.conditions.review = core::ContributionReview::accepted;
+        const auto blockers = core::assess_contribution_eligibility(state).blockers;
+        std::vector<ApplicationHoldVersionLocator> holds;
+        for (const auto &hold : active.holds)
+            holds.push_back(hold.current_version.locator);
+        outcome = rc::rejected_document(asked, source.inputs.current_state.token,
+                                        {blockers.begin(), blockers.end()}, std::move(holds));
+    }
+};
+
+RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
+                                            const SessionLookupRequest &proof,
+                                            rc::Reviewer *reviewer, Deciding *deciding) {
     using enum PreviewStatus;
     const auto &who = request.account;
-    if (!reviewer || who.kind != ApplicationPrincipalKind::account ||
-        who.installation_ref.empty() || who.installation_ref.size() > 4096 ||
-        who.installation_ref != proof.installation_ref || who.principal_ref.empty() ||
-        who.principal_ref.size() > 4096 ||
+    if (!reviewer || !addressed(who, proof) ||
         (request.intent != rc::Intent::accept && request.intent != rc::Intent::reject))
-        return {unavailable};
-    auto read = [&](const SqliteWorkSession &s) -> Preview {
+        return {};
+    return [this, &request, &proof, &who, reviewer,
+            deciding](const SqliteWorkSession &s) -> Preview {
         auto admission = reviewer->check(s, rc::Check::admission, who, proof, nullptr);
         if (admission.access == rc::Access::denied)
             return {denied};
         if (admission.access != rc::Access::permit || admission.revision.empty() ||
             admission.revision.size() > 4096)
             return {unavailable};
+        if (deciding && deciding->find(s, proof, *reviewer, admission.revision))
+            return {};
         const auto [cid, id] = request.subject;
         const auto source = state_->arrivals.reviewed(s, who.installation_ref, cid, id);
         const auto &head = source.inputs.current_state;
@@ -381,7 +483,8 @@ Preview RulePorts::preview_review(const rc::Request &request, const SessionLooku
 
         ServerFileRuleActions actions(state_->resolution, state_->clock);
         actions.begin_review(head, *cut);
-        const auto trial = state_->host.trial(s, source.arrival, source.capture, actions);
+        const auto trial = state_->host.trial(s, source.arrival, source.capture, actions,
+                                              deciding ? deciding->own : 0);
         using Result = rs::FirstTrial::Result;
         if (trial.result == Result::unavailable)
             return {unavailable};
@@ -420,10 +523,23 @@ Preview RulePorts::preview_review(const rc::Request &request, const SessionLooku
                                  extra_.ordinary_version, pause, unit);
         if (request.previous && *request.previous != value)
             return {stale, std::move(d)};
+        if (deciding && request.intent == rc::Intent::reject)
+            deciding->project(source, holds);
+        else if (deciding) {
+            deciding->arrival = source.arrival;
+            deciding->attempt = trial.attempt;
+        }
         return {ready, std::move(d), value};
     };
+}
 
+Preview RulePorts::preview_review(const rc::Request &request, const SessionLookupRequest &proof,
+                                  rc::Reviewer *reviewer) {
+    using enum PreviewStatus;
     Preview answer{unavailable};
+    const auto read = evaluation(request, proof, reviewer);
+    if (!read || state_->stopped)
+        return answer;
     const auto work =
         state_->writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
             const auto session = context.begin();
@@ -439,5 +555,334 @@ Preview RulePorts::preview_review(const rc::Request &request, const SessionLooku
         work.error != WorkError::not_committed)
         return {unavailable};
     return answer;
+}
+
+rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
+                                           const SessionLookupRequest &proof,
+                                           rc::Reviewer *reviewer) {
+    using enum rc::DecisionStatus;
+    using Step = TrialInputs::Step;
+    rc::DecisionReply reply{unavailable};
+    if (request.intent != rc::Intent::reject)
+        return reply; // An Accept never reaches the writes below. #1619 publishes it.
+    Deciding deciding{request};
+    try {
+        deciding.request = rc::request_document(request);
+    } catch (...) {
+        return reply; // Malformed or oversize.
+    }
+    const rc::Request consent{request.account, request.subject, request.intent, request.basis};
+    const auto read = evaluation(consent, proof, reviewer, &deciding);
+    if (!read || state_->stopped)
+        return reply;
+    // Synthetic interruptions only. Each one fires once.
+    auto reached = [&](Step step) {
+        if (extra_.interrupt == step) {
+            extra_.interrupt = Step::none;
+            throw review_detail::Invalid{};
+        }
+    };
+    auto change = [&](const SqliteWorkSession &s, Step step, const QString &sql,
+                      const QList<QVariant> &args) {
+        review_detail::one_change(s, {sql + " RETURNING 1", args});
+        reached(step);
+    };
+    rc::StoredDecision first{request.subject,      request.intent, request.account.principal_ref,
+                             request.decision_ref, request.reason, {}};
+    bool consented = false;
+    const auto work = state_->writer.run_idle_owner_work([&](const auto &context) -> QVariant {
+        const auto session = context.begin();
+        try {
+            auto view = read(session);
+            using enum PreviewStatus;
+            consented = view.status == ready;
+            if (view.status == inert)
+                reply = deciding.known;
+            else if (!consented)
+                reply = {refusal(view.status), {}, std::move(view.details)};
+        } catch (...) {
+            consented = false;
+            reply = {unavailable};
+        }
+        if (!consented) {
+            session.rollback();
+            return {};
+        }
+        // No handler from here on. Every failure leaves this work, the writer rolls back all of
+        // it, and only the writer's own report below decides the answer.
+        reached(Step::consent);
+        const auto cid = review_detail::id(request.subject.cid.value),
+                   receipt = review_detail::id(request.subject.receipt.value);
+        const auto key = rc::record_args(request);
+        change(session, Step::patch,
+               "UPDATE main.subathon_contributions SET review=? WHERE contribution_id=? AND "
+               "original_receipt_id=? AND review=? AND application=0",
+               {int(core::ContributionReview::rejected), cid, receipt,
+                int(core::ContributionReview::pending)});
+        change(session, Step::work, "INSERT INTO main.subathon_review_work VALUES(?,?,?,?,1,1)",
+               key + QList<QVariant>{deciding.request});
+        change(session, Step::entry,
+               "INSERT INTO main.subathon_review_entries VALUES(?,?,?,1,2,?,?,2,?,NULL,NULL)",
+               key + QList<QVariant>{cid, receipt, deciding.outcome});
+        change(session, Step::cursor,
+               QString("UPDATE main.subathon_review_work SET next_ordinal=2 WHERE ") +
+                   review_detail::key_where + " AND next_ordinal=1",
+               key);
+        session.commit();
+        reached(Step::commit);
+        return {};
+    });
+    if (work.transaction == TransactionOutcome::outcome_unknown)
+        reply = {uncertain};
+    else if (work.transaction == TransactionOutcome::committed && work.error != WorkError::none)
+        reply = {committed_unavailable};
+    else if (work.transaction == TransactionOutcome::committed)
+        reply = {rejected, std::move(first)};
+    else if (consented)
+        reply = {write_failed};
+    else if (work.error != WorkError::not_committed)
+        reply = {unavailable};
+    state_->stopped = reply.status == uncertain || reply.status == committed_unavailable;
+    reply.transaction = work.transaction;
+    reply.error = work.error;
+    return reply;
+}
+
+void RulePorts::reached(TrialInputs::Step step, const SqliteWorkSession *session) const {
+    if (extra_.at)
+        extra_.at(step, session);
+}
+
+// One turn with up to three transactions. Each one is judged by the writer's report alone.
+RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &request,
+                                               const SessionLookupRequest &proof,
+                                               rc::Reviewer *reviewer) {
+    using enum rc::DecisionStatus;
+    using Step = TrialInputs::Step;
+    Attempted out{unavailable};
+    if (request.intent != rc::Intent::accept || !rc::complete(request.account) ||
+        !rc::complete(request.work_ref, 226) || !rc::complete(request.decision_ref) ||
+        !rc::complete(request.reason, review_detail::entry_limit))
+        return out;
+    Deciding deciding{request};
+    try {
+        deciding.request = rc::request_document(request);
+    } catch (...) {
+        return out; // Oversize as a whole.
+    }
+    rc::Request consent{request.account, request.subject, request.intent, request.basis};
+    const auto read = evaluation(consent, proof, reviewer, &deciding);
+    if (!read || state_->stopped)
+        return out;
+
+    bool matched = false;
+    const auto check = [&](const SqliteWorkSession &s) {
+        matched = false;
+        out.details.reset();
+        try {
+            auto view = read(s);
+            matched = view.status == PreviewStatus::ready;
+            if (view.status == PreviewStatus::inert)
+                out.status = deciding.known.status;
+            else if (!matched) {
+                out.status = refusal(view.status);
+                out.details = std::move(view.details);
+            }
+        } catch (...) {
+            out.status = unavailable;
+        }
+        return matched;
+    };
+    const auto run = [&](auto body) {
+        return state_->writer.run_idle_owner_work([&](const auto &context) -> QVariant {
+            body(context.begin());
+            return {};
+        });
+    };
+    const auto end = [&](rc::DecisionStatus status) {
+        out.status = status;
+        out.details.reset();
+        return out;
+    };
+    // The attempt is stored and its closure is not. Nothing may run on this state.
+    const auto unresolved = [&] {
+        state_->stopped = true;
+        return end(needs_resume);
+    };
+    // A process that ends while the writer is idle leaves the attempt open.
+    const auto alive = [&](Step step) {
+        try {
+            reached(step);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    };
+
+    rs::chain::ChainKey key;
+    const auto attempt = run([&](const SqliteWorkSession &s) {
+        if (!check(s))
+            return settle(s);
+        const auto &arrival = *deciding.arrival;
+        key = {request.account.installation_ref, arrival.root_ref};
+        rs::store::insert_attempt(s, key, unit_ref(deciding.attempt),
+                                  rs::chain::UnitPurpose::event_pass, key.root, arrival.receipt,
+                                  arrival.normalized_occurrence);
+        one_row(s);
+        reached(Step::attempt, &s);
+        s.commit();
+        reached(Step::attempted);
+    });
+    out.attempt = {attempt.transaction, attempt.error};
+    if (const auto status = state_->broken<rc::DecisionStatus>(attempt))
+        return end(*status);
+    if (attempt.transaction != TransactionOutcome::committed) {
+        if (matched)
+            return end(write_failed);
+        return attempt.error == WorkError::not_committed ? out : end(unavailable);
+    }
+
+    out.unit = unit_ref(deciding.attempt);
+    deciding.own = deciding.attempt;
+    if (!alive(Step::between))
+        return unresolved();
+    if (extra_.recheck)
+        consent.previous = extra_.recheck;
+    matched = false;
+    const auto work = run([&](const SqliteWorkSession &s) {
+        if (check(s))
+            reached(Step::prepared, &s);
+        // #1619 publishes the matched credit and its decision here.
+        settle(s);
+    });
+    out.work = {work.transaction, work.error};
+    if (const auto status = state_->broken<rc::DecisionStatus>(work))
+        return end(*status);
+    if (work.transaction != TransactionOutcome::rolled_back)
+        return unresolved();
+    out.prepared = matched;
+    if (matched)
+        end(write_failed);
+    else if (work.error != WorkError::not_committed)
+        end(unavailable);
+
+    if (!alive(Step::closing))
+        return unresolved();
+    std::uint32_t closures{};
+    const auto closure = run([&](const SqliteWorkSession &s) {
+        const auto history = state_->host.first_attempts(s, *deciding.arrival);
+        review_detail::require(history && history->open && history->count == deciding.own);
+        closures = close_first(s, key, out.unit, rs::ClosureKind::rolled_back);
+        reached(Step::closure, &s);
+        s.commit();
+        reached(Step::closed);
+    });
+    out.closure = {closure.transaction, closure.error};
+    if (const auto status = state_->broken<rc::DecisionStatus>(closure))
+        return end(*status);
+    if (closure.transaction != TransactionOutcome::committed)
+        return unresolved();
+    state_->host.first_closed(key, closures);
+    return out;
+}
+
+rc::ResumeReply RulePorts::review_attempt(const ApplicationPrincipalBinding &who,
+                                          rc::Selector subject, const SessionLookupRequest &proof,
+                                          rc::Reviewer *reviewer) {
+    return recover(who, subject, proof, reviewer);
+}
+rc::ResumeReply RulePorts::resume_review(const rc::ResumeRequest &request,
+                                         const SessionLookupRequest &proof,
+                                         rc::Reviewer *reviewer) {
+    if (!rc::complete(request.unit) || !rc::complete(request.decision_ref))
+        return {rc::ResumeStatus::unavailable};
+    return recover(request.account, request.subject, proof, reviewer, &request);
+}
+rc::ResumeReply RulePorts::recover(const ApplicationPrincipalBinding &who, rc::Selector subject,
+                                   const SessionLookupRequest &proof, rc::Reviewer *reviewer,
+                                   const rc::ResumeRequest *asked) {
+    using enum rc::ResumeStatus;
+    using Step = TrialInputs::Step;
+    rc::ResumeReply reply{unavailable};
+    if (!reviewer || state_->stopped || !addressed(who, proof) || !rc::complete(who))
+        return reply;
+    rs::chain::ChainKey key;
+    const auto read = [&](const SqliteWorkSession &s) -> rc::ResumeReply {
+        std::string revision;
+        auto refused = unavailable;
+        const auto permitted = [&](rc::Check check, const rc::AttemptFacts *facts) {
+            const auto decision = reviewer->check_resume(s, check, who, proof, facts);
+            if (!facts)
+                revision = decision.revision;
+            refused = decision.access == rc::Access::denied ? denied : unavailable;
+            return decision.access == rc::Access::permit && !revision.empty() &&
+                   revision.size() <= 4096 && decision.revision == revision;
+        };
+        if (!permitted(rc::Check::admission, nullptr))
+            return {refused};
+        const auto source =
+            state_->arrivals.reviewed(s, who.installation_ref, subject.cid, subject.receipt);
+        const auto history = state_->host.first_attempts(s, source.arrival);
+        if (!history)
+            return {unavailable};
+        key = {who.installation_ref, source.arrival.root_ref};
+        const auto last = history->count ? unit_ref(history->count) : std::string{};
+        const auto unit = asked ? asked->unit : last;
+        const auto decision = asked ? asked->decision_ref : std::string{};
+        // The history is verified, so a stored unit has a closure unless it is the open last one.
+        const auto rows =
+            s.execute({"SELECT c.kind,c.decision_ref FROM main.subathon_rule_chain_attempts a "
+                       "LEFT JOIN main.subathon_rule_chain_closures c "
+                       "USING(installation_ref,root_ref,unit_ref) "
+                       "WHERE a.installation_ref=? AND a.root_ref=? AND a.unit_ref=?",
+                       {review_detail::bytes(key.installation), review_detail::bytes(key.root),
+                        review_detail::bytes(unit)}});
+        const rc::AttemptFacts facts{subject, rows.empty() ? last : unit, decision};
+        for (auto check : {rc::Check::authorize, rc::Check::disclose})
+            if (!permitted(check, &facts))
+                return {refused};
+        if (rows.empty())
+            return {wrong_target};
+        if (rows[0][0].isNull())
+            return {open, facts};
+        if (asked && rows[0][0].toInt() == int(rs::ClosureKind::resumed) &&
+            rows[0][1].toByteArray() == review_detail::bytes(decision))
+            return {repeated, facts};
+        return {wrong_target};
+    };
+    bool closing = false;
+    std::uint32_t closures{};
+    const auto work = state_->writer.run_idle_owner_work([&](const auto &context) -> QVariant {
+        const auto s = context.begin();
+        try {
+            reply = read(s);
+            closing = asked && reply.status == open;
+        } catch (...) {
+            reply = {unavailable};
+        }
+        if (!closing) {
+            settle(s);
+            return {};
+        }
+        reached(Step::resuming, &s);
+        closures = close_first(s, key, asked->unit, rs::ClosureKind::resumed, asked->decision_ref);
+        reached(Step::resume, &s);
+        s.commit();
+        reached(Step::resumed);
+        return {};
+    });
+    if (const auto status = state_->broken<rc::ResumeStatus>(work))
+        reply = {*status};
+    else if (work.transaction == TransactionOutcome::committed) {
+        const rs::Decision decision{asked->decision_ref, who.principal_ref};
+        state_->host.first_closed(key, closures, &decision);
+        reply.status = resumed;
+    } else if (closing)
+        reply = {write_failed};
+    else if (work.error != WorkError::not_committed)
+        reply = {unavailable};
+    reply.transaction = work.transaction;
+    reply.error = work.error;
+    return reply;
 }
 } // namespace subathon::server::program

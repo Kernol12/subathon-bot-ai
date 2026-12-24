@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rule_chain_store.hpp"
+#include "rule_intake_p.hpp"
 
+#include <algorithm>
+#include <set>
 #include <stdexcept>
 #include <subathon/server/sqlite_receipts.hpp>
 
@@ -175,6 +178,49 @@ std::vector<std::string> chain_roots(const SqliteWorkSession &session,
                           "main.subathon_rule_chain_attempts WHERE installation_ref=? ORDER BY 1",
                           {bytes(installation), bytes(installation)}}))
         out.push_back(text(r[0]));
+    return out;
+}
+
+std::vector<std::string> stored_roots(const SqliteWorkSession &session,
+                                      const std::string &installation) {
+    std::vector<std::string> out;
+    for (const auto &r :
+         session.execute({"SELECT root_ref FROM main.subathon_rule_chain_roots WHERE "
+                          "installation_ref=? ORDER BY root_ref",
+                          {bytes(installation)}}))
+        out.push_back(text(r[0]));
+    return out;
+}
+
+std::vector<ListedRoot> unreviewed_roots(const SqliteWorkSession &session,
+                                         const std::string &installation) {
+    const auto key = bytes(installation);
+    // One row per root: its receipt only without a roots row and if every attempt names it.
+    const auto roots = session.execute(
+        {"SELECT root_ref,CASE WHEN max(rooted)=0 AND count(receipt_id)=count(*) AND "
+         "min(receipt_id)=max(receipt_id) THEN min(receipt_id) END,max(rooted) FROM (SELECT "
+         "root_ref,1 AS rooted,NULL AS receipt_id FROM main.subathon_rule_chain_roots WHERE "
+         "installation_ref=? UNION ALL SELECT root_ref,0,receipt_id FROM "
+         "main.subathon_rule_chain_attempts WHERE installation_ref=?) GROUP BY root_ref ORDER BY "
+         "root_ref",
+         {key, key}});
+    const auto intake = [](const SqlRow &r) {
+        return !r[1].isNull() && text(r[0]) == rule_intake::root(receipt(r[1]));
+    };
+    // A store before v30 has no intake table, but also no root with such a name.
+    std::set<QByteArray> reviewed;
+    if (std::ranges::any_of(roots, intake))
+        for (const auto &r : session.execute(
+                 {"SELECT receipt_id FROM main.subathon_rule_intake WHERE installation=? AND "
+                  "phase=3 AND receipt_id IN (SELECT receipt_id FROM "
+                  "main.subathon_rule_chain_attempts WHERE installation_ref=? AND root_ref NOT IN "
+                  "(SELECT root_ref FROM main.subathon_rule_chain_roots WHERE installation_ref=?))",
+                  {key, key, key}}))
+            reviewed.insert(r[0].toByteArray());
+    std::vector<ListedRoot> out;
+    for (const auto &r : roots)
+        if (!intake(r) || !reviewed.contains(r[1].toByteArray()))
+            out.push_back({text(r[0]), r[2].toInt() == 1});
     return out;
 }
 

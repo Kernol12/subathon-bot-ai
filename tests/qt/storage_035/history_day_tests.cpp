@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1574 cases E-J, sqlite-historical-display-v1.md §§3-4. wire() composes the expected bytes from
 // the contract's layout, never through the store. Every row calls the public operation first.
-#include "../storage_035/v33_entry.hpp"
+#include "../storage_035/v34_entry.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "program/writer_profile.hpp"
 #include "sqlite_history_day.hpp"
@@ -134,11 +134,13 @@ struct Db {
     s3::DisposableFile file;
     std::optional<SqliteWriter> writer;
 
-    explicit Db(bool predecessor = false) {
+    explicit Db(int predecessor = 0) {
         if (predecessor) {
             build_empty_v22(file);
             rebuild_v23(file);
             history_v33::build_v32(file);
+            if (predecessor == 33)
+                rate_state_v34::build_v33(file, 32);
         } else {
             open();
             s3::expect_commit(s3::collect_migration<MigrationResult>([&](auto done) {
@@ -344,6 +346,35 @@ class HistoryDayTests final : public QObject {
             s3::expect_rows(db.rows(), wanted, "The first success stays");
         });
     }
+    // #1616 B2. The rows of a v33 store keep their bytes, and v34 reads and extends them.
+    void upgraded() {
+        row([] {
+            Db db(33);
+            same(db.store(one()), "staged");
+            db.sql("INSERT INTO subathon_reporting_currency "
+                   "VALUES(X'49',1,X'455552',X'41',5,X'4F')");
+            db.sql("INSERT INTO subathon_manual_history "
+                   "VALUES(X'49',20806,X'41',X'42',1,X'302E38',X'41',5,X'4F')");
+            const auto others = [&] {
+                return db.sql("SELECT * FROM subathon_reporting_currency") +
+                       db.sql("SELECT * FROM subathon_manual_history");
+            };
+            const auto before = others();
+            require(before.size() == 2, "A reporting currency and a manual day");
+            same(db.find(one().key), wire(one()));
+            s3::expect_current(advance(*db.writer), 34, 1);
+            db.open();
+            s3::expect_rows(db.rows(), {row_of(one())}, "The advance keeps the batch");
+            same(db.find(one().key), wire(one()));
+            same(db.store(one()), "identical");
+            same(db.store(one("list-1", "1.25")), "conflict");
+            s3::expect_rows(db.rows(), {row_of(one())}, "The first success stays");
+            same(db.store(one("list-2")), "staged");
+            db.reopen();
+            s3::expect_rows(db.rows(), {row_of(one()), row_of(one("list-2"))}, "One added row");
+            s3::expect_rows(others(), before, "The other v33 rows stay unchanged");
+        });
+    }
     void refuses_data() { rows(refusals); }
     void refuses() {
         QFETCH(int, index);
@@ -401,7 +432,7 @@ class HistoryDayTests final : public QObject {
     void unavailable() {
         QFETCH(int, index);
         row([old = index == 1] {
-            Db db(old);
+            Db db(old ? 32 : 0);
             auto reply = one();
             reply.key.installation = old ? "I" : "J";
             same(db.find(reply.key), "unavailable");

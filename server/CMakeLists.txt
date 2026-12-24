@@ -386,7 +386,7 @@ endif()
 if(TARGET subathon_sqlite_credential_catalog AND TARGET subathon_sqlite_permission_graph
         AND TARGET subathon_valuation_snapshot_codec AND TARGET subathon_rate_overrides)
     add_library(subathon_sqlite_rate_overrides STATIC EXCLUDE_FROM_ALL src/sqlite_rate_overrides.cpp
-        src/sqlite_history_day.cpp)
+        src/sqlite_history_day.cpp src/sqlite_rate_sync.cpp)
     target_link_libraries(subathon_sqlite_rate_overrides PUBLIC
         subathon_sqlite_credential_catalog subathon_sqlite_permission_graph
         subathon_valuation_snapshot_codec subathon_rate_overrides)
