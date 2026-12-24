@@ -189,7 +189,6 @@ Column {
                     // Once the timer has started, its own actions are the primary ones.
                     primary: !setup.started
                     enabled: !setup.model?.pending
-                    palette.buttonText: enabled ? bits.palette.windowText : bits.palette.placeholderText
                     text: qsTrId("guided.run")
                     onClicked: setup.model.submit()
                 }

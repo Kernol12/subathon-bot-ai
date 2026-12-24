@@ -363,7 +363,8 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE bool inView(QQuickItem *item) const {
         return visibleRect(item).adjusted(-1, -1, 1, 1).contains(sceneRect(item));
     }
-    // The colour most pixels of the item have: what its text stands on.
+    // What the text of the item stands on: the colour most pixels have, or on a gradient the
+    // corner that surfaceIn takes.
     Q_INVOKABLE QColor surface(QQuickItem *item) { return surfaceIn(window()->grabWindow(), item); }
     // Pixels of `color` in the narrow frame around the item, where a focus mark is drawn.
     Q_INVOKABLE int framePixels(QQuickItem *item, const QColor &color) {

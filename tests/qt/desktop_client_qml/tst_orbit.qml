@@ -15,8 +15,8 @@ TestCase {
     readonly property var both: ["api.login.v1", "api.owner-setup.v1"]
     readonly property var everything: both.concat(["api.timer-lifecycle.v1", "api.milestone-progress.v1",
         "api.provider-status.v1", "api.setup-status.v1", "api.setup-trial.v1"])
-    readonly property var dark: ({page: "#1c1b1e", panel: "#232226", input: "#19181b", accent: "#52bfe0"})
-    readonly property var light: ({page: "#e9e9eb", panel: "#f7f7f8", input: "#ffffff", accent: "#0b6685"})
+    readonly property var dark: ({page: "#1c1b1e", panel: "#232226", input: "#19181b", accent: "#52bfe0", ink: "#f1f0f3"})
+    readonly property var light: ({page: "#e9e9eb", panel: "#f7f7f8", input: "#ffffff", accent: "#0b6685", ink: "#1c1b1f"})
     readonly property string created: "Owner created. Sign in with the new username and password."
 
     function cleanup() {
@@ -178,10 +178,11 @@ TestCase {
                 add(screen, width, height, "en", false)
             }
         }
-        ["initial", "invalid", "connecting", "offline", "reconnecting", "mismatch", "login-only",
+        // "setup-only" is above already and only keeps its place, so that the others keep theirs.
+        ["initial", "invalid", "connecting", "offline", "reconnecting", "mismatch", "login-only", "setup-only",
          "neither", "revealed", "short-code", "setup-refused", "setup-failed", "setup-no-answer", "acknowledged",
          "login-refused", "login-unavailable", "login-failed", "focus", "scrolled"].forEach(
-            (state, i) => add(state, 640, 600, i % 2 ? "de" : "en", i % 4 > 1))
+            (state, i) => state === "setup-only" || add(state, 640, 600, i % 2 ? "de" : "en", i % 4 > 1))
         return rows
     }
 
@@ -240,7 +241,11 @@ TestCase {
 
     // A. Theme and language by keyboard, live, with names; hover and the list stay legible.
     function test_A_liveChoices() {
+        // Offscreen has no hover effects of its own; a control asks for them when it is made.
+        const hints = Application.styleHints, usual = hints.useHoverEffects
+        hints.useHoverEffects = true
         open()
+        hints.useHoverEffects = usual
         const appearance = orbit.appearanceModel()
         const choices = ["appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice"]
         press("appearanceDark")
@@ -263,6 +268,16 @@ TestCase {
                 settle()
                 compare(orbit.problems(item(name)), "", name)
             }
+            // The main button is the last one hovered; released outside, it does nothing.
+            const button = item("connectButton"), ink = (darkTheme ? dark : light).ink
+            const outline = () => [0, 1, 2].filter(y => String(orbit.pixel(button, button.width / 2, y)) === ink).length
+            const hovered = outline()
+            mousePress(button)
+            settle()
+            const pressed = outline()
+            mouseMove(button, button.width / 2, -60, -1, Qt.LeftButton)
+            mouseRelease(button, button.width / 2, -60)
+            compare([hovered, pressed], [1, 2], "outline of the main button")
             press("languageChoice")
             const popup = item("languageChoice").popup
             tryVerify(() => popup.opened)

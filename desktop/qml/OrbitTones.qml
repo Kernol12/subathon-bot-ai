@@ -2,7 +2,8 @@
 import QtQuick
 
 // Every colour of the program, each in dark and light. ShellWindow fills the window's palette
-// from here; only the dial, the gradient and the bar's outline use the names directly.
+// from here; only the dial, the gradient, the bar's outline and the word "Paused" use the names
+// directly.
 QtObject {
     required property bool dark
 

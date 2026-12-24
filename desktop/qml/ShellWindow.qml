@@ -26,7 +26,8 @@ Window {
 
     title: Qt.application.displayName
     color: tones.ground
-    // The one palette. Everything in the window reads its colours from these roles:
+    // The one palette. Apart from the names that OrbitTones lists as used directly, everything in
+    // the window reads its colours from these roles:
     // alternateBase = panel, base = input, button = hovered or chosen, mid = outline of a control,
     // midlight = outline of a group, placeholderText = soft text, highlight = focus and selection,
     // link = good news, linkVisited = alert.

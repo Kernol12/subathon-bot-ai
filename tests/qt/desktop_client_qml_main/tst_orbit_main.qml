@@ -21,10 +21,10 @@ TestCase {
     readonly property var known: ["connected", "setup_required"]
     readonly property var dark: ({page: "#1c1b1e", panel: "#232226", input: "#19181b", dial: "#1c1b1e", track: "#55545b",
                                   accent: "#52bfe0", good: "#74d1a0", alert: "#ff9f9f", warn: "#e8ba6c",
-                                  cyan: "#22aad0", purple: "#a94bb3", cyanDim: "#123d47", purpleDim: "#3f2142"})
+                                  cyan: "#22aad0", cyanDim: "#123d47", purpleDim: "#3f2142"})
     readonly property var light: ({page: "#e9e9eb", panel: "#f7f7f8", input: "#ffffff", dial: "#e9e9eb", track: "#b4b6bc",
-                                   accent: "#0b6685", good: "#176543", alert: "#ab2329", warn: "#7a4d00",
-                                   cyan: "#0c86aa", purple: "#8c3a94", cyanDim: "#cfeaf2", purpleDim: "#ecd6ee"})
+                                   accent: "#0b6685", ink: "#1c1b1f", soft: "#50505a", good: "#176543", alert: "#ab2329", warn: "#7a4d00",
+                                   cyan: "#0c86aa", cyanDim: "#cfeaf2", purpleDim: "#ecd6ee"})
     readonly property var actions: ["timerStart", "timerPause", "timerResume", "timerRetry"]
     // The room for text inside the ring as a share of the dial's half width.
     readonly property real face: 0.78
@@ -443,6 +443,7 @@ TestCase {
         take(orbit.command("started"))
         compare([message.text, status.text], ["Timer started.", "Running"])
         compare(usable(), ["timerPause"])
+        compare(actions.slice(0, 3).map(name => String(item(name).contentItem.color)), [light.soft, light.ink, light.soft], "disabled text")
         press("timerPause")
         orbit.timer("paused")
         take(orbit.command("applied"))

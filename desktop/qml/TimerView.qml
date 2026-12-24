@@ -37,7 +37,6 @@ Column {
         width: (panel.width - 24) / 3
         horizontalPadding: 10
         leftPadding: mark.visible ? 32 : 10
-        palette.buttonText: enabled ? panel.palette.windowText : panel.palette.placeholderText
         // A small play or pause mark where the text leaves room for it.
         Canvas {
             id: mark

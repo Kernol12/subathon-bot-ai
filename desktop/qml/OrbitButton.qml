@@ -23,8 +23,8 @@ Button {
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
-        color: control.checkable && !control.checked ? control.palette.placeholderText
-                                                     : control.palette.buttonText
+        color: !control.enabled || control.checkable && !control.checked ? control.palette.placeholderText
+                                                                         : control.palette.buttonText
     }
     background: Rectangle {
         readonly property bool main: control.filled && !control.checkable
@@ -35,7 +35,19 @@ Button {
         border.width: main ? 0 : control.down ? 2 : 1
         border.color: control.enabled && (control.filled || !control.checkable) ? control.palette.mid
                                                                                 : control.palette.midlight
-        OrbitGlow { visible: parent.main; anchors.fill: parent }
+        OrbitGlow {
+            visible: parent.main
+            anchors.fill: parent
+            // The answer to the pointer, over the gradient.
+            Rectangle {
+                visible: control.hovered || control.down
+                anchors.fill: parent
+                radius: parent.radius
+                color: "transparent"
+                border.width: control.down ? 2 : 1
+                border.color: control.palette.buttonText
+            }
+        }
         Rectangle {
             visible: control.visualFocus
             anchors.fill: parent
