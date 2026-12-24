@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1663: the menu at the side and its pages in the shipped window. Rows P01-P14 are the examples
+// #1663: the menu at the side and its pages in the shipped window. Rows P01-P15 are the examples
 // table of the pull request; P11 is in tst_overlay_links.qml. Every answer is scripted.
 import QtQuick
 import QtTest
@@ -99,6 +99,11 @@ TestCase {
         return up
     }
     function upper(target) { return target.mapToItem(win.contentItem, 0, 0).y }
+    function tabTo(name) {
+        for (let i = 0; i < 60 && win.activeFocusItem !== shown(name); ++i)
+            keyClick(Qt.Key_Tab)
+        verify(item(name).activeFocus, "reached by Tab: " + name)
+    }
     // Every Tab stop once, from the first entry of the menu on.
     function stops() {
         const found = []
@@ -109,6 +114,7 @@ TestCase {
             verify(orbit.inView(win.activeFocusItem), "out of view: " + win.activeFocusItem.objectName)
             keyClick(Qt.Key_Tab)
         }
+        verify(found.length > 1 && win.activeFocusItem === found[0], "the walk comes back to its first stop")
         return found.map(stop => stop.objectName || stop.text)
     }
 
@@ -290,7 +296,7 @@ TestCase {
         const field = shown("timer-link"), link = orbit.madeLink()
         press("timer-show")
         verify(field.text === link, "shown")
-        const leave = () => { go("Timer"); go("Links") }
+        const leave = () => ["Timer", "Links"].forEach(page => { go(page); compare(orbit.linkTraces(), [], page) })
         leave()
         verify(/^•{8,}$/.test(shown("timer-link").text) && item("timer-show").text === "Show", "covered")
         press("timer-replace")
@@ -311,6 +317,9 @@ TestCase {
     function test_P12_usable(row) {
         enter({language: row.tag.slice(0, 2), darkTheme: row.tag.endsWith("dark"), timer: "running", setup: 0})
         const flick = view()
+        const parts = {Timer: ["openSetup", "timerPause"], Milestones: [], Connections: ["exit"],
+                       Links: ["timer-make", "progress-replace", "progress-revoke"],
+                       Server: [origin, "setupToggle", "consoleJump", "trialBits", "runTrial"]}
         for (const page of pages) {
             go(page)
             verify(flick.contentWidth <= flick.width + 0.5, page + ": nothing sideways")
@@ -323,7 +332,9 @@ TestCase {
                 drawn = drawn.concat(seen.drawn)
             }
             compare(texts().filter(text => !drawn.includes(text) && !/^\d+:\d\d:\d\d$/.test(text)), [], page + ": every text was drawn")
-            verify(stops().length >= 9)
+            const reached = stops(), commands = labels(view().contentItem).filter(label => label instanceof TextEdit)
+            verify(reached.length >= 9)
+            compare(parts[page].concat(commands.map(line => line.text)).filter(stop => !reached.includes(stop)), [], page + ": Tab stops")
             for (const [width, height] of [[1080, 700], [940, 600]]) {
                 win.width = width
                 win.height = height
@@ -367,7 +378,48 @@ TestCase {
         compare(!hidden("menuAttention"), !!row.mark)
         for (const [language, text] of [["en", "Needs attention"], ["de", "Braucht Aufmerksamkeit"]]) {
             choose(language)
-            compare(orbit.describe(item("menuConnections")), row.mark ? text : "")
+            compare(orbit.describe(shown("menuConnections")), row.mark ? text : "")
         }
+    }
+
+    // P15. A button that goes away acts no more and hands its focus to the entry of the open page;
+    // nobody else loses the focus.
+    function test_P15_gone_data() {
+        return [{tag: "setup, lost", from: "openSetup", to: "menuTimer"},
+                {tag: "setup, no status", from: "openSetup", to: "menuTimer", status: 503},
+                {tag: "entry", from: "menuLinks", to: "menuMilestones", page: "Milestones"},
+                {tag: "elsewhere", from: "languageChoice", gone: "openSetup", to: "languageChoice"}]
+    }
+    function test_P15_gone(row) {
+        enter({timer: "ready", setup: 0})
+        go(row.page ?? "Timer")
+        const gone = shown(row.gone ?? row.from), title = shown("pageTitle").text
+        tabTo(row.from)
+        if (row.status) {
+            now.setup = row.status
+        } else {
+            orbit.loseServer()
+            if (row.tag === "entry") {
+                orbit.serve(everything.filter(id => id !== "api.overlay-links.v1"))
+                orbit.nextAttempt()
+            }
+        }
+        tryVerify(() => { settle(); return !gone.visible }, 6000, "gone")
+        const focused = win.activeFocusItem?.objectName
+        if (row.from !== row.to)
+            keyClick(Qt.Key_Space)
+        settle()
+        compare([focused, shown("pageTitle").text], [row.to, title])
+        verify(shown(row.to).activeFocus)
+    }
+    function test_P15_sessionEnd() {
+        enter()
+        tabTo("menuConnections")
+        orbit.expireSession()
+        settle()
+        const focused = pages.filter(page => item("menu" + page).activeFocus)
+        keyClick(Qt.Key_Space)
+        signIn()
+        compare([focused, shown("pageTitle").text], [[], "Timer"])
     }
 }

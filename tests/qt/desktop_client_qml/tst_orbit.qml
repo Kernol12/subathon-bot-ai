@@ -151,6 +151,8 @@ TestCase {
                 shown(part)
                 compare(orbit.problems(win.contentItem), "", page)
             }
+            shown("guidedSetup")
+            verify(hidden("twitch"), "on Server")
             if (state === "signed-in")
                 return ["message", "guidedSetup"]
             press("consoleJump")
@@ -674,13 +676,12 @@ TestCase {
         compare(shown("setupMessage").text, created)
         orbit.script("login", 200)
         signIn()
-        verify(hidden("signIn", "setUp"))
         for (const [page, part] of [["Timer", "timerPanel"], ["Milestones", "milestonePanel"], ["Connections", "providerPanel"], ["Server", "guidedSetup"]]) {
             go(page)
             shown(part)
             verify(!texts().includes(created), "over with the first sign-in")
         }
-        verify(texts().includes("Signed in"))
+        verify(texts().includes("Signed in") && hidden("signIn", "setUp"))
         orbit.expireSession()
         settle()
         verify(shown("signIn").enabled && hidden("timerPanel"))

@@ -351,6 +351,7 @@ TestCase {
             const seen = orbit.pixel(run, x, run.height / 2)
             verify(near(seen, fill), "gradient at " + x + ": " + seen)
         }
+        verify(shown("message") && hidden("twitch"), "on Server")
         go("Timer")
         verify(dial.visible)
         tryVerify(() => faceColor(dial) === colors.dial)
@@ -817,11 +818,13 @@ TestCase {
         settle()
         verify(texts().includes("Reconnecting") && hidden("retry"))
         frame("loss-reconnecting", null)
-        tryVerify(() => !time.visible, 5000)
+        // One deadline for the three facts.
+        const end = Date.now() + 5000, over = check => tryVerify(check, Math.max(0, end - Date.now()), "within five seconds")
+        over(() => !time.visible)
         go("Connections")
-        tryVerify(() => !services().includes("Connected"), 5000)
+        over(() => !services().includes("Connected"))
         go("Milestones")
-        tryVerify(() => shown("milestonePanel") && hidden("milestoneBar"), 5000)
+        over(() => shown("milestonePanel") && hidden("milestoneBar"))
         settle()
         verify(!everywhere().some(text => /%$/.test(text) || text === "Connected"), "no false health")
         const notices = ["Timer unavailable.", "Milestone progress unavailable.", "Provider status is temporarily unavailable."]
