@@ -43,7 +43,7 @@ TestCase {
     // A signed-in window whose first reads are answered.
     function enter(options = {}) {
         const o = Object.assign({capabilities: everything, width: 640, height: 600, language: "en", darkTheme: false,
-                                 timer: "paused", setup: 1, progress: 2, services: known}, options)
+                                 timer: "paused", setup: 1, progress: 2, services: known, address: origin}, options)
         now = {setup: null, progress: null, services: null}
         win = orbit.launch(o.capabilities)
         verify(!!win && win.visible)
@@ -53,7 +53,7 @@ TestCase {
         choose(o.language, o.darkTheme)
         win.requestActivate()
         tryVerify(() => win.active)
-        item("address").text = origin
+        item("address").text = o.address
         press("connectButton")
         item("username").text = "u".repeat(8)
         item("password").text = "p".repeat(8)
@@ -1004,5 +1004,167 @@ TestCase {
         }
         compare(status.text, {en: {running: "Running", paused: "Paused"}, de: {running: "Läuft", paused: "Pausiert"}}[row.language][row.timer])
         compare(sent(), [])
+    }
+
+    // N. The item itself, from top to bottom and side to side, stands inside the window.
+    function inWindow(target, when) {
+        const box = at(target)
+        verify(target.visible && box.x >= 0 && box.right <= win.width + 1 && box.y >= -1 && box.bottom <= win.height + 1,
+               [when, target.objectName || target.text, "stands at", Math.round(box.y), "to", Math.round(box.bottom)].join(" "))
+    }
+    function outside(target) { return at(target).bottom <= 0 || at(target).y >= win.height }
+    // Scrolls past an item, or back to what stands above it, and tells where the view then is.
+    function turnAway(target, past) {
+        const flick = view(), top = target.mapToItem(flick.contentItem, 0, 0).y
+        flick.contentY = Math.max(0, past ? top + target.height + 40 : top - flick.height - 40)
+        settle()
+        verify(outside(target), "scrolled out of view")
+        return flick.contentY
+    }
+
+    // N. The strips grow with a wrapped address, so that nothing below covers it (R1602-1).
+    function test_N_address_data() {
+        return [{tag: "long", address: "https://" + ["a", "b", "c"].map(letter => letter.repeat(40)).join(".") + ".example.org"},
+                {tag: "short", address: origin}]
+    }
+
+    function test_N_address(row) {
+        enter({width: 960, height: 650, address: row.address})
+        const address = labels(win.contentItem).find(label => label.text === row.address)
+        verify(address instanceof TextEdit)
+        const left = card(address), right = card(item("message")), below = card(item("guidedSetup"))
+        for (const width of [960, 1100]) {
+            win.width = width
+            settle()
+            compare(address.lineCount >= 2, row.tag === "long", width + ": wrapped")
+            const end = at(address).y + address.contentHeight
+            verify(end < at(left).bottom, width + ": address ends at " + end + ", its card at " + at(left).bottom)
+            verify(at(left).bottom < at(below).y && at(right).bottom < at(below).y, width + ": above the setup")
+            if (row.tag === "short")
+                compare(left.height, right.height, width + ": equal strips")
+        }
+        const last = address.positionToRectangle(address.length)
+        mouseDrag(address, last.x - 40, last.y + last.height / 2, 60, 0)
+        verify(address.selectedText.length > 1 && row.address.endsWith(address.selectedText), "the last line can be marked")
+        if (row.tag === "long")
+            frame("long-address", null, "en", false)
+    }
+
+    // N. The focused command stays in the window when the columns change, unless one had scrolled
+    // away from it (R1602-2).
+    function test_N_reflow_data() { return [{tag: "in-view"}, {tag: "scrolled-away", away: true}] }
+
+    function test_N_reflow(row) {
+        enter({width: 960, height: 360})
+        item("timerResume").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        settle()
+        const command = win.activeFocusItem
+        compare(command.text, firstCommand)
+        inWindow(command, "after Tab")
+        const place = row.away ? turnAway(command, false) : 0
+        for (const width of [959, 960]) {
+            win.width = width
+            settle()
+            verify(command.activeFocus, width + ": same focus")
+            if (row.away) {
+                compare(view().contentY, place, width + ": not scrolled back")
+                continue
+            }
+            inWindow(command, width + ":")
+            if (width === 959)
+                frame("reflow-command", null, "en", false)
+        }
+    }
+
+    // N. The first Start folds the setup above the timer; the timer stays in the window, unless
+    // one had scrolled away from it (R1602-2).
+    function test_N_start_data() {
+        return [{tag: "640-keys", width: 640, height: 600, keys: true}, {tag: "640-mouse", width: 640, height: 600},
+                {tag: "1100-keys", width: 1100, height: 650, keys: true}, {tag: "1100-mouse", width: 1100, height: 650},
+                {tag: "scrolled-away", width: 640, height: 600, away: true}]
+    }
+
+    function test_N_start(row) {
+        enter({width: row.width, height: row.height, timer: "ready", setup: 0})
+        verify(shown("consoleJump") && guided(), "open setup, full guide")
+        if (row.keys) {
+            item("runTrial").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Tab)
+            settle()
+            verify(item("timerStart").activeFocus)
+            keyClick(Qt.Key_Space)
+            settle()
+        } else {
+            click("timerStart")
+        }
+        compare(sent(), ["start"])
+        orbit.timer("running")
+        take(orbit.command("started"))
+        const place = row.away ? turnAway(item("timerPanel"), true) : 0
+        tell({setup: 1})
+        verify(hidden("consoleJump"), "folded by itself")
+        if (row.away) {
+            compare(view().contentY, place, "not scrolled back")
+            return
+        }
+        compare(item("timerStatus").text, "Running")
+        for (const name of ["timerCountdown", "timerStatus"].concat(actions.slice(0, 3)))
+            inWindow(shown(name), "after Start")
+        if (row.keys)
+            frame("first-start", null, "en", false)
+    }
+
+    // N. Pressing and marking a line at the lower edge leaves it under the pointer; reaching the
+    // same line by Tab shows it whole (R1602-3).
+    function test_N_edge_data() { return [{tag: "mouse"}, {tag: "field"}, {tag: "keys"}] }
+
+    function test_N_edge(row) {
+        enter({width: 540, height: 360, setup: row.tag === "field" ? 0 : 1})
+        const flick = view(), all = commands(), index = all.findIndex(command => command.lineCount > 1)
+        const target = row.tag === "field" ? shown("trialBits") : all[index]
+        verify(index > 0 && !target.activeFocus)
+        if (row.tag === "keys")
+            all[index - 1].forceActiveFocus(Qt.TabFocusReason)
+        const from = target.positionToRectangle(row.tag === "field" ? 0 : 5), to = target.positionToRectangle(20)
+        const place = Math.round(target.mapToItem(flick.contentItem, 0, from.y + from.height).y) + 2 - flick.height
+        flick.contentY = place
+        settle()
+        verify(at(target).y < win.height && at(target).bottom > win.height, "only the first line in the window")
+        if (row.tag === "keys") {
+            keyClick(Qt.Key_Tab)
+            settle()
+            verify(target.activeFocus && flick.contentY > place)
+            inWindow(target, "after Tab")
+            return
+        }
+        const marking = row.tag === "mouse", y = from.y + from.height / 2, seen = []
+        const look = () => { settle(); seen.push(flick.contentY) }
+        mousePress(target, from.x + 1, y)
+        look()
+        if (marking)
+            mouseMove(target, to.x, y, -1, Qt.LeftButton)
+        look()
+        mouseRelease(target, marking ? to.x : from.x + 1, y)
+        look()
+        verify(target.activeFocus)
+        compare(seen, [place, place, place], "where the view stood when pressed, dragged and released")
+        if (marking)
+            compare(target.selectedText, target.text.slice(5, 20))
+    }
+
+    // N. Coming back to the program is no move of the focus: the view stays where one left it.
+    function test_N_return() {
+        enter({width: 540, height: 360})
+        const command = commands()[0]
+        command.forceActiveFocus(Qt.TabFocusReason)
+        settle()
+        const place = turnAway(command, true)
+        suite.Window.window.requestActivate()
+        tryVerify(() => !win.active)
+        win.requestActivate()
+        tryVerify(() => win.active && command.activeFocus)
+        settle()
+        compare(view().contentY, place)
     }
 }
