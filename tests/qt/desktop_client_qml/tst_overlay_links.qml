@@ -106,14 +106,19 @@ TestCase {
         now = "active 1"
         settle()
         compare(buttons(), progressButtons.concat("timer-close", "timer-copy", "timer-replace", "timer-revoke", "timer-show"))
+        // The focus comes back to the row with its buttons, but not from where it has gone since.
+        tryVerify(() => win.activeFocusItem.objectName === "timer-show")
         press("timer-show")
         press("timer-replace")
         press("timer-confirm")
         compare(orbit.linkCommands(), ["issue 0", "issue 1"])
         compare(buttons(), [])
         verify(covered(), "covered while a command runs")
+        item("languageChoice").forceActiveFocus()
         verify(orbit.linkIssued(0))
         settle()
+        wait(0)
+        compare(win.activeFocusItem.objectName, "languageChoice")
         verify(says("The server did not confirm the change. So far the state is unchanged."))
         now = "403"
         until(() => says("Only the signed-in owner can manage these links."))
