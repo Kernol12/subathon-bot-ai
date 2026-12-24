@@ -3,6 +3,7 @@
 // table of the pull request. Every server answer is scripted and every link synthetic.
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Templates as T
 import QtTest
 import Subathon.Desktop
 
@@ -75,7 +76,7 @@ TestCase {
     function says(...lines) { return lines.every(line => texts().includes(line)) }
     // The buttons of the card that can be pressed.
     function buttons() {
-        return parts(item("overlayPanel"), part => part instanceof AbstractButton && part.enabled)
+        return parts(item("overlayPanel"), part => part instanceof T.AbstractButton && part.enabled)
             .map(part => part.objectName).sort()
     }
     function covered() { return /^•{8,}$/.test(shown("timer-link").text) && item("timer-show").text === "Show" }
@@ -237,11 +238,15 @@ TestCase {
         if (row.state === "question")
             press("timer-replace")
         choose(row.language, row.darkTheme)
+        const held = progressButtons.concat("timer-close", "timer-copy", "timer-replace", "timer-revoke", "timer-show")
+        const expected = {none: progressButtons.concat("timer-make"), covered: held, shown: held,
+                          question: ["timer-cancel", "timer-confirm"]}[row.state]
         for (const [width, height] of [[540, 360], [640, 600]]) {
             win.width = width
             win.height = height
             wait(20)
-            for (const button of buttons()) {
+            compare(buttons(), expected)
+            for (const button of expected) {
                 item(button).forceActiveFocus(Qt.TabFocusReason)
                 settle()
                 verify(orbit.inView(item(button)), "out of view: " + button)
