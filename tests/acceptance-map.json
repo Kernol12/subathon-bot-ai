@@ -344,7 +344,7 @@
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/issues/1635"
       ],
-      "scope": "The stored choice of the exchange-rate source (version of the currency list, interval, warning thresholds) and its change-log entry are saved in one change or not at all, with a synthetic log and synthetic rights. No sync on configuration, 12-hour schedule or server route yet; they follow in #1617."
+      "scope": "The stored choice of the exchange-rate source (version of the currency list, interval, warning thresholds) and its change-log entry are saved in one change or not at all, with a synthetic log and synthetic rights. No sync on configuration or 12-hour schedule yet; they follow in #1617. A server route is not part of #1617."
     },
     {
       "id": "FX-02",
