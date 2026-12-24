@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // DESKTOP-001A (#1154): Qt Quick Test runner for the Subathon.Desktop shell module. The tests
-// live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml.
+// live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml. A second CTest
+// entry runs desktop_client_qml_main/ instead, see main().
 #include "desktop_client_fake_server.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_milestone_view_fixture.hpp"
@@ -8,6 +9,7 @@
 #include "desktop_timer_view_fixture.hpp"
 #include <QAccessible>
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QGuiApplication>
 
 #include "subathon/desktop/appearance_model.hpp"
@@ -164,12 +166,23 @@ class MilestoneScenario : public QObject {
                     test::ProviderPeer,
                     test::SetupPeer,
                     TimerTransport {
-        void request(Kind kind, const QByteArray &, const QByteArray &,
+        // Every timer read gets this at once unless reads are held. Writes wait for the test.
+        TransportResult timerReply = test::paused();
+        bool timerHeld = false;
+        TimerTransport::Completion timerRead, timerWrite;
+        QList<std::pair<Kind, QByteArray>> writes;
+        void request(Kind kind, const QByteArray &, const QByteArray &body,
                      TimerTransport::Completion completion) override {
-            if (kind == Kind::Read)
-                completion(test::paused());
+            if (kind != Kind::Read) {
+                writes.append({kind, body});
+                timerWrite = std::move(completion);
+            } else if (timerHeld) {
+                timerRead = std::move(completion);
+            } else {
+                completion(timerReply);
+            }
         }
-        void cancel() override {}
+        void cancel() override { timerRead = timerWrite = {}; }
     };
     struct Shell {
         Server server;
@@ -382,11 +395,175 @@ class OrbitScenario final : public MilestoneScenario {
             !folder.contains("/build/evidence/1601/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
+        return savePicture(path);
+    }
+
+    // #1602: the same for the main screen, into its own folder, which starts empty.
+    Q_INVOKABLE bool captureMain(const QString &name) {
+        static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
+        if (folder.isEmpty())
+            return true;
+        static const bool fresh = folder.contains("/build/evidence/1602/author-") &&
+                                  QFileInfo(folder).canonicalFilePath() == folder &&
+                                  QFileInfo(folder).isDir() && QDir(folder).isEmpty();
+        static const QRegularExpression plain("^[a-z0-9-]+$");
+        const auto path = QDir(folder).filePath(name + ".png");
+        return fresh && QGuiApplication::platformName() == u"offscreen" &&
+               plain.match(name).hasMatch() && !QFileInfo::exists(path) && savePicture(path);
+    }
+
+    // The answer to this and every later timer read; "hold" leaves reads unanswered.
+    Q_INVOKABLE void timer(const QString &state) {
+        using test::active, test::reply;
+        const QHash<QString, TransportResult> replies{
+            {"ready", test::ready()},
+            {"running", active()},
+            {"paused", test::paused()},
+            {"scheduled", active({{"pause_reasons", QJsonArray{"schedule"}}})},
+            {"grace", active({{"phase", "grace"}, {"main_ms", "0"}})},
+            {"awaiting", active({{"main_ms", "0"},
+                                 {"awaiting_confirmation", true},
+                                 {"pause_reasons", QJsonArray{"manual", "stream_offline"}}})},
+            {"finished", test::finished()},
+            {"long", active({{"main_ms", "3600000000"}, {"pause_reasons", QJsonArray{"manual"}}})},
+            {"400", reply(400, {})},
+            {"403", reply(403, {})},
+            {"503", test::unavailable()}};
+        auto &peer = shell->server;
+        peer.timerHeld = state == u"hold";
+        if (peer.timerHeld)
+            return;
+        if (!replies.contains(state))
+            qFatal("unknown timer state");
+        peer.timerReply = replies.value(state);
+        if (peer.timerRead)
+            std::exchange(peer.timerRead, {})(peer.timerReply);
+    }
+    // Settles the open timer command with a disposition, a refusal or "unknown".
+    Q_INVOKABLE bool command(const QString &answer) {
+        auto &write = shell->server.timerWrite;
+        if (!write)
+            return false;
+        const auto refusal = answer == u"400" ? test::example("failure-invalid-json.json") : "";
+        std::exchange(write, {})(answer == u"unknown"  ? test::unknownOutcome()
+                                 : answer.toInt() != 0 ? test::reply(answer.toInt(), refusal)
+                                                       : test::disposition(answer));
+        return true;
+    }
+    // Every timer command sent so far, in order, and the operation ID of the last one.
+    Q_INVOKABLE QStringList commands() const {
+        QStringList sent;
+        for (const auto &[kind, body] : shell->server.writes)
+            sent << (kind == TimerTransport::Kind::Start
+                         ? !test::operationId(body).isEmpty() ? "start" : "malformed"
+                     : !test::operationId(body, true).isEmpty()  ? "pause"
+                     : !test::operationId(body, false).isEmpty() ? "resume"
+                                                                 : "malformed");
+        return sent;
+    }
+    Q_INVOKABLE QString operation() const {
+        const auto body = shell->server.writes.last().second;
+        return QJsonDocument::fromJson(body).object().value("operation_id").toString();
+    }
+
+    Q_INVOKABLE QStringList trials() const { return shell->server.submitted; }
+    // Answers the open trial: "result", a status or the reason for no simulation.
+    Q_INVOKABLE bool trial(const QString &answer) {
+        const int status = answer.toInt();
+        return shell->server.postTrial.deliver(
+            answer == u"result" ? test::trialSample()
+            : status == 503     ? test::unavailable()
+            : status == 400     ? test::reply(400, test::example("failure-not-found.json"))
+            : status != 0       ? test::reply(status, {})
+                                : test::refusedTrial(answer));
+    }
+    // The known example with these two connection states; alone "unknown" or a status.
+    Q_INVOKABLE bool serviceReply(const QString &twitch, const QString &elements = {}) {
+        if (elements.isEmpty())
+            return shell->server.deliver(twitch == u"unknown" ? test::providers(false)
+                                         : twitch == u"503"   ? test::unavailable()
+                                                              : test::reply(twitch.toInt(), {}));
+        auto list = QJsonDocument::fromJson(test::providers().body)["providers"].toArray();
+        auto first = list[0].toObject(), second = list[1].toObject();
+        first["health"] = twitch;
+        second["health"] = elements;
+        second["linked"] = elements != u"setup_required";
+        const QJsonObject body{{"providers", QJsonArray{first, second}}};
+        return shell->server.deliver(test::reply(200, QJsonDocument(body).toJson()));
+    }
+
+    Q_INVOKABLE QColor pixel(QQuickItem *item, double x, double y) {
         const auto image = window()->grabWindow();
-        return image.size() == window()->size() && image.save(path, "PNG");
+        const auto at = item->mapToScene({x, y}).toPoint();
+        return image.valid(at) ? image.pixelColor(at) : QColor();
+    }
+    // Pixels of exactly `color` in the visible part of the item.
+    Q_INVOKABLE int pixels(QQuickItem *item, const QColor &color) {
+        const auto image = window()->grabWindow();
+        const auto area = visibleRect(item).toRect().intersected(image.rect());
+        int found = 0;
+        for (int y = area.top(); y <= area.bottom(); ++y)
+            for (int x = area.left(); x <= area.right(); ++x)
+                found += image.pixelColor(x, y).rgb() == color.rgb();
+        return found;
+    }
+    // Everything the round item shows outside `share` of its radius.
+    Q_INVOKABLE QString ringPrint(QQuickItem *item, double share) {
+        const auto image = window()->grabWindow();
+        const auto box = sceneRect(item);
+        QCryptographicHash print(QCryptographicHash::Sha256);
+        for (int y = int(box.top()); y < box.bottom(); ++y)
+            for (int x = int(box.left()); x < box.right(); ++x)
+                if (std::hypot(x - box.center().x(), y - box.center().y()) >
+                        share * box.width() / 2 &&
+                    image.valid(x, y))
+                    print.addData(QByteArray::number(image.pixelColor(x, y).rgb(), 16));
+        return QString::fromLatin1(print.result().toHex());
+    }
+    // problems() plus "drawn": every text whose ink really appears, at its whole width.
+    Q_INVOKABLE QVariantMap survey(QQuickItem *root) {
+        const auto image = window()->grabWindow();
+        QStringList found, drawn;
+        if (image.size() != window()->size())
+            found << "device scale";
+        inspect(root, image, found, &drawn);
+        return {{"problems", found.join('\n')}, {"drawn", drawn}};
+    }
+    // Why one text cannot be read as a whole right now; empty when it can.
+    Q_INVOKABLE QString look(QQuickItem *item) {
+        const auto image = window()->grabWindow();
+        QStringList found;
+        if (image.size() != window()->size())
+            found << "device scale";
+        inspect(item, image, found);
+        if (!inView(item))
+            found << "out of view";
+        if (!inked(image, item))
+            found << "not drawn";
+        return found.join('\n');
     }
 
   private:
+    bool savePicture(const QString &path) {
+        const auto image = window()->grabWindow();
+        return image.size() == window()->size() && image.save(path, "PNG");
+    }
+    // True once a pixel of the text's own colour stands out from its surface.
+    bool inked(const QImage &image, const QQuickItem *item) const {
+        if (item->property("text").toString().isEmpty())
+            return false;
+        const auto ink = item->property("color").value<QColor>(), base = surfaceIn(image, item);
+        const auto apart = [](const QColor &a, const QColor &b) {
+            return std::abs(a.red() - b.red()) + std::abs(a.green() - b.green()) +
+                   std::abs(a.blue() - b.blue());
+        };
+        const auto area = visibleRect(item).toRect().intersected(image.rect());
+        for (int y = area.top(); y <= area.bottom(); ++y)
+            for (int x = area.left(); x <= area.right(); ++x)
+                if (3 * apart(image.pixelColor(x, y), ink) < apart(ink, base))
+                    return true;
+        return false;
+    }
     test::FakeServer &wire() const { return shell->server; }
     QQuickWindow *window() const {
         return qobject_cast<QQuickWindow *>(shell->engine.rootObjects().value(0));
@@ -437,7 +614,8 @@ class OrbitScenario final : public MilestoneScenario {
         const auto [low, high] = std::minmax({luminance(a), luminance(b)});
         return (high + 0.05) / (low + 0.05);
     }
-    void inspect(QQuickItem *item, const QImage &image, QStringList &found) const {
+    void inspect(QQuickItem *item, const QImage &image, QStringList &found,
+                 QStringList *drawn = nullptr) const {
         if (!item->isVisible())
             return;
         const bool label = item->inherits("QQuickText");
@@ -461,9 +639,11 @@ class OrbitScenario final : public MilestoneScenario {
                 (label && (item->property("truncated").toBool() ||
                            item->property("contentWidth").toDouble() > item->width() + 1)))
                 found << "cut off: " + id;
+            if (drawn && seen.width() >= item->width() - 1 && inked(image, item))
+                *drawn << text;
         }
         for (auto *child : item->childItems())
-            inspect(child, image, found);
+            inspect(child, image, found, drawn);
     }
 
     QString postName_;
@@ -514,5 +694,19 @@ class DesktopQuickSetup : public QObject {
     std::unique_ptr<ConnectionModel> connection_;
 };
 
-QUICK_TEST_MAIN_WITH_SETUP(desktop_client_quick, DesktopQuickSetup)
+// QUICK_TEST_MAIN_WITH_SETUP with a choice of folder: SUBATHON_QUICK_TEST_FOLDER names one beside
+// this file. A name without tests in it fails; it never falls back to the usual folder.
+int main(int argc, char **argv) {
+    QTEST_SET_MAIN_SOURCE_PATH
+    const QString name =
+        qEnvironmentVariable("SUBATHON_QUICK_TEST_FOLDER", QStringLiteral("desktop_client_qml"));
+    const QDir folder(QStringLiteral(SUBATHON_QUICK_TEST_ROOT "/") + name);
+    if (folder.entryList({QStringLiteral("tst_*.qml")}, QDir::Files).isEmpty()) {
+        qCritical("SUBATHON_QUICK_TEST_FOLDER: no tests in '%s'", qPrintable(folder.path()));
+        return 1;
+    }
+    DesktopQuickSetup setup;
+    return quick_test_main_with_setup(argc, argv, "desktop_client_quick", qPrintable(folder.path()),
+                                      &setup);
+}
 #include "desktop_client_quick_tests.moc"
