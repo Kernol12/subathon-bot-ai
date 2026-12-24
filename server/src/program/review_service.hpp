@@ -65,15 +65,7 @@
 
 namespace subathon::server::program::review {
 namespace credit = reviewed_credit;
-enum class Failure {
-    inert, // tests-stage stub only
-    invalid,
-    unauthorized,
-    denied,
-    conflict,
-    unavailable,
-    outcome_unknown
-};
+enum class Failure { invalid, unauthorized, denied, conflict, unavailable, outcome_unknown };
 template <class T> using Result = std::variant<Failure, T>;
 
 enum class Kind { cheer, gift_bundle, new_subscription, reported_resub };

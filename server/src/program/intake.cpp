@@ -828,7 +828,12 @@ void Intake::enroll() {
     });
 }
 void Intake::drive(Completion done) { state_->wake(std::move(done)); }
-RulePorts *Intake::idle_rules() const { return nullptr; }
+RulePorts *Intake::idle_rules() const {
+    const auto &s = *state_;
+    const bool idle = s.started && !s.busy && !s.scheduled && !s.stopping && !s.deliveries &&
+                      s.result.state != IntakeState::unknown && !s.program.unavailable();
+    return idle ? s.rules.get() : nullptr;
+}
 void Intake::stop(Drained done) { state_->stop(std::move(done)); }
 IntakeResult Intake::status() const { return state_->snapshot(); }
 void Intake::receive(ci::Selection s, ci::Item i, core::ReceiptArrival a, Completion done) {

@@ -416,6 +416,16 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
             return;
         resync([this] { arm(); });
     }
+    void read_again(const std::function<void(bool)> &done) {
+        if (latched())
+            return done(false);
+        resync(
+            [this, done] {
+                arm();
+                done(!unavailable);
+            },
+            [done] { done(false); });
+    }
 
     // ---- Projection (D11, N14) ----
     std::variant<LiveCut, LiveUnavailable> project(const ApplicationStateSnapshot &head) {
@@ -549,6 +559,7 @@ std::variant<LiveStartObservation, LiveUnavailable> LiveClock::issue_start() {
     return state_->issue_start();
 }
 void LiveClock::started() { state_->started(); }
+void LiveClock::reread(std::function<void(bool)> done) { state_->read_again(done); }
 std::variant<LiveCut, LiveUnavailable> LiveClock::project(const ApplicationStateSnapshot &head) {
     return state_->project(head);
 }
