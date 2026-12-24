@@ -315,6 +315,19 @@ TimerDispatcher::twitch_reply(twitch::SessionBinding actor,
 void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     if (view.route != ah::RouteId::protected_route || !program || !file || !clock || !session_clock)
         return;
+    // First the route with a secret: each `handles` below copies the body and does not wipe it.
+    auto input = protected_post::decode_input(view.bytes);
+    if (input && input->command.route == twitch_enter_index) {
+        auto pair = std::make_shared<twitch_setup::Application>();
+        const auto refused = twitch_setup::decode(input->body, *pair);
+        sodium_memzero(input->body.data(), input->body.size());
+        if (refused)
+            return (void)handle.finish();
+        if (!policy || !policy->is_current(pin))
+            return (void)handle.finish(ah::OwnedReply{
+                protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
+        return read(std::move(handle), std::move(input->command), 0, std::move(pair));
+    }
     if (logout && logout->handles(view)) {
         // The service publishes once at startup. Check that same pin on Qt before forwarding.
         if (!policy || !policy->is_current(pin))
@@ -326,7 +339,7 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         return link_routes->execute(std::move(handle), view);
     std::optional<protected_route::Command> command;
     std::vector<std::byte> body;
-    if (auto input = protected_post::decode_input(view.bytes)) {
+    if (input) {
         if (input->command.route == trial_index) {
             std::uint32_t bits{};
             if (trial_body(input->body, bits))
@@ -335,17 +348,6 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
                 return (void)handle.finish(ah::OwnedReply{
                     protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
             return read(std::move(handle), std::move(input->command), bits);
-        }
-        if (input->command.route == twitch_enter_index) {
-            auto pair = std::make_shared<twitch_setup::Application>();
-            const auto refused = twitch_setup::decode(input->body, *pair);
-            sodium_memzero(input->body.data(), input->body.size());
-            if (refused)
-                return (void)handle.finish();
-            if (!policy || !policy->is_current(pin))
-                return (void)handle.finish(ah::OwnedReply{
-                    protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
-            return read(std::move(handle), std::move(input->command), 0, std::move(pair));
         }
         if (input->command.route == start_index || input->command.route == pause_index) {
             command = std::move(input->command);
@@ -650,8 +652,6 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     options.installation = bound.installation;
     options.public_routes = ah::compose_public_routes(
         std::get<api_negotiation::Profile>(std::move(profile)), overlay_assets::built());
-    if (d.edge) // answered 503 by the AUTH transport (http-api-login-v1 l.29-31)
-        options.public_routes.push_back({"POST", std::string(ar::reauthenticate_target)});
 
     i.policy = sh::compose_policy(i.lifetime, {1, d.edge ? d.edge->facts.installation : 1},
                                   i.readiness, i.readiness);
