@@ -14,7 +14,7 @@ No limit changes here.
 
 Under [successor catalog](sqlite-successor-catalog-v1.md) (SC) L1–L7,
 append v32 `scene-drafts-v1` after v31 `overlay-grants-v1` (#1262 board.216).
-#1574 appends v33 (sqlite-historical-display-v1.md). #730 takes the next free number when it resumes.
+#1574 appends v33 (sqlite-historical-display-v1.md), #1616 v34 (sqlite-rate-sync-state-v1.md). #730 takes the next free number when it resumes.
 Each block is one statement in order, LF between lines, no final LF.
 Both installation keys follow v31 (overlay grants §3, 1262.2 E4).
 
@@ -142,7 +142,7 @@ Never split a mutation, truncate content or raise a writer limit.
 
 SC §§6–8a and `program/startup.cpp:100–158` govern fresh creation, reopen
 and verification. Production creates the whole prefix only on proved empty or
-verifies v33. Only tests perform guarded advance and reopen on populated older
+verifies v34. Only tests perform guarded advance and reopen on populated older
 heads. Deployment remains #855.
 Require authenticated history, projection, integrity, FKs and matching
 installation before draft use. Never seed missing data on restart.
@@ -158,7 +158,7 @@ owned input. Bind the adapter to its SqliteWorkContext for this call only.
 No second connection, event pumping, nested work or deferred commit.
 
 * `begin` calls context.begin once (BEGIN IMMEDIATE), requires the exact
-  v32 or v33 witness and verifies singleton 1 against the bound installation.
+  v32, v33 or v34 witness and verifies singleton 1 against the bound installation.
 * `find_draft` and `find_revision` read by their full primary keys. Return
   the complete owned record or nullopt on a proved miss. See own writes,
   including the pending first revision before its draft exists (fake lines 5–7).

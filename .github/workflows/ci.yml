@@ -1040,7 +1040,7 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          expected = {"overlay-grants-484-grants.suite": "19", "overlay-grants-484-upgrade.suite": "6"}
+          expected = {"overlay-grants-484-grants.suite": "19", "overlay-grants-484-upgrade.suite": "7"}
           cases = ET.parse("build/sqlite-reference-capture-debug/overlay-grants-484-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1076,7 +1076,7 @@ jobs:
           import xml.etree.ElementTree as ET
 
           expected = {"scene-drafts-1262-drafts.suite": "27", "scene-drafts-1262-bytes.suite": "42",
-                      "scene-drafts-1262-upgrade.suite": "9"}
+                      "scene-drafts-1262-upgrade.suite": "13"}
           cases = ET.parse("build/sqlite-reference-capture-debug/scene-drafts-1262-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1163,8 +1163,8 @@ jobs:
               raise SystemExit("API-009a-4a failed or skipped")
           output = case.findtext("system-out", "")
           totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
-          if totals != [("23", "0", "0", "0")]:
-              raise SystemExit("Expected 21 handover cases and both Qt hooks")
+          if totals != [("24", "0", "0", "0")]:
+              raise SystemExit("Expected 22 handover cases and both Qt hooks")
           if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
               raise SystemExit("Unexpected Qt warning in API-009a-4a")
           PYTHON
@@ -2613,7 +2613,7 @@ jobs:
           test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-001b identity producer acceptance (#1401, #1409)
-        # 47 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
+        # 49 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
         # writer-session seam in the API-013/014 stage bodies. Built with API-014's option; needs
         # the subathon_sqlite_successor_advance target.
         run: |
@@ -2624,7 +2624,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 47 || { echo "Expected exactly 47 ACCESS-001b tests, found $count"; exit 1; }
+          test "$count" = 49 || { echo "Expected exactly 49 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013

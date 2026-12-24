@@ -412,6 +412,19 @@ constexpr V23SchemaObject v33_objects[]{
     {"table", "subathon_history_days", "subathon_history_days", v33_statements[2]},
     {"index", "sqlite_autoindex_subathon_history_days_1", "subathon_history_days", std::nullopt},
 };
+
+// #1616, sqlite-rate-sync-state-v1 §2.
+constexpr std::string_view v34_statements[]{
+R"sql(CREATE TABLE subathon_rate_sync_state(
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ document BLOB NOT NULL CHECK(typeof(document)='blob' AND length(document) BETWEEN 1 AND 65536),
+ PRIMARY KEY(installation_ref),
+ FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref)))sql"
+};
+constexpr V23SchemaObject v34_objects[]{
+    {"table", "subathon_rate_sync_state", "subathon_rate_sync_state", v34_statements[0]},
+    {"index", "sqlite_autoindex_subathon_rate_sync_state_1", "subathon_rate_sync_state", std::nullopt},
+};
 // clang-format on
 #endif
 
@@ -577,9 +590,17 @@ std::array<V23SchemaObject, 388> v33_projection(const std::array<V23SchemaObject
     return projection;
 }
 
+std::array<V23SchemaObject, 390> v34_projection(const std::array<V23SchemaObject, 388> &p33) {
+    std::array<V23SchemaObject, 390> projection{};
+    const auto rest = std::ranges::copy(p33, projection.begin()).out;
+    std::ranges::copy(v34_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
 // The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a),
-// v28 (API-882), v29 (#963), v30 (#1470), v31 (#484), v32 (#1262) and v33 (#1574), placed by L2.
-// Limits and allowances sealed at N = 33 (#943 §4, §5, §8a and K17).
+// v28 (API-882), v29 (#963), v30 (#1470), v31 (#484), v32 (#1262), v33 (#1574), v34 (#1616).
+// Limits and allowances sealed at N = 34 (#943 §4, §5, §8a and K17).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -591,6 +612,7 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p31 = v31_projection(p30);
     static const auto p32 = v32_projection(p31);
     static const auto p33 = v33_projection(p32);
+    static const auto p34 = v34_projection(p33);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -621,13 +643,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "a675b1d72398ef2d247e2b2f6b9b0a265588a97b5fe6a7c15ce1b034f200c807"},
         {history_v33_identity.version, history_v33_identity.id, v33_statements, p33,
          history_v33_identity.step_sha256_hex,
-         "2c708c6596d078e142520c0263628940373c7149762fdd8d24e0a3e835bd2bb5"}};
-    // K21: 12 inspection statements plus 42 DDL statements and 10 appends from v23.
-    // At v33 each inspection returns 424 rows and 450,384 value bytes.
-    // FS6: 4 + 3 + (187 + 33) + 6 statements, 2 extra rows and 23 extra bytes.
+         "2c708c6596d078e142520c0263628940373c7149762fdd8d24e0a3e835bd2bb5"},
+        {rate_state_v34_identity.version, rate_state_v34_identity.id, v34_statements, p34,
+         rate_state_v34_identity.step_sha256_hex,
+         "81860791a28639a4ce40aa399aafc1cc54419e3d7485c512b920c150f16309ff"}};
+    // K21: 12 inspection statements plus 43 DDL statements and 11 appends from v23.
+    // At v34 each inspection returns 427 rows and 451,753 value bytes.
+    // FS6: 4 + 3 + (188 + 34) + 6 statements, 2 extra rows and 23 extra bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{33, 55, 388, 3'986'689}, {64, 3'564, 848, 900'768}},
-                                          SuccessorAllowance{233, 8'804, 426, 450'407}};
+                                          {{34, 55, 390, 4'188'451}, {66, 3'564, 854, 903'506}},
+                                          SuccessorAllowance{235, 8'804, 429, 451'776}};
     return catalog;
 }
 #endif

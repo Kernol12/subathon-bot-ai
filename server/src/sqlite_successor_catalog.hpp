@@ -77,6 +77,8 @@ inline constexpr SuccessorIdentity scene_v32_identity{
 inline constexpr SuccessorIdentity history_v33_identity{
     33, "historical-display-v1",
     "14089ebb1f6769fae537bee5b739c39b1042eb7029066e5cd2954667a9836fe3"};
+inline constexpr SuccessorIdentity rate_state_v34_identity{
+    34, "rate-sync-state-v1", "60fb4fa4e5f8e10c9ccb16eb6f360c5ee83b442deacad4c0d422e96c2e72782a"};
 // SESSION-016 (#730): the v26 entry, docs/contracts/credential-removal-sql-v1.md r2 (D3, D6).
 // Declared by the tests stage; the implementation defines it here as a sealed literal and builds
 // the leaf entry from it. Until then only the SESSION-016 test stub defines it.
