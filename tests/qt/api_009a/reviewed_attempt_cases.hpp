@@ -478,15 +478,16 @@ inline void genericLive() {
     orphan(c);
     Generic g(c);
     require(g.offered() && g.resume() == rs::ChainRefusal::none && !g.offered(), "live Resume");
-    require(g.host.step().outcome == Outcome::committed && c.follows(85000) &&
-                c.r.inspect("SELECT a.unit_ref,ifnull(c.kind,-1),ifnull(c.decision_ref,X''),"
-                            "ifnull(u.sequence,-1) FROM " +
-                            attempts + " a LEFT JOIN " + closures +
-                            " c USING(installation_ref,root_ref,unit_ref) LEFT JOIN "
-                            "subathon_rule_chain_units u USING(installation_ref,root_ref,unit_ref) "
-                            "ORDER BY a.unit_ref") ==
-                    SqlRows{{QByteArray("U1"), 1, QByteArray("g1"), -1},
-                            {QByteArray("U2"), -1, QByteArray(""), 1}},
+    require(g.host.step().outcome == Outcome::committed && c.follows(85000), "one live credit");
+    // The sequence counts the committed units before this one. The closed attempt left none.
+    require(c.r.inspect("SELECT a.unit_ref,ifnull(c.kind,-1),ifnull(c.decision_ref,X''),"
+                        "ifnull(u.sequence,-1) FROM " +
+                        attempts + " a LEFT JOIN " + closures +
+                        " c USING(installation_ref,root_ref,unit_ref) LEFT JOIN "
+                        "subathon_rule_chain_units u USING(installation_ref,root_ref,unit_ref) "
+                        "ORDER BY a.unit_ref") ==
+                SqlRows{{QByteArray("U1"), 1, QByteArray("g1"), -1},
+                        {QByteArray("U2"), -1, QByteArray(""), 0}},
             "one fresh live pass");
 }
 
