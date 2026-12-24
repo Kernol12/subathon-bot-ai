@@ -2280,6 +2280,7 @@ void ChainCases::c1026mUnavailableGroupsHoldTheChain() {
     QVERIFY(s.run().empty());
     const auto r = s.rows("R");
     QVERIFY(r.occurrences.empty() && r.units.size() == 1 && !r.terminal);
+    QVERIFY(s.host->open_chains() == std::vector{s.key("R")}); // It keeps its place (#1624).
 }
 
 // R1026b1-1 (§4 Reads, C18): a capacity hold is retried after capacity frees, never a conflict.
