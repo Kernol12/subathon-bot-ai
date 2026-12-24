@@ -129,8 +129,9 @@ class Transaction final : public SceneDraftTransaction {
   public:
     Transaction(SqliteWorkSession session, QByteArray installation)
         : session_(session), installation_(std::move(installation)) {
-        require(detail::CatalogWriterAccess::verified_v32(session_) && !installation_.isEmpty() &&
-                installation_.size() <= 4096 &&
+        require((detail::CatalogWriterAccess::verified_v32(session_) ||
+                 detail::CatalogWriterAccess::verified_v33(session_)) &&
+                !installation_.isEmpty() && installation_.size() <= 4096 &&
                 session_.execute({"SELECT 1 FROM main.subathon_account_installation "
                                   "WHERE singleton=1 AND installation_ref=?",
                                   {installation_}})
