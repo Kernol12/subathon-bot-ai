@@ -441,6 +441,22 @@ inline void blocker(bool first, const std::string &next, bool removed = false) {
     }
     x.reject({}, holds);
 }
+// Two active holds in one record. The references are short on purpose: such a text lies inside
+// its element, so a reader that keeps a view into a growing list reads freed memory.
+inline void twoHolds() {
+    Rig x;
+    Hold first(x.c), second(x.c);
+    second.d.cause.hold_ref = "hold2";
+    second.d.cause.command = {{"test", "hold2"}, fin::document()};
+    first.version("v1");
+    second.version("v2");
+    const auto shown = x.consent();
+    require(shown.blockers == std::vector{R::ordinary} && !shown.award, "two holds, no amount");
+    x.reject({}, num(2, 4) + field("hold") + field("v1") + field("hold2") + field("v2"));
+    const auto kept = x.decisions();
+    x.repeat();
+    require(x.decisions() == kept, "one record with both holds");
+}
 
 // K. `codes` are the core::ContributionBlocker values that stay after the review.
 inline void eligible(R reason, const Edit &change, const QByteArray &codes = {},
@@ -470,6 +486,18 @@ inline void broken(const Edit &change) {
     x.refuse(D::unavailable, std::nullopt);
     x.q.work_ref = "w2";
     x.refuse(D::unavailable, std::nullopt);
+}
+// The record names plan revision 1. Without that row it is no evidence, for any request.
+inline void planless(const Edit &ask) {
+    Rig x;
+    x.reject();
+    // Its optional settlement row refers to it.
+    x.c.work(
+        [](auto &s) { (void)s.execute({"DELETE FROM subathon_plan_revision_settlements", {}}); });
+    x.r.change("DELETE FROM subathon_plan_revisions");
+    require(x.c.r.count("subathon_plan_headers") == 1, "the header stays");
+    ask(x);
+    x.refuse(D::unavailable, admission);
 }
 inline void cell(bool request, const std::function<void(QByteArray &)> &change) {
     broken([&](Rig &x) {
@@ -658,6 +686,7 @@ inline const std::vector<Row> rows = [] {
     row("J_added", [] { blocker(false, "v1"); });
     row("J_changed", [] { blocker(true, "v2"); });
     row("J_removed", [] { blocker(false, "", true); });
+    row("J_two", twoHolds);
     auto fact = [&](const char *name, R reason, const char *set, const QByteArray &codes) {
         const auto sql = QString("UPDATE subathon_contributions SET ") + set;
         row(name, [=] { eligible(reason, [=](Rig &x) { x.r.change(sql); }, codes); });
@@ -705,6 +734,9 @@ inline const std::vector<Row> rows = [] {
     sql("L_applied", {contribution.arg("application=1")});
     sql("L_phase",
         {"UPDATE subathon_rule_intake SET phase=2 WHERE receipt_id=X'0000000000000001'"});
+
+    row("L_plan_repeat", [] { planless([](Rig &) {}); });
+    row("L_plan_conflict", [] { planless([](Rig &x) { x.q.reason += " "; }); });
 
     using Bytes = std::function<void(QByteArray &)>;
     auto manifest = [&](const char *name, Bytes f) { row(name, [=] { cell(true, f); }); };
