@@ -208,7 +208,7 @@ FreshSchedule derived_schedule() {
                 QString("Step %1 hashes to its independent digest").arg(i + 1));
 
     const auto utf8 = [](const QString &value) { return qsizetype(value.toUtf8().size()); };
-    FreshSchedule s{4 + 3 + 6, 188, 0, 0, 8 + 8 + 8 + utf8("subathon.sqlite-store")};
+    FreshSchedule s{4 + 3 + 6, 187, 0, 0, 8 + 8 + 8 + utf8("subathon.sqlite-store")};
     qsizetype history_bytes = 0;
     for (const auto &step : manifest.steps) {
         s.statements += step.sql.size() + 1;
