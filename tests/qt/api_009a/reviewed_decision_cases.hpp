@@ -179,8 +179,8 @@ ON k.contribution_id=i.contribution_id WHERE i.receipt_id=X'%1')")
         lane->ready(2, 250, 3);
         r.q.subject = q.subject = {{cid}, {receipt}};
     }
+    // The caller unpauses first.
     void credit(int bits = 250) {
-        c.manual(false);
         lane->ready(2, bits);
         require(c.turn(Outcome::committed), "live credit of the second Cheer");
     }
@@ -464,6 +464,7 @@ inline void barred(R reason, const Edit &change) {
 inline void broken(const Edit &change) {
     Rig x;
     x.reject();
+    x.c.manual(false);
     x.credit();
     change(x);
     x.refuse(D::unavailable, std::nullopt);
@@ -618,7 +619,10 @@ inline const std::vector<Row> rows = [] {
 
     auto repeat = [&](const char *name, Edit f) { row(name, [=] { repeats(f); }); };
     repeat("G_now", [](Rig &) {});
-    repeat("G_head", [](Rig &x) { x.credit(); });
+    repeat("G_head", [](Rig &x) {
+        x.c.manual(false);
+        x.credit();
+    });
     repeat("G_restart", [](Rig &x) { x.reopen(); });
     auto differs = [&](const char *name, Edit f) { row(name, [=] { conflict(f); }); };
     differs("G_basis", [](Rig &x) { x.q.basis[31] ^= 1; });
