@@ -124,9 +124,11 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   everything from zero and save the files directly after the build, before the tests.
   Pull requests restore the newest saved files and save nothing. If the files or
   ccache itself are missing or cannot be loaded, the job compiles everything. The log
-  shows the hits in "Print the ccache counters". The sealed SDK files are never part
-  of the cache, because the native recipe seals every SDK file before use. Cache
-  anything else only with a reviewed design.
+  shows the hits in "Print the ccache counters". Direct mode is off
+  (`CCACHE_NODIRECT`), because it returns the old object when a new header comes first
+  in the include path. The sealed SDK files are never part of the cache, because the
+  native recipe seals every SDK file before use. Cache anything else only with a
+  reviewed design.
 - Add a suite to the matching job when its module lands. Add Windows/MSVC, Qt/QML,
   browser/OBS, deployment and performance jobs as their harnesses exist. Generic CI
   cannot substitute live provider, actual OBS or compositor evidence.

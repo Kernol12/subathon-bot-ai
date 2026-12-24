@@ -680,10 +680,13 @@ jobs:
       - name: Configure reviewed SQL suites
         # CMake reads the launcher from the environment when it configures; empty means
         # none. No sealed SDK build and not build/product may have it.
+        # Without NODIRECT, ccache misses a new header that now comes first in the
+        # include path and returns the old object.
         env:
           CMAKE_CXX_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
           CCACHE_DIR: ${{ runner.temp }}/ccache
           CCACHE_COMPILERCHECK: content
+          CCACHE_NODIRECT: 1
           CCACHE_MAXSIZE: 2.5G
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
@@ -747,12 +750,14 @@ jobs:
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
           CCACHE_COMPILERCHECK: content
+          CCACHE_NODIRECT: 1
           CCACHE_MAXSIZE: 2.5G
         run: cmake --build --preset sqlite-reference-capture-debug --parallel 4
       - name: Build the server program
         env:
           CCACHE_DIR: ${{ runner.temp }}/ccache
           CCACHE_COMPILERCHECK: content
+          CCACHE_NODIRECT: 1
           CCACHE_MAXSIZE: 2.5G
         run: cmake --build --preset sqlite-reference-capture-debug --target subathon_server --parallel 4
       - name: Print the ccache counters
@@ -2540,6 +2545,7 @@ jobs:
           CMAKE_CXX_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
           CCACHE_DIR: ${{ runner.temp }}/ccache
           CCACHE_COMPILERCHECK: content
+          CCACHE_NODIRECT: 1
           CCACHE_MAXSIZE: 2G
         run: |
           cmake --preset api-host-native-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
