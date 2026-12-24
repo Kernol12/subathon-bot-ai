@@ -42,6 +42,7 @@
 //     backup-recovery.key.
 //   The check digits do not match. Copy the whole public text again.
 //   Could not open the configuration file.
+//     The path is not valid UTF-8, so the server could not open it either.
 //     The folder cannot be opened. A missing FILE is found after the folder is checked.
 //   Another command is changing the public key. Try again.
 //   The folder of the configuration file is not safe. You must own it, and neither the group nor

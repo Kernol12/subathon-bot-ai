@@ -64,14 +64,17 @@ struct Saved {
 };
 // The one reader of the file, for the command and for later callers.
 Saved read_saved(int folder, const std::optional<uid_t> &simulated_owner) {
+    // Looks before it opens: an open could wake a program at the other end of a named pipe.
+    struct stat info{};
+    if (::fstatat(folder, key_name, &info, AT_SYMLINK_NOFOLLOW) != 0)
+        return {errno == ENOENT ? Status::none : Status::unreadable};
+    if (!S_ISREG(info.st_mode))
+        return {Status::not_regular};
     // O_NONBLOCK: a named pipe must not make the caller wait.
     const Fd fd(
         ::openat(folder, key_name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC));
     if (fd.value < 0)
-        return {errno == ENOENT                    ? Status::none
-                : errno == ELOOP || errno == ENXIO ? Status::not_regular
-                                                   : Status::unreadable};
-    struct stat info{};
+        return {errno == ELOOP || errno == ENXIO ? Status::not_regular : Status::unreadable};
     if (::fstat(fd.value, &info) != 0)
         return {Status::unreadable};
     if (!S_ISREG(info.st_mode))
@@ -160,6 +163,8 @@ testing::SetBackupKeyResult testing::set_backup_key(const QByteArrayList &argume
     const auto not_saved = "Could not save the public key. Nothing was changed. Check the free "
                            "space and that you may write to the folder.\n";
     const auto file = QFile::decodeName(arguments[1]);
+    if (QFile::encodeName(file) != arguments[1]) // Qt would look at another path.
+        return refuse(not_opened);
     const Fd folder(open_folder(file, O_RDONLY)); // Keeps the lock until the end.
     if (folder.value < 0)
         return refuse(not_opened);
