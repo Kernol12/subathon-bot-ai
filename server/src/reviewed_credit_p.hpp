@@ -21,17 +21,17 @@ inline QList<QVariant> record_args(const DecisionRequest &q) {
     return rd::key_args(q.account, record_key(q));
 }
 
-// One text of an Accept or a Resume, before it is copied. The shared codec keeps a character
-// that is cut off at the end (#1614), so the stateless decoder checks these texts itself.
+// One text of a decision or a Resume, before it is copied: first its size, then its characters.
 inline bool complete(std::string_view text, std::size_t limit = 4096) {
-    if (text.empty() || text.size() > limit)
-        return false;
-    QStringDecoder decode(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
-    (void)QString(decode(QByteArrayView(text.data(), qsizetype(text.size()))));
-    return !decode.hasError();
+    return !text.empty() && text.size() <= limit && rd::utf8(text);
 }
 inline bool complete(const ApplicationPrincipalBinding &who) {
     return complete(who.installation_ref) && complete(who.principal_ref);
+}
+// Every text of a decision. request_document then checks the exact sums.
+inline bool complete(const DecisionRequest &q) {
+    return complete(q.account) && complete(q.work_ref, 226) && complete(q.decision_ref) &&
+           complete(q.reason, rd::entry_limit);
 }
 
 // SRW1. The canonical bytes of a whole request, also its equality.
@@ -258,10 +258,11 @@ inline std::optional<Record> find_record(const SqliteWorkSession &s, const Decis
                 q.account.installation_ref == asked.account.installation_ref);
 
     const auto cid = rd::id(q.subject.cid.value), receipt = rd::id(q.subject.receipt.value);
-    // The unique index of each decision kind does not exclude the opposite decision.
+    // The unique index of each decision kind does not exclude the opposite decision. Two entries
+    // with a decision are enough to refuse, so no more are counted.
     rd::require(rows[0][6] == cid && rows[0][7] == receipt &&
-                s.execute({"SELECT count(*) FROM main.subathon_review_entries "
-                           "WHERE contribution_id=? AND decision_kind IS NOT NULL",
+                s.execute({"SELECT count(*) FROM (SELECT 1 FROM main.subathon_review_entries "
+                           "WHERE contribution_id=? AND decision_kind IS NOT NULL LIMIT 2)",
                            {cid}}) == SqlRows{{1}});
     Record record{document,
                   {q.subject, q.intent, q.account.principal_ref, q.decision_ref, q.reason, {}}};

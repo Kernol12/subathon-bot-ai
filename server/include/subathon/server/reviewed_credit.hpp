@@ -7,7 +7,8 @@
 #include <subathon/server/session_resolution.hpp>
 
 namespace subathon::server::reviewed_credit {
-// #1589 revision 1, #1610 revision 2, #1611 revision 3, #1619 revision 4 (the credit of an
+// #1589 revision 1, #1610 revision 2, #1611 revision 3, #1614 revision 5 (texts of a Reject),
+// #1619 revision 4 (the credit of an
 // Accept). One original phase-3 Twitch contribution, normal mode only. Synchronous between turns
 // on the started host. The PREVIEW is one writer read with an explicit rollback. It has no
 // attempt, claim, award, job, dispatch or decision.
@@ -135,9 +136,9 @@ namespace subathon::server::reviewed_credit {
 // (#1112). A known rollback leaves the attempt open: write_failed. Transaction outcomes and the
 // stop are those of the decision.
 //
-// Every text of an Accept or a Resume is complete valid UTF-8, checked before it is copied or
-// read: references 1 to 4096 bytes, work_ref 1 to 226, a nonempty reason within the entry below.
-// (#1614 applies this to a Reject.)
+// Every text of a decision (Accept and Reject) or a Resume is complete valid UTF-8, checked before
+// it is copied or read: references 1 to 4096 bytes, work_ref 1 to 226, a nonempty reason within
+// the entry below.
 //
 // The record uses the #197 review tables (contribution-review-writer-v1) without its
 // dispatcher: one normal entry, u32 length + bytes per field, big-endian integers.
