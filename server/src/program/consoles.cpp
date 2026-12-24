@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "intake.hpp"
+#include "management_authority.hpp"
 #include "provider_status.hpp"
 #include "streamelements_console.hpp"
 #include "twitch_console.hpp"
@@ -14,6 +15,7 @@
 #include <mutex>
 #include <sodium.h>
 #include <subathon/server/detail/twitch_sqlite_grant_store.hpp>
+#include <subathon/server/session_clock.hpp>
 #include <unistd.h>
 
 namespace subathon::server::program {
@@ -23,21 +25,6 @@ namespace {
 constexpr auto broadcaster = twitch::GrantRole::broadcaster;
 constexpr auto twitchPath = "twitch.sock";
 constexpr auto astroPath = "streamelements.sock";
-
-// Only the consoles provide management authority. No session-based operation here.
-struct NoManagement final : twitch::AuthorityPort {
-    std::optional<twitch::ManagementDecision> current(const twitch::SessionBinding &,
-                                                      twitch::Operation,
-                                                      std::optional<twitch::GrantRole>,
-                                                      bool) override {
-        return {};
-    }
-    std::optional<twitch::ManagementDecision>
-    in_unit(const SqliteWorkSession &, const twitch::SessionBinding &, twitch::Operation,
-            std::optional<twitch::GrantRole>, bool) override {
-        return {};
-    }
-};
 
 // All methods run on the authorization thread. GrantStore alone crosses to Qt.
 struct AuthorizationWorker final : QObject,
@@ -54,10 +41,11 @@ struct AuthorizationWorker final : QObject,
     twitch::Authorization auth;
     std::unique_ptr<tc::Console> console;
 
-    AuthorizationWorker(ProviderIO ports, twitch::GrantStore &store, NoManagement &deny,
-                        tc::Options options, decltype(changed) notify)
+    AuthorizationWorker(ProviderIO ports, twitch::GrantStore &store,
+                        twitch::AuthorityPort &authority, tc::Options options,
+                        decltype(changed) notify)
         : io(std::move(ports)), context(options.context), changed(std::move(notify)),
-          auth(io.http, *this, *this, store, deny, *this, *this),
+          auth(io.http, *this, *this, store, authority, *this, *this),
           console(std::make_unique<tc::Console>(auth, options)) {}
     std::optional<std::uint64_t> utc_ms() override {
         auto now = io.now().utc_ms;
@@ -151,7 +139,8 @@ struct ProviderConsoles::State : QObject {
     std::optional<CredentialKey> key;
     std::optional<CredentialValue> jwt;
     std::unique_ptr<sc::Console> stream;
-    NoManagement deny;
+    session_clock::Monitor clock{session_clock::linux_observations()}; // Qt only
+    ManagementAuthority authority;
     std::unique_ptr<twitch::SqliteGrantStore> store;
     QThread thread;
     QObject worker;
@@ -167,7 +156,7 @@ struct ProviderConsoles::State : QObject {
     bool listening{}, stopping{}, changing{}, reload{}, restart{}, grantChanged{};
     std::vector<Intake::Drained> drained;
     State(const Program::Bound &b, ProviderIO i, decltype(limits) l)
-        : bound(b), io(std::move(i)), limits(l) {}
+        : bound(b), io(std::move(i)), limits(l), authority(b.writer, clock) {}
 
     void listen(const QStringList &args, std::function<void(ConsoleReport)> done) {
         auto i = args.indexOf("--credential-key");
@@ -221,7 +210,7 @@ struct ProviderConsoles::State : QObject {
             return ready(bool(stream));
         listening = true;
         store = std::make_unique<twitch::SqliteGrantStore>(bound.writer, *key, bound.installation,
-                                                           "twitch", deny);
+                                                           "twitch", authority);
         worker.moveToThread(&thread);
         thread.start();
         tc::Options options{dir.filePath(twitchPath), geteuid(), {url}};
@@ -229,7 +218,7 @@ struct ProviderConsoles::State : QObject {
             &worker,
             [this, options, ready] {
                 authorization = std::make_unique<AuthorizationWorker>(
-                    io, *store, deny, options, [this](auto id, bool rebuild, auto grant) {
+                    io, *store, authority, options, [this](auto id, bool rebuild, auto grant) {
                         if (rebuild) {
                             ++generation;
                             std::lock_guard lock(identityMutex);
