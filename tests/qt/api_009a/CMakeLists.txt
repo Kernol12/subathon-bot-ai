@@ -19,7 +19,7 @@ if(SUBATHON_BUILD_API_009A_4_TESTS)
             OR NOT TARGET subathon_keyed_recovery_store)
         message(FATAL_ERROR "API-009a-4 needs the program intake owners (sqlite-reference-capture-debug)")
     endif()
-    foreach(part twitch credit progress refund)
+    foreach(part twitch credit progress refund recovery)
         set(target server_api_009a_4_${part})
         subathon_add_qt_suite(${target}
             NAME api-009a-4-${part} SOURCES ${part}_tests.cpp
@@ -34,6 +34,8 @@ if(SUBATHON_BUILD_API_009A_4_TESTS)
             CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
         target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
     endforeach()
+    # #1622: every restart at the writer limits of the server program.
+    target_compile_definitions(server_api_009a_4_recovery PRIVATE WRITER_PROFILE_889)
     if(NOT TARGET subathon_streamelements_intake OR NOT TARGET subathon_streamelements_astro_session
             OR NOT TARGET subathon_twitch_console OR NOT TARGET subathon_streamelements_console
             OR NOT TARGET subathon_twitch_grant_store OR NOT TARGET subathon_twitch_http)
