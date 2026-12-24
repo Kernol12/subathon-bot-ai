@@ -95,10 +95,10 @@ and makes an existing link `link_again` with `application_changed`.
 
 The closed body has `expected_revision` and the required `replace_account`, true or false.
 The command begins the link of the broadcaster, with the intent `replace_account` for true
-and `link` for false. With false, another Twitch account than the linked one is refused at
-the completion as `account_changed`. The state read then gives Twitch's address, which the
-owner opens in a browser. A new start ends the earlier attempt. A start that is refused
-leaves it as it was.
+and `link` for false. After a start that succeeded, the state read gives Twitch's address,
+which the owner opens in a browser. With false, another Twitch account than the linked one is
+refused at the completion as `account_changed`. A new start ends the earlier attempt. A start
+that is refused leaves it as it was.
 
 ### 3.3 Complete the link
 

@@ -2,7 +2,7 @@
 // #1573 rows 14-19, 25-27 and 29 (http-api-twitch-setup-v1): the two Twitch setup routes over the
 // real Host, writer and authorization thread with the scripted Twitch of #978. That suite's rig is
 // shared by include. Its four hooks are defined here, and its main() starts the H rows below.
-// H20 to H24 and H32 to H39 are the start and the completion of the link (#1657).
+// H20 to H24 and H32 to H40 are the start and the completion of the link (#1657).
 #include "provider_status_tests.cpp"
 
 #include "program/writer_profile.hpp"
@@ -202,8 +202,27 @@ struct SetupRig : Consoles {
         if (before.isEmpty() || complete(before, address, who) != accepted(next(before)))
             return "not accepted";
         const auto last = settled(who)["last_command"].toObject();
-        return last == command("done", last["refusal"], "complete") ? last["refusal"].toString()
-                                                                    : "no result";
+        if (last == command("done", {}, "complete"))
+            return "";
+        const auto refusal = last["refusal"].toString();
+        return !refusal.isEmpty() && last == command("done", refusal, "complete") ? refusal
+                                                                                  : "no result";
+    }
+    // Takes Twitch's address out of the replies from `from` on, but only out of a 200 state read
+    // whose attempt waits. Gives the number of these reads.
+    int hide(const std::string &address, std::size_t from = 0) {
+        const auto member = "\"address\":\"" + address + '"';
+        const auto waiting = "\"attempt\":{" + member + ",\"state\":\"waiting\"}";
+        int count = 0;
+        for (; from < replies.size(); ++from) {
+            auto &reply = replies[from];
+            const auto at = reply.find(waiting);
+            if (!reply.starts_with("HTTP/1.1 200 ") || at == std::string::npos)
+                continue;
+            reply.erase(reply.find(member, at), member.size());
+            ++count;
+        }
+        return count;
     }
     // Where Twitch sends the browser after `address`.
     static std::string pasted(const std::string &address, const std::string &rest = {}) {
@@ -437,6 +456,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.state(), r.expected(before, "none", {}));
         QVERIFY(r.configured(limit.toStdString(), limit.toStdString()));
         QCOMPARE(r.stored().size(), 1);
+        QVERIFY(r.clean());
     }
     void H17() {
         SetupRig r;
@@ -563,6 +583,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.calls.load(), 0);
         QVERIFY(r.listen());
         QVERIFY(r.configured(r.first));
+        QVERIFY(r.clean());
     }
     void H31() {
         SetupRig r(false);
@@ -677,7 +698,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(tt::param(sent, "state").value_or("").size(), 43U);
         auto waiting = r.expected(started, "ready", command("done", {}, "start"));
         waiting["attempt"] = attempt("waiting", address);
-        QCOMPARE(now, waiting);
+        QVERIFY(now == waiting); // a failure must not print the address
 
         const int exchanges = r.exchanges();
         r.link(r.user, r.loginMarker);
@@ -696,6 +717,8 @@ class TwitchSetup final : public QObject {
         QCOMPARE(audited.at(1).at(3).toString(), "link_grant");
         QCOMPARE(audited.at(1).at(7).toString(), "grant_linked");
         QVERIFY(audited.at(1).at(4).toByteArray() == r.owner_account());
+        QVERIFY(r.hide(address) > 0);
+        QVERIFY(r.clean());
     }
     void H21() {
         SetupRig r;
@@ -705,10 +728,12 @@ class TwitchSetup final : public QObject {
         const int exchanges = r.exchanges();
         QCOMPARE(r.completed(SetupRig::pasted(old)), "unknown_state");
         QCOMPARE(r.exchanges(), exchanges);
-        QCOMPARE(r.state()["attempt"].toObject(), attempt("waiting", newest));
+        QVERIFY(r.state()["attempt"].toObject() == attempt("waiting", newest));
         r.link(r.user, r.loginMarker);
         QCOMPARE(r.completed(SetupRig::pasted(newest)), "");
         QCOMPARE(r.state(), r.linked(r.revision(), r.loginMarker));
+        QVERIFY(r.hide(old) > 0 && r.hide(newest) > 0);
+        QVERIFY(r.clean());
     }
     void H22() {
         SetupRig r;
@@ -719,6 +744,7 @@ class TwitchSetup final : public QObject {
         r.link(r.user, r.loginMarker);
         QCOMPARE(r.completed(SetupRig::pasted(address)), "");
         QCOMPARE(r.state(), r.linked(r.revision(), r.loginMarker));
+        QVERIFY(r.hide(address) > 0);
 
         const int exchanges = r.exchanges();
         r.link(r.user, r.loginMarker);
@@ -728,6 +754,7 @@ class TwitchSetup final : public QObject {
         QTRY_COMPARE(r.state()["attempt"].toObject(), attempt("expired"));
         QCOMPARE(r.completed(SetupRig::pasted(address)), "attempt_expired");
         QCOMPARE(r.state()["attempt"].toObject(), attempt("none"));
+        QVERIFY(r.hide(address) > 0);
 
         address = r.started();
         QVERIFY(!address.empty());
@@ -735,6 +762,7 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.listen());
         QCOMPARE(r.state()["attempt"].toObject(), attempt("none"));
         QCOMPARE(r.completed(SetupRig::pasted(address)), "unknown_state");
+        QVERIFY(r.hide(address) > 0);
 
         address = r.started();
         QVERIFY(!address.empty());
@@ -747,6 +775,8 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.completed(SetupRig::pasted(address)), "unknown_state");
         QCOMPARE(r.state()["attempt"].toObject(), attempt("waiting"));
         QCOMPARE(r.exchanges(), exchanges);
+        QVERIFY(r.hide(address) > 0);
+        QVERIFY(r.clean());
     }
     void H23() {
         SetupRig r;
@@ -764,26 +794,34 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.exchanges(), exchanges + 1);
         QCOMPARE(r.stored().size(), 2);
         QCOMPARE(r.audited().size(), 2);
+        QVERIFY(r.hide(address) > 0);
+        QVERIFY(r.clean());
     }
     void H24() {
         SetupRig r;
         QVERIFY(r.listen() && r.configured(r.first));
         const std::string other(9, '8'), login(9, 'm');
+        const auto linked = [&](bool replace = false) {
+            const auto address = r.started(replace);
+            const auto result = r.completed(SetupRig::pasted(address));
+            return r.hide(address) > 0 ? result : "no address";
+        };
         r.link(r.user, r.loginMarker);
-        QCOMPARE(r.completed(SetupRig::pasted(r.started())), "");
+        QCOMPARE(linked(), "");
         const auto stored = r.stored(), audited = r.audited();
         QCOMPARE(stored.size(), 2);
         r.link(other, login);
-        QCOMPARE(r.completed(SetupRig::pasted(r.started(false))), "account_changed");
+        QCOMPARE(linked(), "account_changed");
         QCOMPARE(r.state()["link"], r.linked("1", r.loginMarker)["link"]);
         QVERIFY(r.stored() == stored && r.audited() == audited);
         r.link(other, login);
-        QCOMPARE(r.completed(SetupRig::pasted(r.started(true))), "");
+        QCOMPARE(linked(true), "");
         QCOMPARE(r.state(), r.linked(r.revision(), login));
         QVERIFY(r.stored() != stored);
         QCOMPARE(r.stored().size(), 2);
         QCOMPARE(r.audited().size(), audited.size() + 1);
         QCOMPARE(r.audited().back().at(7).toString(), "grant_replaced");
+        QVERIFY(r.clean());
     }
     void H32() {
         SetupRig r;
@@ -802,6 +840,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.client("twitch-complete", SetupRig::pasted(address) + "\n"),
                  "linked: " + r.loginMarker + "\n");
         QTRY_COMPARE(r.state()["link"], r.linked("1", r.loginMarker)["link"]);
+        QVERIFY(r.clean());
     }
     // §5: a whole run with success and refusals.
     void H33() {
@@ -813,19 +852,12 @@ class TwitchSetup final : public QObject {
         const auto address = r.started();
         QVERIFY(!address.empty());
         const auto pasted = SetupRig::pasted(address);
-        const auto own = "\"address\":\"" + address + '"';
-        // The only place of Twitch's address: once in each state read of its own session.
+        // The only place of Twitch's address: once in each waiting state read of its own session.
         std::size_t seen = 0;
-        int shown = 0;
-        const auto hide = [&] {
-            for (; seen < r.replies.size(); ++seen)
-                if (const auto at = r.replies[seen].find(own); at != std::string::npos) {
-                    r.replies[seen].erase(at, own.size());
-                    ++shown;
-                }
+        const auto hide = [&](const std::string &own) {
+            return r.hide(own, std::exchange(seen, r.replies.size()));
         };
-        hide();
-        QVERIFY(shown > 0);
+        QVERIFY(hide(address) > 0);
         const auto before = r.revision();
         QVERIFY(r.complete(before, pasted, absent) == unauthorized);
         QVERIFY(r.complete("1", pasted) == conflict);
@@ -835,21 +867,18 @@ class TwitchSetup final : public QObject {
                                                    {"address", QString::fromStdString(pasted)},
                                                    {"code", ""}}),
                                           r.auth())) == invalid);
-        hide();
+        QVERIFY(hide(address) > 0);
         QVERIFY(!r.state(second).isEmpty());
         QCOMPARE(r.completed(pasted, second), "unknown_state");
         seen = r.replies.size(); // nothing is hidden from what the other session got
         r.link(r.user, r.loginMarker);
         QCOMPARE(r.completed(pasted), "");
-        hide();
+        QVERIFY(hide(address) > 0);
         const auto refused = r.started();
-        const auto refused_own = "\"address\":\"" + refused + '"';
         r.script.http.replies.clear();
         r.script.http.reply(SetupRig::Endpoint::token, 403, R"({"status":403})");
         QCOMPARE(r.completed(SetupRig::pasted(refused)), "provider_unclassified");
-        for (; seen < r.replies.size(); ++seen)
-            if (const auto at = r.replies[seen].find(refused_own); at != std::string::npos)
-                r.replies[seen].erase(at, refused_own.size());
+        QVERIFY(hide(refused) > 0);
 
         // Positive controls: each of the three places is searched and can show a value.
         qInfo("control-%s", "log-line");
@@ -894,10 +923,12 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.completed(SetupRig::pasted(address), second), "unknown_state");
         QCOMPARE(r.exchanges(), exchanges);
         QCOMPARE(r.state(second)["attempt"].toObject(), attempt("waiting"));
-        QCOMPARE(r.state()["attempt"].toObject(), attempt("waiting", address));
+        QVERIFY(r.state()["attempt"].toObject() == attempt("waiting", address));
         r.link(r.user, r.loginMarker);
         QCOMPARE(r.completed(SetupRig::pasted(address)), "");
         QCOMPARE(r.state(second), r.linked(r.revision(), r.loginMarker));
+        QVERIFY(r.hide(address) > 0);
+        QVERIFY(r.clean());
     }
     void H35() {
         SetupRig r;
@@ -920,6 +951,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.completed(limit), "unknown_state");
         QCOMPARE(r.revision(), SetupRig::next(before));
         QCOMPARE(r.calls.load(), 0);
+        QVERIFY(r.clean());
     }
     void H36() {
         SetupRig r;
@@ -940,6 +972,8 @@ class TwitchSetup final : public QObject {
         r.link(r.user, r.loginMarker);
         QCOMPARE(r.completed(SetupRig::pasted(address), old), "");
         QCOMPARE(r.state(), r.linked(r.revision(), r.loginMarker));
+        QVERIFY(r.hide(address) > 0);
+        QVERIFY(r.clean());
     }
     // §§1 and 2: which 400 means what, and a repeat after a lost answer.
     void H37() {
@@ -962,11 +996,14 @@ class TwitchSetup final : public QObject {
         }
         (void)r.start(before); // this answer is lost
         QVERIFY(r.start(before) == conflict);
-        QVERIFY(!r.settled().isEmpty());
+        const auto own = r.settled();
+        QVERIFY(!own.isEmpty());
         QVERIFY(r.start(before) == conflict);
         auto seen = r.expected(SetupRig::next(before), "ready", command("done", {}, "start"));
         seen["attempt"] = attempt("waiting");
         QCOMPARE(r.state(second), seen);
+        QVERIFY(r.hide(own["attempt"].toObject()["address"].toString().toStdString()) > 0);
+        QVERIFY(r.clean());
     }
     void H38() {
         SetupRig r;
@@ -977,7 +1014,10 @@ class TwitchSetup final : public QObject {
         r.script.http.on_exchange = [](const auto &) { throw std::runtime_error("synthetic"); };
         QCOMPARE(r.completed(SetupRig::pasted(address)), "store_failed");
         r.script.http.on_exchange = usual;
-        QVERIFY(!r.started().empty());
+        const auto next = r.started();
+        QVERIFY(!next.empty());
+        QVERIFY(r.hide(address) > 0 && r.hide(next) > 0);
+        QVERIFY(r.clean());
     }
     void H39() {
         SetupRig r;
@@ -989,6 +1029,36 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.configured(r.first)); // the facts read after it know the attempt
         QCOMPARE(r.state(),
                  r.expected(SetupRig::next(SetupRig::next(before)), "ready", command("done")));
+        QVERIFY(r.clean());
+    }
+    // An attempt expires on time in the state read, also while Twitch keeps the authorization
+    // thread busy.
+    void H40() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first));
+        const auto address = r.started();
+        QVERIFY(!address.empty());
+        const auto before = r.revision(), running = SetupRig::next(before);
+        r.answer();
+        r.gate->armed = true;
+        QVERIFY(r.enter(before, r.first) == SetupRig::accepted(running));
+        QVERIFY(r.held());
+        auto shown = r.expected(running, "checking", command("running"));
+        r.tick = 599999;
+        shown["attempt"] = attempt("waiting", address);
+        QVERIFY(r.state() == shown);
+        r.tick = 600000;
+        shown["attempt"] = attempt("expired");
+        QVERIFY(r.state() == shown);
+        r.open();
+        shown = r.expected(running, "ready", command("done"));
+        shown["attempt"] = attempt("expired");
+        QVERIFY(r.settled() == shown);
+        const int exchanges = r.exchanges();
+        QCOMPARE(r.completed(SetupRig::pasted(address)), "attempt_expired");
+        QCOMPARE(r.exchanges(), exchanges);
+        QVERIFY(r.hide(address) > 0);
+        QVERIFY(r.clean());
     }
 };
 } // namespace
