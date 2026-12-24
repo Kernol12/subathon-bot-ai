@@ -28,7 +28,6 @@ constexpr std::string_view validate_url = "https://id.twitch.tv/oauth2/validate"
 constexpr std::string_view revoke_url = "https://id.twitch.tv/oauth2/revoke";
 constexpr std::string_view authorize_url = "https://id.twitch.tv/oauth2/authorize";
 constexpr std::size_t credential_bound = 256, token_bound = 4096;
-constexpr std::uint64_t attempt_ttl_ms = 600000;
 constexpr std::uint64_t hourly_ms = 3600000; // D3: validate hourly
 constexpr std::uint64_t margin_ms = 300000;  // §5: a refresh starts this close to the expiry
 constexpr std::uint64_t last_generation = std::numeric_limits<std::uint64_t>::max();
@@ -272,11 +271,6 @@ struct Authorization::State {
         std::string client_id;
         std::optional<std::uint64_t> started_ms;
         bool console = false; // #977: begun under the console authority, not `binding`
-        // Step 7 and #1657: an unknown elapsed time expires the attempt.
-        [[nodiscard]] bool expired(std::optional<std::uint64_t> now) const {
-            return !now || !started_ms || *now < *started_ms ||
-                   *now - *started_ms >= attempt_ttl_ms;
-        }
     };
     std::array<std::optional<Attempt>, 2> attempts{};
     // #977 (state §3 "Console authority"): set for the length of a console overload's call, which
@@ -1241,8 +1235,8 @@ AttemptState Authorization::attempt(GrantRole role) const {
     const auto &attempt = state_->attempts[index_of(role)];
     if (!attempt || attempt->console)
         return AttemptState::none;
-    return attempt->expired(state_->clock.elapsed_ms()) ? AttemptState::expired
-                                                        : AttemptState::waiting;
+    return attempt_expired(attempt->started_ms, state_->clock.elapsed_ms()) ? AttemptState::expired
+                                                                            : AttemptState::waiting;
 }
 
 Outcome<GrantHealth> Authorization::complete(const CallbackQuery &query,
@@ -1276,7 +1270,7 @@ Outcome<GrantHealth> Authorization::complete(const CallbackQuery &query,
     auto attempt = std::move(*s.attempts[*found]);
     s.attempts[*found].reset();
     // Step 7: TTL by elapsed time; an unknown elapsed time expires the attempt.
-    if (attempt.expired(s.clock.elapsed_ms()))
+    if (attempt_expired(attempt.started_ms, s.clock.elapsed_ms()))
         return Refusal::attempt_expired;
     // Step 8: a denial redirect or a missing code is not interpreted.
     const auto *code = wire::param(params, "code");

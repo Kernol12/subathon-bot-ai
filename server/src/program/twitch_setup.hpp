@@ -20,6 +20,8 @@ struct Command {
 // holder shares this owner, which wipes the text.
 struct Address {
     twitch::SessionBinding session;
+    // Read just before the attempt began, so that no reader sees the text longer than it lives.
+    std::optional<std::uint64_t> started_ms;
     std::string text;
     Address() = default;
     Address(const Address &) = delete;

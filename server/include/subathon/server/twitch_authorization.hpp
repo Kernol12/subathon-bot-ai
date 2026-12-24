@@ -50,6 +50,12 @@ enum class ReauthorizationReason : std::uint8_t {
 // preserved and setup and begin refuse credential_unreadable (clarification C333-UNREAD).
 // unknown: no clean committed load has read the application slot yet (C333-UNLOADED).
 enum class ApplicationState : std::uint8_t { absent, validated, unreadable, unknown };
+// The lifetime of an attempt (state §7 step 7), by elapsed time. An unknown time expires it.
+inline constexpr std::uint64_t attempt_ttl_ms = 600000;
+[[nodiscard]] constexpr bool attempt_expired(std::optional<std::uint64_t> started,
+                                             std::optional<std::uint64_t> now) noexcept {
+    return !now || !started || *now < *started || *now - *started >= attempt_ttl_ms;
+}
 // #1657: a role's pending attempt as a client may see it. `none` also for one of the console.
 enum class AttemptState : std::uint8_t { none, waiting, expired };
 enum class Operation : std::uint8_t { configure_application, link_grant, disconnect_grant };

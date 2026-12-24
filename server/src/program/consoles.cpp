@@ -17,6 +17,7 @@
 #include <sodium.h>
 #include <subathon/server/detail/twitch_sqlite_grant_store.hpp>
 #include <subathon/server/session_clock.hpp>
+#include <type_traits>
 #include <unistd.h>
 
 namespace subathon::server::program {
@@ -26,6 +27,14 @@ namespace {
 constexpr auto broadcaster = twitch::GrantRole::broadcaster;
 constexpr auto twitchPath = "twitch.sock";
 constexpr auto astroPath = "streamelements.sock";
+
+// The elapsed time, if it is known. Safe on every thread: it only reads a running clock.
+std::optional<std::uint64_t> elapsed(const ProviderIO &io) {
+    const auto now = io.now().elapsed_ms;
+    if (now < 0)
+        return {};
+    return now;
+}
 
 // All methods run on the authorization thread. GrantStore alone crosses to Qt.
 struct AuthorizationWorker final : QObject,
@@ -59,12 +68,7 @@ struct AuthorizationWorker final : QObject,
             return {};
         return *now;
     }
-    std::optional<std::uint64_t> elapsed_ms() override {
-        auto now = io.now().elapsed_ms;
-        if (now < 0)
-            return {};
-        return now;
-    }
+    std::optional<std::uint64_t> elapsed_ms() override { return elapsed(io); }
     std::array<unsigned char, 32> next() override {
         std::array<unsigned char, 32> value;
         randombytes_buf(value.data(), value.size());
@@ -138,6 +142,7 @@ struct AuthorizationWorker final : QObject,
         // Made first, so that no failure can leave a new attempt with the old address.
         auto next = std::make_shared<twitch_setup::Address>();
         next->session = session;
+        next->started_ms = elapsed_ms();
         auto done = auth.begin_authorization(session, broadcaster,
                                              start.replace_account
                                                  ? twitch::AuthorizationIntent::replace_account
@@ -299,11 +304,11 @@ struct ProviderConsoles::State : QObject {
                         QMetaObject::invokeMethod(
                             this,
                             [this, version = generation.load(), rebuild, grant = std::move(grant),
-                             setup = std::move(setup)] {
+                             setup = std::move(setup)]() mutable {
                                 if (stopping)
                                     return;
                                 if (setup)
-                                    keep(*setup);
+                                    keep(std::move(*setup));
                                 published = version;
                                 snapshot.grant = grant;
                                 if (rebuild) {
@@ -327,7 +332,10 @@ struct ProviderConsoles::State : QObject {
         randombytes_buf(&value, sizeof value);
         return value % (std::uint64_t{1} << 62) + 1;
     }
-    void keep(twitch_setup::State facts) {
+    // Only moves, so that on Qt nothing can throw between the delivery of a result and `settle`.
+    static_assert(std::is_nothrow_move_constructible_v<twitch_setup::State> &&
+                  std::is_nothrow_move_assignable_v<twitch_setup::State>);
+    void keep(twitch_setup::State &&facts) noexcept {
         facts.revision = twitchSetup.revision;
         facts.command = twitchSetup.command;
         twitchSetup = std::move(facts);
@@ -354,9 +362,9 @@ struct ProviderConsoles::State : QObject {
             }
             posted = QMetaObject::invokeMethod(
                 this,
-                [this, refusal, facts = std::move(facts)] {
+                [this, refusal, facts = std::move(facts)]() mutable {
                     if (facts)
-                        keep(*facts);
+                        keep(std::move(*facts));
                     settle(refusal);
                 },
                 Qt::QueuedConnection);
@@ -392,6 +400,13 @@ struct ProviderConsoles::State : QObject {
         settleUnposted();
         if (!setupReady())
             return {};
+        // The authorization thread may be busy with Twitch and report late, so the attempt also
+        // ends here. Its address is never copied for a reader after that.
+        if (const auto &address = twitchSetup.address;
+            address && twitch::attempt_expired(address->started_ms, elapsed(io))) {
+            twitchSetup.attempt = twitch::AttemptState::expired;
+            twitchSetup.address.reset();
+        }
         auto state = twitchSetup;
         if (state.address && state.address->session != who)
             state.address.reset();
