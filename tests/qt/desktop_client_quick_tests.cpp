@@ -363,7 +363,8 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE bool inView(QQuickItem *item) const {
         return visibleRect(item).adjusted(-1, -1, 1, 1).contains(sceneRect(item));
     }
-    // The colour most pixels of the item have: what its text stands on.
+    // What the text of the item stands on: the colour most pixels have, or on a gradient the
+    // corner that surfaceIn takes.
     Q_INVOKABLE QColor surface(QQuickItem *item) { return surfaceIn(window()->grabWindow(), item); }
     // Pixels of `color` in the narrow frame around the item, where a focus mark is drawn.
     Q_INVOKABLE int framePixels(QQuickItem *item, const QColor &color) {
@@ -392,7 +393,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1601/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1656/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -403,7 +404,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1602/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1656/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -590,6 +591,9 @@ class OrbitScenario final : public MilestoneScenario {
                 rect = rect.intersected(sceneRect(up));
         return rect;
     }
+    // The colour most pixels have. On a gradient the ink of a text can outnumber every single fill
+    // colour; its surface is then the corner of its visible box with the lowest contrast to it.
+    // Cut off only at the top or only at the bottom, the box counts without the two corners there.
     QColor surfaceIn(const QImage &image, const QQuickItem *item) const {
         const auto area = visibleRect(item).toRect().intersected(image.rect());
         QHash<QRgb, int> counts;
@@ -600,7 +604,18 @@ class OrbitScenario final : public MilestoneScenario {
                 if (++counts[pixel] > counts.value(most))
                     most = pixel;
             }
-        return QColor(most);
+        const auto ink = item->property("color").value<QColor>();
+        if (!item->inherits("QQuickText") || ink.rgb() != most)
+            return QColor(most);
+        const auto whole = sceneRect(item).toRect();
+        const bool above = area.top() > whole.top(), below = area.bottom() < whole.bottom();
+        const int top = above && !below ? area.bottom() : area.top();
+        const int bottom = below && !above ? area.top() : area.bottom();
+        const QColor corners[]{
+            image.pixelColor(area.left(), top), image.pixelColor(area.right(), top),
+            image.pixelColor(area.left(), bottom), image.pixelColor(area.right(), bottom)};
+        return *std::ranges::min_element(
+            corners, {}, [&](const QColor &corner) { return contrast(corner, ink); });
     }
     // Relative luminance and contrast ratio of WCAG 2.
     static double luminance(const QColor &color) {

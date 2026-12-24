@@ -154,10 +154,8 @@ Column {
             width: parent.width
             wrapMode: Text.Wrap
             font.pixelSize: 13
-            font.bold: true
-            font.capitalization: Font.AllUppercase
-            font.letterSpacing: 1.6
-            color: palette.highlight
+            font.weight: Font.DemiBold
+            color: palette.placeholderText
         }
         Label {
             id: title
@@ -385,9 +383,9 @@ Column {
                 visible: form.codesPending
                 width: parent.width
                 height: recoveryCodes.height + 24
-                radius: 17
+                radius: 6
                 color: palette.base
-                border.color: palette.mid
+                border.color: palette.midlight
                 Column {
                     id: recoveryCodes
                     objectName: "recoveryCodes"

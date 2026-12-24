@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1602: the Orbit look of the signed-in main screen. Rows A-M are the examples table of the
+// #1602, #1656: the look of the signed-in main screen. Rows A-M are the examples table of the
 // pull request. The window is the shipped one; every server answer is scripted and synthetic.
 import QtQuick
 import QtTest
@@ -19,12 +19,14 @@ TestCase {
     readonly property var everything: ["api.login.v1", "api.timer-lifecycle.v1", "api.milestone-progress.v1",
         "api.provider-status.v1", "api.setup-status.v1", "api.setup-trial.v1"]
     readonly property var known: ["connected", "setup_required"]
-    readonly property var dark: ({page: "#130f29", panel: "#251e42", input: "#19152d", dial: "#211942", track: "#483963",
-                                  accent: "#c7acff", good: "#74ead1", alert: "#ff9db7", rose: "#ffa0c6"})
-    readonly property var light: ({page: "#f2efff", panel: "#fffcff", input: "#f8f5ff", dial: "#faf7ff", track: "#ece4ff",
-                                   accent: "#673ad1", good: "#007062", alert: "#ae1955", rose: "#b8357e"})
+    readonly property var dark: ({page: "#1c1b1e", panel: "#232226", input: "#19181b", dial: "#1c1b1e", track: "#55545b",
+                                  accent: "#52bfe0", good: "#74d1a0", alert: "#ff9f9f", warn: "#e8ba6c",
+                                  cyan: "#22aad0", cyanDim: "#123d47", purpleDim: "#3f2142"})
+    readonly property var light: ({page: "#e9e9eb", panel: "#f7f7f8", input: "#ffffff", dial: "#e9e9eb", track: "#b4b6bc",
+                                   accent: "#0b6685", ink: "#1c1b1f", soft: "#50505a", good: "#176543", alert: "#ab2329", warn: "#7a4d00",
+                                   cyan: "#0c86aa", cyanDim: "#cfeaf2", purpleDim: "#ecd6ee"})
     readonly property var actions: ["timerStart", "timerPause", "timerResume", "timerRetry"]
-    // Inner edge of the rim as a share of the dial's half width: (182 - 2.5) / 230.
+    // The room for text inside the ring as a share of the dial's half width.
     readonly property real face: 0.78
     readonly property string deadline: "The hard end has been reached. Before the first Start you can change it in the server file."
     readonly property string permission: "The server does not allow this account to start the timer. This app cannot change that."
@@ -195,13 +197,25 @@ TestCase {
 
     function pill(name) {
         const button = shown(name)
-        verify(button.height >= 38 && button.background.radius >= Math.min(button.height / 2, 25) - 1, "pill: " + name)
+        verify(button.height >= 38 && button.background.radius === 6, "button: " + name)
         verify(button.text.length > 0 && orbit.nameOf(button) === button.text, "name: " + name)
     }
 
     function faceColor(dial) { return String(orbit.pixel(dial, dial.width / 2, dial.height * (1 - 0.7) / 2)) }
 
-    // The drawn text, corners included, stays on the opaque face.
+    // A pixel on the ring's line, clockwise from the right; the line runs from 135 to 405 degrees.
+    function ringPixel(dial, degrees) {
+        const middle = dial.width / 2, turn = degrees * Math.PI / 180
+        return orbit.pixel(dial, middle + (middle - 9) * Math.cos(turn), middle + (middle - 9) * Math.sin(turn))
+    }
+    function near(seen, tone) {
+        const want = Qt.color(tone)
+        return ["r", "g", "b"].every(part => Math.abs(seen[part] - want[part]) <= 8 / 255)
+    }
+    // The ring is drawn, in the colours of this look.
+    function ringed(dial, colors) { tryVerify(() => near(ringPixel(dial, 140), colors.cyan), 5000, "ring in " + colors.cyan) }
+
+    // The drawn text, corners included, stays inside the ring.
     function onFace(dial, label) {
         const box = at(label), ring = at(dial), middle = (box.x + box.right) / 2
         fuzzyCompare(middle, (ring.x + ring.right) / 2, 1.5, "centred: " + label.text)
@@ -273,7 +287,7 @@ TestCase {
         })
     }
 
-    // A. Distinct Orbit sections at every size, legible from the first line to the last.
+    // A. Distinct sections at every size, legible from the first line to the last.
     function test_A_screen_data() {
         const rows = []
         for (const [width, height] of [[540, 360], [640, 600], [1100, 650]])
@@ -303,15 +317,20 @@ TestCase {
         const dial = shown("timerDial")
         verifyLayout()
         for (const section of sections) {
-            verify(section.radius <= 35)
+            verify(section.radius === 8)
             scrollTo(section)
             compare(String(orbit.pixel(section, section.width / 2, 8)), colors.panel)
         }
         scrollTo(item("trialBits"), 100)
-        compare([win.color, orbit.surface(item("trialBits")), orbit.surface(item("runTrial"))].map(String),
-                [colors.page, colors.input, colors.accent])
+        compare([win.color, orbit.surface(item("trialBits"))].map(String), [colors.page, colors.input])
+        const run = item("runTrial")
+        for (const [x, fill] of [[4, colors.cyanDim], [run.width - 5, colors.purpleDim]]) {
+            const seen = orbit.pixel(run, x, run.height / 2)
+            verify(near(seen, fill), "gradient at " + x + ": " + seen)
+        }
         scrollTo(dial)
         tryVerify(() => faceColor(dial) === colors.dial)
+        ringed(dial, colors)
         verify(hidden("twitch") && !texts().some(text => /Sign in with Twitch|Mit Twitch anmelden/.test(text)), "no Twitch sign-in")
         if (!row.pictured)
             return
@@ -333,6 +352,7 @@ TestCase {
             settle()
             compare(String(win.color), systemDark ? dark.page : light.page)
             tryVerify(() => faceColor(dial) === (systemDark ? dark : light).dial)
+            ringed(dial, systemDark ? dark : light)
         }
         compare(names(controls), ["Show setup", "Start", "Pause", "Resume"])
         verify(orbit.languageModel().setLanguage("de"))
@@ -348,7 +368,7 @@ TestCase {
             {tag: "running", timer: "running", status: "Running", phase: main, time: ["1:00:00", "0:59:59", "0:59:58"],
              reasons: [], enabled: ["timerPause"], color: "good"},
             {tag: "paused", timer: "paused", status: "Paused", phase: main, time: ["0:59:58"], reasons: ["Manual pause"],
-             enabled: ["timerResume"], color: "rose"},
+             enabled: ["timerResume"], color: "warn"},
             {tag: "grace", timer: "grace", status: "In grace period", phase: "", time: ["0:02:00", "0:01:59", "0:01:58"],
              reasons: [], enabled: ["timerPause"]},
             {tag: "awaiting", timer: "awaiting", status: "Awaiting finish confirmation", phase: main, time: ["0:00:00"],
@@ -385,21 +405,23 @@ TestCase {
             legible(panel, text)
             const label = labels(panel).find(label => label.text === text)
             verify(text === row.notice || at(label).y >= at(dial).bottom, "below the ring: " + text)
-            verify([light.panel, light.input, light.dial].includes(String(orbit.surface(label))), "on an opaque surface")
+            verify([light.panel, light.input].concat(text === row.notice ? light.page : []).includes(String(orbit.surface(label))),
+                   "on its surface: " + text)
         }
         frame("timer-" + row.tag, dial)
     }
 
-    // B. A running clock changes digits only: the mint, violet and pink rim is never drawn again.
+    // B. A running clock changes digits only: the cyan to purple ring is never drawn again.
     function test_B_still() {
         enter({timer: "running"})
         const dial = shown("timerDial"), time = shown("timerCountdown")
         scrollTo(dial)
         tryVerify(() => faceColor(dial) === light.dial)
-        const rim = (dx, dy) => orbit.pixel(dial, dial.width / 2 + dx * dial.width * 91 / 230, dial.height / 2 + dy * dial.width * 91 / 230)
-        const cool = rim(-0.66, -0.75).hslHue, warm = rim(0.66, 0.75).hslHue
-        verify(cool > 0.42 && cool < 0.58, "mint at the upper left: " + cool)
-        verify(warm > 0.85 && warm < 0.98, "pink at the lower right: " + warm)
+        const ring = degrees => ringPixel(dial, degrees)
+        const within = (hue, low, high) => hue >= low && hue <= high
+        tryVerify(() => within(ring(140).hslHue, 0.50, 0.57), 5000, "cyan near the start")
+        verify(within(ring(400).hslHue, 0.79, 0.85), "purple near the end: " + ring(400).hslHue)
+        compare(String(ring(90)), light.page, "open at the bottom")
         const first = time.text, print = orbit.ringPrint(dial, face)
         paints.target = dial
         paints.clear()
@@ -421,6 +443,7 @@ TestCase {
         take(orbit.command("started"))
         compare([message.text, status.text], ["Timer started.", "Running"])
         compare(usable(), ["timerPause"])
+        compare(actions.slice(0, 3).map(name => String(item(name).contentItem.color)), [light.soft, light.ink, light.soft], "disabled text")
         press("timerPause")
         orbit.timer("paused")
         take(orbit.command("applied"))
@@ -602,7 +625,7 @@ TestCase {
         compare([item("timerStatus").text, orbit.commands().length], ["Ready", 0], "nothing live")
         enterBits("99")
         verify(!texts(panel).includes("+0:01:00"), "no stale figures")
-        verify(bits.background.radius >= 14 && bits.height >= 44, "Orbit field")
+        verify(bits.background.radius === 6 && bits.height >= 44, "field")
         compare(names(["trialBits", "runTrial"]), ["Bits", "Run trial"])
         pill("runTrial")
     }
@@ -667,13 +690,19 @@ TestCase {
         verify(card(panel) !== card(item("guidedSetup")), "a section of its own")
         if (row.percent) {
             fuzzyCompare(bar.position, row.position, 0.000001)
-            compare([bar.background.height, bar.background.radius], [12, 6])
+            compare([bar.background.height, bar.background.radius], [18, 6])
             scrollTo(bar, 100)
             const middle = bar.height / 2, color = x => String(orbit.pixel(bar, x, middle))
-            compare(color(bar.width - 14), light.track)
-            compare(color(bar.width * 0.12) === light.track, row.position === 0, "filled from the left")
-            verify(orbit.framePixels(bar, light.rose) > 0, "marker")
-            compare([color(-2), color(bar.width + 2)], [light.panel, light.panel], "marker within the bar")
+            compare(color(bar.width - 14), light.panel)
+            compare(color(bar.width * 0.12) === light.panel, row.position === 0, "filled from the left")
+            verify(orbit.framePixels(bar, light.track) > 0, "outline")
+            if (row.position > 0) {
+                const start = orbit.pixel(bar, 4, middle).hslHue, end = orbit.pixel(bar, bar.width * row.position - 5, middle).hslHue
+                verify(start >= 0.50 && start <= 0.57 && end >= 0.79 && end <= 0.85, "cyan to purple: " + start + ", " + end)
+            } else {
+                compare(color(4), light.panel, "nothing filled")
+            }
+            compare([color(-2), color(bar.width + 2)], [light.panel, light.panel], "nothing beside the bar")
         }
         frame("milestone-" + row.tag, panel)
     }
@@ -790,6 +819,7 @@ TestCase {
             verify(dial.width >= (width >= 960 ? 300 : 240) && dial.width <= 462, width + ": ring " + dial.width)
             scrollTo(dial)
             tryVerify(() => faceColor(dial) === dark.dial)
+            ringed(dial, dark)
             compare(time.text, "1000:00:00")
             onFace(dial, time)
             compare(orbit.look(time), "", width + ": time")
