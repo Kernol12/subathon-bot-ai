@@ -147,8 +147,8 @@ struct Rig {
         require(before == after, "one contribution cell and the journal only");
         pair(3);
     }
-    // Phase, review and application of one receipt. No attempt, pass, operation, claim or job.
-    void pair(int review, int phase = 3, int receipt = 1) {
+    // Phase, review, application and attempts of one receipt. No pass, operation, claim or job.
+    void pair(int review, int phase = 3, int receipt = 1, int attempts = 0) {
         const auto rows = c.r.inspect(QString(R"(SELECT i.phase,k.review,k.application,
 (SELECT count(*) FROM subathon_rule_chain_attempts a WHERE a.receipt_id=i.receipt_id),
 (SELECT count(*) FROM subathon_rule_chain_units u WHERE u.receipt_id=i.receipt_id),
@@ -160,7 +160,7 @@ struct Rig {
 FROM subathon_rule_intake i JOIN subathon_contributions k
 ON k.contribution_id=i.contribution_id WHERE i.receipt_id=X'%1')")
                                           .arg(num(quint64(receipt)).toHex()));
-        require(rows == SqlRows{{phase, review, 0, 0, 0, 0, 0, 0}}, "uncredited pair");
+        require(rows == SqlRows{{phase, review, 0, attempts, 0, 0, 0, 0}}, "uncredited pair");
     }
     void pending() {
         pair(0);

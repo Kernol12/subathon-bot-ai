@@ -7,9 +7,10 @@
 #include <subathon/server/session_resolution.hpp>
 
 namespace subathon::server::reviewed_credit {
-// #1589 revision 1, #1610 revision 2. One original phase-3 Twitch contribution, normal mode
-// only. Synchronous between turns on the started host. The PREVIEW is one writer read with an
-// explicit rollback. It has no attempt, claim, award, job, dispatch or decision.
+// #1589 revision 1, #1610 revision 2, #1611 revision 3 (attempt and Resume, without the credit
+// of #1619). One original phase-3 Twitch contribution, normal mode only. Synchronous between
+// turns on the started host. The PREVIEW is one writer read with an explicit rollback. It has no
+// attempt, claim, award, job, dispatch or decision.
 // Verify installation, paired IDs, pending/unapplied state, retained paused arrival,
 // author, RCF1, empty modifier context and plan 1. Never reconstruct missing facts.
 // Evaluate the live pass on scratch state at one current cut. Only the private review ledger
@@ -44,19 +45,32 @@ namespace subathon::server::reviewed_credit {
 // Q | COMMIT acknowledgement lost | uncertain, NEVER unavailable or write_failed. After restart
 //   | the journal answers the same key: repeated, or a free key if nothing was stored.
 // R | failure after the first write, before COMMIT | everything rolls back: write_failed.
+// S | Accept with the Ready basis of A, nothing changed | attempt U1 is stored first, the second
+//   | check matches: prepared, no decision. The work rolls back, U1 closes with kind 0. The same
+//   | request may then try again as U2.
+// T | consent of another reviewer, verb or file, or a changed grant revision, pause reason or
+//   | crossing | before the attempt: stale, nothing stored. After it: stale, U1 has kind 0.
+// U | author USE or GRANT lost, or a blocker of H | held with the reason, before stale. Never a
+//   | partial credit. Hard end reached, even unmatched: finished. J: unsupported.
+// V | the process ends after the attempt's COMMIT or inside the work | U1 stays open,
+//   | needs_resume. Head, balances, decision and claim are untouched.
+// W | Resume of U1 with r1 | kind 1, no pass, no award. The old basis is stale, a new preview is
+//   | Ready and a new Accept uses U2. The same Resume again: repeated, also beside an open U2.
+//   | With r2, or for a unit that is not open: wrong_target.
+// X | the generic Resume of the rule host for U1, also with an item built by hand | not_offered.
 //
 // Scoped exception to rule-chain-state-v1 §6 for phase-3 reviewed first attempts only.
-// Authorized audited Resume closes uncertainty by kind 1 WITHOUT a pass or award.
-// Require a new preview and decision. Live Resume is unchanged. R2 must offer reviewed
-// Resume. Preview and Reject only detect the open attempt. #1611 owns Resume execution.
-// Accept (#1611) checks the no-generation/no-group guard before committing an attempt and
-// rechecks consent in work. Accept, CID claim, effects, checkpoint, pass, phase 3 to 4 and decision
-// commit together. Never release to phase 2. Reject is final without credit. Only committed
-// decisions reserve keys. Authorized exact retry reads the first result before stale checks.
+// Authorized audited Resume closes uncertainty by kind 1 WITHOUT a pass or award. Require a new
+// preview and decision. Such an attempt is offered and closed only by this Resume for the named
+// contribution, never by the generic one (1330.7). It must not become invisible: until R2 the
+// preview of that contribution shows needs_resume, and the list of R2 must show it. Recovery of
+// live contributions (phase 2, release units, rooted chains, other hosts) is unchanged.
+// Never release to phase 2. Reject is final without credit. Only committed decisions reserve
+// keys. Authorized exact retry reads the first result before stale checks.
 //
 // The DECISION (#1610) is one owner transaction for one normal Reject, in this order.
 // 1. A malformed or oversize request or a missing Reviewer is unavailable before any read.
-//    So is an Accept request until #1611. A preview works for both verbs.
+//    So is an Accept request until #1619. A preview works for both verbs.
 // 2. admission, also for the installation's review keys. A denial ends here, before the pair
 //    and the key are read, so an invalid pair looks like a valid one (R1589-3).
 // 3. A used key: verify its record, check_stored (authorize, disclose), then compare all
@@ -72,6 +86,47 @@ namespace subathon::server::reviewed_credit {
 // ROLLBACK. Every unknown transaction outcome is uncertain. uncertain and
 // committed_unavailable stop further turns, previews and decisions until the restart.
 //
+// The ATTEMPT (#1611) of an Accept is private to the server program and only tests run it. Three
+// transactions in one turn, without another turn or an automatic retry between them.
+// 1. Check as in steps 1 to 4 of the decision, but every blocker holds an Accept. The order is
+//    needs_resume, unsupported, finished, held, stale. A refusal stores nothing.
+// 2. In the same transaction store one attempt of the chain "rule-intake:<receipt>": purpose 0,
+//    anchor and occurrence equal the root, the receipt, unit "U" + the next number without
+//    padding. COMMIT it before any work.
+// 3. Work: repeat every check on the current state. Only this acknowledged attempt may be open,
+//    as the last of a contiguous history. A match is prepared, which is not a decision. #1619
+//    commits acceptance, CID claim, effects, checkpoint, pass, phase 3 to 4 and the decision
+//    here together. Until then the work always rolls back: write_failed.
+// 4. Only after a known rollback of the work: kind 0 for this unit, without a decision.
+// Preview, decision, attempt and Resume all require that the contribution has no stored pass,
+// and an attempt never stores the last number U4294967295. Otherwise unavailable. If that unit is
+// already stored, it stays readable and closable.
+// needs_resume at step 1 found an earlier attempt and stops nothing. If the attempt of this call
+// stays open because its kind 0 is known to be missing, the answer is needs_resume too, and it
+// stops like uncertain and committed_unavailable above, Resume included. Never infer a closure
+// or adopt the attempt of an earlier call. No manifest or key is written.
+//
+// RESUME (#1611). review_attempt reads the open unit of one pair, resume_review closes it.
+// 1. A malformed or oversize request or a missing Reviewer is unavailable before any read.
+// 2. check_resume admission: current sign-in and the explicit Resume permission, which the
+//    review permission does not include. A denial ends here, before pair and attempts are read.
+// 3. The original pair as for a preview, and its first attempts: U1 onwards without a gap, each
+//    closed except possibly the last, no root, pass, operation, claim or terminal decision.
+//    Otherwise unavailable. Never repaired. Damaged attempts that all name this receipt no longer
+//    stop the start of the rule host, which does not read them.
+// 4. check_resume authorize and disclose for the pair, the decision and the asked unit. If no
+//    such unit is stored, for the last one, empty when there is none.
+// 5. Closed by kind 1 with this decision: repeated, without a write. The last unit and open:
+//    kind 1 with decision_ref, resumed after a normally acknowledged COMMIT. Else wrong_target.
+//    A lookup answers open or wrong_target.
+// The rule host keeps the principal in its decision audit after that COMMIT, in memory only
+// (#1112). A known rollback leaves the attempt open: write_failed. Transaction outcomes and the
+// stop are those of the decision.
+//
+// Every text of an Accept or a Resume is complete valid UTF-8, checked before it is copied or
+// read: references 1 to 4096 bytes, work_ref 1 to 226, a nonempty reason within the entry below.
+// (#1614 applies this to a Reject.)
+//
 // The record uses the #197 review tables (contribution-review-writer-v1) without its
 // dispatcher: one normal entry, u32 length + bytes per field, big-endian integers.
 // Key: installation, scope "review", ref "reviewed-credit:" + work_ref (1 to 226 bytes).
@@ -82,7 +137,7 @@ namespace subathon::server::reviewed_credit {
 // SRO1: u8 status, decision_ref, original plan ref, u64 1, u64 1, current head token, u64 cid,
 //   u64 receipt, u8 0 (bundle), u32 n and u8 core blockers without the review ones, u8 0
 //   (timer), u32 n and active ordinary holds (hold, version), u32 0 (closed), u8 0 (created).
-// Rejected is status/kind 2/2 without an application link. Reserved for #1611: Applied 1/1
+// Rejected is status/kind 2/2 without an application link. Reserved for #1619: Applied 1/1
 // with a unique link to the credited chain operation. A Reject never writes it.
 // The reader is bounded and never repairs. unavailable: wrong framing, count, cursor, pair,
 // actor, decision, plan, status, kind or link, another terminal decision, a claim, operation
@@ -183,6 +238,7 @@ enum class DecisionStatus {
     conflict, // the key belongs to a different stored request
     stale,
     held,
+    finished, // Accept only
     needs_resume,
     unsupported,
     denied,
@@ -199,6 +255,37 @@ struct DecisionReply {
     WorkError error{};
 };
 
+// The account is also the audited principal. The unit is the one that review_attempt answered.
+struct ResumeRequest {
+    ApplicationPrincipalBinding account;
+    Selector subject;
+    std::string unit, decision_ref;
+};
+struct AttemptFacts {
+    Selector subject;
+    std::string unit;
+    std::string decision_ref; // Empty for a lookup.
+};
+// None of these is a decision about the contribution.
+enum class ResumeStatus {
+    inert,
+    open,         // lookup: this unit is open
+    resumed,      // this call closed the unit
+    repeated,     // exact repeat of a stored Resume
+    wrong_target, // authorized, but this unit is not open or has another decision
+    denied,
+    unavailable,
+    write_failed, // known rollback, still open
+    uncertain,
+    committed_unavailable
+};
+struct ResumeReply {
+    ResumeStatus status{ResumeStatus::inert};
+    std::optional<AttemptFacts> attempt{}; // open, resumed and repeated only
+    TransactionOutcome transaction{};
+    WorkError error{};
+};
+
 // Trusted server adapter only. Read on the borrowed session, never retain proof or session.
 // admission checks current sign-in, explicit review permission and the scope over this
 // installation's review keys before protected reads and before a key conflict is disclosed.
@@ -207,6 +294,8 @@ struct DecisionReply {
 // revision across all three checks. Denied and unavailable return neither details nor basis.
 // check_stored makes the authorize and disclose checks of a used key on the verified record,
 // with its own subject and actual effects, never on the new request.
+// check_resume makes all three checks of a Resume or its lookup, under the separate Resume
+// permission. Its facts are absent at admission.
 enum class Check { admission, authorize, disclose };
 enum class Access { unavailable, denied, permit };
 struct Decision {
@@ -221,5 +310,8 @@ class Reviewer {
     virtual Decision check_stored(const SqliteWorkSession &, Check,
                                   const ApplicationPrincipalBinding &, const SessionLookupRequest &,
                                   const StoredDecision &) = 0;
+    virtual Decision check_resume(const SqliteWorkSession &, Check,
+                                  const ApplicationPrincipalBinding &, const SessionLookupRequest &,
+                                  const AttemptFacts *) = 0;
 };
 } // namespace subathon::server::reviewed_credit
