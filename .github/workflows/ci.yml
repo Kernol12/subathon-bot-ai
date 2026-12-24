@@ -2944,7 +2944,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-1573-host$' "$@"
           }
           count="$(run_twitch_setup -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 13 || { echo "Expected 13 Twitch setup tests, found $count"; exit 1; }
+          test "$count" = 14 || { echo "Expected 14 Twitch setup tests, found $count"; exit 1; }
           run_twitch_setup --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed

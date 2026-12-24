@@ -457,19 +457,21 @@ class TwitchSetup final : public QObject {
             QVERIFY(!r.disclosed(value));
         QVERIFY(r.clean());
     }
+    // Row 26, first half: without a key, and in H31 with a key but without a callback address.
     void H26() {
-        for (const bool twitch : {true, false}) {
-            // First without a key, then with a key but without a callback address.
-            SetupRig r(twitch);
-            QVERIFY(twitch || r.listen());
-            QVERIFY(r.read(r.auth()) == unavailable);
-            QVERIFY(r.enter("1", r.first) == unavailable);
-            QCOMPARE(r.calls.load(), 0);
-            if (twitch) {
-                QVERIFY(r.listen());
-                QVERIFY(r.configured(r.first));
-            }
-        }
+        SetupRig r;
+        QVERIFY(r.read(r.auth()) == unavailable);
+        QVERIFY(r.enter("1", r.first) == unavailable);
+        QCOMPARE(r.calls.load(), 0);
+        QVERIFY(r.listen());
+        QVERIFY(r.configured(r.first));
+    }
+    void H31() {
+        SetupRig r(false);
+        QVERIFY(r.listen());
+        QVERIFY(r.read(r.auth()) == unavailable);
+        QVERIFY(r.enter("1", r.first) == unavailable);
+        QCOMPARE(r.calls.load(), 0);
     }
     void H27() {
         SetupRig r;
