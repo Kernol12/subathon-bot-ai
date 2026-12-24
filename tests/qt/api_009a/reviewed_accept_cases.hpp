@@ -745,6 +745,10 @@ inline const std::vector<attempt::Row> rows = [] {
     };
     closureOfU1("closure_missing", "DELETE FROM " + closures);
     closureOfU1("closure_misplaced", "UPDATE " + closures + " SET unit_ref=X'5539'");
+    closureOfU1("closure_extra", "INSERT INTO " + closures +
+                                     " SELECT installation_ref,root_ref,X'5539',"
+                                     "kind,decision_ref FROM " +
+                                     closures);
     damage("closure", {"INSERT INTO " + closures +
                        " SELECT installation_ref,root_ref,unit_ref,0,NULL FROM " + unit});
 
