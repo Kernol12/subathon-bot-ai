@@ -152,6 +152,26 @@ std::optional<RetainedPolicy> read_policy(const SqliteWorkSession &session,
     return {};
 }
 
+// The purpose and policy revision of the operation that owns a history slot, if it is retained.
+struct SlotOperation {
+    bool imported;
+    qint64 policy_revision;
+};
+
+std::optional<SlotOperation> read_slot_operation(const SqliteWorkSession &session,
+                                                 const Scope &scope, const PageSlot &slot) {
+    auto args = scope_values(scope);
+    args.append(slot.operation);
+    const auto rows = session.execute(
+        {"SELECT purpose,policy_revision FROM main.subathon_intake_operations WHERE "
+         "installation=? AND provider=? AND account=? AND stream=? AND operation_ref=?",
+         args});
+    if (rows.size() != 1)
+        return {};
+    return SlotOperation{rows.front()[0].toInt() == int(HistoryPurpose::import),
+                         rows.front()[1].toLongLong()};
+}
+
 // Recovered support follows the retained catch-up mode (r3 L49, L136-139): a catch-up
 // page item, or live support while its source has an open gap (r3 S8). Imported history
 // always enters ordinary Review (r3 L48, L138). Otherwise the captured conditions stand.
@@ -162,19 +182,14 @@ Status effective_conditions(const SqliteWorkSession &session, const Scope &scope
                             core::ContributionConditions &conditions) {
     qint64 policy_revision = head.fence.policy_revision;
     if (slot) {
-        auto args = scope_values(scope);
-        args.append(slot->operation);
-        const auto rows = session.execute(
-            {"SELECT purpose,policy_revision FROM main.subathon_intake_operations WHERE "
-             "installation=? AND provider=? AND account=? AND stream=? AND operation_ref=?",
-             args});
-        if (rows.size() != 1)
+        const auto operation = read_slot_operation(session, scope, *slot);
+        if (!operation)
             return Status::stale;
-        if (rows.front()[0].toInt() == int(HistoryPurpose::import)) {
+        if (operation->imported) {
             conditions.review = core::ContributionReview::pending;
             return Status::committed;
         }
-        policy_revision = rows.front()[1].toLongLong();
+        policy_revision = operation->policy_revision;
     } else if (session
                    .execute({"SELECT 1 FROM main.subathon_intake_gaps WHERE installation=? AND "
                              "provider=? AND account=? AND stream=? AND status=0",
@@ -199,8 +214,9 @@ Status effective_conditions(const SqliteWorkSession &session, const Scope &scope
     return Status::committed;
 }
 
-// Admission of an identified item against its lane and proofs.
+// Admission of an identified item against its lane and proofs; `receipt` is its own identity.
 std::variant<IntakeAdmission, Status> classify(const Lane &lane, const Item &item,
+                                               const core::ReceiptIdentity &receipt,
                                                const std::optional<SlotEvidence> &history) {
     if (item.kind == ContributionObservationKind::confirmation)
         return item.activity ? IntakeAdmission::confirmation_only : IntakeAdmission::audit_only;
@@ -212,6 +228,12 @@ std::variant<IntakeAdmission, Status> classify(const Lane &lane, const Item &ite
          (history->overlap == Overlap::verified_activity && history->activity != item.activity)))
         return IntakeAdmission::audit_only;
     if (!item.activity) {
+        // A shared canonical receipt (r3 L71-72) is proved only by both identities of the slot
+        // naming this receipt; the item's proof bytes play no part (#1079).
+        if (history && history->overlap == Overlap::canonical_identity)
+            return history->receipt_identity == receipt && history->canonical_identity == receipt
+                       ? IntakeAdmission::creation_eligible_verified_support
+                       : IntakeAdmission::audit_only;
         // Unresolved potential overlap holds (r3 S8); a proved disjoint partition uses its
         // own receipt identity (r3 L72-73, STORAGE-026 #993). For a live item the bytes are
         // only a candidate: receipt_unit admits it on the registered profile's verdict (#1002).
@@ -485,10 +507,22 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
     const auto lane = read_lane(session, scope, head->fence.policy_revision);
     if (!lane)
         return refused(session, Status::stale);
-    const auto classified = classify(*lane, item, request.slot_evidence);
+    const auto classified =
+        classify(*lane, item, receipt_identity(scope, item), request.slot_evidence);
     if (const auto *status = std::get_if<Status>(&classified))
         return refused(session, *status);
     auto admission = std::get<IntakeAdmission>(classified);
+    // A shared receipt does not place an imported item outside the awards of an earlier path
+    // (r3 L90-93), so on an import page it stays audit only (#1079, advisor decision 1079.2).
+    if (admission == IntakeAdmission::creation_eligible_verified_support && !item.activity &&
+        request.slot && request.slot_evidence &&
+        request.slot_evidence->overlap == Overlap::canonical_identity) {
+        const auto operation = read_slot_operation(session, scope, *request.slot);
+        if (!operation)
+            return refused(session, Status::stale);
+        if (operation->imported)
+            admission = IntakeAdmission::audit_only;
+    }
     // #1002: live primary individual support without verified activity rests only on its
     // non-empty disjointness proof (classify holds empty bytes), which the registered
     // profile's validator decides. History slots keep their #780 evidence.
