@@ -564,6 +564,10 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
         return with_hold(refused(session, Status::conflict), overflow_hold);
     if (v28 && holds::identity_held(session, identity))
         return refused(session, Status::conflict);
+    // A new history receipt without a verified activity needs its page's evidence. A slot alone,
+    // as run_phase passes it, proves nothing, so nothing is written (#1079, decision 1079.4).
+    if (request.slot && !request.slot_evidence && !item.activity)
+        return refused(session, Status::unproved);
     if (proof_dependent) {
         // C-13 (288.19): live disjoint support without verified activity is admitted only
         // for the overlap set's current registered primary source under the installation's
