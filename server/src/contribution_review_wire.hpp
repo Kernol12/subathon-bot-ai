@@ -31,8 +31,9 @@ inline QByteArray bytes(std::string_view value) {
     return QByteArray(value.data(), qsizetype(value.size()));
 }
 
+// Whether this whole text is valid. A character that is cut off at the end is not.
 inline bool utf8(std::string_view text) {
-    QStringDecoder decode(QStringDecoder::Utf8);
+    QStringDecoder decode(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
     (void)QString(decode(QByteArrayView(text.data(), qsizetype(text.size()))));
     return !decode.hasError();
 }

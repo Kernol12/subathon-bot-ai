@@ -640,6 +640,8 @@ rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
         reply.error = decided.error;
         return reply;
     }
+    if (!rc::complete(request))
+        return reply;
     Deciding deciding{request};
     try {
         deciding.request = rc::request_document(request);
@@ -716,9 +718,7 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
     using enum rc::DecisionStatus;
     using Step = TrialInputs::Step;
     Attempted out{unavailable};
-    if (request.intent != rc::Intent::accept || !rc::complete(request.account) ||
-        !rc::complete(request.work_ref, 226) || !rc::complete(request.decision_ref) ||
-        !rc::complete(request.reason, review_detail::entry_limit))
+    if (request.intent != rc::Intent::accept || !rc::complete(request))
         return out;
     Deciding deciding{request};
     try {
