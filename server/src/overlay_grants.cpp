@@ -199,4 +199,14 @@ void Grants::issue(Projection p, Deliver deliver) {
     if (submit_(std::move(work), std::move(done)) != StorageError::none)
         deliver({});
 }
+
+// Stubs of the tests commit (#1649): unavailable, nothing written.
+std::optional<Link> Grants::link(const SqliteWorkSession &, Projection) const { return {}; }
+Change Grants::issue(SqliteWorkContext &, const SqliteWorkSession &, const Action &,
+                     Bytes &) const {
+    return Change::unavailable;
+}
+Change Grants::revoke(SqliteWorkContext &, const SqliteWorkSession &, const Action &) const {
+    return Change::unavailable;
+}
 } // namespace subathon::server::overlay

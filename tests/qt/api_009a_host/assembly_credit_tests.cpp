@@ -250,6 +250,14 @@ struct Providers : AssemblyRig, twitch::HttpPort {
 };
 } // namespace
 
+// F11 (#1649). Outside the class, because moc reads these raw strings wrongly there.
+static bool linked(Providers &r, std::string_view action, std::string_view seen) {
+    const auto body = R"({"overlay":"timer","operation_id":"01","expected_revision":")" +
+                      std::string(seen) + R"("})";
+    const auto path = "/api/v1/overlay-links/" + std::string(action);
+    return status_line(r.wire(Providers::post_json(path, body, r.auth()))) == "HTTP/1.1 200 OK";
+}
+
 class CreditTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -283,6 +291,17 @@ class CreditTests final : public QObject {
         QVERIFY(r.logout(r.auth()) == unauthorized);
         QVERIFY(r.shutdown());
         QVERIFY(r.credited() && r.image("subathon_app_effects") == effect);
+    }
+
+    // #1649: account rows of the overlay links leave the intake's evidence valid.
+    void F11_overlay_links() {
+        Providers r;
+        QVERIFY(r.open());
+        QVERIFY(linked(r, "issue", "0") && linked(r, "issue", "1") && linked(r, "revoke", "2"));
+        QCOMPARE(r.count("subathon_identity_security_audit WHERE category LIKE 'overlay_link_%'"),
+                 qint64(3));
+        QVERIFY(r.begin() && r.deliver(ci::IntakeStatus::committed));
+        QVERIFY(r.credited() && r.mainTime(false) == 85000);
     }
 
     void F10_drain() {

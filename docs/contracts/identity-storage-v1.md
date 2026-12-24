@@ -34,7 +34,7 @@ Encodings used by the CHECKs:
 | `subathon_identity_enrollment_control.bootstrap` | `0` open, `1` closed (T2) |
 | `subathon_identity_recovery_codes.status` | `0` live, `1` used (T4; only ACCESS-005 writes `1`) |
 | `subathon_identity_directory.normalization` | `1`, normalization version 1 (U2) |
-| `subathon_identity_security_audit.category` | ASCII text; this contract names `setup_code_issued` and `initial_owner_enrolled` (T5) |
+| `subathon_identity_security_audit.category` | ASCII text; this contract names `setup_code_issued` and `initial_owner_enrolled` (T5); [overlay-grants-v1](overlay-grants-v1.md) §5 names three more |
 
 Statement 1 (T1, username directory):
 
