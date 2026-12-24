@@ -1,17 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1304 STORAGE fresh store (advisor 1304.1): rows X01-X15 of
 // docs/contracts/sqlite-successor-catalog-v1.md §10 for the fresh-store entry of §8a, on the
-// production list (N = 32). Expected values come from the contract, the examples table and the
+// production list (N = 33). Expected values come from the contract, the examples table and the
 // independent sealed literals (STORAGE-003's v1-v22 digests, the 609.9 v23 literals, RATES-015's
-// v24, RULES-007's v25, ACCT-012's v26, ACCESS-001a's v27, API-882's v28, #963's v29 and #1262's
-// v32 test literals), never from the implementation. X05 and X06 evaluate FS6's formulas over the
+// v24, RULES-007's v25, ACCT-012's v26, ACCESS-001a's v27, API-882's v28, #963's v29 and #1574's
+// v33 test literals), never from the implementation. X05 and X06 evaluate FS6's formulas over the
 // shipped statements and projections after checking that every step hashes to its independent
-// digest, and pin the 609.16 empty-store values at N = 32: statements 229, rows 417, value bytes
-// 443,438, bound values 45 B, width 8,804 (<= 65,536).
+// digest, and pin the 609.16 empty-store values at N = 33: statements 233, rows 426, value bytes
+// 450,407, bound values 45 B, width 8,804 (<= 65,536).
 #include "../access_001a/v27_entry.hpp"
 #include "../acct_012/v26_entry.hpp"
 #include "../api_882/v28_entry.hpp"
-#include "../storage_035/v32_entry.hpp"
+#include "../storage_035/v33_entry.hpp"
 #include "contribution_review_writer_access.hpp"
 #include "successor_support.hpp"
 #include "w1_heads.hpp"
@@ -36,8 +36,9 @@ namespace v29 = twitch_963_v29;
 namespace v30 = rule_intake_v30;
 namespace v31 = overlay_v31;
 namespace v32 = scene_v32;
+namespace v33 = history_v33;
 
-constexpr qint32 head_n = 32;
+constexpr qint32 head_n = 33;
 constexpr MigrationAdmission busy{StorageError::busy, MigrationReason::busy};
 const WriteBatch probe_batch{{"PRAGMA foreign_keys", {}}};
 
@@ -121,8 +122,8 @@ std::vector<SchemaRow> projection_of(const sd::SuccessorEntry &entry) {
 }
 
 std::vector<SchemaRow> sealed_projection() {
-    require(production().entries.size() == 9, "The production list ends at its ninth entry, v32");
-    return projection_of(production().entries[8]);
+    require(production().entries.size() == 10, "The production list ends at its tenth entry, v33");
+    return projection_of(production().entries[9]);
 }
 
 std::vector<SchemaRow> stored_schema(Raw &db) {
@@ -195,12 +196,12 @@ FreshSchedule derived_schedule() {
     manifest.steps.append(to_step(sd::sqlite_v23_step_data()));
     for (const auto &entry : production().entries)
         manifest.steps.append(to_step(entry));
-    require(manifest.steps.size() == head_n, "The production list is v1-v32");
-    const QByteArray digests[]{QByteArray(s3::v23_digest), literal(rates_015::digest),
-                               literal(v25::digest),       literal(v26::digest),
-                               literal(v27::digest),       literal(v28::digest),
-                               literal(v29::digest),       literal(v30::digest),
-                               literal(v31::digest),       literal(v32::digest)};
+    require(manifest.steps.size() == head_n, "The production list is v1-v33");
+    const QByteArray digests[]{
+        QByteArray(s3::v23_digest), literal(rates_015::digest), literal(v25::digest),
+        literal(v26::digest),       literal(v27::digest),       literal(v28::digest),
+        literal(v29::digest),       literal(v30::digest),       literal(v31::digest),
+        literal(v32::digest),       literal(v33::digest)};
     for (qsizetype i = 22; i < head_n; ++i)
         require(migration_content_sha256(manifest.steps[i]).toHex() == digests[i - 22],
                 QString("Step %1 hashes to its independent digest").arg(i + 1));
@@ -247,10 +248,10 @@ class Storage035FreshStoreTests final : public QObject {
         const auto result = fresh(s.writer);
         s3::expect_current(result, head_n, head_n);
         require_closed_unstopped(s.writer);
-        s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 33), v32::history32(),
-                        "History rows 1-32 carry the sealed version, ID and digest");
+        s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 34), v33::history33(),
+                        "History rows 1-33 carry the sealed version, ID and digest");
         require(stored_schema(s.path()) == sealed_projection(),
-                "The schema equals the sealed v32 projection");
+                "The schema equals the sealed v33 projection");
     }
 
 #ifdef SUBATHON_SNAPSHOT_CASES
@@ -272,7 +273,12 @@ class Storage035FreshStoreTests final : public QObject {
 
 #ifdef SUBATHON_SNAPSHOT_CASES
     void snapshotA() { row(snapshots::committed_cut); }
-    void snapshotB() { row(snapshots::installed); }
+    void snapshotB() {
+        row([] { snapshots::installed(nullptr); });
+    }
+    void snapshotB_upgraded() {
+        row([this] { snapshots::installed(&empty_v23_); });
+    }
 
     void snapshotC_data() { snapshotRows({"rules", "file", "installation", "history"}); }
     void snapshotC() {
@@ -376,7 +382,7 @@ class Storage035FreshStoreTests final : public QObject {
         row([&] {
             Store s;
             s.open();
-            s3::expect_current(fresh(s.writer), 32, 32);
+            s3::expect_current(fresh(s.writer), head_n, head_n);
             Raw db(s.path());
             db.run("PRAGMA foreign_keys=ON");
             db.run("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
@@ -399,6 +405,75 @@ class Storage035FreshStoreTests final : public QObject {
                        "VALUES(X'58',X'53',X'41',X'44',NULL,X'01')");
             db.refused(fault, reason);
             db.run("ROLLBACK");
+        });
+    }
+
+    // #1574 D. An empty reason is an accepted row.
+    void historyConstraints_data() {
+        QTest::addColumn<QString>("sql");
+        QTest::addColumn<QString>("reason");
+        const auto put = [](const char *name, const char *table, const char *values,
+                            const char *reason = "") {
+            QTest::newRow(name) << QString("INSERT INTO subathon_%1 VALUES(%2)").arg(table, values)
+                                << QString(reason);
+        };
+        const auto *reporting = "reporting_currency", *manual = "manual_history",
+                   *days = "history_days";
+        put("reporting-key", reporting, "X'49',1,X'555344',X'41',5,X'50'", "UNIQUE");
+        put("reporting-operation", reporting, "X'49',2,X'555344',X'41',5,X'4F'", "UNIQUE");
+        put("reporting-installation", reporting, "X'58',1,X'555344',X'41',5,X'50'", "FOREIGN KEY");
+        put("reporting-revision", reporting, "X'49',0,X'555344',X'41',5,X'50'", "CHECK");
+        put("reporting-code", reporting, "X'49',2,X'757364',X'41',5,X'50'", "CHECK");
+        put("reporting-actor", reporting, "X'49',2,X'555344',zeroblob(257),5,X'50'", "CHECK");
+        put("manual-key", manual, "X'49',20806,X'41',X'42',1,X'31',X'41',5,X'50'", "UNIQUE");
+        put("manual-operation", manual, "X'49',20806,X'41',X'42',2,X'31',X'41',5,X'4F'", "UNIQUE");
+        put("manual-installation", manual, "X'58',20806,X'41',X'42',1,X'31',X'41',5,X'50'",
+            "FOREIGN KEY");
+        put("manual-revision", manual, "X'49',20806,X'41',X'42',0,X'31',X'41',5,X'50'", "CHECK");
+        put("manual-code", manual, "X'49',20806,zeroblob(65),X'42',1,X'31',X'41',5,X'50'", "CHECK");
+        put("manual-same-code", manual, "X'49',20806,X'41',X'41',1,X'31',X'41',5,X'50'", "CHECK");
+        put("manual-long", manual, "X'49',20806,X'41',X'42',2,zeroblob(513),X'41',5,X'50'",
+            "CHECK");
+        put("manual-empty", manual, "X'49',20806,X'41',X'42',2,X'',X'41',5,X'50'", "CHECK");
+        put("manual-removal", manual, "X'49',20806,X'41',X'42',2,NULL,X'41',5,X'50'");
+        put("manual-reversed", manual, "X'49',20806,X'42',X'41',1,X'31',X'41',5,X'50'");
+        put("day-key", days, "X'49',X'50',X'43',20806,X'02'", "UNIQUE");
+        put("day-installation", days, "X'58',X'50',X'43',20806,X'02'", "FOREIGN KEY");
+        put("day-provider", days, "X'49',zeroblob(257),X'43',20806,X'02'", "CHECK");
+        put("day-batch", days, "X'49',X'50',X'44',20806,zeroblob(532481)", "CHECK");
+        put("day-configuration", days, "X'49',X'50',X'44',20806,X'02'");
+    }
+    void historyConstraints() {
+        QFETCH(QString, sql);
+        QFETCH(QString, reason);
+        row([&] {
+            Store s;
+            s.open();
+            s3::expect_current(fresh(s.writer), head_n, head_n);
+            Raw db(s.path());
+            db.run("PRAGMA foreign_keys=ON");
+            db.run("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
+            // The three tables share the operation reference X'4F' without a conflict.
+            db.run(
+                "INSERT INTO subathon_reporting_currency VALUES(X'49',1,X'455552',X'41',5,X'4F')");
+            db.run("INSERT INTO subathon_manual_history VALUES(X'49',20806,X'41',X'42',1,X'302E38',"
+                   "X'41',5,X'4F')");
+            db.run("INSERT INTO subathon_history_days VALUES(X'49',X'50',X'43',20806,X'01')");
+            const auto rows = [&] {
+                SqlRows all;
+                for (auto table : v33::tables)
+                    all += db.run("SELECT * FROM " + rates_015::qtext(table));
+                return all;
+            };
+            const auto before = rows();
+            if (reason.isEmpty())
+                db.run(sql);
+            else
+                db.refused(sql, reason);
+            const auto after = rows();
+            require(before.size() == 3 && after.size() == (reason.isEmpty() ? 4 : 3) &&
+                        std::ranges::all_of(before, [&](auto &r) { return after.contains(r); }),
+                    "Earlier rows stay unchanged");
         });
     }
 
@@ -425,15 +500,15 @@ class Storage035FreshStoreTests final : public QObject {
             expect_x01(s);
             require(s.writer.open(s.path(), s3::setup_profile) == StorageError::none,
                     "open() returns none");
-            require(head(s.writer) == head_n, "Head 32, governing");
+            require(head(s.writer) == head_n, "Head 33, governing");
             in_session(s.writer, [](const auto &session) {
                 require(!sd::CatalogWriterAccess::verified_v22(session) &&
                             !sd::CatalogWriterAccess::verified_v23(session),
                         "verified_v22 and verified_v23 are false");
             });
             expect_w1(stage_initial(s.writer), SqliteBundleInitialDisposition::inserted,
-                      "W1 initial staging at the fresh head 32");
-            expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), "Fresh head 32 after W1");
+                      "W1 initial staging at the fresh head 33");
+            expect_w1_rows(w1_rows(s.writer), initial_w1_rows(), "Fresh head 33 after W1");
             (void)s3::owner_pragmas(s.writer, probe_batch); // a governed batch commits
         });
     }
@@ -450,7 +525,7 @@ class Storage035FreshStoreTests final : public QObject {
             const auto log = std::make_shared<QList<MigrationProgress>>();
             s3::expect_current(fresh(s.writer, recording(log)), head_n, head_n);
             // The runner's checkpoints, not the v23 job's: before_begin first, before_commit last,
-            // and one before_statement per compiled statement of v1-v32 in version order.
+            // and one before_statement per compiled statement of v1-v33 in version order.
             const auto order = checkpoints(*log);
             qsizetype statements = 0;
             qint32 version = 0;
@@ -461,9 +536,9 @@ class Storage035FreshStoreTests final : public QObject {
                     ++statements;
                 }
             require(!order.isEmpty() && order.front() == MigrationCheckpoint::before_begin &&
-                        order.back() == MigrationCheckpoint::before_commit && statements == 184 &&
+                        order.back() == MigrationCheckpoint::before_commit && statements == 187 &&
                         version == head_n,
-                    "Runner checkpoints: before_begin, 184 statements of v1-v32, before_commit");
+                    "Runner checkpoints: before_begin, 187 statements of v1-v33, before_commit");
             require(s3::cancelled_main_bytes(s.path()).size() >= 100,
                     "The stopped main file's header says WAL (read and write versions 2)");
             s.open();
@@ -477,9 +552,9 @@ class Storage035FreshStoreTests final : public QObject {
     void x05_meter_reading() {
         row([] {
             const auto derived = derived_schedule();
-            require(derived.statements == 229 && derived.rows == 417 && derived.values == 443'438 &&
+            require(derived.statements == 233 && derived.rows == 426 && derived.values == 450'407 &&
                         derived.bindings == 45 && derived.width == 8'804 && derived.width <= 65'536,
-                    "FS6 at N = 32 equals the 609.16 empty-store values");
+                    "FS6 at N = 33 equals the 609.16 empty-store values");
             Store s;
             s.open();
             std::optional<sd::SuccessorMeterReading> reading;
@@ -505,7 +580,7 @@ class Storage035FreshStoreTests final : public QObject {
             const sd::SuccessorAllowance expected{derived.statements, derived.width, derived.rows,
                                                   derived.values};
             require(production().fresh.has_value() && same(*production().fresh, expected),
-                    "The production list carries the fresh seal {229, 8,804, 417, 443,438}");
+                    "The production list carries the fresh seal {233, 8,804, 426, 450,407}");
             for (const auto &outcome :
                  {sd::compile_successor_catalog(production()), sd::compiled_successor_catalog()}) {
                 const auto *compiled = std::get_if<sd::CompiledSuccessorCatalog>(&outcome);
@@ -528,7 +603,7 @@ class Storage035FreshStoreTests final : public QObject {
             const auto before = file_state(s.path());
             s3::expect_current(fresh(s.writer), head_n, 0);
             require(file_state(s.path()) == before, "Main file and WAL unchanged");
-            require(head(s.writer) == head_n, "The writer stays open at head 32");
+            require(head(s.writer) == head_n, "The writer stays open at head 33");
         });
     }
 
@@ -757,10 +832,10 @@ class Storage035FreshStoreTests final : public QObject {
             // A clean retry gives X01.
             s3::expect_current(fresh(s.writer), head_n, head_n);
             require_closed_unstopped(s.writer);
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 33), v32::history32(),
-                            "The retry writes history rows 1-32 once");
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 34), v33::history33(),
+                            "The retry writes history rows 1-33 once");
             require(stored_schema(s.path()) == sealed_projection(),
-                    "The retry's schema equals the sealed v32 projection");
+                    "The retry's schema equals the sealed v33 projection");
         });
     }
 
@@ -785,7 +860,7 @@ class Storage035FreshStoreTests final : public QObject {
             SqliteWriter next;
             require(next.open(s.path(), s3::setup_profile) == StorageError::none &&
                         head(next) == head_n,
-                    "A new writer opens head 32");
+                    "A new writer opens head 33");
             s3::expect_current(fresh(next), head_n, 0); // verify-only
             s3::shutdown_writer(next);
         });
@@ -805,8 +880,8 @@ class Storage035FreshStoreTests final : public QObject {
             SqliteWriter next;
             require(next.open(s.path(), s3::setup_profile) == StorageError::none &&
                         head(next) == head_n,
-                    "A new writer opens head 32");
-            s3::expect_rows(history(next), v32::history32(), "History rows 1-32 persisted");
+                    "A new writer opens head 33");
+            s3::expect_rows(history(next), v33::history33(), "History rows 1-33 persisted");
             s3::shutdown_writer(next);
         });
     }

@@ -13,7 +13,7 @@
 #include "../access_001a/v27_entry.hpp"
 #include "../api_014/fixture.hpp"
 #include "../session_016/v26_entry.hpp"
-#include "../storage_035/v31_entry.hpp"
+#include "../storage_035/v32_entry.hpp"
 #include "identity_enrollment.hpp"
 #include "identity_store.hpp"
 #include "sqlite_migration_inspection.hpp"
@@ -628,12 +628,13 @@ class Access001bTests : public QObject {
         });
     }
     // R20 (#1470, advisor 1470.2 point 4; plan R20/T20): the upgrade control. A v29 store with
-    // one stored key advances directly to v32 or takes the frozen v30 and v31 steps (two above the
-    // head) and optionally advances to v32. At both the bound producers answer as at v27 (R01,
-    // R03), never unavailable as at v26 (R06): the stored key is found with its exact entry and a
-    // near-miss key is missing.
-    void R20_upgraded_v31() { producerUpgrade(0); }
-    void R20_upgraded_v32() { producerUpgrade(31); }
+    // one stored key advances directly to v33 or takes the frozen steps to v31 or v32 and
+    // optionally advances to v33. At each the bound producers answer as at v27 (R01, R03), never
+    // unavailable as at v26 (R06): the stored key is found with its exact entry and a near-miss key
+    // is missing.
+    void R20_upgraded_v31() { producerUpgrade(31); }
+    void R20_upgraded_v32() { producerUpgrade(32); }
+    void R20_upgraded_v33() { producerUpgrade(33); }
     void R20_upgraded_from_v29() { producerUpgrade(29); }
 
   private:
@@ -650,7 +651,7 @@ class Access001bTests : public QObject {
             s.key("streamer", A, "bind-a", "rev-a");
             upgrade(s, from);
             s.open();
-            require(storage_035_fixture::head(*s.writer) == (from ? 32 : 31),
+            require(storage_035_fixture::head(*s.writer) == (from == 29 ? 33 : from),
                     "Reopened at exact head");
             id::SqlIdentityProducers p;
             std::optional<Answer> found, near_miss;
@@ -665,8 +666,9 @@ class Access001bTests : public QObject {
     // R14 v31 (#1470, 1470.4; 1470.2 pt 1; split 1470.12): after the advance to 31 the v10 host
     // still refuses. One host start per process: the native profile installs once (1470.12).
   private slots:
-    void R14_host_upgraded_v31() { hostUpgrade(0); }
-    void R14_host_upgraded_v32() { hostUpgrade(31); }
+    void R14_host_upgraded_v31() { hostUpgrade(31); }
+    void R14_host_upgraded_v32() { hostUpgrade(32); }
+    void R14_host_upgraded_v33() { hostUpgrade(33); }
     void R14_host_upgraded_from_v29() { hostUpgrade(29); }
 
   private:
@@ -694,11 +696,12 @@ class Access001bTests : public QObject {
             refuses(s.path, "At upgraded head host start is still operation_refused/unavailable");
         });
     }
+    // 29 advances the v29 store itself, 33 the frozen v32 store; 31 and 32 stay frozen heads.
     static void upgrade(V27Store &s, int from) {
         if (from == 29) {
             const auto advanced = storage_035_fixture::advance(*s.writer);
             s.stop();
-            storage_003_fixture::expect_current(advanced, 32, 3);
+            storage_003_fixture::expect_current(advanced, 33, 4);
             return;
         }
         s.stop();
@@ -706,12 +709,15 @@ class Access001bTests : public QObject {
                                     rule_intake_v30::digest);
         session_016_v26::apply_step(s.file, overlay_v31::statements, 31, overlay_v31::id,
                                     overlay_v31::digest);
-        if (from == 31) {
+        if (from >= 32)
+            session_016_v26::apply_step(s.file, scene_v32::statements, 32, scene_v32::id,
+                                        scene_v32::digest);
+        if (from == 33) {
             s.open();
-            require(storage_035_fixture::head(*s.writer) == 31, "Authenticated v31");
+            require(storage_035_fixture::head(*s.writer) == 32, "Authenticated v32");
             const auto advanced = storage_035_fixture::advance(*s.writer);
             s.stop();
-            storage_003_fixture::expect_current(advanced, 32, 1);
+            storage_003_fixture::expect_current(advanced, 33, 1);
         }
     }
   private slots:

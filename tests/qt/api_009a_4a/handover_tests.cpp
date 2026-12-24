@@ -573,12 +573,13 @@ class Handover final : public QObject {
         QTest::addColumn<int>("start");
         QTest::newRow("custody") << 30;
         QTest::newRow("overlay") << 31;
+        QTest::newRow("scene") << 32;
     }
     void M05_upgrade_and_resume() {
         QFETCH(int, start);
         check([start] {
-            require(sd::sqlite_successor_catalog().entries.back().version == 32,
-                    "Scene migration available for the custody upgrade");
+            require(sd::sqlite_successor_catalog().entries.back().version == 33,
+                    "Past-day migration available for the custody upgrade");
             const auto upgrade = [start](auto &db, StorageLimits profile, auto prepare) {
                 // Prepare a stopped predecessor by removing exactly the empty additive delta.
                 storage_003_fixture::shutdown_writer(db.writer());
@@ -587,7 +588,15 @@ class Handover final : public QObject {
                     c.setDatabaseName(db.path());
                     require(c.open() && c.transaction(), "Open disposable predecessor");
                     QSqlQuery q(c);
-                    require(q.exec("DROP TABLE subathon_scene_drafts") &&
+                    require(q.exec("DROP TABLE subathon_reporting_currency") &&
+                                q.exec("DROP TABLE subathon_manual_history") &&
+                                q.exec("DROP TABLE subathon_history_days") &&
+                                q.exec("DELETE FROM subathon_migration_history WHERE version=33") &&
+                                q.numRowsAffected() == 1,
+                            "Remove past-day delta");
+                    if (start < 32)
+                        require(
+                            q.exec("DROP TABLE subathon_scene_drafts") &&
                                 q.exec("DROP TABLE subathon_scene_revisions") &&
                                 q.exec("DELETE FROM subathon_migration_history WHERE version=32") &&
                                 q.numRowsAffected() == 1,
@@ -606,8 +615,8 @@ class Handover final : public QObject {
                 require(storage_035_fixture::head(db.writer()) == start,
                         "Authenticated custody head");
                 prepare();
-                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 32,
-                                                    32 - start);
+                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 33,
+                                                    33 - start);
                 db.reopen(profile);
             };
             Rig r;

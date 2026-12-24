@@ -2,7 +2,7 @@
 // ACCT-012 (#1046) upgrade controls for catalog step v26 (docs/AGENT_WORKFLOW.md, "one upgrade
 // control per reader that exercises its normal entry point after advancing from the protected
 // catalog to the proposed version"; examples.md R13). Each STORAGE-036 populated store's S23
-// copy is advanced through the production list to N (32 since #1262), and every existing
+// copy is advanced through the production list to N (33 since #1574), and every existing
 // reader's normal entry expects its reviewed result unchanged: no side row reads as the legacy
 // default.
 // - The #941 readers R7-R13 run the STORAGE-036 entries that exercise them, as #730's
@@ -11,8 +11,9 @@
 // - The four settlement carriers read base F1's original through their normal entries; each
 //   expects the S23 routed value in full, with the gate clear and the default admission that the
 //   fixture wrote (sqlite_financial_refunds_fixture.hpp link_support).
-#include "../storage_035/v32_entry.hpp"
+#include "../storage_035/v33_entry.hpp"
 #include "../storage_036/reader_stores.hpp"
+#include "sqlite_history_day.hpp"
 
 namespace {
 namespace s35 = storage_035_fixture;
@@ -35,7 +36,7 @@ struct CarrierValues {
     std::optional<core::ContributionState> intent, snapshot;
 };
 
-// The S23 store of each base, and its copy advanced through the production list to N = 32.
+// The S23 store of each base, and its copy advanced through the production list to N = 33.
 struct V26Stores : ReaderStores {
     std::array<Owned, base_count> v26;
     std::array<MigrationResult, base_count> reports;
@@ -131,7 +132,7 @@ class Acct012ReaderControlsTests final : public QObject {
     void fullAdvance() {
         check([&] {
             for (const auto &report : stores_->reports)
-                s3::expect_current(report, 32, 9);
+                s3::expect_current(report, 33, 10);
         });
     }
 
@@ -160,9 +161,9 @@ class Acct012ReaderControlsTests final : public QObject {
             const auto file = copy_of(via31 ? *stores_->stores[entry->base].at(st::S23)
                                             : *stores_->v26[entry->base]);
             if (via31)
-                scene_v32::upgrade(*file);
+                history_v33::upgrade(*file);
             else
-                s3::expect_current(stores_->reports[entry->base], 32, 9);
+                s3::expect_current(stores_->reports[entry->base], 33, 10);
             const auto before = file->seal();
             SqliteWriter writer;
             require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
@@ -181,6 +182,57 @@ class Acct012ReaderControlsTests final : public QObject {
         });
     }
 
+    void dayRatesBesideAccounting_data() {
+        QTest::addColumn<int>("base");
+        for (int base = 0; const auto *name : {"A", "G", "E", "F1", "F2"})
+            QTest::newRow(name) << base++;
+    }
+    // #1574 K: a stored past day adds one history row. Every other table keeps its bytes.
+    void dayRatesBesideAccounting() {
+        QFETCH(int, base);
+        check([&] {
+            using namespace std::chrono;
+            require(stores_ != nullptr, "The populated stores were built");
+            const auto file = copy_of(*stores_->v26[base]);
+            alter(*file,
+                  "INSERT OR IGNORE INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')",
+                  false);
+            const auto tables = [&] {
+                std::map<QString, SqlRows> all;
+                for (const auto &t : s3::read_stopped(
+                         *file, "SELECT name FROM sqlite_schema WHERE type='table'", 200))
+                    all[t[0].toString()] =
+                        s3::read_stopped(*file, "SELECT * FROM " + t[0].toString(), 4000);
+                return all;
+            };
+            auto before = tables();
+            const core::FetchedRateObservationInput input{
+                {"o", "Frankfurter/ECB", "list-1", "r", "e", {}, 5, {"2026-12-12", {}}, {}},
+                {{"EUR", "GBP", "0.800"}}};
+            const HistoryDayBatch batch{
+                {"GBP"}, {}, {{2026y / 12 / 12, core::make_fetched_rate_observation(input, {})}}};
+            const HistoryDayKey key{
+                before.at("subathon_account_installation").front()[1].toByteArray(),
+                "Frankfurter/ECB", "list-1", 2026y / 12 / 19};
+            SqliteWriter writer;
+            require(writer.open(file->path(), s3::setup_profile) == StorageError::none,
+                    "The ordinary writer opens the store");
+            std::optional<HistoryDayStoreResult> stored;
+            s35::in_session(writer, [&](const auto &session) {
+                stored = store_history_day(session, key, 2026y / 12 / 21, batch);
+            });
+            s3::shutdown_writer(writer);
+            require(*stored == HistoryDayStoreResult{HistoryDayStored::staged}, "One day stored");
+            auto after = tables();
+            require(before["subathon_history_days"].empty() &&
+                        after["subathon_history_days"].size() == 1,
+                    "Exactly one history row was added");
+            before.erase("subathon_history_days");
+            after.erase("subathon_history_days");
+            require(before == after, "Every other row is unchanged");
+        });
+    }
+
     void carrierUpgradeControl_data() {
         QTest::addColumn<int>("carrier");
         for (int i = 0; i < int(std::size(carriers)); ++i)
@@ -196,7 +248,7 @@ class Acct012ReaderControlsTests final : public QObject {
             const auto s23 = stores_->read(*stores_->stores[base_f1].at(st::S23), carrier);
             const auto v26 = stores_->read(*stores_->v26[base_f1], carrier);
             auto via = copy_of(*stores_->stores[base_f1].at(st::S23));
-            scene_v32::upgrade(*via);
+            history_v33::upgrade(*via);
             const auto next = stores_->read(*via, carrier);
             require(next.current == v26.current && next.support == v26.support &&
                         next.plan == v26.plan && next.intent == v26.intent &&

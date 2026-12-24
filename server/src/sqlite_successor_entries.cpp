@@ -367,6 +367,51 @@ constexpr V23SchemaObject v32_objects[]{
     {"index", "sqlite_autoindex_subathon_scene_revisions_1", "subathon_scene_revisions", std::nullopt},
     {"index", "sqlite_autoindex_subathon_scene_revisions_2", "subathon_scene_revisions", std::nullopt},
 };
+
+// #1574, sqlite-historical-display-v1 §2.
+constexpr std::string_view v33_statements[]{
+R"sql(CREATE TABLE subathon_reporting_currency(
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>=1),
+ currency BLOB NOT NULL CHECK(typeof(currency)='blob' AND length(currency)=3 AND CAST(currency AS TEXT) GLOB '[A-Z][A-Z][A-Z]'),
+ actor BLOB NOT NULL CHECK(typeof(actor)='blob' AND length(actor) BETWEEN 1 AND 256),
+ utc_ms INTEGER NOT NULL CHECK(typeof(utc_ms)='integer'),
+ operation BLOB NOT NULL CHECK(typeof(operation)='blob' AND length(operation) BETWEEN 1 AND 256),
+ PRIMARY KEY(installation_ref,revision),
+ UNIQUE(installation_ref,operation),
+ FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref)))sql",
+R"sql(CREATE TABLE subathon_manual_history(
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ day INTEGER NOT NULL CHECK(typeof(day)='integer'),
+ src BLOB NOT NULL CHECK(typeof(src)='blob' AND length(src) BETWEEN 1 AND 64),
+ dst BLOB NOT NULL CHECK(typeof(dst)='blob' AND length(dst) BETWEEN 1 AND 64 AND dst<>src),
+ revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>=1),
+ decimal BLOB CHECK(decimal IS NULL OR (typeof(decimal)='blob' AND length(decimal) BETWEEN 1 AND 512)),
+ actor BLOB NOT NULL CHECK(typeof(actor)='blob' AND length(actor) BETWEEN 1 AND 256),
+ utc_ms INTEGER NOT NULL CHECK(typeof(utc_ms)='integer'),
+ operation BLOB NOT NULL CHECK(typeof(operation)='blob' AND length(operation) BETWEEN 1 AND 256),
+ PRIMARY KEY(installation_ref,day,src,dst,revision),
+ UNIQUE(installation_ref,operation),
+ FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref)))sql",
+R"sql(CREATE TABLE subathon_history_days(
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ provider BLOB NOT NULL CHECK(typeof(provider)='blob' AND length(provider) BETWEEN 1 AND 256),
+ configuration BLOB NOT NULL CHECK(typeof(configuration)='blob' AND length(configuration) BETWEEN 1 AND 256),
+ requested_day INTEGER NOT NULL CHECK(typeof(requested_day)='integer'),
+ batch BLOB NOT NULL CHECK(typeof(batch)='blob' AND length(batch) BETWEEN 1 AND 532480),
+ PRIMARY KEY(installation_ref,provider,configuration,requested_day),
+ FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref)))sql"
+};
+constexpr V23SchemaObject v33_objects[]{
+    {"table", "subathon_reporting_currency", "subathon_reporting_currency", v33_statements[0]},
+    {"index", "sqlite_autoindex_subathon_reporting_currency_1", "subathon_reporting_currency", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_reporting_currency_2", "subathon_reporting_currency", std::nullopt},
+    {"table", "subathon_manual_history", "subathon_manual_history", v33_statements[1]},
+    {"index", "sqlite_autoindex_subathon_manual_history_1", "subathon_manual_history", std::nullopt},
+    {"index", "sqlite_autoindex_subathon_manual_history_2", "subathon_manual_history", std::nullopt},
+    {"table", "subathon_history_days", "subathon_history_days", v33_statements[2]},
+    {"index", "sqlite_autoindex_subathon_history_days_1", "subathon_history_days", std::nullopt},
+};
 // clang-format on
 #endif
 
@@ -524,9 +569,17 @@ std::array<V23SchemaObject, 380> v32_projection(const std::array<V23SchemaObject
     return projection;
 }
 
+std::array<V23SchemaObject, 388> v33_projection(const std::array<V23SchemaObject, 380> &p32) {
+    std::array<V23SchemaObject, 388> projection{};
+    const auto rest = std::ranges::copy(p32, projection.begin()).out;
+    std::ranges::copy(v33_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
 // The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a),
-// v28 (API-882), v29 (#963), v30 (#1470), v31 (#484) and v32 (#1262), placed by L2.
-// Limits and allowances sealed at N = 32 (#943 §4, §5, §8a and K17).
+// v28 (API-882), v29 (#963), v30 (#1470), v31 (#484), v32 (#1262) and v33 (#1574), placed by L2.
+// Limits and allowances sealed at N = 33 (#943 §4, §5, §8a and K17).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -537,6 +590,7 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p30 = v30_projection(p29);
     static const auto p31 = v31_projection(p30);
     static const auto p32 = v32_projection(p31);
+    static const auto p33 = v33_projection(p32);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -564,13 +618,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "0622d6c4314bb08520e90ba9e2fa50c8174af2e7ba532e61f25460d1703e4656"},
         {scene_v32_identity.version, scene_v32_identity.id, v32_statements, p32,
          scene_v32_identity.step_sha256_hex,
-         "a675b1d72398ef2d247e2b2f6b9b0a265588a97b5fe6a7c15ce1b034f200c807"}};
-    // K21: 12 inspection statements plus 39 DDL statements and 9 appends from v23.
-    // At v32 each inspection returns 415 rows and 443,415 value bytes.
-    // FS6: 4 + 3 + (184 + 32) + 6 statements, 2 extra rows and 23 extra bytes.
+         "a675b1d72398ef2d247e2b2f6b9b0a265588a97b5fe6a7c15ce1b034f200c807"},
+        {history_v33_identity.version, history_v33_identity.id, v33_statements, p33,
+         history_v33_identity.step_sha256_hex,
+         "2c708c6596d078e142520c0263628940373c7149762fdd8d24e0a3e835bd2bb5"}};
+    // K21: 12 inspection statements plus 42 DDL statements and 10 appends from v23.
+    // At v33 each inspection returns 424 rows and 450,384 value bytes.
+    // FS6: 4 + 3 + (187 + 33) + 6 statements, 2 extra rows and 23 extra bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{32, 55, 380, 3'783'363}, {60, 3'564, 830, 886'830}},
-                                          SuccessorAllowance{229, 8'804, 417, 443'438}};
+                                          {{33, 55, 388, 3'986'689}, {64, 3'564, 848, 900'768}},
+                                          SuccessorAllowance{233, 8'804, 426, 450'407}};
     return catalog;
 }
 #endif
