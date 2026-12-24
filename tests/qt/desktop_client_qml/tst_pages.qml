@@ -132,6 +132,7 @@ TestCase {
         verify(!entries().length && hidden("pageTitle", "menuTime"))
         signIn()
         compare(shown("pageTitle").text, "Timer")
+        shown("timerPanel")
     }
 
     // P03. What the server does not offer has no entry; the first one left is the start.
@@ -322,7 +323,7 @@ TestCase {
                 drawn = drawn.concat(seen.drawn)
             }
             compare(texts().filter(text => !drawn.includes(text) && !/^\d+:\d\d:\d\d$/.test(text)), [], page + ": every text was drawn")
-            stops()
+            verify(stops().length >= 9)
             for (const [width, height] of [[1080, 700], [940, 600]]) {
                 win.width = width
                 win.height = height
