@@ -26,6 +26,10 @@ Column {
         && connection.capabilities.includes("api.owner-setup.v1")
     readonly property string loginLabel: login?.labelId ?? ""
     readonly property bool signedIn: loginLabel === "login.signed_in"
+    // Signed in, the two strips are as wide as the main screen below and stand beside each
+    // other over its two columns: the second one is moved up by the height of the first.
+    readonly property bool abreast: signedIn && !twitchOffered && width >= 920
+    readonly property real stripWidth: Math.min(941, width)
     readonly property var codes: ownerSetup?.recoveryCodes ?? []
     readonly property bool codesPending: codes.length > 0
     // A completed setup is not offered again; sign-in follows.
@@ -42,7 +46,8 @@ Column {
     property string server: ""
 
     width: 460
-    spacing: 14
+    spacing: abreast ? -connectCard.height : 14
+    height: abreast ? Math.max(connectCard.height, cards.height) : implicitHeight
     Retranslation {}
 
     function connectServer() {
@@ -165,8 +170,10 @@ Column {
 
     OrbitCard {
         id: connectCard
-        width: Math.min(514, form.width)
+        width: form.abreast ? 500 : form.signedIn ? form.stripWidth : Math.min(514, form.width)
+        height: form.abreast && slim ? cards.height : implicitHeight
         anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: form.abreast ? (width - form.stripWidth) / 2 : 0
         slim: form.connected
         Heading {
             visible: !form.connected
@@ -218,8 +225,10 @@ Column {
         id: cards
         readonly property bool wide: form.width >= 760
         readonly property bool pair: signInCard.offered && setupCard.offered
-        readonly property real cardWidth: Math.min(514, columns > 1 ? (form.width - spacing) / 2 : form.width)
+        readonly property real cardWidth: form.signedIn ? form.stripWidth - (form.abreast ? 524 : 0)
+            : Math.min(514, columns > 1 ? (form.width - spacing) / 2 : form.width)
         anchors.horizontalCenter: parent.horizontalCenter
+        anchors.horizontalCenterOffset: form.abreast ? (form.stripWidth - width) / 2 : 0
         columns: wide && pair ? 2 : 1
         spacing: 14
 
@@ -229,6 +238,8 @@ Column {
                                                                    || form.loginLabel.length > 0)
             visible: offered
             width: cards.cardWidth
+            // Whole pixels, so that nothing below the strip stands between two of them.
+            height: form.signedIn ? Math.ceil(implicitHeight) : implicitHeight
             slim: form.signedIn
             rim: cards.wide ? 36 : 24
             Heading {

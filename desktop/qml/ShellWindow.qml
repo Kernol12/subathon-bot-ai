@@ -22,6 +22,10 @@ Window {
     readonly property color hairline: tone("#514568", "#d5c8f5")
     readonly property color accent: tone("#c7acff", "#673ad1")
     readonly property color secondary: tone("#c4badf", "#615780")
+    readonly property color rose: tone("#ffa0c6", "#b8357e")
+    // Two columns, the timer beside the milestones, once both fit.
+    readonly property bool wide: scroll.availableWidth >= 920
+    readonly property real pageWidth: Math.min(941, scroll.availableWidth)
     readonly property string statusLabel: access.statusLabel
 
     function tone(night, day) { return dark ? night : day }
@@ -67,17 +71,38 @@ Window {
             up = up.parent
         if (!up || !item.visible)
             return
-        mainCard.forceLayout()
-        panels.forceLayout()
+        arrange()
         const top = item.mapToItem(up, 0, 0).y - 24
         const bottom = top + item.height + 48
         const low = Math.min(view.contentY, top)
         view.contentY = Math.max(0, Math.min(top, Math.max(low, bottom - view.height)))
     }
 
-    // Follows the keyboard. A button under the pointer stays where it was pressed.
+    // Positions everything now; a Column otherwise waits for the next frame.
+    function arrange() {
+        for (const part of [setup, setupCard, timer, milestones, milestoneCard, dashboard, providers, providerCard, panels])
+            part.forceLayout()
+    }
+
+    // Page keys reach the text between the controls.
+    function turn(pages) {
+        const view = scroll.contentItem
+        view.contentY = Math.max(0, Math.min(view.contentY + pages * (view.height - 40), view.contentHeight - view.height))
+    }
+    Shortcut { sequences: [StandardKey.MoveToNextPage]; onActivated: window.turn(1) }
+    Shortcut { sequences: [StandardKey.MoveToPreviousPage]; onActivated: window.turn(-1) }
+
+    // What the full provider rows say about one connection; empty without current rows.
+    function connectionOf(provider) {
+        const rows = providerStatus?.rows ?? []
+        const from = rows.findIndex(row => !row.label && row.value === provider)
+        return from < 0 ? "" : rows.slice(from).find(row => row.label === "provider.connection").value
+    }
+
+    // Follows the keyboard from one Tab stop to the next. A button under the pointer stays
+    // where it was pressed.
     onActiveFocusItemChanged: {
-        if (activeFocusItem && activeFocusItem.visualFocus !== false)
+        if (activeFocusItem?.activeFocusOnTab && activeFocusItem.visualFocus !== false)
             reveal(activeFocusItem)
     }
 
@@ -127,7 +152,7 @@ Window {
                             rotation: -24
                             color: "transparent"
                             border.width: 2
-                            border.color: window.tone("#ffa0c6", "#b8357e")
+                            border.color: window.rose
                         }
                     }
                     Label {
@@ -196,11 +221,12 @@ Window {
                 onShow: item => window.reveal(item)
             }
             OrbitCard {
-                id: mainCard
-                visible: access.signedIn
-                width: parent.width
-                side: 20
-                rim: 24
+                id: setupCard
+                visible: access.signedIn && setup.offered
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                side: 24
+                rim: setup.open ? 28 : 14
                 GuidedSetup {
                     id: setup
                     width: parent.width
@@ -210,8 +236,8 @@ Window {
                     providerFacts: providers.hasFacts
                     guide: providers.guide
                     onShowGuide: {
-                        mainCard.forceLayout()
-                        panels.forceLayout()
+                        guide.begin()
+                        window.arrange()
                         const view = scroll.contentItem
                         view.contentY = guide.mapToItem(view.contentItem, 0, 0).y - panels.topPadding
                     }
@@ -225,22 +251,107 @@ Window {
                         model: timer.visible ? [] : setup.blockers
                         Label {
                             required property string modelData
+                            required property int index
                             width: setup.width
+                            font.bold: index === 0
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap
+                            font.pixelSize: 16
                             text: qsTrId(modelData)
                         }
                     }
                 }
+            }
+            Grid {
+                id: dashboard
+                visible: access.signedIn
+                anchors.horizontalCenter: parent.horizontalCenter
+                columns: window.wide && timer.visible && milestoneCard.visible ? 2 : 1
+                columnSpacing: 24
+                rowSpacing: 14
+                horizontalItemAlignment: Grid.AlignHCenter
                 TimerView {
                     id: timer
+                    width: Math.min(500, window.pageWidth)
+                    // Small enough that the ring and its actions fit below the strips.
+                    dialSize: Math.max(window.wide ? 300 : 240, Math.min(460, window.height - 350))
+                    dark: window.dark
+                    rose: window.rose
                     blockerIds: visible ? setup.blockers : []
                     model: window.timerView
                 }
-                MilestoneView {
-                    width: parent.width
-                    model: window.milestoneView
+                OrbitCard {
+                    id: milestoneCard
+                    visible: milestones.offered || providers.hasFacts
+                    width: window.wide ? window.pageWidth - 524 : window.pageWidth
+                    side: window.wide ? 36 : 24
+                    rim: 28
+                    MilestoneView {
+                        id: milestones
+                        width: parent.width
+                        rose: window.rose
+                        track: window.tone("#483963", "#ece4ff")
+                        model: window.milestoneView
+                    }
+                    Rectangle {
+                        visible: milestones.offered && providers.hasFacts
+                        width: parent.width
+                        height: 1
+                        color: palette.mid
+                    }
+                    Column {
+                        id: connections
+                        objectName: "connectionSummary"
+                        visible: providers.hasFacts
+                        width: parent.width
+                        spacing: 12
+                        Label {
+                            text: qsTrId("guided.services")
+                            font.pixelSize: 13
+                            font.bold: true
+                            font.capitalization: Font.AllUppercase
+                            font.letterSpacing: 1.6
+                        }
+                        Repeater {
+                            model: ["provider.twitch", "provider.streamelements"]
+                            Row {
+                                id: service
+                                required property string modelData
+                                readonly property string health: window.connectionOf(modelData)
+                                spacing: 10
+                                Label {
+                                    width: connections.width * 0.45
+                                    text: qsTrId(service.modelData)
+                                    font.pixelSize: 16
+                                }
+                                Rectangle {
+                                    y: 7
+                                    width: 8
+                                    height: 8
+                                    radius: 4
+                                    color: reading.color
+                                }
+                                Label {
+                                    id: reading
+                                    width: connections.width * 0.55 - 28
+                                    wrapMode: Text.Wrap
+                                    text: service.health ? qsTrId(service.health) : ""
+                                    font.pixelSize: 16
+                                    color: service.health === "connection.status.connected" ? palette.link
+                                                                                            : palette.windowText
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+            OrbitCard {
+                id: providerCard
+                visible: access.signedIn && providers.offered
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                side: 24
+                rim: 28
                 ProviderView {
                     width: parent.width
                     id: providers

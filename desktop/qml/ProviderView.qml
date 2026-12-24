@@ -8,17 +8,20 @@ Column {
     readonly property Item guide: steps.active ? steps.item : null
     required property var status
     readonly property bool hasFacts: (status?.rows.length ?? 0) > 0
-    visible: hasFacts || !!status?.statusId || !!status?.showSteps
+    readonly property bool offered: hasFacts || !!status?.statusId || !!status?.showSteps
+    visible: offered
     spacing: 8
 
     component Caption: Label {
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
+        font.pixelSize: 14
     }
 
     Caption {
         width: panel.width
         visible: !!panel.status?.statusId
+        font.pixelSize: 16
         text: visible ? qsTrId(panel.status.statusId) : ""
     }
     Repeater {
@@ -37,7 +40,7 @@ Column {
             Caption {
                 width: fact.heading ? panel.width : (panel.width - fact.spacing) * 0.52
                 font.bold: fact.heading
-                font.pixelSize: fact.heading ? 20 : Qt.application.font.pixelSize
+                font.pixelSize: fact.heading ? 20 : 14
                 topPadding: fact.heading ? 12 : 0
                 text: fact.modelData.literal ?? qsTrId(fact.modelData.value)
             }
