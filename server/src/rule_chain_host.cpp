@@ -2309,9 +2309,12 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
     return read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<HeldItem> out;
         MarkerRead marker(s);
-        for (const auto &listed : store::unreviewed_roots(s, st.installation))
+        std::set<std::string> roots;
+        for (const auto &listed : store::unreviewed_roots(s, st.installation)) {
             if (auto item = chain_item(st, s, {st.installation, listed.root}, marker))
                 out.push_back(std::move(*item));
+            roots.insert(listed.root);
+        }
         if (!st.ports.actions.undispatched(s)) // [78]: dispatch is held.
             out.push_back({std::nullopt,
                            std::nullopt,
@@ -2323,6 +2326,8 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
                            ChainRefusal::none});
         for (Pending pending(st.ports.arrivals, s); pending.next();) {
             const auto &arrival = pending.current();
+            if (roots.contains(arrival.root_ref)) // Classified above. No second read (#1611).
+                continue;
             const auto first = read_rows(s, {st.installation, arrival.root_ref});
             if (!first || first->root || !first->attempts.empty() ||
                 store::receipt_has_operation(s, arrival.receipt))
