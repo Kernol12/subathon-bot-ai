@@ -3,6 +3,7 @@
 #include "sqlite_migration_inspection.hpp"
 #include "sqlite_rate_override_codec.hpp"
 #include <QDate>
+#include <QRegularExpression>
 #include <algorithm>
 #include <concepts>
 #include <tuple>
@@ -24,7 +25,8 @@ template <class T, class U>
 concept As = std::same_as<std::remove_const_t<T>, U>;
 template <class T>
 concept Scalar = std::integral<T> || std::is_enum_v<T>;
-template <Scalar T> constexpr int width = std::is_enum_v<T> ? 1 : sizeof(T);
+// An enum, a flag and a family tag take one byte on every platform.
+template <Scalar T> constexpr int width = std::is_enum_v<T> || As<T, bool> ? 1 : sizeof(T);
 
 bool engage(auto &value, bool set) {
     if constexpr (requires { value.emplace(); })
@@ -209,6 +211,20 @@ bool can_save(const Decision &d) {
            (form == attempt && !reasoned && d.attempt);
 }
 
+// §3, bit 4: the form that frankfurter_rates.cpp leaves unresolved without a time of receipt. The
+// day has to exist in 20YY. The schedule finds the century and only then compares the weekday.
+bool short_year_date(const std::string &text) {
+    static const QRegularExpression form(
+        "\\A(?:Sun|Mon|Tues|Wednes|Thurs|Fri|Satur)day, "
+        "(\\d\\d)-(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-(\\d\\d) "
+        "(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d|23:59:60) GMT\\z");
+    const auto match = form.match(QString::fromLatin1(text));
+    const auto month =
+        QStringLiteral("JanFebMarAprMayJunJulAugSepOctNovDec").indexOf(match.captured(2));
+    return match.hasMatch() && QDate::isValid(2000 + match.captured(3).toInt(), int(month) / 3 + 1,
+                                              match.captured(1).toInt());
+}
+
 // §4, the rules that join fields. The Writer has accepted each value.
 void check(const State &s) {
     const auto attempt = [&s](std::optional<Number> n) { need(!n || (*n > 0 && *n <= s.issued)); };
@@ -226,7 +242,7 @@ void check(const State &s) {
     need(s.fetch_threshold >= 0 && s.publication_threshold >= 0 && lasts(s.unanchored) &&
          lasts(s.retry));
     need(!waits.relative || waits.relative->value.ms >= 0);
-    need(!waits.unreadable || waits.unreadable->value.ms >= 0);
+    need(!waits.unreadable || waits.unreadable->value.ms >= 3'600'000); // One attempt per hour.
 
     need(s.anchor.has_value() == s.next.has_value());
     // The unsigned difference is exact even where a signed one would overflow.
@@ -249,11 +265,7 @@ void check(const State &s) {
              waits.absolute_utc, waits.unreadable, waits.embargo, waits.unresolved_date,
              &s.last_work.decision, s.last_intent ? &s.last_intent->decision : nullptr);
     need(!s.rebase || !s.rebase->observations.empty());
-    if (waits.unresolved_date) {
-        const auto &date = waits.unresolved_date->value;
-        need(date.front() != ' ' && date.back() != ' ' &&
-             std::ranges::all_of(date, [](char c) { return c >= ' ' && c <= '~'; }));
-    }
+    need(!waits.unresolved_date || short_year_date(waits.unresolved_date->value));
 
     const auto is = [&s](auto... any) { return ((s.status == any) || ...); };
     need((s.history == History::succeeded) == s.success.has_value());
