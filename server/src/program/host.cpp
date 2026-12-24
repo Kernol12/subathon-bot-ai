@@ -10,6 +10,7 @@
 #include "logout_route.hpp"
 #include "milestone_read.hpp"
 #include "overlay_console.hpp"
+#include "overlay_links.hpp"
 #include "overlay_transport.hpp"
 #include "protected_post.hpp"
 #include "public_reply.hpp"
@@ -59,8 +60,8 @@ constexpr std::string_view trial_target = "/api/v1/setup/trial";
 constexpr std::string_view provider_capability = "api.provider-status.v1";
 constexpr std::string_view provider_target = "/api/v1/providers/status";
 // All GETs precede POSTs on the transport. The timer dispatcher retains local indices 0–2.
-constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3, start_index = 4,
-                        pause_index = 5, trial_index = 6;
+constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
+                        overlay_links_index = 4, start_index = 5, pause_index = 6, trial_index = 7;
 constexpr std::string_view timer_state_target = "/api/v1/timer";
 constexpr std::string_view timer_start_target = "/api/v1/timer/start";
 constexpr std::string_view timer_pause_target = "/api/v1/timer/manual-pause";
@@ -138,6 +139,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     sp::Policy *policy = nullptr;
     sp::Pin pin;
     std::optional<logout_route::Dispatcher> logout;
+    std::optional<overlay_links::Dispatcher> link_routes;
 
     ah::OwnedReply diagnostic(ah::CommandView) override { return {}; }
     void execute(ah::CommandHandle handle, ah::CommandView view) override;
@@ -283,6 +285,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
                 protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
         return logout->execute(std::move(handle), view);
     }
+    if (link_routes && link_routes->handles(view))
+        return link_routes->execute(std::move(handle), view);
     std::optional<protected_route::Command> command;
     std::vector<std::byte> body;
     if (auto input = protected_post::decode_input(view.bytes)) {
@@ -584,8 +588,9 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
 
     std::vector<std::string_view> enabled;
     if (d.edge)
-        enabled = {progress_capability, tl::capability,   owner_setup_capability, login_capability,
-                   setup_capability,    trial_capability, provider_capability};
+        enabled = {progress_capability, tl::capability,           owner_setup_capability,
+                   login_capability,    setup_capability,         trial_capability,
+                   provider_capability, overlay_links::capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -612,18 +617,24 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         composition.base.commands = {{std::string(timer_state_target), false},
                                      {std::string(progress_target), false},
                                      {std::string(setup_target), false},
-                                     {std::string(provider_target), false}};
+                                     {std::string(provider_target), false},
+                                     {std::string(overlay_links::state_target), false}};
         composition.posts = {{std::string(timer_start_target), false, nullptr},
                              {std::string(timer_pause_target), false, nullptr},
                              {std::string(trial_target), false, check_trial}};
         const auto logout_index =
             static_cast<std::uint32_t>(composition.base.commands.size() + composition.posts.size());
         composition.posts.push_back(logout_route::route());
+        const overlay_links::Routes link_routes{overlay_links_index, logout_index + 1,
+                                                logout_index + 2};
+        for (const auto target : {overlay_links::issue_target, overlay_links::revoke_target})
+            composition.posts.push_back({std::string(target), false, overlay_links::check_body});
 
         session_access::Composition access;
         access.registry = d.edge->registry;
         access.facts = d.edge->facts;
-        access.publish = [&i, logout_index](session_ingress::Binding &b, const sp::Facts &f) {
+        access.publish = [&i, logout_index, link_routes](session_ingress::Binding &b,
+                                                         const sp::Facts &f) {
             const sh::BindingIdentities ids{f.foundation, f.native_abi, f.forwarding_grammar};
             const auto pin =
                 sh::publish(*i.policy, &b, f, ids, {{ids.foundation}, {ids.abi}, {ids.grammar}},
@@ -637,6 +648,24 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
                                                             session_store});
+                i.timer->link_routes.emplace(
+                    link_routes,
+                    overlay_links::Ports{
+                        i.grants.get(), f.origin == i.deployment.origin ? f.origin : std::string{},
+                        [&i, pin] { return i.policy->is_current(pin); },
+                        [&i, pin](SqliteWorkContext &context, const SqliteWorkSession &session,
+                                  const SessionLookupRequest &lookup,
+                                  const milestone::Permission &act) {
+                            const auto now = i.clock->bind(context);
+                            SqliteAccountSessionUnit accounts(session, fresh_scope());
+                            return milestone::authorize(
+                                i.policy->is_current(pin), lookup, accounts, *now,
+                                [&](const auto &actor) {
+                                    const auto access = setup_owner(session, actor);
+                                    return access == milestone::Access::permit ? act(actor)
+                                                                               : access;
+                                });
+                        }});
             }
             return pin;
         };
