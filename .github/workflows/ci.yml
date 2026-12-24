@@ -721,6 +721,7 @@ jobs:
           -DSUBATHON_BUILD_CONFIG_1417_TESTS=ON
           -DSUBATHON_BUILD_API_009A_2A_TESTS=ON
           -DSUBATHON_BUILD_MANAGEMENT_1573_TESTS=ON
+          -DSUBATHON_BUILD_REVIEW_1681_TESTS=ON
           -DSUBATHON_BUILD_API_009A_4A_TESTS=ON
           -DSUBATHON_BUILD_API_013_DEC_TESTS=ON
           -DSUBATHON_BUILD_API_013_REG_TESTS=ON
@@ -1212,6 +1213,8 @@ jobs:
           PYTHON
       - name: Run Twitch management owner check acceptance (#1573)
         run: ctest --preset sqlite-reference-capture-debug -L '^management-1573$' --output-on-failure --no-tests=error
+      - name: Run owner review service acceptance (#1681)
+        run: ctest --preset sqlite-reference-capture-debug -L '^review-1681$' --output-on-failure --no-tests=error
       - name: Run and verify durable contribution handover
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-4a$' --no-tests=error \

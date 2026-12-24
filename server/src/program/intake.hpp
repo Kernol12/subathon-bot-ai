@@ -333,6 +333,10 @@ class Intake final {
     void drive(Completion);
     void stop(Drained);
     IntakeResult status() const;
+    // The started rule host between turns (#1681). Null before its start and while a turn, a
+    // delivery, a stop or an unavailable clock is in the way. Connects nothing and starts nothing.
+    // Valid only within the caller's own turn.
+    [[nodiscard]] RulePorts *idle_rules() const;
     // The callback destination for owned EventSub deliveries on Qt.
     void receive(connector_intake::Selection, connector_intake::Item, core::ReceiptArrival,
                  Completion);
