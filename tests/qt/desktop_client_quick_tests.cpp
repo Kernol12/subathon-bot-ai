@@ -6,6 +6,7 @@
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_provider_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
+#include <QAccessible>
 #include <QClipboard>
 #include <QGuiApplication>
 
@@ -15,14 +16,22 @@
 #include "subathon/desktop/language_model.hpp"
 #include "subathon/desktop/owner_setup_model.hpp"
 
+#include <QDir>
+#include <QFileInfo>
+#include <QHash>
+#include <QImage>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlEngine>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtQml/qqmlextensionplugin.h>
 #include <QtQuickTest>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 
 Q_IMPORT_QML_PLUGIN(Subathon_DesktopPlugin)
@@ -146,9 +155,10 @@ class TimerScenario final : public QObject {
 };
 
 // Load the real shell through DesktopApplication. Only its network ports are scripted.
-class MilestoneScenario final : public QObject {
+class MilestoneScenario : public QObject {
     Q_OBJECT
 
+  protected:
     struct Server : test::FakeServer,
                     test::ProgressPeer,
                     test::ProviderPeer,
@@ -267,6 +277,202 @@ class MilestoneScenario final : public QObject {
     }
 };
 
+// #1601: the shipped window from launch to sign-in. The shell is loaded without a connection,
+// every answer is scripted, and the window is judged by the pixels it really draws.
+class OrbitScenario final : public MilestoneScenario {
+    Q_OBJECT
+    Q_PROPERTY(QString postName MEMBER postName_)
+    Q_PROPERTY(QString postStatus MEMBER postStatus_)
+    Q_PROPERTY(QString postProblems MEMBER postProblems_)
+    Q_PROPERTY(QQuickItem *codeField MEMBER codeField_)
+    Q_PROPERTY(bool codeMaskedOnPost MEMBER codeMaskedOnPost_)
+
+  public:
+    Q_INVOKABLE QObject *launch(const QStringList &capabilities) {
+        codeField_ = nullptr;
+        shell = std::make_unique<Shell>();
+        serve(capabilities);
+        script("login", 200);
+        script("owner-setup", 200);
+        wire().onPost = [this] { observePost(); };
+        if (!shell->desktop.loadShell(shell->engine))
+            return nullptr;
+        QQmlEngine::setObjectOwnership(window(), QQmlEngine::CppOwnership);
+        return window();
+    }
+
+    Q_INVOKABLE void serve(const QStringList &capabilities) {
+        wire().replies = {test::negotiatedWith(capabilities)};
+    }
+    // Every later answer of one route; status 0 is a transport failure.
+    Q_INVOKABLE void script(const QString &route, int status) {
+        static const QHash<int, const char *> failures{{400, "failure-invalid-json.json"},
+                                                       {403, "login-refused.json"},
+                                                       {409, "failure-incompatible-version.json"},
+                                                       {422, "failure-unsupported-capability.json"},
+                                                       {503, "owner-setup-refused.json"}};
+        const bool login = route == u"login";
+        auto &answers = login                     ? wire().loginReplies
+                        : route == u"owner-setup" ? wire().setupReplies
+                                                  : wire().replies;
+        answers.clear();
+        if (status == 200)
+            answers = {login ? test::loginSuccess() : test::setupSuccess()};
+        else if (status != 0)
+            answers = {test::reply(status, test::compactExample(failures.value(status)),
+                                   "application/json",
+                                   {"X-Subathon-Upgrade: compatible-client-or-server"})};
+    }
+    Q_INVOKABLE int posts(const QString &route = {}) const {
+        const auto &calls = wire().calls;
+        return static_cast<int>(std::count_if(calls.begin(), calls.end(), [&](const auto &call) {
+            return route.isEmpty() || call.path == u"/api/v1/" + route;
+        }));
+    }
+    // Compares the last setup body without printing it.
+    Q_INVOKABLE bool setupSent(const QString &code, const QString &name,
+                               const QString &secret) const {
+        const auto &calls = wire().calls;
+        return !calls.isEmpty() &&
+               QJsonDocument::fromJson(calls.last().body).object() ==
+                   QJsonObject{{"setup_code", code}, {"username", name}, {"password", secret}};
+    }
+    Q_INVOKABLE void nextAttempt() { shell->reconnect.advance(std::chrono::seconds(2)); }
+    Q_INVOKABLE void expireSession() { shell->desktop.login()->invalidateSession(); }
+    Q_INVOKABLE void setClipboard(const QString &text) {
+        QGuiApplication::clipboard()->setText(text);
+    }
+
+    Q_INVOKABLE QString nameOf(QQuickItem *item) const {
+        auto *face = QAccessible::queryAccessibleInterface(item);
+        return face ? face->text(QAccessible::Name) : QString();
+    }
+    Q_INVOKABLE bool inView(QQuickItem *item) const {
+        return visibleRect(item).adjusted(-1, -1, 1, 1).contains(sceneRect(item));
+    }
+    // The colour most pixels of the item have: what its text stands on.
+    Q_INVOKABLE QColor surface(QQuickItem *item) { return surfaceIn(window()->grabWindow(), item); }
+    // Pixels of `color` in the narrow frame around the item, where a focus mark is drawn.
+    Q_INVOKABLE int framePixels(QQuickItem *item, const QColor &color) {
+        const auto image = window()->grabWindow();
+        const auto outer = sceneRect(item).toAlignedRect().adjusted(-5, -5, 5, 5);
+        const auto inner = outer.adjusted(8, 8, -8, -8);
+        int found = 0;
+        for (int y = outer.top(); y <= outer.bottom(); ++y)
+            for (int x = outer.left(); x <= outer.right(); ++x)
+                found += !inner.contains(x, y) && image.valid(x, y) &&
+                         image.pixelColor(x, y).rgb() == color.rgb();
+        return found;
+    }
+    // Lists text below 4.5:1, faded or cut off sideways. Names a field, never what it holds.
+    Q_INVOKABLE QString problems(QQuickItem *root) {
+        QStringList found;
+        inspect(root, window()->grabWindow(), found);
+        return found.join('\n');
+    }
+
+    // Review pictures: only on request, offscreen, into a fresh evidence folder.
+    Q_INVOKABLE bool capture(const QString &name) {
+        const auto folder = qEnvironmentVariable("ORBIT_CAPTURE_DIR");
+        if (folder.isEmpty())
+            return true;
+        static const QRegularExpression plain("^[a-z0-9-]+$");
+        const auto path = QDir(folder).filePath(name + ".png");
+        if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
+            !folder.contains("/build/evidence/1601/") || !plain.match(name).hasMatch() ||
+            QFileInfo::exists(path))
+            return false;
+        const auto image = window()->grabWindow();
+        return image.size() == window()->size() && image.save(path, "PNG");
+    }
+
+  private:
+    test::FakeServer &wire() const { return shell->server; }
+    QQuickWindow *window() const {
+        return qobject_cast<QQuickWindow *>(shell->engine.rootObjects().value(0));
+    }
+    // Runs while a request is out, the only time the window shows Connecting.
+    void observePost() {
+        postStatus_ = window()->property("statusLabel").toString();
+        if (codeField_)
+            codeMaskedOnPost_ = codeField_->property("echoMode").toInt() == 2; // Password
+        if (postName_.isEmpty())
+            return;
+        postProblems_ = problems(window()->contentItem());
+        if (!capture(std::exchange(postName_, {})))
+            postProblems_ += "picture not saved";
+    }
+
+    static QRectF sceneRect(const QQuickItem *item) {
+        return item->mapRectToScene({0, 0, item->width(), item->height()});
+    }
+    QRectF visibleRect(const QQuickItem *item) const {
+        auto rect = sceneRect(item).intersected(QRectF({0, 0}, QSizeF(window()->size())));
+        for (auto *up = item->parentItem(); up; up = up->parentItem())
+            if (up->clip())
+                rect = rect.intersected(sceneRect(up));
+        return rect;
+    }
+    QColor surfaceIn(const QImage &image, const QQuickItem *item) const {
+        const auto area = visibleRect(item).toRect().intersected(image.rect());
+        QHash<QRgb, int> counts;
+        QRgb most = 0;
+        for (int y = area.top(); y <= area.bottom(); ++y)
+            for (int x = area.left(); x <= area.right(); ++x) {
+                const auto pixel = image.pixelColor(x, y).rgb();
+                if (++counts[pixel] > counts.value(most))
+                    most = pixel;
+            }
+        return QColor(most);
+    }
+    // Relative luminance and contrast ratio of WCAG 2.
+    static double luminance(const QColor &color) {
+        const auto linear = [](double c) {
+            return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(color.redF()) + 0.7152 * linear(color.greenF()) +
+               0.0722 * linear(color.blueF());
+    }
+    static double contrast(const QColor &a, const QColor &b) {
+        const auto [low, high] = std::minmax({luminance(a), luminance(b)});
+        return (high + 0.05) / (low + 0.05);
+    }
+    void inspect(QQuickItem *item, const QImage &image, QStringList &found) const {
+        if (!item->isVisible())
+            return;
+        const bool label = item->inherits("QQuickText");
+        const bool field = item->inherits("QQuickTextInput") || item->inherits("QQuickTextEdit");
+        const auto text = item->property("text").toString();
+        const auto seen = visibleRect(item);
+        if ((label || field) && !text.isEmpty() && seen.width() >= 2 && seen.height() >= 6) {
+            const auto color = [item](const char *name) {
+                return item->property(name).value<QColor>();
+            };
+            const auto id = label ? text : "field " + item->objectName();
+            double alpha = color("color").alphaF();
+            for (auto *up = item; up; up = up->parentItem())
+                alpha *= up->opacity();
+            if (alpha < 1 || contrast(color("color"), surfaceIn(image, item)) < 4.5)
+                found << "contrast: " + id;
+            if (field && contrast(color("selectedTextColor"), color("selectionColor")) < 4.5)
+                found << "selection contrast: " + id;
+            const auto box = sceneRect(item);
+            if (box.left() < 0 || box.right() > window()->width() + 1 ||
+                (label && (item->property("truncated").toBool() ||
+                           item->property("contentWidth").toDouble() > item->width() + 1)))
+                found << "cut off: " + id;
+        }
+        for (auto *child : item->childItems())
+            inspect(child, image, found);
+    }
+
+    QString postName_;
+    QString postStatus_;
+    QString postProblems_;
+    QQuickItem *codeField_ = nullptr;
+    bool codeMaskedOnPost_ = false;
+};
+
 // Supplies the application models as context properties: languageModel (detected en_US,
 // nothing saved), appearanceModel (system light) and connectionModel, whose fake server answers
 // negotiated-empty.json (A01). Models are created after the application exists.
@@ -282,6 +488,7 @@ class DesktopQuickSetup : public QObject {
             server_, QStringList{}, RetryPolicy{std::chrono::milliseconds(1000), 2}, clock_);
         timerScenario_ = std::make_unique<TimerScenario>();
         engine->rootContext()->setContextProperty("milestoneScenario", &milestoneScenario_);
+        engine->rootContext()->setContextProperty("orbit", &orbit_);
         engine->rootContext()->setContextProperty("timerScenario", timerScenario_.get());
         engine->rootContext()->setContextProperty("loginFixture", &loginFixture_);
         engine->rootContext()->setContextProperty("languageModel", language_.get());
@@ -299,6 +506,7 @@ class DesktopQuickSetup : public QObject {
     test::FakeServer server_;
     test::FakeClock clock_;
     MilestoneScenario milestoneScenario_;
+    OrbitScenario orbit_;
     LoginFixture loginFixture_;
     std::unique_ptr<TimerScenario> timerScenario_;
     std::unique_ptr<LanguageModel> language_;
