@@ -141,11 +141,17 @@ class RulePorts final {
                              reviewed_credit::Reviewer *);
     struct State;
     struct Deciding;
-    // The one evaluation of preview and decision on a borrowed session. Empty for a malformed
-    // request. With a Deciding it answers a used key before any selection.
+    // The one evaluation of preview, decision and both checks of an attempt on a borrowed session.
+    // Empty for a malformed request. With a Deciding it answers a used key before any selection.
     using Evaluation = std::function<reviewed_credit::Preview(const SqliteWorkSession &)>;
     Evaluation evaluation(const reviewed_credit::Request &, const SessionLookupRequest &,
                           reviewed_credit::Reviewer *, Deciding * = nullptr);
+    // The Resume of one unit, or without `asked` the lookup of the open one.
+    reviewed_credit::ResumeReply recover(const ApplicationPrincipalBinding &,
+                                         reviewed_credit::Selector, const SessionLookupRequest &,
+                                         reviewed_credit::Reviewer *,
+                                         const reviewed_credit::ResumeRequest *asked = nullptr);
+    void reached(TrialInputs::Step, const SqliteWorkSession * = nullptr) const;
     std::unique_ptr<State> state_;
 };
 
