@@ -89,7 +89,7 @@ inline core::PermissionEditableState graph(bool allow_b, bool allow_inspect = tr
 
 class Clock final : public CurrentSessionClock {
   public:
-    std::optional<qint64> now{301000};
+    std::optional<qint64> now{300999};
 
     SessionClockResolution sample_current() override {
         if (!now)

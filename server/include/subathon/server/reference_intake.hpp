@@ -64,7 +64,7 @@ struct ReferencePreparedWork {
 // atomicity: earlier acknowledged units remain durable on later failure.
 // initialize: actual same-session freshly resolved stored owner_session, trusted
 // CurrentSessionClock and complete current graph owner/access.manage USE required;
-// initialization forces require_fresh=true at actual session read (age<=300000ms);
+// initialization forces require_fresh=true at actual session read (0<=age<300000ms);
 // snapshot forces require_fresh=false, still checking live session/expiry/revocation.
 // never trust raw account/owner boolean. Complete config/registry must be supported.
 // fresh empty state namespace ONLY, no existing-head reset even identical startup.

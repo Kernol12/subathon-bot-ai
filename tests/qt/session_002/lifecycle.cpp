@@ -97,7 +97,7 @@ class LifecycleTests final : public QObject {
                     SqliteAccountSessionUnit u(s, {});
                     result = resolve_current_account_session({"I", h.d1}, true, u, *h.exec);
                 });
-                if (t == 301001)
+                if (t >= 301000)
                     QVERIFY(std::get_if<SessionFailure>(&result) &&
                             std::get<SessionFailure>(result) ==
                                 SessionFailure::fresh_authentication_required);

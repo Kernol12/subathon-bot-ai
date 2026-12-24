@@ -21,6 +21,27 @@ WHERE a.subject_id=o.contribution_id AND u.pass_document IS NOT NULL AND e.reque
                SqlRows{{4, 0, QByteArray("add"), QByteArray("1"), QByteArray("sub"),
                         QByteArray("main"), 5000}};
 }
+// #1624: `n` cheers in one server run, each with its own receipt, original claim, rule pass and
+// applied 5,000 ms. Fixed time, so the timer holds exactly the sum.
+bool creditedEach(Credit &c, int n) {
+    for (const auto *table :
+         {"subathon_receipts", "subathon_contributions", "subathon_app_operations",
+          "subathon_app_claims", "subathon_rule_chain_units", "subathon_app_effects"})
+        if (c.r.count(table) != n)
+            return false;
+    return c.follows(80000 + 5000 * n) && !c.r.count("subathon_app_jobs") &&
+           c.r.inspect(
+               R"(SELECT count(*),count(DISTINCT i.receipt_id),count(DISTINCT a.subject_id),count(DISTINCT u.root_ref)
+FROM subathon_rule_intake i JOIN subathon_app_operations o USING(receipt_id,contribution_id)
+JOIN subathon_app_claims a USING(operation_scope,operation_ref,subject_kind)
+JOIN subathon_rule_chain_units u USING(operation_scope,operation_ref,receipt_id)
+JOIN subathon_app_effects e USING(operation_scope,operation_ref,plan_ref,plan_revision)
+JOIN subathon_plan_requests q ON q.plan_ref=e.plan_ref AND q.revision=e.plan_revision AND q.ordinal=e.request_ordinal
+JOIN subathon_app_components p USING(operation_scope,operation_ref,request_ordinal)
+WHERE i.phase=4 AND o.operation_kind=0 AND o.subject_kind=0 AND a.subject_id=o.contribution_id
+AND u.pass_document IS NOT NULL AND q.rule_ref=X'737562' AND q.target_ref=X'6D61696E'
+AND e.requested_units=5000 AND p.component_kind=0 AND p.units=5000)") == SqlRows{{n, n, n, n}};
+}
 } // namespace
 class CreditTests final : public QObject {
     Q_OBJECT
@@ -166,6 +187,38 @@ class CreditTests final : public QObject {
             c.reopen();
             c.enter();
             QVERIFY(c.turn(Outcome::idle) && credited(c));
+        });
+    }
+    // #1624 (a) and (d): the limits of the server program (writer_profile.hpp) and the default
+    // ChainStoreLimits, whose 64 places a finished event must free. One host, never restarted.
+    void C10c_more_cheers_than_places() {
+        row([] {
+            constexpr StorageLimits production{136, 4096, 65536, 33554432, 8192, 33554432};
+            constexpr int cheers = 65;
+            Credit c(fileFor(), true, production);
+            Cheer lane(c, true);
+            attempt::Generic g(c);
+            for (int i = 1; i <= cheers; ++i) {
+                lane.ready(i, 250);
+                const auto turn = g.host.step();
+                if (turn.outcome != Outcome::committed || !creditedEach(c, i))
+                    QFAIL(qPrintable(
+                        QString("cheer %1: turn outcome %2, %3 credits, %4 effects, main %5 ms")
+                            .arg(i)
+                            .arg(turn.outcome == Outcome::held ? "held"
+                                                               : QString::number(int(turn.outcome)))
+                            .arg(c.r.count("subathon_app_operations"))
+                            .arg(c.r.count("subathon_app_effects"))
+                            .arg(c.head().timer.main_remaining_ms)));
+            }
+            QVERIFY(g.host.step().outcome == Outcome::idle && g.host.open_chains().empty());
+            // (d) The first cheer again, after its chain has left the list.
+            const auto token = c.head().token;
+            const auto effects = c.r.inspect("SELECT * FROM subathon_app_effects");
+            QCOMPARE(lane.receive(1, 250), ci::IntakeStatus::exact_replay);
+            QVERIFY(g.host.step().outcome == Outcome::idle && g.host.open_chains().empty());
+            QVERIFY(c.head().token == token && creditedEach(c, cheers));
+            QCOMPARE(c.r.inspect("SELECT * FROM subathon_app_effects"), effects);
         });
     }
     void C10b_revoked_grant() {

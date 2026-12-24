@@ -337,7 +337,8 @@ bool ended(const store::StoredChain &stored) {
 // its pass unit or a cancellation, no attempt is open and every group of its source units has
 // an occurrence row. Unknown groups are not terminal. The group owner is read last, and only
 // for a chain that is not stopped (memory_stop(), V1026b2-17).
-bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
+// `staged` gives the owner's answer: next_work() has read it already, the overload below asks.
+template <class Staged> bool terminal(const store::StoredChain &stored, Staged staged) {
     if (ended(stored))
         return true;
     if (!stored.root || has_open_attempt(stored))
@@ -353,7 +354,7 @@ bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::Sto
         if (!passed && !cancelled)
             return false;
     }
-    const auto groups = staged_groups(owner, s, stored);
+    const auto &groups = staged();
     if (!groups)
         return false;
     for (const auto &[unit, list] : *groups)
@@ -363,6 +364,9 @@ bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::Sto
                 }))
                 return false;
     return true;
+}
+bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
+    return terminal(stored, [&] { return staged_groups(owner, s, stored); });
 }
 
 // ---- Bound requests: the catalog of permission-rules-v1 (rule_action_authority.hpp, #1113). ----
@@ -1590,7 +1594,8 @@ class Pending {
 
 // The next unit of work in §6 restart order, read on a rolled-back session: per open chain,
 // released or skipped groups by rank after their source unit, then pending passes by ordinal;
-// then pending intakes that are VerifiedNew.
+// then pending intakes that are VerifiedNew. `finished` gets the open chains that are terminal
+// (§6 step 3), also under a restore marker. step() drops them once this read has succeeded (#1624).
 struct NextWork {
     enum class Kind { none, release, pass, first, conflict } kind = Kind::none;
     std::string root;
@@ -1600,7 +1605,8 @@ struct NextWork {
     std::optional<RootCapture> capture;
 };
 
-NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
+NextWork next_work(host::HostState &st, const SqliteWorkSession &s,
+                   std::vector<std::string> &finished) {
     for (auto &[root, oc] : st.chains) {
         if (oc.conflict || oc.unavailable || oc.capacity)
             continue; // next_work_hold's first two reasons, checked before any read.
@@ -1625,6 +1631,10 @@ NextWork next_work(host::HostState &st, const SqliteWorkSession &s) {
                 });
                 return {NextWork::Kind::release, root, anchor->event.binding, unit.unit, {}, {}};
             }
+        }
+        if (terminal(stored, [&]() -> const auto & { return groups; })) {
+            finished.push_back(root);
+            continue;
         }
         if (st.marker_hold) // §6 step 2: generation waits for the clearance (C19).
             continue;
@@ -1873,11 +1883,16 @@ Turn RuleChainHost::step() {
         return {TurnOutcome::stopped, {}, {}};
     if (st.redispatch && !st.marker_hold && !dispatch_queued(st))
         return {TurnOutcome::stopped, {}, {}};
-    auto work = read_work(st.writer, [&](const SqliteWorkSession &s) { return next_work(st, s); });
+    std::vector<std::string> finished;
+    auto work = read_work(st.writer,
+                          [&](const SqliteWorkSession &s) { return next_work(st, s, finished); });
     if (!work) {
         st.stopped = true;
         return {TurnOutcome::stopped, {}, {}};
     }
+    // A finished chain frees its place before a new arrival is opened (C22).
+    for (const auto &root : finished)
+        st.chains.erase(root);
     switch (work->kind) {
     case NextWork::Kind::none:
         return {TurnOutcome::idle, {}, {}};

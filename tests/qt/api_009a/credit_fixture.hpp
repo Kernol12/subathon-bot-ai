@@ -53,16 +53,18 @@ struct Credit {
     StartRig r;
     ServerFileConfiguration file;
     std::unique_ptr<RulePorts> rules;
-    explicit Credit(QByteArray bytes = fileFor(), bool start = true)
+    // `initial` is the writer profile of the first launch only.
+    explicit Credit(QByteArray bytes = fileFor(), bool start = true,
+                    const StorageLimits &initial = limits)
         : file(resolved(decode_server_file(bytes))) {
         r.bytes = bytes;
         r.prepare();
-        launch();
+        launch(initial);
         if (start)
             begin();
     }
-    void launch() {
-        require(r.launch(limits).status == Status::ready, "program ready");
+    void launch(const StorageLimits &writer = limits) {
+        require(r.launch(writer).status == Status::ready, "program ready");
         rules = std::make_unique<RulePorts>(*r.program, "I", "A");
     }
     void begin() {
