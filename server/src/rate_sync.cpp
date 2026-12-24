@@ -656,6 +656,10 @@ struct Service::Impl {
             if (n > s.issued || (live && (key(open->job) != key(leader.job) ||
                                           open->expected_head != leader.expected_head)))
                 return rejected(Cause::invalid, n);
+            // This receipt can still prove that an older relative wait is over. If it stayed, each
+            // later restart would lose the proof and wait once more in full.
+            if (live && s.waits.relative && left(s.waits.relative->value, at) == 0)
+                s.waits.relative.reset();
             const bool longer = wait && add_wait(s.waits, n, *wait, asks_to_wait(*frame), at);
             const auto text = "settle " + std::to_string(n) + ' ' + std::to_string(int(sent));
             if (!live) { // Closed before. It counts nothing twice.
