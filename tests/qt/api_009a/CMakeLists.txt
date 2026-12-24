@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 subathon_add_qt_suite(server_api_009a
-    NAME api-009a SOURCES startup_tests.cpp backup_key_tests.cpp
+    NAME api-009a SOURCES startup_tests.cpp backup_key_tests.cpp backup_public_key_tests.cpp
         ../../support/credential_native_controls.cpp
     LIBRARIES subathon_server_program subathon_clock_start_checkpoint Sodium::Sodium Qt6::Sql
     LABELS "api-009a;acceptance;qt;server" TIMEOUT 300)
