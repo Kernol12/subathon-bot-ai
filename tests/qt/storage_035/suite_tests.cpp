@@ -906,9 +906,11 @@ class Storage035SuiteTests final : public QObject {
 };
 
 // #1304: this suite's rows, then the fresh-store rows X01-X15 (fresh_store_tests.cpp), #1616's
-// rate state (rate_sync_tests.cpp) and #1574's past days (history_day_tests.cpp). All parts run.
+// rate state (rate_sync_tests.cpp), #1635's requests (rate_request_tests.cpp) and #1574's past days
+// (history_day_tests.cpp). All parts run.
 int run_fresh_store_tests(int argc, char **argv);
 int run_rate_sync_tests(int argc, char **argv);
+int run_rate_request_tests(int argc, char **argv);
 int run_history_day_tests(int argc, char **argv);
 
 int main(int argc, char **argv) {
@@ -917,6 +919,7 @@ int main(int argc, char **argv) {
     int rows = QTest::qExec(&suite, argc, argv);
     rows += run_fresh_store_tests(argc, argv);
     rows += run_rate_sync_tests(argc, argv);
+    rows += run_rate_request_tests(argc, argv);
     return rows + run_history_day_tests(argc, argv);
 }
 #include "suite_tests.moc"

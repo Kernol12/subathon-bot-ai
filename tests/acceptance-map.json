@@ -337,9 +337,14 @@
     },
     {
       "id": "FX-01",
-      "status": "planned",
-      "tests": [],
-      "evidence": []
+      "status": "partial",
+      "tests": [
+        "tests/qt/storage_035/rate_request_tests.cpp"
+      ],
+      "evidence": [
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1635"
+      ],
+      "scope": "The stored choice of the exchange-rate source (version of the currency list, interval, warning thresholds) and its change-log entry are saved in one change or not at all, with a synthetic log and synthetic rights. No sync on configuration or 12-hour schedule yet; they follow in #1617. A server route is not part of #1617."
     },
     {
       "id": "FX-02",
@@ -355,28 +360,32 @@
         "tests/acceptance/historical_display_tests.cpp",
         "tests/acceptance/rates_003/rate_reply_tests.cpp",
         "tests/acceptance/rates_004/rate_reply_tests.cpp",
+        "tests/qt/storage_035/rate_request_tests.cpp",
         "tests/qt/storage_035/history_day_tests.cpp"
       ],
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/pull/756#issuecomment-7055764242",
         "https://github.com/Kernol12/subathon-bot-ai/issues/398",
         "https://github.com/Kernol12/subathon-bot-ai/issues/400",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
         "https://github.com/Kernol12/subathon-bot-ai/issues/408"
       ],
-      "scope": "Frankfurter historical normalization records exact rates, requested and returned dates, and match facts through fake HTTP. RATES-008 authors 26 pure cases for eligibility, exact display conversion and visible gaps; storage, retrieval and wire use stay with later tasks. RATES-003 verifies matched date-only history, typed profile admission and exact quote evidence through synthetic replies. RATES-004 verifies closed-day history and exact date-matched timestamps with qualified synthetic profile evidence."
+      "scope": "Frankfurter historical normalization records exact rates, requested and returned dates, and match facts through fake HTTP. RATES-008 authors 26 pure cases for eligibility, exact display conversion and visible gaps; storage, retrieval and wire use stay with later tasks. RATES-003 verifies matched date-only history, typed profile admission and exact quote evidence through synthetic replies. RATES-004 verifies closed-day history and exact date-matched timestamps with qualified synthetic profile evidence. A requested past day is asked for once, stored once and counted once through a fake transport on the real store, also after a restart or an unknown commit (#1635)."
     },
     {
       "id": "FX-04",
       "status": "partial",
       "tests": [
         "tests/acceptance/frankfurter_rate_service_tests.cpp",
+        "tests/qt/storage_035/rate_request_tests.cpp",
         "tests/acceptance/rates_004/rate_reply_tests.cpp"
       ],
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/pull/756#issuecomment-7055764242",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
         "https://github.com/Kernol12/subathon-bot-ai/issues/400"
       ],
-      "scope": "Frankfurter proposals verify fetch and conservative rate-date warnings independently. Publication age stays unknown when the provider supplies only a date. Published cache and display remain separate. RATES-004 preserves source/publication and fetch facts independently in the synthetic adapter owner view."
+      "scope": "Frankfurter proposals verify fetch and conservative rate-date warnings independently. Publication age stays unknown when the provider supplies only a date. Published cache and display remain separate. RATES-004 preserves source/publication and fetch facts independently in the synthetic adapter owner view. The default thresholds of 24 h and 72 h are stored with the choice of the source; no warning uses them yet (#1635)."
     },
     {
       "id": "FX-05",
@@ -386,15 +395,17 @@
         "tests/acceptance/rates_003/quota_policy_tests.cpp",
         "tests/acceptance/rates_004/owner_policy_tests.cpp",
         "tests/qt/rates_012/tests.cpp",
+        "tests/qt/storage_035/rate_request_tests.cpp",
         "tests/qt/storage_035/rate_sync_tests.cpp"
       ],
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/pull/756#issuecomment-7055764242",
         "https://github.com/Kernol12/subathon-bot-ai/issues/398",
         "https://github.com/Kernol12/subathon-bot-ai/issues/400",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1616"
       ],
-      "scope": "Frankfurter classifies provider wait evidence with fake HTTP and receipt clocks. RATES-005 owns retry scheduling, clock reconciliation, dispatch gating and request accounting. RATES-003 verifies ExchangeRate-API quota, retry and hold behavior through synthetic transport, scope and clocks. The stored state of the rate requests (catalog version 34) is checked, saved on condition and read back; the schedule itself follows in #1617. Live qualification and shared scheduling remain outside this slice. RATES-004 verifies route waits, holds and requalification over synthetic selection, clock and reply evidence. RATES-012 covers a guarded synthetic attempt that refuses an oversized target with zero dispatch and preserves adapter backoff."
+      "scope": "Frankfurter classifies provider wait evidence with fake HTTP and receipt clocks. RATES-005 owns retry scheduling, clock reconciliation, dispatch gating and request accounting. RATES-003 verifies ExchangeRate-API quota, retry and hold behavior through synthetic transport, scope and clocks. The stored state of the rate requests (catalog version 34) is checked, saved on condition and read back; the schedule itself follows in #1617. Live qualification and shared scheduling remain outside this slice. RATES-004 verifies route waits, holds and requalification over synthetic selection, clock and reply evidence. RATES-012 covers a guarded synthetic attempt that refuses an oversized target with zero dispatch and preserves adapter backoff. The stored waiting times (relative, UTC, short-year date, unreadable) hold across restart and edits, one request to Frankfurter is open at a time and each is counted once, with fake transport and clocks (#1635); retry steps are not shown."
     },
     {
       "id": "FX-06",
