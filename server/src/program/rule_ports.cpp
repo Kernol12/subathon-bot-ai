@@ -743,7 +743,8 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
         return attempt.error == WorkError::not_committed ? out : end(unavailable);
     }
 
-    out.unit = unit_ref(deciding.attempt);
+    const auto unit = unit_ref(deciding.attempt);
+    out.unit = unit;
     deciding.own = deciding.attempt;
     if (!alive(Step::between))
         return unresolved();
@@ -757,15 +758,20 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
         settle(s);
     });
     out.work = {work.transaction, work.error};
+    // Refused like a Resume: no facts, although the attempt is stored and gets its closure.
+    if (!matched && (out.status == denied || out.status == unavailable))
+        out.unit.clear();
     if (const auto status = state_->broken<rc::DecisionStatus>(work))
         return end(*status);
     if (work.transaction != TransactionOutcome::rolled_back)
         return unresolved();
     out.prepared = matched;
-    if (matched)
+    if (matched) {
         end(write_failed);
-    else if (work.error != WorkError::not_committed)
+    } else if (work.error != WorkError::not_committed) {
         end(unavailable);
+        out.unit.clear();
+    }
 
     if (!alive(Step::closing))
         return unresolved();
@@ -773,7 +779,7 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
     const auto closure = run([&](const SqliteWorkSession &s) {
         const auto history = state_->host.first_attempts(s, *deciding.arrival);
         review_detail::require(history && history->open && history->count == deciding.own);
-        closures = close_first(s, key, out.unit, rs::ClosureKind::rolled_back);
+        closures = close_first(s, key, unit, rs::ClosureKind::rolled_back);
         reached(Step::closure, &s);
         s.commit();
         reached(Step::closed);
