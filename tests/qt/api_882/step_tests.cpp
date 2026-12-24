@@ -588,23 +588,25 @@ class Api882StepTests final : public QObject {
                     "Exact v32 recognition charge");
             s3::shutdown_writer(scene.writer);
             v34::build_v33(scene.file, 32);
-            scene.open();
-            require(witnesses(scene.writer) == std::array<bool, 11>{} &&
-                        latest(scene.writer) == std::array{true, false},
+            Store days;
+            scene.file.copy_to(days.file);
+            days.open();
+            require(witnesses(days.writer) == std::array<bool, 11>{} &&
+                        latest(days.writer) == std::array{true, false},
                     "Only verified_v33 holds at the past-day step");
-            require(Fixture::recognition_charge(scene.writer) ==
+            require(Fixture::recognition_charge(days.writer) ==
                         std::array<qsizetype, 5>{10, 1009, 428, 4902, 450488},
                     "Exact v33 recognition charge");
-            require(host_start(scene.writer) == rc::ChainRefusal::unsupported_version,
+            require(host_start(days.writer) == rc::ChainRefusal::unsupported_version,
                     "RULES-007 refuses v33");
-            s3::expect_current(advance(scene.writer), 34, 1);
-            scene.open();
-            require(witnesses(scene.writer) == std::array<bool, 11>{} &&
-                        latest(scene.writer) == std::array{false, true},
+            s3::expect_current(advance(days.writer), 34, 1);
+            days.open();
+            require(witnesses(days.writer) == std::array<bool, 11>{} &&
+                        latest(days.writer) == std::array{false, true},
                     "Only verified_v34 holds at the rate-state step");
-            require(host_start(scene.writer) == rc::ChainRefusal::none,
+            require(host_start(days.writer) == rc::ChainRefusal::none,
                     "RULES-007 accepts the authenticated tail");
-            s3::shutdown_writer(scene.writer);
+            s3::shutdown_writer(days.writer);
         });
     }
 
