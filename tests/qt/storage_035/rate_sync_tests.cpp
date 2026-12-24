@@ -154,8 +154,11 @@ State largest() {
     s.last_failure = {1, at, FailureKind::invalid_request};
     s.status = Status::failed, s.status_reason = Reason::forbidden;
     s.retry_step = 4, s.retry = {1, tick};
-    s.waits = {
-        {{1, {1, tick}}}, {{1, noon}}, {{1, {1, tick}}}, {{1, {}}}, {{1, std::string(256, 'd')}}};
+    s.waits = {{{1, {1, tick}}},
+               {{1, noon}},
+               {{1, {hour, tick}}},
+               {{1, {}}},
+               {{1, "Wednesday, 30-Dec-26 23:59:59 GMT"}}};
     s.history = History::succeeded, s.success = {work, 1, at, ref, ref, ref};
     s.rebase = {work, s.open[0], at, std::vector<Ref>(16, ref)};
     s.last_work = {work, 0, std::string(16384, 'c'), held};
@@ -173,18 +176,37 @@ template <class T> struct Row {
     void (*change)(T &);
     const char *result = "invalid";
 };
+// The row's name is its date text.
+void dated(State &s) { s.waits.unresolved_date->value = QTest::currentDataTag(); }
 const Row<State> states[]{
     // The digests come from a second composition outside C++.
     {"minimal", [](State &s) { s = minimal(); },
      "400d87e61a266df4b11fe76d8babfa509c6a083cada1d3d4f55ce31ebdfd719a"},
     {"full", [](State &) {}, "5ce05296bef040835e7e95173a4078466a7b4b45afe991e406798a8aec26f637"},
     {"largest", [](State &s) { s = largest(); },
-     "084d0df78b67ad3c0a1bd487e9f6a3a36d69cfd6ef3fb306dd7d47fca877f1d4"},
+     "257870f01c1bb6bf0573b1c8160c703b74f142676478c52424422efe912af01b"},
     {"unknown-clocks", [](State &s) { s.last_failure->at = {}, s.success->at = {{}, Tick{"e"}}; },
      nullptr},
     {"date-alone", [](State &s) { s.waits = {{}, {}, {}, {}, s.waits.unresolved_date}; }, nullptr},
-    {"embargo-alone", [](State &s) { s.waits = {{}, {}, {}, s.waits.embargo, {}}; }, nullptr}};
-// Each change breaks full() in one way. Stored, the same bytes are corrupt or unsupported.
+    {"embargo-alone", [](State &s) { s.waits = {{}, {}, {}, s.waits.embargo, {}}; }, nullptr},
+    // full() itself waits exactly one hour, without a start, and until a leap second.
+    {"unreadable-longer", [](State &s) { ++s.waits.unreadable->value.ms; }, nullptr},
+    {"relative-0", [](State &s) { s.waits.relative->value.ms = 0; }, nullptr},
+    {"relative-1", [](State &s) { s.waits.relative->value.ms = 1; }, nullptr},
+    // Each month and weekday name. The first weekday does not match, which is not checked here.
+    {"Sunday, 31-Dec-26 23:59:60 GMT", dated, nullptr},
+    {"Tuesday, 29-Feb-00 00:00:00 GMT", dated, nullptr},
+    {"Saturday, 31-Jan-99 10:20:30 GMT", dated, nullptr},
+    {"Wednesday, 31-Mar-27 10:20:30 GMT", dated, nullptr},
+    {"Friday, 30-Apr-27 10:20:30 GMT", dated, nullptr},
+    {"Monday, 31-May-27 10:20:30 GMT", dated, nullptr},
+    {"Wednesday, 30-Jun-27 10:20:30 GMT", dated, nullptr},
+    {"Saturday, 31-Jul-27 10:20:30 GMT", dated, nullptr},
+    {"Tuesday, 31-Aug-27 10:20:30 GMT", dated, nullptr},
+    {"Thursday, 30-Sep-27 10:20:30 GMT", dated, nullptr},
+    {"Sunday, 31-Oct-27 10:20:30 GMT", dated, nullptr},
+    {"Tuesday, 30-Nov-27 10:20:30 GMT", dated, nullptr}};
+// Each change breaks a legal state in one way. Stored, the same bytes are corrupt or unsupported.
 const Row<State> refusals[]{
     {"source", [](State &s) { s.source = Source(1); }},
     {"list-unreal", [](State &s) { s.list = 2026y / 2 / 30; }},
@@ -194,6 +216,8 @@ const Row<State> refusals[]{
     {"rebase-list", [](State &s) { s.rebase->open.job.list = 2026y / 7 / 2; }, "unsupported"},
     {"generation", [](State &s) { s.generation = 0, s.pending = {}, s.open = {}; }},
     {"configuration", [](State &s) { s.configuration = 0, s.pending = {}, s.open = {}; }},
+    {"generation-alone", [](State &s) { s = minimal(), s.generation = 0; }},
+    {"configuration-alone", [](State &s) { s = minimal(), s.configuration = 0; }},
     {"interval", [](State &s) { s.interval = 0; }},
     {"fetch-threshold", [](State &s) { s.fetch_threshold = -1; }},
     {"publication-threshold", [](State &s) { s.publication_threshold = -1; }},
@@ -259,10 +283,49 @@ const Row<State> refusals[]{
     {"wait-attempt-above", [](State &s) { s.waits.absolute_utc->attempt = 8; }},
     {"wait-relative", [](State &s) { s.waits.relative->value.ms = -1; }},
     {"wait-unreadable", [](State &s) { s.waits.unreadable->value.ms = -1; }},
+    {"wait-unreadable-0", [](State &s) { s.waits.unreadable->value.ms = 0; }},
+    {"wait-unreadable-1", [](State &s) { s.waits.unreadable->value.ms = 1; }},
+    {"wait-unreadable-short", [](State &s) { s.waits.unreadable->value.ms = hour - 1; }},
+    // The 38,083 bytes that were the largest state before the two rules of #1623.
+    {"wait-short-and-shapeless",
+     [](State &s) {
+         s = largest(), s.waits.unreadable->value.ms = 1;
+         s.waits.unresolved_date->value.assign(256, 'd');
+     }},
     {"date-empty", [](State &s) { s.waits.unresolved_date->value = {}; }},
     {"date-space", [](State &s) { s.waits.unresolved_date->value += ' '; }},
     {"date-control", [](State &s) { s.waits.unresolved_date->value[3] = '\n'; }},
     {"date-not-ascii", [](State &s) { s.waits.unresolved_date->value[3] = '\xe9'; }},
+    {"date-newline", [](State &s) { s.waits.unresolved_date->value += '\n'; }},
+    {"date-256", [](State &s) { s.waits.unresolved_date->value.assign(256, 'd'); }},
+    {"x", dated},
+    {" Thursday, 31-Dec-26 23:59:59 GMT", dated},
+    {"Someday, 31-Dec-26 23:59:59 GMT", dated},
+    {"Thu, 31-Dec-26 23:59:59 GMT", dated},
+    {"thursday, 31-Dec-26 23:59:59 GMT", dated},
+    {"Thursday, 31-DEC-26 23:59:59 GMT", dated},
+    {"Thursday, 31-Dez-26 23:59:59 GMT", dated},
+    {"Thursday, 31-Dec-26 23:59:59 gmt", dated},
+    {"Thursday, 31-Dec-26 23:59:59 UTC", dated},
+    {"Thursday; 31-Dec-26 23:59:59 GMT", dated},
+    {"Thursday,_31-Dec-26 23:59:59 GMT", dated},
+    {"Thursday, 31 Dec-26 23:59:59 GMT", dated},
+    {"Thursday, 31-Dec 26 23:59:59 GMT", dated},
+    {"Thursday, 31-Dec-26T23:59:59 GMT", dated},
+    {"Thursday, 31-Dec-26 23.59:59 GMT", dated},
+    {"Thursday, 31-Dec-26 23:59.59 GMT", dated},
+    {"Thursday, 31-Dec-26 23:59:59+GMT", dated},
+    {"Thursday, +1-Dec-26 23:59:59 GMT", dated},
+    {"Thursday, 31-Dec-2x 23:59:59 GMT", dated},
+    {"Thursday, 31-Dec-2026 23:59:59 GMT", dated},
+    {"Thursday, 00-Dec-26 23:59:59 GMT", dated},
+    {"Thursday, 31-Apr-26 23:59:59 GMT", dated},
+    {"Thursday, 29-Feb-26 23:59:59 GMT", dated},
+    {"Thursday, 31-Dec-26 24:00:00 GMT", dated},
+    {"Thursday, 31-Dec-26 23:60:00 GMT", dated},
+    {"Thursday, 31-Dec-26 23:59:61 GMT", dated},
+    {"Thursday, 31-Dec-26 22:59:60 GMT", dated},
+    {"Thursday, 31-Dec-26 23:58:60 GMT", dated},
     {"date-long", [](State &s) { s.waits.unresolved_date->value.assign(257, 'd'); }, "limit"},
     {"history", [](State &s) { s.history = History(3); }},
     {"success-unrecorded", [](State &s) { s.history = History::never_succeeded; }},
@@ -301,6 +364,11 @@ const Row<QByteArray> damages[]{
     {"tag-with-value", [](QByteArray &b) { b[55] = '\2'; }, "corrupt"},
     {"activation", [](QByteArray &b) { b[73] = '\2'; }, "corrupt"},
     {"wait-bit", [](QByteArray &b) { b[b.indexOf("epoch-2") + 15] = '\x3f'; }, "corrupt"},
+    // The text without its bit, the bit without its text, an hour less 1 ms, 31 November.
+    {"date-extra", [](QByteArray &b) { b[b.indexOf("epoch-2") + 15] = '\x0f'; }, "corrupt"},
+    {"date-missing", [](QByteArray &b) { b.remove(b.indexOf("Thursday") - 4, 36); }, "corrupt"},
+    {"wait-short", [](QByteArray &b) { b.replace("\x36\xee\x80", "\x36\xee\x7f"); }, "corrupt"},
+    {"date-unreal", [](QByteArray &b) { b.replace("31-Dec-26", "31-Nov-26"); }, "corrupt"},
     {"text-length", [](QByteArray &b) { b[b.indexOf("work-9") - 4] = '\xff'; }, "corrupt"},
     {"list-count", [](QByteArray &b) { b[b.indexOf("CHFUSD") - 4] = '\xff'; }, "corrupt"},
     {"decision-family", [](QByteArray &b) { b[b.indexOf("settle") + 6] = '\2'; }, "corrupt"},
@@ -472,6 +540,26 @@ class RateSyncTests final : public QObject {
             same(db.read(), wire(state));
         });
     }
+    // C3. The store and what was read from it own their bytes.
+    void owns() {
+        row([this] {
+            Db db(fresh_);
+            auto state = full();
+            const auto before = wire(state);
+            std::variant<Missing, State, Refusal> kept;
+            s3::expect_commit(db.work([&](const auto &s) {
+                same(say(std::get<Saved>(save_state(s, "I", lists, 0, state))), "staged");
+                kept = read_state(s, "I", lists);
+                state.last_work.command[0] = 'S';
+                state.pending[0].quotes[0] = "AUD";
+            }));
+            require(wire(state) != before, "The caller's state changed");
+            db.holds(before);
+            same(wire(std::get<State>(kept)), before);
+            db.reopen();
+            same(db.read(), before);
+        });
+    }
     // C5-C8. What a save refuses is never read either.
     void refuses_data() { rows(refusals); }
     void refuses() {
@@ -541,6 +629,20 @@ class RateSyncTests final : public QObject {
             same(db.save(1, next(full(), "work-10")), result);
             same(db.resolve(full(), next(full(), "work-10")), result);
             s3::expect_rows(db.sql("SELECT * FROM subathon_rate_sync_state"), stored, "Kept");
+        });
+    }
+    // C6. Only the revision breaks here, because 0 - 1 wraps to the largest prior.
+    void revisionZero() {
+        row([this] {
+            Db db(fresh_);
+            auto zero = minimal();
+            zero.revision = 0, zero.last_work.prior = most;
+            db.store(wire(zero));
+            same(db.read(), "corrupt");
+            db.holds(wire(zero));
+            db.store(wire(minimal()));
+            same(db.resolve(zero, minimal()), "invalid");
+            db.holds(wire(minimal()));
         });
     }
     // D1. One row, written once for each change and not at all for a repeat.
@@ -661,7 +763,7 @@ class RateSyncTests final : public QObject {
     }
     void resolves_data() {
         rows({"applied", "unapplied", "never-written", "vanished", "other-first", "other-work",
-              "other-body", "later", "invalid"});
+              "other-body", "later", "invalid", "other-earlier-body"});
     }
     void resolves() {
         QFETCH(int, index);
@@ -671,23 +773,37 @@ class RateSyncTests final : public QObject {
             same(db.read(), "missing");
             auto body = proposed;
             ++body.issued;
+            auto earlier = prior;
+            ++earlier.issued;
             const std::optional<State> stored[]{proposed,  prior,
                                                 {},        {},
                                                 minimal(), next(prior, "work-x"),
                                                 body,      next(proposed, "work-11"),
-                                                prior};
+                                                prior,     earlier};
             if (stored[index])
                 db.store(wire(*stored[index]));
             auto asked = proposed;
             if (index == 8)
                 asked.revision = 9;
             const bool initial = index == 2 || index == 4;
-            constexpr const char *wanted[]{"applied",  "unapplied", "unapplied",
-                                           "conflict", "conflict",  "conflict",
-                                           "conflict", "conflict",  "invalid"};
+            constexpr const char *wanted[]{"applied",  "unapplied", "unapplied", "conflict",
+                                           "conflict", "conflict",  "conflict",  "conflict",
+                                           "invalid",  "conflict"};
             same(db.resolve(initial ? std::nullopt : std::optional(prior), initial ? prior : asked),
                  wanted[index]);
             db.holds(stored[index] ? std::optional(wire(*stored[index])) : std::nullopt);
+        });
+    }
+    // D4. The exact proposed bytes prove nothing to a caller that names another predecessor.
+    void otherPredecessor() {
+        row([this] {
+            const auto first = full(), second = next(first, "work-10"),
+                       third = next(second, "work-11");
+            Db db(fresh_);
+            db.store(wire(third));
+            same(db.resolve(second, third), "applied");
+            same(db.resolve(first, third), "invalid");
+            db.holds(wire(third));
         });
     }
 };

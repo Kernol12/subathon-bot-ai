@@ -71,13 +71,17 @@ ASCII bytes `YYYY-MM-DD`, Gregorian, years 0001–9999. An enum is one byte, its
   list of [the publication contract](rate-sync-publication-logic-v1.md).
 * Failure kind is the list of `frankfurter_rates.hpp`, then interrupted and invalid proposal. Status is idle, held,
   open, failed, stale, changed, unchanged.
-* Wait bits and payloads: 0 relative (Delay), 1 absolute (UTC Ms), 2 unreadable, one attempt per hour (Delay),
-  3 valid but not representable (nothing), 4 unresolved date (`Text(256)`, printable ASCII without outer spaces, a
-  short-year RFC 850 date). All set waits hold together and each keeps its own clock.
+* Wait bits and payloads: 0 relative (Delay), 1 absolute (UTC Ms), 2 unreadable, one attempt per hour (Delay of at
+  least 3,600,000 ms, with or without a start), 3 valid but not representable (nothing), 4 unresolved date
+  (`Text(256)`, the short-year RFC 850 form below). All set waits hold together and each keeps its own clock.
+* An unresolved date is exactly `Weekday, DD-Mon-YY HH:MM:SS GMT` with the full English weekday, the English month
+  as `Jan` to `Dec`, two ASCII digits per number and a time up to 23:59:59 or 23:59:60. The day exists in 20YY. The
+  store chooses no century and does not compare the weekday with the date.
+* The schedule must never treat malformed date evidence or a shorter delay as permission to send, including after restore or in the other lane.
 
 ## 4. Invariants
 
-The largest state takes 38,083 bytes. A write and a read both require:
+The largest state takes 37,860 bytes. A write and a read both require:
 
 * Positive generation, configuration revision, revision and interval. Durations are not negative.
 * Quotes are 1–255 sorted distinct A–Z triples without EUR. A list is sorted by generation, configuration revision,
