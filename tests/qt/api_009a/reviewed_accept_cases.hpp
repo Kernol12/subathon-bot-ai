@@ -343,6 +343,27 @@ inline void deniedRepeat(C step) {
         x.r.deny.reset();
     });
 }
+// Z. More closed attempts and closures than the 8,192 rows that one work may read (`limits`).
+// U2 to U4096 are copies of U1, which the program closed.
+inline void manyClosed() {
+    Accept x;
+    x.closes(D::write_failed);
+    const QString copies = "WITH RECURSIVE n(i) AS (VALUES(2) UNION ALL SELECT i+1 FROM n WHERE "
+                           "i<4096) INSERT INTO %1 SELECT installation_ref,root_ref,"
+                           "CAST('U'||i AS BLOB),%2 FROM %1,n WHERE unit_ref=X'5531'";
+    sql::corrupt(x.c.r.db,
+                 {copies.arg(attempts, "purpose,anchor_ref,receipt_id,normalized_occurrence_ref"),
+                  copies.arg(closures, "kind,decision_ref")});
+    x.apply(exampleA, 4097);
+    x.repeat();
+    const auto first = x.q;
+    x.q.reason += " ";
+    x.refuse(D::conflict);
+    x.q = first;
+    x.reopen();
+    x.repeat();
+    x.credited(4097);
+}
 // The lost acknowledgement of a transaction. The old path stays latched, a copy is the restart.
 inline void unknownEnd(Accept &x) {
     const auto a = x.ask(D::uncertain);
@@ -620,6 +641,7 @@ inline const std::vector<attempt::Row> rows = [] {
             unknownEnd(x);
         });
     });
+    row("Z_many_closed", manyClosed);
     row("H_accepts", [] { race(I::accept, true); });
     row("H_accepts_swapped", [] { race(I::accept, false); });
     row("H_reject_second", [] { race(I::reject, true); });
@@ -715,6 +737,14 @@ inline const std::vector<attempt::Row> rows = [] {
                      },
                  .earlier = true});
     });
+    auto closureOfU1 = [&](const char *name, const QString &sql) {
+        row(std::string("L_") + name, [=] {
+            damaged(
+                {.name = name, .sql = [=](Accept &) { return QStringList{sql}; }, .earlier = true});
+        });
+    };
+    closureOfU1("closure_missing", "DELETE FROM " + closures);
+    closureOfU1("closure_misplaced", "UPDATE " + closures + " SET unit_ref=X'5539'");
     damage("closure", {"INSERT INTO " + closures +
                        " SELECT installation_ref,root_ref,unit_ref,0,NULL FROM " + unit});
 

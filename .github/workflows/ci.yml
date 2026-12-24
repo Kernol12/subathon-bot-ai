@@ -1089,7 +1089,7 @@ jobs:
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-3$' --output-on-failure --no-tests=error
       - name: Run API-009a-4 intake and rule credit acceptance (#1469)
-        # 369 rows in seven Qt suites.
+        # 372 rows in seven Qt suites.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 7 || { echo "Expected exactly 7 API-009a-4 suites, found $count"; exit 1; }
