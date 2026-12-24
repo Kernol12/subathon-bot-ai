@@ -223,6 +223,8 @@ class DesktopOverlayLinksTests : public QObject {
         link("65", made + "1");
         link("upper case", QString(made).replace('1', 'A').replace("ovA", "ov1"));
         link("twice", made + "#credential=ov1.");
+        link("bad port", QString(made).replace("example", "example:bad"));
+        link("no host", QString(made).replace("timer.example", ":443"));
     }
     void M03_badLinks() {
         QFETCH(QJsonObject, body);
@@ -235,6 +237,14 @@ class DesktopOverlayLinksTests : public QObject {
         QVERIFY(r.read(linkStates("active 5")));
         QCOMPARE(r.at(), "active replace revoke on lost");
         QCOMPARE(r.linkPosts(), 1);
+    }
+
+    void M03_port() {
+        const auto link = madeLink("timer").replace("example", "example:8443");
+        OverlayRig r;
+        QVERIFY(r.first("active 4") && r.press(Issue));
+        QVERIFY(r.linkAnswer(linkReplyOf(with(issuedBody("timer", "5"), "link", link))));
+        QVERIFY(r.model.link("timer") == link);
     }
 
     void M04_everyAnswer_data() {

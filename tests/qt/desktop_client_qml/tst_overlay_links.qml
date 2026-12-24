@@ -225,6 +225,64 @@ TestCase {
         compare(buttons(), ["timer-cancel", "timer-close", "timer-confirm"])
     }
 
+    readonly property var sizes: [[540, 360], [1100, 650]]
+    function resize(width, height) {
+        win.width = width
+        win.height = height
+        wait(20)
+        settle()
+    }
+
+    // P1. A second press at the same point, as a double press or a later one, never confirms.
+    function test_P1_samePoint_data() {
+        return [{tag: "replace double", delay: 10}, {tag: "replace twice", delay: -1},
+                {tag: "revoke double", delay: 10}, {tag: "revoke twice", delay: -1}]
+    }
+    function test_P1_samePoint(row) {
+        for (const [width, height] of sizes) {
+            enter("active 4")
+            resize(width, height)
+            const button = shown("timer-" + row.tag.split(" ")[0])
+            win.reveal(button)
+            settle()
+            const at = button.mapToItem(win.contentItem, button.width / 2, button.height - 3)
+            const click = () => {
+                mouseClick(win.contentItem, at.x, at.y, Qt.LeftButton, Qt.NoModifier, row.delay)
+                settle()
+            }
+            click()
+            shown("timer-question")
+            click()
+            compare(orbit.linkCommands(), [], "second press at width " + width)
+            cleanup()
+        }
+    }
+
+    // P2. The confirming button stands beside the places of both buttons that can ask.
+    function test_P2_places_data() { return [{tag: "en"}, {tag: "de"}] }
+    function test_P2_places(row) {
+        enter("active 4")
+        choose(row.tag, false)
+        const range = name => {
+            const left = shown(name).mapToItem(win.contentItem, 0, 0).x
+            return [left, left + item(name).width]
+        }
+        for (const [width, height] of sizes) {
+            resize(width, height)
+            for (const overlay of ["timer-", "progress-"]) {
+                const before = ["replace", "revoke"].map(part => range(overlay + part))
+                for (const part of ["replace", "revoke"]) {
+                    press(overlay + part)
+                    const [left, right] = range(overlay + "confirm")
+                    verify(before.every(old => right <= old[0] || left >= old[1]), overlay + part + " at width " + width)
+                    compare(item(overlay + "cancel").y, item(overlay + "confirm").y)
+                    keyClick(Qt.Key_Escape)
+                    settle()
+                }
+            }
+        }
+    }
+
     // U04. Every state in both languages and themes: legible and nothing cut off.
     function test_U04_look_data() {
         const rows = []
