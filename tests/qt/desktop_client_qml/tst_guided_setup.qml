@@ -14,6 +14,8 @@ TestCase {
     readonly property string deadline: "The hard end has been reached. Before the first Start you can change it in the server file."
     readonly property string permission: "The server does not allow this account to start the timer. This app cannot change that."
     readonly property string unavailable: "Setup status is temporarily unavailable."
+    readonly property string scoreChange: "Score change (points)"
+    readonly property string scoreChangeGerman: "Änderung des Punktestands (Punkte)"
 
     function cleanup() {
         panel = null
@@ -41,6 +43,13 @@ TestCase {
         for (const child of root.children)
             result = result.concat(texts(child, inspect))
         return result
+    }
+
+    // The visible text right after a visible caption.
+    function valueOf(words, caption) {
+        const index = words.indexOf(caption)
+        verify(index >= 0, caption)
+        return words[index + 1]
     }
 
     function open(status = true, trial = true, panels = false) {
@@ -155,16 +164,18 @@ TestCase {
         const en = texts(panel)
         for (const value of ["Hide setup", "Trial only · Twitch cheer",
              "The trial excludes other events, live state including the hard end, permissions, milestones and providers.",
-             "Trial result · No live changes", "100", "1", "+0:01:00", "1:01:00", "0.000000", "No"])
+             "Trial result · No live changes", "100", "1", "+0:01:00", "1:01:00", "No"])
             verify(en.includes(value), value)
+        compare(valueOf(en, scoreChange), "0")
         verify(milestoneScenario.languageModel().setLanguage("de"))
         milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
         wait(80)
         const de = texts(panel, true)
-        verify(de.includes("0,000000") && de.includes("Nein") && input.activeFocus)
+        compare(valueOf(de, scoreChangeGerman), "0")
+        verify(de.includes("Nein") && input.activeFocus)
         click("runTrial")
         verify(milestoneScenario.trialReply(false))
-        verify(!texts(panel).includes("0,000000"))
+        verify(!texts(panel).includes(scoreChangeGerman))
         verify(milestoneScenario.languageModel().setLanguage("en"))
         verify(texts(panel).includes("Trial only · A rule needs information this cheer does not provide."))
     }
@@ -192,7 +203,7 @@ TestCase {
         click("setupToggle")
         click("runTrial")
         verify(milestoneScenario.trialReply(true))
-        verify(texts(panel).includes("0.000000"))
+        compare(valueOf(texts(panel), scoreChange), "0")
         milestoneScenario.loseServer()
         compare(texts(panel), [])
         compare(item("trialBits").text, "")
@@ -200,7 +211,7 @@ TestCase {
         verify(!texts(panel).includes(checking))
         answer(1)
         answer(1)
-        verify(texts(panel).includes("Hide setup") && !texts(panel).includes("0.000000"))
+        verify(texts(panel).includes("Hide setup") && !texts(panel).includes(scoreChange))
         milestoneScenario.loseServer()
         verify(milestoneScenario.reconnectGuide(true) && milestoneScenario.signIn())
         compare(texts(panel), [checking])
@@ -209,6 +220,6 @@ TestCase {
         cleanup()
         open()
         answer(0)
-        verify(texts(panel).includes("Hide setup") && !texts(panel).includes("0.000000"))
+        verify(texts(panel).includes("Hide setup") && !texts(panel).includes(scoreChange))
     }
 }

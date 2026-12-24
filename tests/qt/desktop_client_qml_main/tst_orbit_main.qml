@@ -591,12 +591,12 @@ TestCase {
             compare(Object.keys(values).map(caption => words[words.indexOf(caption, from) + 1]), Object.values(values))
         }
         result("Trial result · No live changes", {"Bits": "100", "Matched rules": "1", "Time change after the cap": "+0:01:00",
-            "Time after the trial": "1:01:00", "Score change (points)": "0.000000", "Time limited by the cap": "No"})
+            "Time after the trial": "1:01:00", "Score change (points)": "0", "Time limited by the cap": "No"})
         verify(orbit.languageModel().setLanguage("de"))
         compare(names(["runTrial"]), ["Test starten"])
         result("Testergebnis · Keine Änderungen am Livebetrieb", {"Bits": "100", "Zutreffende Regeln": "1",
             "Zeitänderung nach Begrenzung": "+0:01:00", "Zeit nach dem Test": "1:01:00",
-            "Änderung des Punktestands (Punkte)": "0,000000", "Zeit durch Höchstzeit begrenzt": "Nein"})
+            "Änderung des Punktestands (Punkte)": "0", "Zeit durch Höchstzeit begrenzt": "Nein"})
         verify(orbit.languageModel().setLanguage("en"))
         frame("trial-result", bits)
         compare([item("timerStatus").text, orbit.commands().length], ["Ready", 0], "nothing live")
@@ -634,7 +634,7 @@ TestCase {
     }
 
     // G. The bar and its percentage only where the server gives an interval or a first target.
-    function points(value) { return value + Qt.locale().decimalPoint + "000000" }
+    function points(value) { return String(value) }
 
     function test_G_progress_data() {
         return [
