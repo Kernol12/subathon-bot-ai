@@ -1,0 +1,19 @@
+{
+  "revision": "4098",
+  "application": "ready",
+  "link": {
+    "state": "none",
+    "reason": null,
+    "login": null
+  },
+  "attempt": {
+    "state": "waiting",
+    "address": "https://id.twitch.tv/oauth2/authorize?client_id=example&state=example"
+  },
+  "callback_address": "https://timer.example/twitch",
+  "last_command": {
+    "kind": "start",
+    "state": "done",
+    "refusal": null
+  }
+}

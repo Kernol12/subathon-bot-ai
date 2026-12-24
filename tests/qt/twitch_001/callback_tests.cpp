@@ -616,6 +616,73 @@ class TwitchCallback : public QObject {
         QVERIFY(!h.store.values.contains(Slot::broadcaster));
         QCOMPARE(h.store.values.at(Slot::application), application); // preserved
     }
+
+    // #1657 (state §7 "Completion with a caller"): only exactly the recorded binding completes the
+    // attempt. For any other it is unknown_state and stays usable.
+    void CALLER01_own_attempt_only() {
+        Harness h;
+        ready(h);
+        const CallbackQuery query{"code=c-1&state=" + begin(h, GrantRole::broadcaster)};
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        auto digest = binding(), session = binding(), account = binding(), place = binding();
+        digest.digest.back() ^= 1;
+        session.session_ref = "S2";
+        account.account_ref = "acct-2";
+        place.installation_ref = "inst-2";
+        for (const auto &other : {binding("S2"), digest, session, account, place})
+            QVERIFY(refused_with(h.auth->complete_callback(other, query), Refusal::unknown_state));
+        QCOMPARE(h.http.seen.size(), 0u);
+        auto out = h.auth->complete_callback(binding(), query);
+        auto *g = std::get_if<GrantHealth>(&out);
+        QVERIFY(g);
+        QCOMPARE(g->login, std::optional<std::string>("caster"));
+        QCOMPARE(h.store.staged.size(), 1u);
+        QVERIFY(session_unit(h.store.staged[0], Operation::link_grant, GrantRole::broadcaster,
+                             false, AuthorizationIntent::link));
+        QVERIFY(refused_with(h.auth->complete_callback(binding(), query), Refusal::unknown_state));
+    }
+    // Step 4 is decided before the busy step 5. The held unit is that of refresh row EX41_25e.
+    void CALLER02_unknown_before_busy() {
+        Harness h;
+        near_margin(h);
+        const CallbackQuery query{"code=c-1&state=" + begin(h, GrantRole::broadcaster)};
+        h.http.fail(Endpoint::token, TransportFailure::not_sent);
+        h.store.stage_script = {{StageResult::committed, true}, {StageResult::rolled_back}};
+        turns_until(h, [&] { return h.store.staged.size() >= 2; });
+        const auto requests = h.http.seen.size();
+        QVERIFY(
+            refused_with(h.auth->complete_callback(binding("S2"), query), Refusal::unknown_state));
+        QVERIFY(refused_with(h.auth->complete_callback(binding(), query), Refusal::store_failed));
+        QCOMPARE(h.http.seen.size(), requests);
+        turns_until(h, [&] { return h.store.values.at(Slot::bot) == grant_bytes(bot_g1); });
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(std::holds_alternative<GrantHealth>(h.auth->complete_callback(binding(), query)));
+    }
+    // #1657: the read function follows the attempt and changes nothing.
+    void ATTEMPT01_state() {
+        constexpr auto role = GrantRole::broadcaster;
+        Harness h;
+        ready(h);
+        QCOMPARE(h.auth->attempt(role), AttemptState::none);
+        h.clock.elapsed = 5;
+        const auto state = begin(h, role);
+        QCOMPARE(h.auth->attempt(role), AttemptState::waiting);
+        QCOMPARE(h.auth->attempt(GrantRole::bot), AttemptState::none);
+        h.clock.elapsed = 5 + 599999;
+        QCOMPARE(h.auth->attempt(role), AttemptState::waiting);
+        h.clock.elapsed = 5 + 600000;
+        QCOMPARE(h.auth->attempt(role), AttemptState::expired);
+        h.clock.elapsed.reset();
+        QCOMPARE(h.auth->attempt(role), AttemptState::expired);
+        h.clock.elapsed = 5 + 599999;
+        const int checks = h.authority.current_calls, loads = h.store.loads;
+        QCOMPARE(h.auth->attempt(role), AttemptState::waiting);
+        QVERIFY(h.authority.current_calls == checks && h.store.loads == loads &&
+                h.http.seen.empty());
+        link_ok(h, "u-100", "[\"chat:read\"]");
+        QVERIFY(std::holds_alternative<GrantHealth>(cb(h, state)));
+        QCOMPARE(h.auth->attempt(role), AttemptState::none);
+    }
 };
 
 QTEST_GUILESS_MAIN(TwitchCallback)

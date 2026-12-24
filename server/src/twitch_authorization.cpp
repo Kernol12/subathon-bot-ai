@@ -28,7 +28,6 @@ constexpr std::string_view validate_url = "https://id.twitch.tv/oauth2/validate"
 constexpr std::string_view revoke_url = "https://id.twitch.tv/oauth2/revoke";
 constexpr std::string_view authorize_url = "https://id.twitch.tv/oauth2/authorize";
 constexpr std::size_t credential_bound = 256, token_bound = 4096;
-constexpr std::uint64_t attempt_ttl_ms = 600000;
 constexpr std::uint64_t hourly_ms = 3600000; // D3: validate hourly
 constexpr std::uint64_t margin_ms = 300000;  // §5: a refresh starts this close to the expiry
 constexpr std::uint64_t last_generation = std::numeric_limits<std::uint64_t>::max();
@@ -1226,6 +1225,22 @@ Outcome<std::string> Authorization::begin_authorization(const SessionBinding &bi
 }
 
 Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query) {
+    return complete(query, nullptr);
+}
+Outcome<GrantHealth> Authorization::complete_callback(const SessionBinding &caller,
+                                                      const CallbackQuery &query) {
+    return complete(query, &caller);
+}
+AttemptState Authorization::attempt(GrantRole role) const {
+    const auto &attempt = state_->attempts[index_of(role)];
+    if (!attempt || attempt->console)
+        return AttemptState::none;
+    return attempt_expired(attempt->started_ms, state_->clock.elapsed_ms()) ? AttemptState::expired
+                                                                            : AttemptState::waiting;
+}
+
+Outcome<GrantHealth> Authorization::complete(const CallbackQuery &query,
+                                             const SessionBinding *caller) {
     auto &s = *state_;
     // Steps 1-2: bounds, then shape (C333-EMPTY: empty values but `scope` are invalid_input).
     auto parsed = wire::parse_query(query.raw_query);
@@ -1243,6 +1258,9 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
             found = i;
     if (!found)
         return Refusal::unknown_state;
+    // #1657: a caller completes only what exactly this session began.
+    if (caller && (s.attempts[*found]->console || s.attempts[*found]->binding != *caller))
+        return Refusal::unknown_state;
     // Step 5: busy admission; the attempt is not consumed.
     if (s.held())
         return Refusal::store_failed;
@@ -1252,9 +1270,7 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     auto attempt = std::move(*s.attempts[*found]);
     s.attempts[*found].reset();
     // Step 7: TTL by elapsed time; an unknown elapsed time expires the attempt.
-    const auto now = s.clock.elapsed_ms();
-    if (!now || !attempt.started_ms || *now < *attempt.started_ms ||
-        *now - *attempt.started_ms >= attempt_ttl_ms)
+    if (attempt_expired(attempt.started_ms, s.clock.elapsed_ms()))
         return Refusal::attempt_expired;
     // Step 8: a denial redirect or a missing code is not interpreted.
     const auto *code = wire::param(params, "code");

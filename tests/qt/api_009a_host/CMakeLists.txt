@@ -245,7 +245,8 @@ if(SUBATHON_BUILD_API_1573_HOST_TESTS)
         subathon_clock_start_checkpoint subathon_keyed_recovery_store subathon_combined_permissions
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
-    foreach(row H11 H14 H15 H16 H17 H18 H19 H25 H26 H27 H28 H29 H30 H31)
+    foreach(row H11 H14 H15 H16 H17 H18 H19 H20 H21 H22 H23 H24 H25 H26 H27 H28 H29 H30 H31 H32
+            H33 H34 H35 H36 H37 H38 H39 H40)
         add_test(NAME api-1573-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1573-host.${row} PROPERTIES
             LABELS "api-1573-host;acceptance;qt;server;loopback" TIMEOUT 240

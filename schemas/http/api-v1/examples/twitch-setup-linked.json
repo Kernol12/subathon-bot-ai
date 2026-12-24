@@ -10,6 +10,7 @@
     "state": "none",
     "address": null
   },
+  "callback_address": "https://timer.example/twitch",
   "last_command": {
     "kind": "application",
     "state": "done",
