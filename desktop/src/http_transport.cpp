@@ -2,6 +2,7 @@
 #include "subathon/desktop/http_transport.hpp"
 #include "guided_setup_http.hpp"
 #include "milestone_http.hpp"
+#include "overlay_links_http.hpp"
 #include "provider_http.hpp"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -214,6 +215,15 @@ class MilestoneHttp final : public MilestoneTransport {
     QNetworkAccessManager network_;
 };
 
+// #1654 stub: sends nothing.
+class OverlayLinksHttp final : public OverlayLinksTransport {
+    void requestOverlayLinks(OverlayLinkAction, const QByteArray &, const QByteArray &,
+                             Completion completion) override {
+        completion(TransportFailure{});
+    }
+    void cancelOverlayLinks() override {}
+};
+
 } // namespace
 
 std::unique_ptr<GuidedSetupTransport> makeGuidedSetupHttp(const QUrl &origin) {
@@ -222,6 +232,10 @@ std::unique_ptr<GuidedSetupTransport> makeGuidedSetupHttp(const QUrl &origin) {
 
 std::unique_ptr<ProviderTransport> makeProviderHttp(const QUrl &origin) {
     return std::make_unique<ProviderHttp>(origin);
+}
+
+std::unique_ptr<OverlayLinksTransport> makeOverlayLinksHttp(const QUrl &) {
+    return std::make_unique<OverlayLinksHttp>();
 }
 
 std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {

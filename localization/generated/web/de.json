@@ -787,6 +787,188 @@
         "text": "Meilensteinfortschritt nicht verfügbar."
       }
     },
+    "overlay.active": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Aktiv"
+      }
+    },
+    "overlay.ask_replace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diesen Link ersetzen? Der bisherige Link funktioniert sofort nicht mehr. OBS zeigt nichts an, bis Sie dort den neuen Link eintragen."
+      }
+    },
+    "overlay.ask_revoke": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diesen Link widerrufen? Er funktioniert sofort nicht mehr. OBS zeigt nichts an, bis Sie einen neuen Link erstellen und dort eintragen."
+      }
+    },
+    "overlay.changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Letzte Änderung"
+      }
+    },
+    "overlay.copy": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kopieren"
+      }
+    },
+    "overlay.copy_note": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein kopierter Link kann im Verlauf der Zwischenablage bleiben."
+      }
+    },
+    "overlay.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur der angemeldete Inhaber kann diese Links verwalten."
+      }
+    },
+    "overlay.elsewhere": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dieser Link wurde inzwischen an anderer Stelle geändert. Prüfen Sie den Stand, bevor Sie weitermachen."
+      }
+    },
+    "overlay.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Änderung abgelehnt. Es wurde nichts geändert."
+      }
+    },
+    "overlay.hide": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verdecken"
+      }
+    },
+    "overlay.loading": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Links werden geladen…"
+      }
+    },
+    "overlay.lost": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es gibt einen neuen Link, der hier nicht angezeigt werden kann. Wenn Sie ihn nicht kopiert haben, ersetzen Sie ihn."
+      }
+    },
+    "overlay.make": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Link erstellen"
+      }
+    },
+    "overlay.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Noch kein Link"
+      }
+    },
+    "overlay.progress": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Link für den Fortschrittsbalken"
+      }
+    },
+    "overlay.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat eine ungültige Antwort zu den Links gesendet."
+      }
+    },
+    "overlay.ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der neue Link ist nur hier und nur einmal zu sehen. Kopieren Sie ihn vor dem Schließen in OBS in eine Browserquelle mit der Breite 1920 und der Höhe 1080."
+      }
+    },
+    "overlay.replace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Link ersetzen"
+      }
+    },
+    "overlay.revoke": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Link widerrufen"
+      }
+    },
+    "overlay.revoked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Widerrufen"
+      }
+    },
+    "overlay.running": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bitte warten…"
+      }
+    },
+    "overlay.show": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anzeigen"
+      }
+    },
+    "overlay.timer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer-Link"
+      }
+    },
+    "overlay.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Links für OBS"
+      }
+    },
+    "overlay.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Links sind vorübergehend nicht verfügbar."
+      }
+    },
+    "overlay.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Änderung nicht bestätigt. Bisher ist der Stand unverändert."
+      }
+    },
     "owner_setup.action": {
       "parameters": {},
       "plural": null,

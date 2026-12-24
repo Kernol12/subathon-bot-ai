@@ -562,6 +562,136 @@
       <extracomment>No current milestone progress is available.</extracomment>
       <translation>Milestone progress unavailable.</translation>
     </message>
+    <message id="overlay.active">
+      <source>Active</source>
+      <extracomment>State of a link: it works.</extracomment>
+      <translation>Active</translation>
+    </message>
+    <message id="overlay.ask_replace">
+      <source>Replace this link? The present link stops working at once. OBS shows nothing until you put in the new link.</source>
+      <extracomment>Question before a link is replaced.</extracomment>
+      <translation>Replace this link? The present link stops working at once. OBS shows nothing until you put in the new link.</translation>
+    </message>
+    <message id="overlay.ask_revoke">
+      <source>Revoke this link? It stops working at once. OBS shows nothing until you make a new link and put it in.</source>
+      <extracomment>Question before a link is revoked.</extracomment>
+      <translation>Revoke this link? It stops working at once. OBS shows nothing until you make a new link and put it in.</translation>
+    </message>
+    <message id="overlay.changed">
+      <source>Last change</source>
+      <extracomment>Label before the time of a link&apos;s last change.</extracomment>
+      <translation>Last change</translation>
+    </message>
+    <message id="overlay.copy">
+      <source>Copy</source>
+      <extracomment>Button that copies the new link.</extracomment>
+      <translation>Copy</translation>
+    </message>
+    <message id="overlay.copy_note">
+      <source>A copied link may remain in clipboard history.</source>
+      <extracomment>Warning next to the copy button of a link.</extracomment>
+      <translation>A copied link may remain in clipboard history.</translation>
+    </message>
+    <message id="overlay.denied">
+      <source>Only the signed-in owner can manage these links.</source>
+      <extracomment>The account is not the owner.</extracomment>
+      <translation>Only the signed-in owner can manage these links.</translation>
+    </message>
+    <message id="overlay.elsewhere">
+      <source>This link was changed elsewhere in the meantime. Check the state before you go on.</source>
+      <extracomment>Somebody else changed the link.</extracomment>
+      <translation>This link was changed elsewhere in the meantime. Check the state before you go on.</translation>
+    </message>
+    <message id="overlay.failed">
+      <source>The server refused the change. Nothing was changed.</source>
+      <extracomment>The server refused a change.</extracomment>
+      <translation>The server refused the change. Nothing was changed.</translation>
+    </message>
+    <message id="overlay.hide">
+      <source>Hide</source>
+      <extracomment>Button that covers the new link again.</extracomment>
+      <translation>Hide</translation>
+    </message>
+    <message id="overlay.loading">
+      <source>Loading the links…</source>
+      <extracomment>The first read of the links is under way.</extracomment>
+      <translation>Loading the links…</translation>
+    </message>
+    <message id="overlay.lost">
+      <source>There is a new link that cannot be shown here. If you have not copied it, replace it.</source>
+      <extracomment>A new link exists that the program does not have.</extracomment>
+      <translation>There is a new link that cannot be shown here. If you have not copied it, replace it.</translation>
+    </message>
+    <message id="overlay.make">
+      <source>Make link</source>
+      <extracomment>Button that makes a link.</extracomment>
+      <translation>Make link</translation>
+    </message>
+    <message id="overlay.none">
+      <source>No link yet</source>
+      <extracomment>State of a link: never made.</extracomment>
+      <translation>No link yet</translation>
+    </message>
+    <message id="overlay.progress">
+      <source>Progress bar link</source>
+      <extracomment>Name of the progress bar link.</extracomment>
+      <translation>Progress bar link</translation>
+    </message>
+    <message id="overlay.protocol">
+      <source>The server sent an invalid answer about the links.</source>
+      <extracomment>The answer about the links is invalid.</extracomment>
+      <translation>The server sent an invalid answer about the links.</translation>
+    </message>
+    <message id="overlay.ready">
+      <source>The new link is shown only here and only once. Before you close it, copy it into a browser source in OBS with a width of 1920 and a height of 1080.</source>
+      <extracomment>Note above the new link.</extracomment>
+      <translation>The new link is shown only here and only once. Before you close it, copy it into a browser source in OBS with a width of 1920 and a height of 1080.</translation>
+    </message>
+    <message id="overlay.replace">
+      <source>Replace link</source>
+      <extracomment>Button that replaces a link, also as the answer to the question.</extracomment>
+      <translation>Replace link</translation>
+    </message>
+    <message id="overlay.revoke">
+      <source>Revoke link</source>
+      <extracomment>Button that ends a link, also as the answer to the question.</extracomment>
+      <translation>Revoke link</translation>
+    </message>
+    <message id="overlay.revoked">
+      <source>Revoked</source>
+      <extracomment>State of a link: it was ended.</extracomment>
+      <translation>Revoked</translation>
+    </message>
+    <message id="overlay.running">
+      <source>Please wait…</source>
+      <extracomment>A change of a link is under way.</extracomment>
+      <translation>Please wait…</translation>
+    </message>
+    <message id="overlay.show">
+      <source>Show</source>
+      <extracomment>Button that uncovers the new link.</extracomment>
+      <translation>Show</translation>
+    </message>
+    <message id="overlay.timer">
+      <source>Timer link</source>
+      <extracomment>Name of the timer link.</extracomment>
+      <translation>Timer link</translation>
+    </message>
+    <message id="overlay.title">
+      <source>Links for OBS</source>
+      <extracomment>Heading of the card with the links for OBS.</extracomment>
+      <translation>Links for OBS</translation>
+    </message>
+    <message id="overlay.unavailable">
+      <source>The links are temporarily unavailable.</source>
+      <extracomment>The state of the links cannot be read now.</extracomment>
+      <translation>The links are temporarily unavailable.</translation>
+    </message>
+    <message id="overlay.unsure">
+      <source>The server did not confirm the change. So far the state is unchanged.</source>
+      <extracomment>The outcome of a change is open.</extracomment>
+      <translation>The server did not confirm the change. So far the state is unchanged.</translation>
+    </message>
     <message id="owner_setup.action">
       <source>Create owner</source>
       <extracomment>Submit the initial-owner setup form.</extracomment>

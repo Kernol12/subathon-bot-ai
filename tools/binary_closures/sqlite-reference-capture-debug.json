@@ -479,6 +479,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/desktop_milestone_r1179_3_tests": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_milestone_tests": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_modifier_tests": "qt-test",
+    "build/sqlite-reference-capture-debug/tests/qt/desktop_overlay_links_tests": "observed-c6fb4ea35dcf",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_owner_setup_tests": "observed-c6fb4ea35dcf",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_rate_tests": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_rule_tests": "qt-test",

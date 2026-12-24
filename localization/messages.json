@@ -1125,6 +1125,266 @@
       }
     },
     {
+      "id": "overlay.active",
+      "description": "State of a link: it works.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Active"},
+        "de": {"text": "Aktiv"}
+      }
+    },
+    {
+      "id": "overlay.ask_replace",
+      "description": "Question before a link is replaced.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Replace this link? The present link stops working at once. OBS shows nothing until you put in the new link."},
+        "de": {"text": "Diesen Link ersetzen? Der bisherige Link funktioniert sofort nicht mehr. OBS zeigt nichts an, bis Sie dort den neuen Link eintragen."}
+      }
+    },
+    {
+      "id": "overlay.ask_revoke",
+      "description": "Question before a link is revoked.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Revoke this link? It stops working at once. OBS shows nothing until you make a new link and put it in."},
+        "de": {"text": "Diesen Link widerrufen? Er funktioniert sofort nicht mehr. OBS zeigt nichts an, bis Sie einen neuen Link erstellen und dort eintragen."}
+      }
+    },
+    {
+      "id": "overlay.changed",
+      "description": "Label before the time of a link's last change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Last change"},
+        "de": {"text": "Letzte Änderung"}
+      }
+    },
+    {
+      "id": "overlay.copy",
+      "description": "Button that copies the new link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Copy"},
+        "de": {"text": "Kopieren"}
+      }
+    },
+    {
+      "id": "overlay.copy_note",
+      "description": "Warning next to the copy button of a link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A copied link may remain in clipboard history."},
+        "de": {"text": "Ein kopierter Link kann im Verlauf der Zwischenablage bleiben."}
+      }
+    },
+    {
+      "id": "overlay.denied",
+      "description": "The account is not the owner.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Only the signed-in owner can manage these links."},
+        "de": {"text": "Nur der angemeldete Inhaber kann diese Links verwalten."}
+      }
+    },
+    {
+      "id": "overlay.elsewhere",
+      "description": "Somebody else changed the link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This link was changed elsewhere in the meantime. Check the state before you go on."},
+        "de": {"text": "Dieser Link wurde inzwischen an anderer Stelle geändert. Prüfen Sie den Stand, bevor Sie weitermachen."}
+      }
+    },
+    {
+      "id": "overlay.failed",
+      "description": "The server refused a change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server refused the change. Nothing was changed."},
+        "de": {"text": "Der Server hat die Änderung abgelehnt. Es wurde nichts geändert."}
+      }
+    },
+    {
+      "id": "overlay.hide",
+      "description": "Button that covers the new link again.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Hide"},
+        "de": {"text": "Verdecken"}
+      }
+    },
+    {
+      "id": "overlay.loading",
+      "description": "The first read of the links is under way.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Loading the links…"},
+        "de": {"text": "Links werden geladen…"}
+      }
+    },
+    {
+      "id": "overlay.lost",
+      "description": "A new link exists that the program does not have.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "There is a new link that cannot be shown here. If you have not copied it, replace it."},
+        "de": {"text": "Es gibt einen neuen Link, der hier nicht angezeigt werden kann. Wenn Sie ihn nicht kopiert haben, ersetzen Sie ihn."}
+      }
+    },
+    {
+      "id": "overlay.make",
+      "description": "Button that makes a link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Make link"},
+        "de": {"text": "Link erstellen"}
+      }
+    },
+    {
+      "id": "overlay.none",
+      "description": "State of a link: never made.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No link yet"},
+        "de": {"text": "Noch kein Link"}
+      }
+    },
+    {
+      "id": "overlay.progress",
+      "description": "Name of the progress bar link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Progress bar link"},
+        "de": {"text": "Link für den Fortschrittsbalken"}
+      }
+    },
+    {
+      "id": "overlay.protocol",
+      "description": "The answer about the links is invalid.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server sent an invalid answer about the links."},
+        "de": {"text": "Der Server hat eine ungültige Antwort zu den Links gesendet."}
+      }
+    },
+    {
+      "id": "overlay.ready",
+      "description": "Note above the new link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The new link is shown only here and only once. Before you close it, copy it into a browser source in OBS with a width of 1920 and a height of 1080."},
+        "de": {"text": "Der neue Link ist nur hier und nur einmal zu sehen. Kopieren Sie ihn vor dem Schließen in OBS in eine Browserquelle mit der Breite 1920 und der Höhe 1080."}
+      }
+    },
+    {
+      "id": "overlay.replace",
+      "description": "Button that replaces a link, also as the answer to the question.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Replace link"},
+        "de": {"text": "Link ersetzen"}
+      }
+    },
+    {
+      "id": "overlay.revoke",
+      "description": "Button that ends a link, also as the answer to the question.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Revoke link"},
+        "de": {"text": "Link widerrufen"}
+      }
+    },
+    {
+      "id": "overlay.revoked",
+      "description": "State of a link: it was ended.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Revoked"},
+        "de": {"text": "Widerrufen"}
+      }
+    },
+    {
+      "id": "overlay.running",
+      "description": "A change of a link is under way.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Please wait…"},
+        "de": {"text": "Bitte warten…"}
+      }
+    },
+    {
+      "id": "overlay.show",
+      "description": "Button that uncovers the new link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Show"},
+        "de": {"text": "Anzeigen"}
+      }
+    },
+    {
+      "id": "overlay.timer",
+      "description": "Name of the timer link.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer link"},
+        "de": {"text": "Timer-Link"}
+      }
+    },
+    {
+      "id": "overlay.title",
+      "description": "Heading of the card with the links for OBS.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Links for OBS"},
+        "de": {"text": "Links für OBS"}
+      }
+    },
+    {
+      "id": "overlay.unavailable",
+      "description": "The state of the links cannot be read now.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The links are temporarily unavailable."},
+        "de": {"text": "Die Links sind vorübergehend nicht verfügbar."}
+      }
+    },
+    {
+      "id": "overlay.unsure",
+      "description": "The outcome of a change is open.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server did not confirm the change. So far the state is unchanged."},
+        "de": {"text": "Der Server hat die Änderung nicht bestätigt. Bisher ist der Stand unverändert."}
+      }
+    },
+    {
       "id": "owner_setup.action",
       "description": "Submit the initial-owner setup form.",
       "parameters": {},
