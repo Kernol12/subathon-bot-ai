@@ -74,6 +74,15 @@ struct Desk : Accept {
         copy ? copied() : reopen();
         open();
     }
+    void restart(const StorageLimits &writer) {
+        service.reset();
+        lane.reset();
+        c.rules.reset();
+        c.r.stop();
+        c.launch(writer);
+        enter();
+        open();
+    }
     template <class Call> auto quiet(Call call) {
         const auto image = c.r.image();
         const auto n = r.changes();
@@ -353,6 +362,45 @@ void damaged(const std::function<QString(Desk &)> &damage, bool decision = false
     require(x.receipts() == (decision ? Ids{2} : Ids{1, 2}), "sound history");
     sql::corrupt(x.c.r.db, {damage(x)});
     fails(x.quiet([&] { return x.service->list(x.who); }), F::unavailable);
+}
+// The stored record of a Reject counts when its decision is used again, not for the list.
+void damagedReject() {
+    Desk x;
+    const auto d = x.consent(I::reject);
+    require(value(x.decide(d)) == rejected, "a final Reject");
+    x.lane->ready(2, 250, 3);
+    require(x.receipts() == Ids{2} && value(x.reads(d)) == rejected, "sound history");
+    sql::corrupt(x.c.r.db, {cut(x, "subathon_review_entries", "outcome")});
+    require(x.receipts() == Ids{2}, "the held one stays in sight");
+    fails(x.reads(d), F::unavailable);
+}
+// The last list has 128 statements, enough for one held original. Checking one stored Reject takes
+// about four, so 32 of them alone would use them up.
+void manyRejects() {
+    constexpr std::uint64_t rejects = 32;
+    Desk x;
+    for (std::uint64_t receipt = 1; receipt <= rejects; ++receipt) {
+        x.q.subject = {{receipt - 1}, {receipt}};
+        const auto d = x.consent(I::reject, std::string(1, char(receipt)));
+        require(value(x.decide(d)) == rejected, "a final Reject");
+        x.lane->ready(int(receipt) + 1, 250, 3);
+    }
+    auto few = limits;
+    few.statements_per_batch = 128;
+    x.restart(few);
+    require(x.receipts() == Ids{rejects + 1}, "behind the Rejects");
+}
+// No StreamElements tip is held today. A stored one belongs to another list.
+void otherProvider() {
+    Desk x;
+    x.lane->ready(2, 250, 3);
+    require(x.receipts() == Ids{1, 2}, "two of Twitch");
+    const QString set = " SET provider=CAST('streamelements' AS BLOB) "
+                        "WHERE receipt_id=X'0000000000000001'";
+    sql::corrupt(x.c.r.db, {"UPDATE subathon_receipts" + set});
+    fails(x.quiet([&] { return x.service->list(x.who); }), F::unavailable);
+    sql::corrupt(x.c.r.db, {"UPDATE subathon_intake_entries" + set});
+    require(x.receipts() == Ids{2}, "the receipt and its entry agree");
 }
 
 // Input.
@@ -659,6 +707,9 @@ const std::vector<Row> cases = [] {
                          {"kinds", kinds},
                          {"body", encoded},
                          {"page size", sizes},
+                         {"damaged Reject", damagedReject},
+                         {"many Rejects", manyRejects},
+                         {"another provider", otherProvider},
                          {"bounds", bounds},
                          {"unsupported", unsupported},
                          {"clock alone", clockAlone},
@@ -699,9 +750,14 @@ const std::vector<Row> cases = [] {
         orphan(x.c);
         return "UPDATE " + attempts + " SET unit_ref=X'5532'";
     });
-    broken(
-        "damaged Reject", [](auto &x) { return cut(x, "subathon_review_entries", "outcome"); },
-        true);
+    const auto review = [](int state) {
+        return [=](auto &) {
+            return "UPDATE subathon_contributions SET review=" + QString::number(state) +
+                   " WHERE contribution_id=X'0000000000000000'";
+        };
+    };
+    broken("Reject of a pending one", review(0), true);
+    broken("rejected without a decision", review(3));
 
     auto block = [&](const char *name, R reason, bool both, const Change &change) {
         out.push_back({name, [=] {

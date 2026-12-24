@@ -21,8 +21,12 @@
 // paused on arrival, still pending, without a final decision. One read, ended by its rollback. At
 // most 16 rows, and only whole ones within 65,536 bytes of body(). `next` is the last receipt when
 // more follow. A first row over that size, damaged or contradicting history: unavailable, no rows.
-// Excluding a rejected original needs its verified decision. One read is bounded by the writer's
-// limits, so more final Rejects between two held originals than it can verify: unavailable.
+// The statement that selects them leaves an original out in two cases only. Rejected: the
+// contribution is rejected and not applied, and its only decision is a Reject, status 2, of the
+// same installation, contribution and receipt, without a link to an operation. Another provider:
+// the receipt and the intake entry name the same one. If only one side says so, the original is
+// selected and fails its check. The stored record of a Reject is not read here, but whenever its
+// decision is used again.
 // preview: ready, held, finished, needs_resume or unsupported, with the details and basis of
 // reviewed_credit.hpp. No write.
 // decide: the operation ID in lowercase hex is both the work key and the decision ref. Applied and
