@@ -47,7 +47,7 @@ struct SettingsLog {
 };
 
 enum class Outcome {
-    accepted,  // Saved. With an attempt, its one request has left.
+    accepted,  // Saved. With an attempt, it is reserved. After a replay it may not have left.
     unchanged, // Nothing to do. Nothing was written.
     joined,    // The same day is on its way as this attempt.
     stored,    // The day is stored already, see sqlite_history_day.hpp.

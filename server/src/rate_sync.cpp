@@ -66,10 +66,19 @@ Decision saved(const Reply &r) {
         std::ranges::find(outcomes, r.outcome, &std::pair<Outcome, Disposition>::first);
     return {found->second, reason_of(r.cause), r.attempt, r.eligible_utc};
 }
+// Inside a turn a refusal is thrown as its Cause.
+void need(bool ok, Cause cause) {
+    if (!ok)
+        throw cause;
+}
+// The store accepts more answers than this owner gives. One without a public name is damage.
 Reply replayed(const Decision &d) {
-    const auto outcome = std::ranges::find(outcomes, std::get<Disposition>(d.result),
-                                           &std::pair<Outcome, Disposition>::second);
+    const auto *result = std::get_if<Disposition>(&d.result);
+    need(result, Cause::corrupt);
+    const auto outcome =
+        std::ranges::find(outcomes, *result, &std::pair<Outcome, Disposition>::second);
     const auto cause = std::ranges::find(reasons, d.reason, &std::pair<Cause, Reason>::second);
+    need(outcome != std::end(outcomes) && cause != std::end(reasons), Cause::corrupt);
     return {outcome->first, cause->first, d.attempt, d.eligible_utc, true};
 }
 Reply rejected(Cause cause, std::optional<Number> attempt = {}) {
@@ -82,11 +91,6 @@ Reply unchanged(std::optional<Number> attempt = {}) {
     return {Outcome::unchanged, Cause::none, attempt, {}, false};
 }
 
-// Inside a turn a refusal is thrown as its Cause.
-void need(bool ok, Cause cause) {
-    if (!ok)
-        throw cause;
-}
 Cause cause_of(Refusal refusal) {
     switch (refusal) {
     case Refusal::invalid:
@@ -116,10 +120,12 @@ Cause fault(const Command &c) {
     return Cause::none;
 }
 
+bool same_epoch(const Delay &wait, const Clock &now) {
+    return wait.start && now.tick && wait.start->epoch == now.tick->epoch;
+}
 // What is left of an elapsed wait. Nothing without a tick of the same epoch after its start.
 std::optional<Ms> left(const Delay &wait, const Clock &now) {
-    if (!wait.start || !now.tick || wait.start->epoch != now.tick->epoch ||
-        now.tick->ms < wait.start->ms)
+    if (!same_epoch(wait, now) || now.tick->ms < wait.start->ms)
         return {};
     const auto passed = Number(now.tick->ms) - Number(wait.start->ms);
     return passed >= Number(wait.ms) ? 0 : wait.ms - Ms(passed);
@@ -168,7 +174,7 @@ std::optional<Ms> known_end(Holds all) {
 bool rearm(Waits &w, const Clock &now) {
     bool changed = false;
     for (auto *wait : {&w.relative, &w.unreadable})
-        if (*wait && now.tick && !left((*wait)->value, now)) {
+        if (*wait && now.tick && !same_epoch((*wait)->value, now)) {
             (*wait)->value.start = now.tick;
             changed = true;
         }
@@ -182,6 +188,11 @@ bool lengthen(std::optional<Wait<Delay>> &kept, Number attempt, Ms ms, const Clo
     }
     const auto old = kept->value;
     const auto rest = left(old, at);
+    if (!rest && same_epoch(old, at)) { // An older receipt. Both ends are known.
+        const auto gap = Number(old.start->ms) - Number(at.tick->ms);
+        if (Number(ms) <= gap || Number(ms) - gap <= Number(old.ms))
+            return false;
+    }
     if (rest ? ms <= *rest : !at.tick && !old.start && ms <= old.ms)
         return false;
     kept->attempt = rest || ms > old.ms ? attempt : kept->attempt;
@@ -423,6 +434,7 @@ struct Service::Impl {
     // up the one attempt of the hour.
     OpenJob reserve(const SqliteWorkSession &session, State &s, Job job, const Clock &now) const {
         need(s.issued < last_number, Cause::limit);
+        need(key(job) == key(job_for(s, *job.past_day, {})), Cause::corrupt);
         const auto head = SqliteRateOverrideUnit(session).head();
         if (const auto *refusal = std::get_if<RateStoreRefusal>(&head))
             throw *refusal == RateStoreRefusal::resource_limit        ? Cause::limit
@@ -442,15 +454,18 @@ struct Service::Impl {
             s.waits.unreadable->value = {hour, now.tick};
         return open;
     }
-    // After the commit the right and the waits are proved once more. Then the one request leaves,
-    // or its day waits again. The attempt of the hour is this request's own.
+    // After the commit the right, the waits and the past day are proved once more. Then the one
+    // request leaves, or its day waits again. The hour is the one from before this reservation.
     Reply release(const Change &c, const OpenJob &open, Action action, const Ref &actor) {
         auto refused = ports.allowed(action, actor, installation) ? Cause::none : Cause::denied;
         const auto now = clock();
         auto waits = c.next->waits;
-        waits.unreadable.reset();
+        waits.unreadable = c.prior->waits.unreadable;
         if (refused == Cause::none && eligible(holds(waits, now)) != true)
             refused = Cause::provider_wait;
+        const auto date = today(now);
+        if (refused == Cause::none && (!date || *open.job.past_day >= *date))
+            refused = Cause::clock_unknown;
         if (refused != Cause::none)
             return take_back(open, refused, now);
         ports.send({request_for(open.job, open.attempt), Ticket(installation, open)});
