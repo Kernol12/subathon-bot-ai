@@ -203,6 +203,18 @@ TestCase {
 
     function faceColor(dial) { return String(orbit.pixel(dial, dial.width / 2, dial.height * (1 - 0.7) / 2)) }
 
+    // A pixel on the ring's line, clockwise from the right; the line runs from 135 to 405 degrees.
+    function ringPixel(dial, degrees) {
+        const middle = dial.width / 2, turn = degrees * Math.PI / 180
+        return orbit.pixel(dial, middle + (middle - 9) * Math.cos(turn), middle + (middle - 9) * Math.sin(turn))
+    }
+    function near(seen, tone) {
+        const want = Qt.color(tone)
+        return ["r", "g", "b"].every(part => Math.abs(seen[part] - want[part]) <= 8 / 255)
+    }
+    // The ring is drawn, in the colours of this look.
+    function ringed(dial, colors) { tryVerify(() => near(ringPixel(dial, 140), colors.cyan), 5000, "ring in " + colors.cyan) }
+
     // The drawn text, corners included, stays inside the ring.
     function onFace(dial, label) {
         const box = at(label), ring = at(dial), middle = (box.x + box.right) / 2
@@ -313,11 +325,12 @@ TestCase {
         compare([win.color, orbit.surface(item("trialBits"))].map(String), [colors.page, colors.input])
         const run = item("runTrial")
         for (const [x, fill] of [[4, colors.cyanDim], [run.width - 5, colors.purpleDim]]) {
-            const seen = orbit.pixel(run, x, run.height / 2), want = Qt.color(fill)
-            verify(["r", "g", "b"].every(part => Math.abs(seen[part] - want[part]) <= 8 / 255), "gradient at " + x + ": " + seen)
+            const seen = orbit.pixel(run, x, run.height / 2)
+            verify(near(seen, fill), "gradient at " + x + ": " + seen)
         }
         scrollTo(dial)
         tryVerify(() => faceColor(dial) === colors.dial)
+        ringed(dial, colors)
         verify(hidden("twitch") && !texts().some(text => /Sign in with Twitch|Mit Twitch anmelden/.test(text)), "no Twitch sign-in")
         if (!row.pictured)
             return
@@ -339,6 +352,7 @@ TestCase {
             settle()
             compare(String(win.color), systemDark ? dark.page : light.page)
             tryVerify(() => faceColor(dial) === (systemDark ? dark : light).dial)
+            ringed(dial, systemDark ? dark : light)
         }
         compare(names(controls), ["Show setup", "Start", "Pause", "Resume"])
         verify(orbit.languageModel().setLanguage("de"))
@@ -403,9 +417,7 @@ TestCase {
         const dial = shown("timerDial"), time = shown("timerCountdown")
         scrollTo(dial)
         tryVerify(() => faceColor(dial) === light.dial)
-        // Clockwise from the right; the line runs from 135 to 405 degrees.
-        const middle = dial.width / 2, ring = degrees => orbit.pixel(dial,
-            middle + (middle - 9) * Math.cos(degrees * Math.PI / 180), middle + (middle - 9) * Math.sin(degrees * Math.PI / 180))
+        const ring = degrees => ringPixel(dial, degrees)
         const within = (hue, low, high) => hue >= low && hue <= high
         tryVerify(() => within(ring(140).hslHue, 0.50, 0.57), 5000, "cyan near the start")
         verify(within(ring(400).hslHue, 0.79, 0.85), "purple near the end: " + ring(400).hslHue)
@@ -689,7 +701,7 @@ TestCase {
             } else {
                 compare(color(4), light.panel, "nothing filled")
             }
-            compare([color(-2), color(bar.width + 2)], [light.panel, light.panel], "marker within the bar")
+            compare([color(-2), color(bar.width + 2)], [light.panel, light.panel], "nothing beside the bar")
         }
         frame("milestone-" + row.tag, panel)
     }
@@ -806,6 +818,7 @@ TestCase {
             verify(dial.width >= (width >= 960 ? 300 : 240) && dial.width <= 462, width + ": ring " + dial.width)
             scrollTo(dial)
             tryVerify(() => faceColor(dial) === dark.dial)
+            ringed(dial, dark)
             compare(time.text, "1000:00:00")
             onFace(dial, time)
             compare(orbit.look(time), "", width + ": time")
