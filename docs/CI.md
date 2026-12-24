@@ -107,7 +107,8 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   builds use `make -j4`; the sealed recipe in `tools/native_websocket_ci.py` keeps its
   own `--parallel 2`. Every `ctest` call in the `qt` job runs four tests at a time
   (`CTEST_PARALLEL_LEVEL`, #1300).
-- Actions and dependencies stay pinned: the checkout action by commit, Qt 6.12.0
+- Actions and dependencies stay pinned: the checkout and cache actions by commit, the
+  ccache 4.14.4 archive by SHA-256, Qt 6.12.0
   (qtbase, qttools, qtdeclarative and the qtwebsockets add-on of the same build, #1347), ICU
   and libsodium archives and the Node.js 26.15.0 tarball by SHA-256, the `web` job's
   npm packages by `web/overlay/package-lock.json` (the Chromium headless shell is the
@@ -117,8 +118,15 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   is required; Ubuntu's older system Qt is not substituted. SQLite comes with that Qt
   archive's SQL plugin; the writer requires SQLite 3.43.0 or later (STORAGE-025), and
   the `storage-025-large-value` check prints the version CI observes.
-- Nothing is cached between runs. Add caching only with a reviewed design, because
-  the native recipe seals every SDK file before use.
+- Only the compiled files of two builds are kept between runs, with ccache (#1641):
+  `build/sqlite-reference-capture-debug` in `qt` and `build/api-host-native-debug` in
+  `native`, one cache for each job. Full runs on `main` restore nothing, compile
+  everything from zero and save the files directly after the build, before the tests.
+  Pull requests restore the newest saved files and save nothing. If the files or
+  ccache itself are missing or cannot be loaded, the job compiles everything. The log
+  shows the hits in "Print the ccache counters". The sealed SDK files are never part
+  of the cache, because the native recipe seals every SDK file before use. Cache
+  anything else only with a reviewed design.
 - Add a suite to the matching job when its module lands. Add Windows/MSVC, Qt/QML,
   browser/OBS, deployment and performance jobs as their harnesses exist. Generic CI
   cannot substitute live provider, actual OBS or compositor evidence.
