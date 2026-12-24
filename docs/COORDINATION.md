@@ -578,7 +578,8 @@ every open refusal and apply the refusal rules to the refused step.
 When a provider reports a usage limit, the advisor tells the owner once, in the
 next digest or at once when all work is stopped, and attempts a short resume every
 hour. Resume on the existing allocation
-with the same provider. "Reviews come first" under "Standing owner rules"
+with the same provider, except as "Codex weekly limit" under "Standing owner
+rules" says. "Reviews come first" under "Standing owner rules"
 governs the hourly attempts across all tasks: ready reviews of the limited
 provider go first on their existing allocations.
 
@@ -643,7 +644,8 @@ SQLite WAL under an inherited cap. The original
   coordinator writes shared CI and checkpoint changes.
 - Serialize local test execution. Builds and
   reviews may overlap. At a provider limit, pause and retry the same provider
-  on the next active turn.
+  on the next active turn, except as "Codex weekly limit" under "Standing
+  owner rules" says.
   Follow "Provider usage limits" in [the advisor part](#advisor) for
   the advisor's hourly resume attempts. "Reviews come first" governs those
   hourly attempts across all tasks, ready reviews first on their existing
@@ -1110,7 +1112,8 @@ that table.
   Parked task that has started counts too. A replacement or reassignment that
   was authorized before the merge stays, and its fixes stay with that
   provider. The table
-  names no end date; it stands until the owner says otherwise. "Design
+  names no end date; it stands until the owner says otherwise. The one
+  exception for a usage limit is "Codex weekly limit" below. "Design
   exploration (owner decision, 2026-12-14)" and "Codex side track (owner
   decision, 2026-12-14)" keep their own rules for who writes and who reviews.
   A change to instructions for agents keeps its independent Codex review,
@@ -1128,6 +1131,8 @@ that table.
   first, also for restricted material and for login code; nothing is given to
   the other provider in advance (owner decision, 2026-12-23: "No precaution for
   Codex reviews: only when Codex refuses a review, fall back to Claude").
+  "Codex weekly limit" below says who takes a review that would go to Codex
+  while Codex is out.
   One rule covers a change to the table in "Roles": a task that had started
   before the merge of the change keeps its reviewer's provider for every
   review, as "Roles" says; a review that completed or started before that
@@ -1141,7 +1146,8 @@ that table.
 - **Independence.** Each new review assignment and each investigation goes to a
   fresh session that is neither the coordinator thread nor a session that
   authored, fixed or helped on the work under review. In tier B the same
-  reviewer session re-checks the fixes. In tier A the closing review goes to a
+  reviewer session re-checks the fixes, except as "Codex weekly limit" below
+  says. In tier A the closing review goes to a
   separate fresh session. In tier A, the pull request lists as authors every
   session that wrote any part of the stage, including the coordinator thread
   when it wrote part of it.
@@ -1162,7 +1168,8 @@ that table.
   The coordinator records the actual provider and model of every author and
   reviewer session, as before.
 - **Usage limits (owner decisions, 2026-12-18 and 2026-12-23).** At a usage
-  limit the work waits. The other provider does not take over: no stage, fix,
+  limit the work waits, except as "Codex weekly limit" below says. The other
+  provider does not take over: no stage, fix,
   review, verification or helper work starts with the other provider or moves
   to it because of a usage limit, whether that work has started or not ("A task
   that Claude refuses or that hits a limit waits"). "Provider usage limits" in
@@ -1172,6 +1179,59 @@ that table.
   for a review stays pending. Work that needs no session of the limited
   provider continues. If the owner decides otherwise for one tier A review,
   the pull request links that decision.
+- **Codex weekly limit (owner decision, 2026-12-24, "HB: B").** This item goes
+  before "Usage limits" above, "Provider usage limits" in
+  [the advisor part](#advisor) and "Reviews come first" below. It covers only
+  reviews and helper work of product tasks that the standing rules assign to
+  Codex, and only the weekly limit of Codex. A task that keeps other providers
+  under "Roles" keeps them: its Claude reviewer stays, and its Codex author
+  and fixes wait at the limit.
+  - **Reading.** The coordinator reads the weekly use when a Codex session
+    ends and before it starts one. The reading is the percentage for the
+    seven-day window in the newest usage record of a Codex session on this
+    machine. It tells the advisor when the reading reaches 85 %. A reading
+    counts only for the weekly window in which it was taken. When the reset
+    time in that record has passed, or when there is no record, the reading
+    counts as below 85 % until a Codex session gives a new one.
+  - **From 85 %** new helper work goes to a Claude session with the limits of
+    "Helpers". A Codex helper that already runs may finish. Reviews still
+    start with Codex.
+  - **Codex is out** when a Codex session cannot start, or stops, with the
+    provider's message about its weekly limit. A percentage alone is not
+    enough. A message about a shorter window moves nothing, also above 85 %:
+    that work waits under "Usage limits". When the message does not say which
+    window it means, the work waits and the advisor decides from the usage
+    record. The coordinator copies the message once, to the issue of the first
+    task it stops; the other tasks link that comment.
+  - **While Codex is out,** each waiting review goes to its own fresh Claude
+    session with the same brief unchanged. That session has authored, fixed,
+    reviewed or helped on no part of the task. "Models" above says who chooses
+    its model. A review that the limit cut off starts again from the beginning.
+    The coordinator ends the Codex assignment that is replaced, and nobody
+    resumes it.
+  - **Re-checks.** When a re-check of a Codex review is due while Codex is
+    out, one fresh Claude session takes that review over, once. It gets the
+    review with its findings and keeps its count of fix rounds. It then does
+    every later re-check of that review, also after Codex is back. A Claude
+    session that did the review itself does the same.
+  - **Tier A** keeps its separate sessions for the initial review, the
+    verification and the closing review. No session does two of them, whichever
+    provider it is from.
+  - **Codex is back** when the reset time in the usage record or in the message
+    has passed, or when a Codex session runs again before that. The ready
+    reviews that the standing rules assign to Codex are then started with
+    Codex, in the order of "Reviews come first" below, which applies again to
+    every Codex allocation; if the weekly message comes again, Codex is still
+    out. From then on the standing rules assign new reviews and helper
+    work again, and helper work follows the 85 % reading. A Claude review or
+    helper that already runs finishes.
+  - **Record.** The coordinator names this decision in the assignment of the
+    Claude session on the task's issue, with the link to the comment that holds
+    the message, or with the reading for helper work. The receipt of a review
+    names the decision and links the same comment. The advisor lists each
+    review and each helper session under this item in the owner's next digest.
+  - **Not covered:** a review of a change to instructions for agents, design
+    tasks, the Codex side track and any refused step.
 - **Refused steps.** One rule covers both providers and every role. When a
   provider's safeguard, approval review or permission check refuses an otherwise
   authorized step, no session retries it, rewords it, works around it or moves it
@@ -1425,7 +1485,8 @@ that table.
     provider's work because of them ("if we get too many refusal we can make
     additional changes later").
   - **Reviews come first.** A waiting review can not be replaced by the other
-    provider because of a usage limit, as "Usage limits" above says. So the
+    provider because of a usage limit, as "Usage limits" above says, except as
+    "Codex weekly limit" above says. So the
     coordinator starts every ready review of a provider before any new author
     or helper session of that provider. When a provider reports a usage limit,
     "Provider usage limits" in [the advisor part](#advisor) applies with one
@@ -1438,8 +1499,9 @@ that table.
     session of that provider starts only after the limit has cleared and the
     ready reviews have finished. A review held by a refusal is not waiting on
     capacity and does not block this. Meanwhile nothing moves to the other
-    provider because of the limit: a stage that has not started waits to
-    start, and a started stage waits and is not moved.
+    provider because of the limit, except as "Codex weekly limit" above says:
+    a stage that has not started waits to start, and a started stage waits
+    and is not moved.
   - **Report.** The advisor lists in every digest each filter refusal and each
     replacement, with the counts of "Refusal count" and, separate from them,
     the count of replacements, and every fix round since the previous digest
