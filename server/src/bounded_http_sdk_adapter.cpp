@@ -112,9 +112,9 @@ struct Core final : io::Producer, sdk::Sink {
     std::atomic<U64> credits_held{0};
     U64 connection_counter{}, http_listener_id{};
     Observation observation{};
-    // R4 correction 21 (§3, #1338): at most 24 routes, every target in one shared 4096-byte
+    // R4 correction 21 (§3, #1338): at most 128 routes, every target in one shared 4096-byte
     // pool. Storage only: the match loop compares the same Route views as before.
-    static constexpr std::size_t max_routes = 24, target_pool = 4096;
+    static constexpr std::size_t max_routes = 128, target_pool = 4096;
     std::array<Route, max_routes> routes{};
     std::array<std::array<char, 16>, max_routes> methods{};
     std::array<char, target_pool> targets{};
@@ -1909,7 +1909,7 @@ Result<std::unique_ptr<Foundation>> create(Limits l, std::span<const Route> rout
         return Error::invalid_config;
     if (!std::holds_alternative<Tick>(source->sample()))
         return Error::elapsed_unavailable;
-    std::size_t pool = 0; // at most 24 x 2048, no overflow
+    std::size_t pool = 0; // at most 128 x 2048, no overflow
     for (auto r : routes) {
         if (!token(r.method) || r.method.size() > 16 || !valid_target(r.target) ||
             r.target.size() > 2048 || r.body_ceiling > l.body_bytes)
