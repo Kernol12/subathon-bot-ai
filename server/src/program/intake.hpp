@@ -70,15 +70,22 @@ class RulePorts final {
     [[nodiscard]] reviewed_credit::Preview preview_review(const reviewed_credit::Request &,
                                                           const SessionLookupRequest &,
                                                           reviewed_credit::Reviewer *);
+    // One final Reject, or the stored answer of its key (#1610). Between turns, like the preview.
+    [[nodiscard]] reviewed_credit::DecisionReply
+    decide_review(const reviewed_credit::DecisionRequest &, const SessionLookupRequest &,
+                  reviewed_credit::Reviewer *);
 
   private:
     // Synthetic owner facts for otherwise unreachable holds and publication proposals.
     // Additive only. No substitution for selection, authority or the real trial.
+    // interrupt throws once inside the decision's work: consent before the first write, commit
+    // after the acknowledged COMMIT, each other step directly after its own write.
     friend struct ReviewFixture;
     struct TrialInputs {
         bool recovery{}, repeated{}, financial{};
         std::optional<std::string> ordinary_version;
         enum class Proposal { none, group, unknown, generated } proposal{};
+        enum class Step { none, consent, patch, work, entry, cursor, commit } interrupt{};
     } extra_;
     struct State;
     std::unique_ptr<State> state_;

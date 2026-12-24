@@ -9,6 +9,7 @@ namespace subathon::server::program {
 struct ReviewFixture {
     static auto &facts(RulePorts &ports) { return ports.extra_; }
     using Proposal = RulePorts::TrialInputs::Proposal;
+    using Step = RulePorts::TrialInputs::Step;
 };
 } // namespace subathon::server::program
 
@@ -62,6 +63,8 @@ struct Review : rc::Reviewer {
     std::string revision = "one";
     Checks checks;
     bool absent{}, sawAmounts{};
+    bool unstable{};                          // another authority revision at every check
+    std::optional<rc::StoredDecision> judged; // the last stored record put to this reviewer
     explicit Review(Credit &store) : c(store) {}
     rc::Decision check(const SqliteWorkSession &s, rc::Check step,
                        const ApplicationPrincipalBinding &who, const SessionLookupRequest &proof,
@@ -84,7 +87,23 @@ struct Review : rc::Reviewer {
                              a.track_ref == "goals" && a.micro_points == 2500000;
             }
         }
-        return {deny == step ? rc::Access::denied : rc::Access::permit, revision};
+        return answer(step);
+    }
+    rc::Decision check_stored(const SqliteWorkSession &s, rc::Check step,
+                              const ApplicationPrincipalBinding &who,
+                              const SessionLookupRequest &proof,
+                              const rc::StoredDecision &record) override {
+        checks.push_back(step);
+        require(step != rc::Check::admission && who.principal_ref == q.account.principal_ref &&
+                    proof.digest == StartRig::lookup(who.principal_ref.front()).digest &&
+                    !s.execute({"SELECT 1", {}}).empty(),
+                "current reviewer of a stored record");
+        judged = record;
+        return answer(step);
+    }
+    rc::Decision answer(rc::Check step) const {
+        return {deny == step ? rc::Access::denied : rc::Access::permit,
+                unstable ? revision + std::to_string(checks.size()) : revision};
     }
     // Contributions start at zero and receipts at one. A correction can consume only a receipt.
     void checkPair(rc::Selector pair) {

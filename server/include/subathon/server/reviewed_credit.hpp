@@ -7,13 +7,13 @@
 #include <subathon/server/session_resolution.hpp>
 
 namespace subathon::server::reviewed_credit {
-// #1589 revision 1. One original phase-3 Twitch contribution, normal mode only.
-// Synchronous between turns on the started host. One writer read, explicit rollback.
-// No attempt, claim, award, job, dispatch or decision. Acceptance remains disabled.
+// #1589 revision 1, #1610 revision 2. One original phase-3 Twitch contribution, normal mode
+// only. Synchronous between turns on the started host. The PREVIEW is one writer read with an
+// explicit rollback. It has no attempt, claim, award, job, dispatch or decision.
 // Verify installation, paired IDs, pending/unapplied state, retained paused arrival,
 // author, RCF1, empty modifier context and plan 1. Never reconstruct missing facts.
-// Evaluate the live pass on scratch state at one current cut. Only the trial ledger
-// may bypass pause. It preserves all reasons. Any missing author right blocks the
+// Evaluate the live pass on scratch state at one current cut. Only the private review ledger
+// may bypass pause (R1589-4). It preserves all reasons. Any missing author right blocks the
 // whole Accept. Unknown facts never grant access or turn into known zero.
 //
 // Examples (time in ms, targets in points, score deltas in micro-points)
@@ -36,15 +36,58 @@ namespace subathon::server::reviewed_credit {
 //   | gives no estimate, latches unqualified and cancels the wake.
 // M | busy or lost rollback acknowledgement | Unavailable. Unknown outcome stops writer.
 // N | change target 4 to 5 | stale despite equal effects. Paused time alone stays fresh.
+// O | Reject (R1589-6) | no blocker: Ready shows the suppressed award, +2000 as in A.
+//   | Ordinary hold v1: Ready shows the blocker and NO amount, never a zero or a hidden award.
+//   | Hold added, moved to v2 or removed after the preview: stale. Clock movement alone: fresh.
+// P | another live Cheer after a paused preview or Reject (R1589-4) | it stays pending in phase
+//   | 3. The review ledger never changes the host's pause.
+// Q | COMMIT acknowledgement lost | uncertain, NEVER unavailable or write_failed. After restart
+//   | the journal answers the same key: repeated, or a free key if nothing was stored.
+// R | failure after the first write, before COMMIT | everything rolls back: write_failed.
 //
 // Scoped exception to rule-chain-state-v1 §6 for phase-3 reviewed first attempts only.
 // Authorized audited Resume closes uncertainty by kind 1 WITHOUT a pass or award.
 // Require a new preview and decision. Live Resume is unchanged. R2 must offer reviewed
-// Resume. R1a detects the open attempt and changed basis only.
-// R1b checks the no-generation/no-group guard before committing an attempt and rechecks
-// consent in work. Accept, CID claim, effects, checkpoint, pass, phase 3 to 4 and decision
+// Resume. Preview and Reject only detect the open attempt. #1611 owns Resume execution.
+// Accept (#1611) checks the no-generation/no-group guard before committing an attempt and
+// rechecks consent in work. Accept, CID claim, effects, checkpoint, pass, phase 3 to 4 and decision
 // commit together. Never release to phase 2. Reject is final without credit. Only committed
 // decisions reserve keys. Authorized exact retry reads the first result before stale checks.
+//
+// The DECISION (#1610) is one owner transaction for one normal Reject, in this order.
+// 1. A malformed or oversize request or a missing Reviewer is unavailable before any read.
+//    So is an Accept request until #1611. A preview works for both verbs.
+// 2. admission, also for the installation's review keys. A denial ends here, before the pair
+//    and the key are read, so an invalid pair looks like a valid one (R1589-3).
+// 3. A used key: verify its record, check_stored (authorize, disclose), then compare all
+//    canonical request bytes. Equal is repeated, else conflict. No estimate, no write.
+// 4. A free key: selection, one cut and the trial as in the preview, authorize, disclose, then
+//    needs_resume, unsupported, held and last the basis (stale). Only a financial hold or a
+//    repeated payment holds a Reject. Any other verified blocker permits it.
+// 5. Patch review from pending to rejected. Store work, entry and cursor. These four changes
+//    commit together and are the only ones. Phase 3, blockers and holds stay. No attempt,
+//    pass, claim, effect, clock change, dispatch or job.
+// Refusals and known rollbacks leave the key free. Answer rejected only after a normally
+// acknowledged COMMIT, and any answer without a write only after a normally acknowledged
+// ROLLBACK. Every unknown transaction outcome is uncertain. uncertain and
+// committed_unavailable stop further turns, previews and decisions until the restart.
+//
+// The record uses the #197 review tables (contribution-review-writer-v1) without its
+// dispatcher: one normal entry, u32 length + bytes per field, big-endian integers.
+// Key: installation, scope "review", ref "reviewed-credit:" + work_ref (1 to 226 bytes).
+// SRW1: installation, scope, ref, u8 principal kind, principal, actor, u32 1, then u64 cid,
+//   u64 receipt, u8 verb, "SRP1" + basis as one field, the empty normal options (10 zero
+//   bytes), decision_ref, reason. Up to the count at most 4096 bytes, the entry at most 61440.
+//   Never the proof.
+// SRO1: u8 status, decision_ref, original plan ref, u64 1, u64 1, current head token, u64 cid,
+//   u64 receipt, u8 0 (bundle), u32 n and u8 core blockers without the review ones, u8 0
+//   (timer), u32 n and active ordinary holds (hold, version), u32 0 (closed), u8 0 (created).
+// Rejected is status/kind 2/2 without an application link. Reserved for #1611: Applied 1/1
+// with a unique link to the credited chain operation. A Reject never writes it.
+// The reader is bounded and never repairs. unavailable: wrong framing, count, cursor, pair,
+// actor, decision, plan, status, kind or link, another terminal decision, a claim, operation
+// or pass of the pair, or a contribution that is not rejected, unapplied and in phase 3.
+// No product data uses this format until R2 opens a route. Until then it may still change.
 enum class Intent { accept, reject };
 enum class Status {
     inert,
@@ -119,11 +162,51 @@ struct Preview {
     std::optional<Basis> basis{}; // Ready only. Refusals precede stale comparison.
 };
 
+// The actor is account.principal_ref. No caller supplies another one, a grant or a stored proof.
+struct DecisionRequest {
+    ApplicationPrincipalBinding account;
+    Selector subject;
+    Intent intent;
+    Basis basis; // Of the Ready preview the reviewer consented to.
+    std::string work_ref, decision_ref, reason;
+};
+struct StoredDecision {
+    Selector subject;
+    Intent intent;
+    std::string actor, decision_ref, reason;
+    std::vector<ApplicationEffect> effects; // Actually credited. Empty for Reject.
+};
+enum class DecisionStatus {
+    inert,
+    rejected, // this call committed the first decision
+    repeated, // exact repeat of a stored decision
+    conflict, // the key belongs to a different stored request
+    stale,
+    held,
+    needs_resume,
+    unsupported,
+    denied,
+    unavailable,
+    write_failed,         // consent matched, known rollback, key free
+    uncertain,            // unknown COMMIT or ROLLBACK
+    committed_unavailable // known COMMIT, abnormal completion
+};
+struct DecisionReply {
+    DecisionStatus status{DecisionStatus::inert};
+    std::optional<StoredDecision> stored{}; // rejected and repeated only
+    std::optional<Details> details{};       // stale and held only
+    TransactionOutcome transaction{};       // the writer's own report
+    WorkError error{};
+};
+
 // Trusted server adapter only. Read on the borrowed session, never retain proof or session.
-// admission checks current sign-in and explicit review permission before protected reads.
+// admission checks current sign-in, explicit review permission and the scope over this
+// installation's review keys before protected reads and before a key conflict is disclosed.
 // authorize checks this verb, canonical subject, targets and prospective quantities.
 // disclose checks visibility of every returned fact. Require a stable, nonempty authority
 // revision across all three checks. Denied and unavailable return neither details nor basis.
+// check_stored makes the authorize and disclose checks of a used key on the verified record,
+// with its own subject and actual effects, never on the new request.
 enum class Check { admission, authorize, disclose };
 enum class Access { unavailable, denied, permit };
 struct Decision {
@@ -135,5 +218,8 @@ class Reviewer {
     virtual ~Reviewer() = default;
     virtual Decision check(const SqliteWorkSession &, Check, const ApplicationPrincipalBinding &,
                            const SessionLookupRequest &, const Details *) = 0;
+    virtual Decision check_stored(const SqliteWorkSession &, Check,
+                                  const ApplicationPrincipalBinding &, const SessionLookupRequest &,
+                                  const StoredDecision &) = 0;
 };
 } // namespace subathon::server::reviewed_credit

@@ -440,4 +440,9 @@ Preview RulePorts::preview_review(const rc::Request &request, const SessionLooku
         return {unavailable};
     return answer;
 }
+
+rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &,
+                                           const SessionLookupRequest &, rc::Reviewer *) {
+    return {}; // #1610 handoff 2
+}
 } // namespace subathon::server::program
