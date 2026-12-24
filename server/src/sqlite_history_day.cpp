@@ -21,7 +21,8 @@ void need(bool ok, Refusal refusal = Refusal::invalid) {
 
 std::string iso(core::DisplayDay day) {
     need(day.ok() && int(day.year()) >= 1 && int(day.year()) <= 9999);
-    return QDate(day).toString(Qt::ISODate).toStdString();
+    const QDate date(int(day.year()), int(unsigned(day.month())), int(unsigned(day.day())));
+    return date.toString(Qt::ISODate).toStdString();
 }
 QVariant day_number(core::DisplayDay day) {
     return qlonglong{std::chrono::sys_days{day}.time_since_epoch().count()};
@@ -120,11 +121,12 @@ class Reader {
         for (auto left = count(); left > 0; --left) {
             const auto date = QDate::fromString(QString::fromLatin1(blob(take(10))), Qt::ISODate);
             need(date.isValid());
+            const std::chrono::days since_1970{QDate(1970, 1, 1).daysTo(date)};
             const auto input = rate_sql::decode<core::FetchedRateObservationInput>(
                 "ROB1", rate_sql::document_bytes, blob(sized(rate_sql::document_bytes)),
                 rate_sql::observation_fields);
             batch.groups.push_back(
-                {core::DisplayDay{date.toStdSysDays()},
+                {core::DisplayDay{std::chrono::sys_days{since_1970}},
                  core::make_fetched_rate_observation(input, rate_sql::storage_limits)});
         }
         return batch;

@@ -16,7 +16,10 @@ namespace core = subathon::core;
 using Tx = TransactionOutcome;
 constexpr auto profile = subathon::server::program::production_profile.writer;
 constexpr core::DisplayDay today = 2026y / 12 / 21, asked = 2026y / 12 / 19;
-QByteArray iso(core::DisplayDay day) { return QDate(day).toString(Qt::ISODate).toLatin1(); }
+QByteArray iso(core::DisplayDay day) {
+    const QDate date(int(day.year()), int(unsigned(day.month())), int(unsigned(day.day())));
+    return date.toString(Qt::ISODate).toLatin1();
+}
 
 // The inputs of one batch, so a row can change any of them before the observations are made.
 struct Reply {
@@ -274,6 +277,16 @@ class HistoryDayTests final : public QObject {
                      "d2ecbc8427551fa8a16dc50569e8ea825161ed28fe6443bcc79b9510bf582535");
             s3::expect_rows(db.rows(), {row_of(reply)}, "One row with the exact batch");
             db.reopen();
+            same(db.find(reply.key), wire(reply));
+        });
+    }
+    // The first year of the format keeps its four digits in both dates of the group.
+    void firstYear() {
+        row([] {
+            const auto reply = one("list-1", "1.250", 1y / 1 / 1);
+            Db db;
+            same(db.store(reply), "staged");
+            require(db.rows()[0][4].toByteArray().count("0001-01-01") == 2, "Four digits");
             same(db.find(reply.key), wire(reply));
         });
     }
