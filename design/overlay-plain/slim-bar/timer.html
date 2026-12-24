@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Slim bar · Timer</title>
+<style>
+  :root { --from: #2bbfe6; --to: #b860c8; --surface: #1c1b1e; --outline: #858b96; --text: #f6f7f9; --small: #c8ccd4; }
+  body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font: 28px/1 "Noto Sans", system-ui, sans-serif; }
+  #box { position: absolute; left: 48px; bottom: 48px; box-sizing: border-box; width: 400px; height: 72px; padding: 0 22px;
+    display: flex; align-items: center; gap: 14px; border: 2px solid var(--outline); border-radius: 8px; background: var(--surface); color: var(--small); white-space: nowrap; }
+  /* The coloured outline means: the time is running. */
+  .running #box { border-color: transparent; background: linear-gradient(var(--surface), var(--surface)) padding-box, linear-gradient(90deg, var(--from), var(--to)) border-box; }
+  #time { margin-left: auto; color: var(--text); font-size: 44px; font-variant-numeric: tabular-nums; }
+  #pause { width: 6px; height: 22px; border: solid var(--text); border-width: 0 6px; }
+  [hidden] { display: none !important; }
+</style>
+<div id="box"><i id="pause"></i><span id="label"></span><b id="time"></b></div>
+<script>
+// Address options: #state=running|paused|finished|unavailable&lang=en|de
+const TEXT = {
+  en: {running: "Time left", paused: "Paused", finished: "Finished", unavailable: "Server unavailable"},
+  de: {running: "Restzeit", paused: "Pausiert", finished: "Beendet", unavailable: "Server nicht erreichbar"}
+};
+const LEFT = 5 * 3600 + 42 * 60 + 18; // invented time left, in seconds
+const opened = Date.now(), $ = id => document.getElementById(id);
+
+function show() {
+  const options = new URLSearchParams(location.hash.slice(1));
+  const lang = options.get("lang") === "de" ? "de" : "en";
+  const state = options.get("state") in TEXT.en ? options.get("state") : "running";
+  const passed = Math.floor((Date.now() - (options.get("since") || opened)) / 1000);
+  const left = state === "finished" ? 0 : state === "paused" ? LEFT : Math.max(0, LEFT - passed);
+  document.documentElement.lang = lang;
+  document.body.className = state;
+  $("label").textContent = TEXT[lang][state];
+  $("time").textContent = [left / 3600, left / 60 % 60, left % 60].map(n => String(Math.floor(n)).padStart(2, "0")).join(":");
+  $("time").hidden = state === "unavailable";
+  $("pause").hidden = state !== "paused";
+}
+addEventListener("hashchange", show);
+setInterval(show, 250);
+show();
+</script>
+</html>

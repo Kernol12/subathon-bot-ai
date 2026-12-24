@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Slim bar · Milestone progress</title>
+<style>
+  :root { --from: #2bbfe6; --to: #b860c8; --surface: #1c1b1e; --outline: #858b96; --text: #f6f7f9; --small: #c8ccd4; }
+  body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font: 28px/1 "Noto Sans", system-ui, sans-serif; }
+  #bar { position: absolute; left: 464px; bottom: 48px; box-sizing: border-box; width: 1408px; height: 72px; border: 2px solid var(--outline); border-radius: 8px; background: var(--surface); }
+  /* The filled part: a dark fill inside a bright thin edge. */
+  #line { position: absolute; left: -2px; top: -2px; box-sizing: border-box; height: 72px; border: 3px solid transparent; border-radius: 8px;
+    background: linear-gradient(90deg, #123d47, #3f2142) padding-box, linear-gradient(90deg, var(--from), var(--to)) border-box; transition: width 1s ease-out; }
+  #text { position: relative; height: 100%; padding: 0 22px; display: flex; align-items: center; gap: 14px; color: var(--small); white-space: nowrap;
+    text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface), 0 0 3px var(--surface); }
+  #name { max-width: 560px; overflow: hidden; text-overflow: ellipsis; color: var(--text); line-height: 1.4; }
+  #points { margin-left: auto; }
+  #percent { min-width: 96px; color: var(--text); font-size: 36px; text-align: right; }
+  #check { width: 8px; height: 18px; margin: -6px 6px 0 4px; border: solid var(--text); border-width: 0 5px 5px 0; transform: rotate(45deg); }
+  .unavailable #bar { width: 400px; }
+  .still #line { transition: none; }
+  @media (prefers-reduced-motion: reduce) { #line { transition: none; } }
+  [hidden] { display: none !important; }
+</style>
+<div id="bar">
+  <div id="line"></div>
+  <div id="text"><i id="check"></i><span id="label"></span><b id="name"></b><span id="points"></span><b id="percent"></b></div>
+</div>
+<script>
+// Address options: #state=running|paused|finished|reached|unavailable&lang=en|de&still=1
+const TEXT = {
+  en: {next: "Next milestone", reached: "Milestone reached", unavailable: "Server unavailable", name: "Cook together on stream", togo: n => `${n} points to go`, total: n => `${n} points`},
+  de: {next: "Nächster Meilenstein", reached: "Meilenstein erreicht", unavailable: "Server nicht erreichbar", name: "Gemeinsam im Stream kochen", togo: n => `noch ${n} Punkte`, total: n => `${n} Punkte`}
+};
+const FROM = 4000, SCORE = 4640, TARGET = 5000; // invented: last milestone, score, next milestone
+const $ = id => document.getElementById(id);
+
+function show() {
+  const options = new URLSearchParams(location.hash.slice(1)), state = options.get("state");
+  const lang = options.get("lang") === "de" ? "de" : "en", words = TEXT[lang];
+  const reached = state === "reached", unavailable = state === "unavailable";
+  const number = n => n.toLocaleString(lang);
+  document.documentElement.lang = lang;
+  document.body.className = `${unavailable ? "unavailable" : ""} ${options.has("still") ? "still" : ""}`;
+  $("label").textContent = reached ? words.reached : unavailable ? words.unavailable : words.next;
+  $("name").textContent = words.name;
+  $("points").textContent = reached ? words.total(number(TARGET)) : words.togo(number(TARGET - SCORE));
+  const percent = reached ? 100 : Math.floor(100 * (SCORE - FROM) / (TARGET - FROM));
+  $("line").style.width = percent * 14.08 + "px";
+  $("percent").textContent = percent + (lang === "de" ? " %" : "%");
+  $("check").hidden = !reached;
+  for (const id of ["line", "name", "points", "percent"]) $(id).hidden = unavailable;
+}
+addEventListener("hashchange", show);
+show();
+</script>
+</html>

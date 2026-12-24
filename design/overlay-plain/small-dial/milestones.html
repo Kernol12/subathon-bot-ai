@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Small dial · Milestone progress</title>
+<style>
+  :root { --from: #2bbfe6; --to: #b860c8; --surface: #1c1b1e; --outline: #858b96; --text: #f6f7f9; --small: #c8ccd4; }
+  body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font: 26px/1.25 "Noto Sans", system-ui, sans-serif; }
+  #box { position: absolute; left: 300px; bottom: 48px; display: flex; border: 2px solid var(--outline); border-radius: 8px; background: var(--surface); color: var(--small); }
+  #dial { position: relative; width: 232px; height: 232px; }
+  svg { position: absolute; inset: 0; width: 232px; height: 232px; overflow: visible; fill: none; stroke-linecap: round; }
+  #track { stroke: var(--outline); stroke-width: 2; }
+  #line { stroke: url(#accent); stroke-width: 6; stroke-dasharray: 100 200; filter: drop-shadow(0 0 5px #8f8fe0a0); transition: stroke-dashoffset 1s ease-out; }
+  .unavailable #track { stroke-dasharray: 2 3; stroke-linecap: butt; }
+  .middle { position: absolute; left: 0; width: 232px; text-align: center; }
+  #percent { top: 84px; color: var(--text); font-size: 50px; }
+  #check { position: absolute; left: 98px; top: 72px; width: 26px; height: 56px; border: solid var(--text); border-width: 0 9px 9px 0; transform: rotate(45deg); }
+  #off { left: 41px; top: 67px; width: 150px; }
+  #side { width: 350px; padding: 0 20px 0 6px; display: flex; flex-direction: column; justify-content: center; gap: 10px; }
+  #name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; hyphens: auto; overflow-wrap: anywhere; color: var(--text); font-size: 32px; }
+  .still #line { transition: none; }
+  @media (prefers-reduced-motion: reduce) { #line { transition: none; } }
+  [hidden] { display: none !important; }
+</style>
+<div id="box">
+  <div id="dial">
+  <svg aria-hidden="true">
+    <linearGradient id="accent" gradientUnits="userSpaceOnUse" x1="20" x2="212"><stop stop-color="#2bbfe6"/><stop offset="1" stop-color="#b860c8"/></linearGradient>
+    <path id="track" pathLength="100" d="M48 184A96 96 0 1 1 184 184"/><path id="line" pathLength="100" d="M48 184A96 96 0 1 1 184 184"/>
+  </svg>
+  <b id="percent" class="middle"></b><i id="check"></i><span id="off" class="middle"></span>
+  </div>
+  <div id="side"><span id="label"></span><b id="name"></b><span id="points"></span></div>
+</div>
+<script>
+// Address options: #state=running|paused|finished|reached|unavailable&lang=en|de&still=1
+const TEXT = {
+  en: {next: "Next milestone", reached: "Milestone reached", unavailable: "Server unavailable", name: "Cook together on stream", togo: n => `${n} points to go`, total: n => `${n} points`},
+  de: {next: "Nächster Meilenstein", reached: "Meilenstein erreicht", unavailable: "Server nicht erreichbar", name: "Gemeinsam im Stream kochen", togo: n => `noch ${n} Punkte`, total: n => `${n} Punkte`}
+};
+const FROM = 4000, SCORE = 4640, TARGET = 5000; // invented: last milestone, score, next milestone
+const $ = id => document.getElementById(id);
+
+function show() {
+  const options = new URLSearchParams(location.hash.slice(1)), state = options.get("state");
+  const lang = options.get("lang") === "de" ? "de" : "en", words = TEXT[lang];
+  const reached = state === "reached", unavailable = state === "unavailable";
+  const number = n => n.toLocaleString(lang);
+  document.documentElement.lang = lang;
+  document.body.className = `${unavailable ? "unavailable" : ""} ${options.has("still") ? "still" : ""}`;
+  $("label").textContent = reached ? words.reached : words.next;
+  $("name").textContent = words.name;
+  $("points").textContent = reached ? words.total(number(TARGET)) : words.togo(number(TARGET - SCORE));
+  const percent = reached ? 100 : Math.floor(100 * (SCORE - FROM) / (TARGET - FROM));
+  $("percent").textContent = percent + (lang === "de" ? " %" : "%");
+  $("line").style.strokeDashoffset = 100 - percent;
+  $("line").style.visibility = unavailable ? "hidden" : "visible";
+  $("off").textContent = words.unavailable;
+  $("off").hidden = !unavailable;
+  $("percent").hidden = reached || unavailable;
+  $("check").hidden = !reached;
+  $("side").hidden = unavailable;
+}
+addEventListener("hashchange", show);
+show();
+</script>
+</html>

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Overlay in the plain look</title>
+<style>
+  :root { color-scheme: light dark; --page: light-dark(#eceef1, #1c1b1e); --text: light-dark(#1f2226, #f1f2f4); --small: light-dark(#4d535c, #c3c8d0); --accent: light-dark(#0f6f8f, #2bbfe6); }
+  body { max-width: 1200px; margin: 0 auto; padding: 20px 24px 32px; background: var(--page); color: var(--text); font: 16px/1.5 "Noto Sans", system-ui, sans-serif; }
+  h1 { margin: 0; font-size: 26px; }
+  h2 { margin: 28px 0 0; font-size: 20px; }
+  p { margin: 2px 0 8px; color: var(--small); }
+  a { color: var(--accent); }
+  div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; }
+  img { display: block; width: 100%; height: auto; border-radius: 6px; }
+</style>
+<h1>Overlay timer and milestone progress</h1>
+<p>Three mock-ups in the plain look. Open a gallery to switch the state and the language. All data is invented.</p>
+<article>
+  <h2><a href="slim-bar/gallery.html">Slim bar</a></h2>
+  <p>Two flat bars in one row at the bottom. The milestone bar fills from cyan to purple.</p>
+  <div><img src="slim-bar/screenshots/running-dark-en.webp" alt="Slim bar, running, over a dark picture, in English" width="1280" height="720"><img src="slim-bar/screenshots/running-light-de.webp" alt="Slim bar, running, over a light picture, in German" width="1280" height="720"></div>
+  <p><a href="slim-bar/gallery.html">Gallery with all states</a> · <a href="slim-bar/timer.html">Timer page</a> · <a href="slim-bar/milestones.html">Milestone page</a> · <a href="slim-bar/README.md">README</a></p>
+</article>
+<article>
+  <h2><a href="small-dial/gallery.html">Small dial</a></h2>
+  <p>Two small cards at the bottom left, each with one thin line on an open dial.</p>
+  <div><img src="small-dial/screenshots/running-dark-en.webp" alt="Small dial, running, over a dark picture, in English" width="1280" height="720"><img src="small-dial/screenshots/running-light-de.webp" alt="Small dial, running, over a light picture, in German" width="1280" height="720"></div>
+  <p><a href="small-dial/gallery.html">Gallery with all states</a> · <a href="small-dial/timer.html">Timer page</a> · <a href="small-dial/milestones.html">Milestone page</a> · <a href="small-dial/README.md">README</a></p>
+</article>
+<article>
+  <h2><a href="text-line/gallery.html">Text and line</a></h2>
+  <p>Plain text directly on the picture, with one thin line under it. No box.</p>
+  <div><img src="text-line/screenshots/running-dark-en.webp" alt="Text and line, running, over a dark picture, in English" width="1280" height="720"><img src="text-line/screenshots/running-light-de.webp" alt="Text and line, running, over a light picture, in German" width="1280" height="720"></div>
+  <p><a href="text-line/gallery.html">Gallery with all states</a> · <a href="text-line/timer.html">Timer page</a> · <a href="text-line/milestones.html">Milestone page</a> · <a href="text-line/README.md">README</a></p>
+</article>
+</html>

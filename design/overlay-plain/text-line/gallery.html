@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Text and line · Gallery</title>
+<style>
+  :root { color-scheme: light dark; --page: light-dark(#eceef1, #1c1b1e); --box: light-dark(#f8f9fa, #28272b); --edge: light-dark(#858b95, #69707c); --text: light-dark(#1f2226, #f1f2f4); --small: light-dark(#4d535c, #c3c8d0); --accent: light-dark(#0f6f8f, #2bbfe6); }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px 24px 32px; background: var(--page); color: var(--text); font: 16px/1.5 "Noto Sans", system-ui, sans-serif; }
+  h1 { margin: 4px 0; font-size: 24px; }
+  p { margin: 0; color: var(--small); }
+  a { color: var(--accent); }
+  nav { display: flex; flex-wrap: wrap; gap: 10px 24px; margin: 14px 0 10px; }
+  nav div { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { padding: 5px 12px; border: 1px solid var(--edge); border-radius: 6px; background: var(--box); color: inherit; font: inherit; cursor: pointer; }
+  [aria-pressed=true] { border-color: var(--accent); box-shadow: inset 0 -3px var(--accent); font-weight: 700; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(480px, 40%)), 1fr)); gap: 16px; margin-top: 14px; }
+  figure { margin: 0; }
+  figcaption { color: var(--small); }
+  .stage { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; }
+  .stage > div { position: absolute; width: 1920px; height: 1080px; transform-origin: 0 0; }
+  .stage :is(svg, iframe) { position: absolute; inset: 0; width: 1920px; height: 1080px; border: 0; }
+  /* Without this, a browser in dark mode may paint the frames opaque. */
+  .stage iframe { color-scheme: normal; }
+  .stage button { position: absolute; inset: 0; width: 100%; border: 0; background: none; }
+  .stage button:focus-visible { outline-offset: -3px; }
+
+  /* One picture fills the window; at 1920 x 1080 it has the size of the stream. */
+  .full { padding: 0; overflow: hidden; background: #000; }
+  .full :is(header, nav, #note, figcaption, figure:not(.chosen)) { display: none; }
+  .full #frames { display: block; margin: 0; }
+  .full .stage { width: min(100vw, 100vh * 16 / 9); margin: auto; border-radius: 0; }
+</style>
+<header>
+  <a href="../index.html" data-text="back"></a>
+  <h1>Text and line</h1>
+  <p data-text="intro"></p>
+</header>
+<nav>
+  <div id="states"></div>
+  <div id="languages"><button data-lang="en">English</button><button data-lang="de">Deutsch</button></div>
+  <div><button id="still"></button></div>
+</nav>
+<p id="note" aria-live="polite"></p>
+<main id="frames"></main>
+<script>
+const TEXT = {
+  en: {
+    back: "All three versions", still: "Without motion",
+    intro: "Select a picture for its full size; select it again or press Escape to return. All data is invented.",
+    both: "Both pages", timer: "Timer", milestones: "Milestone progress", dark: "dark picture", light: "light picture",
+    states: {running: "Running", paused: "Paused", finished: "Finished", reached: "Milestone just reached", unavailable: "Server unavailable"},
+    notes: {
+      running: "The time counts down. The line shows the way from the last milestone to the next one.",
+      paused: "The time stands still. The milestone page stays the same.",
+      finished: "The time is over. The milestone page keeps the last progress.",
+      reached: "The milestone page names the reached milestone. The timer keeps running.",
+      unavailable: "Without the server no value is known, so both pages show none."
+    }
+  },
+  de: {
+    back: "Alle drei Versionen", still: "Ohne Bewegung",
+    intro: "Ein Bild auswählen für die volle Größe; nochmals auswählen oder Escape führt zurück. Alle Daten sind erfunden.",
+    both: "Beide Seiten", timer: "Timer", milestones: "Meilenstein-Fortschritt", dark: "dunkles Bild", light: "helles Bild",
+    states: {running: "Läuft", paused: "Pausiert", finished: "Beendet", reached: "Meilenstein gerade erreicht", unavailable: "Server nicht erreichbar"},
+    notes: {
+      running: "Die Zeit läuft ab. Die Linie zeigt den Weg vom letzten zum nächsten Meilenstein.",
+      paused: "Die Zeit steht still. Die Meilenstein-Seite bleibt gleich.",
+      finished: "Die Zeit ist abgelaufen. Die Meilenstein-Seite behält den letzten Fortschritt.",
+      reached: "Die Meilenstein-Seite nennt den erreichten Meilenstein. Der Timer läuft weiter.",
+      unavailable: "Ohne Server ist kein Wert bekannt, deshalb zeigen beide Seiten keinen."
+    }
+  }
+};
+const PAGES = {both: ["milestones.html", "timer.html"], timer: ["timer.html"], milestones: ["milestones.html"]};
+const $ = id => document.getElementById(id);
+
+// The address keeps the choice, for example #state=paused&lang=de&view=both-light.
+const given = new URLSearchParams(location.hash.slice(1));
+const chosen = {
+  state: given.get("state") in TEXT.en.states ? given.get("state") : "running",
+  lang: given.get("lang") === "de" ? "de" : "en",
+  still: given.has("still"), view: given.get("view"), since: Date.now()
+};
+
+// The sample stream picture: a room with a shelf of books and a chequered floor.
+// It is busy on purpose, above all at the bottom where the overlay lies.
+function picture(dark) {
+  const [wall, wood, tileA, tileB] = dark ? ["#17191d", "#2b2522", "#0c0d0f", "#2c2f36"] : ["#f3efe6", "#d9b98c", "#ffffff", "#c9d3dc"];
+  const books = dark ? ["#3a2a2e", "#24343f", "#3b3524", "#2a3a2e"] : ["#f0a89a", "#8fc3e0", "#f5d67b", "#a5d3a0"];
+  const parts = [], rect = (x, y, w, h, fill) => parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`);
+  rect(0, 0, 1920, 1080, wall);
+  for (let row = 0; row < 3; ++row) {
+    for (let i = 0; i < 26; ++i) {
+      const height = 120 + (i * 37 + row * 53) % 60;
+      rect(120 + i * 34, 250 + row * 220 - height, 30, height, books[(i * 7 + row) % 4]);
+    }
+    rect(100, 250 + row * 220, 920, 18, wood);
+  }
+  rect(1180, 180, 560, 340, dark ? "#d9dde3" : "#3c4148");
+  rect(1200, 200, 520, 300, dark ? "#5b7f96" : "#eaf4fa");
+  rect(1100, 620, 720, 30, wood); rect(1140, 650, 30, 150, wood); rect(1750, 650, 30, 150, wood);
+  for (let y = 0; y < 4; ++y) for (let x = 0; x < 28; ++x) rect(x * 70, 800 + y * 70, 70, 70, (x + y) % 2 ? tileA : tileB);
+  return `<svg viewBox="0 0 1920 1080" aria-hidden="true">${parts.join("")}</svg>`;
+}
+
+for (const state in TEXT.en.states) {
+  const button = document.createElement("button");
+  button.dataset.state = state;
+  $("states").append(button);
+}
+for (const page in PAGES) for (const shade of ["dark", "light"]) {
+  const figure = document.createElement("figure");
+  figure.id = `${page}-${shade}`;
+  figure.innerHTML = `<div class="stage"><div>${picture(shade === "dark")}${
+    PAGES[page].map(file => `<iframe data-file="${file}" tabindex="-1" title="${file}"></iframe>`).join("")}</div><button></button></div><figcaption></figcaption>`;
+  figure.querySelector("button").onclick = () => { chosen.view = chosen.view ? null : figure.id; show(); };
+  $("frames").append(figure);
+}
+
+function scale() {
+  for (const stage of document.querySelectorAll(".stage")) stage.firstElementChild.style.transform = `scale(${stage.clientWidth / 1920})`;
+}
+
+function show() {
+  const words = TEXT[chosen.lang], options = new URLSearchParams({state: chosen.state, lang: chosen.lang});
+  if (chosen.still) options.set("still", 1);
+  document.documentElement.lang = chosen.lang;
+  for (const node of document.querySelectorAll("[data-text]")) node.textContent = words[node.dataset.text];
+  for (const button of $("states").children) {
+    button.textContent = words.states[button.dataset.state];
+    button.setAttribute("aria-pressed", button.dataset.state === chosen.state);
+  }
+  for (const button of $("languages").children) button.setAttribute("aria-pressed", button.dataset.lang === chosen.lang);
+  $("still").textContent = words.still;
+  $("still").setAttribute("aria-pressed", chosen.still);
+  $("note").textContent = words.notes[chosen.state];
+  if (!$(chosen.view)) chosen.view = null;
+  document.body.classList.toggle("full", !!chosen.view);
+  for (const figure of $("frames").children) {
+    const [page, shade] = figure.id.split("-"), name = `${words[page]}, ${words[shade]}`;
+    figure.classList.toggle("chosen", figure.id === chosen.view);
+    figure.querySelector("figcaption").textContent = name;
+    figure.querySelector("button").setAttribute("aria-label", name);
+    // Only the part after # changes, so the pages stay loaded and their line can glide.
+    for (const frame of figure.querySelectorAll("iframe")) {
+      const address = `${frame.dataset.file}#${options}&since=${chosen.since}`;
+      if (frame.getAttribute("src") !== address) frame.src = address;
+    }
+  }
+  if (chosen.view) options.set("view", chosen.view);
+  try { history.replaceState(null, "", `#${options}`); } catch { /* The address is only a convenience. */ }
+  scale();
+}
+$("states").onclick = event => { if (event.target.dataset.state) { chosen.state = event.target.dataset.state; chosen.since = Date.now(); show(); } };
+$("languages").onclick = event => { if (event.target.dataset.lang) { chosen.lang = event.target.dataset.lang; show(); } };
+$("still").onclick = () => { chosen.still = !chosen.still; show(); };
+addEventListener("keydown", event => { if (event.key === "Escape" && chosen.view) { chosen.view = null; show(); } });
+addEventListener("resize", scale);
+show();
+</script>
+</html>

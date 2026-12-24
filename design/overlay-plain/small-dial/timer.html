@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Small dial · Timer</title>
+<style>
+  :root { --from: #2bbfe6; --to: #b860c8; --surface: #1c1b1e; --outline: #858b96; --text: #f6f7f9; --small: #c8ccd4; }
+  body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font: 26px/1.2 "Noto Sans", system-ui, sans-serif; }
+  #box { position: absolute; left: 48px; bottom: 48px; width: 232px; height: 232px; border: 2px solid var(--outline); border-radius: 8px; background: var(--surface); color: var(--small); }
+  svg { position: absolute; inset: 0; width: 232px; height: 232px; overflow: visible; fill: none; stroke-linecap: round; }
+  #track { stroke: var(--outline); stroke-width: 2; }
+  #line { stroke: url(#accent); stroke-width: 6; stroke-dasharray: 100 200; filter: drop-shadow(0 0 5px #8f8fe0a0); transition: stroke-dashoffset 1s ease-out; }
+  .unavailable #track { stroke-dasharray: 2 3; stroke-linecap: butt; }
+  .middle { position: absolute; left: 0; width: 232px; text-align: center; }
+  #time { top: 92px; color: var(--text); font-size: 40px; font-variant-numeric: tabular-nums; }
+  #time.long { top: 95px; font-size: 36px; }
+  #label { top: 183px; }
+  #pause { position: absolute; left: 106px; top: 52px; width: 6px; height: 26px; border: solid var(--text); border-width: 0 7px; }
+  .unavailable #label { left: 41px; top: 69px; width: 150px; }
+  .still #line { transition: none; }
+  @media (prefers-reduced-motion: reduce) { #line { transition: none; } }
+  [hidden] { display: none !important; }
+</style>
+<div id="box">
+  <svg aria-hidden="true">
+    <linearGradient id="accent" gradientUnits="userSpaceOnUse" x1="20" x2="212"><stop stop-color="#2bbfe6"/><stop offset="1" stop-color="#b860c8"/></linearGradient>
+    <path id="track" pathLength="100" d="M48 184A96 96 0 1 1 184 184"/><path id="line" pathLength="100" d="M48 184A96 96 0 1 1 184 184"/>
+  </svg>
+  <i id="pause"></i><b id="time" class="middle"></b><span id="label" class="middle"></span>
+</div>
+<script>
+// Address options: #state=running|paused|finished|unavailable&lang=en|de&still=1
+const TEXT = {
+  en: {running: "Time left", paused: "Paused", finished: "Finished", unavailable: "Server unavailable"},
+  de: {running: "Restzeit", paused: "Pausiert", finished: "Beendet", unavailable: "Server nicht erreichbar"}
+};
+const LEFT = 5 * 3600 + 42 * 60 + 18; // invented time left, in seconds
+const opened = Date.now(), $ = id => document.getElementById(id);
+
+function show() {
+  const options = new URLSearchParams(location.hash.slice(1));
+  const lang = options.get("lang") === "de" ? "de" : "en";
+  const state = options.get("state") in TEXT.en ? options.get("state") : "running";
+  const passed = Math.floor((Date.now() - (options.get("since") || opened)) / 1000);
+  const left = state === "finished" ? 0 : state === "paused" ? LEFT : Math.max(0, LEFT - passed);
+  document.documentElement.lang = lang;
+  document.body.className = `${state} ${options.has("still") ? "still" : ""}`;
+  $("label").textContent = TEXT[lang][state];
+  $("time").textContent = [left / 3600, left / 60 % 60, left % 60].map(n => String(Math.floor(n)).padStart(2, "0")).join(":");
+  $("time").classList.toggle("long", left >= 360000);
+  // The whole dial is one hour: the line shows what is left of the current hour.
+  const hour = left % 3600 || (left ? 3600 : 0);
+  $("line").style.strokeDashoffset = 100 - hour / 36;
+  $("line").style.visibility = hour && state !== "unavailable" ? "visible" : "hidden";
+  $("time").hidden = state === "unavailable";
+  $("pause").hidden = state !== "paused";
+}
+addEventListener("hashchange", show);
+setInterval(show, 250);
+show();
+</script>
+</html>

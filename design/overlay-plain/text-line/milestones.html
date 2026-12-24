@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Text and line · Milestone progress</title>
+<style>
+  :root { --from: #2bbfe6; --to: #b860c8; --text: #f6f7f9; }
+  body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: transparent; font: 600 32px/1 "Noto Sans", system-ui, sans-serif; }
+  /* A dark edge keeps the plain text readable on every picture. */
+  #box { position: absolute; left: 48px; right: 48px; bottom: 78px; display: flex; align-items: baseline; gap: 18px; color: var(--text); white-space: nowrap;
+    text-shadow: 2px 0 0 #101215, -2px 0 0 #101215, 0 2px 0 #101215, 0 -2px 0 #101215, 2px 2px 0 #101215, 2px -2px 0 #101215, -2px 2px 0 #101215, -2px -2px 0 #101215, 0 0 2px #101215, 0 0 3px #101215, 0 0 4px #101215, 0 0 4px #101215, 0 0 5px #101215; }
+  #name { max-width: 900px; overflow: hidden; text-overflow: ellipsis; margin: -10px auto -10px -10px; padding: 10px; }
+  /* The thin grey line is the whole way, the coloured line is the part that is done. */
+  #bar { position: absolute; left: 48px; bottom: 50px; width: 1824px; height: 2px; background: #d3d7de; box-shadow: 0 0 0 2px #101215; }
+  #line { position: relative; top: -2px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--from), var(--to)); box-shadow: 0 0 0 2px #101215, 0 0 12px 2px #8f8fe0; transition: width 1s ease-out; }
+  #check { width: 8px; height: 20px; margin: 0 4px 0 8px; border: solid var(--text); border-width: 0 6px 6px 0; transform: rotate(45deg) translate(-3px, -3px); filter: drop-shadow(0 0 2px #101215) drop-shadow(0 0 2px #101215) drop-shadow(0 0 3px #101215); }
+  .still #line { transition: none; }
+  @media (prefers-reduced-motion: reduce) { #line { transition: none; } }
+  [hidden] { display: none !important; }
+</style>
+<div id="box"><i id="check"></i><span id="label"></span><span id="name"></span><span id="points"></span></div>
+<div id="bar"><div id="line"></div></div>
+<script>
+// Address options: #state=running|paused|finished|reached|unavailable&lang=en|de&still=1
+const TEXT = {
+  en: {next: "Next milestone", reached: "Milestone reached", unavailable: "Server unavailable", name: "Cook together on stream", togo: n => `${n} points to go`, total: n => `${n} points`},
+  de: {next: "Nächster Meilenstein", reached: "Meilenstein erreicht", unavailable: "Server nicht erreichbar", name: "Gemeinsam im Stream kochen", togo: n => `noch ${n} Punkte`, total: n => `${n} Punkte`}
+};
+const FROM = 4000, SCORE = 4640, TARGET = 5000; // invented: last milestone, score, next milestone
+const $ = id => document.getElementById(id);
+
+function show() {
+  const options = new URLSearchParams(location.hash.slice(1)), state = options.get("state");
+  const lang = options.get("lang") === "de" ? "de" : "en", words = TEXT[lang];
+  const reached = state === "reached", unavailable = state === "unavailable";
+  const number = n => n.toLocaleString(lang);
+  document.documentElement.lang = lang;
+  document.body.className = options.has("still") ? "still" : "";
+  $("label").textContent = reached ? words.reached : unavailable ? words.unavailable : words.next;
+  $("name").textContent = words.name;
+  $("points").textContent = reached ? words.total(number(TARGET)) : words.togo(number(TARGET - SCORE));
+  $("line").style.width = (reached ? 100 : 100 * (SCORE - FROM) / (TARGET - FROM)) + "%";
+  $("check").hidden = !reached;
+  for (const id of ["name", "bar", "points"]) $(id).hidden = unavailable;
+}
+addEventListener("hashchange", show);
+show();
+</script>
+</html>
