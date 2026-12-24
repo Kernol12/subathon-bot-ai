@@ -36,6 +36,8 @@ Column {
         input.text = ""
     }
     function focusInput() { input.forceActiveFocus(Qt.TabFocusReason) }
+    // Shows the start of a text that is longer than the field.
+    function showStart() { input.cursorPosition = 0 }
 
     Label {
         objectName: entry.name + "Label"

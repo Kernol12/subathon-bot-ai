@@ -238,7 +238,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Prüfen Sie unten den Timer. Start ist momentan nicht verfügbar."
+        "text": "Prüfen Sie die Seite „Timer“. Start ist momentan nicht verfügbar."
       }
     },
     "guided.done": {
@@ -371,7 +371,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie unten den Anbieterstatus."
+        "text": "Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie die Seite „Verbindungen“."
       }
     },
     "guided.no_timer": {
@@ -511,7 +511,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie unten beim Timer „Start“."
+        "text": "Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie auf der Seite „Timer“ die Schaltfläche „Starten“."
       }
     },
     "guided.started": {
@@ -1100,6 +1100,62 @@
       "plural": null,
       "forms": {
         "text": "Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben."
+      }
+    },
+    "page.connections": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verbindungen"
+      }
+    },
+    "page.links": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Overlay-Links"
+      }
+    },
+    "page.menu": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Seiten"
+      }
+    },
+    "page.open_setup": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einrichtung öffnen"
+      }
+    },
+    "page.server": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Server"
+      }
+    },
+    "page.setup_open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die geführte Einrichtung ist noch offen."
+      }
+    },
+    "page.time_unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeit unbekannt"
+      }
+    },
+    "page.timer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer"
       }
     },
     "provider.absent": {

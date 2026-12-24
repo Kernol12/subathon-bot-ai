@@ -168,9 +168,9 @@
       <translation>Nur der angemeldete Inhaber darf den Einrichtungsstatus sehen.</translation>
     </message>
     <message id="guided.disabled">
-      <source>Check the timer below. Start is not available right now.</source>
+      <source>Check the Timer page. Start is not available right now.</source>
       <extracomment>Guided setup, disabled.</extracomment>
-      <translation>Prüfen Sie unten den Timer. Start ist momentan nicht verfügbar.</translation>
+      <translation>Prüfen Sie die Seite „Timer“. Start ist momentan nicht verfügbar.</translation>
     </message>
     <message id="guided.done">
       <source>Done</source>
@@ -263,9 +263,9 @@
       <translation>Nur ein Test · Eine Regel benötigt Informationen, die dieser Cheer nicht liefert.</translation>
     </message>
     <message id="guided.no_guide">
-      <source>Console steps are unavailable. Check provider status below.</source>
+      <source>Console steps are unavailable. Check the Connections page.</source>
       <extracomment>Guided setup, no guide.</extracomment>
-      <translation>Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie unten den Anbieterstatus.</translation>
+      <translation>Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie die Seite „Verbindungen“.</translation>
     </message>
     <message id="guided.no_timer">
       <source>Timer controls are unavailable.</source>
@@ -363,9 +363,9 @@
       <translation>Vollständige Simulation</translation>
     </message>
     <message id="guided.start">
-      <source>Review the open steps. When you are ready, choose Start in the timer below.</source>
+      <source>Review the open steps. When you are ready, choose Start on the Timer page.</source>
       <extracomment>Guided setup, start.</extracomment>
-      <translation>Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie unten beim Timer „Start“.</translation>
+      <translation>Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie auf der Seite „Timer“ die Schaltfläche „Starten“.</translation>
     </message>
     <message id="guided.started">
       <source>Guided setup · The timer has already started</source>
@@ -786,6 +786,46 @@
       <source>Setup not possible: check the code, or issue a new one on the server console.</source>
       <extracomment>Use the same message for every setup refusal; it names no cause (http-api-owner-setup-v1 §4).</extracomment>
       <translation>Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben.</translation>
+    </message>
+    <message id="page.connections">
+      <source>Connections</source>
+      <extracomment>Page in the menu.</extracomment>
+      <translation>Verbindungen</translation>
+    </message>
+    <message id="page.links">
+      <source>Overlay links</source>
+      <extracomment>Page in the menu, with the links for OBS.</extracomment>
+      <translation>Overlay-Links</translation>
+    </message>
+    <message id="page.menu">
+      <source>Pages</source>
+      <extracomment>Name of the menu for screen readers.</extracomment>
+      <translation>Seiten</translation>
+    </message>
+    <message id="page.open_setup">
+      <source>Open setup</source>
+      <extracomment>Button beside page.setup_open; opens the page Server.</extracomment>
+      <translation>Einrichtung öffnen</translation>
+    </message>
+    <message id="page.server">
+      <source>Server</source>
+      <extracomment>Page in the menu, with the address, the sign-in and the guided setup.</extracomment>
+      <translation>Server</translation>
+    </message>
+    <message id="page.setup_open">
+      <source>The guided setup is still open.</source>
+      <extracomment>Line on the page Timer until the first Start.</extracomment>
+      <translation>Die geführte Einrichtung ist noch offen.</translation>
+    </message>
+    <message id="page.time_unknown">
+      <source>Time unknown</source>
+      <extracomment>In the menu in place of the time left.</extracomment>
+      <translation>Zeit unbekannt</translation>
+    </message>
+    <message id="page.timer">
+      <source>Timer</source>
+      <extracomment>Page in the menu.</extracomment>
+      <translation>Timer</translation>
     </message>
     <message id="provider.absent">
       <source>Provider status is unavailable. This server does not offer it.</source>

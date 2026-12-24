@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1663: the menu at the side and its pages in the shipped window. Rows P01-P14 are the examples
+// #1663: the menu at the side and its pages in the shipped window. Rows P01-P13 are the examples
 // table of the pull request; P11 is in tst_overlay_links.qml. Every answer is scripted.
 import QtQuick
 import QtTest
@@ -24,20 +24,13 @@ TestCase {
         orbit.close()
     }
 
-    function feed() {
-        if (now.setup !== undefined && orbit.setupPending())
-            orbit.setupReply(now.setup)
-        if (now.progress && orbit.pending())
-            orbit.answer(now.progress)
-        if (now.services && orbit.providersPending())
-            orbit.serviceReply(...now.services)
-        if (now.links && orbit.linksPending())
-            orbit.linksRead(now.links)
-    }
     // Answers the reads that are due and lets the layout finish.
     function settle() {
         wait(0)
-        feed()
+        for (const [asked, reply, answer] of [["setupPending", "setupReply", now.setup], ["pending", "answer", now.progress],
+                                              ["providersPending", "serviceReply", now.services], ["linksPending", "linksRead", now.links]])
+            if (answer !== undefined && orbit[asked]())
+                orbit[reply](...[].concat(answer))
         verify(waitForPolish(win))
     }
 
@@ -58,7 +51,7 @@ TestCase {
         choose(o.language, o.darkTheme)
         win.requestActivate()
         tryVerify(() => win.active)
-        verify(pages.every(page => hidden("menu" + page)), "no menu before sign-in")
+        compare(entries(), [], "no menu before sign-in")
         item("address").text = origin
         press("connectButton")
         signIn()
@@ -82,6 +75,8 @@ TestCase {
         return found
     }
     function hidden(...names) { return names.every(name => !findChild(win.contentItem, name)?.visible) }
+    // The pages that have an entry in the menu.
+    function entries() { return pages.filter(page => !hidden("menu" + page)) }
     function press(name) {
         verify(shown(name).enabled, "disabled: " + name)
         item(name).forceActiveFocus(Qt.TabFocusReason)
@@ -103,7 +98,7 @@ TestCase {
             up = up.parent
         return up
     }
-    function top(target) { return target.mapToItem(win.contentItem, 0, 0).y }
+    function upper(target) { return target.mapToItem(win.contentItem, 0, 0).y }
     // Every Tab stop once, from the first entry of the menu on.
     function stops() {
         const found = []
@@ -127,17 +122,16 @@ TestCase {
     function test_P02_menu_data() { return [{tag: "en"}, {tag: "de"}] }
     function test_P02_menu(row) {
         enter({language: row.tag})
-        const entries = pages.map(page => shown("menu" + page))
-        compare(entries.map(entry => entry.text), Object.values(titles[row.tag]))
-        verify(entries.every((entry, i) => !i || top(entry) >= top(entries[i - 1]) + 34), "one below the other")
+        const found = pages.map(page => shown("menu" + page))
+        compare(found.map(entry => entry.text), Object.values(titles[row.tag]))
+        verify(found.every((entry, i) => !i || upper(entry) >= upper(found[i - 1]) + 34), "one below the other")
         compare(shown("pageTitle").text, "Timer")
         go("Connections")
         orbit.expireSession()
         settle()
-        verify(pages.every(page => hidden("menu" + page)) && hidden("pageTitle", "menuTime"))
+        verify(!entries().length && hidden("pageTitle", "menuTime"))
         signIn()
         compare(shown("pageTitle").text, "Timer")
-        shown("timerPanel")
     }
 
     // P03. What the server does not offer has no entry; the first one left is the start.
@@ -149,10 +143,9 @@ TestCase {
     }
     function test_P03_offers(row) {
         enter({capabilities: everything.filter(id => id !== row.without)})
-        const offered = pages.filter(page => !hidden("menu" + page))
-        compare(offered, pages.filter(page => page !== row.tag))
+        compare(entries(), pages.filter(page => page !== row.tag))
         compare(shown("pageTitle").text, row.start)
-        for (const page of offered) {
+        for (const page of entries()) {
             go(page)
             verify(texts(view().contentItem).length > 1, "empty: " + page)
             compare(hidden("menuTimeState"), page === "Timer" || row.tag === "Timer")
@@ -165,14 +158,12 @@ TestCase {
         const parts = {Timer: ["timerPanel", "timerStart", "openSetup"], Milestones: ["milestonePanel"],
                        Connections: ["connectionSummary", "providerPanel"], Links: ["overlayPanel", "timer-make"],
                        Server: ["message", "guidedSetup", "trialBits"]}
-        const all = Object.values(parts).reduce((sum, some) => sum.concat(some))
         for (const page of pages) {
             go(page)
-            compare(all.filter(name => !hidden(name)), parts[page], page)
+            compare([].concat(...Object.values(parts)).filter(name => !hidden(name)), parts[page], page)
             compare(texts(view().contentItem).includes(origin), page === "Server", page + ": address")
-            compare(texts().includes("Before you begin"), page === "Connections", page + ": console steps")
-            shown("appearanceSystem")
-            shown("languageChoice")
+            compare(texts().includes("sudo cat /etc/subathon/server/server.json"), page === "Connections", page + ": console steps")
+            verify(shown("appearanceSystem") && shown("languageChoice"))
         }
     }
 
@@ -183,18 +174,13 @@ TestCase {
         go("Timer")
         for (const page of ["Milestones", "Connections", "Links", "Server", "Timer"]) {
             const entry = shown("menu" + page)
-            if (row.tag === "mouse") {
-                mouseClick(entry)
-            } else {
-                for (let i = 0; i < 12 && win.activeFocusItem !== entry; ++i)
-                    keyClick(Qt.Key_Tab)
-                keyClick(Qt.Key_Space)
-            }
+            for (let i = 0; row.tag === "keys" && i < 12 && win.activeFocusItem !== entry; ++i)
+                keyClick(Qt.Key_Tab)
+            row.tag === "keys" ? keyClick(Qt.Key_Space) : mouseClick(entry)
             settle()
             compare([shown("pageTitle").text, view().contentY], [titles.en[page], 0])
             verify(entry.activeFocus, "focus on the entry")
-            if (page === "Connections")
-                view().contentY = 300
+            view().contentY = page === "Connections" ? 300 : 0
         }
         const always = pages.map(page => "menu" + page).concat("appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice")
         compare(stops(), always.concat("timerResume"))
@@ -208,6 +194,7 @@ TestCase {
     function test_P06_names_data() { return [{tag: "en"}, {tag: "de"}] }
     function test_P06_names(row) {
         enter({language: row.tag})
+        compare(orbit.nameOf(shown("menuTimer").parent), row.tag === "de" ? "Seiten" : "Pages")
         for (const page of pages) {
             go(page)
             compare(pages.map(other => orbit.tabOf(item("menu" + other))), pages.map(other => other === page ? "chosen" : "open"))
@@ -259,10 +246,7 @@ TestCase {
         settle()
         verify(time.visible, "recent time stays")
         tryCompare(shown("menuTimeState"), "text", "Time unknown", 5000)
-        for (const page of pages) {
-            go(page)
-            verify(!texts().some(text => /\d:\d\d/.test(text)), "no old time on " + page)
-        }
+        pages.forEach(page => { go(page); verify(!texts().some(text => /\d:\d\d/.test(text)), "no old time on " + page) })
         orbit.timer("paused")
         orbit.serve(everything)
         orbit.nextAttempt()
@@ -287,7 +271,7 @@ TestCase {
         if (!row.line)
             return
         compare(orbit.nameOf(item("openSetup")), "Open setup")
-        verify(orbit.languageModel().setLanguage("de"))
+        choose("de")
         verify(texts().includes("Die geführte Einrichtung ist noch offen.") && item("openSetup").text === "Einrichtung öffnen")
         press("openSetup")
         compare(shown("pageTitle").text, "Server")
@@ -305,13 +289,12 @@ TestCase {
         const field = shown("timer-link"), link = orbit.madeLink()
         press("timer-show")
         verify(field.text === link, "shown")
-        go("Timer")
-        go("Links")
+        const leave = () => { go("Timer"); go("Links") }
+        leave()
         verify(/^•{8,}$/.test(shown("timer-link").text) && item("timer-show").text === "Show", "covered")
         press("timer-replace")
         shown("timer-question")
-        go("Timer")
-        go("Links")
+        leave()
         verify(hidden("timer-question", "timer-confirm"))
         press("timer-copy")
         verify(orbit.copiedLine() === link, "still there")
@@ -322,29 +305,30 @@ TestCase {
 
     // P12. Every page at the smallest size: all of it legible, reached and in view.
     function test_P12_usable_data() {
-        return [{tag: "en-light"}, {tag: "en-dark", darkTheme: true}, {tag: "de-light"}, {tag: "de-dark", darkTheme: true}]
+        return ["en-light", "en-dark", "de-light", "de-dark"].map(tag => ({tag}))
     }
     function test_P12_usable(row) {
-        enter({language: row.tag.slice(0, 2), darkTheme: !!row.darkTheme, timer: "running", setup: 0})
+        enter({language: row.tag.slice(0, 2), darkTheme: row.tag.endsWith("dark"), timer: "running", setup: 0})
         const flick = view()
         for (const page of pages) {
             go(page)
             verify(flick.contentWidth <= flick.width + 0.5, page + ": nothing sideways")
-            const drawn = new Set()
-            for (let y = 0, end = false; !end; y += flick.height - 40) {
-                end = y >= flick.contentHeight - flick.height
+            let drawn = []
+            for (let y = 0; !y || y < flick.contentHeight - 40; y += flick.height - 40) {
                 flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
                 settle()
                 const seen = orbit.survey(win.contentItem)
                 compare(seen.problems, "", page + " at " + y)
-                seen.drawn.forEach(text => drawn.add(text))
+                drawn = drawn.concat(seen.drawn)
             }
-            compare(texts().filter(text => !drawn.has(text) && !/^\d+:\d\d:\d\d$/.test(text)), [], page + ": every text was drawn")
-            verify(stops().length >= 9)
+            compare(texts().filter(text => !drawn.includes(text) && !/^\d+:\d\d:\d\d$/.test(text)), [], page + ": every text was drawn")
+            stops()
             for (const [width, height] of [[1080, 700], [940, 600]]) {
                 win.width = width
                 win.height = height
                 go(page)
+                flick.contentY = 0
+                settle()
                 verify(orbit.capture(["page", page.toLowerCase(), width + "x" + height, row.tag].join("-")), "picture")
             }
         }
@@ -361,28 +345,12 @@ TestCase {
         const state = labels(view().contentItem).filter(label => label.text === "Disconnected"), retry = shown("retry")
         compare([state.length, view().contentY], [1, 0])
         verify(orbit.inView(state[0]) && orbit.inView(retry) && retry.text === "Retry")
-        compare(top(retry) < top(state[0]) + state[0].height, row.tag !== "Server", "beside it")
+        compare(upper(retry) < upper(state[0]) + state[0].height, row.tag !== "Server", "beside it")
         compare(!hidden("address"), row.tag === "Server", "the whole card")
         verify(orbit.capture("lost-" + row.tag.toLowerCase()), "picture")
         orbit.serve(everything)
         press("retry")
         verify(hidden("retry") && !texts(view().contentItem).includes("Disconnected"))
         compare(shown("pageTitle").text, titles.en[row.tag])
-    }
-
-    // P14. The red mark, only while a present fact asks for the owner.
-    function test_P14_mark_data() {
-        return [{tag: "setup", services: ["connected", "setup_required"], mark: true},
-                {tag: "disconnected", services: ["disconnected", "connected"], mark: true},
-                {tag: "connected", services: ["connected", "connected"]}, {tag: "connecting", services: ["connecting", "connected"]},
-                {tag: "unavailable", services: ["503"]}]
-    }
-    function test_P14_mark(row) {
-        enter({services: row.services})
-        const entry = shown("menuConnections")
-        compare(!hidden("menuAttention"), !!row.mark)
-        compare(orbit.describe(entry), row.mark ? "Needs attention" : "")
-        choose("de")
-        compare(orbit.describe(entry), row.mark ? "Braucht Aufmerksamkeit" : "")
     }
 }

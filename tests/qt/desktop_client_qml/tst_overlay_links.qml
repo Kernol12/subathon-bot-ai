@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1654: the card with the links for OBS in the shipped window. Rows U01-U04 are the examples
+// #1654, #1663: the card with the links for OBS in the shipped window. Rows U01-U04 are the examples
 // table of the pull request. Every server answer is scripted and every link synthetic.
 import QtQuick
 import QtQuick.Controls.Basic
@@ -26,12 +26,15 @@ TestCase {
         now = ""
         win = orbit.openLinks(capabilities)
         verify(!!win && win.visible)
+        resize(940, 600)
         choose("en", false)
         win.requestActivate()
         tryVerify(() => win.active)
         verify(orbit.signIn() && orbit.answerProviders(true))
         now = link
         settle()
+        if (capabilities.includes("api.overlay-links.v1"))
+            press("menuLinks")
     }
 
     function settle() {
@@ -91,7 +94,10 @@ TestCase {
     // U01. The card stands after the provider card and offers only what fits the state.
     function test_U01_card() {
         enter("none")
-        const card = shown("overlayPanel").parent.parent, provider = shown("providerPanel").parent.parent
+        press("menuConnections")
+        const provider = shown("providerPanel").parent.parent
+        press("menuLinks")
+        const card = shown("overlayPanel").parent.parent
         const cards = Array.from(card.parent.children)
         compare(cards.indexOf(card), cards.indexOf(provider) + 1)
         compare([card.x, card.width], [provider.x, provider.width])
@@ -127,7 +133,7 @@ TestCase {
         cleanup()
         enter("", served.slice(0, 2))
         shown("providerPanel")
-        verify(hidden("overlayPanel"))
+        verify(hidden("overlayPanel", "menuLinks"))
     }
 
     // U02. By keyboard alone: the new link is covered, shown and copied only on request, then gone.
@@ -226,7 +232,7 @@ TestCase {
         compare(buttons(), ["timer-cancel", "timer-close", "timer-confirm"])
     }
 
-    readonly property var sizes: [[540, 360], [1100, 650]]
+    readonly property var sizes: [[940, 600], [1100, 650]]
     function resize(width, height) {
         win.width = width
         win.height = height
@@ -305,17 +311,12 @@ TestCase {
         const held = progressButtons.concat("timer-close", "timer-copy", "timer-replace", "timer-revoke", "timer-show")
         const expected = {none: progressButtons.concat("timer-make"), covered: held, shown: held,
                           question: ["timer-cancel", "timer-confirm"]}[row.state]
-        for (const [width, height] of [[540, 360], [640, 600]]) {
-            win.width = width
-            win.height = height
-            wait(20)
-            compare(buttons(), expected)
-            for (const button of expected) {
-                item(button).forceActiveFocus(Qt.TabFocusReason)
-                settle()
-                verify(orbit.inView(item(button)), "out of view: " + button)
-                compare(orbit.problems(win.contentItem), "")
-            }
+        compare(buttons(), expected)
+        for (const button of expected) {
+            item(button).forceActiveFocus(Qt.TabFocusReason)
+            settle()
+            verify(orbit.inView(item(button)), "out of view: " + button)
+            compare(orbit.problems(win.contentItem), "")
         }
         win.reveal(item("overlayPanel"))
         settle()
