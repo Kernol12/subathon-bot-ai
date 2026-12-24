@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // DESKTOP-001A (#1154): Qt Quick Test runner for the Subathon.Desktop shell module. The tests
-// live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml.
+// live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml. A second CTest
+// entry runs desktop_client_qml_main/ instead, see main().
 #include "desktop_client_fake_server.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_milestone_view_fixture.hpp"
@@ -693,5 +694,19 @@ class DesktopQuickSetup : public QObject {
     std::unique_ptr<ConnectionModel> connection_;
 };
 
-QUICK_TEST_MAIN_WITH_SETUP(desktop_client_quick, DesktopQuickSetup)
+// QUICK_TEST_MAIN_WITH_SETUP with a choice of folder: SUBATHON_QUICK_TEST_FOLDER names one beside
+// this file. A name without tests in it fails; it never falls back to the usual folder.
+int main(int argc, char **argv) {
+    QTEST_SET_MAIN_SOURCE_PATH
+    const QString name =
+        qEnvironmentVariable("SUBATHON_QUICK_TEST_FOLDER", QStringLiteral("desktop_client_qml"));
+    const QDir folder(QStringLiteral(SUBATHON_QUICK_TEST_ROOT "/") + name);
+    if (folder.entryList({QStringLiteral("tst_*.qml")}, QDir::Files).isEmpty()) {
+        qCritical("SUBATHON_QUICK_TEST_FOLDER: no tests in '%s'", qPrintable(folder.path()));
+        return 1;
+    }
+    DesktopQuickSetup setup;
+    return quick_test_main_with_setup(argc, argv, "desktop_client_quick", qPrintable(folder.path()),
+                                      &setup);
+}
 #include "desktop_client_quick_tests.moc"
