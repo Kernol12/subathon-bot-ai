@@ -1189,7 +1189,10 @@ that table.
   - **Reading.** The coordinator reads the weekly use when a Codex session
     ends and before it starts one. The reading is the percentage for the
     seven-day window in the newest usage record of a Codex session on this
-    machine. It tells the advisor when the reading reaches 85 %.
+    machine. It tells the advisor when the reading reaches 85 %. A reading
+    counts only for the weekly window in which it was taken. When the reset
+    time in that record has passed, or when there is no record, the reading
+    counts as below 85 % until a Codex session gives a new one.
   - **From 85 %** new helper work goes to a Claude session with the limits of
     "Helpers". A Codex helper that already runs may finish. Reviews still
     start with Codex.
@@ -1215,10 +1218,11 @@ that table.
     verification and the closing review. No session does two of them, whichever
     provider it is from.
   - **Codex is back** when the reset time in the usage record or in the message
-    has passed, or when a Codex session runs again before that. The next ready
-    review that the standing rules assign to Codex is then started with Codex,
-    before any new Codex helper; if the weekly message comes again, Codex is
-    still out. From then on the standing rules assign new reviews and helper
+    has passed, or when a Codex session runs again before that. The ready
+    reviews that the standing rules assign to Codex are then started with
+    Codex, in the order of "Reviews come first" below, which applies again to
+    every Codex allocation; if the weekly message comes again, Codex is still
+    out. From then on the standing rules assign new reviews and helper
     work again, and helper work follows the 85 % reading. A Claude review or
     helper that already runs finishes.
   - **Record.** The coordinator names this decision in the assignment of the
