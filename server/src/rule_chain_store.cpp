@@ -51,7 +51,8 @@ std::string text(const QVariant &cell) {
     return std::string(data.constData(), std::size_t(data.size()));
 }
 
-StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &key) {
+StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &key,
+                       bool attempts) {
     StoredChain out;
     out.key = key;
     constexpr auto where = " WHERE installation_ref=? AND root_ref=?";
@@ -103,21 +104,24 @@ StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &
             {text(r[0]), u32(r[1]), purpose(r[2]), text(r[3]), receipt(r[4]), text(r[5]),
              text(r[6]), r[8].isNull() ? std::nullopt : std::optional{r[8].toLongLong()},
              r[7].isNull() ? std::nullopt : std::optional{r[7].toByteArray()}, r[9].toInt() == 1});
-    // run_unit names attempts U plus their unpadded one-based position, including failures.
-    constexpr auto attempt_order = " ORDER BY length(unit_ref),unit_ref";
-    for (const auto &r : select(session,
-                                QStringLiteral("SELECT unit_ref,purpose,anchor_ref,receipt_id FROM "
-                                               "main.subathon_rule_chain_attempts") +
-                                    where + attempt_order,
-                                key))
-        out.attempts.push_back({text(r[0]), purpose(r[1]), text(r[2]),
-                                r[3].isNull() ? std::nullopt : std::optional{receipt(r[3])}});
-    for (const auto &r : select(session,
-                                QStringLiteral("SELECT unit_ref,kind,decision_ref FROM "
-                                               "main.subathon_rule_chain_closures") +
-                                    where + attempt_order,
-                                key))
-        out.closures.push_back({text(r[0]), int(u32(r[1])), optional_text(r[2])});
+    if (attempts) {
+        // run_unit names attempts U plus their unpadded one-based position, including failures.
+        constexpr auto attempt_order = " ORDER BY length(unit_ref),unit_ref";
+        for (const auto &r :
+             select(session,
+                    QStringLiteral("SELECT unit_ref,purpose,anchor_ref,receipt_id FROM "
+                                   "main.subathon_rule_chain_attempts") +
+                        where + attempt_order,
+                    key))
+            out.attempts.push_back({text(r[0]), purpose(r[1]), text(r[2]),
+                                    r[3].isNull() ? std::nullopt : std::optional{receipt(r[3])}});
+        for (const auto &r : select(session,
+                                    QStringLiteral("SELECT unit_ref,kind,decision_ref FROM "
+                                                   "main.subathon_rule_chain_closures") +
+                                        where + attempt_order,
+                                    key))
+            out.closures.push_back({text(r[0]), int(u32(r[1])), optional_text(r[2])});
+    }
     for (const auto &r : select(session,
                                 QStringLiteral("SELECT kind,decision_ref FROM "
                                                "main.subathon_rule_chain_ends") +

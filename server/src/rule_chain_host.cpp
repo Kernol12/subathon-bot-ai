@@ -1872,7 +1872,7 @@ void RuleChainHost::publish_first(const SqliteWorkSession &s, const FirstCredit 
 
 ChainRefusal RuleChainHost::stored_answer(const SqliteWorkSession &s,
                                           const chain::ChainKey &key) const {
-    return load_answer(*state_, store::read_chain(s, key), true);
+    return load_answer(*state_, store::read_chain(s, key, false), true);
 }
 
 bool RuleChainHost::first_finished(FirstCredit &credit, TransactionOutcome outcome) {

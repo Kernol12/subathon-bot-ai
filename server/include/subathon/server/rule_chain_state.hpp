@@ -501,7 +501,8 @@ class RuleChainHost {
     // Once, with the writer's report of that transaction. An unknown outcome finishes nothing.
     // True only for a finished unit. A committed one that cannot finish stops the host.
     [[nodiscard]] bool first_finished(FirstCredit &, TransactionOutcome);
-    // load() in the caller's transaction, as if no other chain were open.
+    // load() in the caller's transaction, as if no other chain were open. It does not read attempts
+    // and closures: the caller has verified them with find_record in the same transaction.
     [[nodiscard]] ChainRefusal stored_answer(const SqliteWorkSession &,
                                              const chain::ChainKey &) const;
     // Only after the acknowledged COMMIT of a reviewed attempt's closure. `closures` is the
