@@ -180,8 +180,8 @@ struct History {
             if (first > 1)
                 s.launch();
             (void)s.enter();
-            for (; first <= last; first += 25) // Each batch settles within one completion wait.
-                (void)s.deliver(first, std::min(first + 24, last));
+            for (; first <= last; first += 10) // Each batch settles within one completion wait.
+                (void)s.deliver(first, std::min(first + 9, last));
             // Only the rows count here. Whether the intake also settles is what the cases ask.
             credits(s.c, last);
             s.stop();

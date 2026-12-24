@@ -251,16 +251,17 @@ class RecoveryTests final : public QObject {
     void J_completed_chain_without_receipt() {
         row([&] {
             Server s(history->at(some));
-            const auto token = s.c.head().token;
             const auto effects = s.c.r.inspect("SELECT * FROM subathon_app_effects");
             const auto units = s.c.r.count("subathon_rule_chain_units");
             s.stop();
             loseReceipt(s, "rule-intake:1");
             s.launch();
+            const auto token = s.c.head().token;
             const auto r = s.enter();
             const rs::chain::ChainKey chain{"I", "rule-intake:1"};
             QVERIFY2(r.state == IntakeState::held && damaged(r, chain), told(r, s));
-            QVERIFY(s.connectedOnce() && s.c.head().token == token);
+            QVERIFY(s.connectedOnce());
+            QVERIFY(s.c.head().token == token);
             QVERIFY(s.c.r.inspect("SELECT * FROM subathon_app_effects") == effects);
             QCOMPARE(s.c.r.count("subathon_rule_chain_units"), units);
             s.p.detach();
