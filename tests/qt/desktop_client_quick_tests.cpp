@@ -362,6 +362,13 @@ class OrbitScenario final : public MilestoneScenario {
         auto *face = QAccessible::queryAccessibleInterface(item);
         return face ? face->text(QAccessible::Name) : QString();
     }
+    // #1663: how a menu entry tells a screen reader that it is a page tab, and the open one.
+    Q_INVOKABLE QString tabOf(QQuickItem *item) const {
+        auto *face = QAccessible::queryAccessibleInterface(item);
+        if (!face || face->role() != QAccessible::PageTab)
+            return "no page tab";
+        return face->state().selected ? "chosen" : "open";
+    }
     Q_INVOKABLE bool inView(QQuickItem *item) const {
         return visibleRect(item).adjusted(-1, -1, 1, 1).contains(sceneRect(item));
     }
@@ -395,7 +402,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1654/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1663/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -406,7 +413,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1656/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1663/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");

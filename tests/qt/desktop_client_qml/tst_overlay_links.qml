@@ -143,6 +143,7 @@ TestCase {
                     "A copied link may remain in clipboard history."))
         press("timer-show")
         compare([field.text, item("timer-show").text], [link, "Hide"])
+        verify(field.positionToRectangle(0).x >= -1, "the start of the link is in the field")
         verify(orbit.linkTraces().includes("timer-link"))
         press("timer-show")
         verify(covered())
