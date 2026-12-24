@@ -56,7 +56,7 @@ struct Rig {
     qint64 maximum = 64 * 1024 * 1024;
     Controls controls;
 
-    // A donor is a v23 store, taken to v32 by the frozen steps and then advanced.
+    // A donor is a v23 store, taken to v33 by the frozen steps and then advanced.
     explicit Rig(const s3::DisposableFile *donor = nullptr) {
         qt_test_support::fail_on_sql_warnings();
         require(scratch.isValid() && ::mkdir(QFile::encodeName(staging).constData(), 0700) == 0,
@@ -66,7 +66,7 @@ struct Rig {
             {"INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')", {}}};
         if (donor) {
             donor->copy_to(store.file);
-            v33::build_v32(store.file);
+            v34::build_v33(store.file);
             store.open();
             commit(installation);
             s3::expect_current(advance(store.writer), head_n, 1);
@@ -130,9 +130,9 @@ struct Rig {
         require(std::holds_alternative<Image>(result),
                 "Expected a snapshot image (missing in tests-stage stub)");
         auto image = std::get<Image>(std::move(result));
-        require(image.installation == "I" && image.catalog == 33 && image.file && image.bytes > 0 &&
+        require(image.installation == "I" && image.catalog == 34 && image.file && image.bytes > 0 &&
                     image.bytes <= maximum,
-                "Installed v33 image within budget");
+                "Installed v34 image within budget");
         struct stat st{};
         const int fd = fileno(image.file.get());
         require(fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0600 &&
@@ -219,7 +219,7 @@ void committed_cut() {
             "Entire image read");
     copy.close();
     Raw db(copy.fileName());
-    s3::expect_rows(db.run(s3::select_history), v33::history33(), "All sealed migrations");
+    s3::expect_rows(db.run(s3::select_history), v34::history34(), "All sealed migrations");
     require(db.run("SELECT installation_ref FROM subathon_account_installation") ==
                     SqlRows{{QByteArray("I")}} &&
                 db.run("SELECT configuration_ref FROM subathon_app_head JOIN subathon_app_states "

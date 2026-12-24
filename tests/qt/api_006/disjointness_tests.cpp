@@ -21,8 +21,9 @@ intake::Selection live_source(Fixture &f, const intake::Scope &scope = source.sc
 // C1002-1, the frozen live setup: first connect in Review mode configures the primary
 // (and an optional mirror of the same overlap set), with no gap, no pending review and no
 // armed award. Every live row then submits with the current selection read back here.
-void configure(Fixture &f, bool with_mirror = false) {
-    auto policy = baseline();
+void configure(Fixture &f, bool with_mirror = false,
+               intake::CatchUpMode mode = intake::CatchUpMode::review) {
+    auto policy = baseline(mode);
     if (with_mirror) {
         auto mirror = source.scope;
         mirror.account = "B";
@@ -71,9 +72,9 @@ void move_to(Fixture &f, const QByteArray &revision) {
 
 // D7 and D8: the Review-mode catch-up recovery of the frozen policy suite
 // (policy_tests.cpp gap()), returning the catch-up page rebound from the authorized O.
-intake::Page catch_up(Fixture &f) {
+intake::Page catch_up(Fixture &f, intake::CatchUpMode mode = intake::CatchUpMode::review) {
     f.history.upper = "11";
-    configure(f);
+    configure(f, false, mode);
     f.checkpoint();
     f.history.upper = "14";
     f.gap_observed = 7000;
@@ -131,6 +132,38 @@ qint64 arrival_of(Fixture &f, const intake::AttemptLocator &attempt) {
         {blob8(attempt.receipt.value), attempt.ordinal});
     require(rows.size() == 1, "The retained attempt exists");
     return rows.front().front().toLongLong();
+}
+
+// #1079: the full receipt identity of item "H" in this source, spelled by hand from r3 l.97-101:
+// stream "S", role "delivery" and the provider namespace, each after its BE32 length. The
+// item's own namespace is "N" (4e); "M" (4d) names another receipt with the same identifier.
+core::ReceiptIdentity receipt_of_h(const QByteArray &provider_namespace = "4e") {
+    return {{"P", "A"},
+            QByteArray::fromHex("00000001530000000864656c697665727900000001" + provider_namespace)
+                .toStdString(),
+            "H"};
+}
+
+// #1079: an authorized explicit import (r3 l.48) of the positions before 11, rebound from its
+// retained intent as in policy_tests.cpp firstConnectAndExplicitImport.
+intake::Page import_page(Fixture &f) {
+    configure(f);
+    f.history.upper = "11";
+    const auto begin = history_import({2026, 11, 21});
+    const auto opened = f.submit(begin, live_source(f));
+    require(opened.status == S::committed && opened.resolved_utc_start, "The import opens");
+    auto request = page();
+    request.request.source = live_source(f);
+    request.request.operation = begin.key;
+    request.request.resolved_start_ms = opened.resolved_utc_start;
+    request.request.interval = {intake::Endpoint::inclusive, intake::Endpoint::exclusive,
+                                "date-membership", "position-order"};
+    f.rebind_import(request.request);
+    return request;
+}
+
+qint64 count(Fixture &f, const char *table) {
+    return f.store.db.rows(QString("SELECT count(*) FROM main.") + table)[0][0].toLongLong();
 }
 } // namespace
 
@@ -359,6 +392,144 @@ class Api006DisjointnessTests final : public QObject {
                         f.store.db.rows("SELECT count(*) FROM main.subathon_receipts") ==
                             SqlRows{{1}},
                     "D11: no candidate exists");
+        });
+    }
+
+    // #1079 rows (advisor decisions 1079.1 and 1079.2): one primary individual member slot per
+    // row, on a Review catch-up page or an import page. Pending is one contribution that waits
+    // for ordinary Review (r3 l.48-49, l.138); audit is no contribution at all (r3 l.71-74).
+    void historyEvidenceDecidesAdmission_data() {
+        using O = intake::Overlap;
+        QTest::addColumn<int>("overlap");
+        QTest::addColumn<bool>("bytes");         // Item::disjointness_proof is non-empty
+        QTest::addColumn<QByteArray>("witness"); // namespace of the canonical witness, or none
+        QTest::addColumn<bool>("importing");
+        QTest::addColumn<bool>("pending");
+        const auto row = [](const char *name, O overlap, bool bytes, const char *witness,
+                            bool importing, bool pending) {
+            QTest::newRow(name) << int(overlap) << bytes << QByteArray(witness) << importing
+                                << pending;
+        };
+        row("U0", O::unresolved, false, "", false, false);
+        row("C0", O::canonical_identity, false, "4e", false, true);
+        row("C1", O::canonical_identity, true, "4e", false, true);
+        row("V0", O::verified_activity, false, "", false, true);
+        row("V1", O::verified_activity, true, "", false, true);
+        row("D0", O::disjoint, false, "", false, false);
+        row("M0", O::canonical_identity, false, "", false, false);
+        row("M1", O::canonical_identity, true, "", false, false);
+        row("X0", O::canonical_identity, false, "4d", false, false);
+        row("X1", O::canonical_identity, true, "4d", false, false);
+        // A shared identity does not place a legacy award outside the import (r3 l.90-93).
+        row("I0", O::canonical_identity, false, "4e", true, false);
+        row("I1", O::canonical_identity, true, "4e", true, false);
+    }
+    void historyEvidenceDecidesAdmission() {
+        QFETCH(int, overlap);
+        QFETCH(bool, bytes);
+        QFETCH(QByteArray, witness);
+        QFETCH(bool, importing);
+        QFETCH(bool, pending);
+        check([&] {
+            Fixture f;
+            auto page = importing ? import_page(f) : catch_up(f);
+            auto input = item("H", importing ? "9" : "12");
+            if (importing)
+                input.facts.source_timestamp_utc_ms = page.request.resolved_start_ms;
+            f.slot_overlap = intake::Overlap(overlap);
+            if (f.slot_overlap != intake::Overlap::verified_activity)
+                input.activity.reset();
+            input.disjointness_proof = bytes ? "history-partition" : "";
+            if (!witness.isEmpty())
+                f.canonical_witness.emplace("H", receipt_of_h(witness));
+            page.items = {input};
+            if (f.slot_overlap == intake::Overlap::unresolved) {
+                // Another receipt with equal amount, time and name is no proof (r3 l.103-105).
+                auto alike = input;
+                alike.key = "alike";
+                alike.identifier = alike.key;
+                page.items.append(alike);
+            }
+            expect(f.submit(page, live_source(f)), S::committed,
+                   "The page commits its durable dispositions");
+            const auto &slot = f.qualified_pages.last().evidence.slot_evidence.front();
+            require(
+                slot.membership == intake::Membership::member && slot.overlap == f.slot_overlap &&
+                    slot.activity == input.activity && slot.disjointness.isEmpty() != bytes &&
+                    slot.receipt_identity == receipt_of_h() &&
+                    slot.canonical_identity ==
+                        (witness.isEmpty() ? std::nullopt : std::optional{receipt_of_h(witness)}),
+                "The declared evidence reached the slot of H");
+            f.no_award();
+            require(f.disjointness_calls == 0, "The live hook is not consulted");
+            if (!pending) {
+                for (const auto &held : page.items)
+                    settled_observed_only(f, held.key, "The slot settles audit only");
+                require(contributions(f) == 0 && count(f, "subathon_plan_headers") == 0,
+                        "An audit-only slot creates no contribution and no plan");
+                return;
+            }
+            const auto entry = retained(f, "H");
+            require(entry.contribution && contributions(f) == 1,
+                    "The proved slot creates its one contribution");
+            require(f.store.db.rows("SELECT original_receipt_id,review,application "
+                                    "FROM main.subathon_contributions") ==
+                            SqlRows{{blob8(entry.attempt.receipt.value), 0, 0}} &&
+                        entry.attempt.ordinal == 1 && arrival_of(f, entry.attempt) == 8000 &&
+                        count(f, "subathon_plan_headers") == 1,
+                    "It keeps its original receipt and arrival, one plan and pending Review");
+        });
+    }
+
+    // #1079 row R: a second delivery of the same receipt under another key gives no second
+    // credit. r3 l.289-290 (S3, S4): 60 s doubled at arrival asks 120 s; Main 80 s under the cap
+    // of 100 s credits 20 s and cuts 100 s.
+    void sharedReceiptCreditsOnce() {
+        check([] {
+            Fixture f;
+            auto page = catch_up(f, intake::CatchUpMode::automatic);
+            f.slot_overlap = intake::Overlap::canonical_identity;
+            f.canonical_witness = {{"H", receipt_of_h()}, {"repeat", receipt_of_h()}};
+            f.requested_ms = 120000;
+            auto first = item("H", "12");
+            first.activity.reset();
+            auto second = first; // the same identifier and facts under its own key
+            second.key = "repeat";
+            second.position = "13";
+            page.items = {first, second};
+            f.arm_award(first, 120000);
+            expect(f.submit(page, live_source(f)), S::committed, "R: the page commits");
+            const auto original = retained(f, "H");
+            require(original.contribution && contributions(f) == 1,
+                    "R: the first delivery creates the only contribution");
+            settled_observed_only(f, "repeat", "R: the second delivery settles observed only");
+            const auto receipt = blob8(original.attempt.receipt.value);
+            require(count(f, "subathon_receipts") == 1 &&
+                        f.attempts() == SqlRows{{receipt, 1, 8000, QByteArray("arrival-H")},
+                                                {receipt, 2, 8000, QByteArray("arrival-L")}} &&
+                        original.attempt.ordinal == 1,
+                    "R: one receipt keeps its original attempt and arrival beside the retry");
+            // Kind 0 is the actual Main credit, kind 5 the cap reduction (policy_tests.cpp).
+            const auto award = [&] {
+                return f.store.db.rows("SELECT component_kind,units FROM "
+                                       "main.subathon_app_components WHERE component_kind IN(0,5) "
+                                       "ORDER BY component_kind");
+            };
+            require(count(f, "subathon_plan_headers") == 1 &&
+                        count(f, "subathon_app_claims") == 1 &&
+                        f.store.db.rows("SELECT requested_units,maximum_main_ms FROM "
+                                        "main.subathon_app_effects WHERE unit=0") ==
+                            SqlRows{{120000, 100000}} &&
+                        award() == SqlRows{{0, 20000}, {5, 100000}},
+                    "R: one plan and one claim credit 20 s once and cut 100 s");
+            const auto before = storage::protected_data(f.store.db);
+            f.store.db.reopen(work_profile);
+            expect(f.submit(page, live_source(f)), S::exact_replay,
+                   "R: the exact page replays after the writer reopens");
+            require(storage::protected_data(f.store.db) == before &&
+                        count(f, "subathon_app_claims") == 1 &&
+                        award() == SqlRows{{0, 20000}, {5, 100000}},
+                    "R: the replay adds no attempt, contribution, plan or credit");
         });
     }
 };

@@ -258,7 +258,8 @@ bool settlement_carriers(const SqliteWorkSession &session) {
            detail::CatalogWriterAccess::verified_v30(session) ||
            detail::CatalogWriterAccess::verified_v31(session) ||
            detail::CatalogWriterAccess::verified_v32(session) ||
-           detail::CatalogWriterAccess::verified_v33(session);
+           detail::CatalogWriterAccess::verified_v33(session) ||
+           detail::CatalogWriterAccess::verified_v34(session);
 }
 
 void require_settlement_carrier(const SqliteWorkSession &session,

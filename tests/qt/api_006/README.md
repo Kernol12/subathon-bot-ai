@@ -140,6 +140,11 @@ bytes its current revision declares; by default revision `r1` declares only
 fence and cut stay unchanged. `slot_overlap` is the D7 seam that replaces the overlap
 the fixture derives for a history slot.
 
+The #1079 rows are in the same file: `historyEvidenceDecidesAdmission`, one data row per case,
+and `sharedReceiptCreditsOnce`. `canonical_witness` is their seam: the test declares, per intake
+key, the canonical receipt identity that the profile proves; the default is none. U1, D1 and L0
+of that task are D7, D8 and D5.
+
 ## #1348 TWITCH-005b rows
 
 `twitch_intake_tests.cpp` holds one QtTest function per row of

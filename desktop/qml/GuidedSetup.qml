@@ -21,13 +21,20 @@ Column {
     readonly property bool hasBody: valid || (trial && notice !== "guided.checking")
     readonly property var blockers: model?.blockerIds.length
         ? ["guided.blockers", ...model.blockerIds] : []
-    visible: hasBody || !!notice
-    spacing: 8
+    readonly property bool offered: hasBody || !!notice
+    readonly property bool open: hasBody && !!model?.expanded
+    visible: offered
+    spacing: 10
 
     component Caption: Label {
-        width: setup.width
+        width: parent.width
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
+        font.pixelSize: 14
+    }
+    component Heading: Caption {
+        font.pixelSize: 18
+        font.bold: true
     }
 
     component Pair: Row {
@@ -37,33 +44,36 @@ Column {
         property string literal: ""
         property bool heading: false
         spacing: 12
-        width: setup.width
+        width: parent.width
         Caption {
             width: (pair.width - pair.spacing) * 0.48
             text: qsTrId(pair.titleId)
             font.bold: pair.heading
+            font.pixelSize: pair.heading ? 16 : 14
         }
         Caption {
             width: (pair.width - pair.spacing) * 0.52
             text: pair.valueId ? qsTrId(pair.valueId) : pair.literal
+            font.pixelSize: pair.heading ? 16 : 14
         }
     }
     component Step: Pair {
-        topPadding: 6
+        topPadding: 10
         heading: true
     }
 
     Row {
         visible: setup.hasBody
-        spacing: 8
-        Caption {
+        spacing: 14
+        Heading {
             width: setup.width - toggle.width - parent.spacing
             anchors.verticalCenter: parent.verticalCenter
-            font.bold: true
             text: setup.started ? qsTrId("guided.started") : qsTrId("guided.title")
         }
-        Button {
+        OrbitButton {
             id: toggle
+            compact: true
+            primary: false
             objectName: "setupToggle"
             text: setup.model?.expanded ? qsTrId("guided.hide") : qsTrId("guided.show")
             onClicked: setup.model.toggle()
@@ -71,20 +81,25 @@ Column {
     }
     Caption {
         visible: !!setup.notice
+        font.pixelSize: 16
         text: setup.notice ? qsTrId(setup.notice) : ""
     }
     Column {
-        visible: setup.hasBody && !!setup.model?.expanded
-        spacing: 6
+        visible: setup.open
+        width: parent.width
+        spacing: 8
         Caption { text: qsTrId("guided.resume") }
         Column {
             visible: setup.valid
+            width: parent.width
             spacing: 6
             Caption { visible: !setup.started; text: qsTrId("guided.reminders") }
             Caption { text: qsTrId("guided.lock") }
             Caption { text: qsTrId("guided.file_help") }
-            Button {
+            OrbitButton {
                 objectName: "consoleJump"
+                compact: true
+                primary: false
                 visible: !!setup.guide
                 text: qsTrId("guided.jump")
                 onClicked: setup.showGuide()
@@ -126,54 +141,81 @@ Column {
             Step { titleId: "guided.simulation"; valueId: "guided.later" }
         }
 
-        Column {
-            visible: setup.trial
-            spacing: 6
-            Caption { font.bold: true; text: qsTrId("guided.trial") }
-            Caption { text: qsTrId("guided.synthetic") }
-            Caption { text: qsTrId("guided.excludes") }
+        // The trial and its outcome, apart from the live steps.
+        OrbitCard {
+            visible: setup.trial || !!setup.model?.trialId
+            width: parent.width
+            side: 20
+            rim: 18
+            color: palette.base
+            Column {
+                visible: setup.trial
+                width: parent.width
+                spacing: 6
+                Heading { text: qsTrId("guided.trial") }
+                Caption { text: qsTrId("guided.synthetic") }
+                Caption { text: qsTrId("guided.excludes") }
+            }
             Row {
+                visible: setup.trial
                 spacing: 10
-                Label {
+                Caption {
+                    width: implicitWidth
                     text: qsTrId("guided.bits")
                     anchors.verticalCenter: parent.verticalCenter
-                    textFormat: Text.PlainText
                 }
                 TextField {
+                    id: bits
                     objectName: "trialBits"
-                    width: 132
+                    width: 140
+                    height: 48
+                    leftPadding: 15
+                    rightPadding: 15
+                    font.pixelSize: 16
                     maximumLength: 2147483647
                     readOnly: !!setup.model?.pending
                     text: setup.model?.bits ?? ""
                     onTextEdited: setup.model.edit(text)
                     Accessible.name: qsTrId("guided.bits")
+                    background: Rectangle {
+                        radius: 17
+                        color: palette.base
+                        border.width: bits.activeFocus ? 2 : 1
+                        border.color: bits.activeFocus ? palette.highlight : palette.mid
+                    }
                 }
-                Button {
+                OrbitButton {
                     objectName: "runTrial"
+                    // Once the timer has started, its own actions are the primary ones.
+                    primary: !setup.started
                     enabled: !setup.model?.pending
+                    palette.buttonText: enabled ? bits.palette.windowText : bits.palette.placeholderText
                     text: qsTrId("guided.run")
                     onClicked: setup.model.submit()
                 }
             }
-        }
-        Caption {
-            visible: !!setup.model?.trialId
-            text: setup.model?.trialId ? qsTrId(setup.model.trialId) : ""
-        }
-        Column {
-            visible: !!setup.figures.bits
-            spacing: 6
-            Caption { font.bold: true; text: qsTrId("guided.result") }
-            Pair { titleId: "guided.bits"; literal: setup.figures.bits ?? "" }
-            Pair { titleId: "guided.matched"; literal: setup.figures.matched ?? "" }
-            Pair { titleId: "guided.change"; literal: setup.figures.change ?? "" }
-            Pair { titleId: "guided.after"; literal: setup.figures.after ?? "" }
-            Pair { titleId: "guided.score"; literal: setup.figures.score ?? "" }
-            Pair { titleId: "guided.limited"; valueId: setup.figures.limited ?? "" }
+            Caption {
+                visible: !!setup.model?.trialId
+                font.pixelSize: 16
+                text: setup.model?.trialId ? qsTrId(setup.model.trialId) : ""
+            }
+            Column {
+                visible: !!setup.figures.bits
+                width: parent.width
+                spacing: 6
+                Caption { font.bold: true; font.pixelSize: 16; text: qsTrId("guided.result") }
+                Pair { titleId: "guided.bits"; literal: setup.figures.bits ?? "" }
+                Pair { titleId: "guided.matched"; literal: setup.figures.matched ?? "" }
+                Pair { titleId: "guided.change"; literal: setup.figures.change ?? "" }
+                Pair { titleId: "guided.after"; literal: setup.figures.after ?? "" }
+                Pair { titleId: "guided.score"; literal: setup.figures.score ?? "" }
+                Pair { titleId: "guided.limited"; valueId: setup.figures.limited ?? "" }
+            }
         }
         Step { visible: setup.valid; titleId: "timer.action.start"; valueId: setup.facts.start ?? "" }
         Column {
             visible: setup.valid && !setup.started && !setup.blockers.length
+            width: parent.width
             spacing: 6
             Caption { text: qsTrId("guided.blockers"); font.bold: true }
             Caption { text: qsTrId("guided.clear") }

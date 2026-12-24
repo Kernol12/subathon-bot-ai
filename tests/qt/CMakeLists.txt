@@ -37,16 +37,24 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     add_executable(desktop_client_quick desktop_client_quick_tests.cpp)
     set_target_properties(desktop_client_quick PROPERTIES AUTOMOC ON)
     target_compile_definitions(desktop_client_quick PRIVATE
-        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/desktop_client_qml"
+        SUBATHON_QUICK_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}"
         SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
     target_link_libraries(desktop_client_quick PRIVATE
         subathon_desktop_shell subathon_desktop_shellplugin Qt6::QuickTest subathon_desktop_runtime)
     subathon_target_options(desktop_client_quick)
+    # One program, two entries, so that neither comes near the time limit: the main screen's
+    # cases (#1602) have a folder of their own, all others stay in desktop_client_qml.
     add_test(NAME desktop-client.quick.suite COMMAND desktop_client_quick)
-    set_tests_properties(desktop-client.quick.suite PROPERTIES
+    add_test(NAME desktop-client.quick-main.suite COMMAND desktop_client_quick)
+    set_tests_properties(desktop-client.quick.suite desktop-client.quick-main.suite PROPERTIES
         LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 120)
-    set_tests_properties(desktop-client.models.suite desktop-client.quick.suite PROPERTIES
+    set_tests_properties(desktop-client.models.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # Named although it is the program's default: a value from outside must not choose another.
+    set_tests_properties(desktop-client.quick.suite PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml")
+    set_tests_properties(desktop-client.quick-main.suite PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_main")
 
     subathon_add_qt_suite(desktop_timer_tests
         NAME desktop-timer.models SOURCES desktop_timer_tests.cpp
@@ -801,7 +809,7 @@ if(SUBATHON_BUILD_STORAGE_035_STAGE1)
     subathon_add_qt_suite(server_storage_035_suite
         NAME storage-035
         SOURCES storage_035/suite_tests.cpp storage_035/fresh_store_tests.cpp
-            storage_035/history_day_tests.cpp
+            storage_035/history_day_tests.cpp storage_035/rate_sync_tests.cpp
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_sqlite_v23_rebuild_support subathon_sqlite_rate_overrides Qt6::Sql
