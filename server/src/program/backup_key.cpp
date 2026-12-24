@@ -58,6 +58,37 @@ struct Fd {
     }
 };
 
+// Lets a write to a closed pipe or beyond the file-size limit fail in place of ending the process.
+class IgnoredSignals {
+  public:
+    IgnoredSignals() {
+        struct sigaction ignore{};
+        ignore.sa_handler = SIG_IGN;
+        for (auto &entry : entries_)
+            entry.ignored = sigaction(entry.number, &ignore, &entry.previous) == 0;
+    }
+    IgnoredSignals(const IgnoredSignals &) = delete;
+    IgnoredSignals &operator=(const IgnoredSignals &) = delete;
+    ~IgnoredSignals() {
+        for (const auto &entry : entries_)
+            if (entry.ignored)
+                sigaction(entry.number, &entry.previous, nullptr);
+    }
+    [[nodiscard]] bool ready() const { return entries_[0].ignored && entries_[1].ignored; }
+
+  private:
+    struct Entry {
+        int number;
+        bool ignored = false;
+        struct sigaction previous{};
+    };
+    std::array<Entry, 2> entries_{Entry{SIGPIPE}, Entry{SIGXFSZ}};
+};
+
+bool same_file(const struct stat &a, const struct stat &b) {
+    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
 std::string hex(View bytes) {
     std::string text(bytes.size() * 2 + 1, '\0');
     sodium_bin2hex(text.data(), text.size(), bytes.data(), bytes.size());
@@ -65,11 +96,8 @@ std::string hex(View bytes) {
     return text;
 }
 
-// Writes all of `text` without a buffer. A closed pipe is a failure and does not end the process.
+// Writes all of `text` without a buffer.
 bool print(int fd, std::string_view text) {
-    struct sigaction ignore{}, previous{};
-    ignore.sa_handler = SIG_IGN;
-    sigaction(SIGPIPE, &ignore, &previous);
     while (!text.empty()) {
         const auto count = ::write(fd, text.data(), text.size());
         if (count < 0 && errno == EINTR)
@@ -78,7 +106,6 @@ bool print(int fd, std::string_view text) {
             break;
         text.remove_prefix(static_cast<std::size_t>(count));
     }
-    sigaction(SIGPIPE, &previous, nullptr);
     return text.empty();
 }
 
@@ -87,8 +114,9 @@ class Command {
     explicit Command(const BackupKeySetup &setup) : setup_(setup) {}
 
     int run(int argc) {
+        const IgnoredSignals signals; // Until the command ends.
         // save() has erased the pair and closed its descriptors before anything is printed.
-        const char *problem = argc == 2 ? save() : usage;
+        const char *problem = !signals.ready() ? not_saved : argc == 2 ? save() : usage;
         if (!problem &&
             !print(setup_.out, "Saved backup-recovery.key. Keep it private and save a copy "
                                "offline.\nPublic key for the server: SBK1-" +
@@ -97,7 +125,8 @@ class Command {
             problem = not_shown;
         if (!problem)
             return EXIT_SUCCESS;
-        print(setup_.err, problem); // Best effort. The exit code tells of the failure too.
+        if (!error_output_is_key())
+            print(setup_.err, problem); // Best effort. The exit code tells of the failure too.
         return EXIT_FAILURE;
     }
 
@@ -112,6 +141,13 @@ class Command {
             return -1;
         }
         return call();
+    }
+
+    // The caller can have the existing key open as standard error, also through a link.
+    bool error_output_is_key() const {
+        struct stat error{}, key{};
+        return fstat(setup_.err, &error) == 0 && ::stat(key_name, &key) == 0 &&
+               same_file(error, key);
     }
 
     const char *save() {
@@ -213,9 +249,9 @@ class Command {
     bool remove(int folder, const struct stat &own) const {
         struct stat now{};
         return fstatat(folder, scratch_.c_str(), &now, AT_SYMLINK_NOFOLLOW) == 0 &&
-               now.st_dev == own.st_dev && now.st_ino == own.st_ino &&
-               attempt(Step::remove_scratch,
-                       [&] { return unlinkat(folder, scratch_.c_str(), 0); }) == 0;
+               same_file(now, own) && attempt(Step::remove_scratch, [&] {
+                                          return unlinkat(folder, scratch_.c_str(), 0);
+                                      }) == 0;
     }
 
     const BackupKeySetup &setup_;

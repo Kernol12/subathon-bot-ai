@@ -78,7 +78,7 @@ Use a new folder of your own. Neither the group nor others may write to it, and 
 be able to replace its parent folders.
 
 ```sh
-mkdir -m 700 backup-key && cd backup-key
+mkdir -m 700 backup-key && cd backup-key &&
 /opt/subathon/bin/subathon-server make-backup-key
 ```
 
