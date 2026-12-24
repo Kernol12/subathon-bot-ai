@@ -7,6 +7,10 @@ this package; any page input other than the credential is refused visibly. A cha
 fragment stops the poll and reloads the page, so a replaced credential takes effect
 without a manual refresh and no read uses the old one after the change (#455).
 
+Both pages show the slim bar (#1661) at fixed places of a transparent page: the timer at
+the bottom left and the milestones beside it. In OBS both browser sources need a width of
+1920 and a height of 1080.
+
 Read the parent AGENTS.md and the specification first.
 
 - **Node.js only at build and test time.** Use Node.js 26.15.0 (the same exact
@@ -15,6 +19,7 @@ Read the parent AGENTS.md and the specification first.
 - **Packages:** exactly TypeScript, Vite, Vitest and @playwright/test, pinned in
   `package-lock.json`. Install with `npm ci --ignore-scripts`.
 - **Layout:** `src/` holds the page modules and `src/pages/` the two page entries;
+  `src/pages/look.css` the shared look and every colour, imported by both pages;
   `test/unit/` the Vitest rows; `test/e2e/` the Playwright rows (Chromium);
   `output/` the built pages, tracked in git.
 

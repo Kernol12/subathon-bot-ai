@@ -1,0 +1,25 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+/* The look both overlay pages share (#1661); each page imports this file. Every colour of
+   the pages has its name here, and no other source file holds a colour value. */
+:root {
+  --from: #2bbfe6; /* the coloured outline and the bright edge of the fill */
+  --to: #b860c8;
+  --fill-from: #123d47; /* the dark fill */
+  --fill-to: #3f2142;
+  --surface: #1c1b1e; /* the opaque box and the text shadow */
+  --outline: #858b96; /* the grey outline */
+  --text: #f6f7f9; /* time, percentage and signs */
+  --small: #c8ccd4; /* all other text */
+}
+body {
+  margin: 0; overflow: hidden; background: transparent;
+  font: 28px/1 'Noto Sans', system-ui, sans-serif;
+}
+#overlay {
+  position: absolute; bottom: 48px; box-sizing: border-box; height: 72px; padding: 0 22px;
+  display: flex; align-items: center; gap: 14px; white-space: nowrap;
+  border: 2px solid var(--outline); border-radius: 8px;
+  background: var(--surface); color: var(--small);
+}
+/* Before the first answer the page shows nothing at all. */
+#overlay[data-state='pending'], [hidden] { display: none !important; }

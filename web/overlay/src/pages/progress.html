@@ -6,22 +6,37 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Milestone progress overlay</title>
     <style>
-      html, body { margin: 0; background: transparent; }
-      #overlay {
-        display: flex; flex-direction: column; gap: 6px; padding: 8px 16px; max-width: 640px;
-        font-family: 'Noto Sans', sans-serif; color: #fff; text-shadow: 0 1px 3px #000;
+      @import './look.css';
+      #overlay { left: 464px; right: 48px; }
+      #overlay[data-state='unavailable'], #overlay[data-layout='empty'] { right: auto; width: 400px; }
+      /* The track covers the outline, so the fill starts at the outer edge of the box. */
+      #track { position: absolute; inset: -2px; }
+      /* A dark fill inside a bright thin edge; both gradients span the filled part. */
+      #fill {
+        box-sizing: border-box; height: 100%; border: 3px solid transparent; border-radius: 8px;
+        background: linear-gradient(90deg, var(--fill-from), var(--fill-to)) padding-box,
+          linear-gradient(90deg, var(--from), var(--to)) border-box;
+        transition: width 1s ease-out;
       }
-      #bar { height: 24px; border-radius: 12px; background: rgb(255 255 255 / 0.25); overflow: hidden; }
-      #fill { height: 100%; width: 0; background: #4caf50; }
-      #overlay[data-layout='final'] #bar { background: #4caf50; }
-      #overlay[data-state='unavailable'] #bar { visibility: hidden; }
-      #text { display: flex; justify-content: space-between; font-size: 20px; }
+      @media (prefers-reduced-motion: reduce) { #fill { transition: none; } }
+      #text {
+        position: relative; flex: 1; display: flex; align-items: center; gap: 14px;
+        text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface), 0 0 3px var(--surface);
+      }
+      #check {
+        width: 8px; height: 18px; margin: -6px 6px 0 4px; transform: rotate(45deg);
+        border: solid var(--text); border-width: 0 5px 5px 0;
+      }
+      #overlay:not([data-layout='final']) #check { display: none; }
+      #remaining { margin-left: auto; }
+      #percent { min-width: 96px; color: var(--text); font-size: 36px; text-align: right; }
+      #percent:empty { display: none; }
     </style>
   </head>
   <body>
     <main id="overlay" data-state="pending">
-      <div id="bar"><div id="fill"></div></div>
-      <div id="text"><span id="percent"></span><span id="remaining"></span></div>
+      <div id="track"><div id="fill"></div></div>
+      <div id="text"><i id="check"></i><span id="label"></span><span id="remaining"></span><b id="percent"></b></div>
     </main>
     <script type="module" src="./progress.ts"></script>
   </body>
