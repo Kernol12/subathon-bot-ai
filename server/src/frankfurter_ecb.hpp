@@ -10,5 +10,8 @@
 namespace subathon::server::rate_sync {
 inline constexpr Day ecb_versions[]{std::chrono::year{2026} / 12 / 23};
 // Sorted, without the base EUR.
-inline constexpr std::array<std::string_view, 29> ecb_quotes{};
+inline constexpr std::array<std::string_view, 29> ecb_quotes{
+    "AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "GBP", "HKD", "HUF",
+    "IDR", "ILS", "INR", "ISK", "JPY", "KRW", "MXN", "MYR", "NOK", "NZD",
+    "PHP", "PLN", "RON", "SEK", "SGD", "THB", "TRY", "USD", "ZAR"};
 } // namespace subathon::server::rate_sync

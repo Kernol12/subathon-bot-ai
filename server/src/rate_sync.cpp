@@ -1,23 +1,833 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "rate_sync.hpp"
 #include "frankfurter_ecb.hpp"
+#include "sqlite_history_day.hpp"
+#include "sqlite_migration_inspection.hpp"
+#include <QDate>
+#include <algorithm>
+#include <subathon/server/sqlite_rate_overrides.hpp>
+#include <tuple>
 
 namespace subathon::server::rate_sync {
+namespace {
+using Tx = TransactionOutcome;
+constexpr Ms hour = 3'600'000, second = 1000;
+constexpr auto last_number = std::numeric_limits<Number>::max();
+const std::string provider = "Frankfurter/ECB", base = "EUR";
+
+std::string iso(Day day) {
+    return QDate(int(day.year()), int(unsigned(day.month())), int(unsigned(day.day())))
+        .toString(Qt::ISODate)
+        .toStdString();
+}
+Day day_of(const std::string &text) {
+    const auto date = QDate::fromString(QString::fromStdString(text), Qt::ISODate);
+    return std::chrono::year{date.year()} / date.month() / date.day();
+}
+constexpr Ms start_of(int year) {
+    return std::chrono::sys_time<std::chrono::milliseconds>(
+               std::chrono::sys_days{std::chrono::year{year} / 1 / 1})
+        .time_since_epoch()
+        .count();
+}
+// A UTC time outside the years 1-9999 is no time.
+Clock checked(Clock now) {
+    if (now.utc && (*now.utc < start_of(1) || *now.utc >= start_of(10000)))
+        now.utc.reset();
+    return now;
+}
+std::optional<Day> today(const Clock &now) {
+    if (!now.utc)
+        return {};
+    const std::chrono::sys_time<std::chrono::milliseconds> time{
+        std::chrono::milliseconds{*now.utc}};
+    return Day{std::chrono::floor<std::chrono::days>(time)};
+}
+
+// The public answers and the names that the store keeps for them.
+constexpr std::pair<Cause, Reason> reasons[]{{Cause::none, Reason::none},
+                                             {Cause::denied, Reason::forbidden},
+                                             {Cause::stale_binding, Reason::stale_binding},
+                                             {Cause::invalid, Reason::invalid_selector},
+                                             {Cause::busy, Reason::busy},
+                                             {Cause::provider_wait, Reason::provider_wait},
+                                             {Cause::clock_unknown, Reason::clock_unknown},
+                                             {Cause::invalid_reply, Reason::invalid_reply},
+                                             {Cause::transient, Reason::transient}};
+constexpr std::pair<Outcome, Disposition> outcomes[]{{Outcome::accepted, Disposition::accepted},
+                                                     {Outcome::pending, Disposition::pending},
+                                                     {Outcome::held, Disposition::held},
+                                                     {Outcome::rejected, Disposition::rejected}};
+Reason reason_of(Cause cause) {
+    return std::ranges::find(reasons, cause, &std::pair<Cause, Reason>::first)->second;
+}
+Decision saved(const Reply &r) {
+    const auto found =
+        std::ranges::find(outcomes, r.outcome, &std::pair<Outcome, Disposition>::first);
+    return {found->second, reason_of(r.cause), r.attempt, r.eligible_utc};
+}
+Reply replayed(const Decision &d) {
+    const auto outcome = std::ranges::find(outcomes, std::get<Disposition>(d.result),
+                                           &std::pair<Outcome, Disposition>::second);
+    const auto cause = std::ranges::find(reasons, d.reason, &std::pair<Cause, Reason>::second);
+    return {outcome->first, cause->first, d.attempt, d.eligible_utc, true};
+}
+Reply rejected(Cause cause, std::optional<Number> attempt = {}) {
+    return {Outcome::rejected, cause, attempt, {}, false};
+}
+Reply accepted(std::optional<Number> attempt = {}) {
+    return {Outcome::accepted, Cause::none, attempt, {}, false};
+}
+Reply unchanged(std::optional<Number> attempt = {}) {
+    return {Outcome::unchanged, Cause::none, attempt, {}, false};
+}
+
+// Inside a turn a refusal is thrown as its Cause.
+void need(bool ok, Cause cause) {
+    if (!ok)
+        throw cause;
+}
+Cause cause_of(Refusal refusal) {
+    switch (refusal) {
+    case Refusal::invalid:
+    case Refusal::conflict: // The identity of the change was used before.
+        return Cause::invalid;
+    case Refusal::corrupt:
+        return Cause::corrupt;
+    case Refusal::unsupported:
+        return Cause::unsupported;
+    case Refusal::limit:
+        return Cause::limit;
+    case Refusal::unavailable:
+        return Cause::unavailable;
+    case Refusal::feature_not_implemented:
+        break;
+    }
+    return Cause::feature_not_implemented;
+}
+// Empty or too long, before anything is copied or stored.
+Cause fault(const Command &c) {
+    for (const auto *text : {&c.actor, &c.producer, &c.key}) {
+        if (text->empty())
+            return Cause::invalid;
+        if (text->size() > 256)
+            return Cause::limit;
+    }
+    return Cause::none;
+}
+
+// What is left of an elapsed wait. Nothing without a tick of the same epoch after its start.
+std::optional<Ms> left(const Delay &wait, const Clock &now) {
+    if (!wait.start || !now.tick || wait.start->epoch != now.tick->epoch ||
+        now.tick->ms < wait.start->ms)
+        return {};
+    const auto passed = Number(now.tick->ms) - Number(wait.start->ms);
+    return passed >= Number(wait.ms) ? 0 : wait.ms - Ms(passed);
+}
+// Every wait on its own: relative, UTC, one per hour, without an end, unresolved date.
+using Holds = std::array<std::optional<Hold>, 5>;
+Holds holds(const Waits &w, const Clock &now) {
+    Holds all;
+    const auto elapsed = [&now](const std::optional<Wait<Delay>> &wait) -> std::optional<Hold> {
+        if (!wait)
+            return {};
+        const auto rest = left(wait->value, now);
+        return Hold{wait->attempt, rest, {}, rest ? std::optional(*rest == 0) : std::nullopt};
+    };
+    all[0] = elapsed(w.relative);
+    if (const auto &utc = w.absolute_utc)
+        all[1] = Hold{utc->attempt,
+                      {},
+                      utc->value,
+                      now.utc ? std::optional(*now.utc >= utc->value) : std::nullopt};
+    all[2] = elapsed(w.unreadable);
+    if (w.embargo)
+        all[3] = Hold{w.embargo->attempt, {}, {}, false};
+    if (w.unresolved_date)
+        all[4] = Hold{w.unresolved_date->attempt, {}, {}, {}};
+    return all;
+}
+// All waits together. Unknown if none surely holds and one is not proved over.
+std::optional<bool> eligible(const Holds &all) {
+    std::optional<bool> result = true;
+    for (const auto &hold : all) {
+        if (hold && hold->met == false)
+            return false;
+        if (hold && !hold->met)
+            result.reset();
+    }
+    return result;
+}
+// The end is known in advance only if a UTC time is all that is left.
+std::optional<Ms> known_end(Holds all) {
+    const auto utc = std::exchange(all[1], {});
+    return utc && eligible(all) == true ? utc->until_utc : std::nullopt;
+}
+
+// An elapsed wait without its proof starts again in full at the first tick.
+bool rearm(Waits &w, const Clock &now) {
+    bool changed = false;
+    for (auto *wait : {&w.relative, &w.unreadable})
+        if (*wait && now.tick && !left((*wait)->value, now)) {
+            (*wait)->value.start = now.tick;
+            changed = true;
+        }
+    return changed;
+}
+// Keeps the later end with the longer duration, so that even a lost proof shortens neither wait.
+bool lengthen(std::optional<Wait<Delay>> &kept, Number attempt, Ms ms, const Clock &at) {
+    if (!kept) {
+        kept = {attempt, {ms, at.tick}};
+        return true;
+    }
+    const auto old = kept->value;
+    const auto rest = left(old, at);
+    if (rest ? ms <= *rest : !at.tick && !old.start && ms <= old.ms)
+        return false;
+    kept->attempt = rest || ms > old.ms ? attempt : kept->attempt;
+    kept->value = {std::max(old.ms, ms), at.tick};
+    if (rest) { // The same end, counted back over the longer duration.
+        auto &start = kept->value.start->ms;
+        const Ms back = kept->value.ms - ms;
+        start = start < std::numeric_limits<Ms>::min() + back ? std::numeric_limits<Ms>::min()
+                                                              : start - back;
+    }
+    return true;
+}
+bool lengthen(std::optional<Wait<Ms>> &kept, Number attempt, Ms until) {
+    if (kept && kept->value >= until)
+        return false;
+    kept = {attempt, until};
+    return true;
+}
+
+FrankfurterHttpRequest request_for(const Job &job, Number attempt) {
+    const auto day = iso(*job.past_day);
+    const auto ref = '/' + std::to_string(job.generation) + '/' +
+                     std::to_string(job.configuration) + '/' + day + '/' + std::to_string(attempt);
+    auto made = make_frankfurter_request(
+        {iso(job.list), "rate-request" + ref, "rate-evidence" + ref, base, job.quotes, day});
+    auto *request = std::get_if<FrankfurterHttpRequest>(&made);
+    need(request, Cause::invalid);
+    return std::move(*request);
+}
+constexpr auto retry_after = "Retry-After";
+bool asks_to_wait(const FrankfurterHttpFrame &frame) {
+    return std::ranges::any_of(frame.headers, [](const auto &header) {
+        return QByteArray::fromStdString(header.first).compare(retry_after, Qt::CaseInsensitive) ==
+               0;
+    });
+}
+// The adapter leaves a leap second open. Read as the second before it, one second earlier, it
+// falls into the same century, and its end is one second later.
+FrankfurterWait read_leap_second(const FrankfurterHttpRequest &request, FrankfurterWait wait,
+                                 std::optional<Ms> utc) {
+    const auto at = wait.retained_hint ? wait.retained_hint->find("23:59:60") : std::string::npos;
+    if (wait.state != FrankfurterWaitState::indeterminate || at == std::string::npos)
+        return wait;
+    auto text = *wait.retained_hint;
+    text.replace(at, 8, "23:59:59");
+    const auto read = normalize_frankfurter_response(
+        request, FrankfurterHttpFrame{503,
+                                      {{retry_after, text}},
+                                      {},
+                                      0,
+                                      utc ? std::optional(*utc - second) : std::nullopt,
+                                      {}});
+    if (const auto end = std::get<FrankfurterFailure>(read).wait.deadline_utc_ms)
+        wait.deadline_utc_ms = *end + second;
+    return wait;
+}
+// Adds what a 429 or 503 demands. Without the field, and for zero seconds, it demands nothing.
+bool add_wait(Waits &w, Number attempt, const FrankfurterWait &wait, bool asked, const Clock &at) {
+    if (wait.delay_ms)
+        return *wait.delay_ms > 0 && lengthen(w.relative, attempt, *wait.delay_ms, at);
+    if (wait.deadline_utc_ms)
+        return lengthen(w.absolute_utc, attempt, *wait.deadline_utc_ms);
+    if (wait.state == FrankfurterWaitState::unknown)
+        return asked && lengthen(w.unreadable, attempt, hour, at);
+    const auto &text = wait.retained_hint;
+    if (text && text->find(',') !=
+                    std::string::npos) { // A date with a two-digit year and no time to read it at.
+        if (!w.unresolved_date) {
+            w.unresolved_date = {attempt, *text};
+            return true;
+        }
+        if (w.unresolved_date->value == *text)
+            return false;
+    }
+    if (w.embargo)
+        return false;
+    w.embargo = {attempt, {}};
+    return true;
+}
+// The first valid UTC time gives a kept date its century, once. A wrong weekday then makes it
+// unreadable from this moment on.
+bool resolve_date(Waits &w, const Clock &now) {
+    if (!w.unresolved_date || !now.utc)
+        return false;
+    const auto [attempt, text] = *std::exchange(w.unresolved_date, {});
+    const auto request =
+        request_for({1, 1, ecb_versions[0], ecb_versions[0], {"USD"}, {}, {}}, attempt);
+    const auto read = normalize_frankfurter_response(
+        request, FrankfurterHttpFrame{503, {{retry_after, text}}, {}, 0, now.utc, {}});
+    const auto wait = read_leap_second(request, std::get<FrankfurterFailure>(read).wait, now.utc);
+    add_wait(w, attempt, wait, true, now);
+    return true;
+}
+
+// The order in which the store keeps its jobs.
+auto key(const Job &j) {
+    return std::tie(j.generation, j.configuration, j.list, j.past_day, j.quotes);
+}
+Job job_for(const State &s, Day day, Origin origin) {
+    return {s.generation, s.configuration, s.list, day, {ecb_quotes.begin(), ecb_quotes.end()},
+            origin,       Reason::none};
+}
+void queue(State &s, Job job) {
+    s.pending.push_back(std::move(job));
+    std::ranges::sort(s.pending, {}, key);
+}
+auto waiting_for(State &s, Day day) {
+    return std::ranges::find(s.pending, std::optional(day), &Job::past_day);
+}
+auto open_as(State &s, Number attempt) {
+    return std::ranges::find(s.open, attempt, &OpenJob::attempt);
+}
+State record(State s, const Ref &work, const std::string &text, const Reply &reply,
+             const Command *by = nullptr) {
+    need(s.revision < last_number, Cause::limit);
+    s.last_work = {work, s.revision++, text, saved(reply)};
+    if (by)
+        s.last_intent = {by->producer, by->key, by->expected, text, saved(reply)};
+    return s;
+}
+// The last command is answered again. Any other one has to name the stored revision.
+std::optional<Reply> answered(const std::optional<State> &s, const Command &by,
+                              const std::string &text) {
+    const auto *last = s && s->last_intent ? &*s->last_intent : nullptr;
+    if (last && last->producer == by.producer && last->key == by.key) {
+        if (last->command == text && last->expected == by.expected)
+            return replayed(last->decision);
+        return Reply{Outcome::conflict, Cause::none, {}, {}, false};
+    }
+    need(by.expected == (s ? s->revision : 0), Cause::stale_binding);
+    return {};
+}
+qlonglong total_changes(const SqliteWorkSession &session) {
+    return session.execute({"SELECT total_changes()", {}}).front().front().toLongLong();
+}
+
+// One writer turn and all that a later proof of it needs.
+struct Change {
+    std::optional<State> prior, next; // Without `next` nothing is written.
+    Reply reply;
+    std::optional<SettingsEntry> entry;
+    SettingsLog log;
+    std::optional<HistoryDayKey> key; // With the day that the reply arrived on and its rates.
+    Day arrived;
+    HistoryDayBatch batch;
+    bool leaves_open{}; // If it stays unknown, an open request may be left that nobody settles.
+};
+} // namespace
+
 struct Service::Impl {
     QByteArray installation;
     Ports ports;
+    bool restored{};
+    std::optional<Change> unknown; // The last commit, while its outcome is not proved.
+
+    Cause barred() const {
+        return unknown ? Cause::unresolved : restored ? Cause::none : Cause::not_restored;
+    }
+    Cause barred(Action action, const Ref &actor) const {
+        return ports.allowed(action, actor, installation) ? barred() : Cause::denied;
+    }
+    Clock clock() const { return checked(ports.clock()); }
+
+    void write(const SqliteWorkSession &session, const Change &c) const {
+        const auto result = save_state(session, installation, ecb_versions,
+                                       c.prior ? c.prior->revision : 0, *c.next);
+        if (const auto *refusal = std::get_if<Refusal>(&result))
+            throw cause_of(*refusal);
+        if (!c.entry)
+            return;
+        const auto before = total_changes(session);
+        need(c.log.append(session, *c.entry), Cause::not_saved);
+        if (total_changes(session) != before + 1)
+            detail::CatalogWriterAccess::refuse_closure(session);
+    }
+    // `decide` sees `c.prior`, sets `c.next` if something changes, and answers. True only if the
+    // change is surely saved. Otherwise `c.reply` says what became of it.
+    bool turn(Change &c, const std::function<Reply(const SqliteWorkSession &)> &decide) {
+        bool finished = false;
+        const auto result = ports.run([&](const SqliteWorkContext &context) {
+            const auto session = context.begin();
+            try {
+                auto found = read_state(session, installation, ecb_versions);
+                if (const auto *refusal = std::get_if<Refusal>(&found))
+                    throw cause_of(*refusal);
+                if (auto *state = std::get_if<State>(&found))
+                    c.prior = std::move(*state);
+                c.reply = decide(session);
+                if (c.next) {
+                    write(session, c);
+                    session.commit();
+                    return QVariant(true);
+                }
+            } catch (Cause cause) {
+                c.reply = rejected(cause);
+            }
+            finished = true;
+            session.rollback();
+            return QVariant();
+        });
+        if (result.transaction == Tx::committed && result.error == WorkError::none && result.value)
+            return true;
+        if (result.transaction == Tx::rolled_back) {
+            if (!finished)
+                c.reply = rejected(Cause::not_saved);
+        } else if (result.transaction == Tx::not_started || !c.next)
+            c.reply = rejected(Cause::unavailable);
+        else {
+            unknown = c;
+            c.reply = rejected(Cause::unresolved);
+        }
+        return false;
+    }
+
+    HistoryDayKey key_of(const State &s, Day day) const {
+        return {installation, provider, iso(s.list), day};
+    }
+    bool stored(const SqliteWorkSession &session, const State &s, Day day) const {
+        const auto found = find_history_day(session, key_of(s, day));
+        if (const auto *refusal = std::get_if<HistoryDayRefusal>(&found))
+            throw *refusal == HistoryDayRefusal::corrupt ? Cause::corrupt
+            : *refusal == HistoryDayRefusal::limit       ? Cause::limit
+            : *refusal == HistoryDayRefusal::unavailable ? Cause::unavailable
+                                                         : Cause::invalid;
+        return std::holds_alternative<HistoryDayBatch>(found);
+    }
+    // Why no request may leave now, if so.
+    std::optional<Reply> hold(const State &s, const Clock &now) const {
+        if (s.open.size() >= ports.policy.open_requests)
+            return Reply{Outcome::pending, Cause::busy, {}, {}, false};
+        const auto all = holds(s.waits, now);
+        if (eligible(all) != true)
+            return Reply{Outcome::held, Cause::provider_wait, {}, known_end(all), false};
+        if (!now.utc)
+            return Reply{Outcome::held, Cause::clock_unknown, {}, {}, false};
+        return {};
+    }
+    // Takes the next number for this job. It counts as uncertain until it is settled, and it uses
+    // up the one attempt of the hour.
+    OpenJob reserve(const SqliteWorkSession &session, State &s, Job job, const Clock &now) const {
+        need(s.issued < last_number, Cause::limit);
+        const auto head = SqliteRateOverrideUnit(session).head();
+        if (const auto *refusal = std::get_if<RateStoreRefusal>(&head))
+            throw *refusal == RateStoreRefusal::resource_limit        ? Cause::limit
+            : *refusal == RateStoreRefusal::unavailable               ? Cause::unavailable
+            : *refusal == RateStoreRefusal::unsupported_retained_data ? Cause::unsupported
+                                                                      : Cause::corrupt;
+        if (const auto at = waiting_for(s, *job.past_day); at != s.pending.end())
+            s.pending.erase(at);
+        job.reason = Reason::none;
+        ++s.issued, ++s.uncertain;
+        const OpenJob open{std::move(job), s.issued,
+                           std::get<core::EffectiveRateSnapshot>(head).data().snapshot_ref};
+        (void)request_for(open.job, open.attempt); // The adapter admits it.
+        s.open.push_back(open);
+        std::ranges::sort(s.open, {}, [](const OpenJob &o) { return key(o.job); });
+        if (s.waits.unreadable)
+            s.waits.unreadable->value = {hour, now.tick};
+        return open;
+    }
+    // After the commit the right and the waits are proved once more. Then the one request leaves,
+    // or its day waits again. The attempt of the hour is this request's own.
+    Reply release(const Change &c, const OpenJob &open, Action action, const Ref &actor) {
+        auto refused = ports.allowed(action, actor, installation) ? Cause::none : Cause::denied;
+        const auto now = clock();
+        auto waits = c.next->waits;
+        waits.unreadable.reset();
+        if (refused == Cause::none && eligible(holds(waits, now)) != true)
+            refused = Cause::provider_wait;
+        if (refused != Cause::none)
+            return take_back(open, refused, now);
+        ports.send({request_for(open.job, open.attempt), Ticket(installation, open)});
+        return c.reply;
+    }
+    Reply take_back(const OpenJob &open, Cause refused, const Clock &now) {
+        const auto work = ports.work();
+        Change c;
+        c.leaves_open = true;
+        const bool done = turn(c, [&](const SqliteWorkSession &) {
+            need(c.prior.has_value(), Cause::corrupt);
+            auto s = *c.prior;
+            const auto at = open_as(s, open.attempt);
+            need(at != s.open.end(), Cause::corrupt);
+            s.open.erase(at);
+            --s.uncertain;
+            rearm(s.waits, now);
+            auto reply = rejected(refused, open.attempt);
+            if (s.pending.size() < 2) { // Two other days may have waited already.
+                auto job = open.job;
+                job.reason = reason_of(refused);
+                queue(s, std::move(job));
+                reply.outcome = Outcome::held;
+            }
+            if (s.last_intent && s.last_intent->decision.attempt == open.attempt)
+                s.last_intent->decision = saved(reply);
+            c.next = record(std::move(s), work, "take back " + std::to_string(open.attempt), reply);
+            return reply;
+        });
+        restored = restored && (done || unknown); // restore() closes what is still open.
+        return c.reply;
+    }
+
+    Reply choose(const Command &by, const Settings &wanted, const SettingsLog &log) {
+        const auto work = ports.work();
+        const Ms interval = wanted.interval.count(), fetch = wanted.fetch_threshold.count(),
+                 publication = wanted.publication_threshold.count();
+        const auto text = "choose " + iso(wanted.list) + ' ' + std::to_string(interval) + ' ' +
+                          std::to_string(fetch) + ' ' + std::to_string(publication) + ' ' +
+                          by.actor;
+        Change c;
+        turn(c, [&](const SqliteWorkSession &) -> Reply {
+            if (const auto before = answered(c.prior, by, text))
+                return *before;
+            need(std::ranges::find(ecb_versions, wanted.list) != std::end(ecb_versions),
+                 Cause::unsupported);
+            const auto &minimum = ports.policy.minimum;
+            need(interval >= 12 * hour || (minimum && *minimum <= interval), Cause::cadence);
+            State s;
+            if (c.prior) {
+                s = *c.prior;
+                if (s.list == wanted.list && s.interval == interval && s.fetch_threshold == fetch &&
+                    s.publication_threshold == publication)
+                    return unchanged();
+                need(s.configuration < last_number, Cause::limit);
+            } else {
+                s.generation = 1;
+                s.activation = true;
+                s.history = History::never_succeeded;
+            }
+            ++s.configuration;
+            s.list = wanted.list;
+            s.interval = interval;
+            s.fetch_threshold = fetch;
+            s.publication_threshold = publication;
+            for (auto &job : s.pending) { // The days wait on, for the new settings.
+                job.configuration = s.configuration;
+                job.list = s.list;
+            }
+            c.next = record(std::move(s), work, text, accepted(), &by);
+            c.entry = {by.actor, "configure_provider", provider + ' ' + base, "accepted",
+                       work,     c.next->revision};
+            c.log = log;
+            return accepted();
+        });
+        return c.reply;
+    }
+
+    Reply request_day(const Command &by, Day day) {
+        const auto now = clock();
+        const auto work = ports.work();
+        const auto text = "day " + iso(day) + ' ' + by.actor;
+        std::optional<OpenJob> open;
+        Change c;
+        const bool done = turn(c, [&](const SqliteWorkSession &session) -> Reply {
+            need(c.prior.has_value(), Cause::not_chosen);
+            if (const auto before = answered(c.prior, by, text))
+                return *before;
+            const auto date = today(now);
+            need(!date || day < *date, Cause::invalid);
+            auto s = *c.prior;
+            if (stored(session, s, day))
+                return {Outcome::stored, Cause::none, {}, {}, false};
+            auto job = job_for(s, day, Origin::manual);
+            for (const auto &running : s.open)
+                if (key(running.job) == key(job))
+                    return {Outcome::joined, Cause::none, running.attempt, {}, false};
+            const auto at = waiting_for(s, day);
+            const bool queued = at != s.pending.end();
+            bool changed = rearm(s.waits, now);
+            const auto held = hold(s, now);
+            if (!held) {
+                open = reserve(session, s, queued ? *at : job, now);
+                changed = c.leaves_open = true;
+            } else if (const auto reason = reason_of(held->cause); queued) {
+                changed |= std::exchange(at->reason, reason) != reason;
+            } else {
+                need(s.pending.size() < 2, Cause::full);
+                job.reason = reason;
+                queue(s, std::move(job));
+                changed = true;
+            }
+            const auto reply = held ? *held : accepted(open->attempt);
+            if (changed)
+                c.next = record(std::move(s), work, text, reply, &by);
+            return reply;
+        });
+        return done && open ? release(c, *open, Action::manual_sync, by.actor) : c.reply;
+    }
+
+    Reply wake() {
+        const auto now = clock();
+        const auto work = ports.work();
+        std::optional<OpenJob> open;
+        Change c;
+        const bool done = turn(c, [&](const SqliteWorkSession &session) {
+            auto reply = unchanged();
+            if (!c.prior)
+                return reply;
+            auto s = *c.prior;
+            bool changed = resolve_date(s.waits, now);
+            changed |= rearm(s.waits, now);
+            const auto next_day = [&s] {
+                return std::ranges::find_if(s.pending, [](const Job &j) { return !!j.past_day; });
+            };
+            const auto held = hold(s, now);
+            if (held && next_day() != s.pending.end()) {
+                reply = *held;
+                for (auto &job : s.pending)
+                    changed |=
+                        std::exchange(job.reason, reason_of(held->cause)) != reason_of(held->cause);
+            }
+            for (auto at = next_day(); !held && !open && at != s.pending.end(); at = next_day()) {
+                changed = true;
+                if (*at->past_day >= *today(now)) {
+                    reply = rejected(Cause::invalid);
+                    s.pending.erase(at);
+                } else if (stored(session, s, *at->past_day)) {
+                    reply = accepted();
+                    s.pending.erase(at);
+                } else {
+                    open = reserve(session, s, *at, now);
+                    c.leaves_open = true;
+                    reply = accepted(open->attempt);
+                }
+            }
+            if (!changed)
+                return reply;
+            if (reply.outcome == Outcome::unchanged)
+                reply = accepted();
+            c.next = record(std::move(s), work, "wake", reply);
+            return reply;
+        });
+        return done && open ? release(c, *open, Action::internal_sync, {}) : c.reply;
+    }
+
+    // The whole reply as the store keeps a past day.
+    static HistoryDayBatch batch_of(FrankfurterFetch fetch) {
+        HistoryDayBatch batch{
+            std::move(fetch.admitted.quotes), std::move(fetch.omitted_quotes), {}};
+        for (auto &rates : fetch.observations) {
+            const auto day = day_of(*rates.data().context.source_rate_time.original_text);
+            batch.groups.push_back({day, std::move(rates)});
+        }
+        return batch;
+    }
+
+    Reply settle(const OpenJob &leader, const Completion &done) {
+        const auto n = leader.attempt;
+        const auto work = ports.work();
+        const auto request = request_for(leader.job, n);
+        const auto at = checked(done.receipt);
+        auto result = done.result;
+        auto *frame = std::get_if<FrankfurterHttpFrame>(&result);
+        if (frame) {
+            frame->receipt_utc_ms = at.utc;
+            frame->receipt_monotonic_ms = at.tick ? std::optional(at.tick->ms) : std::nullopt;
+        }
+        const auto sent = frame ? Sent::yes : done.sent;
+        auto read = normalize_frankfurter_response(request, result);
+        const auto *failure = std::get_if<FrankfurterFailure>(&read);
+        const bool limited = failure && (failure->kind == FrankfurterFailureKind::limited ||
+                                         failure->kind == FrankfurterFailureKind::unavailable);
+        const auto wait = limited ? std::optional(read_leap_second(request, failure->wait, at.utc))
+                                  : std::nullopt;
+
+        Change c;
+        turn(c, [&](const SqliteWorkSession &session) -> Reply {
+            need(c.prior.has_value(), Cause::not_chosen);
+            auto s = *c.prior;
+            const auto open = open_as(s, n);
+            const bool live = open != s.open.end();
+            if (n > s.issued || (live && (key(open->job) != key(leader.job) ||
+                                          open->expected_head != leader.expected_head)))
+                return rejected(Cause::invalid, n);
+            const bool longer = wait && add_wait(s.waits, n, *wait, asks_to_wait(*frame), at);
+            const auto text = "settle " + std::to_string(n) + ' ' + std::to_string(int(sent));
+            if (!live) { // Closed before. It counts nothing twice.
+                if (!longer)
+                    return unchanged(n);
+                c.next = record(std::move(s), work, text, accepted(n));
+                return accepted(n);
+            }
+            s.open.erase(open);
+            s.uncertain -= sent != Sent::possibly;
+            s.sent += sent == Sent::yes;
+
+            auto cause = limited                         ? Cause::provider_wait
+                         : frame && frame->status == 200 ? Cause::invalid_reply
+                                                         : Cause::transient;
+            if (auto *fetch = std::get_if<FrankfurterFetch>(&read);
+                fetch && !fetch->observations.empty()) {
+                if (key(leader.job) != key(job_for(s, *leader.job.past_day, {})))
+                    cause = Cause::stale_binding;
+                else if (!at.utc)
+                    cause = Cause::clock_unknown;
+                else {
+                    c.key = key_of(s, *leader.job.past_day);
+                    c.arrived = *today(at);
+                    c.batch = batch_of(std::move(*fetch));
+                    const auto kept = store_history_day(session, *c.key, c.arrived, c.batch);
+                    if (std::holds_alternative<HistoryDayStored>(kept)) {
+                        cause = Cause::none;
+                        s.waits.unreadable.reset(); // A success ends only this wait.
+                    } else
+                        c.key.reset();
+                }
+            }
+            const auto reply = cause == Cause::none ? accepted(n) : rejected(cause, n);
+            c.next = record(std::move(s), work, text, reply);
+            return reply;
+        });
+        return c.reply;
+    }
+
+    Reply restore() {
+        const auto work = ports.work();
+        Change c;
+        const bool done = turn(c, [&](const SqliteWorkSession &) {
+            if (!c.prior || c.prior->open.empty())
+                return unchanged();
+            auto s = *c.prior;
+            s.open.clear(); // Each stays counted as uncertain.
+            c.next = record(std::move(s), work, "restore", accepted());
+            return accepted();
+        });
+        restored = done || c.reply.outcome == Outcome::unchanged;
+        return c.reply;
+    }
+
+    std::variant<View, Cause> view() {
+        const auto now = clock();
+        View v;
+        Change c;
+        turn(c, [&](const SqliteWorkSession &) {
+            need(c.prior.has_value(), Cause::not_chosen);
+            return unchanged();
+        });
+        if (c.reply.outcome != Outcome::unchanged)
+            return c.reply.cause;
+        const auto &s = *c.prior;
+        using std::chrono::milliseconds;
+        v.settings = {provider,
+                      base,
+                      s.list,
+                      milliseconds{s.interval},
+                      milliseconds{s.fetch_threshold},
+                      milliseconds{s.publication_threshold}};
+        v.revision = s.revision;
+        v.activation = s.activation;
+        const auto all = holds(s.waits, now);
+        std::tie(v.relative, v.absolute_utc, v.unreadable, v.embargo, v.unresolved_date) =
+            std::tuple_cat(all);
+        v.eligible = eligible(all);
+        for (const auto &job : s.pending)
+            if (job.past_day)
+                v.waiting.push_back(*job.past_day);
+        for (const auto &open : s.open)
+            if (open.job.past_day)
+                v.open = open.job.past_day;
+        v.requests = s.sent + s.uncertain;
+        v.uncertain = s.uncertain;
+        return v;
+    }
+
+    // Only the exact old state without the entry, or the exact new one with every linked row, is a
+    // proof. This turn itself never commits.
+    Reply resolve() {
+        const auto c = *unknown;
+        std::optional<bool> applied;
+        const auto result = ports.run([&](const SqliteWorkContext &context) {
+            const auto session = context.begin();
+            const auto found = resolve_save(session, installation, ecb_versions, c.prior, *c.next);
+            if (const auto *which = std::get_if<Resolved>(&found)) {
+                const bool is = *which == Resolved::applied;
+                bool linked = !c.entry || c.log.verify(session, *c.entry) == is;
+                if (is && c.key) {
+                    // Storing the same day again compares every byte.
+                    const auto day = store_history_day(session, *c.key, c.arrived, c.batch);
+                    const auto *same = std::get_if<HistoryDayStored>(&day);
+                    linked = linked && same && *same == HistoryDayStored::identical;
+                }
+                if (linked)
+                    applied = is;
+            }
+            session.rollback();
+            return QVariant();
+        });
+        if (!applied || result.transaction != Tx::rolled_back ||
+            result.error != WorkError::not_committed)
+            return rejected(Cause::unresolved);
+        unknown.reset();
+        restored = restored && !c.leaves_open;
+        return *applied ? c.reply : rejected(Cause::not_saved);
+    }
 };
 
 Service::Service(QByteArray installation, Ports ports)
     : impl_(std::make_unique<Impl>(std::move(installation), std::move(ports))) {}
 Service::~Service() = default;
 
-// Nothing is implemented yet, and each answer says so.
-Reply Service::choose(const Command &, const Settings &, const SettingsLog &) { return {}; }
-Reply Service::request_day(const Command &, Day) { return {}; }
-std::variant<View, Cause> Service::view(const Ref &) { return Cause::feature_not_implemented; }
-Reply Service::restore() { return {}; }
-Reply Service::wake() { return {}; }
-Reply Service::settle(const Ticket &, const Completion &) { return {}; }
-Reply Service::resolve() { return {}; }
+Reply Service::choose(const Command &by, const Settings &wanted, const SettingsLog &log) {
+    if (const auto cause = impl_->barred(Action::configure_provider, by.actor);
+        cause != Cause::none)
+        return rejected(cause);
+    if (const auto cause = fault(by); cause != Cause::none)
+        return rejected(cause);
+    if (wanted.source != provider || wanted.base != base || !wanted.list.ok() ||
+        wanted.interval.count() <= 0 || wanted.fetch_threshold.count() < 0 ||
+        wanted.publication_threshold.count() < 0 || !log.append || !log.verify)
+        return rejected(Cause::invalid);
+    return impl_->choose(by, wanted, log);
+}
+Reply Service::request_day(const Command &by, Day day) {
+    if (const auto cause = impl_->barred(Action::manual_sync, by.actor); cause != Cause::none)
+        return rejected(cause);
+    if (const auto cause = fault(by); cause != Cause::none)
+        return rejected(cause);
+    if (!day.ok() || int(day.year()) < 1 || int(day.year()) > 9999)
+        return rejected(Cause::invalid);
+    return impl_->request_day(by, day);
+}
+std::variant<View, Cause> Service::view(const Ref &actor) {
+    if (const auto cause = impl_->barred(Action::view_usage_cache, actor); cause != Cause::none)
+        return cause;
+    return impl_->view();
+}
+Reply Service::restore() {
+    const auto cause = impl_->barred(Action::internal_sync, {});
+    return cause == Cause::none || cause == Cause::not_restored ? impl_->restore()
+                                                                : rejected(cause);
+}
+Reply Service::wake() {
+    const auto cause = impl_->barred(Action::internal_sync, {});
+    return cause == Cause::none ? impl_->wake() : rejected(cause);
+}
+// The outcome of a request that has left is counted without a right.
+Reply Service::settle(const Ticket &ticket, const Completion &done) {
+    if (const auto cause = impl_->barred(); cause != Cause::none)
+        return rejected(cause);
+    if (ticket.installation_ != impl_->installation)
+        return rejected(Cause::invalid, ticket.open_.attempt);
+    return impl_->settle(ticket.open_, done);
+}
+Reply Service::resolve() {
+    if (!impl_->ports.allowed(Action::internal_sync, {}, impl_->installation))
+        return rejected(Cause::denied);
+    return impl_->unknown ? impl_->resolve() : unchanged();
+}
 } // namespace subathon::server::rate_sync
