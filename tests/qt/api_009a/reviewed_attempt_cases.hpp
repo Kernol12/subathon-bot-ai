@@ -545,9 +545,8 @@ inline void copies(const SqliteWorkSession &s, int of, int first, int last,
         auto original = named.at(key);
         original.replace("k.n", QString::number(of));
         if (key == "token")
-            original = QString("(SELECT after_token FROM subathon_app_operations WHERE "
-                               "receipt_id=unhex(printf('%016x',%1)))")
-                           .arg(of);
+            original = "(SELECT after_token FROM subathon_app_operations WHERE receipt_id=" +
+                       QString(number).replace("k.n", QString::number(of)) + ")";
         (void)s.execute({"INSERT INTO " + table +
                              " WITH RECURSIVE k(n) AS (VALUES(?) UNION ALL SELECT n+1 FROM k "
                              "WHERE n<?) SELECT " +
