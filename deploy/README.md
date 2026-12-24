@@ -67,6 +67,37 @@ With a verified HTTPS deployment, run either command as the server user with the
 
 Keep the entire link secret. Copy the one line printed on success into the corresponding OBS browser source. Issuing a new link replaces the old link for that overlay immediately. The other overlay keeps its link. If delivery fails, the replacement may already have committed. Issue another link explicitly if you need one.
 
+### Backup recovery key
+
+**No backup is made yet.** A later version of the server will make encrypted backups. This command
+already creates the file that opens them. Run it on a Linux computer you trust. It needs no server
+and no network, only the program with its [libraries](native/README.md#builder-handoff). Do not
+run it as root.
+
+Use a new folder of your own. Neither the group nor others may write to it, and nobody else may
+be able to replace its parent folders.
+
+```sh
+mkdir -m 700 backup-key && cd backup-key
+/opt/subathon/bin/subathon-server make-backup-key
+```
+
+On success the command saves `backup-recovery.key` and prints a public text that starts with
+`SBK1-`. You may send that text openly. Never send the file to the server or to anyone else.
+
+- **The file has no passphrase.** Whoever has it can open your backups. Only your account can read
+  it (mode 0600). Keep that protection on every copy.
+- **Keep copies offline.** Without the file nobody can open the backups that belong to it. Account
+  recovery codes do not help. If you make a new key later, keep the old file for the older backups.
+- **An existing `backup-recovery.key` is never replaced.** Use another folder for another key.
+- **`A temporary key file may remain`**, or a crash, can leave a file whose name starts with
+  `.backup-key-`. It can hold a private key. The command never removes one from an earlier run.
+  Delete it yourself.
+- **`Could not confirm the save`** means that the file is there but might not survive a power
+  failure. Check that it has 69 bytes and copy it, or make a new key in another folder.
+- **`Could not show its public key`** means that the file is good. Ignore any part of the public
+  text. A later version will read the text from the file. Until then make a new key in another folder.
+
 ### Build without the native Host
 
 This build can write to the database, including a Freeze checkpoint on restart. It has no HTTP host or signal handling yet (#1467). After successful local startup it reports `host.unavailable`, drains and closes the writer, and exits with a nonzero status.
