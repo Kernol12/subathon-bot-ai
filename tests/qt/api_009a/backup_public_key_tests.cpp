@@ -13,6 +13,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <algorithm>
+#include <cerrno>
 #include <fcntl.h>
 #include <functional>
 #include <numeric>
@@ -100,12 +101,17 @@ struct Run {
     int code = -1; // -1: it did not start, end in time or exit normally.
     QByteArray out, err;
 };
-Run set_key(const Place &place, const QByteArrayList &texts, mode_t mask = 022) {
+Run set_key(const Place &place, const QByteArrayList &texts, mode_t mask = 022,
+            const QByteArray &working_folder = ".") {
     QStringList arguments{"set-backup-key", "--configuration", place.file};
     for (const auto &text : texts)
         arguments << QString::fromLatin1(text);
     QProcess process;
-    process.setChildProcessModifier([mask] { umask(mask); });
+    process.setChildProcessModifier([&] {
+        umask(mask);
+        if (chdir(working_folder.constData()) != 0)
+            _exit(126);
+    });
     process.start(SUBATHON_SERVER_PROGRAM, arguments, QIODevice::ReadOnly);
     if (!process.waitForFinished(20000) || process.exitStatus() != QProcess::NormalExit)
         return {};
@@ -117,6 +123,24 @@ Run set_key(const Place &place, const QByteArrayList &texts, const Owners &owner
     const auto bytes = QByteArray::fromStdString(text);
     return code ? Run{code, {}, bytes} : Run{code, bytes, {}};
 }
+
+// Tells of every open of the entry, and of the files in it if it is a folder.
+class Watch {
+  public:
+    explicit Watch(const QString &path) {
+        require(inotify_add_watch(fd_, encoded(path).constData(), IN_OPEN) >= 0);
+    }
+    ~Watch() { ::close(fd_); }
+    bool opened() const {
+        char event[4096];
+        const auto count = read(fd_, event, sizeof event);
+        require(count > 0 || (count < 0 && errno == EAGAIN));
+        return count > 0;
+    }
+
+  private:
+    int fd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+};
 
 QByteArray ended(const Run &run, int code, const QByteArray &out, const QByteArray &err) {
     if (run.code != code)
@@ -359,13 +383,10 @@ class BackupPublicKeyTests final : public QObject {
         put(secret, "synthetic private file", 0600);
         std::ranges::replace(texts, QByteArray("PATH"), encoded(secret));
         const auto before = place.state();
-        // Tells of every open of the folder or of a file in it.
-        const int watch = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-        require(inotify_add_watch(watch, encoded(place.folder).constData(), IN_OPEN) >= 0);
-        const auto run = set_key(place, texts);
-        char event[4096];
-        const bool opened = read(watch, event, sizeof event) > 0;
-        ::close(watch);
+        const Watch watch(place.folder);
+        // In the folder, the name of the private file alone would lead to it.
+        const auto run = set_key(place, texts, 022, encoded(place.folder));
+        const bool opened = watch.opened();
         QCOMPARE(ended(run, 1, {}, answer), fine);
         QVERIFY(!opened && place.state() == before);
     }
@@ -392,6 +413,40 @@ class BackupPublicKeyTests final : public QObject {
             ended(run, 1, {},
                   "Could not confirm the save. Inspect backup-public.key before you use it.\n"),
             fine);
+        QVERIFY(content(place.saved) == key_text + '\n');
+    }
+    // Qt reads the first name as the second one, so the key would go to the wrong folder.
+    void D_path_is_not_utf8() {
+        const QTemporaryDir dir;
+        const auto raw = encoded(dir.path()) + "/\xff";
+        const auto decoded = encoded(dir.path()) + "/\xef\xbf\xbd", file = raw + "/server.json";
+        require(mkdir(raw.constData(), 0700) == 0 && mkdir(decoded.constData(), 0700) == 0);
+        const int fd = open(file.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
+        require(fd >= 0 && ::close(fd) == 0);
+        const auto [code, text] =
+            program::testing::set_backup_key({"--configuration", file, key_text}, {});
+        // System calls on raw bytes: QTemporaryDir cannot remove the first name.
+        const bool saved = unlink((raw + "/backup-public.key").constData()) == 0;
+        const bool misplaced = unlink((decoded + "/backup-public.key").constData()) == 0;
+        require(unlink(file.constData()) == 0 && rmdir(raw.constData()) == 0 &&
+                rmdir(decoded.constData()) == 0);
+        QCOMPARE(ended({code, {}, QByteArray::fromStdString(text)}, 1, {},
+                       "Could not open the configuration file.\n"),
+                 fine);
+        QVERIFY(!saved && !misplaced);
+    }
+    // An open could wake a program that waits at the other end.
+    void D_never_opens_a_named_pipe() {
+        const Place place;
+        require(mkfifo(encoded(place.saved).constData(), 0644) == 0);
+        const Watch watch(place.saved);
+        const auto run = set_key(place, replacement);
+        const bool opened = watch.opened();
+        QCOMPARE(ended(run, 1, {},
+                       "backup-public.key is not a regular file. Nothing was changed. Inspect the "
+                       "file and remove it by hand.\n"),
+                 fine);
+        QVERIFY(!opened);
     }
 
     void E_reader_finds_no_key() {
@@ -417,6 +472,14 @@ class BackupPublicKeyTests final : public QObject {
         item.make(place);
         const auto read = program::testing::read_backup_public_key(place.file, item.owners);
         QVERIFY(read.status == item.status);
+    }
+    void E_reader_never_opens_a_named_pipe() {
+        const Place place;
+        require(mkfifo(encoded(place.saved).constData(), 0644) == 0);
+        const Watch watch(place.saved);
+        const auto status = program::read_backup_public_key(place.file).status;
+        QVERIFY(status == Status::not_regular);
+        QVERIFY(!watch.opened());
     }
 
   private:
