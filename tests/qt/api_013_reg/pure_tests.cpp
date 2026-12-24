@@ -226,7 +226,7 @@ class Api013RegPureTests final : public QObject {
             "api.timer-lifecycle.v1", "api.owner-setup.v1",
             "api.login.v1",           "api.setup-status.v1",
             "api.setup-trial.v1",     "api.provider-status.v1",
-            "api.twitch-setup.v1"};
+            "api.overlay-links.v1",   "api.twitch-setup.v1"};
         const std::vector<std::string_view> actual(api_negotiation::registry.begin(),
                                                    api_negotiation::registry.end());
         QCOMPARE(actual.size(), expected.size());

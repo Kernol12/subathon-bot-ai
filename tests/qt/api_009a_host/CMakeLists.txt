@@ -169,7 +169,7 @@ endif()
 if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS)
     set(assembly_rows F01_restart F03_logout F04_missing_bearer F05_owner_exists
         F06_unavailable F08_unqualified F09_public)
-    set(assembly_credit_rows F02_simulated_providers F10_drain)
+    set(assembly_credit_rows F02_simulated_providers F10_drain F11_overlay_links)
     set(assembly_rollback_rows F07_simulated_fault_real_host_and_transaction)
     foreach(part assembly assembly_credit assembly_rollback)
         set(target server_api_009a_host_${part})
@@ -352,6 +352,29 @@ if(SUBATHON_BUILD_OVERLAY_CONSOLE_484_HOST_TESTS)
         add_test(NAME overlay-console-484-host.${row} COMMAND ${target} ${row})
         set_tests_properties(overlay-console-484-host.${row} PROPERTIES
             LABELS "overlay-console-484-host;acceptance;qt;server;loopback" TIMEOUT 240
+            ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
+    endforeach()
+endif()
+
+# #1649. Owner overlay links over HTTP, one native lifetime per example.
+if(SUBATHON_BUILD_API_1649_HOST_TESTS)
+    set(target server_api_009a_host_overlay_links)
+    add_executable(${target} overlay_links_tests.cpp)
+    add_dependencies(${target} subathon_server)
+    set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
+    target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
+    target_compile_definitions(subathon_server_host PRIVATE SUBATHON_OVERLAY_READ_PROBE)
+    target_compile_definitions(${target} PRIVATE SUBATHON_OVERLAY_READ_PROBE
+        $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
+        MILESTONE_EXAMPLES="${PROJECT_SOURCE_DIR}/schemas/http/api-v1/examples")
+    target_link_libraries(${target} PRIVATE Qt6::Network subathon_clock_start_checkpoint
+        subathon_keyed_recovery_store subathon_combined_permissions
+        $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
+    subathon_target_options(${target})
+    foreach(row X01 X02 X03 X04 X05 X06 X07 X08 X09 X10 X11 X12 X16 X17 C10)
+        add_test(NAME api-1649-host.${row} COMMAND ${target} ${row})
+        set_tests_properties(api-1649-host.${row} PROPERTIES
+            LABELS "api-1649-host;acceptance;qt;server;loopback" TIMEOUT 240
             ENVIRONMENT "LD_LIBRARY_PATH=${sbt_drogon_root}/lib")
     endforeach()
 endif()

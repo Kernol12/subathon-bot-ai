@@ -50,13 +50,13 @@ or reply. Keep the digest out of logs and replies too.
    authority from an earlier poll or page load. Settle once even if a check
    answers inline. A disconnected request cannot receive a later completion.
 
-A missing, malformed, duplicate, unknown, replaced, wrong-installation or
+A missing, malformed, duplicate, unknown, replaced, revoked, wrong-installation or
 wrong-projection credential, mixed account cookie, Origin or marker refusal
 or verifier denial always gives the same 403/not_authorized without challenge.
 Unknown ingress, changed policy, verifier unavailability and observation
 failure give 503/unavailable. Withhold the whole observation on failure.
-Scene delivery, assets, link management over HTTP and configurable expiry
-remain outside these reads.
+Scene delivery, assets and configurable expiry remain outside these reads.
+[Overlay links](http-api-overlay-links-v1.md) manages the links over HTTP.
 
 ## 3. Examples
 

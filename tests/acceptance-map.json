@@ -1205,13 +1205,15 @@
       "status": "partial",
       "tests": [
         "tests/acceptance/backup_envelope_tests.cpp",
+        "tests/qt/api_009a/backup_public_key_tests.cpp",
         "tests/qt/api_009a/backup_key_tests.cpp"
       ],
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/issues/1593",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1646",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1609"
       ],
-      "scope": "The first part of STORAGE-005 covers the format of the encrypted backup file, sealing it to a public key and opening it with the recovery pair, with synthetic content. A console command creates the recovery key: one new file with restricted rights, its two printed lines, every refusal and simulated disk faults. Giving the public half to the server, the content of a backup, safe publication, the schedule and restore stay with later tasks."
+      "scope": "The first part of STORAGE-005 covers the format of the encrypted backup file, sealing it to a public key and opening it with the recovery pair, with synthetic content. A console command creates the recovery key: one new file with restricted rights, its two printed lines, every refusal and simulated disk faults. A second command saves the public half beside the server's configuration file, replaces it only when the present key is named, and refuses unsafe files; a reader for later parts gives the key, none or the reason. The content of a backup, safe publication, the schedule and restore stay with later tasks."
     },
     {
       "id": "AUTH-13",
@@ -1433,9 +1435,15 @@
     },
     {
       "id": "VIEW-04",
-      "status": "planned",
-      "tests": [],
-      "evidence": []
+      "status": "partial",
+      "tests": [
+        "tests/qt/api_009a/overlay_grants_tests.cpp",
+        "tests/qt/api_009a_host/overlay_links_tests.cpp"
+      ],
+      "evidence": [
+        "docs/contracts/overlay-grants-v1.md",
+        "docs/contracts/http-api-overlay-links-v1.md"
+      ]
     },
     {
       "id": "STATS-03",

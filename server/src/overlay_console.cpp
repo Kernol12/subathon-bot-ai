@@ -45,10 +45,6 @@ bool private_directory(const QString &path) {
            S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & 077);
 }
 
-bool valid_origin(View origin) {
-    return session_transport_detail::canonical_origin(origin) && origin.find('.') != View::npos;
-}
-
 bool valid_token(View token) {
     return token.size() == 68 && token.starts_with("ov1.") &&
            token.find_first_not_of("0123456789abcdef", 4) == View::npos;
@@ -77,12 +73,20 @@ struct Sink {
             return answer(*socket, unavailable);
         Line line;
         auto *end = line.data;
-        for (View part : {origin, path_for(p), token, View("\n")})
+        for (const auto part : link_parts(origin, p, token))
             end = std::copy(part.begin(), part.end(), end);
+        *end++ = '\n';
         answer(*socket, {line.data, static_cast<std::size_t>(end - line.data)});
     }
 };
 } // namespace
+
+std::array<View, 3> link_parts(View origin, Projection p, View token) {
+    return {origin, path_for(p), token};
+}
+bool valid_origin(View origin) {
+    return session_transport_detail::canonical_origin(origin) && origin.find('.') != View::npos;
+}
 
 struct Console::Impl {
     QString path;

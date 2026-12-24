@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "backup_key.hpp"
+#include "backup_public_key.hpp"
 #include "program.hpp"
 #ifdef SUBATHON_SERVER_HOST
 #include "deployment.hpp"
@@ -57,6 +58,8 @@ int main(int argc, char **argv) {
     // Offline and before Qt, which would take its own options out of the arguments (#1609).
     if (argc > 1 && std::string_view(argv[1]) == "make-backup-key")
         return program::run_backup_key(argc);
+    if (argc > 1 && std::string_view(argv[1]) == "set-backup-key")
+        return program::run_set_backup_key(argc, argv);
     // The operator reads the startup lines (listening address, unavailable capabilities) on
     // stderr, also when it is a pipe; Qt would otherwise send them to the system journal.
     if (!qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING"))

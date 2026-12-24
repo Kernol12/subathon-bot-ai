@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 14,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 15,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 1, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
+http-api-overlay-links-v1 revision 1,
 http-api-twitch-setup-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
@@ -25,6 +26,12 @@ _TRIAL = {"simulated": True, "bits": "1", "matched_rules": "0", "main_delta_ms":
           "main_after_ms": "1", "score_delta_micro_points": "0", "limited": False,
           "not_covered": ["other_events", "live_state", "permissions", "milestones", "providers"]}
 _REFUSED = {"simulated": True, "disposition": "not_simulated", "reason": "missing_fact"}
+_LINK_COMMAND = {"overlay": "timer", "operation_id": "01", "expected_revision": "0"}
+_LINK = {"overlay": "timer", "generation": "1",
+         "link": "https://timer.example/overlay/timer#credential=ov1." + "0" * 64}
+_REVOKED = {"overlay": "progress", "generation": "2", "disposition": "revoked"}
+_NO_LINK = {"overlay": "timer", "state": "none", "generation": "0", "changed_utc_ms": None}
+_LINK_STATE = {"overlay": "progress", "state": "active", "generation": "3", "changed_utc_ms": "1000"}
 _OFFER = {"supported_versions": ["api.v1"], "required_capabilities": []}
 _SELECTED = {"selected_version": "api.v1", "capabilities": []}
 _IDENTIFIERS_16 = [f"example.v{index}" for index in range(16)]
@@ -50,10 +57,10 @@ _LOGIN = {"username": "streamer", "password": "aaaaaaaa"}
 _TOKEN = "0" * 64
 _LOGIN_RESULT = {"session_token": _TOKEN}
 _APPLICATION = {"expected_revision": "1", "client_id": "a", "client_secret": "b"}
-_NO_LINK = {"state": "none", "reason": None, "login": None}
+_NO_TWITCH_LINK = {"state": "none", "reason": None, "login": None}
 _NO_ATTEMPT = {"state": "none", "address": None}
 _DONE = {"kind": "application", "state": "done", "refusal": None}
-_TWITCH_SETUP = {"revision": "4611686018427387904", "application": "ready", "link": _NO_LINK,
+_TWITCH_SETUP = {"revision": "4611686018427387904", "application": "ready", "link": _NO_TWITCH_LINK,
                  "attempt": _NO_ATTEMPT, "last_command": _DONE}
 
 
@@ -149,6 +156,37 @@ API_V1_CASES = (
     ("trial.live", "SetupTrialResult", {**_TRIAL, "simulated": False}, False),
     ("trial.coverage", "SetupTrialResult", {**_TRIAL, "not_covered": []}, False),
     ("trial.score", "SetupTrialResult", {**_TRIAL, "score_delta_micro_points": 0}, False),
+    ("links.name", "OverlayLinkName", "progress", True),
+    ("links.other_name", "OverlayLinkName", "scene", False),
+    ("links.command", "OverlayLinkCommand", _LINK_COMMAND, True),
+    ("links.maximum", "OverlayLinkCommand",
+     {"overlay": "progress", "operation_id": "00" * 256, "expected_revision": "9223372036854775807"}, True),
+    ("links.overlay", "OverlayLinkCommand", {**_LINK_COMMAND, "overlay": "scene"}, False),
+    ("links.odd", "OverlayLinkCommand", {**_LINK_COMMAND, "operation_id": "0"}, False),
+    ("links.empty", "OverlayLinkCommand", {**_LINK_COMMAND, "operation_id": ""}, False),
+    ("links.leading_zero", "OverlayLinkCommand", {**_LINK_COMMAND, "expected_revision": "01"}, False),
+    ("links.negative", "OverlayLinkCommand", {**_LINK_COMMAND, "expected_revision": "-1"}, False),
+    ("links.over", "OverlayLinkCommand",
+     {**_LINK_COMMAND, "expected_revision": "9223372036854775808"}, False),
+    ("links.number", "OverlayLinkCommand", {**_LINK_COMMAND, "expected_revision": 0}, False),
+    ("links.missing", "OverlayLinkCommand", {"overlay": "timer", "operation_id": "01"}, False),
+    ("links.extra", "OverlayLinkCommand", {**_LINK_COMMAND, "link": ""}, False),
+    ("links.issued", "OverlayLinkIssued", _LINK, True),
+    ("links.issued_zero", "OverlayLinkIssued", {**_LINK, "generation": "0"}, False),
+    ("links.issued_token", "OverlayLinkIssued", {**_LINK, "link": _LINK["link"][:-1]}, False),
+    ("links.revoked", "OverlayLinkRevoked", _REVOKED, True),
+    ("links.never", "OverlayLinkRevoked",
+     {**_REVOKED, "generation": "0", "disposition": "unchanged"}, True),
+    ("links.revoked_link", "OverlayLinkRevoked", {**_REVOKED, "link": ""}, False),
+    ("links.state", "OverlayLinks", {"overlays": [_NO_LINK, _LINK_STATE]}, True),
+    ("links.order", "OverlayLinks",
+     {"overlays": [{**_NO_LINK, "overlay": "progress"}, {**_LINK_STATE, "overlay": "timer"}]}, False),
+    ("links.one", "OverlayLinks", {"overlays": [_NO_LINK]}, False),
+    ("links.none_changed", "OverlayLinks",
+     {"overlays": [{**_NO_LINK, "changed_utc_ms": "1"}, _LINK_STATE]}, False),
+    ("links.active_zero", "OverlayLinks",
+     {"overlays": [_NO_LINK, {**_LINK_STATE, "generation": "0"}]}, False),
+    ("links.state_link", "OverlayLinks", {"overlays": [_NO_LINK, {**_LINK_STATE, "link": ""}]}, False),
     ("status.link_unknown", "SetupStatus", _STATUS, True),
     ("status.link_known", "SetupStatus",
      {**_STATUS, "providers": [{**_TWITCH, "linked": True}, {**_SE, "linked": False}]}, True),

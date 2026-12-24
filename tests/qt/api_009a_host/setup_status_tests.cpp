@@ -403,10 +403,10 @@ class SetupStatusTests final : public QObject {
         QVERIFY(r.ready());
         QVERIFY(
             r.exchange(offer) ==
-            ok_reply(
-                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
-                R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1",)"
-                R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1","api.twitch-setup.v1"]})"));
+            ok_reply(R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
+                     R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1",)"
+                     R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
+                     R"("api.overlay-links.v1","api.twitch-setup.v1"]})"));
     }
 };
 QTEST_GUILESS_MAIN(SetupStatusTests)

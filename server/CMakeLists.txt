@@ -886,7 +886,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
         subathon_server_file_configuration subathon_sqlite_successor_advance
         subathon_sqlite_account_sessions subathon_reference_intake)
     target_sources(subathon_server_program PRIVATE src/program/startup.cpp src/overlay_grants.cpp
-        src/program/backup_key.cpp)
+        src/program/backup_key.cpp src/program/backup_public_key.cpp)
     target_link_libraries(subathon_server_program PRIVATE Sodium::Sodium)
     subathon_target_options(subathon_server_program)
 
@@ -960,7 +960,8 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         AND TARGET subathon_combined_permissions AND TARGET subathon_session_clock
         AND TARGET subathon_server_timer_ports AND TARGET subathon_protected_post)
     add_library(subathon_server_host STATIC EXCLUDE_FROM_ALL src/program/host.cpp
-        src/program/deployment.cpp src/overlay_console.cpp src/program/overlay_read.cpp)
+        src/program/deployment.cpp src/overlay_console.cpp src/program/overlay_read.cpp
+        src/program/overlay_links.cpp)
     target_sources(subathon_server_host PRIVATE src/program/setup_status.cpp src/program/setup_trial.cpp
         src/program/provider_status.cpp src/program/twitch_setup.cpp)
     target_include_directories(subathon_server_host PRIVATE

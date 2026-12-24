@@ -7,15 +7,17 @@
 // - Public routes: compose_public_routes with overlay_assets::built(); reference.v1 is not
 //   composed. Only with `edge` does the profile advertise api.milestone-progress.v1,
 //   api.timer-lifecycle.v1, api.owner-setup.v1, api.login.v1, api.setup-status.v1,
-//   api.setup-trial.v1, api.provider-status.v1 and api.twitch-setup.v1. Setup status, provider
-//   status, setup trials and the Twitch setup check the enrolled owner on every request.
+//   api.setup-trial.v1, api.provider-status.v1, api.overlay-links.v1 and api.twitch-setup.v1.
+//   Setup status, provider status, setup trials, overlay links and the Twitch setup check the
+//   enrolled owner on every request.
 // - AUTH (#1280): with `edge`, auth_routes' transport, an AuthHost with SetupIssuer,
 //   InitialOwner, SqlIdentityProducers, random_candidate_keys() and LoginIssue, the budget of
 //   `edge.edge`, one elapsed source (the Host's). Without `edge` the network AUTH routes are not
 //   installed (Q2 = A, loopback only) and done reports serving with reason "auth.unavailable".
 // - M4 console (ConsoleAdapter) on `<runtime directory>/identity-console.sock`, owner-only.
-// - Owner-only overlay.sock issues grants on the program writer with a verified edge origin.
-//   The installation-bound verifier lives through writer drain. No overlay read route yet.
+// - Owner-only overlay.sock and the overlay link routes (#1649) issue grants on the program
+//   writer with a verified edge origin. The installation-bound verifier lives through writer
+//   drain and serves the overlay reads (#982).
 // - One-time owner grant (ES A, Q3 = A): a committed owner login while no T5 provisioning record
 //   exists enqueues one provision_owner_permissions work on the same writer before the login
 //   reply is handed on; the token is borrowed only for its digest and never kept or logged.

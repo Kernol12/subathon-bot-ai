@@ -67,6 +67,8 @@ With a verified HTTPS deployment, run either command as the server user with the
 
 Keep the entire link secret. Copy the one line printed on success into the corresponding OBS browser source. Issuing a new link replaces the old link for that overlay immediately. The other overlay keeps its link. If delivery fails, the replacement may already have committed. Issue another link explicitly if you need one.
 
+The owner can also make, replace and revoke the links over the management API. After a revoke this command makes a new link.
+
 ### Backup recovery key
 
 **No backup is made yet.** A later version of the server will make encrypted backups. This command
@@ -97,6 +99,33 @@ On success the command saves `backup-recovery.key` and prints a public text that
   failure. Check that it has 69 bytes and copy it, or make a new key in another folder.
 - **`Could not show its public key`** means that the file is good. Ignore any part of the public
   text. A later version will read the text from the file. Until then make a new key in another folder.
+
+### Public backup key on the server
+
+Give the server the public text from `make-backup-key`. **No backup is made yet.** A later version
+will use the saved key. The server may be running or stopped.
+
+```sh
+sudo /opt/subathon/bin/subathon-server set-backup-key \
+  --configuration /etc/subathon/server/server.json SBK1-...
+```
+
+Run it as the owner of the configuration file and its folder: root in the native package, your own
+account on a private computer. Neither the group nor others may write to them, and nobody else may
+be able to replace their parent folders. Use the same configuration path as in the start command of
+the server. The key is saved beside that path. Its file is `backup-public.key`. The command does not
+change the configuration file.
+
+- **Compare the whole public text** with the one that `make-backup-key` printed. The check digits
+  find copying errors. They cannot show whose key it is.
+- **Never give the server `backup-recovery.key`.** Keep every private file offline.
+- **To replace the key,** run the command with the new text. It changes nothing and shows the saved
+  text. Repeat it with `--replace` and that saved text at the end. Older backups still need their
+  older private key, so keep the older file.
+- **A damaged or unsafe `backup-public.key`** is never replaced. Inspect it, remove it by hand and
+  set the key again.
+- **`Could not confirm the save`** means that the old file may already be replaced. Inspect
+  `backup-public.key`.
 
 ### Build without the native Host
 
