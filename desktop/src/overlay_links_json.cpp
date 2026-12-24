@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <QScopeGuard>
+#include <QUrl>
 
 #include <algorithm>
 
@@ -75,7 +76,9 @@ std::optional<QByteArray> issuedLink(HttpReply &reply, const QString &overlay, q
     const auto text = object.value("link").toString();
     const QRegularExpression form(QRegularExpression::anchoredPattern(
         "https://[^/?#@\\s]+/overlay/" + overlay + "#credential=ov1\\.0{64}"));
-    if (!concerns(object, overlay, revision + 1) || !form.match(text).hasMatch())
+    const QUrl url(text, QUrl::StrictMode); // It must open, also with a port.
+    if (!concerns(object, overlay, revision + 1) || !form.match(text).hasMatch() ||
+        !url.isValid() || url.host().isEmpty())
         return {};
     // The room comes first, so that appending leaves no second copy behind.
     QByteArray link;

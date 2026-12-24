@@ -174,6 +174,9 @@ Column {
             Choices {
                 id: bar
                 owner: row
+                // The confirming button stands far from the one that asked, so that a second
+                // press at the same point never confirms.
+                layoutDirection: row.asking ? Qt.RightToLeft : Qt.LeftToRight
                 Keys.onEscapePressed: row.dismiss()
                 Choice {
                     id: confirm
