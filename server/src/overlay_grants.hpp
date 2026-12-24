@@ -44,6 +44,11 @@ struct Action {
 };
 enum class Change { written, unchanged, conflict, unavailable };
 
+// A decimal from "0" to the highest int64 without sign or leading zeros, otherwise nullopt.
+std::optional<std::int64_t> decimal(std::string_view) noexcept;
+// Writes the token of §2 with its terminating zero. The caller wipes `out`.
+void write_token(const Bytes &raw, char (&out)[69]);
+
 // #982 borrows only this port. Prepare synchronously, then check on the owner
 // before observation and again after each yield. No permit survives a yield.
 class Verifier {
@@ -68,6 +73,8 @@ class Grants final : public Verifier {
     Change revoke(SqliteWorkContext &, const SqliteWorkSession &, const Action &) const;
 
   private:
+    // One account action: compares, writes the pair and leaves the outcome to the caller.
+    Change act(SqliteWorkContext &, const SqliteWorkSession &, const Action &, Bytes *raw) const;
     std::string installation_;
     Submit submit_;
     Sources sources_;

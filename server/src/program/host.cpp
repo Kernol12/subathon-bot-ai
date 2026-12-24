@@ -648,7 +648,24 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
                                                             session_store});
-                i.timer->link_routes.emplace(link_routes);
+                i.timer->link_routes.emplace(
+                    link_routes,
+                    overlay_links::Ports{
+                        i.grants.get(), f.origin == i.deployment.origin ? f.origin : std::string{},
+                        [&i, pin] { return i.policy->is_current(pin); },
+                        [&i, pin](SqliteWorkContext &context, const SqliteWorkSession &session,
+                                  const SessionLookupRequest &lookup,
+                                  const milestone::Permission &act) {
+                            const auto now = i.clock->bind(context);
+                            SqliteAccountSessionUnit accounts(session, fresh_scope());
+                            return milestone::authorize(
+                                i.policy->is_current(pin), lookup, accounts, *now,
+                                [&](const auto &actor) {
+                                    const auto access = setup_owner(session, actor);
+                                    return access == milestone::Access::permit ? act(actor)
+                                                                               : access;
+                                });
+                        }});
             }
             return pin;
         };
