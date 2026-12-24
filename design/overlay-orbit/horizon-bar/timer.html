@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Horizon bar · Timer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+  svg { display: block; width: 100vw; height: 100vh; }
+  text { font-family: "Noto Sans", system-ui, "Segoe UI", sans-serif; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .still *, .still *::before { animation: none !important; transition: none !important; }
+  #arc { stroke: url(#rim); }
+  #word, #glyph { fill: #74ead1; }
+  #planet { transition: transform .9s linear; }
+  #halo { animation: breathe 6s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .2; } }
+
+  [data-state=paused] #word, [data-state=paused] #glyph { fill: #ffa0c6; }
+  [data-state=paused] #arc { stroke: #ffa0c6; }
+  [data-state=paused] #halo, [data-state=finished] #halo { animation: none; opacity: 0; }
+  [data-state=finished] #word, [data-state=finished] #glyph { fill: #c7acff; }
+  [data-state=unavailable] #word, [data-state=unavailable] #glyph { fill: #ffc98f; }
+  [data-state=unavailable] #ring { stroke: #a397c4; stroke-width: 4; stroke-dasharray: 11 9; }
+  [data-state=unavailable] #arc, [data-state=unavailable] #planet { display: none; }
+  [data-state=unavailable] #time { fill: #c4badf; }
+</style>
+<svg viewBox="0 0 1920 1080" role="img" aria-labelledby="time word">
+  <defs>
+    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="156" y1="0" x2="52" y2="0">
+      <stop offset="0" stop-color="#83ece5"/><stop offset=".5" stop-color="#bd9aff"/><stop offset="1" stop-color="#ffa0c6"/>
+    </linearGradient>
+    <linearGradient id="peach"><stop offset="0" stop-color="#ffe0b6"/><stop offset="1" stop-color="#ef62bb"/></linearGradient>
+    <radialGradient id="glow"><stop offset=".3" stop-color="#ffc98f" stop-opacity=".7"/><stop offset="1" stop-color="#ffc98f" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect x="34" y="958" width="634" height="92" rx="46" fill="#130f29" fill-opacity=".35"/>
+  <rect x="40" y="964" width="622" height="80" rx="40" fill="#211942" stroke="#bd9aff" stroke-opacity=".75" stroke-width="2"/>
+  <circle cx="104" cy="1004" r="66" fill="#130f29"/>
+  <circle id="ring" cx="104" cy="1004" r="52" fill="#211942" stroke="#5a4a78" stroke-width="10"/>
+  <circle id="arc" cx="104" cy="1004" r="52" fill="none" stroke-width="10" pathLength="360" transform="rotate(-90 104 1004)"/>
+  <g id="planet" style="transform-origin: 104px 1004px">
+    <circle id="halo" cx="104" cy="952" r="24" fill="url(#glow)"/>
+    <circle cx="104" cy="952" r="11" fill="url(#peach)" stroke="#130f29" stroke-width="4"/>
+  </g>
+  <path id="glyph" transform="translate(104 1004) scale(1.7)"/>
+  <text id="time" x="190" y="1027" fill="#fcf8ff" letter-spacing="-1"></text>
+  <text id="word" x="462" y="1013" data-step="30" font-size="27"></text>
+</svg>
+<script>
+// The invented state comes from the address, for example #state=paused&lang=de.
+// Without one the page shows the running subathon in English.
+const NS = document.querySelector("svg").namespaceURI;
+const STATES = ["running", "paused", "finished", "reached", "unavailable"];
+const loaded = Date.now();
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+const $ = id => document.getElementById(id);
+
+function readState() {
+  const given = new URLSearchParams(location.hash.slice(1));
+  return {
+    state: STATES.includes(given.get("state")) ? given.get("state") : "running",
+    lang: given.get("lang") === "de" ? "de" : "en",
+    still: reduced.matches || given.has("still"),
+    since: Number(given.get("since")) || loaded,       // when the countdown started
+    seconds: Number(given.get("seconds")) || 16096     // 4:28:16
+  };
+}
+
+function add(parent, name, attributes) {
+  const node = document.createElementNS(NS, name);
+  for (const key in attributes) node.setAttribute(key, attributes[key]);
+  return parent.appendChild(node);
+}
+
+// A point on a circle; 0 degrees is at the top and the angle grows clockwise.
+function onCircle(cx, cy, r, degrees) {
+  const turn = degrees * Math.PI / 180;
+  return [cx + r * Math.sin(turn), cy - r * Math.cos(turn)];
+}
+
+// Fills a text element; "|" starts a new line.
+function write(node, text) {
+  const lines = text.split("|"), step = Number(node.dataset.step || 0);
+  node.replaceChildren();
+  lines.forEach((line, i) => {
+    const span = add(node, "tspan", {x: node.getAttribute("x"), dy: i ? step : -step * (lines.length - 1) / 2});
+    span.textContent = line;
+  });
+}
+
+function apply(show) {
+  const now = readState();
+  document.documentElement.lang = now.lang;
+  document.documentElement.dataset.state = now.state;
+  document.documentElement.classList.toggle("still", now.still);
+  show(now);
+}
+
+function start(show) {
+  addEventListener("hashchange", () => apply(show));
+  reduced.addEventListener("change", () => apply(show));
+  apply(show);
+}
+
+const GLYPHS = {
+  running: "M-7-10 10 0-7 10z",
+  paused: "M-8-10h6v20h-6zM2-10h6v20H2z",
+  finished: "M-11 1-7-3-3 1 7-9l4 4L-3 9z",
+  unavailable: "M-3-11h6L2 3h-4zM-3 5h6v6h-6z"
+};
+
+// Seconds left, or null when they are unknown.
+function secondsLeft(now) {
+  if (now.state === "unavailable") return null;
+  if (now.state === "finished") return 0;
+  if (now.state === "paused") return now.seconds;
+  return Math.max(0, now.seconds - Math.floor((Date.now() - now.since) / 1000));
+}
+
+function digits(left) {
+  if (left === null) return ["–", "––", "––"];
+  const two = value => String(value).padStart(2, "0");
+  return [String(Math.floor(left / 3600)), two(Math.floor(left / 60) % 60), two(left % 60)];
+}
+
+// The ring shows the minutes left in the current hour: 28 minutes reach 168 degrees.
+// With reduced motion the planet stays on whole minutes.
+function minuteAngle(left, still) {
+  const minutes = (left ?? 0) % 3600 / 60;
+  return (still ? Math.floor(minutes) : minutes) * 6;
+}
+
+// Shrinks a long time, such as 128:04:16, to the room it has.
+function fit(node, room, size) {
+  node.style.fontSize = size + "px";
+  const width = node.getComputedTextLength();
+  if (width > room) node.style.fontSize = size * room / width + "px";
+}
+
+// Redraws on every full second while the time runs.
+let timer = 0;
+function tick(now, draw) {
+  clearTimeout(timer);
+  draw(secondsLeft(now));
+  if (now.state === "running" || now.state === "reached")
+    timer = setTimeout(() => tick(now, draw), 1005 - (Date.now() - now.since) % 1000);
+}
+
+const TEXT = {
+  en: {running: "Time left", paused: "Paused", finished: "Finished", unavailable: "Server|unavailable"},
+  de: {running: "Restzeit", paused: "Pausiert", finished: "Beendet", unavailable: "Server nicht|erreichbar"}
+};
+
+function draw(now, left) {
+  const angle = minuteAngle(left, now.still);
+  $("arc").setAttribute("stroke-dasharray", `${angle} 360`);
+  $("planet").style.transform = `rotate(${angle}deg)`;
+  $("time").textContent = digits(left).join(":");
+  fit($("time"), 256, 68);
+}
+
+start(now => {
+  const key = now.state === "reached" ? "running" : now.state;
+  write($("word"), TEXT[now.lang][key]);
+  $("glyph").setAttribute("d", GLYPHS[key]);
+  tick(now, left => draw(now, left));
+});
+</script>
+</html>
