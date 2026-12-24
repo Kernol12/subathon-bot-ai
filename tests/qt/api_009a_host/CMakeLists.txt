@@ -230,6 +230,8 @@ if(SUBATHON_BUILD_API_1573_HOST_TESTS)
     # its own makes that moc, because in ${target} it would depend on its AUTOMOC and back.
     qt_generate_moc("${CMAKE_CURRENT_SOURCE_DIR}/provider_status_tests.cpp"
         "${CMAKE_CURRENT_BINARY_DIR}/shared_1573/provider_status_tests.moc")
+    # That call turns AUTOMOC off for the file in this directory; the api-978-host target needs it.
+    set_source_files_properties(provider_status_tests.cpp PROPERTIES SKIP_AUTOMOC OFF)
     add_custom_target(${target}_moc
         DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/shared_1573/provider_status_tests.moc")
     add_dependencies(${target} ${target}_moc)
