@@ -101,18 +101,19 @@ struct StoredChain {
 // Root refs of the installation's chains: a roots row, or an attempt without one.
 [[nodiscard]] std::vector<std::string> chain_roots(const SqliteWorkSession &,
                                                    const std::string &installation);
-// Only the refs with a roots row, in the same order.
-[[nodiscard]] std::vector<std::string> stored_roots(const SqliteWorkSession &,
-                                                    const std::string &installation);
-struct ListedRoot {
-    std::string root;
-    bool stored = false; // It has a roots row.
-};
-// The list of chain_roots in the same order without the first units of reviewed contributions
-// (phase 3), whose history the host does not list (#1611). At most two statements, both before
-// the caller reads a chain. Only a root proven to be one is left out.
-[[nodiscard]] std::vector<ListedRoot> unreviewed_roots(const SqliteWorkSession &,
-                                                       const std::string &installation);
+// The refs with a roots row that a listing has to read in full (#1622), in the same order, from one
+// statement that decodes nothing. It leaves out only a chain whose rows prove that it is terminal
+// (§6 step 3): an operator's End, or no open work, no gap, no contradiction and no missing row that
+// a foreign key does not already secure. `uncertified` is MilestonePort::uncertified_roots():
+// those roots stay in the list unless they ended. Without that answer every stored root is listed.
+[[nodiscard]] std::vector<std::string>
+unfinished_roots(const SqliteWorkSession &, const std::string &installation,
+                 const std::optional<std::vector<std::string>> &uncertified);
+// The refs of attempts without a roots row, in the same order, without the first units of reviewed
+// contributions (phase 3), whose history the host does not list (#1611). At most two statements.
+// Only a root proven to be one is left out.
+[[nodiscard]] std::vector<std::string> first_units(const SqliteWorkSession &,
+                                                   const std::string &installation);
 // The root bound to a normalized occurrence, if any (§3 _roots UNIQUE).
 [[nodiscard]] std::optional<std::string>
 root_for_occurrence(const SqliteWorkSession &, const std::string &installation,

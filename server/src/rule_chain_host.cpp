@@ -124,12 +124,34 @@ struct Selected {
     std::shared_ptr<Captures> captures;
 };
 
+// Rows that contradict each other or miss one that they name, which no foreign key prevents: no
+// event, a gap in the ordinals, a milestone child without its occurrence row, or an attempt that
+// both committed and closed. Such a chain is unreadable history: never complete and never run.
+bool damaged(const store::StoredChain &stored) {
+    for (std::size_t i = 0; i < stored.events.size(); ++i) {
+        const auto &event = stored.events[i].event;
+        if (event.ordinal != i)
+            return true;
+        const auto *cause = event.binding.cause
+                                ? std::get_if<chain::MilestoneOccurrence>(&*event.binding.cause)
+                                : nullptr;
+        if (cause && std::ranges::none_of(stored.occurrences, [&](const auto &o) {
+                return o.source_unit == cause->source && o.occurrence == cause->occurrence;
+            }))
+            return true;
+    }
+    return stored.events.empty() || std::ranges::any_of(stored.closures, [&](const auto &c) {
+               return std::ranges::any_of(stored.units,
+                                          [&](const auto &u) { return u.unit == c.unit; });
+           });
+}
+
 // The stored chain as the core's ModeledHistory. Every document is bounded before any is
 // decoded (resource_limit); a missing row, a gap or a document that does not decode is
 // history_unavailable (C5, C16, A1).
 std::variant<Selected, ChainRefusal> select_chain(const store::StoredChain &stored,
                                                   const ChainStoreLimits &limits) {
-    if (!stored.root || stored.events.empty())
+    if (!stored.root || damaged(stored))
         return ChainRefusal::history_unavailable;
     for (const auto &[ref, document] : stored.configurations)
         if (std::size_t(document.size()) > limits.configuration_bytes)
@@ -145,11 +167,8 @@ std::variant<Selected, ChainRefusal> select_chain(const store::StoredChain &stor
     out.captures = std::make_shared<Captures>();
     auto &history = out.history;
     try {
-        for (std::size_t i = 0; i < stored.events.size(); ++i) {
-            const auto &event = stored.events[i].event;
-            if (event.ordinal != i)
-                return ChainRefusal::history_unavailable;
-            const auto &ref = event.binding.capture;
+        for (const auto &stored_event : stored.events) {
+            const auto &ref = stored_event.event.binding.capture;
             if (out.captures->contains(ref))
                 continue;
             const auto row = stored.captures.find(ref);
@@ -335,13 +354,13 @@ bool ended(const store::StoredChain &stored) {
 
 // §6 step 3 from rows (R1026T-1): terminal with an `_ends` kind 0 row, or when every event has
 // its pass unit or a cancellation, no attempt is open and every group of its source units has
-// an occurrence row. Unknown groups are not terminal. The group owner is read last, and only
-// for a chain that is not stopped (memory_stop(), V1026b2-17).
-// `staged` gives the owner's answer: next_work() has read it already, the overload below asks.
+// an occurrence row. Unknown groups and damaged rows are not terminal. The group owner is read
+// last, and only for a chain that is not stopped (memory_stop(), V1026b2-17). `staged` gives the
+// owner's answer: next_work() has read it already, the overload below asks.
 template <class Staged> bool terminal(const store::StoredChain &stored, Staged staged) {
     if (ended(stored))
         return true;
-    if (!stored.root || has_open_attempt(stored))
+    if (!stored.root || has_open_attempt(stored) || damaged(stored))
         return false;
     for (const auto &event : stored.events) {
         const auto passed = std::ranges::any_of(stored.units, [&](const auto &u) {
@@ -367,6 +386,15 @@ template <class Staged> bool terminal(const store::StoredChain &stored, Staged s
 }
 bool terminal(MilestonePort &owner, const SqliteWorkSession &s, const store::StoredChain &stored) {
     return terminal(stored, [&] { return staged_groups(owner, s, stored); });
+}
+
+// The rooted chains that start() and review() read (#1622): every chain that its rows and the group
+// owner do not prove terminal, so the cost does not grow with the completed ones. Each of them
+// still gets terminal() from its full rows. A chain stopped in memory is among them: its stopped
+// work left an event without a pass or a group without an occurrence row.
+std::vector<std::string> unfinished(host::HostState &st, const SqliteWorkSession &s) {
+    return store::unfinished_roots(s, st.installation,
+                                   st.ports.milestones.uncertified_roots(s, st.installation));
 }
 
 // ---- Bound requests: the catalog of permission-rules-v1 (rule_action_authority.hpp, #1113). ----
@@ -971,7 +999,7 @@ ChainRefusal RuleChainHost::start() {
                     st.marker_hold = store::uncleared_marker(session);
                     // Without a roots row there is no chain to open (select_chain) and no `_ends`
                     // row, so first attempts are not read here. Only pending intakes run them.
-                    for (const auto &root : store::stored_roots(session, st.installation)) {
+                    for (const auto &root : unfinished(st, session)) {
                         const auto stored = store::read_chain(session, {st.installation, root});
                         if (terminal(st.ports.milestones, session, stored) ||
                             has_open_attempt(stored))
@@ -2210,7 +2238,7 @@ namespace {
 // open-attempt and stop checks, and next_work_hold() reads the group owner only for a chain
 // neither holds (V1026b2-15, V1026b2-17, V1026b2-18; 1026.31, 1026.33). Read only; a
 // SqliteWorkFailure always propagates.
-// The attempts of a reviewed contribution (phase 3) are not listed (store::unreviewed_roots). By
+// The attempts of a reviewed contribution (phase 3) are not listed (store::first_units). By
 // its chain key such a root gives an item without a chain, which no decision takes. Only the
 // reviewer's Resume offers and closes it (#1611, 1330.7).
 std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
@@ -2327,12 +2355,13 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
     return read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<HeldItem> out;
         MarkerRead marker(s);
-        std::set<std::string> roots;
-        for (const auto &listed : store::unreviewed_roots(s, st.installation)) {
-            if (auto item = chain_item(st, s, {st.installation, listed.root}, marker))
+        const auto rooted = unfinished(st, s);
+        const auto rootless = store::first_units(s, st.installation);
+        std::set<std::string> roots(rooted.begin(), rooted.end()); // In key order.
+        roots.insert(rootless.begin(), rootless.end());
+        for (const auto &root : roots)
+            if (auto item = chain_item(st, s, {st.installation, root}, marker))
                 out.push_back(std::move(*item));
-            roots.insert(listed.root);
-        }
         if (!st.ports.actions.undispatched(s)) // [78]: dispatch is held.
             out.push_back({std::nullopt,
                            std::nullopt,
@@ -2419,10 +2448,8 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
             if (const auto now = strict_item(st, s, *item.chain, marker); now && now->chain)
                 take(*now, *item.chain);
         } else if (item.receipt) {
-            for (const auto &listed : store::unreviewed_roots(s, st.installation)) {
-                const chain::ChainKey key{st.installation, listed.root};
-                if (listed.stored)
-                    continue; // A first unit has no roots row; rooted chains are not classified.
+            for (const auto &root : store::first_units(s, st.installation)) {
+                const chain::ChainKey key{st.installation, root};
                 if (const auto now = strict_item(st, s, key, marker);
                     now && !now->chain && now->receipt == item.receipt) {
                     take(*now, key);

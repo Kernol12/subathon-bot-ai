@@ -31,7 +31,7 @@ std::optional<Groups> operation_groups(const SqliteWorkSession &s, const std::st
     return result;
 }
 } // namespace
-ProgramMilestones::ProgramMilestones() : read_(operation_groups) {}
+ProgramMilestones::ProgramMilestones() : read_(operation_groups), own_reader_(true) {}
 ProgramMilestones::ProgramMilestones(OperationReader r) : read_(std::move(r)) {}
 std::optional<Groups> ProgramMilestones::planned() const {
     return Groups{}; // S7 has no milestone jobs.
@@ -75,6 +75,29 @@ std::optional<chain_state::GroupState> ProgramMilestones::state(const SqliteWork
 std::optional<Groups> ProgramMilestones::staged(const SqliteWorkSession &s,
                                                 const std::string &scope, const std::string &op) {
     return read_ ? read_(s, scope, op) : std::nullopt;
+}
+// The bounds are those of operation_groups that the table itself does not secure. No index leads
+// from an operation to its groups, so they are gathered once, before the passes are matched.
+std::optional<std::vector<std::string>>
+ProgramMilestones::uncertified_roots(const SqliteWorkSession &s, const std::string &installation) {
+    if (!own_reader_)
+        return {};
+    std::vector<std::string> out;
+    for (const auto &row : s.execute({R"(WITH staged AS MATERIALIZED (
+        SELECT operation_scope,operation_ref,count(*) AS total,max(queue_order) AS highest
+        FROM subathon_milestone_groups GROUP BY operation_scope,operation_ref)
+        SELECT DISTINCT u.root_ref FROM subathon_rule_chain_units u CROSS JOIN staged g
+        ON g.operation_scope=u.operation_scope AND g.operation_ref=u.operation_ref
+        WHERE u.installation_ref=? AND u.purpose=0
+        AND (g.total>64 OR g.highest>4294967295 OR g.total>(
+            SELECT count(*) FROM subathon_rule_chain_occurrences o
+            JOIN subathon_milestone_groups m ON m.occurrence_ref=o.occurrence_ref
+            WHERE o.installation_ref=u.installation_ref AND o.root_ref=u.root_ref
+            AND o.source_unit_ref=u.unit_ref AND m.operation_scope=u.operation_scope
+            AND m.operation_ref=u.operation_ref)))",
+                                      {QByteArray::fromStdString(installation)}}))
+        out.push_back(row[0].toByteArray().toStdString());
+    return out;
 }
 Answer<core::MilestoneProgressionData>
 ProgramMilestones::progress(const SqliteWorkSession &s, const ServerFileConfiguration &file,

@@ -181,29 +181,66 @@ std::vector<std::string> chain_roots(const SqliteWorkSession &session,
     return out;
 }
 
-std::vector<std::string> stored_roots(const SqliteWorkSession &session,
-                                      const std::string &installation) {
+std::vector<std::string>
+unfinished_roots(const SqliteWorkSession &session, const std::string &installation,
+                 const std::optional<std::vector<std::string>> &uncertified) {
+    auto sql = QStringLiteral(
+        "SELECT r.root_ref FROM main.subathon_rule_chain_roots r WHERE r.installation_ref=?");
+    QList<QVariant> values{bytes(installation)};
+    if (uncertified) {
+        // Every lookup below is one chain's own key range. Foreign keys already secure what an
+        // event names except its occurrence, and what a unit names except its receipt.
+        sql += QStringLiteral(R"(
+AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_ends x
+    WHERE x.installation_ref=r.installation_ref AND x.root_ref=r.root_ref AND x.kind=0)
+AND ((SELECT count(*)=max(e.ordinal)+1 FROM main.subathon_rule_chain_events e
+      WHERE e.installation_ref=r.installation_ref AND e.root_ref=r.root_ref) IS NOT 1
+  OR EXISTS(SELECT 1 FROM main.subathon_rule_chain_events e
+    WHERE e.installation_ref=r.installation_ref AND e.root_ref=r.root_ref
+    AND ((NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u
+            WHERE u.installation_ref=e.installation_ref AND u.root_ref=e.root_ref
+            AND u.anchor_ref=e.event_ref AND u.purpose=0)
+          AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_cancellations c
+            WHERE c.installation_ref=e.installation_ref AND c.root_ref=e.root_ref
+            AND c.event_ref=e.event_ref AND c.kind=0))
+      OR (e.cause_kind=1 AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_occurrences o
+            WHERE o.installation_ref=e.installation_ref AND o.root_ref=e.root_ref
+            AND o.source_unit_ref=e.source_unit_ref AND o.occurrence_ref=e.occurrence_ref))))
+  OR EXISTS(SELECT 1 FROM main.subathon_rule_chain_attempts a
+    WHERE a.installation_ref=r.installation_ref AND a.root_ref=r.root_ref
+    AND EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u
+      WHERE u.installation_ref=a.installation_ref AND u.root_ref=a.root_ref
+      AND u.unit_ref=a.unit_ref)
+    =EXISTS(SELECT 1 FROM main.subathon_rule_chain_closures c
+      WHERE c.installation_ref=a.installation_ref AND c.root_ref=a.root_ref
+      AND c.unit_ref=a.unit_ref))
+  OR EXISTS(SELECT 1 FROM main.subathon_rule_chain_units u
+    WHERE u.installation_ref=r.installation_ref AND u.root_ref=r.root_ref
+    AND NOT EXISTS(SELECT 1 FROM main.subathon_receipts t WHERE t.receipt_id=u.receipt_id))
+  OR r.root_ref IN ()");
+        for (const auto &root : *uncertified) {
+            sql += values.size() == 1 ? QStringLiteral("?") : QStringLiteral(",?");
+            values.push_back(bytes(root));
+        }
+        sql += QStringLiteral("))");
+    }
     std::vector<std::string> out;
-    for (const auto &r :
-         session.execute({"SELECT root_ref FROM main.subathon_rule_chain_roots WHERE "
-                          "installation_ref=? ORDER BY root_ref",
-                          {bytes(installation)}}))
+    for (const auto &r : session.execute({sql + " ORDER BY r.root_ref", values}))
         out.push_back(text(r[0]));
     return out;
 }
 
-std::vector<ListedRoot> unreviewed_roots(const SqliteWorkSession &session,
-                                         const std::string &installation) {
+std::vector<std::string> first_units(const SqliteWorkSession &session,
+                                     const std::string &installation) {
     const auto key = bytes(installation);
-    // One row per root: its receipt only without a roots row and if every attempt names it.
+    // One row per root, with its receipt only if every attempt names it.
     const auto roots = session.execute(
-        {"SELECT root_ref,CASE WHEN max(rooted)=0 AND count(receipt_id)=count(*) AND "
-         "min(receipt_id)=max(receipt_id) THEN min(receipt_id) END,max(rooted) FROM (SELECT "
-         "root_ref,1 AS rooted,NULL AS receipt_id FROM main.subathon_rule_chain_roots WHERE "
-         "installation_ref=? UNION ALL SELECT root_ref,0,receipt_id FROM "
-         "main.subathon_rule_chain_attempts WHERE installation_ref=?) GROUP BY root_ref ORDER BY "
-         "root_ref",
-         {key, key}});
+        {"SELECT a.root_ref,CASE WHEN count(a.receipt_id)=count(*) AND "
+         "min(a.receipt_id)=max(a.receipt_id) THEN min(a.receipt_id) END FROM "
+         "main.subathon_rule_chain_attempts a WHERE a.installation_ref=? AND NOT EXISTS(SELECT 1 "
+         "FROM main.subathon_rule_chain_roots r WHERE r.installation_ref=a.installation_ref AND "
+         "r.root_ref=a.root_ref) GROUP BY a.root_ref ORDER BY a.root_ref",
+         {key}});
     const auto intake = [](const SqlRow &r) {
         return !r[1].isNull() && text(r[0]) == rule_intake::root(receipt(r[1]));
     };
@@ -217,10 +254,10 @@ std::vector<ListedRoot> unreviewed_roots(const SqliteWorkSession &session,
                   "(SELECT root_ref FROM main.subathon_rule_chain_roots WHERE installation_ref=?))",
                   {key, key, key}}))
             reviewed.insert(r[0].toByteArray());
-    std::vector<ListedRoot> out;
+    std::vector<std::string> out;
     for (const auto &r : roots)
         if (!intake(r) || !reviewed.contains(r[1].toByteArray()))
-            out.push_back({text(r[0]), r[2].toInt() == 1});
+            out.push_back(text(r[0]));
     return out;
 }
 

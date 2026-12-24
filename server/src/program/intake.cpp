@@ -563,7 +563,7 @@ struct Intake::State : QObject {
                 return unknown();
             if (outcome != O::idle)
                 return turn();
-            result.review = std::get<RuleReview>(rules->review());
+            result.review = rules->held();
             if (!result.review->held)
                 return failed();
             // Recover committed custody before admitting new provider traffic.
