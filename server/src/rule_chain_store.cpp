@@ -93,14 +93,16 @@ StoredChain read_chain(const SqliteWorkSession &session, const chain::ChainKey &
     for (const auto &r :
          select(session,
                 QStringLiteral("SELECT unit_ref,sequence,purpose,anchor_ref,receipt_id,"
-                               "operation_scope,operation_ref,pass_document,pass_format FROM "
+                               "operation_scope,operation_ref,pass_document,pass_format,"
+                               "EXISTS(SELECT 1 FROM main.subathon_receipts t WHERE t.receipt_id="
+                               "subathon_rule_chain_units.receipt_id) FROM "
                                "main.subathon_rule_chain_units") +
                     where + " ORDER BY sequence",
                 key))
-        out.units.push_back({text(r[0]), u32(r[1]), purpose(r[2]), text(r[3]), receipt(r[4]),
-                             text(r[5]), text(r[6]),
-                             r[8].isNull() ? std::nullopt : std::optional{r[8].toLongLong()},
-                             r[7].isNull() ? std::nullopt : std::optional{r[7].toByteArray()}});
+        out.units.push_back(
+            {text(r[0]), u32(r[1]), purpose(r[2]), text(r[3]), receipt(r[4]), text(r[5]),
+             text(r[6]), r[8].isNull() ? std::nullopt : std::optional{r[8].toLongLong()},
+             r[7].isNull() ? std::nullopt : std::optional{r[7].toByteArray()}, r[9].toInt() == 1});
     // run_unit names attempts U plus their unpadded one-based position, including failures.
     constexpr auto attempt_order = " ORDER BY length(unit_ref),unit_ref";
     for (const auto &r : select(session,

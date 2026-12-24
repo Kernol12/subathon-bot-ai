@@ -125,8 +125,9 @@ struct Selected {
 };
 
 // Rows that contradict each other or miss one that they name, which no foreign key prevents: no
-// event, a gap in the ordinals, a milestone child without its occurrence row, or an attempt that
-// both committed and closed. Such a chain is unreadable history: never complete and never run.
+// event, a gap in the ordinals, a milestone child without its occurrence row, a unit without its
+// receipt row, or an attempt that both committed and closed. Such a chain is unreadable history:
+// never complete and never run.
 bool damaged(const store::StoredChain &stored) {
     for (std::size_t i = 0; i < stored.events.size(); ++i) {
         const auto &event = stored.events[i].event;
@@ -140,9 +141,10 @@ bool damaged(const store::StoredChain &stored) {
             }))
             return true;
     }
-    return stored.events.empty() || std::ranges::any_of(stored.closures, [&](const auto &c) {
-               return std::ranges::any_of(stored.units,
-                                          [&](const auto &u) { return u.unit == c.unit; });
+    return stored.events.empty() || std::ranges::any_of(stored.units, [&](const auto &u) {
+               return !u.receipt_stored || std::ranges::any_of(stored.closures, [&](const auto &c) {
+                   return c.unit == u.unit;
+               });
            });
 }
 

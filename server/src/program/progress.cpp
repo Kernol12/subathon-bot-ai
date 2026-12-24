@@ -89,6 +89,8 @@ ProgramMilestones::uncertified_roots(const SqliteWorkSession &s, const std::stri
         SELECT DISTINCT u.root_ref FROM subathon_rule_chain_units u CROSS JOIN staged g
         ON g.operation_scope=u.operation_scope AND g.operation_ref=u.operation_ref
         WHERE u.installation_ref=? AND u.purpose=0
+        AND NOT EXISTS(SELECT 1 FROM subathon_rule_chain_ends x
+            WHERE x.installation_ref=u.installation_ref AND x.root_ref=u.root_ref AND x.kind=0)
         AND (g.total>64 OR g.highest>4294967295 OR g.total>(
             SELECT count(*) FROM subathon_rule_chain_occurrences o
             JOIN subathon_milestone_groups m ON m.occurrence_ref=o.occurrence_ref

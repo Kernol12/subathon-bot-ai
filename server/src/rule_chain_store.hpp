@@ -36,6 +36,7 @@ struct StoredUnit {
     std::string operation_ref;
     std::optional<std::int64_t> pass_format; // The pass codec; read, never assumed (V1026b1-5).
     std::optional<QByteArray> pass_document;
+    bool receipt_stored = false; // The row of `receipt` exists; no foreign key secures it.
 };
 struct StoredAttempt {
     std::string unit;
