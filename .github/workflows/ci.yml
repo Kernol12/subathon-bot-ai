@@ -647,7 +647,47 @@ jobs:
             -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0 \
             -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
           cmake --build build/product --target subathon_dev_server --parallel 4
+      - name: Fetch the pinned ccache
+        id: ccache
+        working-directory: ${{ runner.temp }}
+        # Only the two large builds (here and in native) use ccache (#1641). After any
+        # failure the path stays empty and the job compiles everything without it.
+        env:
+          ARCHIVE: ccache-4.14.4-linux-x86_64-musl-static
+          RELEASE: https://github.com/ccache/ccache/releases/download/v4.14.4
+          SHA256: fd8e69ccb112308b60e4d2af96dab4f862f92118d115a10510bd6bfd8f52285b
+        run: |
+          if curl --fail --silent --show-error --location --retry 3 --max-time 120 --proto '=https' --tlsv1.2 \
+              --output "$ARCHIVE.tar.xz" "$RELEASE/$ARCHIVE.tar.xz" &&
+            echo "$SHA256  $ARCHIVE.tar.xz" | sha256sum --check --strict &&
+            tar -xJf "$ARCHIVE.tar.xz" && "$PWD/$ARCHIVE/ccache" --version; then
+            echo "path=$PWD/$ARCHIVE/ccache" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The pinned ccache is not available. This job compiles without it."
+          fi
+      - name: Restore the compiled files of the newest full run
+        # A full run restores nothing: it proves that everything compiles from zero.
+        if: github.event_name == 'pull_request' && steps.ccache.outputs.path != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-qt-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-qt-
+      - name: Set the ccache counters to zero
+        if: steps.ccache.outputs.path != ''
+        run: ${{ steps.ccache.outputs.path }} --dir "$RUNNER_TEMP/ccache" --zero-stats || true
       - name: Configure reviewed SQL suites
+        # CMake reads the launcher from the environment when it configures; empty means
+        # none. No sealed SDK build and not build/product may have it.
+        # Without NODIRECT, ccache misses a new header that now comes first in the
+        # include path and returns the old object.
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_COMPILERCHECK: content
+          CCACHE_NODIRECT: 1
+          CCACHE_MAXSIZE: 2.5G
         run: >-
           cmake --preset sqlite-reference-capture-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX"
           -DSUBATHON_ACCEPTANCE_SUITES="sqlite-reference-capture;sqlite-account-sessions;sqlite-permission-graph;sqlite-reference-authority;reference-rule;dev-server;sqlite-delivery-jobs;milestone-timeline;milestone-group-restart;milestone-group-decisions;connector-lifecycle;sqlite-modifier-activations;sqlite-financial-refunds;credential-record;sqlite-credentials;rate-credentials;sqlite-credential-catalog;sqlite-rate-override-catalog;sqlite-rate-override-writer;sqlite-milestone-target-edits;session-installation-epoch;contribution-review;modifier-capture;frankfurter-rates;api-031;api-029;api-030;api-034;api-006;app-access;desktop-client;rules-authority;rules-action-owner;api-004"
@@ -707,9 +747,32 @@ jobs:
           -DBoost_DIR=/usr/lib/x86_64-linux-gnu/cmake/Boost-1.83.0
           -Dboost_headers_DIR=/usr/lib/x86_64-linux-gnu/cmake/boost_headers-1.83.0
       - name: Build reviewed SQL suites
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_COMPILERCHECK: content
+          CCACHE_NODIRECT: 1
+          CCACHE_MAXSIZE: 2.5G
         run: cmake --build --preset sqlite-reference-capture-debug --parallel 4
       - name: Build the server program
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_COMPILERCHECK: content
+          CCACHE_NODIRECT: 1
+          CCACHE_MAXSIZE: 2.5G
         run: cmake --build --preset sqlite-reference-capture-debug --target subathon_server --parallel 4
+      - name: Print the ccache counters
+        if: ${{ !cancelled() && steps.ccache.outputs.path != '' }}
+        env:
+          CCACHE_MAXSIZE: 2.5G
+        run: ${{ steps.ccache.outputs.path }} --dir "$RUNNER_TEMP/ccache" --show-stats --verbose || true
+      - name: Save the compiled files of a full run on main
+        # Before the tests, so a failed test does not lose it. A failed build saves nothing.
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.ccache.outputs.path != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-qt-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Check sqlite-reference-capture-debug test programs against their closure list
         run: >-
           python3 tools/binary_closure.py --expected tools/binary_closures/sqlite-reference-capture-debug.json
@@ -2448,7 +2511,42 @@ jobs:
           test "$("$QT_PREFIX/bin/qtpaths" --qt-version)" = 6.12.0
           test -f "$QT_PREFIX/plugins/sqldrivers/libqsqlite.so"
           test -f "$QT_PREFIX/lib/cmake/Qt6WebSockets/Qt6WebSocketsConfig.cmake"
+      - name: Fetch the pinned ccache
+        id: ccache
+        working-directory: ${{ runner.temp }}
+        # As in qt: after any failure the job compiles everything without it.
+        env:
+          ARCHIVE: ccache-4.14.4-linux-x86_64-musl-static
+          RELEASE: https://github.com/ccache/ccache/releases/download/v4.14.4
+          SHA256: fd8e69ccb112308b60e4d2af96dab4f862f92118d115a10510bd6bfd8f52285b
+        run: |
+          if curl --fail --silent --show-error --location --retry 3 --max-time 120 --proto '=https' --tlsv1.2 \
+              --output "$ARCHIVE.tar.xz" "$RELEASE/$ARCHIVE.tar.xz" &&
+            echo "$SHA256  $ARCHIVE.tar.xz" | sha256sum --check --strict &&
+            tar -xJf "$ARCHIVE.tar.xz" && "$PWD/$ARCHIVE/ccache" --version; then
+            echo "path=$PWD/$ARCHIVE/ccache" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The pinned ccache is not available. This job compiles without it."
+          fi
+      - name: Restore the compiled files of the newest full run
+        # As in qt: a full run compiles everything from zero.
+        if: github.event_name == 'pull_request' && steps.ccache.outputs.path != ''
+        continue-on-error: true
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-native-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ccache-native-
+      - name: Set the ccache counters to zero
+        if: steps.ccache.outputs.path != ''
+        run: ${{ steps.ccache.outputs.path }} --dir "$RUNNER_TEMP/ccache" --zero-stats || true
       - name: Configure and compile the Host baselines and acceptance suites
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ${{ steps.ccache.outputs.path }}
+          CCACHE_DIR: ${{ runner.temp }}/ccache
+          CCACHE_COMPILERCHECK: content
+          CCACHE_NODIRECT: 1
+          CCACHE_MAXSIZE: 2G
         run: |
           cmake --preset api-host-native-debug -DCMAKE_PREFIX_PATH="$QT_PREFIX" \
             -DSUBATHON_ACCEPTANCE_SUITES="api-host-native;account-capture" \
@@ -2486,6 +2584,18 @@ jobs:
             -DSUBATHON_SESSION010_CADDY="$SUBATHON_SESSION010_CADDY" \
             -DSUBATHON_FETCH_GOOGLETEST=ON
           cmake --build --preset api-host-native-debug --parallel 4
+      - name: Print the ccache counters
+        if: ${{ !cancelled() && steps.ccache.outputs.path != '' }}
+        env:
+          CCACHE_MAXSIZE: 2G
+        run: ${{ steps.ccache.outputs.path }} --dir "$RUNNER_TEMP/ccache" --show-stats --verbose || true
+      - name: Save the compiled files of a full run on main
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.ccache.outputs.path != ''
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ccache
+          key: ccache-native-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Verify the shared SDK seal is unchanged after the host baseline build
         # The host consumers reuse the bounded successor prepared, sealed and
         # gated above. A consumer build must only read it.
