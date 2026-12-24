@@ -32,7 +32,8 @@
 //
 // Every failure is exit code 1 with one line on standard error and nothing on standard output,
 // except that M can leave a part of the success text there. The first cause decides the line, and
-// K replaces the line of any cause before the rename.
+// K replaces the line of any cause before the rename. If standard error is the file that
+// backup-recovery.key leads to, the line is left out, because it would overwrite the key.
 //
 //   C  Run subathon-server make-backup-key with no other arguments.
 //        There is any argument after the command.

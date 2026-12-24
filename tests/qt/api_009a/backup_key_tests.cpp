@@ -20,6 +20,7 @@
 #include <sodium.h>
 #include <sys/inotify.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -87,6 +88,7 @@ QByteArrayList state(const QString &folder) {
 struct Run {
     int code = -1; // -1: it did not start, end in time or exit normally.
     QByteArray out, err;
+    int signal = 0; // The signal that ended it.
 };
 // `child` runs in the new process just before the program starts.
 Run program(const QString &folder, const QStringList &more = {},
@@ -97,8 +99,10 @@ Run program(const QString &folder, const QStringList &more = {},
         process.setChildProcessModifier(child);
     process.start(SUBATHON_SERVER_PROGRAM, QStringList{"make-backup-key"} + more,
                   QIODevice::ReadOnly);
-    if (!process.waitForFinished(20000) || process.exitStatus() != QProcess::NormalExit)
+    if (!process.waitForFinished(20000))
         return {};
+    if (process.exitStatus() != QProcess::NormalExit)
+        return {-1, {}, {}, process.exitCode()};
     return {process.exitCode(), process.readAllStandardOutput(), process.readAllStandardError()};
 }
 
@@ -207,6 +211,12 @@ QByteArray success(const Run &run, const QString &folder, const QStringList &oth
     return run.err.isEmpty() ? fine : "Standard error is not empty";
 }
 
+// For a child: a write that extends a file beyond `most` bytes gets SIGXFSZ, which ends it.
+void limit_files(rlim_t most) {
+    const rlimit limit{most, most};
+    setrlimit(RLIMIT_FSIZE, &limit);
+    std::signal(SIGXFSZ, SIG_DFL);
+}
 // A descriptor for a child that nobody reads any more.
 int broken_pipe() {
     int ends[2];
@@ -354,6 +364,30 @@ class BackupKeyTests final : public QObject {
         QCOMPARE(success(program(dir.path()), dir.path()), fine);
         const auto before = state(dir.path());
         QCOMPARE(refusal(program(dir.path()), exists, dir.path(), {key_name}), fine);
+        QVERIFY(state(dir.path()) == before);
+    }
+
+    // The refusal would go into the key itself.
+    void E_error_output_is_the_key_data() {
+        QTest::addColumn<QString>("name");
+        QTest::newRow("the key") << key_name;
+        QTest::newRow("a second hard link") << "a";
+    }
+    void E_error_output_is_the_key() {
+        QFETCH(QString, name);
+        const QTemporaryDir dir;
+        QCOMPARE(success(program(dir.path()), dir.path()), fine);
+        const auto key = at(dir.path(), key_name), opened = at(dir.path(), name);
+        QVERIFY(opened == key || link(key.constData(), opened.constData()) == 0);
+        const auto bytes = content(key);
+        const auto before = state(dir.path());
+        const auto entries = names(dir.path());
+        const int fd = open(opened.constData(), O_RDWR | O_CLOEXEC);
+        QVERIFY(fd >= 0);
+        const auto run = program(dir.path(), {}, [fd] { dup2(fd, STDERR_FILENO); });
+        close(fd);
+        QCOMPARE(refusal(run, {}, dir.path(), entries), fine);
+        QVERIFY2(content(key) == bytes, "The bytes of the key changed");
         QVERIFY(state(dir.path()) == before);
     }
 
@@ -506,6 +540,14 @@ class BackupKeyTests final : public QObject {
         QVERIFY(linked && run.writes == 0);
     }
 
+    // The limit cuts the first write, and the next one fails.
+    void J_file_size_limit() {
+        const QTemporaryDir dir;
+        const auto run = program(dir.path(), {}, [] { limit_files(50); });
+        QCOMPARE(run.signal, 0);
+        QCOMPARE(refusal(run, not_saved, dir.path()), fine);
+    }
+
     void K_cleanup_fails_data() {
         QTest::addColumn<int>("failing");
         QTest::newRow("after a part of the key") << int(Step::write);
@@ -575,6 +617,22 @@ class BackupKeyTests final : public QObject {
             shut ? close(STDOUT_FILENO) : dup2(fd, STDOUT_FILENO);
         });
         close(fd);
+        QCOMPARE(refusal(run, not_shown, dir.path(), {key_name}), fine);
+        QCOMPARE(saved_file(dir.path()), fine);
+    }
+
+    // The limit leaves room for the key but not for the two lines.
+    void M_output_reaches_file_size_limit() {
+        const QTemporaryDir dir, other;
+        const int fd = open(at(other.path(), "out").constData(),
+                            O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        QVERIFY(fd >= 0);
+        const auto run = program(dir.path(), {}, [fd] {
+            limit_files(100);
+            dup2(fd, STDOUT_FILENO);
+        });
+        close(fd);
+        QCOMPARE(run.signal, 0);
         QCOMPARE(refusal(run, not_shown, dir.path(), {key_name}), fine);
         QCOMPARE(saved_file(dir.path()), fine);
     }
