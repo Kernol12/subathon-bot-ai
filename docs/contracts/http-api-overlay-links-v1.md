@@ -1,8 +1,8 @@
 # HTTP API — overlay links v1, revision 1
 
 [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), specification
-v0.45 §§10, 11 and 13, VIEW-04, owner decision HG = A, decisions board.303 and
-1649.1 to 1649.3.
+v0.45 §§10, 11 and 13, VIEW-04, owner decision HG = A, decisions board.303, 1649.1
+to 1649.3 and 1649.4 ([#1654](https://github.com/Kernol12/subathon-bot-ai/issues/1654)).
 Identity `subathon.http-api.overlay-links.v1` in the [api.v1 package](../../schemas/http/api-v1/manifest.json).
 
 ## 1. Routes and access
@@ -44,6 +44,10 @@ A wrong body gives 400 `invalid_primitive` before the credentials are looked at.
 The scan bounds of [HTTP API v1](http-api-v1.md) §4 come first, so an
 `operation_id` over 512 characters gives 413.
 
+The server writes `operation_id` into the account row of §3 and nothing else. It
+stores no result under it and does not recognise a repeat. Every action that the
+owner confirms gets a new one.
+
 ## 3. Commands
 
 The unit refuses in this order:
@@ -56,16 +60,22 @@ The unit refuses in this order:
    random bytes: 503. Then no room for the account row: 503.
 
 None of these refusals changes anything. A revoke that has nothing to end is
-answered after step 4. Revoke needs no origin, no crypto and no random bytes, so
-that a link can always be ended. Every action that changes something raises the
-generation by one and appends one account row (overlay grants §5). The other
-overlay stays untouched.
+answered after step 4. Revoke makes no link, so it needs no origin, crypto or
+random bytes for that. The session check of §1 applies to every command and has
+its own needs. Every action that changes something raises the generation by one
+and appends one account row (overlay grants §5). The other overlay stays
+untouched.
 
-The client can rely on that only for 400, 401, 403, 409 and 413. A 503 does not
+The client can rely on that only for 400, 401, 403, 409 and 413. A known failure
+of the transaction gives 503 `unavailable` when a reply is possible. A 503 does not
 prove that nothing was written ([HTTP API v1](http-api-v1.md) §5), because the pin can
 change after the commit. After every 503 to a command, and when no answer comes,
 the client reads the state before it does anything else. A link lost in this way
 is replaced by a new one.
+
+After a 409 the client reads the state and shows it. Only then does it offer the
+action again, and only the owner starts it. A client never repeats a command by
+itself, so an old command cannot end a newer link.
 
 - **Issue** stores the digest of 32 new random bytes. The old link ends at
   commit. The 200 [OverlayLinkIssued](../../schemas/http/api-v1/examples/overlay-link-issued.json)
@@ -86,10 +96,13 @@ stored value. The reply is the ordinary protected reply with `no-store`. The
 server wipes its own copies of the raw bytes, the token and the link after it has
 handed the reply on.
 
-A lost answer cannot be repeated. The same command then has the old generation
-and gives 409. The client reads the state and makes a new link. An unknown commit
-never releases a link. It gives 503 `outcome_unknown` when a reply is possible,
-otherwise the connection closes without one. The server makes no second attempt.
+A lost answer cannot be repeated. A repeat with the old generation gives 409 only
+when the first command was committed and changed something. If it was never
+committed, the repeat runs. A revoke that had nothing to end gives `unchanged`
+again. The client therefore reads the state (§3), and the owner can make a new
+link. An unknown commit never releases a link: this server then sends no reply and
+the connection closes. The schema also allows 503 `outcome_unknown`; a client
+treats it like no answer. The server makes no second attempt.
 
 ## 5. State
 
