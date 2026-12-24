@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "contribution_review_wire.hpp"
 #include "intake.hpp"
 #include "keyed_recovery_store.hpp"
 #include "milestone_read.hpp"
+#include "reviewed_credit_p.hpp"
 #include "rule_chain_codec.hpp"
 #include "sqlite_connector_intake_holds.hpp"
 #include <QCryptographicHash>
@@ -27,6 +27,8 @@ struct RulePorts::State : QObject {
     ServerFileRuleActions actions;
     ProgramMilestones milestones;
     rs::RuleChainHost host;
+    // A decision ended uncertain or abnormally after its COMMIT. Only a restart clears it.
+    bool stopped{};
 
     State(Program &p, std::string installation, std::string author, ProgramMilestones m,
           rs::ChainStoreLimits limits)
@@ -56,6 +58,8 @@ struct RulePorts::State : QObject {
     using Ready = std::function<void(std::optional<RuleCreditCut>)>;
     void defer(Ready ready, int delay = 0) {
         QTimer::singleShot(delay, this, [this, ready = std::move(ready)] {
+            if (stopped)
+                return ready({});
             if (program.unavailable() == detail::LiveUnavailable::entering)
                 return defer(ready, 1);
             if (program.unavailable())
@@ -336,10 +340,68 @@ rc::Basis basis(const rc::Request &request, const std::string &revision, const P
     std::copy(digest.begin(), digest.end(), answer.begin());
     return answer;
 }
+// A Reject never reads as finished, and inert and ready are no refusals.
+rc::DecisionStatus refusal(PreviewStatus status) {
+    using enum rc::DecisionStatus;
+    switch (status) {
+    case PreviewStatus::stale:
+        return stale;
+    case PreviewStatus::held:
+        return held;
+    case PreviewStatus::needs_resume:
+        return needs_resume;
+    case PreviewStatus::unsupported:
+        return unsupported;
+    case PreviewStatus::denied:
+        return denied;
+    default:
+        return unavailable;
+    }
+}
 } // namespace
 
-Preview RulePorts::preview_review(const rc::Request &request, const SessionLookupRequest &proof,
-                                  rc::Reviewer *reviewer) {
+struct RulePorts::Deciding {
+    const rc::DecisionRequest &asked;
+    QByteArray request{};
+    rc::DecisionReply known{}; // Of a used key, inert for a free one.
+    QByteArray outcome{};      // Of the Ready projection, written before any row changes.
+
+    // Reauthorize a stored decision under its own facts, then compare the request.
+    bool find(const SqliteWorkSession &s, const SessionLookupRequest &proof, rc::Reviewer &reviewer,
+              const std::string &revision) {
+        const auto record = rc::find_record(s, asked);
+        if (!record)
+            return false;
+        known.status = rc::DecisionStatus::unavailable;
+        for (auto check : {rc::Check::authorize, rc::Check::disclose}) {
+            const auto decision =
+                reviewer.check_stored(s, check, asked.account, proof, record->decision);
+            if (decision.access == rc::Access::denied)
+                known.status = rc::DecisionStatus::denied;
+            if (decision.access != rc::Access::permit || decision.revision != revision)
+                return true;
+        }
+        if (record->request == request)
+            known = {rc::DecisionStatus::repeated, record->decision};
+        else
+            known.status = rc::DecisionStatus::conflict;
+        return true;
+    }
+    void project(const Paused &source, const ApplicationHoldActiveSet &active) {
+        auto state = source.inputs.current_contribution->contribution.state;
+        state.conditions.review = core::ContributionReview::accepted;
+        const auto blockers = core::assess_contribution_eligibility(state).blockers;
+        std::vector<ApplicationHoldVersionLocator> holds;
+        for (const auto &hold : active.holds)
+            holds.push_back(hold.current_version.locator);
+        outcome = rc::rejected_document(asked, source.inputs.current_state.token,
+                                        {blockers.begin(), blockers.end()}, std::move(holds));
+    }
+};
+
+RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
+                                            const SessionLookupRequest &proof,
+                                            rc::Reviewer *reviewer, Deciding *deciding) {
     using enum PreviewStatus;
     const auto &who = request.account;
     if (!reviewer || who.kind != ApplicationPrincipalKind::account ||
@@ -347,14 +409,17 @@ Preview RulePorts::preview_review(const rc::Request &request, const SessionLooku
         who.installation_ref != proof.installation_ref || who.principal_ref.empty() ||
         who.principal_ref.size() > 4096 ||
         (request.intent != rc::Intent::accept && request.intent != rc::Intent::reject))
-        return {unavailable};
-    auto read = [&](const SqliteWorkSession &s) -> Preview {
+        return {};
+    return [this, &request, &proof, &who, reviewer,
+            deciding](const SqliteWorkSession &s) -> Preview {
         auto admission = reviewer->check(s, rc::Check::admission, who, proof, nullptr);
         if (admission.access == rc::Access::denied)
             return {denied};
         if (admission.access != rc::Access::permit || admission.revision.empty() ||
             admission.revision.size() > 4096)
             return {unavailable};
+        if (deciding && deciding->find(s, proof, *reviewer, admission.revision))
+            return {};
         const auto [cid, id] = request.subject;
         const auto source = state_->arrivals.reviewed(s, who.installation_ref, cid, id);
         const auto &head = source.inputs.current_state;
@@ -420,10 +485,19 @@ Preview RulePorts::preview_review(const rc::Request &request, const SessionLooku
                                  extra_.ordinary_version, pause, unit);
         if (request.previous && *request.previous != value)
             return {stale, std::move(d)};
+        if (deciding)
+            deciding->project(source, holds);
         return {ready, std::move(d), value};
     };
+}
 
+Preview RulePorts::preview_review(const rc::Request &request, const SessionLookupRequest &proof,
+                                  rc::Reviewer *reviewer) {
+    using enum PreviewStatus;
     Preview answer{unavailable};
+    const auto read = evaluation(request, proof, reviewer);
+    if (!read || state_->stopped)
+        return answer;
     const auto work =
         state_->writer.run_idle_owner_work([&](const SqliteWorkContext &context) -> QVariant {
             const auto session = context.begin();
@@ -441,8 +515,92 @@ Preview RulePorts::preview_review(const rc::Request &request, const SessionLooku
     return answer;
 }
 
-rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &,
-                                           const SessionLookupRequest &, rc::Reviewer *) {
-    return {}; // #1610 handoff 2
+rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
+                                           const SessionLookupRequest &proof,
+                                           rc::Reviewer *reviewer) {
+    using enum rc::DecisionStatus;
+    using Step = TrialInputs::Step;
+    rc::DecisionReply reply{unavailable};
+    Deciding deciding{request};
+    try {
+        deciding.request = rc::request_document(request);
+    } catch (...) {
+        return reply; // Malformed, oversize or not a Reject.
+    }
+    const rc::Request consent{request.account, request.subject, request.intent, request.basis};
+    const auto read = evaluation(consent, proof, reviewer, &deciding);
+    if (!read || state_->stopped)
+        return reply;
+    // Synthetic interruptions only. Each one fires once.
+    auto reached = [&](Step step) {
+        if (extra_.interrupt == step) {
+            extra_.interrupt = Step::none;
+            throw review_detail::Invalid{};
+        }
+    };
+    auto change = [&](const SqliteWorkSession &s, Step step, const QString &sql,
+                      const QList<QVariant> &args) {
+        review_detail::one_change(s, {sql + " RETURNING 1", args});
+        reached(step);
+    };
+    rc::StoredDecision first{request.subject,      request.intent, request.account.principal_ref,
+                             request.decision_ref, request.reason, {}};
+    bool consented = false;
+    const auto work = state_->writer.run_idle_owner_work([&](const auto &context) -> QVariant {
+        const auto session = context.begin();
+        try {
+            auto view = read(session);
+            using enum PreviewStatus;
+            consented = view.status == ready;
+            if (view.status == inert)
+                reply = deciding.known;
+            else if (!consented)
+                reply = {refusal(view.status), {}, std::move(view.details)};
+        } catch (...) {
+            consented = false;
+            reply = {unavailable};
+        }
+        if (!consented) {
+            session.rollback();
+            return {};
+        }
+        // No handler from here on. Every failure leaves this work, the writer rolls back all of
+        // it, and only the writer's own report below decides the answer.
+        reached(Step::consent);
+        const auto cid = review_detail::id(request.subject.cid.value),
+                   receipt = review_detail::id(request.subject.receipt.value);
+        const auto key = rc::record_args(request);
+        change(session, Step::patch,
+               "UPDATE main.subathon_contributions SET review=? WHERE contribution_id=? AND "
+               "original_receipt_id=? AND review=? AND application=0",
+               {int(core::ContributionReview::rejected), cid, receipt,
+                int(core::ContributionReview::pending)});
+        change(session, Step::work, "INSERT INTO main.subathon_review_work VALUES(?,?,?,?,1,1)",
+               key + QList<QVariant>{deciding.request});
+        change(session, Step::entry,
+               "INSERT INTO main.subathon_review_entries VALUES(?,?,?,1,2,?,?,2,?,NULL,NULL)",
+               key + QList<QVariant>{cid, receipt, deciding.outcome});
+        change(session, Step::cursor,
+               QString("UPDATE main.subathon_review_work SET next_ordinal=2 WHERE ") +
+                   review_detail::key_where + " AND next_ordinal=1",
+               key);
+        session.commit();
+        reached(Step::commit);
+        return {};
+    });
+    if (work.transaction == TransactionOutcome::outcome_unknown)
+        reply = {uncertain};
+    else if (work.transaction == TransactionOutcome::committed && work.error != WorkError::none)
+        reply = {committed_unavailable};
+    else if (work.transaction == TransactionOutcome::committed)
+        reply = {rejected, std::move(first)};
+    else if (consented)
+        reply = {write_failed};
+    else if (work.error != WorkError::not_committed)
+        reply = {unavailable};
+    state_->stopped = reply.status == uncertain || reply.status == committed_unavailable;
+    reply.transaction = work.transaction;
+    reply.error = work.error;
+    return reply;
 }
 } // namespace subathon::server::program

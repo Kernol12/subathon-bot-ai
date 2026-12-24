@@ -88,6 +88,12 @@ class RulePorts final {
         enum class Step { none, consent, patch, work, entry, cursor, commit } interrupt{};
     } extra_;
     struct State;
+    struct Deciding;
+    // The one evaluation of preview and decision on a borrowed session. Empty for a malformed
+    // request. With a Deciding it answers a used key before any selection.
+    using Evaluation = std::function<reviewed_credit::Preview(const SqliteWorkSession &)>;
+    Evaluation evaluation(const reviewed_credit::Request &, const SessionLookupRequest &,
+                          reviewed_credit::Reviewer *, Deciding * = nullptr);
     std::unique_ptr<State> state_;
 };
 
