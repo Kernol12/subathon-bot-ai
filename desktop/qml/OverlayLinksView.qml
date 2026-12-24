@@ -55,6 +55,8 @@ Column {
             readonly property bool asking: panel.asked === modelData
             readonly property bool ready: !!panel.links?.ready && !panel.asked
             property bool open: false
+            // After a command from this row: where its pressed button left the focus.
+            property Item parked: null
             width: panel.width
             spacing: 10
 
@@ -75,6 +77,17 @@ Column {
                     panel.links.revoke(modelData, revision)
                 else
                     panel.links.issue(modelData, revision)
+                parked = busy ? row.Window.activeFocusItem : null
+            }
+            // The first usable button takes the focus, unless it has gone elsewhere since.
+            function resume() {
+                const at = row.Window.activeFocusItem, from = parked
+                if (busy || !from)
+                    return
+                parked = null
+                if (at === from || !at?.visible)
+                    Array.from(shelf.children).concat(Array.from(bar.children))
+                        .find(item => item.part && item.visible && item.enabled)?.forceActiveFocus(Qt.TabFocusReason)
             }
             // Gives the focus back to the button that asked, if the question had it.
             function dismiss() {
@@ -91,7 +104,7 @@ Column {
 
             Component.onCompleted: cover()
             onHeldChanged: cover()
-            onBusyChanged: if (busy) cover()
+            onBusyChanged: busy ? cover() : Qt.callLater(resume)
             onFactChanged: if (asking && fact.revision !== panel.revision) dismiss()
 
             Rectangle { width: parent.width; height: 1; color: palette.midlight }
@@ -119,6 +132,7 @@ Column {
             }
             // While a question is open, a link on the screen can only be covered or closed.
             Choices {
+                id: shelf
                 visible: row.held
                 owner: row
                 Choice {
@@ -158,6 +172,7 @@ Column {
                 text: qsTrId("overlay.ask_" + panel.action)
             }
             Choices {
+                id: bar
                 owner: row
                 Keys.onEscapePressed: row.dismiss()
                 Choice {
