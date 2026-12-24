@@ -142,7 +142,7 @@ template <class W, class T> void outcome_fields(W &w, T &data) {
     });
     w.opt(f.timer, [&](auto &t) { timer_fields(w, t); });
     auto locators = [&](auto &list) {
-        std::string_view last;
+        std::string last;
         w.sequence(list, [&](auto &l) {
             w.ref(l.hold_ref);
             require(last.empty() || last < l.hold_ref);
