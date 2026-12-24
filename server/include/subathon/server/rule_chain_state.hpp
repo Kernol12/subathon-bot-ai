@@ -431,8 +431,8 @@ class RuleChainHost {
     [[nodiscard]] std::optional<ChainRows> rows(const chain::ChainKey &) const;
     // Preflighted read of one chain into the core (§4 Reads): none when it opens.
     [[nodiscard]] ChainRefusal load(const chain::ChainKey &) const;
-    // The chains open in the core: those the last successful start() opened, plus later first
-    // units. It reads nothing; a chain start() skipped as unreadable is reported by load().
+    // Lists open chains without reading storage. A successful work selection removes chains it
+    // proves complete. Use load() for a chain start() skipped as unreadable.
     [[nodiscard]] std::vector<chain::ChainKey> open_chains() const;
     // Recovery review, notices and audits (§4, §6). [73] (1026.10, 1026.13 Q1026-N): each
     // returns nullopt when its read fails, never a non-authoritative empty list. review() lists
