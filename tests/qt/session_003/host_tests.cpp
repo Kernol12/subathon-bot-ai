@@ -286,6 +286,23 @@ class Session003HostTests : public QObject {
         QVERIFY(got.bytes.find(token_z()) == std::string::npos);
         QCOMPARE(live.resolves, 0u);
     }
+    // E7 (#1670): four internal routes, 123 public ones and the protected probe as the last of
+    // 128. The host starts only if the foundation's route table and the access policy both
+    // take 128 (BF §3, correction 24), and the last route is served.
+    void E7_last_of_128_routes_served() {
+        Setup setup;
+        setup.public_routes.clear();
+        for (int i = 4; i < 127; ++i)
+            setup.public_routes.push_back({"GET", "/r" + std::to_string(i)});
+        QCOMPARE(4 + setup.public_routes.size() + 1, std::size_t(128));
+        std::optional<LiveHost> live;
+        QVERIFY_THROWS_NO_EXCEPTION(live.emplace(std::move(setup)));
+        const auto got = live->send(request("GET", probe, bearer(token_z())));
+        QCOMPARE(bytes_of(got.bytes), bytes_of(probe_ok));
+        QCOMPARE(live->resolves, 1u);
+        QCOMPARE(live->handled, 1u);
+        QVERIFY(live->no_internal_dispatch());
+    }
     // G1: a 401 with the challenge renders the correction 23 head (BF §5 lines 1-3, 6).
     void G1_challenge_head() {
         Setup setup;

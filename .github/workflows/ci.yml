@@ -2654,7 +2654,7 @@ jobs:
           test "$count" = 128 || { echo "Expected exactly 128 API-040 tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Run required-success host public reply acceptance (#1338)
-        # Rows G01-G03, one process each, on the real Drogon transport over loopback.
+        # Rows G01-G04, one process each, on the real Drogon transport over loopback.
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_ctest() {
@@ -2663,7 +2663,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^public-reply-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 3 || { echo "Expected exactly 3 public reply host tests, found $count"; exit 1; }
+          test "$count" = 4 || { echo "Expected exactly 4 public reply host tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Run required-success API-004 negotiate and overlay page host acceptance (#284)
         # Rows H01, H04, S04 and S05, one process each, on the real Drogon transport over loopback.
@@ -2768,7 +2768,7 @@ jobs:
           test "$count" = 37 || { echo "Expected exactly 37 SESSION-002 host tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success SESSION-003 host authorization acceptance (#264)
-        # 29 rows, one process each: desktop authorization headers, rejection at execution and
+        # 30 rows, one process each: desktop authorization headers, rejection at execution and
         # the BF correction 23 heads on the shipping transport. Built with
         # SUBATHON_BUILD_SESSION_003_HOST_TESTS.
         run: |
@@ -2779,7 +2779,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^session-003-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 29 || { echo "Expected exactly 29 SESSION-003 host tests, found $count"; exit 1; }
+          test "$count" = 30 || { echo "Expected exactly 30 SESSION-003 host tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success API-013-REG host AUTH route acceptance (#1280)
         # 45 rows, one process each: the login and owner-setup AUTH routes on the shipping

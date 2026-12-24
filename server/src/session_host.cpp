@@ -23,8 +23,8 @@ compose_policy(QObject &lifetime, sp::Owner owner,
         return {};
     // Route entries: the binding's facts list the host's whole route table (#264: the four
     // internal routes, the public and the protected routes), so the budget is the foundation's
-    // fixed route table of 24 (bounded-http-foundation §4 metadata row).
-    return sp::Policy::construct(owner, {24, 4, 3}, owner_producer);
+    // fixed route table of 128 (bounded-http-foundation §4 metadata row).
+    return sp::Policy::construct(owner, {128, 4, 3}, owner_producer);
 }
 
 bool install_then_register(bh::Foundation &foundation, std::span<const bh::Route> routes,
