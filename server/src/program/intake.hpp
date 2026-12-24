@@ -74,19 +74,71 @@ class RulePorts final {
     [[nodiscard]] reviewed_credit::DecisionReply
     decide_review(const reviewed_credit::DecisionRequest &, const SessionLookupRequest &,
                   reviewed_credit::Reviewer *);
+    // The open first attempt of one held contribution and its Resume (#1611). Between turns too.
+    [[nodiscard]] reviewed_credit::ResumeReply review_attempt(const ApplicationPrincipalBinding &,
+                                                              reviewed_credit::Selector,
+                                                              const SessionLookupRequest &,
+                                                              reviewed_credit::Reviewer *);
+    [[nodiscard]] reviewed_credit::ResumeReply resume_review(const reviewed_credit::ResumeRequest &,
+                                                             const SessionLookupRequest &,
+                                                             reviewed_credit::Reviewer *);
 
   private:
     // Synthetic owner facts for otherwise unreachable holds and publication proposals.
     // Additive only. No substitution for selection, authority or the real trial.
     // interrupt throws once inside the decision's work: consent before the first write, commit
     // after the acknowledged COMMIT, each other step directly after its own write.
+    // `at` runs at every step of an attempt or a Resume and may throw there. It gets the session
+    // of an open transaction, else null:
+    //   attempt, closure, resume   the row is written, before its COMMIT
+    //   attempted, closed, resumed directly after the acknowledged COMMIT, in the same work
+    //   between, closing           the writer is idle before the work or before the closure
+    //   prepared                   the second check matched, before the work ends
+    //   resuming                   every check of the Resume passed, before its write
     friend struct ReviewFixture;
     struct TrialInputs {
         bool recovery{}, repeated{}, financial{};
         std::optional<std::string> ordinary_version;
         enum class Proposal { none, group, unknown, generated } proposal{};
-        enum class Step { none, consent, patch, work, entry, cursor, commit } interrupt{};
+        enum class Step {
+            none,
+            consent,
+            patch,
+            work,
+            entry,
+            cursor,
+            commit,
+            attempt,
+            attempted,
+            between,
+            prepared,
+            closing,
+            closure,
+            closed,
+            resuming,
+            resume,
+            resumed
+        } interrupt{};
+        std::function<void(Step, const SqliteWorkSession *)> at{};
+        // Consent that only the second check of an attempt meets.
+        std::optional<reviewed_credit::Basis> recheck{};
     } extra_;
+    // The private end of an Accept until #1619, never a committed decision. Each stage keeps the
+    // writer's own report.
+    struct Attempted {
+        struct Stage {
+            TransactionOutcome transaction{};
+            WorkError error{};
+            bool operator==(const Stage &) const = default;
+        };
+        reviewed_credit::DecisionStatus status{};
+        std::optional<reviewed_credit::Details> details{}; // stale, held and finished only
+        std::string unit{};                                // of a normally committed attempt
+        bool prepared{};                                   // the second check matched in the work
+        Stage attempt{}, work{}, closure{};
+    };
+    Attempted attempt_review(const reviewed_credit::DecisionRequest &, const SessionLookupRequest &,
+                             reviewed_credit::Reviewer *);
     struct State;
     struct Deciding;
     // The one evaluation of preview and decision on a borrowed session. Empty for a malformed

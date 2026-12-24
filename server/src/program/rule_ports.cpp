@@ -603,4 +603,18 @@ rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
     reply.error = work.error;
     return reply;
 }
+
+// #1611. Inert until the implementation.
+RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &,
+                                               const SessionLookupRequest &, rc::Reviewer *) {
+    return {};
+}
+rc::ResumeReply RulePorts::review_attempt(const ApplicationPrincipalBinding &, rc::Selector,
+                                          const SessionLookupRequest &, rc::Reviewer *) {
+    return {};
+}
+rc::ResumeReply RulePorts::resume_review(const rc::ResumeRequest &, const SessionLookupRequest &,
+                                         rc::Reviewer *) {
+    return {};
+}
 } // namespace subathon::server::program
