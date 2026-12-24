@@ -66,6 +66,13 @@
         "text": "Erneut versuchen"
       }
     },
+    "connection.context": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verbindung"
+      }
+    },
     "connection.guidance.upgrade": {
       "parameters": {},
       "plural": null,
@@ -106,6 +113,13 @@
       "plural": null,
       "forms": {
         "text": "Verbindung wird wiederhergestellt"
+      }
+    },
+    "connection.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Mit dem Server verbinden"
       }
     },
     "guided.absent": {
@@ -605,6 +619,13 @@
         "text": "Zeitzone"
       }
     },
+    "language.label": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sprache"
+      }
+    },
     "login.action.sign_in": {
       "parameters": {},
       "plural": null,
@@ -617,6 +638,13 @@
       "plural": null,
       "forms": {
         "text": "Mit Twitch anmelden"
+      }
+    },
+    "login.context": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Konto"
       }
     },
     "login.failed": {
@@ -773,11 +801,53 @@
         "text": "Einrichtungscode"
       }
     },
+    "owner_setup.code_hide": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Code ausblenden"
+      }
+    },
+    "owner_setup.code_length": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Einrichtungscode muss 26 Zeichen lang sein."
+      }
+    },
+    "owner_setup.code_show": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Code anzeigen"
+      }
+    },
     "owner_setup.codes": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Eigentümer angelegt. Diese Wiederherstellungscodes jetzt notieren; sie werden nur einmal angezeigt."
+      }
+    },
+    "owner_setup.codes_context": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sicher aufbewahren"
+      }
+    },
+    "owner_setup.codes_copy": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Alle acht Codes kopieren"
+      }
+    },
+    "owner_setup.codes_copy_note": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kopierte Codes können im Verlauf der Zwischenablage bleiben."
       }
     },
     "owner_setup.codes_saved": {
@@ -787,11 +857,25 @@
         "text": "Ich habe die Codes notiert"
       }
     },
+    "owner_setup.codes_title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wiederherstellungscodes"
+      }
+    },
     "owner_setup.completed": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Eigentümer angelegt. Mit dem neuen Benutzernamen und Passwort anmelden."
+      }
+    },
+    "owner_setup.context": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erster Start"
       }
     },
     "owner_setup.failed": {
@@ -801,11 +885,25 @@
         "text": "Die Einrichtung wurde nicht abgeschlossen. Anmelden, falls der Eigentümer angelegt wurde, oder an der Serverkonsole einen neuen Code ausgeben."
       }
     },
+    "owner_setup.hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "An der Serverkonsole einen Einrichtungscode ausgeben. Er gilt einmal und bis 15 Minuten nach der Ausgabe."
+      }
+    },
     "owner_setup.no_answer": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Der Server hat nicht geantwortet. Der Code ist möglicherweise schon verbraucht: Anmeldung versuchen oder an der Serverkonsole einen neuen Code ausgeben."
+      }
+    },
+    "owner_setup.recovery_code": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wiederherstellungscode"
       }
     },
     "owner_setup.title": {

@@ -308,12 +308,16 @@ class SqliteMigrationTests final : public QObject {
         QCOMPARE(parse.error, QJsonParseError::NoError);
         QCOMPARE(literals_["base"].toObject()["steps"].toArray().size(), 2);
     }
-    void sceneDraftsVector() {
-        const auto vector = literals_["vectors"].toObject()["scene_drafts"].toObject();
+    void sceneDraftsVector() { catalogVector("scene_drafts", 8); }
+    void historicalDisplayVector() { catalogVector("historical_display", 9); }
+
+  private:
+    void catalogVector(const char *name, std::size_t index) {
+        const auto vector = literals_["vectors"].toObject()[name].toObject();
         auto step = step_from_json(vector);
         const auto entries = detail::sqlite_successor_catalog().entries;
-        QCOMPARE(entries.size(), 9u);
-        const auto &tail = entries.back();
+        QVERIFY2(entries.size() > index, "The catalog holds this entry");
+        const auto &tail = entries[index];
         const auto text = [](std::string_view v) { return QString::fromUtf8(v.data(), v.size()); };
         QCOMPARE(tail.version, step.version);
         QCOMPARE(text(tail.id), step.id);
@@ -329,6 +333,8 @@ class SqliteMigrationTests final : public QObject {
         QCOMPARE(migration_content_sha256(step).toHex(),
                  vector["sha256_hex"].toString().toLatin1());
     }
+
+  private slots:
     void init() {
         qt_test_support::fail_on_sql_warnings();
         reset_fixture();
