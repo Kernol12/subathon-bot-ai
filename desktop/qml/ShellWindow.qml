@@ -16,46 +16,41 @@ Window {
     property var ownerSetup: desktop ? desktop.ownerSetup : null
 
     readonly property bool dark: appearance !== null && appearance.dark
-    readonly property color textColor: tone("#fcf8ff", "#261d48")
-    readonly property color inputColor: tone("#19152d", "#f8f5ff")
-    readonly property color panelColor: tone("#251e42", "#fffcff")
-    readonly property color hairline: tone("#514568", "#d5c8f5")
-    readonly property color accent: tone("#c7acff", "#673ad1")
-    readonly property color secondary: tone("#c4badf", "#615780")
-    readonly property color rose: tone("#ffa0c6", "#b8357e")
+    readonly property color textColor: tones.ink
     // Two columns, the timer beside the milestones, once both fit.
     readonly property bool wide: scroll.availableWidth >= 920
     readonly property real pageWidth: Math.min(941, scroll.availableWidth)
     readonly property string statusLabel: access.statusLabel
 
-    function tone(night, day) { return dark ? night : day }
+    OrbitTones { id: tones; dark: window.dark }
 
     title: Qt.application.displayName
-    color: tone("#130f29", "#f2efff")
-    // The one Orbit palette. Everything in the window reads its colours from these roles:
-    // alternateBase = opaque panel, base = input, mid = hairline, placeholderText = secondary,
-    // highlight = accent, link = good news, linkVisited = alert.
+    color: tones.ground
+    // The one palette. Everything in the window reads its colours from these roles:
+    // alternateBase = panel, base = input, button = hovered or chosen, mid = outline of a control,
+    // midlight = outline of a group, placeholderText = soft text, highlight = focus and selection,
+    // link = good news, linkVisited = alert.
     palette {
-        window: color
-        windowText: textColor
-        text: textColor
-        buttonText: textColor
-        base: inputColor
-        alternateBase: panelColor
-        button: inputColor
-        light: panelColor
-        mid: hairline
-        midlight: hairline
-        highlight: accent
-        dark: accent
-        highlightedText: tone("#25174a", "#ffffff")
-        placeholderText: secondary
-        link: tone("#74ead1", "#007062")
-        linkVisited: tone("#ff9db7", "#ae1955")
+        window: tones.ground
+        windowText: tones.ink
+        text: tones.ink
+        buttonText: tones.ink
+        base: tones.well
+        alternateBase: tones.panel
+        button: tones.lift
+        light: tones.panel
+        mid: tones.edge
+        midlight: tones.line
+        highlight: tones.accent
+        dark: tones.accent
+        highlightedText: tones.panel
+        placeholderText: tones.soft
+        link: tones.good
+        linkVisited: tones.bad
         disabled {
-            windowText: secondary
-            text: secondary
-            buttonText: secondary
+            windowText: tones.soft
+            text: tones.soft
+            buttonText: tones.soft
         }
     }
     width: 640
@@ -194,11 +189,6 @@ Window {
         drawn = survey()
     }
 
-    OrbitBackdrop {
-        anchors.fill: parent
-        dark: window.dark
-    }
-
     ScrollView {
         id: scroll
         anchors.fill: parent
@@ -218,39 +208,13 @@ Window {
                 readonly property bool wraps: brand.width + choices.width + 20 > width
                 width: parent.width
                 height: wraps ? brand.height + choices.height + 8 : Math.max(brand.height, choices.height)
-                Rectangle {
+                Label {
                     id: brand
-                    width: planet.width + brandName.width + 34
                     height: 42
-                    radius: 21
-                    color: window.color
-                    Rectangle {
-                        id: planet
-                        x: 12
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 26
-                        height: 26
-                        radius: 13
-                        color: palette.highlight
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: 38
-                            height: 13
-                            radius: 6.5
-                            rotation: -24
-                            color: "transparent"
-                            border.width: 2
-                            border.color: window.rose
-                        }
-                    }
-                    Label {
-                        id: brandName
-                        x: planet.x + planet.width + 12
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "Subathon"
-                        font.pixelSize: 25
-                        font.bold: true
-                    }
+                    verticalAlignment: Text.AlignVCenter
+                    text: "Subathon"
+                    font.pixelSize: 25
+                    font.bold: true
                 }
                 Row {
                     id: choices
@@ -271,7 +235,7 @@ Window {
                         onActivated: window.language.setLanguage(codes[currentIndex])
                         background: Rectangle {
                             implicitWidth: 120
-                            radius: 19
+                            radius: 6
                             color: palette.alternateBase
                             border.width: languages.visualFocus ? 2 : 1
                             border.color: languages.visualFocus ? palette.highlight
@@ -364,7 +328,7 @@ Window {
                     // Small enough that the ring and its actions fit below the strips.
                     dialSize: Math.max(window.wide ? 300 : 240, Math.min(460, window.height - 350))
                     dark: window.dark
-                    rose: window.rose
+                    warn: tones.warn
                     blockerIds: visible ? setup.blockers : []
                     model: window.timerView
                     onStarting: window.starting = setup.open && !setup.started
@@ -378,15 +342,14 @@ Window {
                     MilestoneView {
                         id: milestones
                         width: parent.width
-                        rose: window.rose
-                        track: window.tone("#483963", "#ece4ff")
+                        track: tones.track
                         model: window.milestoneView
                     }
                     Rectangle {
                         visible: milestones.offered && providers.hasFacts
                         width: parent.width
                         height: 1
-                        color: palette.mid
+                        color: palette.midlight
                     }
                     Column {
                         id: connections
@@ -397,9 +360,8 @@ Window {
                         Label {
                             text: qsTrId("guided.services")
                             font.pixelSize: 13
-                            font.bold: true
-                            font.capitalization: Font.AllUppercase
-                            font.letterSpacing: 1.6
+                            font.weight: Font.DemiBold
+                            color: palette.placeholderText
                         }
                         Repeater {
                             model: ["provider.twitch", "provider.streamelements"]

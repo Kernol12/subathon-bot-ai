@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 
-// Opaque rounded panel over the backdrop; its content is stacked and may grow. A slim card
-// holds one line of state.
+// One group on the page: a flat panel with a thin outline. Its content is stacked and may grow.
+// A slim card holds one line of state.
 Rectangle {
     id: card
     default property alias content: column.data
@@ -11,9 +11,9 @@ Rectangle {
     property real rim: 36
 
     implicitHeight: column.implicitHeight + 2 * column.y
-    radius: Math.min(35, height / 2)
+    radius: 8
     color: palette.alternateBase
-    border.color: palette.mid
+    border.color: palette.midlight
 
     function forceLayout() { column.forceLayout() }
 

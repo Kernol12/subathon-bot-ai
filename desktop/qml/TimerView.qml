@@ -10,7 +10,7 @@ Column {
     property var blockerIds: []
     required property var model
     required property bool dark
-    required property color rose
+    required property color warn
     property real dialSize: 460
     readonly property real zoom: dialSize / 460
     // Start was pressed, for the first time or again.
@@ -86,10 +86,8 @@ Column {
                 text: panel.model?.phaseId ? qsTrId(panel.model.phaseId) : ""
                 horizontalAlignment: Text.AlignHCenter
                 font.pixelSize: 13
-                font.bold: true
-                font.capitalization: Font.AllUppercase
-                font.letterSpacing: 1.6 * panel.zoom
-                color: palette.highlight
+                font.weight: Font.DemiBold
+                color: palette.placeholderText
             }
             Label {
                 id: time
@@ -118,7 +116,7 @@ Column {
                 font.pixelSize: !time.visible ? 24 : panel.zoom < 0.8 ? 15 : 18
                 font.weight: Font.DemiBold
                 color: panel.model?.statusId === "timer.status.running" ? palette.link
-                     : panel.model?.statusId === "timer.status.paused" ? panel.rose : palette.windowText
+                     : panel.model?.statusId === "timer.status.paused" ? panel.warn : palette.windowText
             }
         }
     }

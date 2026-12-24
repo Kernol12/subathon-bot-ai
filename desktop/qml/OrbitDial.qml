@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 
-// The still ring around the countdown: an opaque face with a mint, violet and pink rim, minute
-// dots, orbits and planets. It shows no progress and is painted once per size and theme.
-// Lengths are those of a 460 x 460 dial around its centre.
+// The still ring around the countdown: a thin grey circle, open at the bottom, with a bright line
+// from cyan to purple on it. The line covers the whole circle and shows no progress, because the
+// server sends no maximum time. Painted once per size and theme.
 Canvas {
     id: dial
     required property bool dark
@@ -12,51 +12,29 @@ Canvas {
     Accessible.ignored: true
     renderTarget: Canvas.Image
     onDarkChanged: requestPaint()
+    OrbitTones { id: tones; dark: dial.dark }
 
     onPaint: {
-        const ctx = getContext("2d")
-        const mint = dark ? "#83ece5" : "#168fa2", violet = dark ? "#bd9aff" : "#8864e4"
-        const pink = dark ? "#ffa0c6" : "#de5596"
-        const disc = (x, y, radius, fill) => {
-            ctx.fillStyle = fill
+        const ctx = getContext("2d"), middle = width / 2
+        const arc = (color, thick) => {
+            ctx.strokeStyle = color
+            ctx.lineWidth = thick
             ctx.beginPath()
-            ctx.arc(x, y, radius, 0, 2 * Math.PI)
-            ctx.fill()
+            ctx.arc(middle, middle, middle - 9, 0.75 * Math.PI, 2.25 * Math.PI)
+            ctx.stroke()
         }
-        const blend = (gradient, ...colors) => {
-            colors.forEach((color, i) => gradient.addColorStop(i / (colors.length - 1), color))
+        // Runs along the line, from cyan at the lower left to purple at the lower right.
+        const light = alpha => {
+            const gradient = ctx.createConicalGradient(middle, middle, -Math.PI / 2)
+            gradient.addColorStop(0.875, Qt.alpha(tones.cyan, alpha))
+            gradient.addColorStop(0.125, Qt.alpha(tones.purple, alpha))
             return gradient
         }
         ctx.reset()
-        ctx.scale(width / 460, height / 460)
-        ctx.translate(230, 230)
-
-        ctx.strokeStyle = violet
-        for (const [radius, alpha] of [[222, 0.27], [202, 0.42]]) {
-            ctx.globalAlpha = alpha
-            ctx.lineWidth = 1.2
-            ctx.beginPath()
-            ctx.arc(0, 0, radius, 0, 2 * Math.PI)
-            ctx.stroke()
-        }
-        ctx.globalAlpha = 1
-        const rim = blend(ctx.createLinearGradient(-167, -156, 116, 165), mint, violet, pink)
-        disc(0, 0, 184.5, rim)
-        disc(0, 0, 179.5, dark ? "#211942" : "#faf7ff")
-        for (let i = 0; i < 120; ++i) {
-            const turn = i * Math.PI / 60
-            disc(193 * Math.sin(turn), -193 * Math.cos(turn), i % 5 ? 1.4 : 2.7, rim)
-        }
-        for (const [x, y, radius, from, to] of [[157, -157, 19, "#ffe0b6", "#ef62bb"], [-187, 77, 12, "#91ffea", "#6872ea"],
-                                                [154, 131, 8, "#f2adff", "#8366ec"]])
-            disc(x, y, radius, blend(ctx.createLinearGradient(x - radius, y - radius, x + radius, y + radius), from, to))
-        ctx.fillStyle = dark ? "#fcf8ff" : violet
-        for (const [x, y, reach] of [[-206, -122, 13], [214, 74, 10]]) {
-            ctx.beginPath()
-            ctx.moveTo(x, y - reach)
-            for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]])
-                ctx.quadraticCurveTo(x, y, x + dx * reach, y + dy * reach)
-            ctx.fill()
-        }
+        ctx.lineCap = "round"
+        arc(tones.track, 1.5)
+        for (const thick of [16, 12, 8]) // the soft glow
+            arc(light(0.1), thick)
+        arc(light(1), 3.5)
     }
 }

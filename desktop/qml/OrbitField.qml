@@ -63,7 +63,7 @@ Column {
             onAccepted: entry.accepted()
             onTextEdited: entry.edited()
             background: Rectangle {
-                radius: 17
+                radius: 6
                 color: input.palette.base
                 border.width: input.activeFocus ? 2 : 1
                 border.color: input.activeFocus ? input.palette.highlight : input.palette.mid

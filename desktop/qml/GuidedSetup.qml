@@ -178,7 +178,7 @@ Column {
                     onTextEdited: setup.model.edit(text)
                     Accessible.name: qsTrId("guided.bits")
                     background: Rectangle {
-                        radius: 17
+                        radius: 6
                         color: palette.base
                         border.width: bits.activeFocus ? 2 : 1
                         border.color: bits.activeFocus ? palette.highlight : palette.mid

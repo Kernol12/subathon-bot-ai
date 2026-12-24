@@ -58,7 +58,7 @@ Column {
     component FocusMark: Rectangle {
         z: -1
         anchors.fill: parent
-        radius: 10
+        radius: 6
         color: "transparent"
         border.width: parent.activeFocus ? 2 : 0
         border.color: palette.highlight
@@ -108,7 +108,7 @@ Column {
                 FocusMark {
                     color: palette.base
                     border.width: parent.activeFocus ? 2 : 1
-                    border.color: parent.activeFocus ? palette.highlight : palette.mid
+                    border.color: parent.activeFocus ? palette.highlight : palette.midlight
                 }
             }
             Paragraph { text: qsTrId(entry.modelData.expected) }

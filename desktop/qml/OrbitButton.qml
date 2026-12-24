@@ -2,8 +2,8 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// Pill button: filled with the accent as the primary action or a checked choice, otherwise
-// outlined. The colours are the window's palette roles, see ShellWindow.
+// A button: with the gradient as the primary action, otherwise outlined; a checked choice has a
+// flat fill. The other colours are the window's palette roles, see ShellWindow.
 Button {
     id: control
     property bool primary: true
@@ -23,15 +23,19 @@ Button {
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter
-        color: control.filled ? control.palette.highlightedText : control.palette.buttonText
+        color: control.checkable && !control.checked ? control.palette.placeholderText
+                                                     : control.palette.buttonText
     }
     background: Rectangle {
+        readonly property bool main: control.filled && !control.checkable
         implicitHeight: control.compact ? 38 : 48
-        radius: Math.min(height / 2, 25)
-        color: control.filled ? control.palette.highlight
-             : control.enabled ? control.palette.alternateBase : control.palette.base
-        border.width: control.down ? 2 : 1
-        border.color: control.enabled && control.hovered ? control.palette.windowText : control.palette.mid
+        radius: 6
+        color: !main && control.enabled && (control.hovered || control.filled) ? control.palette.button
+                                                                               : "transparent"
+        border.width: main ? 0 : control.down ? 2 : 1
+        border.color: control.enabled && (control.filled || !control.checkable) ? control.palette.mid
+                                                                                : control.palette.midlight
+        OrbitGlow { visible: parent.main; anchors.fill: parent }
         Rectangle {
             visible: control.visualFocus
             anchors.fill: parent
