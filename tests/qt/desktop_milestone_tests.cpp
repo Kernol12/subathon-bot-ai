@@ -334,27 +334,24 @@ ReplaceMilestoneActions revisedChat(MilestoneSender sender) {
 
 namespace {
 
-// Public read examples P §6. Point strings have six places regardless of interface language.
+// Public read examples P §6. Whole points have no decimals in either language.
 MilestoneDisplay expectedProgress(int row) {
-    const auto points = [](const QString &whole) {
-        return whole + QLocale().decimalPoint() + "000000";
-    };
-    const auto a = points("1000");
-    const auto b = points("2000");
+    const QString a = "1000";
+    const QString b = "2000";
     switch (row) {
     case 1:
-        return {"scene.track.position.before_first", points("250"), "0/2", {}, a, points("750"),
-                {}, MilestoneFill{250000000, 1000000000, 250000, "25%"}};
+        return {"scene.track.position.before_first", "250", "0/2", {}, a, "750", {},
+                MilestoneFill{250000000, 1000000000, 250000, "25%"}};
     case 2:
-        return {"scene.track.position.between_targets", points("1500"), "1/2", a, b, points("500"),
-                {}, MilestoneFill{500000000, 1000000000, 500000, "50%"}};
+        return {"scene.track.position.between_targets", "1500", "1/2", a, b, "500", {},
+                MilestoneFill{500000000, 1000000000, 500000, "50%"}};
     case 3:
         return {"scene.track.position.all_completed", b, "2/2", b, {}, {}, {}, {}};
     case 4:
-        return {"scene.track.position.between_targets", points("800"), "1/2", a, b, points("1200"),
-                points("200"), MilestoneFill{0, 1000000000, 0, "0%"}};
+        return {"scene.track.position.between_targets", "800", "1/2", a, b, "1200", "200",
+                MilestoneFill{0, 1000000000, 0, "0%"}};
     case 5:
-        return {"scene.track.position.empty", points("500"), "0/0", {}, {}, {}, {}, {}};
+        return {"scene.track.position.empty", "500", "0/0", {}, {}, {}, {}, {}};
     default:
         qFatal("Unknown progress example");
     }
@@ -730,8 +727,8 @@ class DesktopMilestoneTests : public QObject {
         final["milestones"] = QJsonArray{entry("61", "1000000000")};
         final["interval"] = QJsonValue::Null;
         final["remaining_micro_points"] = QJsonValue::Null;
-        const MilestoneDisplay expected{"scene.track.position.all_completed", "800.000000", "1/1",
-                                        "1000.000000", {}, {}, "200.000000", {}};
+        const MilestoneDisplay expected{
+            "scene.track.position.all_completed", "800", "1/1", "1000", {}, {}, "200", {}};
         QCOMPARE(decoded(final, QLocale::c()), expected);
         const auto base = sampleBody();
         for (const auto &bad : {interval("0", "0"), interval("1000000000", "1000000000"),
@@ -834,6 +831,21 @@ class DesktopMilestoneTests : public QObject {
                 QVERIFY(!first->fill);
             }
         }
+    }
+
+    // Zero loses its decimals, while the smallest step keeps all six.
+    void V8_zeroAndSmallestStep() {
+        auto body = sampleBody(1);
+        body["score_micro_points"] = "-1";
+        body["milestones"] = QJsonArray{entry("61", "0")};
+        body["remaining_micro_points"] = "1";
+        const auto english = decoded(body, QLocale("en"));
+        const auto german = decoded(body, QLocale("de"));
+        QVERIFY(english && german);
+        QCOMPARE((QStringList{english->next, english->score, english->remaining}),
+                 (QStringList{"0", "-0.000001", "0.000001"}));
+        QCOMPARE((QStringList{german->next, german->score, german->remaining}),
+                 (QStringList{"0", "-0,000001", "0,000001"}));
     }
 
     void snapshots_data() {

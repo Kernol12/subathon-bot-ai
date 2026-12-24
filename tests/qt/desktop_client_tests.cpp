@@ -467,21 +467,42 @@ class DesktopClientTests : public QObject {
         QTest::addColumn<bool>("limited");
         QTest::addColumn<QString>("change");
         QTest::addColumn<QString>("time");
+        QTest::addColumn<QString>("scoreDelta");
+        QTest::addColumn<QString>("scoreEnglish");
+        QTest::addColumn<QString>("scoreGerman");
         QTest::newRow("K-match") << QString("100") << QString("1") << QString("60000")
                                  << QString("3660000") << false << QString("+0:01:00")
-                                 << QString("1:01:00");
+                                 << QString("1:01:00") << QString("0") << QString("0")
+                                 << QString("0");
         QTest::newRow("K-none") << QString("99") << QString("0") << QString("0")
                                 << QString("3600000") << false << QString("0:00:00")
-                                << QString("1:00:00");
+                                << QString("1:00:00") << QString("0") << QString("0")
+                                << QString("0");
         QTest::newRow("K-cap") << QString("100") << QString("1") << QString("10000")
                                << QString("3610000") << true << QString("+0:00:10")
-                               << QString("1:00:10");
+                               << QString("1:00:10") << QString("0") << QString("0")
+                               << QString("0");
         QTest::newRow("K1") << QString("100") << QString("1") << QString("10250")
                             << QString("3610250") << false << QString("+0:00:10.250")
-                            << QString("1:00:10.250");
+                            << QString("1:00:10.250") << QString("0") << QString("0")
+                            << QString("0");
         QTest::newRow("K2-display")
             << QString("100") << QString("1") << QString("-60000") << QString("3540000") << false
-            << QString("-0:01:00") << QString("0:59:00");
+            << QString("-0:01:00") << QString("0:59:00") << QString("0") << QString("0")
+            << QString("0");
+        // The K-match trial with other score changes: no empty decimals in either language.
+        QTest::newRow("score-whole")
+            << QString("100") << QString("1") << QString("60000") << QString("3660000") << false
+            << QString("+0:01:00") << QString("1:01:00") << QString("2000000000") << QString("2000")
+            << QString("2000");
+        QTest::newRow("score-one-decimal")
+            << QString("100") << QString("1") << QString("60000") << QString("3660000") << false
+            << QString("+0:01:00") << QString("1:01:00") << QString("1000500000")
+            << QString("1000.5") << QString("1000,5");
+        QTest::newRow("score-negative")
+            << QString("100") << QString("1") << QString("60000") << QString("3660000") << false
+            << QString("+0:01:00") << QString("1:01:00") << QString("-1000010")
+            << QString("-1.00001") << QString("-1,00001");
     }
     void K_setupFigures() {
         QFETCH(QString, bits);
@@ -491,6 +512,9 @@ class DesktopClientTests : public QObject {
         QFETCH(bool, limited);
         QFETCH(QString, change);
         QFETCH(QString, time);
+        QFETCH(QString, scoreDelta);
+        QFETCH(QString, scoreEnglish);
+        QFETCH(QString, scoreGerman);
         SetupRig r(setupCapabilities(true, true, true));
         QVERIFY(r.first() && r.wire.read(ready()));
         auto &m = r.guide;
@@ -501,6 +525,7 @@ class DesktopClientTests : public QObject {
         o["main_delta_ms"] = delta;
         o["main_after_ms"] = after;
         o["limited"] = limited;
+        o["score_delta_micro_points"] = scoreDelta;
         m.edit(bits);
         m.submit();
         QVERIFY(r.postTrial.deliver(reply(200, QJsonDocument(o).toJson())));
@@ -515,7 +540,7 @@ class DesktopClientTests : public QObject {
             QCOMPARE(result["matched"].toString(), matched);
             QCOMPARE(result["change"].toString(), change);
             QCOMPARE(result["after"].toString(), time);
-            QCOMPARE(result["score"], de ? "0,000000" : "0.000000");
+            QCOMPARE(result["score"].toString(), de ? scoreGerman : scoreEnglish);
             QCOMPARE(qtTrId(result["limited"].toString().toLatin1().constData()),
                      de ? (limited ? "Ja" : "Nein") : (limited ? "Yes" : "No"));
             QCOMPARE(m.status(), original);

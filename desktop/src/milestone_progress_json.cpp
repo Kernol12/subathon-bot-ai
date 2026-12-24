@@ -41,9 +41,13 @@ quint64 gap(qint64 high, qint64 low) {
     return static_cast<quint64>(high) - static_cast<quint64>(low);
 }
 
+// Exact points from micro-points, without zeros at the end of the decimals.
 QString points(quint64 magnitude, const QLocale &locale) {
-    return QString::number(magnitude / 1000000) + locale.decimalPoint() +
-           QString::number(magnitude % 1000000).rightJustified(6, '0');
+    const auto whole = QString::number(magnitude / 1000000);
+    auto fraction = QString::number(magnitude % 1000000).rightJustified(6, '0');
+    while (fraction.endsWith('0'))
+        fraction.chop(1);
+    return fraction.isEmpty() ? whole : whole + locale.decimalPoint() + fraction;
 }
 
 } // namespace
