@@ -8,21 +8,21 @@ ColumnLayout {
     required property var link
     readonly property string asked: Mock.ask.startsWith(link.id + ":") ? Mock.ask.split(":")[1] : ""
     property bool copied: false
-    spacing: 14
+    spacing: 10
     onLinkChanged: if (link.state !== "fresh") copied = false
 
     Rectangle {
         visible: body.link.state === "fresh" || body.link.state === "hidden"
         Layout.fillWidth: true
-        implicitHeight: Math.max(48, address.implicitHeight + 26)
-        radius: 16
+        implicitHeight: Math.max(34, address.implicitHeight + 14)
+        radius: Mock.corner
         color: Mock.well
-        border.width: body.link.state === "fresh" ? 2 : 1
+        border.width: 1
         border.color: body.link.state === "fresh" ? Mock.accent : Mock.line
         Txt {
             id: address
-            x: 16
-            width: parent.width - 32
+            x: 10
+            width: parent.width - 20
             anchors.verticalCenter: parent.verticalCenter
             wrapMode: Text.WrapAnywhere
             strong: body.link.state === "fresh"
@@ -53,7 +53,7 @@ ColumnLayout {
     Flow {
         visible: !body.asked
         Layout.fillWidth: true
-        spacing: 10
+        spacing: 8
         Btn {
             visible: body.link.state === "none" || body.link.state === "revoked"
             kind: "main"
@@ -78,15 +78,15 @@ ColumnLayout {
     Rectangle {
         visible: body.asked.length > 0
         Layout.fillWidth: true
-        implicitHeight: question.implicitHeight + 32
-        radius: 18
+        implicitHeight: question.implicitHeight + 24
+        radius: Mock.corner
         color: Mock.well
-        border.color: Mock.rose
+        border.color: Mock.warn
         ColumnLayout {
             id: question
-            x: 18
-            y: 16
-            width: parent.width - 36
+            x: 12
+            y: 12
+            width: parent.width - 24
             spacing: 6
             Txt {
                 Layout.fillWidth: true
@@ -95,7 +95,6 @@ ColumnLayout {
             }
             Txt {
                 Layout.fillWidth: true
-                size: 14
                 soft: true
                 text: body.asked === "replace"
                     ? Mock.t("The old link stops working at once. OBS shows nothing until you enter the new one.", "Der alte Link funktioniert sofort nicht mehr. OBS zeigt nichts, bis du den neuen einträgst.")

@@ -6,7 +6,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: form
     readonly property var rule: Mock.rules[Mock.rule]
-    spacing: 16
+    spacing: 12
     Toggle {
         label: Mock.t("Rule is on", "Regel ist eingeschaltet")
         hint: Mock.t("Changes apply to support that arrives after saving.", "Änderungen gelten für Unterstützung, die nach dem Speichern eintrifft.")
@@ -20,7 +20,7 @@ ColumnLayout {
         property string more
         Layout.fillWidth: true
         spacing: 6
-        Txt { caps: true; Layout.fillWidth: true; text: step.caption }
+        Txt { group: true; Layout.fillWidth: true; text: step.caption }
         Pick { choices: [step.value] }
         Txt { visible: text.length > 0; Layout.fillWidth: true; size: 13; soft: true; text: step.more }
     }

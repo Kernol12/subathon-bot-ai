@@ -6,8 +6,8 @@ Canvas {
     id: glyph
     property string shape
     property color ink: Mock.ink
-    implicitWidth: 22
-    implicitHeight: 22
+    implicitWidth: 18
+    implicitHeight: 18
     Accessible.ignored: true
     renderTarget: Canvas.Image
     onInkChanged: requestPaint()
@@ -18,7 +18,7 @@ Canvas {
         c.reset()
         c.scale(width / 24, height / 24)
         c.strokeStyle = c.fillStyle = ink
-        c.lineWidth = 2
+        c.lineWidth = 1.7
         c.lineCap = c.lineJoin = "round"
         const ring = (x, y, r) => { c.beginPath(); c.arc(x, y, r, 0, 2 * Math.PI); c.stroke() }
         const ball = (x, y, r) => { c.beginPath(); c.arc(x, y, r, 0, 2 * Math.PI); c.fill() }

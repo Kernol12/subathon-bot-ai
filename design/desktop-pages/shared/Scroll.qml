@@ -9,7 +9,7 @@ Flickable {
     default property alias content: column.data
     property alias gap: column.spacing
     property real side: 0
-    property real foot: 28
+    property real foot: 20
     property real lane: 0 // free strip at the right for the scroll bar
     contentWidth: width
     contentHeight: column.implicitHeight + foot
@@ -20,13 +20,13 @@ Flickable {
         id: handle
         policy: view.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
         padding: 3
-        contentItem: Rectangle { implicitWidth: 6; radius: 3; color: handle.hovered || handle.pressed ? Mock.accent : Mock.line }
+        contentItem: Rectangle { implicitWidth: 4; radius: 2; color: handle.hovered || handle.pressed ? Mock.accent : Mock.edge }
     }
     ColumnLayout {
         id: column
         x: view.side
         width: view.width - 2 * view.side - view.lane
-        spacing: 16
+        spacing: 12
     }
     Connections {
         target: Mock

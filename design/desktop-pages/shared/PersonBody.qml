@@ -8,7 +8,7 @@ ColumnLayout {
     readonly property var person: Mock.people[Mock.person]
     readonly property int role: Mock.roles.findIndex(r => r.name === person.role)
     readonly property var open: Mock.sessions.filter(s => s.who === person.name)
-    spacing: 16
+    spacing: 12
     Notice {
         visible: body.person.kind === "owner"
         Layout.fillWidth: true
@@ -23,7 +23,7 @@ ColumnLayout {
         hint: current >= 0 ? Mock.roles[current].can : ""
     }
     Hairline {}
-    Txt { caps: true; Layout.fillWidth: true; text: Mock.t("Signed-in sessions", "Angemeldete Sitzungen") }
+    Txt { group: true; Layout.fillWidth: true; text: Mock.t("Signed-in sessions", "Angemeldete Sitzungen") }
     Txt { visible: body.open.length === 0; Layout.fillWidth: true; soft: true; text: Mock.t("This person is not signed in.", "Diese Person ist nicht angemeldet.") }
     Repeater {
         model: body.open

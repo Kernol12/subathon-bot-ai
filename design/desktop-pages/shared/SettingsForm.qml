@@ -7,7 +7,7 @@ ColumnLayout {
     id: form
     required property string group
     readonly property var parts: ({limits: limits, end: end, breaks: breaks})
-    spacing: 18
+    spacing: 12
     Loader {
         Layout.fillWidth: true
         sourceComponent: form.parts[form.group]
@@ -16,7 +16,7 @@ ColumnLayout {
     Component {
         id: limits
         ColumnLayout {
-            spacing: 18
+            spacing: 12
             Toggle {
                 id: capped
                 on: true
@@ -81,7 +81,7 @@ ColumnLayout {
     Component {
         id: end
         ColumnLayout {
-            spacing: 18
+            spacing: 12
             Choices {
                 current: 1
                 label: Mock.t("When the time reaches zero", "Wenn die Zeit abgelaufen ist")
@@ -112,7 +112,7 @@ ColumnLayout {
     Component {
         id: breaks
         ColumnLayout {
-            spacing: 18
+            spacing: 12
             Toggle {
                 id: offline
                 on: true

@@ -11,25 +11,25 @@ Rectangle {
     property string action
     signal pressed()
     readonly property color tint: ({info: Mock.accent, good: Mock.good, warn: Mock.warn, bad: Mock.bad})[kind]
-    readonly property bool narrow: width < 520
+    readonly property bool narrow: width < 460
 
-    implicitHeight: grid.implicitHeight + 28
-    radius: 18
-    color: Mock.tone(Qt.tint(Mock.panel, Qt.rgba(tint.r, tint.g, tint.b, 0.1)), Qt.tint(Mock.panel, Qt.rgba(tint.r, tint.g, tint.b, 0.06)))
-    border.color: Qt.rgba(tint.r, tint.g, tint.b, 0.55)
+    implicitHeight: grid.implicitHeight + 20
+    radius: Mock.corner
+    color: Mock.panel
+    border.color: tint
     GridLayout {
         id: grid
-        x: 18
-        y: 14
-        width: parent.width - 36
+        x: 12
+        y: 10
+        width: parent.width - 24
         columns: notice.narrow ? 1 : 2
         columnSpacing: 20
         rowSpacing: 10
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 3
+            spacing: 2
             Txt { visible: notice.title.length > 0; Layout.fillWidth: true; strong: true; color: notice.tint; text: notice.title }
-            Txt { visible: notice.text.length > 0; Layout.fillWidth: true; size: 14; text: notice.text }
+            Txt { visible: notice.text.length > 0; Layout.fillWidth: true; text: notice.text }
         }
         Btn {
             visible: notice.action.length > 0

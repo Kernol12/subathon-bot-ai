@@ -8,36 +8,37 @@ RowLayout {
     property string label
     property string hint
     property bool on: false
-    spacing: 16
+    property bool always: false // works without a signed-in person
+    readonly property bool open: always || Mock.canEdit
+    spacing: 12
     Layout.fillWidth: true
     ColumnLayout {
         Layout.fillWidth: true
-        spacing: 2
+        spacing: 1
         Txt { visible: text.length > 0; Layout.fillWidth: true; strong: true; text: toggle.label }
         Txt { visible: text.length > 0; Layout.fillWidth: true; size: 13; soft: true; text: toggle.hint }
     }
     Rectangle {
-        implicitWidth: 46
-        implicitHeight: 26
-        radius: 13
-        opacity: Mock.canEdit ? 1 : 0.6
-        color: toggle.on ? Mock.accent : Mock.well
-        border.width: activeFocus ? 2 : 1
-        border.color: toggle.on ? Mock.accent : Mock.soft
+        implicitWidth: 34
+        implicitHeight: 18
+        radius: 9
+        color: toggle.on ? (toggle.open ? Mock.accent : Mock.track) : "transparent"
+        border.width: activeFocus ? 2 : toggle.on ? 0 : 1
+        border.color: activeFocus ? Mock.accent : Mock.edge
         activeFocusOnTab: true
         Accessible.role: Accessible.CheckBox
         Accessible.name: toggle.label
         Accessible.checked: toggle.on
-        Keys.onSpacePressed: toggle.on = !toggle.on
-        HoverHandler { enabled: Mock.canEdit; cursorShape: Qt.PointingHandCursor }
-        TapHandler { enabled: Mock.canEdit; onTapped: toggle.on = !toggle.on }
+        Keys.onSpacePressed: if (toggle.open) toggle.on = !toggle.on
+        HoverHandler { enabled: toggle.open; cursorShape: Qt.PointingHandCursor }
+        TapHandler { enabled: toggle.open; onTapped: toggle.on = !toggle.on }
         Rectangle {
-            x: toggle.on ? 23 : 4
+            x: toggle.on ? parent.width - width - 3 : 3
             anchors.verticalCenter: parent.verticalCenter
-            width: 18
-            height: 18
-            radius: 9
-            color: toggle.on ? Mock.accentInk : Mock.soft
+            width: 12
+            height: 12
+            radius: 6
+            color: toggle.on ? Mock.panel : Mock.edge
         }
     }
 }

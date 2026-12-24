@@ -2,15 +2,16 @@
 import QtQuick
 import QtQuick.Layouts
 
-// The rounded opaque card. Its content is stacked.
+// One group on the page: a flat surface with a thin outline. Its content is stacked.
 Rectangle {
     id: panel
     default property alias content: stack.data
-    property real pad: 26
+    property real pad: 16
     property alias gap: stack.spacing
-    implicitWidth: 320
+    property bool stretch: false // the content uses the whole height, for buttons at the bottom
+    implicitWidth: 280
     implicitHeight: stack.implicitHeight + 2 * pad
-    radius: 26
+    radius: Mock.corner + 2
     color: Mock.panel
     border.color: Mock.line
     ColumnLayout {
@@ -18,6 +19,7 @@ Rectangle {
         x: panel.pad
         y: panel.pad
         width: panel.width - 2 * panel.pad
-        spacing: 14
+        height: panel.stretch ? panel.height - 2 * panel.pad : implicitHeight
+        spacing: 10
     }
 }

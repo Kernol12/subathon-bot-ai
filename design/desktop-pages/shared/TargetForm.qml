@@ -9,7 +9,7 @@ ColumnLayout {
     readonly property bool sound: !Mock.targetError
     readonly property int base: Mock.lowest
     readonly property int after: Math.floor(100 * (Mock.score - base) / Math.max(1, Mock.targetNumber - base))
-    spacing: 16
+    spacing: 12
     Field {
         label: Mock.t("New target", "Neues Ziel")
         unit: Mock.t("points", "Punkte")
@@ -21,16 +21,16 @@ ColumnLayout {
     Rectangle {
         visible: form.sound && !Mock.reachesNow && form.mile.state === "next"
         Layout.fillWidth: true
-        implicitHeight: change.implicitHeight + 28
-        radius: 16
+        implicitHeight: change.implicitHeight + 20
+        radius: Mock.corner
         color: Mock.well
         ColumnLayout {
             id: change
-            x: 16
-            y: 14
-            width: parent.width - 32
-            spacing: 8
-            Txt { caps: true; Layout.fillWidth: true; text: Mock.t("After saving", "Nach dem Speichern") }
+            x: 12
+            y: 10
+            width: parent.width - 24
+            spacing: 4
+            Txt { group: true; Layout.fillWidth: true; text: Mock.t("After saving", "Nach dem Speichern") }
             Fact { across: true; label: Mock.t("Progress", "Fortschritt"); value: Mock.pct(Mock.percent) + " → " + Mock.pct(form.after) }
             Fact { across: true; label: Mock.t("Points to go", "Noch benötigte Punkte"); value: Mock.num(form.mile.target - Mock.score) + " → " + Mock.num(Mock.targetNumber - Mock.score) }
         }

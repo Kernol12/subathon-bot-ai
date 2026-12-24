@@ -5,7 +5,7 @@ import QtQuick.Layouts
 // Everyone who is signed in now.
 ColumnLayout {
     id: list
-    property bool tight: width < 620
+    property bool tight: width < 560
     spacing: 0
     Repeater {
         model: Mock.sessions
@@ -18,9 +18,9 @@ ColumnLayout {
             Hairline { visible: entry.index > 0 }
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: 12
-                Layout.bottomMargin: 12
-                spacing: 16
+                Layout.topMargin: 8
+                Layout.bottomMargin: 8
+                spacing: 12
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 10
@@ -32,7 +32,7 @@ ColumnLayout {
                 Fact { visible: !list.tight; Layout.preferredWidth: 8; label: Mock.t("Ends at the latest", "Endet spätestens"); value: entry.modelData.until }
                 Item {
                     implicitWidth: Math.max(way.implicitWidth, here.implicitWidth)
-                    implicitHeight: 36
+                    implicitHeight: 28
                     Btn { id: way; visible: !entry.modelData.own; anchors.right: parent.right; small: true; edits: true; kind: "danger"; text: Mock.t("Sign out", "Abmelden") }
                     Dot { id: here; visible: entry.modelData.own; anchors { right: parent.right; verticalCenter: parent.verticalCenter } text: Mock.t("This one", "Diese hier") }
                 }

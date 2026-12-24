@@ -12,17 +12,17 @@ GridLayout {
     Layout.fillWidth: true
     columns: across ? 2 : 1
     columnSpacing: 16
-    rowSpacing: 2
+    rowSpacing: 1
     Txt {
         Layout.fillWidth: true
         Layout.preferredWidth: 10
-        size: fact.across ? 15 : 13
+        size: fact.across ? 14 : 13
         soft: true
         text: fact.label
     }
     Txt {
         Layout.fillWidth: true
-        Layout.preferredWidth: 12
+        Layout.preferredWidth: 10
         strong: true
         color: fact.tint
         horizontalAlignment: fact.across ? Text.AlignRight : Text.AlignLeft

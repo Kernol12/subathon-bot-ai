@@ -6,7 +6,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: form
     readonly property bool made: Mock.view === "invited"
-    spacing: 16
+    spacing: 12
     Choices {
         id: role
         visible: !form.made
@@ -30,16 +30,16 @@ ColumnLayout {
     Rectangle {
         visible: form.made
         Layout.fillWidth: true
-        implicitHeight: address.implicitHeight + 26
-        radius: 16
+        implicitHeight: address.implicitHeight + 14
+        radius: Mock.corner
         color: Mock.well
-        border.width: 2
+        border.width: 1
         border.color: Mock.accent
         Txt {
             id: address
-            x: 16
-            y: 13
-            width: parent.width - 32
+            x: 10
+            y: 7
+            width: parent.width - 20
             wrapMode: Text.WrapAnywhere
             strong: true
             text: "https://server.example/invite/EXAMPLE-LINK-NOT-REAL"
@@ -56,7 +56,7 @@ ColumnLayout {
     Flow {
         visible: form.made
         Layout.fillWidth: true
-        spacing: 10
+        spacing: 8
         Btn { kind: "main"; text: Mock.t("Copy link", "Link kopieren") }
         Btn { text: Mock.t("Done, hide it", "Fertig, ausblenden"); onClicked: Mock.view = "" }
         Btn { kind: "danger"; edits: true; text: Mock.t("Revoke", "Widerrufen"); onClicked: Mock.view = "" }

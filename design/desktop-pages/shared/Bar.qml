@@ -2,34 +2,21 @@
 import QtQuick
 import QtQuick.Layouts
 
-// Progress from the last reached milestone to the next one, 0 to 100.
-Item {
+// The way to the next milestone, 0 to 100, with the number at its right end.
+RowLayout {
     id: bar
     property real value: Mock.percent
+    spacing: 10
     Layout.fillWidth: true
-    implicitWidth: 200
-    implicitHeight: 18
     Accessible.role: Accessible.ProgressBar
-    Rectangle { y: 3; width: parent.width; height: 12; radius: 6; color: Mock.track }
     Rectangle {
-        y: 3
-        width: knob.x + 9
-        height: 12
-        radius: 6
-        gradient: Gradient {
-            orientation: Gradient.Horizontal
-            GradientStop { position: 0; color: Mock.accent }
-            GradientStop { position: 1; color: Mock.rose }
-        }
+        Layout.fillWidth: true
+        implicitWidth: 100
+        implicitHeight: 18
+        radius: Mock.corner
+        color: "transparent"
+        border.color: Mock.track
+        Glow { visible: bar.value > 0; width: Math.max(14, bar.value / 100 * parent.width); height: parent.height }
     }
-    Rectangle {
-        id: knob
-        x: bar.value / 100 * (bar.width - width)
-        width: 18
-        height: 18
-        radius: 9
-        color: Mock.panel
-        border.width: 4
-        border.color: Mock.rose
-    }
+    Txt { strong: true; text: Mock.pct(bar.value) }
 }

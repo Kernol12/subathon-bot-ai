@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
-import QtQuick.Layouts
 
-// Body text. `caps` is the small spaced heading of Orbit.
+// Body text. `group` is the small heading above a group.
 Text {
     property bool soft: false
-    property bool caps: false
+    property bool group: false
     property bool strong: false
     property bool bold: false
-    property real size: caps ? 13 : 15
+    property real size: group ? 13 : 14
     textFormat: Text.PlainText
     wrapMode: Text.Wrap
-    color: caps ? Mock.accent : soft ? Mock.soft : Mock.ink
+    color: soft || group ? Mock.soft : Mock.ink
     font.pixelSize: size
-    font.weight: caps || bold ? Font.Bold : strong ? Font.DemiBold : Font.Normal
-    font.capitalization: caps ? Font.AllUppercase : Font.MixedCase
-    font.letterSpacing: caps ? 1.4 : 0
+    font.weight: bold ? Font.Bold : strong || group ? Font.DemiBold : Font.Normal
 }

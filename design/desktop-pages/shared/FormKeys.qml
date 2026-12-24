@@ -12,8 +12,8 @@ Flow {
     signal accepted()
     signal cancelled()
     Layout.fillWidth: true
-    Layout.topMargin: 6
-    spacing: 10
+    Layout.topMargin: 2
+    spacing: 8
     Btn { kind: keys.kind; edits: true; enabled: Mock.canEdit && keys.ready; text: keys.text; onClicked: keys.accepted() }
     Btn { visible: keys.leaves; text: Mock.t("Cancel", "Abbrechen"); onClicked: keys.cancelled() }
 }

@@ -7,7 +7,7 @@ ColumnLayout {
     id: form
     readonly property real value: Number(rate.text.replace(",", "."))
     readonly property bool sound: value > 0
-    spacing: 16
+    spacing: 12
     Txt {
         Layout.fillWidth: true
         soft: true

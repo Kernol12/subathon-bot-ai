@@ -6,7 +6,7 @@ import QtQuick.Layouts
 ColumnLayout {
     id: form
     readonly property var mile: Mock.miles[Mock.mile]
-    spacing: 16
+    spacing: 12
     Txt {
         Layout.fillWidth: true
         soft: true

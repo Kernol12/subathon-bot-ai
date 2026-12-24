@@ -9,7 +9,7 @@ ColumnLayout {
     readonly property bool twitch: service === "twitch"
     readonly property string state0: twitch ? Mock.twitch : Mock.elements
     readonly property bool saved: state0 !== "off"
-    spacing: 16
+    spacing: 12
     Txt {
         Layout.fillWidth: true
         soft: true
@@ -25,20 +25,19 @@ ColumnLayout {
         spacing: 10
         Rectangle {
             Layout.fillWidth: true
-            implicitHeight: Math.max(44, address.implicitHeight + 22)
-            radius: 16
+            implicitHeight: Math.max(34, address.implicitHeight + 14)
+            radius: Mock.corner
             color: Mock.lift
             Txt {
                 id: address
-                x: 15
-                width: parent.width - 30
+                x: 10
+                width: parent.width - 20
                 anchors.verticalCenter: parent.verticalCenter
                 wrapMode: Text.WrapAnywhere
-                size: 14
                 text: "https://server.example/twitch-return"
             }
         }
-        Btn { small: true; text: Mock.t("Copy", "Kopieren") }
+        Btn { text: Mock.t("Copy", "Kopieren") }
     }
     Field {
         label: form.twitch ? Mock.t("Client ID of the application", "Client-ID der Anwendung") : Mock.t("Channel ID", "Kanal-ID")
@@ -55,7 +54,6 @@ ColumnLayout {
     Txt {
         visible: form.twitch
         Layout.fillWidth: true
-        size: 14
         soft: true
         text: Mock.t("Twitch then opens in your browser and asks for your consent.", "Danach öffnet sich Twitch im Browser und fragt nach deiner Zustimmung.")
     }

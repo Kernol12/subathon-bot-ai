@@ -6,16 +6,16 @@ Row {
     id: dot
     property string kind: "good" // good, warn, bad, idle
     property string text
-    property real size: 14
+    property real size: 13
     readonly property color tint: ({good: Mock.good, warn: Mock.warn, bad: Mock.bad, idle: Mock.soft})[kind]
-    spacing: 8
+    spacing: 6
     Rectangle {
         anchors.verticalCenter: parent.verticalCenter
-        width: 8
-        height: 8
-        radius: 4
+        width: 7
+        height: 7
+        radius: 3.5
         color: dot.kind === "idle" ? "transparent" : dot.tint
-        border.width: dot.kind === "idle" ? 1.5 : 0
+        border.width: dot.kind === "idle" ? 1 : 0
         border.color: dot.tint
     }
     Text {

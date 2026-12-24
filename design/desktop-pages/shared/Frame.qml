@@ -12,20 +12,20 @@ Window {
     readonly property string folder: (words.find(w => w.startsWith("shots=")) ?? "").slice(6)
     // For the screenshots: "screen:en|de:light|dark"
     readonly property var wanted: words.filter(w => /^[a-z-]+:(en|de):(light|dark)$/.test(w))
-    readonly property var room: ((words.find(w => /^size=\d+x\d+$/.test(w)) ?? "size=1200x780").slice(5)).split("x").map(Number)
+    readonly property var room: ((words.find(w => /^size=\d+x\d+$/.test(w)) ?? "size=1080x700").slice(5)).split("x").map(Number)
 
     visible: true
     width: room[0]
     height: room[1] + strip.height
-    minimumWidth: 1080
-    minimumHeight: 700
-    color: Mock.space
+    minimumWidth: 940
+    minimumHeight: 600 + strip.height
+    color: Mock.ground
 
     Rectangle {
         id: stage
         width: parent.width
         height: parent.height - strip.height
-        color: Mock.space
+        color: Mock.ground
         clip: true
     }
 
@@ -34,8 +34,8 @@ Window {
         anchors.bottom: parent.bottom
         width: parent.width
         height: 44
-        color: "#0c0a16"
-        component Word: Text { color: "#b9b4c9"; font.pixelSize: 13; textFormat: Text.PlainText; anchors.verticalCenter: parent?.verticalCenter }
+        color: "#0e0f11"
+        component Word: Text { color: "#b5b8be"; font.pixelSize: 13; textFormat: Text.PlainText; anchors.verticalCenter: parent?.verticalCenter }
         component Key: AbstractButton {
             id: key
             property bool on: false
@@ -44,8 +44,8 @@ Window {
             padding: 6
             leftPadding: 10
             rightPadding: 10
-            contentItem: Text { text: key.text; textFormat: Text.PlainText; font.pixelSize: 13; color: key.on ? "#0c0a16" : "#e6e2f2" }
-            background: Rectangle { radius: 6; color: key.on ? "#e6e2f2" : key.hovered ? "#3a3550" : "#241f36" }
+            contentItem: Text { text: key.text; textFormat: Text.PlainText; font.pixelSize: 13; color: key.on ? "#0e0f11" : "#e4e6ea" }
+            background: Rectangle { radius: 6; color: key.on ? "#e4e6ea" : key.hovered ? "#3a3d43" : "#26282c" }
         }
         Row {
             x: 14
@@ -95,7 +95,7 @@ Window {
         })
     }
     Component.onCompleted: {
-        Mock.show(1)
+        Mock.showId("timer-running")
         if (folder)
             nextShot()
     }

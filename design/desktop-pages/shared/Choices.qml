@@ -8,10 +8,10 @@ ColumnLayout {
     property string label
     property var choices: []
     property int current: 0
-    spacing: 8
+    spacing: 2
     Layout.fillWidth: true
 
-    Txt { visible: group.label.length > 0; Layout.fillWidth: true; size: 14; strong: true; text: group.label }
+    Txt { visible: group.label.length > 0; Layout.fillWidth: true; Layout.bottomMargin: 2; strong: true; text: group.label }
     Repeater {
         model: group.choices
         Rectangle {
@@ -20,36 +20,35 @@ ColumnLayout {
             required property int index
             readonly property bool chosen: group.current === index
             Layout.fillWidth: true
-            implicitHeight: words.implicitHeight + 22
-            radius: 16
-            color: chosen ? Mock.lift : Mock.well
-            border.width: chosen || activeFocus ? 2 : 1
-            border.color: chosen || activeFocus || hover.hovered ? Mock.accent : Mock.line
-            opacity: Mock.canEdit ? 1 : 0.6
+            implicitHeight: words.implicitHeight + 12
+            radius: Mock.corner
+            color: hover.hovered && Mock.canEdit ? Mock.lift : "transparent"
+            border.width: activeFocus ? 2 : 0
+            border.color: Mock.accent
             activeFocusOnTab: true
             Accessible.role: Accessible.RadioButton
             Accessible.name: modelData.name
-            Keys.onSpacePressed: group.current = index
+            Accessible.checked: chosen
+            Keys.onSpacePressed: if (Mock.canEdit) group.current = index
             HoverHandler { id: hover; enabled: Mock.canEdit; cursorShape: Qt.PointingHandCursor }
             TapHandler { enabled: Mock.canEdit; onTapped: group.current = option.index }
             Rectangle {
-                x: 15
-                y: 14
-                width: 18
-                height: 18
-                radius: 9
+                x: 6
+                y: 7
+                width: 16
+                height: 16
+                radius: 8
                 color: "transparent"
-                border.width: 2
-                border.color: option.chosen ? Mock.accent : Mock.soft
-                Rectangle { visible: option.chosen; anchors.centerIn: parent; width: 8; height: 8; radius: 4; color: Mock.accent }
+                border.width: option.chosen ? 5 : 1
+                border.color: option.chosen && Mock.canEdit ? Mock.accent : Mock.edge
             }
             ColumnLayout {
                 id: words
-                x: 46
-                y: 11
-                width: parent.width - 62
+                x: 32
+                y: 6
+                width: parent.width - 38
                 spacing: 1
-                Txt { Layout.fillWidth: true; strong: true; text: option.modelData.name }
+                Txt { Layout.fillWidth: true; soft: !Mock.canEdit; text: option.modelData.name }
                 Txt { visible: text.length > 0; Layout.fillWidth: true; size: 13; soft: true; text: option.modelData.note ?? "" }
             }
         }

@@ -18,16 +18,9 @@ ColumnLayout {
             Hairline { visible: entry.index > 0 }
             RowLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: 12
-                Layout.bottomMargin: 12
+                Layout.topMargin: 8
+                Layout.bottomMargin: 8
                 spacing: 14
-                Rectangle {
-                    implicitWidth: 54
-                    implicitHeight: 32
-                    radius: 16
-                    color: Mock.lift
-                    Txt { anchors.centerIn: parent; size: 14; strong: true; text: entry.modelData.code }
-                }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 1

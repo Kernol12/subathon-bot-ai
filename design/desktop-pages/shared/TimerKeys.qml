@@ -4,30 +4,17 @@ import QtQuick
 // Start, Pause and Resume. Only the step that makes sense now is filled.
 Row {
     id: keys
-    property real each: 148
-    spacing: 12
-    Btn {
+    property real each: 116
+    spacing: 8
+    component Key: Btn {
+        property string from
+        property string to
         width: keys.each
-        mark: "play"
-        kind: enabled ? "main" : "plain"
-        enabled: Mock.canEdit && Mock.timer === "ready"
-        text: Mock.t("Start", "Starten")
-        onClicked: Mock.timer = "running"
+        kind: "main"
+        enabled: Mock.canEdit && Mock.timer === from
+        onClicked: Mock.timer = to
     }
-    Btn {
-        width: keys.each
-        mark: "pause"
-        kind: enabled ? "main" : "plain"
-        enabled: Mock.canEdit && Mock.timer === "running"
-        text: Mock.t("Pause", "Pausieren")
-        onClicked: Mock.timer = "paused"
-    }
-    Btn {
-        width: keys.each
-        mark: "play"
-        kind: enabled ? "main" : "plain"
-        enabled: Mock.canEdit && Mock.timer === "paused"
-        text: Mock.t("Resume", "Fortsetzen")
-        onClicked: Mock.timer = "running"
-    }
+    Key { mark: "play"; from: "ready"; to: "running"; text: Mock.t("Start", "Starten") }
+    Key { mark: "pause"; from: "running"; to: "paused"; text: Mock.t("Pause", "Pausieren") }
+    Key { mark: "play"; from: "paused"; to: "running"; text: Mock.t("Resume", "Fortsetzen") }
 }

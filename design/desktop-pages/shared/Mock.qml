@@ -2,7 +2,7 @@
 pragma Singleton
 import QtQuick
 
-// Everything the three versions share: the Orbit colours, both languages, the invented data and
+// Everything the three versions share: the colours, both languages, the invented data and
 // the state being shown. Nothing here talks to a server.
 QtObject {
     id: mock
@@ -14,25 +14,32 @@ QtObject {
         || appearance === 0 && Application.styleHints.colorScheme === Qt.Dark
 
     function t(en, de) { return german ? de : en }
-    function tone(night, day) { return dark ? night : day }
+    function tone(onDark, onLight) { return dark ? onDark : onLight }
 
-    // --- Orbit colours, as in the desktop program ------------------------------------------
-    readonly property color space: tone("#130f29", "#f2efff")
-    readonly property color ink: tone("#fcf8ff", "#261d48")
-    readonly property color soft: tone("#c4badf", "#615780")
-    readonly property color panel: tone("#251e42", "#fffcff")
-    readonly property color well: tone("#19152d", "#f8f5ff")
-    readonly property color line: tone("#514568", "#d5c8f5")
-    readonly property color accent: tone("#c7acff", "#673ad1")
-    readonly property color accentInk: tone("#25174a", "#ffffff")
-    readonly property color rose: tone("#ffa0c6", "#b8357e")
-    readonly property color good: tone("#74ead1", "#007062")
-    readonly property color bad: tone("#ff9db7", "#ae1955")
-    readonly property color warn: tone("#ffc98f", "#8f4a00")
-    readonly property color track: tone("#483963", "#ece4ff")
-    readonly property color lift: tone("#33295a", "#efe8ff")
+    // --- Colours -------------------------------------------------------------------------------
+    // Flat greys and one gradient from cyan to purple. The gradient marks progress and the main
+    // thing on a page. Three more colours only report a state.
+    readonly property color ground: tone("#1c1b1e", "#e9e9eb")
+    readonly property color panel: tone("#232226", "#f7f7f8")
+    readonly property color well: tone("#19181b", "#ffffff")
+    readonly property color lift: tone("#323136", "#dcdee3")
+    readonly property color track: tone("#55545b", "#b4b6bc")
+    readonly property color line: tone("#39383d", "#cfd0d4")  // around a group
+    readonly property color edge: tone("#7d7c85", "#7f818a")  // around something to press or fill in
+    readonly property color ink: tone("#f1f0f3", "#1c1b1f")
+    readonly property color soft: tone("#b7b5bd", "#50505a")
+    readonly property color accent: tone("#52bfe0", "#0b6685")
+    readonly property color cyan: tone("#22aad0", "#0c86aa")
+    readonly property color purple: tone("#a94bb3", "#8c3a94")
+    readonly property color cyanDim: tone("#123d47", "#cfeaf2")
+    readonly property color purpleDim: tone("#3f2142", "#ecd6ee")
+    readonly property color good: tone("#74d1a0", "#176543")
+    readonly property color warn: tone("#e8ba6c", "#7a4d00")
+    readonly property color bad: tone("#ff9f9f", "#ab2329")
+    readonly property int corner: 6
 
     // --- What is shown -----------------------------------------------------------------------
+    property string entry: ""       // before the pages: "server", "signin"
     property string page: "timer"
     property string view: ""        // the open part of a page, such as a form
     property bool server: true
@@ -63,15 +70,6 @@ QtObject {
         {id: "users", name: t("Users", "Benutzer")}
     ]
     readonly property string pageName: pages.find(p => p.id === page).name
-    readonly property string pageHint: ({
-        timer: t("The time left in this subathon.", "Die Restzeit dieses Subathons."),
-        milestones: t("Reached targets, the next one and what follows.", "Erreichte Ziele, das nächste und was danach kommt."),
-        connections: t("The services that report support to this server.", "Die Dienste, die Unterstützung an diesen Server melden."),
-        links: t("Links that show the timer and the progress in OBS.", "Links, die Timer und Fortschritt in OBS zeigen."),
-        settings: t("How the timer behaves and what support is worth.", "Wie sich der Timer verhält und was Unterstützung zählt."),
-        rates: t("How amounts in other currencies are converted.", "So werden Beträge in anderen Währungen umgerechnet."),
-        users: t("Who may do what on this server, and what they changed.", "Wer auf diesem Server was darf und was geändert wurde.")
-    })[page]
 
     function allowed(id) { return !observer || id === "timer" || id === "milestones" }
 
@@ -99,7 +97,10 @@ QtObject {
         : ({ready: t("Ready", "Bereit"), running: t("Running", "Läuft"),
             paused: t("Paused", "Pausiert"), finished: t("Finished", "Beendet")})[timer]
     readonly property color timerTone: !server ? bad
-        : ({ready: accent, running: good, paused: rose, finished: soft})[timer]
+        : ({ready: ink, running: good, paused: warn, finished: soft})[timer]
+    readonly property string timerCaption: server ? t("Time left", "Restzeit") : t("Last known time", "Letzte bekannte Zeit")
+    readonly property string timerMost: t("of at most 12:00 hours", "von höchstens 12:00 Stunden")
+    readonly property real timerPart: ({ready: 0.5, running: 0.3726, paused: 0.3726, finished: 0})[timer] // of that maximum
     readonly property string timerNote: !server
         ? t("Last known state from 14:32.", "Letzter bekannter Stand von 14:32 Uhr.")
         : ({ready: t("The countdown starts with six hours.", "Der Countdown beginnt mit sechs Stunden."),
@@ -112,6 +113,7 @@ QtObject {
     // --- Milestones ---------------------------------------------------------------------------
     readonly property int score: 1740
     readonly property int percent: 74
+    readonly property string mileNote: t("%1 of %2 points, %3 to go", "%1 von %2 Punkten, noch %3").arg(num(score)).arg(num(2000)).arg(num(2000 - score))
     readonly property var miles: [
         {name: t("Cooking hour", "Kochstunde"), target: 500, state: "done", when: t("11 Mar, 18:20", "11.03., 18:20"),
          actions: [t("Show an announcement", "Ansage zeigen")]},
@@ -240,8 +242,10 @@ QtObject {
     ]
 
     // --- The screens to look through -------------------------------------------------------------------------
-    property int scene: 1
+    property int scene: 3
     readonly property var scenes: [
+        {id: "connect-server", en: "Before the pages · connect to the server", de: "Vor den Seiten · mit dem Server verbinden", set: {entry: "server"}},
+        {id: "sign-in", en: "Before the pages · sign in", de: "Vor den Seiten · anmelden", set: {entry: "signin"}},
         {id: "timer-ready", en: "Timer · ready", de: "Timer · bereit", set: {page: "timer", timer: "ready"}},
         {id: "timer-running", en: "Timer · running", de: "Timer · läuft", set: {page: "timer"}},
         {id: "timer-paused", en: "Timer · paused", de: "Timer · pausiert", set: {page: "timer", timer: "paused"}},
@@ -275,7 +279,7 @@ QtObject {
         {id: "server-lost", en: "Server not reachable · milestones", de: "Server nicht erreichbar · Meilensteine", set: {page: "milestones", server: false}},
         {id: "denied", en: "Page not allowed", de: "Seite nicht erlaubt", set: {page: "users", observer: true}}
     ]
-    readonly property var normal: ({view: "", server: true, observer: false, timer: "running", mile: 2, target: 2500,
+    readonly property var normal: ({entry: "", page: "timer", view: "", server: true, observer: false, timer: "running", mile: 2, target: 2500,
         twitch: "connected", elements: "connected", timerLink: "hidden", progressLink: "hidden", ask: "", cap: "12:00",
         ratesOk: true, manualRate: false, person: 1, rule: 2})
     function show(index) {
