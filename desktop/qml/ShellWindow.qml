@@ -69,6 +69,11 @@ Window {
     property bool starting: false
     // The layout as last drawn: its extent, where the Tab stop stood and whether one could see it.
     property var drawn: ({})
+    // While a press or a release is being delivered; only then does a pointer move the focus.
+    property bool pressing: false
+    // A text reached by keyboard while a button was held. It is shown after the release, so
+    // that nothing moves under a drag.
+    property Item due: null
 
     function within(item, root) {
         while (item && item !== root)
@@ -147,22 +152,43 @@ Window {
         return from < 0 ? "" : rows.slice(from).find(row => row.label === "provider.connection").value
     }
 
-    // Only controls tell why they have the focus. Any other item got it by keyboard or from the
-    // program, unless it is being pressed.
-    function reached(item) {
-        return item.focusReason === undefined ? !pointer.active
-            : [Qt.TabFocusReason, Qt.BacktabFocusReason].includes(item.focusReason)
+    // Follows the keyboard to a Tab stop. Only controls tell why they have the focus; a plain
+    // text got it by keyboard or from the program, unless it is just being pressed.
+    function follow(item) {
+        if (item.focusReason === undefined) {
+            if (pointer.active && !pressing)
+                due = item
+            else if (!pressing)
+                reveal(item)
+        } else if ([Qt.TabFocusReason, Qt.BacktabFocusReason].includes(item.focusReason)) {
+            reveal(item)
+        }
     }
 
-    // Follows the keyboard from one Tab stop to the next. What is pressed stays under the
-    // pointer, and coming back to the window moves nothing.
+    // Runs before the pressed item hears of it, `delivered` once every item has.
+    function deliver() {
+        pressing = true
+        Qt.callLater(delivered)
+    }
+    function delivered() {
+        pressing = false
+        if (due && !pointer.active) {
+            reveal(due)
+            due = null
+        }
+    }
+
+    // What is pressed stays under the pointer, and coming back to the window moves nothing.
     onActiveFocusItemChanged: {
         const item = activeFocusItem, before = stop
         if (!item)
             return
         stop = item.activeFocusOnTab ? item : null
-        if (stop && stop !== before && reached(stop))
-            reveal(stop)
+        if (stop !== before) {
+            due = null
+            if (stop)
+                follow(stop)
+        }
         if (stop && !within(stop, timer))
             starting = false
         drawn = survey()
@@ -427,6 +453,12 @@ Window {
     // Above everything, so that it hears of a press before the pressed item takes the focus.
     Item {
         anchors.fill: parent
-        PointHandler { id: pointer; acceptedButtons: Qt.AllButtons }
+        PointHandler {
+            id: pointer
+            readonly property int buttons: point.pressedButtons
+            acceptedButtons: Qt.AllButtons
+            onActiveChanged: window.deliver()
+            onButtonsChanged: window.deliver()
+        }
     }
 }
