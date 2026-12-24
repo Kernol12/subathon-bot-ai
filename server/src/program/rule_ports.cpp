@@ -403,9 +403,13 @@ struct RulePorts::Deciding {
     rc::DecisionReply known{}; // Of a used key, inert for a free one.
     QByteArray outcome{};      // Of the Ready projection, written before any row changes.
     // Of an Accept: the arrival and the number of its attempt when Ready, and for the second
-    // check the attempt that this call committed.
+    // check the attempt that this call committed, with the unit, the actions and the effects that
+    // this check prepared.
     std::optional<rs::Arrival> arrival{};
     std::uint32_t attempt{}, own{};
+    std::shared_ptr<rs::FirstCredit> credit{};
+    std::shared_ptr<ServerFileRuleActions> actions{};
+    std::vector<ApplicationEffect> effects{};
 
     // Reauthorize a stored decision under its own facts, then compare the request.
     bool find(const SqliteWorkSession &s, const SessionLookupRequest &proof, rc::Reviewer &reviewer,
@@ -437,6 +441,51 @@ struct RulePorts::Deciding {
             holds.push_back(hold.current_version.locator);
         outcome = rc::rejected_document(asked, source.inputs.current_state.token,
                                         {blockers.begin(), blockers.end()}, std::move(holds));
+    }
+
+    // The writes of a decision, each of exactly one row. `after` runs directly after each.
+    template <class After> void patch(const SqliteWorkSession &s, After after) const {
+        const bool accept = asked.intent == rc::Intent::accept;
+        review_detail::one_change(
+            s,
+            {"UPDATE main.subathon_contributions SET review=? WHERE contribution_id=? AND "
+             "original_receipt_id=? AND review=? AND application=0 RETURNING 1",
+             {int(accept ? core::ContributionReview::accepted : core::ContributionReview::rejected),
+              review_detail::id(asked.subject.cid.value),
+              review_detail::id(asked.subject.receipt.value),
+              int(core::ContributionReview::pending)}});
+        after(TrialInputs::Step::patch);
+    }
+    // Work, entry and cursor. Status and kind are 1/1 with the link of an Accept, else 2/2.
+    template <class After> void record(const SqliteWorkSession &s, After after) const {
+        using enum TrialInputs::Step;
+        const auto key = rc::record_args(asked);
+        review_detail::one_change(
+            s, {"INSERT INTO main.subathon_review_work VALUES(?,?,?,?,1,1) RETURNING 1",
+                key + QList<QVariant>{request}});
+        after(work);
+        const bool accept = asked.intent == rc::Intent::accept;
+        const QVariant absent(QMetaType::fromType<QByteArray>());
+        QList<QVariant> link{absent, absent};
+        if (accept) {
+            const auto operation = rc::credit_key(asked, unit_ref(own));
+            link = {review_detail::bytes(operation.operation_scope),
+                    review_detail::bytes(operation.operation_ref)};
+        }
+        const int code = accept ? 1 : 2;
+        review_detail::one_change(
+            s, {"INSERT INTO main.subathon_review_entries VALUES(?,?,?,1,?,?,?,?,?,?,?) "
+                "RETURNING 1",
+                key +
+                    QList<QVariant>{code, review_detail::id(asked.subject.cid.value),
+                                    review_detail::id(asked.subject.receipt.value), code, outcome} +
+                    link});
+        after(entry);
+        review_detail::one_change(
+            s, {QString("UPDATE main.subathon_review_work SET next_ordinal=2 WHERE ") +
+                    review_detail::key_where + " AND next_ordinal=1 RETURNING 1",
+                key});
+        after(cursor);
     }
 };
 
@@ -482,9 +531,10 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         if (ended)
             block(d, Reason::finished);
 
-        ServerFileRuleActions actions(state_->resolution, state_->clock);
-        actions.begin_review(head, *cut);
-        const auto trial = state_->host.trial(s, source.arrival, source.capture, actions,
+        const auto actions =
+            std::make_shared<ServerFileRuleActions>(state_->resolution, state_->clock);
+        actions->begin_review(head, *cut);
+        const auto trial = state_->host.trial(s, source.arrival, source.capture, *actions,
                                               deciding ? deciding->own : 0);
         using Result = rs::FirstTrial::Result;
         if (trial.result == Result::unavailable)
@@ -499,7 +549,7 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         bool supported =
             groups && groups->empty() && extra_.proposal == TrialInputs::Proposal::none &&
             trial.result != Result::unsupported && read_stops(d, trial, source.capture);
-        auto unit = actions.unit_effects(s);
+        auto unit = actions->unit_effects(s);
         if (unit.hold || unit.base_token != head.token)
             return {unavailable};
         if (supported && d.blockers.empty() && trial.result == Result::prepared)
@@ -529,6 +579,11 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         else if (deciding) {
             deciding->arrival = source.arrival;
             deciding->attempt = trial.attempt;
+            deciding->outcome =
+                rc::applied_document(deciding->asked, head.token, unit_ref(trial.attempt));
+            deciding->credit = trial.credit;
+            deciding->actions = actions;
+            deciding->effects = d.award->actuals;
         }
         return {ready, std::move(d), value};
     };
@@ -564,8 +619,20 @@ rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
     using enum rc::DecisionStatus;
     using Step = TrialInputs::Step;
     rc::DecisionReply reply{unavailable};
-    if (request.intent != rc::Intent::reject)
-        return reply; // An Accept never reaches the writes below. #1619 publishes it.
+    if (request.intent == rc::Intent::accept) {
+        auto a = attempt_review(request, proof, reviewer, &reply.stored);
+        reply.status = a.status;
+        if (a.status != applied && a.status != repeated)
+            reply.stored.reset();
+        reply.details = std::move(a.details);
+        const Attempted::Stage normal{TransactionOutcome::committed, WorkError::none};
+        const auto &decided = a.attempt != normal                                      ? a.attempt
+                              : a.closure == Attempted::Stage{} || a.closure == normal ? a.work
+                                                                                       : a.closure;
+        reply.transaction = decided.transaction;
+        reply.error = decided.error;
+        return reply;
+    }
     Deciding deciding{request};
     try {
         deciding.request = rc::request_document(request);
@@ -582,11 +649,6 @@ rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
             extra_.interrupt = Step::none;
             throw review_detail::Invalid{};
         }
-    };
-    auto change = [&](const SqliteWorkSession &s, Step step, const QString &sql,
-                      const QList<QVariant> &args) {
-        review_detail::one_change(s, {sql + " RETURNING 1", args});
-        reached(step);
     };
     rc::StoredDecision first{request.subject,      request.intent, request.account.principal_ref,
                              request.decision_ref, request.reason, {}};
@@ -606,29 +668,14 @@ rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
             reply = {unavailable};
         }
         if (!consented) {
-            session.rollback();
+            settle(session);
             return {};
         }
         // No handler from here on. Every failure leaves this work, the writer rolls back all of
         // it, and only the writer's own report below decides the answer.
         reached(Step::consent);
-        const auto cid = review_detail::id(request.subject.cid.value),
-                   receipt = review_detail::id(request.subject.receipt.value);
-        const auto key = rc::record_args(request);
-        change(session, Step::patch,
-               "UPDATE main.subathon_contributions SET review=? WHERE contribution_id=? AND "
-               "original_receipt_id=? AND review=? AND application=0",
-               {int(core::ContributionReview::rejected), cid, receipt,
-                int(core::ContributionReview::pending)});
-        change(session, Step::work, "INSERT INTO main.subathon_review_work VALUES(?,?,?,?,1,1)",
-               key + QList<QVariant>{deciding.request});
-        change(session, Step::entry,
-               "INSERT INTO main.subathon_review_entries VALUES(?,?,?,1,2,?,?,2,?,NULL,NULL)",
-               key + QList<QVariant>{cid, receipt, deciding.outcome});
-        change(session, Step::cursor,
-               QString("UPDATE main.subathon_review_work SET next_ordinal=2 WHERE ") +
-                   review_detail::key_where + " AND next_ordinal=1",
-               key);
+        deciding.patch(session, reached);
+        deciding.record(session, reached);
         session.commit();
         reached(Step::commit);
         return {};
@@ -657,7 +704,8 @@ void RulePorts::reached(TrialInputs::Step step, const SqliteWorkSession *session
 // One turn with up to three transactions. Each one is judged by the writer's report alone.
 RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &request,
                                                const SessionLookupRequest &proof,
-                                               rc::Reviewer *reviewer) {
+                                               rc::Reviewer *reviewer,
+                                               std::optional<rc::StoredDecision> *decision) {
     using enum rc::DecisionStatus;
     using Step = TrialInputs::Step;
     Attempted out{unavailable};
@@ -683,9 +731,11 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
         try {
             auto view = read(s);
             matched = view.status == PreviewStatus::ready;
-            if (view.status == PreviewStatus::inert)
+            if (view.status == PreviewStatus::inert) {
                 out.status = deciding.known.status;
-            else if (!matched) {
+                if (decision)
+                    *decision = deciding.known.stored;
+            } else if (!matched) {
                 out.status = refusal(view.status);
                 out.details = std::move(view.details);
             }
@@ -754,15 +804,31 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
     const auto work = run([&](const SqliteWorkSession &s) {
         if (check(s))
             reached(Step::prepared, &s);
-        // #1619 publishes the matched credit and its decision here.
-        settle(s);
+        if (!matched || !decision)
+            return settle(s);
+        // No handler from here on, as in decide_review.
+        const auto next = [](Step) {};
+        deciding.patch(s, next);
+        state_->host.publish_first(s, *deciding.credit, *deciding.actions);
+        deciding.record(s, next);
+        reached(Step::credited, &s);
+        s.commit();
+        reached(Step::published);
     });
+    if (matched)
+        state_->host.first_finished(*deciding.credit, work.transaction);
     out.work = {work.transaction, work.error};
     // Refused like a Resume: no facts, although the attempt is stored and gets its closure.
     if (!matched && (out.status == denied || out.status == unavailable))
         out.unit.clear();
     if (const auto status = state_->broken<rc::DecisionStatus>(work))
         return end(*status);
+    if (work.transaction == TransactionOutcome::committed) {
+        *decision = {request.subject,      request.intent, request.account.principal_ref,
+                     request.decision_ref, request.reason, std::move(deciding.effects)};
+        out.prepared = true;
+        return end(applied);
+    }
     if (work.transaction != TransactionOutcome::rolled_back)
         return unresolved();
     out.prepared = matched;

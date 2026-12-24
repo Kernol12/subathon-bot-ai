@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -386,7 +387,9 @@ class AuthorityPort {
     facts(const SqliteWorkSession &, std::string_view author, const core::PermissionRequest &) = 0;
 };
 
-// Result of preparing and discarding a reviewed first unit. No admission or attempt.
+// A prepared reviewed first unit. Unless first_finished() says otherwise, it ends as rolled back.
+struct FirstCredit;
+// Result of preparing a reviewed first unit. No admission or attempt.
 struct FirstTrial {
     enum class Result { unavailable, needs_resume, capacity, numeric, unsupported, prepared };
     Result result{Result::unavailable};
@@ -394,7 +397,8 @@ struct FirstTrial {
     std::string last_resume;
     std::vector<std::string> snapshots;
     core::RuleStagedPass pass;
-    std::uint32_t attempt{}; // Its number, "U" + this. Prepared only.
+    std::uint32_t attempt{};             // Its number, "U" + this. Prepared only.
+    std::shared_ptr<FirstCredit> credit; // Prepared with the caller's own attempt only.
 };
 // The verified first attempts of a receipt without a chain: U1 to U<count>, all closed except
 // possibly the last (#1611).
@@ -491,6 +495,11 @@ class RuleChainHost {
                      std::uint32_t own = 0) const;
     // Empty for a rooted, credited or stopped receipt and for rows outside the format.
     std::optional<FirstAttempts> first_attempts(const SqliteWorkSession &, const Arrival &) const;
+    // The rows of a prepared unit in the transaction of its trial, from the actions of that trial.
+    // The contribution is accepted. Any throw rolls the whole work back.
+    void publish_first(const SqliteWorkSession &, const FirstCredit &, ActionOwner &) const;
+    // Once, with the writer's report of that transaction. An unknown outcome finishes nothing.
+    void first_finished(FirstCredit &, TransactionOutcome);
     // Only after the acknowledged COMMIT of a reviewed attempt's closure. `closures` is the
     // chain's row count in that transaction. The decision is that of a Resume.
     void first_closed(const chain::ChainKey &, std::uint32_t closures,

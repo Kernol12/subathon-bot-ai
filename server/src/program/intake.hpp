@@ -135,8 +135,9 @@ class RulePorts final {
         // Consent that only the second check of an attempt meets.
         std::optional<reviewed_credit::Basis> recheck{};
     } extra_;
-    // An Accept without its publication, never a committed decision. Each stage keeps the writer's
-    // own report. Only tests ask for it.
+    // The three transactions of an Accept (#1611, #1619). Each stage keeps the writer's own report.
+    // Without `decision` nothing is published and the work always rolls back: only tests ask so.
+    // With it a match is credited, and it gets the stored decision of an applied or repeated.
     struct Attempted {
         struct Stage {
             TransactionOutcome transaction{};
@@ -151,7 +152,8 @@ class RulePorts final {
         Stage attempt{}, work{}, closure{};
     };
     Attempted attempt_review(const reviewed_credit::DecisionRequest &, const SessionLookupRequest &,
-                             reviewed_credit::Reviewer *);
+                             reviewed_credit::Reviewer *,
+                             std::optional<reviewed_credit::StoredDecision> *decision = nullptr);
     struct State;
     struct Deciding;
     // The one evaluation of preview, decision and both checks of an attempt on a borrowed session.
