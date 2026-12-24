@@ -227,10 +227,11 @@ resolve priority, stopping at the first applicable step:
 5. Sample clock once in the SAME execution scope. Unavailable/untrusted clock →
    unavailable. A trustworthy producer must stop authentication on unresolved
    discontinuity/rollback or recovery uncertainty; it must not certify an old
-   wall-clock value as current. now<authenticated or now<lifetime_started →
-   unavailable, without unsigned wrap or silently resetting timestamps.
+   wall-clock value as current. For trusted now<authenticated, including
+   now<lifetime_started, return fresh_authentication_required if require_fresh,
+   otherwise unavailable. Never wrap or reset timestamps.
 6. now>=expires → expired (expiry is exclusive). Otherwise fresh is EXACTLY
-   0<=now-authenticated<=300000ms. Use checked full-domain arithmetic: subtracting
+   0<=now-authenticated<300000ms. Use checked full-domain arithmetic: subtracting
    signed extremes must not overflow. If require_fresh and false →
    fresh_authentication_required. Otherwise project/check all five result references
    and return the owned resolved value. A result budget refusal is resource_limit.
@@ -342,12 +343,12 @@ derivations; no resolver executes here:
 
 | Variation | Exact outcome |
 | --- | --- |
-| now=301000, require_fresh=true | success/fresh=true (age300000) |
+| now=301000, require_fresh=true | fresh_authentication_required (age300000) |
 | now=301001, require_fresh=true | fresh_authentication_required |
 | now=301001, require_fresh=false | success/fresh=false |
 | now=86400999 | success, expires still future by1ms |
 | now=86401000 | expired |
-| now=999 | unavailable, never fresh from wrapped arithmetic |
+| now=999 | fresh_authentication_required if require_fresh, otherwise unavailable, never fresh from wrapped arithmetic |
 | missing lookup plus unavailable clock | missing, clock not called |
 | revoked row plus unavailable clock | revoked, clock not called |
 | row account_epoch=`f`, current=`e` | revoked |

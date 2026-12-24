@@ -10,6 +10,7 @@ Import [supplier v1](session-resolution-v1.md) §§2–4, blob `c5f5a6e71664042e
 `48e3375bda594a39cca126ba14153d47664f0cdd`, [transport v1](session-transport-v1.md), blob `2c33c2bbe9052455107c3056783d6bb605a5fef2`, and [physical
 account/session v1](sqlite-account-sessions-v1.md), blob `8dc7ba9fce0e40bcfa02897c6d88946849cbd1b1`, unchanged, including their independent reviews.
 Their current-scope, error priority, commit/publication, epoch, absolute lifetime and full-domain arithmetic obligations remain binding.
+#1082 supersedes only the imported session freshness rule.
 [ADR-0010](../decisions/0010-session-executable-prerequisites.md) allocated the clock work but chose no mechanism; this document makes the concrete
 proposal.
 
@@ -196,10 +197,11 @@ Offset/bracket arithmetic must likewise be exact, using checked normalized-pair 
 nanoseconds and signed differences must not be forced through int64. No new compiler extension, library or native-time representation is admitted by
 this document.
 
-Supplier/lifecycle continue to compare now against lifetime_started/authenticated before age subtraction; earlier time is unavailable. Ordered
-differences of any two i64 millisecond times fit U64, including 18446744073709551615. Freshness remains inclusive age<=300000; expiry exclusive
-now<expires. Positive U64 lifetime addition is mathematical start+duration with signed-range rejection, never saturation. Existing maximums,
-authentication instants, token-only rotation and owner-policy changes retain the exact unchanged supplier/lifecycle behavior.
+Compare trusted now with authentication before subtraction. Earlier now requires renewal for sensitive resolution and remains unavailable for
+ordinary resolution and lifecycle. Ordered differences of any two i64 millisecond times fit U64, including 18446744073709551615. Resolved freshness
+requires 0<=age<300000. Expiry remains exclusive now<expires. Positive U64 lifetime addition is mathematical start+duration with signed-range
+rejection, never saturation. Existing maximums, authentication instants, token-only rotation and owner-policy changes retain the exact unchanged
+supplier/lifecycle behavior.
 
 Sample at authoritative EXECUTION, after current source/epoch priority permits it, once per supplier resolution/issue stage as already specified. The
 fixed sample belongs only to that indivisible nonyielding work. Queue admission, a previous successful command or an open page supplies no sample for
@@ -268,7 +270,7 @@ values in the first rows are NANOSECONDS; source/lifecycle rows explicitly use M
 | SC20 | sec=-9223372036854776,nsec=192000000 versus191000000 | First final value=-9223372036854775808ms fits; second=-9223372036854775809 refuses conversion. Native ability is not asserted. |
 | SC21 | sec=9223372036854775,nsec=807999999 versus808000000 | First final value=9223372036854775807ms fits; second=9223372036854775808 refuses. |
 | SC22 | authenticated=started=-9223372036854775808ms, expiry9223372036854775807, simulated trusted now9223372036854775806 | Unexpired, age18446744073709551614, not fresh. now=expiry is expired; ordered full difference is18446744073709551615. |
-| SC23 | started/authenticated1000ms, expiry86401000; execution301000 versus301001ms, require_fresh | First age300000 fresh; second requires fresh authentication. Trusted now999 is unavailable under supplier; no unsigned wrap. |
+| SC23 | started/authenticated1000ms, expiry86401000; execution301000 versus301001ms, require_fresh | Both require fresh authentication. Trusted now999 also requires fresh authentication for this sensitive request. Never wrap. |
 | SC24 | Issue at1000ms normal/remembered | Expiry86401000/2592001000; clock outage/access/rotation never changes these stored maxima. |
 | SC25 | Execution1000ms commits normal exact completion; continuous healthy publication86400999 versus86401000ms | First can publish with remaining1ms; second suppresses committed bearer, no expiry extension. A long elapsed interval alone is not a step. |
 | SC26 | Healthy execution1000ms, publication unavailable or discontinuity | State stays committed, bearer/reply suppressed, unavailable. Execution sample cannot be reused. |

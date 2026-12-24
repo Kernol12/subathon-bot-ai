@@ -350,12 +350,38 @@ class SqliteReferenceAuthorityTests final : public QObject {
             Database d(false);
             d.work([&](const auto &s) {
                 SqliteReferenceAuthorityUnit u(s);
+                const auto image = [&] {
+                    auto rows = s.execute({"SELECT * FROM subathon_reference_authority_head", {}});
+                    rows.append(
+                        s.execute({"SELECT * FROM subathon_reference_authority_bindings", {}}));
+                    rows.append(s.execute({"SELECT * FROM subathon_reference_authority_events "
+                                           "ORDER BY revision",
+                                           {}}));
+                    return rows;
+                };
+                // Refuse the same call that succeeds next: sign-in age 300000, a trusted time
+                // before the sign-in, then a clock outage.
+                const auto refused = [&](const auto &step) {
+                    const auto before = image();
+                    for (const std::int64_t now : {301000, 999}) {
+                        d.clock.now = now;
+                        failed(step(), F::denied);
+                    }
+                    d.clock.now = 1000;
+                    d.clock.unavailable = true;
+                    failed(step(), F::unavailable);
+                    d.clock.unavailable = false;
+                    require(image() == before, "Refusals change no head, binding or event");
+                };
                 failed(u.bootstrap(actor(), d.clock), F::denied);
+                refused([&] { return u.bootstrap(actor('O'), d.clock); });
                 staged(u.bootstrap(actor('O'), d.clock), 1);
                 failed(u.bootstrap(actor('O'), d.clock), F::collision);
+                refused([&] { return u.enroll(actor(), d.clock, 1, binding(), "E"); });
                 staged(u.enroll(actor(), d.clock, 1, binding(), "E"), 2);
                 failure(u.resolve(request()), F::denied); // pending is no authority
                 failed(u.set_state(actor(), d.clock, 2, "K", S::authorized), F::denied);
+                refused([&] { return u.set_state(actor('O'), d.clock, 2, "K", S::authorized); });
                 staged(u.set_state(actor('O'), d.clock, 2, "K", S::authorized), 3);
                 exact(facts(u.resolve(request())));
             });
@@ -367,6 +393,7 @@ class SqliteReferenceAuthorityTests final : public QObject {
                             {QByteArray("I"), QByteArray("K"), encoded(std::uint64_t{3}), 1,
                              QByteArray("O"), QByteArray("sO"), QByteArray("v"), qlonglong{1000}}},
                 "Literal durable authentication provenance for BOTH lifecycle events");
+            require(registry_rows(o).size() == 4, "One head, one binding and two events remain");
         });
     }
     void authenticationFailures_data() {

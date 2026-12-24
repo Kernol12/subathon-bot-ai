@@ -377,5 +377,14 @@ class ProgramTests final : public QObject {
     }
 };
 } // namespace
-QTEST_GUILESS_MAIN(ProgramTests)
+
+// This suite's rows, then the rows of #1609 (backup_key_tests.cpp). Both parts run.
+int run_backup_key_tests(int argc, char **argv);
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    ProgramTests suite;
+    const int failed = QTest::qExec(&suite, argc, argv);
+    return failed + run_backup_key_tests(argc, argv);
+}
 #include "startup_tests.moc"

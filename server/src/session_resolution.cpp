@@ -215,9 +215,14 @@ AccountSessionResolution resolve_current_account_session(const SessionLookupRequ
 
         const auto clock_resolution = clock.sample_current();
         const auto *sample = std::get_if<SessionClockSample>(&clock_resolution);
-        if (!sample || sample->now_utc_ms < session.authenticated_utc_ms ||
-            sample->now_utc_ms < session.lifetime_started_utc_ms) {
+        if (!sample) {
             return SessionFailure::unavailable;
+        }
+        // Never later than the sign-in, the lifetime start needs no comparison of its own.
+        // Only a sensitive request asks for a new sign-in.
+        if (sample->now_utc_ms < session.authenticated_utc_ms) {
+            return require_fresh ? SessionFailure::fresh_authentication_required
+                                 : SessionFailure::unavailable;
         }
         if (sample->now_utc_ms >= session.expires_utc_ms) {
             return SessionFailure::expired;
@@ -226,7 +231,7 @@ AccountSessionResolution resolve_current_account_session(const SessionLookupRequ
         // nonnegative full-domain age, including INT64_MIN through INT64_MAX.
         const auto age = static_cast<std::uint64_t>(sample->now_utc_ms) -
                          static_cast<std::uint64_t>(session.authenticated_utc_ms);
-        const bool fresh = age <= 300000;
+        const bool fresh = age < 300000;
         if (require_fresh && !fresh) {
             return SessionFailure::fresh_authentication_required;
         }
