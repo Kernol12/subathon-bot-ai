@@ -953,7 +953,8 @@ on `main`, and it grants no other deletion.
 Follow the [merge and local-run rule](COORDINATION.md#ci-and-merges).
 Required PR CI credits only the tests it ran, including only the sampled
 cases. For a test left out of PR CI but included in full CI, credit comes
-first from a local pass on the head that merges, recorded in the PR with
+first from a local pass on the head that merges or on its
+[local join](COORDINATION.md#ci-and-merges) with `main`, recorded in the PR with
 command, commit and count, then from the next green full run on `main`.
 Name any such test the task adds or changes in the PR.
 
