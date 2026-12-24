@@ -5,8 +5,9 @@
 #include "rule_intake_p.hpp"
 #include <subathon/server/reviewed_credit.hpp>
 
-// #1610. The stored record of reviewed-credit revision 2: pure #197 codecs and one bounded
-// reader. Everything here throws on data that the format does not allow and repairs nothing.
+// #1610, #1611. The requests and the stored record of reviewed_credit.hpp: pure #197 codecs and
+// one bounded reader. Everything here throws on data that the format does not allow and repairs
+// nothing. Only a Reject is stored until #1619.
 namespace subathon::server::reviewed_credit {
 namespace rd = review_detail;
 
@@ -17,14 +18,27 @@ inline QList<QVariant> record_args(const DecisionRequest &q) {
     return rd::key_args(q.account, record_key(q));
 }
 
-// SRW1. The canonical bytes of a whole Reject request, also its equality.
+// One text of an Accept or a Resume, before it is copied. The shared codec keeps a character
+// that is cut off at the end (#1614), so the stateless decoder checks these texts itself.
+inline bool complete(std::string_view text, std::size_t limit = 4096) {
+    if (text.empty() || text.size() > limit)
+        return false;
+    QStringDecoder decode(QStringDecoder::Utf8, QStringDecoder::Flag::Stateless);
+    (void)QString(decode(QByteArrayView(text.data(), qsizetype(text.size()))));
+    return !decode.hasError();
+}
+inline bool complete(const ApplicationPrincipalBinding &who) {
+    return complete(who.installation_ref) && complete(who.principal_ref);
+}
+
+// SRW1. The canonical bytes of a whole request, also its equality.
 inline QByteArray request_document(const DecisionRequest &q) {
     rd::require(!q.work_ref.empty() && q.account.kind == ApplicationPrincipalKind::account &&
-                q.intent == Intent::reject);
+                (q.intent == Intent::accept || q.intent == Intent::reject));
     ReviewCommand command{record_key(q), q.account, q.account.principal_ref, {}};
     auto &entry = command.entries.emplace_back();
     entry.intent.selector = {q.subject.cid, q.subject.receipt};
-    entry.intent.verb = ReviewVerb::reject;
+    entry.intent.verb = q.intent == Intent::accept ? ReviewVerb::accept : ReviewVerb::reject;
     entry.basis =
         "SRP1" + QByteArray(reinterpret_cast<const char *>(q.basis.data()), q.basis.size());
     entry.decision_ref = q.decision_ref;

@@ -10,6 +10,13 @@ struct ReviewFixture {
     static auto &facts(RulePorts &ports) { return ports.extra_; }
     using Proposal = RulePorts::TrialInputs::Proposal;
     using Step = RulePorts::TrialInputs::Step;
+    using Attempted = RulePorts::Attempted;
+    using Stage = Attempted::Stage;
+    static Attempted attempt(RulePorts &ports, const reviewed_credit::DecisionRequest &request,
+                             const SessionLookupRequest &proof,
+                             reviewed_credit::Reviewer *reviewer) {
+        return ports.attempt_review(request, proof, reviewer);
+    }
 };
 } // namespace subathon::server::program
 
@@ -65,6 +72,8 @@ struct Review : rc::Reviewer {
     bool absent{}, sawAmounts{};
     bool unstable{};                          // another authority revision at every check
     std::optional<rc::StoredDecision> judged; // the last stored record put to this reviewer
+    std::optional<rc::AttemptFacts> attempt;  // the last attempt put to this reviewer
+    std::size_t resumeChecks{};               // how many of the checks used the Resume permission
     explicit Review(Credit &store) : c(store) {}
     rc::Decision check(const SqliteWorkSession &s, rc::Check step,
                        const ApplicationPrincipalBinding &who, const SessionLookupRequest &proof,
@@ -99,6 +108,21 @@ struct Review : rc::Reviewer {
                     !s.execute({"SELECT 1", {}}).empty(),
                 "current reviewer of a stored record");
         judged = record;
+        return answer(step);
+    }
+    rc::Decision check_resume(const SqliteWorkSession &s, rc::Check step,
+                              const ApplicationPrincipalBinding &who,
+                              const SessionLookupRequest &proof,
+                              const rc::AttemptFacts *facts) override {
+        checks.push_back(step);
+        ++resumeChecks;
+        require((step == rc::Check::admission) == !facts &&
+                    who.principal_ref == q.account.principal_ref &&
+                    proof.digest == StartRig::lookup(who.principal_ref.front()).digest &&
+                    !s.execute({"SELECT 1", {}}).empty(),
+                "current reviewer of an attempt");
+        if (facts)
+            attempt = *facts;
         return answer(step);
     }
     rc::Decision answer(rc::Check step) const {

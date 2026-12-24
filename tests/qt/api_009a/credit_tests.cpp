@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "credit_fixture.hpp"
+#include "reviewed_attempt_cases.hpp"
 #include "reviewed_credit_cases.hpp"
 #include "reviewed_decision_cases.hpp"
 
@@ -296,6 +297,15 @@ class CreditTests final : public QObject {
     void reviewedDecision() {
         QFETCH(int, index);
         row(decision::rows[index].run);
+    }
+    void reviewedAttempt_data() {
+        QTest::addColumn<int>("index");
+        for (int i = 0; i < int(attempt::rows.size()); ++i)
+            QTest::newRow(attempt::rows[i].name.c_str()) << i;
+    }
+    void reviewedAttempt() {
+        QFETCH(int, index);
+        row(attempt::rows[index].run);
     }
     void C11c_debt_first() { debtCase(false); }
     void reviewedGraceDebt() { debtCase(true); }
