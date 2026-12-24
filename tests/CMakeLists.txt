@@ -184,9 +184,10 @@ endif()
 
 if(SUBATHON_BUILD_CREDENTIAL_RECORD_TESTS)
     add_executable(server_credential_record_acceptance
-        acceptance/credential_record_tests.cpp support/credential_native_controls.cpp)
+        acceptance/backup_envelope_tests.cpp acceptance/credential_record_tests.cpp
+        support/credential_native_controls.cpp)
     target_link_libraries(server_credential_record_acceptance PRIVATE
-        subathon_credential_record Sodium::Sodium GTest::gtest_main)
+        subathon_backup_envelope subathon_credential_record Sodium::Sodium GTest::gtest_main)
     subathon_target_options(server_credential_record_acceptance)
     foreach(symbol IN ITEMS sodium_init randombytes_buf sodium_malloc sodium_mlock sodium_free)
         target_link_options(server_credential_record_acceptance PRIVATE "LINKER:--wrap=${symbol}")
