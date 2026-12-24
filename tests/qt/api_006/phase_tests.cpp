@@ -231,6 +231,41 @@ class Api006PhaseTests final : public QObject {
         });
     }
 
+    // #1079 (advisor decision 1079.4): the receipt phase gets the slot of a bound page without the
+    // page's evidence. A new history receipt without a verified activity is then unproved and
+    // writes nothing, whatever its proof bytes: only the page itself carries the proof.
+    void historyReceiptWithoutPageEvidenceIsUnproved_data() {
+        QTest::addColumn<QByteArray>("bytes");
+        QTest::newRow("empty") << QByteArray();
+        QTest::newRow("nonempty") << QByteArray("history-partition");
+    }
+
+    void historyReceiptWithoutPageEvidenceIsUnproved() {
+        QFETCH(QByteArray, bytes);
+        check([&] {
+            Fixture f(true);
+            auto input = item("H");
+            input.activity.reset();
+            input.disjointness_proof = bytes;
+            const auto before = storage::protected_data(f.store.db);
+            const auto intake_before = storage::fenced_history(f.store.db);
+            const auto cursors = f.cursors();
+            require(f.store.db.rows("SELECT item_count,committed_prefix,outcome FROM "
+                                    "main.subathon_intake_pages") == SqlRows{{1, 0, 0}},
+                    "The page is bound and has no committed item");
+            const auto reply = f.phase("H", P::receipt, input, intake::PageSlot{"O", 1, 1});
+            const auto result =
+                Fixture::result(reply, S::unproved, "A slot without its page evidence is unproved");
+            storage::finance::normal(reply.work);
+            require(!result.attempt && !result.contribution &&
+                        storage::protected_data(f.store.db) == before &&
+                        storage::fenced_history(f.store.db) == intake_before &&
+                        f.cursors() == cursors,
+                    "The refusal leaves receipts, intake entries, page and cursors unchanged");
+            f.no_award();
+        });
+    }
+
     void mirrorCannotSupplyAwardSubject_data() {
         QTest::addColumn<bool>("application");
         QTest::newRow("capture") << false;
