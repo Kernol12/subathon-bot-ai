@@ -499,7 +499,11 @@ class RuleChainHost {
     // The contribution is accepted. Any throw rolls the whole work back.
     void publish_first(const SqliteWorkSession &, const FirstCredit &, ActionOwner &) const;
     // Once, with the writer's report of that transaction. An unknown outcome finishes nothing.
-    void first_finished(FirstCredit &, TransactionOutcome);
+    // True only for a finished unit. A committed one that cannot finish stops the host.
+    [[nodiscard]] bool first_finished(FirstCredit &, TransactionOutcome);
+    // load() in the caller's transaction, as if no other chain were open.
+    [[nodiscard]] ChainRefusal stored_answer(const SqliteWorkSession &,
+                                             const chain::ChainKey &) const;
     // Only after the acknowledged COMMIT of a reviewed attempt's closure. `closures` is the
     // chain's row count in that transaction. The decision is that of a Resume.
     void first_closed(const chain::ChainKey &, std::uint32_t closures,

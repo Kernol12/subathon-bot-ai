@@ -411,12 +411,19 @@ struct RulePorts::Deciding {
     std::shared_ptr<ServerFileRuleActions> actions{};
     std::vector<ApplicationEffect> effects{};
 
-    // Reauthorize a stored decision under its own facts, then compare the request.
-    bool find(const SqliteWorkSession &s, const SessionLookupRequest &proof, rc::Reviewer &reviewer,
+    // Reauthorize a stored decision under its own facts, then compare the request. The rule host
+    // replays the chain of an Applied first.
+    bool find(const SqliteWorkSession &s, const rs::RuleChainHost &host,
+              const SessionLookupRequest &proof, rc::Reviewer &reviewer,
               const std::string &revision) {
         const auto record = rc::find_record(s, asked);
         if (!record)
             return false;
+        const auto &first = record->decision;
+        review_detail::require(first.intent == rc::Intent::reject ||
+                               host.stored_answer(s, {asked.account.installation_ref,
+                                                      rule_intake::root(first.subject.receipt)}) ==
+                                   rs::ChainRefusal::none);
         known.status = rc::DecisionStatus::unavailable;
         for (auto check : {rc::Check::authorize, rc::Check::disclose}) {
             const auto decision =
@@ -505,7 +512,7 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         if (admission.access != rc::Access::permit || admission.revision.empty() ||
             admission.revision.size() > 4096)
             return {unavailable};
-        if (deciding && deciding->find(s, proof, *reviewer, admission.revision))
+        if (deciding && deciding->find(s, state_->host, proof, *reviewer, admission.revision))
             return {};
         const auto [cid, id] = request.subject;
         const auto source = state_->arrivals.reviewed(s, who.installation_ref, cid, id);
@@ -815,10 +822,12 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
         s.commit();
         reached(Step::published);
     });
+    bool ended = false; // As the committed unit of the rule host.
     if (matched) {
-        if (work.transaction == TransactionOutcome::committed && work.error == WorkError::none)
-            (void)alive(Step::finishing);
-        state_->host.first_finished(*deciding.credit, work.transaction);
+        const bool normal =
+            work.transaction == TransactionOutcome::committed && work.error == WorkError::none;
+        const bool reported = !normal || alive(Step::finishing);
+        ended = state_->host.first_finished(*deciding.credit, work.transaction) && reported;
     }
     out.work = {work.transaction, work.error};
     // Refused like a Resume: no facts, although the attempt is stored and gets its closure.
@@ -827,6 +836,10 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
     if (const auto status = state_->broken<rc::DecisionStatus>(work))
         return end(*status);
     if (work.transaction == TransactionOutcome::committed) {
+        if (!ended) { // Credited, but the rule host cannot go on.
+            state_->stopped = true;
+            return end(committed_unavailable);
+        }
         *decision = {request.subject,      request.intent, request.account.principal_ref,
                      request.decision_ref, request.reason, std::move(deciding.effects)};
         out.prepared = true;

@@ -131,13 +131,15 @@ inline bool matches(const rule_chain_state::codec::PassDocument &document,
 
 // The stored effects of an Applied, after its whole history: contribution, custody, original plan,
 // root, capture, event, attempts, unit, claim, operation, chain plan, audit and pass. The bundle
-// store may end the transaction on a contradiction.
+// store may end the transaction on a contradiction. The query also bounds every document of the
+// chain, because the caller then lets the rule host replay it (stored_answer).
 inline std::vector<ApplicationEffect> credited(const SqliteWorkSession &s, const DecisionRequest &q,
                                                const ApplicationOperationKey &link,
                                                const QByteArray &stored) {
     const auto id = q.subject.receipt;
     const auto &installation = q.account.installation_ref;
     const auto root = rule_intake::root(id);
+    const rule_chain_state::ChainStoreLimits limits;
     const auto rows = s.execute(
         {"SELECT CASE WHEN length(u.unit_ref)<=11 THEN u.unit_ref END,"
          "(SELECT count(*) FROM main.subathon_rule_chain_attempts x "
@@ -160,6 +162,8 @@ inline std::vector<ApplicationEffect> credited(const SqliteWorkSession &s, const
          "JOIN main.subathon_rule_chain_events n USING(installation_ref,root_ref) "
          "JOIN main.subathon_rule_chain_captures k ON k.installation_ref=n.installation_ref "
          "AND k.root_ref=n.root_ref AND k.capture_ref=n.capture_ref "
+         "JOIN main.subathon_rule_chain_configurations g "
+         "ON g.installation_ref=k.installation_ref AND g.configuration_ref=k.configuration_ref "
          "JOIN main.subathon_rule_chain_units u USING(installation_ref,root_ref,unit_ref) "
          "JOIN main.subathon_rule_chain_attempts a USING(installation_ref,root_ref,unit_ref) "
          "WHERE c.contribution_id=? AND c.original_receipt_id=? AND c.review=2 "
@@ -168,20 +172,30 @@ inline std::vector<ApplicationEffect> credited(const SqliteWorkSession &s, const
          "AND n.depth=0 AND n.parent_ref IS NULL AND n.cause_kind IS NULL "
          "AND n.receipt_id=r.receipt_id AND k.capture_ref=? AND u.sequence=0 AND u.purpose=0 "
          "AND u.anchor_ref=h.root_ref AND u.receipt_id=r.receipt_id AND u.pass_format=? "
-         "AND a.purpose=0 AND a.anchor_ref=h.root_ref AND a.receipt_id=r.receipt_id "
-         "AND a.normalized_occurrence_ref=h.root_ref AND NOT EXISTS(SELECT 1 FROM "
-         "main.subathon_rule_chain_closures x WHERE x.installation_ref=h.installation_ref "
+         "AND typeof(k.document)='blob' AND length(k.document)<=? "
+         "AND typeof(g.document)='blob' AND length(g.document)<=? "
+         "AND (SELECT count(*) FROM main.subathon_rule_chain_captures x "
+         "WHERE x.installation_ref=h.installation_ref AND x.root_ref=h.root_ref)=1 "
+         "AND (SELECT count(*) FROM main.subathon_rule_chain_units x "
+         "WHERE x.installation_ref=h.installation_ref AND x.root_ref=h.root_ref)=1 "
+         "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_attempts x "
+         "WHERE x.installation_ref=h.installation_ref AND x.root_ref=h.root_ref "
+         "AND (x.purpose IS NOT 0 OR x.anchor_ref IS NOT h.root_ref OR x.receipt_id IS NOT "
+         "r.receipt_id OR x.normalized_occurrence_ref IS NOT h.root_ref)) "
+         "AND NOT EXISTS(SELECT 1 FROM main.subathon_rule_chain_closures x WHERE "
+         "x.installation_ref=h.installation_ref "
          "AND x.root_ref=h.root_ref AND x.unit_ref=u.unit_ref) AND (SELECT count(*) FROM "
          "main.subathon_rule_chain_events x WHERE x.installation_ref=h.installation_ref "
          "AND x.root_ref=h.root_ref)=1 AND (SELECT count(*) FROM main.subathon_app_operations o "
          "WHERE o.operation_kind=0 AND o.receipt_id=r.receipt_id)=1 AND (SELECT count(*) FROM "
          "main.subathon_app_claims m WHERE (m.subject_kind,m.subject_id) IN "
          "(VALUES(0,c.contribution_id),(1,c.original_receipt_id)))=1 LIMIT 2",
-         {qint64(rule_chain_state::ChainStoreLimits{}.pass_bytes), rd::bytes(root),
+         {qint64(limits.pass_bytes), rd::bytes(root),
           rd::bytes("rule-chain.admission:" + std::to_string(id.value)),
           rd::id(q.subject.cid.value), rd::id(id.value), rd::bytes(installation),
           rd::bytes(rule_intake::plan(id)), QByteArray("C:root"),
-          qint64(rule_chain_state::codec::pass_format)}});
+          qint64(rule_chain_state::codec::pass_format), qint64(limits.capture_bytes),
+          qint64(limits.configuration_bytes)}});
     rd::require(rows.size() == 1 && !rows[0][3].isNull());
     const auto unit = "U" + std::to_string(rows[0][1].toLongLong());
     using connector_intake::owner::Credit;

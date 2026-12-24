@@ -894,14 +894,19 @@ ChainRefusal RuleChainHost::advance(SuccessorCatalogPort &port) {
 namespace {
 // §4 Reads for one chain's rows, as load() answers: the select refusal (resource_limit or
 // history_unavailable), capacity_hold or history_unavailable when the core will not open it, or
-// none. Review() lists a chain the host has not opened with this answer ([81]).
-ChainRefusal load_answer(host::HostState &st, const store::StoredChain &stored) {
+// none. Review() lists a chain the host has not opened with this answer ([81]). `alone` leaves the
+// other open chains out of the capacity.
+ChainRefusal load_answer(host::HostState &st, const store::StoredChain &stored,
+                         bool alone = false) {
     auto selected = select_chain(stored, st.limits);
     if (const auto *refused = std::get_if<ChainRefusal>(&selected))
         return *refused;
     auto &chosen = std::get<Selected>(selected);
-    const auto opened = chain::open_chain(chosen.history.root, st.limits.profile, chosen.history,
-                                          owner_view(st, chosen.captures));
+    auto owner = owner_view(st, chosen.captures);
+    if (alone)
+        owner.other_usage = [](const chain::ChainKey &) { return chain::CapacityUse{}; };
+    const auto opened =
+        chain::open_chain(chosen.history.root, st.limits.profile, chosen.history, std::move(owner));
     if (const auto *open = std::get_if<chain::OpenRefusal>(&opened))
         return *open == chain::OpenRefusal::capacity_hold ? ChainRefusal::capacity_hold
                                                           : ChainRefusal::history_unavailable;
@@ -1126,7 +1131,8 @@ std::shared_ptr<LoadedCapture> in_force_capture(host::HostState &st, const Sqlit
     return capture;
 }
 
-// One evaluator through prepare_unit. Only the live caller publishes its result.
+// One evaluator through prepare_unit. A live turn publishes its result itself, an Accept through
+// publish_first().
 void evaluate_event(host::HostState &st, const SqliteWorkSession &s, OpenChain &oc,
                     const chain::EventBinding &anchor, chain::Unit &unit, ActionOwner &actions,
                     std::optional<chain::UnitResult> &prepared,
@@ -1864,18 +1870,25 @@ void RuleChainHost::publish_first(const SqliteWorkSession &s, const FirstCredit 
                std::get<chain::Publication>(*credit.prepared));
 }
 
-void RuleChainHost::first_finished(FirstCredit &credit, TransactionOutcome outcome) {
+ChainRefusal RuleChainHost::stored_answer(const SqliteWorkSession &s,
+                                          const chain::ChainKey &key) const {
+    return load_answer(*state_, store::read_chain(s, key), true);
+}
+
+bool RuleChainHost::first_finished(FirstCredit &credit, TransactionOutcome outcome) {
     if (outcome == TransactionOutcome::outcome_unknown)
         credit.unit.reset();
     if (outcome != TransactionOutcome::committed)
-        return;
+        return false;
     // As after a live COMMIT (run_unit): a chain that cannot finish stops the host.
     try {
         const auto done = credit.finish(core::RuleCompletion::committed);
-        state_->stopped |= !std::holds_alternative<chain::Publication>(done);
+        if (std::holds_alternative<chain::Publication>(done))
+            return true;
     } catch (...) {
-        state_->stopped = true;
     }
+    state_->stopped = true;
+    return false;
 }
 
 FirstTrial RuleChainHost::trial(const SqliteWorkSession &s, const Arrival &arrival,
