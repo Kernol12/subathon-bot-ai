@@ -448,12 +448,12 @@ struct Generic {
                    std::ranges::find(item.offers, rs::Offer::resume) != item.offers.end();
         });
     }
-    rs::ChainRefusal resume(std::uint64_t receipt = 1) {
+    rs::ChainRefusal resume(std::uint64_t receipt = 1, const std::string &unit = "U1") {
         return host.resume({{},
                             core::ReceiptId{receipt},
                             rs::HoldReason::first_unit,
                             {rs::Offer::resume},
-                            "U1",
+                            unit,
                             {},
                             {},
                             rs::ChainRefusal::none},
@@ -489,6 +489,38 @@ inline void genericLive() {
                 SqlRows{{QByteArray("U1"), 1, QByteArray("g1"), -1},
                         {QByteArray("U2"), -1, QByteArray(""), 0}},
             "one fresh live pass");
+}
+
+// Damaged: the attempts under the root of held receipt 1 also name live receipt 2 (R1611-8). U2 is
+// open and names `open`, the closed U1 names the other one. Neither may be offered or closed.
+inline void mixed(int open) {
+    Try x;
+    x.c.manual(false);
+    x.lane->ready(2);
+    orphan(x.c);
+    orphan(x.c, 2);
+    x.r.change("UPDATE " + attempts + " SET receipt_id=X'0000000000000002' WHERE unit_ref=X'" +
+               (open == 2 ? "5532" : "5531") + "'");
+    x.r.change("INSERT INTO " + closures +
+               " SELECT installation_ref,root_ref,unit_ref,0,NULL FROM " + attempts +
+               " WHERE unit_ref=X'5531'");
+    const auto image = x.c.r.image();
+    Generic g(x.c);
+    const auto held = g.host.review().value();
+    require(std::ranges::all_of(held, [](const auto &item) { return item.offers.empty(); }),
+            "no offer for a mixed history");
+    require(std::ranges::any_of(held,
+                                [](const auto &item) {
+                                    return item.reason == rs::HoldReason::history_unavailable &&
+                                           !item.chain;
+                                }),
+            "the damage is listed");
+    require(g.resume(open, "U2") == rs::ChainRefusal::not_offered && x.c.r.image() == image,
+            "an item built by hand closes nothing");
+    if (open == 2) // Its open attempt still blocks the live event.
+        require(g.host.step().outcome == Outcome::idle && x.c.r.image() == image, "no live credit");
+    x.r.q.previous.reset();
+    x.r.expect(S::unavailable);
 }
 
 // Many stored events (R1611-1, R1611-2), always with the real limits of one work: 4096 statements
@@ -807,6 +839,10 @@ inline const std::vector<Row> rows = [] {
     });
     row("R_generic_reviewed", genericReviewed);
     row("R_generic_live", genericLive);
+    row("R_mixed", [] {
+        mixed(2);
+        mixed(1);
+    });
     row("R_many_live", crowdedLive);
     row("R_many_held", [] {
         crowdedRestart(1, 410, [](const SqliteWorkSession &s) {
