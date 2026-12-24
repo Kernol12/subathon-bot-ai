@@ -365,7 +365,7 @@ std::variant<Saved, Refusal> save_state(const SqliteWorkSession &session,
          "ON CONFLICT(installation_ref) DO UPDATE SET document=excluded.document WHERE document=?",
          {installation, bytes, stored ? stored->first : QByteArray()}});
     if (session.execute({"SELECT changes()", {}}).front().front().toLongLong() != 1)
-        throw SqliteWorkFailure(WorkError::sql_failure);
+        detail::CatalogWriterAccess::refuse_closure(session);
     return Saved::staged;
 } catch (Refusal refusal) {
     return refusal;
