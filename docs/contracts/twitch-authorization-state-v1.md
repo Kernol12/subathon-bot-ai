@@ -98,7 +98,8 @@ never read as a missing slot: the affected roles stay `uncertain`, and the load 
 - A grant attempt records the binding of its `begin_authorization`.
 - In the unit, `resolve_current_account_session` resolves exactly that digest (with `require_fresh` for configure,
   l.347, l.353). Its `session_ref` and account must equal the binding's, and the §10 resolver must allow the
-  operation and role for that account.
+  operation and role for that account. Until #961 adds the permission keys, that resolver permits only the
+  current enrolled owner over HTTP (`http-api-twitch-setup-v1.md`).
 - Any failure is `denied`. Another active session of the same account never substitutes, even when that session is
   authorized.
 - The thread pre-check (`AuthorityPort::current`, same binding) only avoids needless I/O.

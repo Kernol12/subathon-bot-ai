@@ -1,9 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "milestone_read.hpp"
 #include "public_reply.hpp"
+#include "setup_status.hpp"
 
 #include <algorithm>
 #include <new>
+
+namespace subathon::server::program::setup {
+milestone::Access owner(const StoredPermissionGraph *graph, std::string_view account) {
+    using milestone::Access;
+    if (!graph || !graph->owner.account ||
+        graph->owner.state != core::PermissionOwnerState::present)
+        return Access::unavailable;
+    return *graph->owner.account == account ? Access::permit : Access::denied;
+}
+} // namespace subathon::server::program::setup
 
 namespace subathon::server::program::milestone {
 namespace {

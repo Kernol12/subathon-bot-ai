@@ -19,7 +19,7 @@ if(SUBATHON_BUILD_API_009A_4_TESTS)
             OR NOT TARGET subathon_keyed_recovery_store)
         message(FATAL_ERROR "API-009a-4 needs the program intake owners (sqlite-reference-capture-debug)")
     endif()
-    foreach(part twitch credit progress refund recovery)
+    foreach(part twitch credit accept progress refund recovery)
         set(target server_api_009a_4_${part})
         subathon_add_qt_suite(${target}
             NAME api-009a-4-${part} SOURCES ${part}_tests.cpp
