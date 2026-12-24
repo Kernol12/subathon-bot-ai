@@ -219,10 +219,10 @@ struct Try : Rig {
                     found[0].chain->root == "rule-intake:1",
                 "one audited decision");
     }
-    void closed() {
+    void closed(const std::string &unit = "U1") {
         auto kept = tables();
         const auto n = r.changes();
-        const auto a = resume(RS::resumed);
+        const auto a = resume(RS::resumed, unit);
         auto after = tables();
         after[closures] = kept[closures];
         require(after == kept && r.changes() == n + 1 && a.transaction == Tx::committed &&
@@ -448,9 +448,9 @@ struct Generic {
                    std::ranges::find(item.offers, rs::Offer::resume) != item.offers.end();
         });
     }
-    rs::ChainRefusal resume() {
+    rs::ChainRefusal resume(std::uint64_t receipt = 1) {
         return host.resume({{},
-                            core::ReceiptId{1},
+                            core::ReceiptId{receipt},
                             rs::HoldReason::first_unit,
                             {rs::Offer::resume},
                             "U1",
@@ -489,6 +489,141 @@ inline void genericLive() {
                 SqlRows{{QByteArray("U1"), 1, QByteArray("g1"), -1},
                         {QByteArray("U2"), -1, QByteArray(""), 0}},
             "one fresh live pass");
+}
+
+// Many stored events (R1611-1, R1611-2), always with the real limits of one work: 4096 statements
+// and 8192 result rows. The rows are prepared while no server runs.
+using Table = std::pair<QString, QString>; // with the column that finds the row to copy
+inline const std::vector<Table> custody{{"subathon_retained_contexts", "reference"},
+                                        {"subathon_receipts", "receipt_id"},
+                                        {"subathon_receipt_attempts", "receipt_id"},
+                                        {"subathon_contributions", "original_receipt_id"},
+                                        {"subathon_intake_entries", "receipt_id"},
+                                        {"subathon_rule_intake", "receipt_id"},
+                                        {attempts, "receipt_id"}};
+inline const std::vector<Table> credited{{"subathon_app_states", "token"},
+                                         {"subathon_app_operations", "receipt_id"},
+                                         {"subathon_rule_chain_roots", "root_ref"},
+                                         {"subathon_rule_chain_captures", "root_ref"},
+                                         {"subathon_rule_chain_events", "receipt_id"},
+                                         {"subathon_rule_chain_units", "receipt_id"}};
+// Copies the rows of receipt `of` as the receipts `first` to `last`, with every row that a foreign
+// key needs. Only the values that name the event change.
+inline void copies(const SqliteWorkSession &s, int of, int first, int last,
+                   const std::vector<Table> &from) {
+    const QString number = "unhex(printf('%016x',k.n))", own = "CAST('copy-'||k.n AS BLOB)",
+                  root = "CAST('rule-intake:'||k.n AS BLOB)",
+                  arrival = "CAST('rule-intake:'||k.n||'/arrival' AS BLOB)";
+    const std::map<QString, QString> named{
+        {"receipt_id", number},
+        {"original_receipt_id", number},
+        {"contribution_id", number},
+        {"reference", arrival},
+        {"opaque_id", own},
+        {"intake_ref", own},
+        {"operation_ref", own},
+        {"token", own},
+        {"after_token", own},
+        {"root_ref", root},
+        {"event_ref", root},
+        {"anchor_ref", root},
+        {"normalized_occurrence_ref", root},
+        {"admission_ref", "CAST('rule-chain.admission:'||k.n AS BLOB)"}};
+    for (const auto &[table, key] : from) {
+        QStringList columns;
+        for (const auto &row :
+             s.execute({"SELECT name FROM pragma_table_info('" + table + "') ORDER BY cid", {}})) {
+            const auto name = row[0].toString(), column = "t." + name;
+            const auto found = named.find(name);
+            if (table == "subathon_rule_intake" && name == "capture_ref")
+                columns += arrival;
+            else if (found == named.end())
+                columns += column;
+            else
+                columns += "CASE WHEN " + column + " IS NOT NULL THEN " + found->second + " END";
+        }
+        auto original = named.at(key);
+        original.replace("k.n", QString::number(of));
+        if (key == "token")
+            original = QString("(SELECT after_token FROM subathon_app_operations WHERE "
+                               "receipt_id=unhex(printf('%016x',%1)))")
+                           .arg(of);
+        (void)s.execute({"INSERT INTO " + table +
+                             " WITH RECURSIVE k(n) AS (VALUES(?) UNION ALL SELECT n+1 FROM k "
+                             "WHERE n<?) SELECT " +
+                             columns.join(',') + " FROM " + table + " t,k WHERE t." + key + "=" +
+                             original,
+                         {first, last}});
+    }
+}
+// 300 credited events and 39 live ones with an open first attempt. The last of these is also the
+// last root, so its Resume meets every other one first.
+inline void crowdedLive() {
+    Credit c;
+    {
+        Cheer lane(c, true);
+        lane.ready();
+        require(c.enter().status == rs::ChainRefusal::none && c.turn(Outcome::committed),
+                "one real credit");
+        lane.ready(2);
+    }
+    orphan(c, 1, 2);
+    c.rules.reset();
+    c.r.stop();
+    seed::commit(c.r.db, [](auto &s) {
+        copies(s, 1, 1000, 1298, custody);
+        copies(s, 1, 1000, 1298, credited);
+        copies(s, 2, 9001, 9038, custody);
+    });
+    require(c.r.count("subathon_rule_chain_roots") == 300 && c.r.count(attempts) == 339 &&
+                c.r.inspect("SELECT phase,count(*) FROM subathon_rule_intake GROUP BY phase") ==
+                    SqlRows{{2, 39}, {4, 300}} &&
+                !c.r.count(closures),
+            "300 credited and 39 open live events");
+    c.launch();
+    Generic g(c);
+    qint64 before{}, after{};
+    c.work([&](auto &s) { before = changes(s); });
+    const auto refusal = g.resume(9038);
+    require(refusal == rs::ChainRefusal::none,
+            QString("live Resume beside many events: refusal %1").arg(int(refusal)));
+    c.work([&](auto &s) { after = changes(s); });
+    require(
+        after == before + 1 &&
+            c.r.inspect("SELECT root_ref,unit_ref,kind,decision_ref FROM " + closures) ==
+                SqlRows{{QByteArray("rule-intake:9038"), QByteArray("U1"), 1, QByteArray("g1")}},
+        "exactly one closure and no other change");
+}
+// Held contribution 1 has an open attempt `unit` beside `fill`. A restart must still reach it.
+inline void crowdedRestart(int unit, int all,
+                           const std::function<void(const SqliteWorkSession &)> &fill) {
+    Try x;
+    orphan(x.c, unit);
+    x.lane.reset();
+    x.c.rules.reset();
+    x.c.r.stop();
+    seed::commit(x.c.r.db, fill);
+    require(x.c.r.count(attempts) == all && x.c.r.count(closures) == all - 1 &&
+                !x.c.r.count("subathon_rule_chain_roots"),
+            "one open attempt beside the closed ones");
+    x.c.launch();
+    x.enter();
+    x.visible();
+    const auto held = std::get<RuleReview>(x.c.rules->review()).held;
+    require(held && std::ranges::none_of(*held,
+                                         [](const rs::HeldItem &item) {
+                                             return std::ranges::find(item.offers,
+                                                                      rs::Offer::resume) !=
+                                                    item.offers.end();
+                                         }),
+            "a readable general list without a Resume");
+    const auto open = "U" + std::to_string(unit);
+    x.closed(open);
+    require(x.c.r.inspect("SELECT root_ref,unit_ref,decision_ref FROM " + closures +
+                          " WHERE kind<>0") ==
+                SqlRows{{QByteArray("rule-intake:1"), QByteArray::fromStdString(open),
+                         QByteArray("r1")}},
+            "closed exactly this attempt");
 }
 
 // X. Nothing is read for an input that breaks a limit or ends inside a character.
@@ -673,6 +808,31 @@ inline const std::vector<Row> rows = [] {
     });
     row("R_generic_reviewed", genericReviewed);
     row("R_generic_live", genericLive);
+    row("R_many_live", crowdedLive);
+    row("R_many_held", [] {
+        crowdedRestart(1, 410, [](const SqliteWorkSession &s) {
+            copies(s, 1, 2, 410, custody);
+            (void)s.execute({"INSERT INTO " + closures +
+                                 " SELECT installation_ref,root_ref,unit_ref,0,NULL FROM " +
+                                 attempts + " WHERE root_ref<>CAST('rule-intake:1' AS BLOB)",
+                             {}});
+        });
+    });
+    row("R_long_history", [] {
+        crowdedRestart(4097, 4097, [](const SqliteWorkSession &s) {
+            (void)s.execute({"INSERT INTO " + attempts +
+                                 " WITH RECURSIVE k(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM k "
+                                 "WHERE n<4096) SELECT installation_ref,root_ref,"
+                                 "CAST('U'||k.n AS BLOB),purpose,anchor_ref,receipt_id,"
+                                 "normalized_occurrence_ref FROM " +
+                                 attempts + ",k",
+                             {}});
+            (void)s.execute({"INSERT INTO " + closures +
+                                 " SELECT installation_ref,root_ref,unit_ref,0,NULL FROM " +
+                                 attempts + " WHERE unit_ref<>CAST('U4097' AS BLOB)",
+                             {}});
+        });
+    });
 
     auto invalid = [&](const char *name, std::function<void(rc::DecisionRequest &)> f) {
         row(name, [=] { input(f); });
