@@ -4,6 +4,7 @@
 
 #include "guided_setup_http.hpp"
 #include "milestone_http.hpp"
+#include "overlay_links_http.hpp"
 #include "provider_http.hpp"
 
 #include <QGuiApplication>
@@ -35,6 +36,9 @@ struct DesktopApplication::Models {
     std::unique_ptr<ProviderTransport> providerHttp;
     QTimerClock providerWake;
     ProviderStatusModel providers{providerWake, monotonicNow};
+    std::unique_ptr<OverlayLinksTransport> overlayHttp;
+    QTimerClock overlayWake;
+    OverlayLinksModel overlays{overlayWake, monotonicNow};
     std::unique_ptr<MilestoneTransport> progressHttp;
     QTimerClock progressWake;
     MilestoneViewModel milestones{progressWake, monotonicNow};
@@ -67,10 +71,12 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
             });
     models_->language = std::make_unique<LanguageModel>(QLocale::system().name(), std::nullopt);
     models_->guided.setLanguageModel(*models_->language);
+    models_->overlays.setLanguageModel(*models_->language);
     engine.setInitialProperties({{"desktop", QVariant::fromValue(this)},
                                  {"appearance", QVariant::fromValue(appearance)},
                                  {"guidedSetup", QVariant::fromValue(guidedSetup())},
                                  {"providerStatus", QVariant::fromValue(&models_->providers)},
+                                 {"overlayLinks", QVariant::fromValue(&models_->overlays)},
                                  {"milestoneView", QVariant::fromValue(&models_->milestones)},
                                  {"language", QVariant::fromValue(models_->language.get())},
                                  {"visible", true}});
@@ -94,6 +100,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->guidedHttp.reset();
         models_->providers.detach();
         models_->providerHttp.reset();
+        models_->overlays.detach();
+        models_->overlayHttp.reset();
         models_->milestones.detach();
         models_->progressHttp.reset();
         models_->timerView.reset();
@@ -106,6 +114,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     auto *guided = dynamic_cast<GuidedSetupTransport *>(transport);
     auto *progress = dynamic_cast<MilestoneTransport *>(transport);
     auto *providers = dynamic_cast<ProviderTransport *>(transport);
+    auto *overlays = dynamic_cast<OverlayLinksTransport *>(transport);
     if (!transport) {
         models_->http = std::make_unique<QtHttpTransport>(origin);
         transport = models_->http.get();
@@ -115,6 +124,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         progress = models_->progressHttp.get();
         models_->providerHttp = makeProviderHttp(origin);
         providers = models_->providerHttp.get();
+        models_->overlayHttp = makeOverlayLinksHttp(origin);
+        overlays = models_->overlayHttp.get();
     }
     models_->connection = std::make_unique<ConnectionModel>(*transport, QStringList{},
                                                             retryPolicy(), *models_->clock);
@@ -129,6 +140,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->guided.bind(*connection(), *login(), *guided);
     if (providers)
         models_->providers.bind(*connection(), *login(), *providers);
+    if (overlays)
+        models_->overlays.bind(*connection(), *login(), *overlays);
     if (progress)
         models_->milestones.bind(*connection(), *login(), *progress);
     emit modelsChanged();

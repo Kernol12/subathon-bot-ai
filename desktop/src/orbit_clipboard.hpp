@@ -9,8 +9,8 @@
 
 namespace subathon::desktop::qml {
 
-// Copies the recovery codes on the user's click: one per line, no final line break. Only the
-// ordinary clipboard is written, and nothing is kept here.
+// Copies the recovery codes or a new link for OBS on the user's click: one per line, no final
+// line break. Only the ordinary clipboard is written, and nothing is kept here.
 class OrbitClipboard : public QObject {
     Q_OBJECT
     QML_ELEMENT

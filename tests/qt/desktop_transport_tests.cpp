@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // DESKTOP-001. A synthetic HTTP/1.1 peer on the test thread, driven by the transport's
 // nested event loop. Each connection carries one request and one complete reply.
+#include "../../desktop/src/overlay_links_http.hpp"
 #include "desktop_client_fake_server.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
@@ -193,6 +194,61 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
         for (const auto &key : r.fields.keys())
             QVERIFY(!key.startsWith("if-"));
+    }
+
+    // #1654 L01: the composed read, then every route of the port on its own.
+    void L01_overlayLinks() {
+        const QByteArray get = "GET /api/v1/overlay-links HTTP/1.1";
+        const auto isRead = [&get](Request request, quint16 port) {
+            if (!request.body.isEmpty() || request.fields.contains("content-type"))
+                return false;
+            request.fields.insert("content-type", "application/json"); // the rest as for a POST
+            return protectedEnvelope(request, get, port);
+        };
+        Peer server;
+        QVERIFY(server.start());
+        server.answers = {negotiatedWith({"api.login.v1", "api.overlay-links.v1"}), loginSuccess()};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(server.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        const bool composed = QTest::qWaitFor([&] { return server.requests.size() >= 3; }, 2000);
+
+        Peer peer, other;
+        QVERIFY(peer.start() && other.start());
+        const auto http = makeOverlayLinksHttp(peer.origin());
+        const auto send = [&](OverlayLinkAction action, const QByteArray &body,
+                              const HttpReply &answer) {
+            peer.answers = {answer};
+            std::optional<TransportResult> result;
+            http->requestOverlayLinks(action, timerAuthorization(), body,
+                                      [&](TransportResult value) { result = std::move(value); });
+            const bool done = QTest::qWaitFor([&] { return result.has_value(); }, 2000);
+            const auto *received = done ? std::get_if<HttpReply>(&*result) : nullptr;
+            return received ? *received : HttpReply{-1, {}, {}};
+        };
+        using enum OverlayLinkAction;
+        const auto states = example("overlay-links.json");
+        QCOMPARE(send(Read, {}, reply(200, states)).body, states);
+        QVERIFY(isRead(peer.requests.value(0), peer.serverPort()));
+        const auto command = example("overlay-link-command.json");
+        const auto issued = example("overlay-link-issued.json");
+        QCOMPARE(send(Issue, command, reply(200, issued)).body, issued);
+        QCOMPARE(send(Revoke, command, reply(503, {})).status, 503);
+        const auto location = "Location: " + other.origin().toEncoded() + "/api/v1/overlay-links";
+        QCOMPARE(send(Issue, command, reply(302, {}, {}, {location})).status, 302);
+        for (int status : {404, 429})
+            QCOMPARE(send(Issue, command, reply(status, {})).status, status);
+        QCOMPARE(send(Issue, command, reply(200, QByteArray(64 * 1024 + 1, ' '))).status, 0);
+        QCOMPARE(peer.requests.size(), 7);
+        QVERIFY(other.requests.isEmpty());
+        for (int i = 1; i < 7; ++i) {
+            const auto line = i == 2 ? "POST /api/v1/overlay-links/revoke HTTP/1.1"
+                                     : "POST /api/v1/overlay-links/issue HTTP/1.1";
+            QVERIFY(protectedEnvelope(peer.requests[i], line, peer.serverPort()));
+            QCOMPARE(peer.requests[i].body, command);
+        }
+        QVERIFY2(composed, "No read of the links after a successful login");
+        QVERIFY(isRead(server.requests.at(2), server.serverPort()));
     }
 
     void G3_protectedMilestoneRead() {

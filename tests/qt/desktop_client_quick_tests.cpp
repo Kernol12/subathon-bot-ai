@@ -5,6 +5,7 @@
 #include "desktop_client_fake_server.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_milestone_view_fixture.hpp"
+#include "desktop_overlay_links_fixture.hpp"
 #include "desktop_provider_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include <QAccessible>
@@ -165,6 +166,7 @@ class MilestoneScenario : public QObject {
                     test::ProgressPeer,
                     test::ProviderPeer,
                     test::SetupPeer,
+                    test::OverlayPeer,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
@@ -393,7 +395,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1656/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1654/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -491,6 +493,64 @@ class OrbitScenario final : public MilestoneScenario {
         second["linked"] = elements != u"setup_required";
         const QJsonObject body{{"providers", QJsonArray{first, second}}};
         return shell->server.deliver(test::reply(200, QJsonDocument(body).toJson()));
+    }
+
+    // #1654: the links for OBS, in a window that keeps its preferences in a file.
+    Q_INVOKABLE QObject *openLinks(const QStringList &capabilities) {
+        profile = std::make_unique<QTemporaryDir>();
+        return load(profile->filePath("preferences.ini"), false,
+                    test::negotiatedWith(capabilities));
+    }
+    // `answer` is a status or what linkState reads.
+    Q_INVOKABLE bool linksPending() const {
+        return shell->server.linkOpen(OverlayLinkAction::Read);
+    }
+    Q_INVOKABLE bool linksRead(const QString &answer) {
+        const int status = answer.toInt();
+        return linksPending() && shell->server.linkAnswer(status != 0 ? test::reply(status, {})
+                                                                      : test::linkStates(answer));
+    }
+    // A new timer link; `generation` 0 means no usable answer.
+    Q_INVOKABLE bool linkIssued(int generation) {
+        const auto body = test::issuedBody("timer", QString::number(generation));
+        return shell->server.linkOpen(OverlayLinkAction::Issue) &&
+               shell->server.linkAnswer(generation ? test::linkReplyOf(body) : test::unavailable());
+    }
+    Q_INVOKABLE QString madeLink() const { return test::madeLink("timer"); }
+    Q_INVOKABLE QStringList linkCommands() const {
+        QStringList sent;
+        for (const auto &[action, body] : shell->server.linkCalls)
+            if (action != OverlayLinkAction::Read)
+                sent << (action == OverlayLinkAction::Issue ? "issue " : "revoke ") +
+                            QJsonDocument::fromJson(body)["expected_revision"].toString();
+        return sent;
+    }
+    // Every text property, name and file of the window that holds the link's 64 characters.
+    Q_INVOKABLE QStringList linkTraces() const {
+        const QString secret(64, '1');
+        QStringList found;
+        QFile file(profile->filePath("preferences.ini"));
+        if (!file.open(QIODevice::ReadOnly) || file.readAll().contains(secret.toLatin1()))
+            found << "preferences";
+        if (window()->title().contains(secret))
+            found << "title";
+        const auto search = [&](const auto &self, QQuickItem *item) -> void {
+            auto text = nameOf(item);
+            const auto *meta = item->metaObject();
+            for (int i = 0; i < meta->propertyCount(); ++i)
+                if (meta->property(i).typeId() == QMetaType::QString)
+                    text += ' ' + meta->property(i).read(item).toString();
+            if (text.contains(secret))
+                found << item->objectName();
+            for (auto *child : item->childItems())
+                self(self, child);
+        };
+        search(search, window()->contentItem());
+        return found;
+    }
+    Q_INVOKABLE QString describe(QQuickItem *item) const {
+        auto *face = QAccessible::queryAccessibleInterface(item);
+        return face ? face->text(QAccessible::Description) : QString();
     }
 
     Q_INVOKABLE QColor pixel(QQuickItem *item, double x, double y) {

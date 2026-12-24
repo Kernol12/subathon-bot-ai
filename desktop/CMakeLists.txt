@@ -10,6 +10,7 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/provider_status_model.hpp
     include/subathon/desktop/guided_setup_model.hpp
     include/subathon/desktop/owner_setup_model.hpp
+    include/subathon/desktop/overlay_links_model.hpp
     include/subathon/desktop/contribution_list_model.hpp
     include/subathon/desktop/contribution_command_preview_model.hpp
     include/subathon/desktop/appearance_model.hpp
@@ -40,6 +41,9 @@ add_library(subathon_desktop_client STATIC
     src/provider_status_json.hpp
     src/provider_status_json.cpp
     src/owner_setup_model.cpp
+    src/overlay_links_model.cpp
+    src/overlay_links_json.hpp
+    src/overlay_links_json.cpp
     src/contribution_list_model.cpp
     src/contribution_command_preview_model.cpp
     src/appearance_model.cpp
@@ -92,7 +96,7 @@ qt_add_resources(subathon_desktop_client subathon_desktop_catalogs
 # Static QML module; consumers link subathon_desktop_shellplugin and import the plugin. The QML
 # files are aliased to the module root so they see the module's C++ types (Connection).
 foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView ProviderView ProviderSteps
-        OrbitButton OrbitCard OrbitDial OrbitField OrbitGlow OrbitTones)
+        OverlayLinksView OrbitButton OrbitCard OrbitDial OrbitField OrbitGlow OrbitTones)
     set_source_files_properties(qml/${sbt_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${sbt_qml}.qml)
 endforeach()
 set_source_files_properties(qml/GuidedSetup.qml PROPERTIES QT_RESOURCE_ALIAS GuidedSetup.qml)
@@ -108,6 +112,7 @@ qt_add_qml_module(subathon_desktop_shell
               qml/GuidedSetup.qml
               qml/TimerView.qml
               qml/MilestoneView.qml qml/ProviderView.qml qml/ProviderSteps.qml
+              qml/OverlayLinksView.qml
               qml/OrbitButton.qml qml/OrbitCard.qml qml/OrbitDial.qml qml/OrbitField.qml
               qml/OrbitGlow.qml qml/OrbitTones.qml
     SOURCES src/qml_registration.hpp src/retranslation.hpp src/retranslation.cpp
@@ -125,6 +130,7 @@ add_library(subathon_desktop_runtime STATIC
     src/guided_setup_http.hpp
     src/milestone_http.hpp
     src/provider_http.hpp
+    src/overlay_links_http.hpp
     src/http_transport.cpp)
 set_target_properties(subathon_desktop_runtime PROPERTIES AUTOMOC ON)
 target_link_libraries(subathon_desktop_runtime PUBLIC subathon_desktop_shell Qt6::Network)

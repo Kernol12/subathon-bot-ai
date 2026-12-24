@@ -2,6 +2,7 @@
 #include "subathon/desktop/http_transport.hpp"
 #include "guided_setup_http.hpp"
 #include "milestone_http.hpp"
+#include "overlay_links_http.hpp"
 #include "provider_http.hpp"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -214,6 +215,33 @@ class MilestoneHttp final : public MilestoneTransport {
     QNetworkAccessManager network_;
 };
 
+class OverlayLinksHttp final : public OverlayLinksTransport {
+  public:
+    explicit OverlayLinksHttp(const QUrl &origin) : origin_(origin) {
+        configureNetwork(origin_, network_);
+    }
+    ~OverlayLinksHttp() override { cancelOverlayLinks(); }
+
+    void requestOverlayLinks(OverlayLinkAction action, const QByteArray &authorization,
+                             const QByteArray &body, Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        using enum OverlayLinkAction;
+        const QString path = action == Issue ? "/issue" : action == Revoke ? "/revoke" : "";
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout,
+                                   action == Read ? "GET" : "POST", "/api/v1/overlay-links" + path,
+                                   {{"Authorization", authorization}}, body);
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void cancelOverlayLinks() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 } // namespace
 
 std::unique_ptr<GuidedSetupTransport> makeGuidedSetupHttp(const QUrl &origin) {
@@ -222,6 +250,10 @@ std::unique_ptr<GuidedSetupTransport> makeGuidedSetupHttp(const QUrl &origin) {
 
 std::unique_ptr<ProviderTransport> makeProviderHttp(const QUrl &origin) {
     return std::make_unique<ProviderHttp>(origin);
+}
+
+std::unique_ptr<OverlayLinksTransport> makeOverlayLinksHttp(const QUrl &origin) {
+    return std::make_unique<OverlayLinksHttp>(origin);
 }
 
 std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
