@@ -385,14 +385,16 @@
         "tests/acceptance/frankfurter_adapter_tests.cpp",
         "tests/acceptance/rates_003/quota_policy_tests.cpp",
         "tests/acceptance/rates_004/owner_policy_tests.cpp",
-        "tests/qt/rates_012/tests.cpp"
+        "tests/qt/rates_012/tests.cpp",
+        "tests/qt/storage_035/rate_sync_tests.cpp"
       ],
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/pull/756#issuecomment-7055764242",
         "https://github.com/Kernol12/subathon-bot-ai/issues/398",
-        "https://github.com/Kernol12/subathon-bot-ai/issues/400"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/400",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1616"
       ],
-      "scope": "Frankfurter classifies provider wait evidence with fake HTTP and receipt clocks. RATES-005 owns retry scheduling, clock reconciliation, dispatch gating and request accounting. RATES-003 verifies ExchangeRate-API quota, retry and hold behavior through synthetic transport, scope and clocks. Live qualification and shared scheduling remain outside this slice. RATES-004 verifies route waits, holds and requalification over synthetic selection, clock and reply evidence. RATES-012 covers a guarded synthetic attempt that refuses an oversized target with zero dispatch and preserves adapter backoff."
+      "scope": "Frankfurter classifies provider wait evidence with fake HTTP and receipt clocks. RATES-005 owns retry scheduling, clock reconciliation, dispatch gating and request accounting. RATES-003 verifies ExchangeRate-API quota, retry and hold behavior through synthetic transport, scope and clocks. The stored state of the rate requests (catalog version 34) is checked, saved on condition and read back; the schedule itself follows in #1617. Live qualification and shared scheduling remain outside this slice. RATES-004 verifies route waits, holds and requalification over synthetic selection, clock and reply evidence. RATES-012 covers a guarded synthetic attempt that refuses an oversized target with zero dispatch and preserves adapter backoff."
     },
     {
       "id": "FX-06",
