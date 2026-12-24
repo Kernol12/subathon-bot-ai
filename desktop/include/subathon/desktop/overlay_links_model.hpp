@@ -4,9 +4,16 @@
 #include "subathon/desktop/language_model.hpp"
 #include "subathon/desktop/login_model.hpp"
 
+#include <QLocale>
 #include <QVariantList>
 
+#include <array>
+
 namespace subathon::desktop {
+
+namespace overlay_links {
+struct State;
+}
 
 enum class OverlayLinkAction { Read, Issue, Revoke };
 
@@ -42,21 +49,68 @@ class OverlayLinksModel final : public QObject {
     void setLanguageModel(LanguageModel &language);
     void bind(ConnectionModel &connection, LoginModel &login, OverlayLinksTransport &transport);
     void detach();
-    bool offered() const;
+    bool offered() const { return offered_; }
     bool ready() const;
-    bool busy() const;
+    bool busy() const { return busy_; }
     QString statusId() const;
     QVariantList rows() const;
 
     // `revision` is the one the owner saw when deciding. Anything else sends nothing.
-    Q_INVOKABLE void issue(const QString &overlay, const QString &revision);
-    Q_INVOKABLE void revoke(const QString &overlay, const QString &revision);
+    Q_INVOKABLE void issue(const QString &overlay, const QString &revision) {
+        command(OverlayLinkAction::Issue, overlay, revision);
+    }
+    Q_INVOKABLE void revoke(const QString &overlay, const QString &revision) {
+        command(OverlayLinkAction::Revoke, overlay, revision);
+    }
     // The new link that is still held, only for Show and Copy; otherwise empty.
     Q_INVOKABLE QString link(const QString &overlay) const;
     Q_INVOKABLE void closeLink(const QString &overlay);
 
   signals:
     void changed();
+
+  private:
+    // What the program keeps about one overlay besides the state from the server.
+    struct Link {
+        QByteArray held; // the new link, until it is closed or no longer valid
+        qint64 heldRevision = 0;
+        std::optional<qint64> lost; // the revision whose held link went with the connection
+        // The last command, while no answer has settled it, and the revision it expected.
+        std::optional<std::pair<OverlayLinkAction, qint64>> attempt;
+        QString message; // what a settled command or a read left to say
+        void wipe();
+    };
+
+    void sessionChanged();
+    void cancel();
+    void forget();
+    void update();
+    void command(OverlayLinkAction action, const QString &overlay, const QString &revision);
+    void request(OverlayLinkAction action, const QByteArray &body);
+    void complete(OverlayLinkAction action, HttpReply *reply);
+    bool settles(OverlayLinkAction action, HttpReply &reply);
+    void acceptRead(const HttpReply &reply);
+    bool known() const;
+    QString messageOf(qsizetype index) const;
+
+    Clock &wake_;
+    std::function<Time()> now_;
+    QLocale locale_;
+    QMetaObject::Connection languageConnection_;
+    ConnectionModel *connection_ = nullptr;
+    LoginModel *login_ = nullptr;
+    OverlayLinksTransport *transport_ = nullptr;
+    quint64 operation_ = 0; // a late answer carries an older one
+    bool offered_ = false;
+    bool active_ = false; // offered, and the server can be asked
+    bool pending_ = false;
+    bool busy_ = false;
+    qsizetype commanded_ = 0; // the overlay of the last command
+    Time next_{};
+    Time expires_{};
+    QString status_;
+    QList<overlay_links::State> states_; // empty while unknown
+    std::array<Link, 2> links_;
 };
 
 } // namespace subathon::desktop

@@ -215,13 +215,31 @@ class MilestoneHttp final : public MilestoneTransport {
     QNetworkAccessManager network_;
 };
 
-// #1654 stub: sends nothing.
 class OverlayLinksHttp final : public OverlayLinksTransport {
-    void requestOverlayLinks(OverlayLinkAction, const QByteArray &, const QByteArray &,
-                             Completion completion) override {
-        completion(TransportFailure{});
+  public:
+    explicit OverlayLinksHttp(const QUrl &origin) : origin_(origin) {
+        configureNetwork(origin_, network_);
     }
-    void cancelOverlayLinks() override {}
+    ~OverlayLinksHttp() override { cancelOverlayLinks(); }
+
+    void requestOverlayLinks(OverlayLinkAction action, const QByteArray &authorization,
+                             const QByteArray &body, Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        using enum OverlayLinkAction;
+        const QString path = action == Issue ? "/issue" : action == Revoke ? "/revoke" : "";
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout,
+                                   action == Read ? "GET" : "POST", "/api/v1/overlay-links" + path,
+                                   {{"Authorization", authorization}}, body);
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void cancelOverlayLinks() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
 };
 
 } // namespace
@@ -234,8 +252,8 @@ std::unique_ptr<ProviderTransport> makeProviderHttp(const QUrl &origin) {
     return std::make_unique<ProviderHttp>(origin);
 }
 
-std::unique_ptr<OverlayLinksTransport> makeOverlayLinksHttp(const QUrl &) {
-    return std::make_unique<OverlayLinksHttp>();
+std::unique_ptr<OverlayLinksTransport> makeOverlayLinksHttp(const QUrl &origin) {
+    return std::make_unique<OverlayLinksHttp>(origin);
 }
 
 std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {

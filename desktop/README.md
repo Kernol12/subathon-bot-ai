@@ -41,3 +41,11 @@ interval. A nonpositive first target, an empty track or a completed track has no
 A slow or interrupted read leaves the last good sample visible for up to three
 seconds from receipt. Denial or an invalid response clears it immediately. A 401
 ends the shared session. Editing and actions remain unavailable.
+
+DESKTOP links for OBS (#1654): when the server advertises `api.overlay-links.v1`, the owner
+makes, replaces and revokes the timer and progress bar links. The program never repeats a
+command; after a lost or unusable answer it reads the state and says what that proves. A new
+link is held only in memory, covered until Show, and wiped on Close, at the end of the session,
+on a lost connection and when it is no longer current. Not wiped are Qt's network and TLS
+buffers, the copies made by Show and Copy (QML, JavaScript, text field, accessibility), a
+marked text's selection, the clipboard and its history, swap and crash files.
