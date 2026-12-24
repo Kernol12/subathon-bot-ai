@@ -76,6 +76,7 @@ struct SessionBinding {
     AccountSessionDigest digest{};
     std::string session_ref;
     std::string account_ref;
+    bool operator==(const SessionBinding &) const = default; // #1657: exactly the same session
 };
 
 // missing = registered ∖ granted; a non-empty set suggests reauthorization.
@@ -454,6 +455,8 @@ class Authorization final {
                                              const ConnectorSetupContext &);
 
   private:
+    // Both one-shot forms of complete_callback; without `caller` every attempt may be completed.
+    Outcome<GrantHealth> complete(const CallbackQuery &, const SessionBinding *caller);
     struct State;
     std::unique_ptr<State> state_;
 };

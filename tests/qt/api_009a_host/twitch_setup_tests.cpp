@@ -190,10 +190,10 @@ struct SetupRig : Consoles {
         const auto before = revision(who);
         if (before.isEmpty() || start(before, replace, who) != accepted(next(before)))
             return {};
-        const auto now = settled(who);
-        return now["last_command"] == command("done", {}, "start") &&
-                       now["attempt"].toObject()["state"] == "waiting"
-                   ? now["attempt"].toObject()["address"].toString().toStdString()
+        const auto shown = settled(who);
+        return shown["last_command"] == command("done", {}, "start") &&
+                       shown["attempt"].toObject()["state"] == "waiting"
+                   ? shown["attempt"].toObject()["address"].toString().toStdString()
                    : std::string();
     }
     // The result of a completion that must be accepted; "" stands for success.
@@ -225,10 +225,10 @@ struct SetupRig : Consoles {
     }
     // The state after a completed link.
     QJsonObject linked(const QString &revision, const std::string &login) {
-        auto now = expected(revision, "ready", command("done", {}, "complete"));
-        now["link"] = QJsonObject{
+        auto shown = expected(revision, "ready", command("done", {}, "complete"));
+        shown["link"] = QJsonObject{
             {"state", "linked"}, {"reason", {}}, {"login", QString::fromStdString(login)}};
-        return now;
+        return shown;
     }
     // Enters a pair that Twitch and the server accept, and waits for its result.
     bool configured(const std::string &secret, const std::string &client = "cid-A") {

@@ -8,6 +8,7 @@
 #include "writer_profile.hpp"
 #include <QDir>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QThread>
 #include <QTimer>
 #include <algorithm>
@@ -43,6 +44,8 @@ struct AuthorizationWorker final : QObject,
     QTimer maintenance;
     twitch::Authorization auth;
     std::unique_ptr<tc::Console> console;
+    // Of the attempt that a client began last, while it waits.
+    std::shared_ptr<const twitch_setup::Address> address;
 
     AuthorizationWorker(ProviderIO ports, twitch::GrantStore &store,
                         twitch::AuthorityPort &authority, tc::Options options,
@@ -98,26 +101,64 @@ struct AuthorizationWorker final : QObject,
                 setup());
     }
     // The facts of the state read; Qt keeps its own revision and last command.
-    twitch_setup::State setup() const {
+    twitch_setup::State setup() {
         auto health = auth.health(broadcaster);
+        const auto attempt = auth.attempt(broadcaster);
+        if (attempt != twitch::AttemptState::waiting)
+            address.reset();
         return {.application = auth.guidance(context).state,
                 .link = health.state,
                 .reason = health.reason,
-                .login = std::move(health.login)};
+                .login = std::move(health.login),
+                .attempt = attempt,
+                .address = address};
     }
-    // One application command. Whatever happens, it has a result.
-    std::optional<twitch::Refusal> enter(const twitch::SessionBinding &session,
-                                         const twitch_setup::Application &pair) {
+    // One command of a client. Whatever happens, it has a result.
+    std::optional<twitch::Refusal> run(const twitch::SessionBinding &session,
+                                       const twitch_setup::Request &request) {
         try {
-            const auto done = auth.submit_application(
-                session,
-                {reinterpret_cast<const char *>(pair.client_id.data()), pair.client_id_size},
-                std::span(pair.client_secret).first(pair.client_secret_size), context);
-            const auto *refusal = std::get_if<twitch::Refusal>(&done);
-            return refusal ? std::optional(*refusal) : std::nullopt;
+            return std::visit([&](const auto &command) { return call(session, command); }, request);
         } catch (...) {
             return twitch::Refusal::store_failed;
         }
+    }
+    template <class T>
+    static std::optional<twitch::Refusal> refusal(const twitch::Outcome<T> &done) {
+        const auto *refused = std::get_if<twitch::Refusal>(&done);
+        return refused ? std::optional(*refused) : std::nullopt;
+    }
+    std::optional<twitch::Refusal> call(const twitch::SessionBinding &session,
+                                        const twitch_setup::Application &pair) {
+        return refusal(auth.submit_application(
+            session, {reinterpret_cast<const char *>(pair.client_id.data()), pair.client_id_size},
+            std::span(pair.client_secret).first(pair.client_secret_size), context));
+    }
+    std::optional<twitch::Refusal> call(const twitch::SessionBinding &session,
+                                        const twitch_setup::Start &start) {
+        // Made first, so that no failure can leave a new attempt with the old address.
+        auto next = std::make_shared<twitch_setup::Address>();
+        next->session = session;
+        auto done = auth.begin_authorization(session, broadcaster,
+                                             start.replace_account
+                                                 ? twitch::AuthorizationIntent::replace_account
+                                                 : twitch::AuthorizationIntent::link,
+                                             context);
+        if (auto *text = std::get_if<std::string>(&done)) {
+            next->text = std::move(*text);
+            address = std::move(next);
+        }
+        return refusal(done);
+    }
+    std::optional<twitch::Refusal> call(const twitch::SessionBinding &session,
+                                        const twitch_setup::Complete &pasted) {
+        const std::string_view text(reinterpret_cast<const char *>(pasted.address.data()),
+                                    pasted.address_size);
+        // As on the console: from the first `?` (the body check found one) to the next `#`.
+        const auto from = text.find('?') + 1;
+        twitch::CallbackQuery query{std::string(text.substr(from, text.find('#', from) - from))};
+        const auto wipe =
+            qScopeGuard([&raw = query.raw_query] { sodium_memzero(raw.data(), raw.size()); });
+        return refusal(auth.complete_callback(session, query));
     }
     bool listen() {
         auth.register_required_scopes(broadcaster, "EventSub",
@@ -179,6 +220,8 @@ struct ProviderConsoles::State : QObject {
     provider::Snapshot snapshot;
     // Qt only. The random first revision refuses a command from before a restart.
     twitch_setup::State twitchSetup{.revision = first_revision()};
+    // The result of a command whose message to Qt failed: 1 for success, 2 and up for the refusal.
+    std::atomic<int> unposted{};
     std::mutex identityMutex;
     std::optional<std::string> user;
     bool listening{}, stopping{}, changing{}, reload{}, restart{}, grantChanged{};
@@ -290,33 +333,69 @@ struct ProviderConsoles::State : QObject {
         twitchSetup = std::move(facts);
     }
     bool setupReady() const { return !stopping && store && report.state == IntakeState::admitted; }
-    // Accepts one command at a time (http-api-twitch-setup-v1 §2). Its result and the facts read
-    // after it come back in one message.
+    void settle(std::optional<twitch::Refusal> refusal) {
+        twitchSetup.command->running = false;
+        twitchSetup.command->refusal = refusal;
+    }
+    // Before every state read and every command.
+    void settleUnposted() {
+        if (const int result = unposted.exchange(0))
+            settle(result > 1 ? std::optional(twitch::Refusal(result - 2)) : std::nullopt);
+    }
+    // Authorization thread: brings the result and the facts read after it to Qt in one message.
+    // Without the facts the former ones stay until the next refresh.
+    void report_result(std::optional<twitch::Refusal> refusal) noexcept {
+        bool posted = false;
+        try {
+            std::optional<twitch_setup::State> facts;
+            try {
+                facts = authorization->setup();
+            } catch (...) {
+            }
+            posted = QMetaObject::invokeMethod(
+                this,
+                [this, refusal, facts = std::move(facts)] {
+                    if (facts)
+                        keep(*facts);
+                    settle(refusal);
+                },
+                Qt::QueuedConnection);
+        } catch (...) {
+        }
+        if (!posted)
+            unposted = refusal ? int(*refusal) + 2 : 1;
+    }
+    // Accepts one command at a time (http-api-twitch-setup-v1 §2).
     std::variant<std::uint64_t, twitch_setup::Refused>
-    enter(twitch::SessionBinding session, std::shared_ptr<twitch_setup::Application> pair) {
+    enter(twitch::SessionBinding session, std::shared_ptr<twitch_setup::Request> request) {
+        settleUnposted();
         if (!setupReady())
             return twitch_setup::Refused::unavailable;
         auto &command = twitchSetup.command;
-        if ((command && command->running) || pair->expected_revision != twitchSetup.revision)
+        const auto expected =
+            std::visit([](const auto &r) { return r.expected_revision; }, *request);
+        if ((command && command->running) || expected != twitchSetup.revision)
             return twitch_setup::Refused::conflict;
+        const auto kind = twitch_setup::Kind(request->index());
         const bool posted = QMetaObject::invokeMethod(
             &worker,
-            [this, session = std::move(session), pair = std::move(pair)] {
-                const auto refusal = authorization->enter(session, *pair);
-                QMetaObject::invokeMethod(
-                    this,
-                    [this, refusal, facts = authorization->setup()] {
-                        keep(facts);
-                        twitchSetup.command->running = false;
-                        twitchSetup.command->refusal = refusal;
-                    },
-                    Qt::QueuedConnection);
+            [this, session = std::move(session), request = std::move(request)] {
+                report_result(authorization->run(session, *request));
             },
             Qt::QueuedConnection);
         if (!posted)
             return twitch_setup::Refused::unavailable;
-        command = {twitch_setup::Kind::application, true, {}};
+        command = {kind, true, {}};
         return ++twitchSetup.revision;
+    }
+    std::optional<twitch_setup::State> read(const twitch::SessionBinding &who) {
+        settleUnposted();
+        if (!setupReady())
+            return {};
+        auto state = twitchSetup;
+        if (state.address && state.address->session != who)
+            state.address.reset();
+        return state;
     }
     // Serialize replacements with the drain. Never let the old session borrow a new key.
     void update() {
@@ -523,11 +602,9 @@ provider::Snapshot ProviderConsoles::providers() const {
     return current;
 }
 twitch_setup::Ports ProviderConsoles::setup() {
-    return {[s = state_.get()](const auto &) {
-                return s->setupReady() ? std::optional(s->twitchSetup) : std::nullopt;
-            },
-            [s = state_.get()](auto session, auto pair) {
-                return s->enter(std::move(session), std::move(pair));
+    return {[s = state_.get()](const auto &who) { return s->read(who); },
+            [s = state_.get()](auto session, auto request) {
+                return s->enter(std::move(session), std::move(request));
             }};
 }
 void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }

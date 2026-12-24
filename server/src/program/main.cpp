@@ -216,11 +216,11 @@ int main(int argc, char **argv) {
                         [&consoles](const auto &who) {
                             return consoles ? consoles->setup().read(who) : std::nullopt;
                         },
-                        [&consoles](auto session, auto pair)
+                        [&consoles](auto session, auto request)
                             -> std::variant<std::uint64_t, program::twitch_setup::Refused> {
                             if (!consoles)
                                 return program::twitch_setup::Refused::unavailable;
-                            return consoles->setup().enter(std::move(session), std::move(pair));
+                            return consoles->setup().enter(std::move(session), std::move(request));
                         }};
 #endif
                 qInfo("writer profile QP (%s)", program::production_profile.provenance.data());

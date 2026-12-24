@@ -272,6 +272,11 @@ struct Authorization::State {
         std::string client_id;
         std::optional<std::uint64_t> started_ms;
         bool console = false; // #977: begun under the console authority, not `binding`
+        // Step 7 and #1657: an unknown elapsed time expires the attempt.
+        [[nodiscard]] bool expired(std::optional<std::uint64_t> now) const {
+            return !now || !started_ms || *now < *started_ms ||
+                   *now - *started_ms >= attempt_ttl_ms;
+        }
     };
     std::array<std::optional<Attempt>, 2> attempts{};
     // #977 (state §3 "Console authority"): set for the length of a console overload's call, which
@@ -1226,6 +1231,22 @@ Outcome<std::string> Authorization::begin_authorization(const SessionBinding &bi
 }
 
 Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query) {
+    return complete(query, nullptr);
+}
+Outcome<GrantHealth> Authorization::complete_callback(const SessionBinding &caller,
+                                                      const CallbackQuery &query) {
+    return complete(query, &caller);
+}
+AttemptState Authorization::attempt(GrantRole role) const {
+    const auto &attempt = state_->attempts[index_of(role)];
+    if (!attempt || attempt->console)
+        return AttemptState::none;
+    return attempt->expired(state_->clock.elapsed_ms()) ? AttemptState::expired
+                                                        : AttemptState::waiting;
+}
+
+Outcome<GrantHealth> Authorization::complete(const CallbackQuery &query,
+                                             const SessionBinding *caller) {
     auto &s = *state_;
     // Steps 1-2: bounds, then shape (C333-EMPTY: empty values but `scope` are invalid_input).
     auto parsed = wire::parse_query(query.raw_query);
@@ -1243,6 +1264,9 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
             found = i;
     if (!found)
         return Refusal::unknown_state;
+    // #1657: a caller completes only what exactly this session began.
+    if (caller && (s.attempts[*found]->console || s.attempts[*found]->binding != *caller))
+        return Refusal::unknown_state;
     // Step 5: busy admission; the attempt is not consumed.
     if (s.held())
         return Refusal::store_failed;
@@ -1252,9 +1276,7 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     auto attempt = std::move(*s.attempts[*found]);
     s.attempts[*found].reset();
     // Step 7: TTL by elapsed time; an unknown elapsed time expires the attempt.
-    const auto now = s.clock.elapsed_ms();
-    if (!now || !attempt.started_ms || *now < *attempt.started_ms ||
-        *now - *attempt.started_ms >= attempt_ttl_ms)
+    if (attempt.expired(s.clock.elapsed_ms()))
         return Refusal::attempt_expired;
     // Step 8: a denial redirect or a missing code is not interpreted.
     const auto *code = wire::param(params, "code");
@@ -1430,13 +1452,6 @@ Outcome<GrantHealth> Authorization::complete_callback(const CallbackQuery &query
     s.enter_store_unavailable(); // no audit and no revoke (§7)
     return Refusal::store_failed;
 }
-
-// Stubs until the code of #1657.
-Outcome<GrantHealth> Authorization::complete_callback(const SessionBinding &,
-                                                      const CallbackQuery &) {
-    return Refusal::store_failed;
-}
-AttemptState Authorization::attempt(GrantRole) const { return AttemptState::none; }
 
 void Authorization::register_required_scopes(GrantRole role, std::string_view consumer,
                                              ScopeSet scopes) {
