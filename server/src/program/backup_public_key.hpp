@@ -8,8 +8,8 @@
 #include <string>
 #include <sys/types.h>
 
-// The public half of the owner's backup key on the server (#1646, CRYPTO-02, contract revision 1,
-// #322 comment 8033937509). Linux. backup_key.hpp makes the pair. Its public text is
+// The public half of the owner's backup key on the server (#1646, CRYPTO-02, contract revision 2,
+// #1646 comment 8035408708). Linux. backup_key.hpp makes the pair. Its public text is
 // SBK1-<public key, 64 lowercase hex digits>-<check, the first 8 of its SHA-256>.
 //
 //   subathon-server set-backup-key --configuration FILE SBK1-... [--replace SBK1-...]
@@ -17,6 +17,11 @@
 // main.cpp calls the command before Qt sees the arguments. It starts no service and may run while
 // the server runs. It saves the text and one line feed as "backup-public.key" beside FILE, mode
 // 0644. It never changes FILE. `--replace` takes the public text that is saved now.
+//
+// "Beside FILE" means the folder of the path as it is given, for the command and for the reader.
+// FILE is a regular file or a link to one, because the server follows a link too. A link is only
+// followed to check the kind, owner and mode of the file it leads to. backup-public.key itself must
+// never be a link.
 //
 // One exclusive lock on the folder lasts from the first look to the read-back. A save writes a new
 // file, flushes it and renames it. It counts only when the reader then returns exactly the new key.
@@ -43,6 +48,7 @@
 //     others may write to it.
 //   The configuration file is not safe. It must be a regular file that you own, and neither the
 //     group nor others may write to it.
+//     FILE is a regular file or a link to one. The file that a link leads to counts.
 //   backup-public.key <reason>. Nothing was changed. Inspect the file and remove it by hand.
 //     <reason> is the text beside the status below. --replace does not help.
 //   No public key is saved yet. Leave out --replace.

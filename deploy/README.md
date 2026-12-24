@@ -110,8 +110,9 @@ sudo /opt/subathon/bin/subathon-server set-backup-key \
 
 Run it as the owner of the configuration file and its folder: root in the native package, your own
 account on a private computer. Neither the group nor others may write to them, and nobody else may
-be able to replace their parent folders. The command saves `backup-public.key` beside the
-configuration file and does not change that file.
+be able to replace their parent folders. Use the same configuration path as in the start command of
+the server. The key is saved beside that path. Its file is `backup-public.key`. The command does not
+change the configuration file.
 
 - **Compare the whole public text** with the one that `make-backup-key` printed. The check digits
   find copying errors. They cannot show whose key it is.

@@ -237,10 +237,11 @@ const std::vector<Refusal> &refusals() {
             {"configuration: others may write", file, {key_text}, file_mode(0642)},
             {"configuration: owner", file, {key_text}, [](Place &) {}, {{}, stranger, {}}},
             {"configuration: missing", missing, {key_text}, file_name("absent.json")},
-            {"configuration: link",
+            {"configuration: link to a file that the group may write to",
              file,
              {key_text},
              [](Place &place) {
+                 set_mode(place.file, 0660);
                  require(QFile::link(place.file, place.dir.filePath("link.json")));
                  place.file = place.dir.filePath("link.json");
              }},
@@ -285,6 +286,16 @@ class BackupPublicKeyTests final : public QObject {
         const Place place;
         const auto before = place.state();
         QCOMPARE(saved(set_key(place, {key_text}, mask), key, place, before), fine);
+    }
+    // The key belongs beside the path as it is given, where the server looks for it.
+    void A_saves_beside_a_link() {
+        const Place real;
+        Place place;
+        place.file = place.dir.filePath("link.json");
+        require(QFile::link(real.file, place.file));
+        const auto before = place.state(), real_before = real.state();
+        QCOMPARE(saved(set_key(place, {key_text}), key, place, before), fine);
+        QVERIFY(real.state() == real_before);
     }
     void A_replaces_the_key() {
         const Place place;
