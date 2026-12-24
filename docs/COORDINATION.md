@@ -663,10 +663,36 @@ separate owner authorization.
 
 ### CI and merges
 
-- Every PR, including careful work, merges on its own current short CI and
-  passing reviews. No PR needs full CI first. Merging does not wait for a
-  run on `main`. If `main` moved since the last PR run, take it into the PR once before
-  merging and run PR CI again. GitHub protections still apply.
+- Every PR, including careful work, merges on passing reviews and one complete
+  green short CI run on its final head. No PR needs full CI first. Merging does
+  not wait for a run on `main`. GitHub protections still apply.
+- If `main` moved since that run, the coordinator joins the PR head and `main`
+  locally and does not push the result (owner decisions, 2026-12-24, "HC: A"
+  and "HD: A"). The PR merges without another CI run only if all of these hold:
+  - Git joins them without a conflict.
+  - No file is changed on both sides, except `CMakeLists.txt` files,
+    `tests/acceptance-map.json`, `.github/workflows/ci.yml` and `.md` files
+    under `docs/`.
+  - On the joined state, the `scaffold-debug` checks pass, and the presets
+    `core-acceptance-debug`, `sqlite-reference-capture-debug` and
+    `api-host-native-debug` configure and build completely, the last two with
+    the suites and options that the joined `ci.yml` gives them. If the PR is
+    docs-only, only the `scaffold-debug` checks are needed.
+  - The ten groups pass on the joined state if they are required below.
+
+  Otherwise take `main` into the PR once and run PR CI again. If `main` moves
+  again before the merge, repeat the join. After the merge, the tree of the
+  merge commit must equal the joined tree; if it does not, stop merging and ask
+  the advisor.
+- If `ci.yml` was changed on both sides of such a join, start a manual full run
+  directly after the merge, unless one on that commit is already running. The
+  next merge does not wait for it.
+- For each merge without another run, post a PR comment with the PR head and
+  its green run, the `main` commit, the joined tree, the files changed on both
+  sides, the result and duration of each build, and the groups. After the first
+  day the advisor reports to the owner: merges with and without another run,
+  local build and test times, the time from approval to merge, and each red
+  full run with its cause. The rule stays in force until the owner decides.
 - Before each merge and each new task pick, the coordinator reads the last
   completed [full run on `main`](CI.md). Apply the setup exceptions above and
   the [snapshot re-run rule](CI.md#ubuntu-package-preparation) first.
@@ -688,8 +714,8 @@ separate owner authorization.
   The advisor starts a run in place of a scheduled one that is missing (step 6
   of the [advisor loop](#advisor-loop)).
 - If the latest PR run prints `moved_tests_local_run=yes` or the line is
-  missing, run [all ten groups](CI.md#rules) locally after taking in `main`,
-  on the head that will merge. Run one command per label under the local
+  missing, run [all ten groups](CI.md#rules) locally on the joined state,
+  or on the head that will merge if `main` did not move or was taken in. Run one command per label under the local
   test lock. PR CI may run alongside. Post a PR comment with the commit,
   all ten commands and the number passed per command. A missing comment or
   a failed required test blocks the merge. If the head changes again, repeat
