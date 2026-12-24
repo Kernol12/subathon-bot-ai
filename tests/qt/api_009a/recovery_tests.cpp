@@ -5,11 +5,11 @@
 
 namespace {
 // [76] and [81]: the unreadable chain is its own item. It offers only End, never Resume.
-bool damaged(const IntakeResult &r) {
+bool damaged(const IntakeResult &r, const rs::chain::ChainKey &chain = unfinishedKey) {
     if (!r.review || !r.review->held || r.review->held->size() != 1)
         return false;
     const auto &item = r.review->held->front();
-    return item.chain == unfinishedKey && item.reason == rs::HoldReason::history_unavailable &&
+    return item.chain == chain && item.reason == rs::HoldReason::history_unavailable &&
            item.load == rs::ChainRefusal::history_unavailable &&
            item.offers == std::vector{rs::Offer::end_chain};
 }
@@ -225,6 +225,71 @@ class RecoveryTests final : public QObject {
             QCOMPARE(s.c.head().token, token);
             QVERIFY(s.c.r.inspect("SELECT * FROM subathon_app_effects") == effects);
             credits(s.c, many);
+        });
+    }
+    void I_open_chain_without_receipt() {
+        row([&] {
+            Server s(history->at(some));
+            (void)s.enter();
+            unfinished(s.c);
+            (void)s.deliver(some + 1, some + 1, Server::Then::stop);
+            s.stop();
+            loseReceipt(s, "R");
+            const auto stored = unfinishedRows(s.c);
+            s.launch();
+            const auto r = s.enter();
+            QVERIFY2(unfinishedRows(s.c) == stored, "the chain with a missing receipt ran");
+            QVERIFY2(r.state == IntakeState::held && damaged(r), told(r, s));
+            QVERIFY(s.connectedOnce());
+            credits(s.c, some + 1, 1);
+            s.p.detach();
+            Operator host(s.c);
+            QCOMPARE(host.resume(unfinishedKey, {}, "U1"), rs::ChainRefusal::not_offered);
+            QVERIFY(unfinishedRows(s.c) == stored);
+        });
+    }
+    void J_completed_chain_without_receipt() {
+        row([&] {
+            Server s(history->at(some));
+            const auto token = s.c.head().token;
+            const auto effects = s.c.r.inspect("SELECT * FROM subathon_app_effects");
+            const auto units = s.c.r.count("subathon_rule_chain_units");
+            s.stop();
+            loseReceipt(s, "rule-intake:1");
+            s.launch();
+            const auto r = s.enter();
+            const rs::chain::ChainKey chain{"I", "rule-intake:1"};
+            QVERIFY2(r.state == IntakeState::held && damaged(r, chain), told(r, s));
+            QVERIFY(s.connectedOnce() && s.c.head().token == token);
+            QVERIFY(s.c.r.inspect("SELECT * FROM subathon_app_effects") == effects);
+            QCOMPARE(s.c.r.count("subathon_rule_chain_units"), units);
+            s.p.detach();
+            Operator host(s.c);
+            QCOMPARE(host.host.load(chain), rs::ChainRefusal::history_unavailable);
+            QCOMPARE(host.resume(chain, {}, "U1"), rs::ChainRefusal::not_offered);
+        });
+    }
+    void K_ended_chain_with_unrecorded_group() {
+        row([] {
+            Server s;
+            (void)s.enter();
+            (void)s.deliver(1, 2);
+            s.p.detach();
+            credits(s.c, 2);
+            s.c.work([](auto &db) {
+                for (const auto &unit : db.execute({"SELECT root_ref,operation_scope,operation_ref "
+                                                    "FROM subathon_rule_chain_units",
+                                                    {}}))
+                    rules_007::seed::group(
+                        db, {"group of " + unit[0].toByteArray().toStdString(), "target", 0},
+                        unit[1].toByteArray(), unit[2].toByteArray());
+            });
+            const std::vector<std::string> both{"rule-intake:1", "rule-intake:2"};
+            QCOMPARE(uncertified(s.c), both);
+            Operator host(s.c);
+            const rs::chain::ChainKey ended{"I", both[0]};
+            QCOMPARE(host.host.end_chains({&ended, 1}, {"g1", "A"}), rs::ChainRefusal::none);
+            QCOMPARE(uncertified(s.c), std::vector{both[1]});
         });
     }
 };

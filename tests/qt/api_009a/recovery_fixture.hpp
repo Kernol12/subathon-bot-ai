@@ -288,4 +288,26 @@ std::vector<SqlRows> unfinishedRows(Credit &c) {
                                       .arg(table)));
     return out;
 }
+// The first unit of this chain in a stopped store then names a receipt that has no row. No foreign
+// key prevents it. The receipts of the event and of the operation stay valid.
+void loseReceipt(Server &s, const QByteArray &root) {
+    seed::commit(s.c.r.db, [&](auto &db) {
+        const QByteArray unused("\x7f\0\0\0\0\0\0\1", 8);
+        (void)db.execute({"UPDATE subathon_rule_chain_units SET receipt_id=? WHERE root_ref=? AND "
+                          "sequence=0",
+                          {unused, root}});
+        require(db.execute({"SELECT changes(),(SELECT count(*) FROM subathon_receipts WHERE "
+                            "receipt_id=?)",
+                            {unused}}) == SqlRows{{1, 0}},
+                "one unit names a missing receipt");
+    });
+}
+// The answer of the server program's group owner, in key order.
+std::vector<std::string> uncertified(Credit &c) {
+    std::optional<std::vector<std::string>> out;
+    c.work([&](auto &s) { out = ProgramMilestones{}.uncertified_roots(s, "I"); });
+    require(out.has_value(), "the program's group owner answers");
+    std::ranges::sort(*out);
+    return *out;
+}
 } // namespace
