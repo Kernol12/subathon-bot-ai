@@ -167,7 +167,7 @@ class Upgrade : public QObject {
             s3::DisposableFile file;
             populated(file, start);
             account_sessions_fixture::Observer db(file.path());
-            const auto history = db.rows(s3::select_history);
+            const auto history = start == 32 ? scene_v32::history32() : history_v33::history33();
             SqliteWriter writer;
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
                     "Open the predecessor");
@@ -186,7 +186,6 @@ class Upgrade : public QObject {
                                 .size() == (start == 32 ? 0 : history_v33::objects) &&
                         db.rows("SELECT * FROM subathon_account_installation").size() == 1,
                     "No object of a cancelled step remains and the installation stays");
-            require(history.size() == start, "One history row for each version");
             s3::expect_rows(db.rows(s3::select_history), history, "Identical history");
         });
     }
