@@ -1435,9 +1435,15 @@
     },
     {
       "id": "VIEW-04",
-      "status": "planned",
-      "tests": [],
-      "evidence": []
+      "status": "partial",
+      "tests": [
+        "tests/qt/api_009a/overlay_grants_tests.cpp",
+        "tests/qt/api_009a_host/overlay_links_tests.cpp"
+      ],
+      "evidence": [
+        "docs/contracts/overlay-grants-v1.md",
+        "docs/contracts/http-api-overlay-links-v1.md"
+      ]
     },
     {
       "id": "STATS-03",

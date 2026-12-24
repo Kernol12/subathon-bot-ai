@@ -1,9 +1,9 @@
-# Overlay link grants — revision 1
+# Overlay link grants — revision 2
 
 Issue #484, specification v0.45 §§10, 11 and 13, VIEW-04. One installation
 has two independent read grants. A link remains current across restarts
-until the operator replaces that projection. There is no expiry, account
-authority, viewer management or scene selection in this protocol.
+until it is replaced or revoked, on the console (§1) or by the owner over HTTP
+(§5). There is no expiry, viewer management or scene selection in this protocol.
 
 ## 1. Local console
 
@@ -53,7 +53,8 @@ Hash the concatenation in this order
 5. The 32 raw random bytes.
 
 Use constant-time digest comparison. Keep the token and output in
-invocation-owned buffers, wipe on every exit and never include a token,
+invocation-owned buffers, wipe on every exit (the ordinary HTTP reply of §5 is
+the one exception) and never include a token,
 link or digest in an audit, diagnostic or queued argument. Only the
 current row stores a digest. Prepare synchronously on borrowed input.
 The bounded presentation carries the projection and derived digest,
@@ -93,16 +94,24 @@ CREATE TABLE subathon_overlay_grant_audit(
 ## 4. Execution and outcomes
 
 On the single writer FIFO, require the exact authenticated v31, v32, v33 or v34 head and
-bound installation. Read only the selected current row and latest audit
-by key. Both absent means no grant. Otherwise require sound rows with
-matching generation. Damage or disagreement is unavailable. Never repair.
+bound installation. Read the grant row, the newest row of the audit
+table of §3 and the newest account row of the three categories of §5 for the same
+overlay. No grant and neither row means never made. Otherwise the grant row must
+exist, the two rows must not have the same generation, and the higher of their
+generations must be the generation of the grant. The digest is 32 zero bytes
+exactly when that higher row is an account revoke. Everything else is
+unavailable. Never repair. The newest account row always decides and is never
+skipped for an older one. If its generation is not a positive decimal number
+without leading zeros, or its time is missing, the store is damaged.
 
 Create at generation 1 or update against the current generation, adding
 one without overflow. Refuse replacement at 9223372036854775807.
 In the same transaction append one audit using the setup clock's UTC
 milliseconds. Missing time refuses issuance. Change exactly one grant
 and append exactly one event. Leave the other projection untouched.
-Replacement revokes the prior token at commit.
+Replacement revokes the prior token at commit. After a revoke the console makes
+the next generation with the operation `replace`, because the table allows
+`create` only at generation 1.
 
 Release the link only on matching, normally acknowledged commit to the
 same still-connected caller. Known rollback preserves the old state.
@@ -112,9 +121,37 @@ retry, replay output or claim rollback on uncertainty or lost delivery.
 
 For each read, check the prepared presentation against current state at
 execution in a read-only writer transaction. Permit only a matching
-current grant on normal completion. Deny malformed, absent, unknown,
+current grant on normal completion. Deny every presentation against a revoked
+grant before any comparison. Deny malformed, absent, unknown,
 superseded, wrong-installation or wrong-projection credentials. Failure
 to establish authority (including crypto, queue, store or completion
 failure) is unavailable. Return no refusal detail. Settle exactly once,
 including admission refusal. Never cache a permit. After any yield the
 consumer must check again before releasing the observation.
+
+## 5. Account actions
+
+The current owner makes, replaces and revokes links over HTTP under
+[overlay links](http-api-overlay-links-v1.md). The writer unit first checks the
+owner, then reads the store as in §4 and compares the generation. Every action
+that changes something raises the generation by one. At 9223372036854775807 it
+changes nothing and is unavailable.
+
+- **Issue** stores the digest of a new credential of §2. The old link ends at commit.
+- **Revoke** stores 32 zero bytes as the digest. Revoking a revoked link, or an
+  overlay whose link was never made, writes nothing.
+
+The same transaction appends one row to `subathon_identity_security_audit`
+([identity storage](identity-storage-v1.md)) and none to the audit table of §3.
+
+| Column | Value |
+| --- | --- |
+| `ordinal` | The next one. No room is unavailable |
+| `category` | `overlay_link_created` after none or revoked, `overlay_link_replaced` after an active link, `overlay_link_revoked` |
+| `operation_ref` | The bytes of the command id |
+| `actor_ref` | The account |
+| `target_ref` | `timer` or `progress` |
+| `subject_ref` | The new generation as decimal text |
+| `utc_ms` | The clock of §4. Missing time is unavailable |
+
+The row never holds a link, token or digest. No migration.

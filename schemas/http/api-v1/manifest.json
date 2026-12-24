@@ -143,6 +143,26 @@
       "schema_pointer": "/components/schemas/TimerEditorialResult"
     },
     {
+      "path": "examples/overlay-links.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/OverlayLinks"
+    },
+    {
+      "path": "examples/overlay-link-command.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/OverlayLinkCommand"
+    },
+    {
+      "path": "examples/overlay-link-issued.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/OverlayLinkIssued"
+    },
+    {
+      "path": "examples/overlay-link-revoked.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/OverlayLinkRevoked"
+    },
+    {
       "path": "examples/setup-trial-request.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SetupTrialRequest"

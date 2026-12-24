@@ -67,6 +67,8 @@ With a verified HTTPS deployment, run either command as the server user with the
 
 Keep the entire link secret. Copy the one line printed on success into the corresponding OBS browser source. Issuing a new link replaces the old link for that overlay immediately. The other overlay keeps its link. If delivery fails, the replacement may already have committed. Issue another link explicitly if you need one.
 
+The owner can also make, replace and revoke the links over the management API. After a revoke this command makes a new link.
+
 ### Backup recovery key
 
 **No backup is made yet.** A later version of the server will make encrypted backups. This command

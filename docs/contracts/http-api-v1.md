@@ -1,7 +1,7 @@
-# HTTP API — v1, revision 13
+# HTTP API — v1, revision 14
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
-Revision 13 (#978) adds provider status in §§6 and 8. See git history for earlier revisions.
+Revision 14 (#1649) adds overlay links in §§4.1, 6 and 8. See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -162,6 +162,10 @@ permission rows cover the raw permission results only.
   bodies do not distinguish expired, revoked, unknown or denied. Viewer and overlay
   link credentials are separate from accounts. Decision 982.1 settles C1 for
   overlays. Viewer links remain open under #984.
+- Overlay link exception (#1649, owner decision HG = A): the 200 body of POST
+  `/api/v1/overlay-links/issue` carries the new overlay link once
+  ([http-api-overlay-links-v1](http-api-overlay-links-v1.md)). No request, other
+  response, URL of this API, log or audit row carries it.
 
 ## 5. Command conventions
 
@@ -204,6 +208,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.setup-status.v1` | Setup status, [http-api-setup-status-v1](http-api-setup-status-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.setup-trial.v1` | Setup trial, [http-api-setup-trial-v1](http-api-setup-trial-v1.md) | Registered; advertised only once implemented and enabled |
 | `api.provider-status.v1` | Provider status, [http-api-provider-status-v1](http-api-provider-status-v1.md) | Registered, advertised only with the verified edge when enabled |
+| `api.overlay-links.v1` | Overlay links, [http-api-overlay-links-v1](http-api-overlay-links-v1.md) | Registered, advertised only with the verified edge when enabled |
 
 Supported combinations:
 
@@ -280,7 +285,7 @@ and imports §§1–6 unchanged.
 | Setup trial | §16 | [#1527](https://github.com/Kernol12/subathon-bot-ai/issues/1527), [http-api-setup-trial-v1](http-api-setup-trial-v1.md) | [Setup access](http-api-setup-status-v1.md), server file (#1305), rule simulator | mvp |
 | Stored setup draft and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | after-mvp |
 | Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | after-mvp |
-| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer and progress. Published scenes and assets remain open under the scene schemas below and [scene-document](scene-document-v1.md) | mvp |
+| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md), [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), [overlay links](http-api-overlay-links-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer and progress. Published scenes and assets remain open under the scene schemas below and [scene-document](scene-document-v1.md) | mvp |
 | Scene drafts, assets, publishing | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below; [scene-assets-packages](scene-assets-packages-v1.md) | after-mvp |
 | Viewer pages, links, statistics, exports | §13 | [#984](https://github.com/Kernol12/subathon-bot-ai/issues/984) | None merged | after-mvp |
 | Chat commands and delivery review | §10 | [#985](https://github.com/Kernol12/subathon-bot-ai/issues/985) | None merged | after-mvp |

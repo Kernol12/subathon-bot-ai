@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // EG A1 (owner, 1280.5): the server-private carrier of one AUTH secret reply body, next to
-// api_host::OwnedReply, which stays bytes only and never carries a secret (host-auth rebase
-// l.266-270, http-api-login-v1 l.94-98). It holds the login LoginResult (exactly 84 bytes,
+// api_host::OwnedReply, which stays bytes only and never carries a secret, except the overlay
+// link in the 200 body of POST /api/v1/overlay-links/issue (#1649, board.303 point 6) (host-auth
+// rebase l.266-270, http-api-login-v1 l.94-98). It holds the login LoginResult (exactly 84 bytes,
 // http-api-login-v1 §3) or the owner-setup OwnerSetupResult (exactly 252 bytes,
 // http-api-owner-setup-v1 §3). It never enters a ResponseLease. The bytes live in a fixed
 // in-object buffer: wipe() overwrites the whole buffer through volatile stores, the destructor
