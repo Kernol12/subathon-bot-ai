@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../api_009a/fixture.hpp"
-#include "../storage_035/v33_entry.hpp"
+#include "../storage_035/v34_entry.hpp"
 #include "../storage_035/w1_heads.hpp"
 #include "fixture.hpp"
 
@@ -10,8 +10,10 @@ void populated(const s3::DisposableFile &file, int version = 31) {
     build_empty_v22(file);
     rebuild_v23(file);
     scene_v32::build_v31(file);
-    if (version == 32)
+    if (version >= 32)
         history_v33::build_v32(file, 31);
+    if (version == 33)
+        rate_state_v34::build_v33(file, 32);
     account_sessions_fixture::Observer(file.path())
         .rows("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
 }
@@ -24,6 +26,11 @@ class Upgrade : public QObject {
                         .empty(),
                     "Opening and reading leave the past-day tables empty");
     }
+    static void starts(std::initializer_list<int> versions) {
+        QTest::addColumn<int>("start");
+        for (int version : versions)
+            QTest::addRow("v%d", version) << version;
+    }
 
   private slots:
     // #1574 A. Without a reporting row the current file applies, also after it changes.
@@ -33,8 +40,8 @@ class Upgrade : public QObject {
             const auto first = rig.launch();
             const auto euro = rig.program->configuration();
             require(first.status == program::Status::ready && first.report &&
-                        first.report->version == 33 && first.report->applied == 33,
-                    "A new store runs v1-v33");
+                        first.report->version == 34 && first.report->applied == 34,
+                    "A new store runs v1-v34");
             require(euro && euro->currency == "EUR", "The file's EUR applies");
             rig.stop();
             const auto installation = [&] {
@@ -55,13 +62,15 @@ class Upgrade : public QObject {
             emptyPastDays(rig.db);
             account_sessions_fixture::Observer db(rig.db);
             require(db.rows("SELECT * FROM subathon_app_head").empty(), "No application head");
-            s3::expect_rows(db.rows(s3::select_history), history_v33::history33(), "Exact history");
+            s3::expect_rows(db.rows(s3::select_history), rate_state_v34::history34(),
+                            "Exact history");
         });
     }
     void program_data() {
         QTest::addColumn<int>("start");
         QTest::newRow("overlay") << 31;
         QTest::newRow("scene") << 32;
+        QTest::newRow("past-days") << 33;
     }
     void program() {
         QFETCH(int, start);
@@ -82,11 +91,11 @@ class Upgrade : public QObject {
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none &&
                         head(writer) == start,
                     "Authenticated predecessor");
-            s3::expect_current(advance(writer), 33, 33 - start);
+            s3::expect_current(advance(writer), 34, 34 - start);
             const auto restarted = rig.launch();
             rig.stop();
             require(restarted.status == program::Status::ready && restarted.report &&
-                        restarted.report->version == 33 && restarted.report->applied == 0,
+                        restarted.report->version == 34 && restarted.report->applied == 0,
                     "Verify upgraded installation at restart");
             require(rig.program->configuration()->currency == "EUR", "The file currency applies");
             emptyPastDays(file.path());
@@ -105,11 +114,13 @@ class Upgrade : public QObject {
                    [&](auto done) { return Fixture::enqueue(writer, {}, done); });
         });
     }
-    // #1574 B and C on a v32 store with one edited draft.
+    // #1574 B and C and #1616 B1 on an older store with one edited draft.
+    void drafts_data() { starts({32, 33}); }
     void drafts() {
-        row([] {
+        QFETCH(int, start);
+        row([start] {
             s3::DisposableFile file;
-            populated(file, 32);
+            populated(file, start);
             scene_sql::Store before;
             before.path = file.path();
             before.open();
@@ -118,8 +129,9 @@ class Upgrade : public QObject {
             const auto rows = before.rows();
             s3::shutdown_writer(before.writer);
             SqliteWriter writer;
-            require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open v32");
-            s3::expect_current(advance(writer), 33, 1);
+            require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
+                    "Open the predecessor");
+            s3::expect_current(advance(writer), 34, 34 - start);
             scene_sql::Store after;
             after.path = file.path();
             after.open();
@@ -129,12 +141,18 @@ class Upgrade : public QObject {
             after.call(scene_sql::edit("B", "C")).expect(scene_sql::accepted("C"));
         });
     }
-    void forgedPastDays() {
-        row([] {
+    void forgedStep_data() { starts({32, 33}); }
+    void forgedStep() {
+        QFETCH(int, start);
+        row([start] {
             s3::DisposableFile file;
-            populated(file, 32);
-            session_016_v26::apply_step(file, history_v33::statements, 33, history_v33::id,
-                                        scene_v32::digest);
+            populated(file, start);
+            if (start == 32)
+                session_016_v26::apply_step(file, history_v33::statements, 33, history_v33::id,
+                                            scene_v32::digest);
+            else
+                session_016_v26::apply_step(file, rate_state_v34::statements, 34,
+                                            rate_state_v34::id, history_v33::digest);
             SqliteWriter writer;
             require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
                     "Open for refusal");
@@ -142,30 +160,34 @@ class Upgrade : public QObject {
                    [&](auto done) { return Fixture::enqueue(writer, {}, done); });
         });
     }
-    void cancelledPastDays() {
-        row([] {
+    void cancelledStep_data() { starts({32, 33}); }
+    void cancelledStep() {
+        QFETCH(int, start);
+        row([start] {
             s3::DisposableFile file;
-            populated(file, 32);
+            populated(file, start);
+            account_sessions_fixture::Observer db(file.path());
+            const auto history = db.rows(s3::select_history);
             SqliteWriter writer;
-            require(writer.open(file.path(), s3::setup_profile) == StorageError::none, "Open v32");
+            require(writer.open(file.path(), s3::setup_profile) == StorageError::none,
+                    "Open the predecessor");
             bool reached = false;
             const auto result =
                 advance(writer, {}, {[&](const MigrationProgress &p) {
-                            return reached = p.version == 33 &&
+                            return reached = p.version == 34 &&
                                              p.checkpoint == MigrationCheckpoint::before_commit;
                         }});
-            require(reached, "The past-day step reaches its commit");
+            require(reached, "The last step reaches its commit");
             s3::expect_migration_rollback(result, MigrationReason::cancelled);
-            require(head(writer) == 32, "The store stays at v32");
-            account_sessions_fixture::Observer db(file.path());
+            require(head(writer) == start, "The store stays at its head");
             require(db.rows("SELECT 1 FROM sqlite_schema WHERE tbl_name IN "
                             "('subathon_reporting_currency','subathon_manual_history',"
-                            "'subathon_history_days')")
-                            .empty() &&
+                            "'subathon_history_days','subathon_rate_sync_state')")
+                                .size() == (start == 32 ? 0 : history_v33::objects) &&
                         db.rows("SELECT * FROM subathon_account_installation").size() == 1,
-                    "No past-day object remains and the installation stays");
-            s3::expect_rows(db.rows(s3::select_history), scene_v32::history32(),
-                            "Identical history");
+                    "No object of a cancelled step remains and the installation stays");
+            require(history.size() == start, "One history row for each version");
+            s3::expect_rows(db.rows(s3::select_history), history, "Identical history");
         });
     }
 };
