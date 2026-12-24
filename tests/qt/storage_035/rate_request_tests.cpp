@@ -861,6 +861,34 @@ class RateRequestTests final : public QObject {
         });
     }
 
+    // 1635.2. A relative wait that is proved over ends with the next settlement, before the reply
+    // can add a new one. Without a tick at the receipt nothing proves it, so it stays.
+    void overWait_data() { rows({"success", "new-wait", "no-tick"}); }
+    void overWait() {
+        QFETCH(int, index);
+        row([this, index] {
+            auto seed = counted();
+            seed.waits.relative = {9, {10 * minute, Tick{"E", 0}}};
+            World w(fresh_, seed);
+            w.now.tick->ms = 10 * minute;
+            w.leave();
+            if (index == 2)
+                w.now.tick.reset();
+            if (index == 1)
+                same(w.settle(0, frame(429, {"120"})), "rejected provider_wait 10");
+            else
+                same(w.settle(0, frame(200, {}, partial)), "accepted 10");
+            const char *const kept[]{"", "relative=10/120000@E:600000", "relative=9/600000@E:0"};
+            same(w.kept(), kept[index]);
+            if (index)
+                return;
+            w.restart();
+            same(restore(w), "unchanged");
+            w.now.tick = Tick{"N", 0};
+            same(w.day(day18), "accepted 11");
+        });
+    }
+
     // After an unreadable time: one attempt per full hour over both kinds of requests, until one
     // succeeds. The store always holds the full hour from its start.
     void hourly_data() { rows({"failure", "restart", "edit", "later-wait", "success", "late"}); }
