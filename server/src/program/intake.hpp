@@ -77,7 +77,8 @@ class RulePorts final {
     [[nodiscard]] reviewed_credit::Preview preview_review(const reviewed_credit::Request &,
                                                           const SessionLookupRequest &,
                                                           reviewed_credit::Reviewer *);
-    // One final Reject, or the stored answer of its key (#1610). Between turns, like the preview.
+    // One final Reject (#1610) or Accept (#1619), or the stored answer of its key. Between turns,
+    // like the preview.
     [[nodiscard]] reviewed_credit::DecisionReply
     decide_review(const reviewed_credit::DecisionRequest &, const SessionLookupRequest &,
                   reviewed_credit::Reviewer *);
@@ -100,7 +101,9 @@ class RulePorts final {
     //   attempt, closure, resume   the row is written, before its COMMIT
     //   attempted, closed, resumed directly after the acknowledged COMMIT, in the same work
     //   between, closing           the writer is idle before the work or before the closure
-    //   prepared                   the second check matched, before the work ends
+    //   prepared                   the second check matched, before any write of the work
+    //   credited                   every row of the work is written, before its COMMIT
+    //   published                  directly after the acknowledged COMMIT, in the same work
     //   resuming                   every check of the Resume passed, before its write
     friend struct ReviewFixture;
     struct TrialInputs {
@@ -119,6 +122,8 @@ class RulePorts final {
             attempted,
             between,
             prepared,
+            credited,
+            published,
             closing,
             closure,
             closed,
@@ -130,8 +135,8 @@ class RulePorts final {
         // Consent that only the second check of an attempt meets.
         std::optional<reviewed_credit::Basis> recheck{};
     } extra_;
-    // The private end of an Accept until #1619, never a committed decision. Each stage keeps the
-    // writer's own report.
+    // An Accept without its publication, never a committed decision. Each stage keeps the writer's
+    // own report. Only tests ask for it.
     struct Attempted {
         struct Stage {
             TransactionOutcome transaction{};
@@ -140,8 +145,9 @@ class RulePorts final {
         };
         reviewed_credit::DecisionStatus status{};
         std::optional<reviewed_credit::Details> details{}; // stale, held and finished only
-        std::string unit{};                                // of a normally committed attempt
-        bool prepared{};                                   // the second check matched in the work
+        // Of a normally committed attempt. Empty when the answer is denied or unavailable.
+        std::string unit{};
+        bool prepared{}; // the second check matched in the work
         Stage attempt{}, work{}, closure{};
     };
     Attempted attempt_review(const reviewed_credit::DecisionRequest &, const SessionLookupRequest &,
