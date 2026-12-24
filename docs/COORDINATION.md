@@ -680,8 +680,7 @@ separate owner authorization.
     [AGENTS.md](../AGENTS.md#commands) pass, and `core-acceptance-debug`,
     `sqlite-reference-capture-debug` with the target `subathon_server`, and
     `api-host-native-debug` as in the `native` job build completely, with the
-    suites and options of the joined `ci.yml` and local dependency paths. A
-    docs-only PR needs only the scaffold commands.
+    suites and options of the joined `ci.yml` and local dependency paths.
   - The ten groups pass on the joined state whenever the rule below requires
     them, also for a docs-only PR.
 
@@ -690,10 +689,12 @@ separate owner authorization.
   uncertain, take `main` into the PR once and run PR CI again. Do the same if
   GitHub asks for an updated branch or more checks. The rules for
   [merge conflicts](AGENT_WORKFLOW.md#roles) and reviews apply there unchanged.
-- Directly before a merge with a local join, check that the PR head and `main`
-  are still H and M. If `main` moved, repeat the whole procedure; earlier local
-  results do not count. If the PR head changed, it first needs its reviews and
-  its own green CI run, then the procedure starts again. After the merge, the
+- Directly before every merge, check the current PR head and `main` against
+  the head and base that the merge decision used. If `main` moved, start again:
+  a local join is repeated as a whole and its earlier local results do not
+  count; on the ordinary path `main` goes into the PR again and PR CI runs
+  again. If the PR head changed, it first needs its reviews and its own green
+  CI run, then the procedure starts again. After a merge with a local join, the
   tree of the merge commit must equal the joined tree; if it does not, stop
   merging and ask the advisor.
 - If the PR and `main` both changed `ci.yml`, with or without a local join,
@@ -704,11 +705,13 @@ separate owner authorization.
 - For each local join, completed or failed, post a PR comment with H and its
   green run, M, the joined commit and tree, the files changed on both sides,
   the result and duration of each build and test group, and the time of the
-  whole join. The trial starts when this rule is on `main`. After 24 hours the
-  advisor reports to the owner on all PRs for which `main` had moved: completed
-  joins, failed joins and second CI runs, their durations, the time from
-  approval to merge, and each red full run with its cause. The rule stays in
-  force until the owner decides.
+  whole join. For a failed attempt, record the failure and the reason for the
+  second CI run, and mark a commit, tree, build or test that does not exist as
+  not applicable or not run. The trial starts when this rule is on `main`.
+  After 24 hours the advisor reports to the owner on all PRs for which `main`
+  had moved: completed joins, failed joins and second CI runs, their durations,
+  the time from approval to merge, and each red full run with its cause. The
+  rule stays in force until the owner decides.
 - Before each merge and each new task pick, the coordinator reads the last
   completed [full run on `main`](CI.md). Apply the setup exceptions above and
   the [snapshot re-run rule](CI.md#ubuntu-package-preparation) first.
@@ -730,14 +733,18 @@ separate owner authorization.
   The advisor starts a run in place of a scheduled one that is missing (step 6
   of the [advisor loop](#advisor-loop)).
 - If the latest PR run prints `moved_tests_local_run=yes` or the line is
-  missing, run [all ten groups](CI.md#rules) locally on the joined state,
-  or on the head that will merge if `main` did not move or was taken in. Run one command per label under the local
-  test lock. PR CI may run alongside. Post a PR comment with the commit,
-  all ten commands and the number passed per command. A missing comment or
-  a failed required test blocks the merge. If the head changes again, repeat
-  only when the new commits themselves meet the `yes` rule. If the ten groups
-  are required, each new joined state needs its own run. CI selects Caddy
-  separately and no local Caddy run is required.
+  missing, run [all ten groups](CI.md#rules) locally on the joined state, or on
+  the head that will merge if `main` did not move or was taken in. Run one
+  command per label under the local test lock. PR CI may run alongside. Post a
+  PR comment with the commit, all ten commands and the number passed per
+  command. A missing comment or a failed required test blocks the merge. A
+  failed or missing required local result always needs a passing replacement on
+  the applicable head or joined state before the merge; after `main` was taken
+  into the PR, the latest PR run decides whether the groups are required. If
+  the head changes again after a passing run, repeat only when the new commits
+  themselves meet the `yes` rule. If the ten groups are required, each new
+  joined state needs its own run. CI selects Caddy separately and no local
+  Caddy run is required.
 
 ### Design exploration (owner decision, 2026-12-14)
 
