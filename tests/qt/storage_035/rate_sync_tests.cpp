@@ -604,14 +604,15 @@ class RateSyncTests final : public QObject {
                 same(db.save(0, prior), "staged");
             else
                 same(db.read(), "missing");
-            if (index >= 2 && index <= 4)
-                db.sql(QString("CREATE TRIGGER fault BEFORE %1 ON subathon_rate_sync_state BEGIN "
-                               "SELECT RAISE(%2); END")
-                           .arg(first ? "INSERT" : "UPDATE", index == 4 ? "ABORT,'x'" : "IGNORE"));
             auto limits = profile;
             (index == 5 ? limits.result_value_bytes : limits.bound_value_bytes) =
                 index >= 5 ? 32768 : 1 << 20;
             db.reopen(limits);
+            // An open writer keeps its recognized catalog. A new one refuses the extra object.
+            if (index >= 2 && index <= 4)
+                db.sql(QString("CREATE TRIGGER fault BEFORE %1 ON subathon_rate_sync_state BEGIN "
+                               "SELECT RAISE(%2); END")
+                           .arg(first ? "INSERT" : "UPDATE", index == 4 ? "ABORT,'x'" : "IGNORE"));
             QByteArray staged;
             const auto done = db.work(
                 [&](const auto &s) {
@@ -631,6 +632,7 @@ class RateSyncTests final : public QObject {
                                        : index == 6 ? WorkError::resource_limit
                                                     : WorkError::sql_failure),
                         "The writer failure passes through");
+            db.sql("DROP TRIGGER IF EXISTS fault");
             db.reopen();
             same(db.read(), first ? "missing" : wire(prior));
         });
