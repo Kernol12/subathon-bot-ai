@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "sqlite_rate_sync.hpp"
+#include <memory>
+#include <subathon/server/frankfurter_rates.hpp>
+#include <subathon/server/rate_sync.hpp>
+
+// #1635 (#402 part 1a.ii, first half): the one owner of the exchange-rate requests. It chooses the
+// source, reserves, releases and settles the requests for past days and keeps every provider wait.
+// Every change is one writer turn on the state of sqlite-rate-sync-state-v1.md. The newest rates,
+// the grid and the retry steps follow in #1617, the timer and the real request in part 2.
+namespace subathon::server::rate_sync {
+enum class Action { configure_provider, manual_sync, view_usage_cache, internal_sync };
+// What the transport can prove. A complete reply proves `yes` by itself.
+enum class Sent { no, yes, possibly };
+
+// The qualified limits of the provider route.
+struct Policy {
+    std::optional<Ms> minimum;    // A proved interval below 12 hours. Production has none.
+    std::size_t open_requests{1}; // To this provider at one time, for both lanes together.
+};
+
+// Names the one reserved attempt. Only the service makes it, and the transport hands it back.
+class Ticket {
+  public:
+    Ticket(Ticket &&) noexcept = default;
+    Ticket &operator=(Ticket &&) noexcept = default;
+
+  private:
+    friend class Service;
+    Ticket(QByteArray installation, OpenJob open)
+        : installation_(std::move(installation)), open_(std::move(open)) {}
+    QByteArray installation_;
+    OpenJob open_;
+};
+// One permitted request, released once after its reservation is committed. Its request and evidence
+// references are rate-request/G/C/D/N and rate-evidence/G/C/D/N with the generation, the
+// configuration revision, the requested day and the attempt number.
+struct Dispatch {
+    FrankfurterHttpRequest request;
+    Ticket ticket;
+};
+struct Completion {
+    Sent sent{Sent::possibly};
+    Clock receipt; // Replaces the two clock values of the frame.
+    FrankfurterHttpResult result;
+};
+
+struct Ports {
+    // Runs the work at once: SqliteWriter::run_idle_owner_work.
+    std::function<SqliteWorkResult(const SqliteWriter::Work &)> run;
+    // The current right. The actor is empty for the server's own `internal_sync`.
+    std::function<bool(Action, const Ref &actor, const QByteArray &installation)> allowed;
+    std::function<Clock()> clock;
+    std::function<Ref()> work; // A new Work identity, 1-248 bytes.
+    std::function<void(Dispatch &&)> send;
+    Policy policy{};
+};
+
+class Service final : public Requests {
+  public:
+    Service(QByteArray installation, Ports);
+    ~Service() override;
+    [[nodiscard]] Reply choose(const Command &, const Settings &, const SettingsLog &) override;
+    [[nodiscard]] Reply request_day(const Command &, Day) override;
+    [[nodiscard]] std::variant<View, Cause> view(const Ref &actor) override;
+
+    // First of all, and again after resolve() has found a reservation. Closes an open request as
+    // uncertain and never sends it again.
+    [[nodiscard]] Reply restore();
+    // Renews lost elapsed proofs, resolves a date after UTC came back, then sends at most one
+    // waiting day. The caller wakes after a restore, a settlement and a change of the clocks.
+    [[nodiscard]] Reply wake();
+    // Counts the outcome once, keeps the provider's wait and stores the day, all in one change. An
+    // attempt that is closed already may only lengthen a wait. After `unavailable`, `not_saved` or
+    // `unresolved` the transport keeps both values and settles again.
+    [[nodiscard]] Reply settle(const Ticket &, const Completion &);
+    // Finds out what became of an unknown commit. Until then nothing else runs. The answer is the
+    // saved decision, `not_saved` if the change is proved absent, or still `unresolved`.
+    [[nodiscard]] Reply resolve();
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+} // namespace subathon::server::rate_sync

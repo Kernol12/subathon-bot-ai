@@ -32,3 +32,35 @@ governs the sentences it quotes; all other frozen text stays binding.
    (l.194). Gates of the same scope survive the change: a qualified provider wait, a credential wait
    and a quota hold still apply (402.8, l.14, l.169–176). Same-route credential recovery (402.7)
    keeps the generation, and with it the ladder.
+5. **Correction 05 (L:164–176,214–229).** Frankfurter 429/503 without Retry-After adds no provider
+   wait. Honor readable relative and UTC waits together in full for every request. After lost
+   elapsed proof rearm the full duration at the first qualified tick. Missing clocks alone never
+   make a wait unreadable. Valid unrepresentable waits bar all attempts across restart and edits.
+   Present unreadable waits permit at most one attempt per elapsed hour across both lanes from
+   receipt, consumed at reservation under all other gates. Save a full 3,600,000 ms with its start,
+   never a remainder. Failure keeps this limit. Success with this provider in either lane ends only
+   this limit. Later waits never shorten earlier ones. If a second unresolved date with another text
+   arrives, the first stays and the second is saved as the wait without an end, and the same text
+   again adds nothing. If the weekday does not match after the century is chosen, the text counts as
+   unreadable, so it is removed and the limit of one attempt per hour starts in full at that moment.
+   A leap second ends at the next second. Without valid receipt UTC retain the unresolved short-year
+   date and block until first valid server UTC. Apply the 50-year rule once then, persist the result
+   and clear resolved text. No UTC grid without UTC. Show distinct reasons. Restart never shortens
+   waits.
+6. **Correction 06 (L:102–110,237,248–259,C1 and J:24–31).** Retain the last committed Work and last
+   configure or manual intent per installation. After current authorization and closure checks
+   replay exact retained identities and commands, conflict on changed bytes and expire older
+   revision-bound keys without effect. Resolve unknown commits before further mutation, handoff or
+   publication. A settings change requires a retained audit entry in that writer transaction. No
+   settings route before this exists.
+7. **Correction 07 (L:183–201,237,X1,X4).** Count an open reservation once as uncertain. Only its
+   open settlement can reclassify it. Recovery closes it as uncertain without resending. Late proof
+   changes no count, including uncertainty in X1 and X4. It may only tighten a qualified
+   still-matching provider wait. It cannot publish or change schedule, retry or latest status.
+8. **Correction 08 (L:39–45,65,140–146,164–182,227–229 and K:22–28).** First choice expects no
+   binding. Production uses the full versioned ECB selector and has one request to this provider
+   open at a time. Only different proofs of the same fact contradict. Count each failed latest fetch
+   once, including invalid replies after send. Preflight and followers do not advance retry. A
+   matching press or slot waits for pending retry and joins only in flight. History failures need
+   fresh demand. Arm takes optional clocks. Absence disarms and an engaged empty sample wakes
+   immediately.

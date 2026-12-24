@@ -74,6 +74,7 @@ ASCII bytes `YYYY-MM-DD`, Gregorian, years 0001–9999. An enum is one byte, its
 * Wait bits and payloads: 0 relative (Delay), 1 absolute (UTC Ms), 2 unreadable, one attempt per hour (Delay of at
   least 3,600,000 ms, with or without a start), 3 valid but not representable (nothing), 4 unresolved date
   (`Text(256)`, the short-year RFC 850 form below). All set waits hold together and each keeps its own clock.
+  If a second unresolved date with another text arrives, bit 4 keeps the first and the second is saved as bit 3.
 * An unresolved date is exactly `Weekday, DD-Mon-YY HH:MM:SS GMT` with the full English weekday, the English month
   as `Jan` to `Dec`, two ASCII digits per number and a time up to 23:59:59 or 23:59:60. The day exists in 20YY. The
   store chooses no century and does not compare the weekday with the date.
