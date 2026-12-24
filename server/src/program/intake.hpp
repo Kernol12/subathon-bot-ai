@@ -104,6 +104,8 @@ class RulePorts final {
     //   prepared                   the second check matched, before any write of the work
     //   credited                   every row of the work is written, before its COMMIT
     //   published                  directly after the acknowledged COMMIT, in the same work
+    //   finishing                  the writer is idle after a normal COMMIT of the work, before
+    //                              the rule host finishes its unit
     //   resuming                   every check of the Resume passed, before its write
     friend struct ReviewFixture;
     struct TrialInputs {
@@ -124,6 +126,7 @@ class RulePorts final {
             prepared,
             credited,
             published,
+            finishing,
             closing,
             closure,
             closed,

@@ -202,7 +202,8 @@ WHERE i.receipt_id=X'%1')")
         own = *a.stored;
         require(Stage{a.transaction, a.error} == done && r.checks == twice && !r.judged &&
                     seen == std::vector{Step::attempt, Step::attempted, Step::between,
-                                        Step::prepared, Step::credited, Step::published},
+                                        Step::prepared, Step::credited, Step::published,
+                                        Step::finishing},
                 "attempt and credit, each acknowledged once");
         require(same(own) && identical(own.effects, shown.actuals), "credited as shown");
         auto after = tables();
@@ -224,7 +225,7 @@ WHERE i.receipt_id=X'%1')")
         require(after == kept, "nothing else changed");
         credited(unit);
         require(std::get<sd::LiveCut>(c.r.program->project(c.head())).paused == pause,
-                "every pause stays");
+                "the paused flag stays");
     }
     // Equal to the same Cheer credited live in its own store. Neither its tokens nor the pause at
     // the arrival are part of these rows.
@@ -386,10 +387,14 @@ struct Damage {
     std::function<QStringList(Accept &)> sql;
     bool second{}; // Swaps with a second real credit.
     bool conflict{};
+    bool earlier{}; // U1 is closed and U2 gets the credit.
+    bool changed{}; // A changed request follows the same one.
 };
 inline void damaged(const Damage &d) {
     Accept x;
-    x.apply(exampleA);
+    if (d.earlier)
+        x.closes(D::write_failed);
+    x.apply(exampleA, d.earlier ? 2 : 1);
     if (d.second) {
         x.c.manual(false);
         x.credit();
@@ -401,6 +406,10 @@ inline void damaged(const Damage &d) {
     if (d.conflict)
         x.q.reason += " ";
     x.refuse(D::unavailable, admission);
+    if (d.changed) {
+        x.q.reason += " ";
+        x.refuse(D::unavailable, admission);
+    }
     x.q.work_ref = "w2";
     x.refuse(D::unavailable, admission);
 }
@@ -498,8 +507,9 @@ inline void interrupted(const QString &write, bool closes) {
     }
 }
 
-// P. However the answer got lost, the credit is stored once and the same key returns it.
-inline void afterCommit(D status) {
+// P. However the answer got lost, the credit is stored once and the same key returns it. A failure
+// after the writer's work (`finishing`) leaves its report normal.
+inline void afterCommit(D status, Step step = Step::published) {
     Accept x;
     if (status == D::applied) {
         x.apply(exampleA);
@@ -511,9 +521,10 @@ inline void afterCommit(D status) {
             x.on[Step::between] = [&](auto *) { x.lost(Fault::lose_next_commit_ack); };
             unknownEnd(x);
         } else {
-            x.crash(Step::published);
+            x.crash(step);
             const auto a = x.ask(status);
-            require(Stage{a.transaction, a.error} == late, "known commit");
+            require(Stage{a.transaction, a.error} == (step == Step::finishing ? done : late),
+                    "known commit");
             x.halted();
             x.reopen();
         }
@@ -681,6 +692,31 @@ inline const std::vector<attempt::Row> rows = [] {
     bytes("pass_effects", unit, "pass_document",
           [](auto &b) { swapped(b, num(5000) + num(2000), num(5000) + num(1999)); });
     damage("attempt", {"DELETE FROM " + attempts});
+    row("L_capture", [] {
+        damaged({.name = "capture",
+                 .sql =
+                     [](Accept &x) {
+                         return QStringList{document(x, "subathon_rule_chain_captures", "document",
+                                                     [](auto &b) { b.truncate(1); })};
+                     },
+                 .changed = true});
+    });
+    // The file has the rules 0 and 1. The pass starts with its tag, the rule count and this index.
+    bytes("captured_rule", unit, "pass_document", [](auto &b) {
+        require(b.startsWith("RCP1" + num(1, 4)), "one selected rule");
+        b.replace(8, 8, num(2));
+    });
+    row("L_earlier_attempt", [] {
+        damaged({.name = "earlier_attempt",
+                 .sql =
+                     [](Accept &) {
+                         return QStringList{"UPDATE " + attempts +
+                                            " SET anchor_ref=X'78' WHERE unit_ref=X'5531'"};
+                     },
+                 .earlier = true});
+    });
+    damage("closure", {"INSERT INTO " + closures +
+                       " SELECT installation_ref,root_ref,unit_ref,0,NULL FROM " + unit});
 
     // Every write of the work in its order.
     for (const char *write :
@@ -696,6 +732,7 @@ inline const std::vector<attempt::Row> rows = [] {
             [=] { interrupted(write, QString(write).contains("next_ordinal")); });
     row("P_commit_ack", [] { afterCommit(D::uncertain); });
     row("P_published", [] { afterCommit(D::committed_unavailable); });
+    row("P_finish", [] { afterCommit(D::committed_unavailable, Step::finishing); });
     row("P_restart", [] { afterCommit(D::applied); });
     row("R_resume", [] { resumed(false); });
     row("R_resume_ack", [] { resumed(true); });

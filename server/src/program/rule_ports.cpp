@@ -815,8 +815,11 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
         s.commit();
         reached(Step::published);
     });
-    if (matched)
+    if (matched) {
+        if (work.transaction == TransactionOutcome::committed && work.error == WorkError::none)
+            (void)alive(Step::finishing);
         state_->host.first_finished(*deciding.credit, work.transaction);
+    }
     out.work = {work.transaction, work.error};
     // Refused like a Resume: no facts, although the attempt is stored and gets its closure.
     if (!matched && (out.status == denied || out.status == unavailable))
