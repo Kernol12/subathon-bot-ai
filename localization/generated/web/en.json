@@ -66,6 +66,13 @@
         "text": "Retry"
       }
     },
+    "connection.context": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Connection"
+      }
+    },
     "connection.guidance.upgrade": {
       "parameters": {},
       "plural": null,
@@ -106,6 +113,13 @@
       "plural": null,
       "forms": {
         "text": "Reconnecting"
+      }
+    },
+    "connection.title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Connect to your server"
       }
     },
     "guided.absent": {
@@ -605,6 +619,13 @@
         "text": "Time zone"
       }
     },
+    "language.label": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Language"
+      }
+    },
     "login.action.sign_in": {
       "parameters": {},
       "plural": null,
@@ -617,6 +638,13 @@
       "plural": null,
       "forms": {
         "text": "Sign in with Twitch"
+      }
+    },
+    "login.context": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Account"
       }
     },
     "login.failed": {
@@ -773,11 +801,53 @@
         "text": "Setup code"
       }
     },
+    "owner_setup.code_hide": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Hide code"
+      }
+    },
+    "owner_setup.code_length": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The setup code must have 26 characters."
+      }
+    },
+    "owner_setup.code_show": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Show code"
+      }
+    },
     "owner_setup.codes": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Owner created. Write down these recovery codes now; they are shown only once."
+      }
+    },
+    "owner_setup.codes_context": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Keep these safe"
+      }
+    },
+    "owner_setup.codes_copy": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Copy all eight codes"
+      }
+    },
+    "owner_setup.codes_copy_note": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Copied codes may remain in clipboard history."
       }
     },
     "owner_setup.codes_saved": {
@@ -787,11 +857,25 @@
         "text": "I have written down the codes"
       }
     },
+    "owner_setup.codes_title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Recovery codes"
+      }
+    },
     "owner_setup.completed": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Owner created. Sign in with the new username and password."
+      }
+    },
+    "owner_setup.context": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "First start"
       }
     },
     "owner_setup.failed": {
@@ -801,11 +885,25 @@
         "text": "Setup did not complete. Sign in if the owner was created, or issue a new code on the server console."
       }
     },
+    "owner_setup.hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Create a setup code on the server console. It works once and is valid for 15 minutes after it was issued."
+      }
+    },
     "owner_setup.no_answer": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "The server did not answer. The code may already be used: try to sign in, or issue a new code on the server console."
+      }
+    },
+    "owner_setup.recovery_code": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Recovery code"
       }
     },
     "owner_setup.title": {

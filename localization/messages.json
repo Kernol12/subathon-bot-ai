@@ -95,6 +95,16 @@
       }
     },
     {
+      "id": "connection.context",
+      "description": "Small heading above the connection card.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Connection"},
+        "de": {"text": "Verbindung"}
+      }
+    },
+    {
       "id": "connection.guidance.upgrade",
       "description": "Guidance shown with an incompatible server: the client and server releases do not support each other.",
       "parameters": {},
@@ -152,6 +162,16 @@
       "translations": {
         "en": {"text": "Reconnecting"},
         "de": {"text": "Verbindung wird wiederhergestellt"}
+      }
+    },
+    {
+      "id": "connection.title",
+      "description": "Heading of the card with the server address.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Connect to your server"},
+        "de": {"text": "Mit dem Server verbinden"}
       }
     },
     {
@@ -865,6 +885,16 @@
       }
     },
     {
+      "id": "language.label",
+      "description": "Accessible name of the interface language choice.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Language"},
+        "de": {"text": "Sprache"}
+      }
+    },
+    {
       "id": "login.action.sign_in",
       "description": "Submit the local sign-in form.",
       "parameters": {},
@@ -882,6 +912,16 @@
       "translations": {
         "en": {"text": "Sign in with Twitch"},
         "de": {"text": "Mit Twitch anmelden"}
+      }
+    },
+    {
+      "id": "login.context",
+      "description": "Small heading above the sign-in card.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Account"},
+        "de": {"text": "Konto"}
       }
     },
     {
@@ -1105,6 +1145,36 @@
       }
     },
     {
+      "id": "owner_setup.code_hide",
+      "description": "Mask the setup code again.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Hide code"},
+        "de": {"text": "Code ausblenden"}
+      }
+    },
+    {
+      "id": "owner_setup.code_length",
+      "description": "The setup code has the wrong length; nothing was sent.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The setup code must have 26 characters."},
+        "de": {"text": "Der Einrichtungscode muss 26 Zeichen lang sein."}
+      }
+    },
+    {
+      "id": "owner_setup.code_show",
+      "description": "Show the entered setup code.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Show code"},
+        "de": {"text": "Code anzeigen"}
+      }
+    },
+    {
       "id": "owner_setup.codes",
       "description": "Initial-owner setup succeeded; the recovery codes below are shown only this once.",
       "parameters": {},
@@ -1112,6 +1182,36 @@
       "translations": {
         "en": {"text": "Owner created. Write down these recovery codes now; they are shown only once."},
         "de": {"text": "Eigentümer angelegt. Diese Wiederherstellungscodes jetzt notieren; sie werden nur einmal angezeigt."}
+      }
+    },
+    {
+      "id": "owner_setup.codes_context",
+      "description": "Small heading above the recovery codes.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Keep these safe"},
+        "de": {"text": "Sicher aufbewahren"}
+      }
+    },
+    {
+      "id": "owner_setup.codes_copy",
+      "description": "Copy the eight recovery codes, one per line.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Copy all eight codes"},
+        "de": {"text": "Alle acht Codes kopieren"}
+      }
+    },
+    {
+      "id": "owner_setup.codes_copy_note",
+      "description": "Warning next to the copy button.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Copied codes may remain in clipboard history."},
+        "de": {"text": "Kopierte Codes können im Verlauf der Zwischenablage bleiben."}
       }
     },
     {
@@ -1125,6 +1225,16 @@
       }
     },
     {
+      "id": "owner_setup.codes_title",
+      "description": "Heading of the recovery codes.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Recovery codes"},
+        "de": {"text": "Wiederherstellungscodes"}
+      }
+    },
+    {
       "id": "owner_setup.completed",
       "description": "Initial-owner setup succeeded and the recovery codes were confirmed; sign-in follows.",
       "parameters": {},
@@ -1132,6 +1242,16 @@
       "translations": {
         "en": {"text": "Owner created. Sign in with the new username and password."},
         "de": {"text": "Eigentümer angelegt. Mit dem neuen Benutzernamen und Passwort anmelden."}
+      }
+    },
+    {
+      "id": "owner_setup.context",
+      "description": "Small heading above the initial-owner setup.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "First start"},
+        "de": {"text": "Erster Start"}
       }
     },
     {
@@ -1145,6 +1265,16 @@
       }
     },
     {
+      "id": "owner_setup.hint",
+      "description": "Where the setup code comes from and how long it is valid.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Create a setup code on the server console. It works once and is valid for 15 minutes after it was issued."},
+        "de": {"text": "An der Serverkonsole einen Einrichtungscode ausgeben. Er gilt einmal und bis 15 Minuten nach der Ausgabe."}
+      }
+    },
+    {
       "id": "owner_setup.no_answer",
       "description": "The server did not answer the setup request; the code may already be used.",
       "parameters": {},
@@ -1152,6 +1282,16 @@
       "translations": {
         "en": {"text": "The server did not answer. The code may already be used: try to sign in, or issue a new code on the server console."},
         "de": {"text": "Der Server hat nicht geantwortet. Der Code ist möglicherweise schon verbraucht: Anmeldung versuchen oder an der Serverkonsole einen neuen Code ausgeben."}
+      }
+    },
+    {
+      "id": "owner_setup.recovery_code",
+      "description": "Accessible name of one recovery code.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Recovery code"},
+        "de": {"text": "Wiederherstellungscode"}
       }
     },
     {

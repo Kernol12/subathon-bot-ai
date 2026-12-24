@@ -47,6 +47,11 @@
       <extracomment>Retry after the connection was lost.</extracomment>
       <translation>Erneut versuchen</translation>
     </message>
+    <message id="connection.context">
+      <source>Connection</source>
+      <extracomment>Small heading above the connection card.</extracomment>
+      <translation>Verbindung</translation>
+    </message>
     <message id="connection.guidance.upgrade">
       <source>Use a client and server release that support each other.</source>
       <extracomment>Guidance shown with an incompatible server: the client and server releases do not support each other.</extracomment>
@@ -76,6 +81,11 @@
       <source>Reconnecting</source>
       <extracomment>Status label while a lost connection is being re-established.</extracomment>
       <translation>Verbindung wird wiederhergestellt</translation>
+    </message>
+    <message id="connection.title">
+      <source>Connect to your server</source>
+      <extracomment>Heading of the card with the server address.</extracomment>
+      <translation>Mit dem Server verbinden</translation>
     </message>
     <message id="guided.absent">
       <source>This server does not offer setup status.</source>
@@ -432,6 +442,11 @@
       <extracomment>Guided setup, zone.</extracomment>
       <translation>Zeitzone</translation>
     </message>
+    <message id="language.label">
+      <source>Language</source>
+      <extracomment>Accessible name of the interface language choice.</extracomment>
+      <translation>Sprache</translation>
+    </message>
     <message id="login.action.sign_in">
       <source>Sign in</source>
       <extracomment>Submit the local sign-in form.</extracomment>
@@ -441,6 +456,11 @@
       <source>Sign in with Twitch</source>
       <extracomment>Select the Twitch sign-in option.</extracomment>
       <translation>Mit Twitch anmelden</translation>
+    </message>
+    <message id="login.context">
+      <source>Account</source>
+      <extracomment>Small heading above the sign-in card.</extracomment>
+      <translation>Konto</translation>
     </message>
     <message id="login.failed">
       <source>Sign-in did not complete. Try again.</source>
@@ -552,30 +572,80 @@
       <extracomment>Label for the setup code field; the code is issued on the server console.</extracomment>
       <translation>Einrichtungscode</translation>
     </message>
+    <message id="owner_setup.code_hide">
+      <source>Hide code</source>
+      <extracomment>Mask the setup code again.</extracomment>
+      <translation>Code ausblenden</translation>
+    </message>
+    <message id="owner_setup.code_length">
+      <source>The setup code must have 26 characters.</source>
+      <extracomment>The setup code has the wrong length; nothing was sent.</extracomment>
+      <translation>Der Einrichtungscode muss 26 Zeichen lang sein.</translation>
+    </message>
+    <message id="owner_setup.code_show">
+      <source>Show code</source>
+      <extracomment>Show the entered setup code.</extracomment>
+      <translation>Code anzeigen</translation>
+    </message>
     <message id="owner_setup.codes">
       <source>Owner created. Write down these recovery codes now; they are shown only once.</source>
       <extracomment>Initial-owner setup succeeded; the recovery codes below are shown only this once.</extracomment>
       <translation>Eigentümer angelegt. Diese Wiederherstellungscodes jetzt notieren; sie werden nur einmal angezeigt.</translation>
+    </message>
+    <message id="owner_setup.codes_context">
+      <source>Keep these safe</source>
+      <extracomment>Small heading above the recovery codes.</extracomment>
+      <translation>Sicher aufbewahren</translation>
+    </message>
+    <message id="owner_setup.codes_copy">
+      <source>Copy all eight codes</source>
+      <extracomment>Copy the eight recovery codes, one per line.</extracomment>
+      <translation>Alle acht Codes kopieren</translation>
+    </message>
+    <message id="owner_setup.codes_copy_note">
+      <source>Copied codes may remain in clipboard history.</source>
+      <extracomment>Warning next to the copy button.</extracomment>
+      <translation>Kopierte Codes können im Verlauf der Zwischenablage bleiben.</translation>
     </message>
     <message id="owner_setup.codes_saved">
       <source>I have written down the codes</source>
       <extracomment>Confirm that the recovery codes were written down; they are then removed from the screen.</extracomment>
       <translation>Ich habe die Codes notiert</translation>
     </message>
+    <message id="owner_setup.codes_title">
+      <source>Recovery codes</source>
+      <extracomment>Heading of the recovery codes.</extracomment>
+      <translation>Wiederherstellungscodes</translation>
+    </message>
     <message id="owner_setup.completed">
       <source>Owner created. Sign in with the new username and password.</source>
       <extracomment>Initial-owner setup succeeded and the recovery codes were confirmed; sign-in follows.</extracomment>
       <translation>Eigentümer angelegt. Mit dem neuen Benutzernamen und Passwort anmelden.</translation>
+    </message>
+    <message id="owner_setup.context">
+      <source>First start</source>
+      <extracomment>Small heading above the initial-owner setup.</extracomment>
+      <translation>Erster Start</translation>
     </message>
     <message id="owner_setup.failed">
       <source>Setup did not complete. Sign in if the owner was created, or issue a new code on the server console.</source>
       <extracomment>An unexpected reply left initial-owner setup unconfirmed.</extracomment>
       <translation>Die Einrichtung wurde nicht abgeschlossen. Anmelden, falls der Eigentümer angelegt wurde, oder an der Serverkonsole einen neuen Code ausgeben.</translation>
     </message>
+    <message id="owner_setup.hint">
+      <source>Create a setup code on the server console. It works once and is valid for 15 minutes after it was issued.</source>
+      <extracomment>Where the setup code comes from and how long it is valid.</extracomment>
+      <translation>An der Serverkonsole einen Einrichtungscode ausgeben. Er gilt einmal und bis 15 Minuten nach der Ausgabe.</translation>
+    </message>
     <message id="owner_setup.no_answer">
       <source>The server did not answer. The code may already be used: try to sign in, or issue a new code on the server console.</source>
       <extracomment>The server did not answer the setup request; the code may already be used.</extracomment>
       <translation>Der Server hat nicht geantwortet. Der Code ist möglicherweise schon verbraucht: Anmeldung versuchen oder an der Serverkonsole einen neuen Code ausgeben.</translation>
+    </message>
+    <message id="owner_setup.recovery_code">
+      <source>Recovery code</source>
+      <extracomment>Accessible name of one recovery code.</extracomment>
+      <translation>Wiederherstellungscode</translation>
     </message>
     <message id="owner_setup.title">
       <source>Initial owner setup</source>

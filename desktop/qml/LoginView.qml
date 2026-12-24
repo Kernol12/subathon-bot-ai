@@ -2,13 +2,20 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
+// Connecting, local sign-in and initial-owner setup as cards. With room the two forms stand
+// side by side, otherwise sign-in comes first.
 Column {
     id: form
     property var application: null
     property var connection: null
     property var login: null
     property var ownerSetup: null
+    // The shipped window switches this off while the program cannot sign in with Twitch.
+    property bool twitchOffered: true
+    // Asks the surrounding view to bring an outcome into sight.
+    signal show(Item item)
 
+    readonly property alias statusLabel: status.label
     readonly property bool offline: !!connection && connection.state === Connection.Offline
     readonly property bool canConnect: !!application && (!application.connection
         || application.connection.state === Connection.Offline
@@ -17,14 +24,25 @@ Column {
     readonly property bool available: connected && connection.capabilities.includes("api.login.v1")
     readonly property bool setupAvailable: connected && !!ownerSetup
         && connection.capabilities.includes("api.owner-setup.v1")
+    readonly property string loginLabel: login?.labelId ?? ""
+    readonly property bool signedIn: loginLabel === "login.signed_in"
+    readonly property var codes: ownerSetup?.recoveryCodes ?? []
+    readonly property bool codesPending: codes.length > 0
     // A completed setup is not offered again; sign-in follows.
     readonly property bool setupCompleted: !!ownerSetup
         && ["owner_setup.codes", "owner_setup.completed"].includes(ownerSetup.labelId)
+    readonly property bool signInOffered: available && !signedIn && !codesPending
+    readonly property bool setupOffered: setupAvailable && !signedIn && !setupCompleted
+    // The outcome of a setup is news until the next successful sign-in.
+    property bool setupSettled: false
+    readonly property string setupLabel: codesPending || !setupSettled ? ownerSetup?.labelId ?? "" : ""
+    readonly property bool promptsSignIn: setupCompleted && !codesPending && setupLabel.length > 0
     property bool invalidAddress: false
+    property bool wrongLength: false
     property string server: ""
 
     width: 460
-    spacing: 8
+    spacing: 14
     Retranslation {}
 
     function connectServer() {
@@ -38,29 +56,53 @@ Column {
     }
 
     function submit() {
-        if (signIn.enabled) {
-            login.signIn(username.text, password.text)
-            password.clear()
-            if (login && !login.canSignIn)
-                username.clear()
-        }
+        if (!signIn.enabled)
+            return
+        const secret = password.text
+        password.wipe()
+        login.signIn(username.text, secret)
+        if (login && !login.canSignIn)
+            username.wipe()
+        settle(message)
     }
 
-    // The code and password leave the fields with every submit; the username stays for sign-in.
-    // The outcome changes which sections show, so they are positioned at once (Column
-    // otherwise waits for the next frame and input could hit the old positions).
+    // Only spaces and line breaks around the code are dropped. The code and the password leave
+    // the fields, masked, before the request; the username stays for sign-in.
     function submitSetup() {
-        if (setUp.enabled) {
-            ownerSetup.submit(setupCode.text, setupUsername.text, setupPassword.text)
-            setupCode.clear()
-            setupPassword.clear()
-            forceLayout()
+        if (!setUp.enabled)
+            return
+        const code = setupCode.text.replace(/^[ \r\n]+|[ \r\n]+$/g, "")
+        // Characters, not UTF-16 units: a surrogate pair counts once.
+        wrongLength = code.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, "-").length !== 26
+        if (wrongLength) {
+            setupCode.focusInput()
+            settle(setupCodeError)
+            return
         }
+        const secret = setupPassword.text
+        wipeSetup()
+        setupSettled = false
+        ownerSetup.submit(code, setupUsername.text, secret)
+        settle(codesPending ? recoveryTitle : setupMessage)
+    }
+
+    function wipeSetup() {
+        setupCode.wipe()
+        setupPassword.wipe()
+        wrongLength = false
     }
 
     function acknowledgeCodes() {
         ownerSetup.acknowledgeCodes()
-        forceLayout()
+        settle(setupMessage)
+    }
+
+    // An outcome changes which sections show, so they are positioned at once (a Column
+    // otherwise waits for the next frame and input could hit the old positions).
+    function settle(outcome) {
+        for (const part of [recoveryCodes, setupForm, promptSlot, setupSlot, connectCard, signInCard, setupCard, cards, form])
+            part.forceLayout()
+        show(outcome)
     }
 
     // An automatic retry always negotiates the previously accepted origin.
@@ -70,159 +112,344 @@ Column {
             invalidAddress = false
         }
     }
+    onSignedInChanged: if (signedIn) setupSettled = true
+    onSignInOfferedChanged: if (!signInOffered) password.wipe()
+    onSetupOfferedChanged: if (!setupOffered) wipeSetup()
     onLoginChanged: {
-        username?.clear()
-        password?.clear()
+        username?.wipe()
+        password?.wipe()
     }
     onOwnerSetupChanged: {
-        setupCode?.clear()
-        setupUsername?.clear()
-        setupPassword?.clear()
+        setupSettled = false
+        setupUsername?.wipe()
+        if (setupCode && setupPassword)
+            wipeSetup()
     }
 
-    Label { objectName: "addressLabel"; text: qsTrId("server.address") }
-    Row {
-        spacing: 8
-        TextField {
+    component Paragraph: Label {
+        width: parent.width
+        wrapMode: Text.Wrap
+        font.pixelSize: 16
+        lineHeight: 1.15
+        color: palette.placeholderText
+    }
+    component Notice: Paragraph {
+        visible: text.length > 0
+        color: palette.windowText
+    }
+    component Heading: Column {
+        property alias context: context.text
+        property alias title: title.text
+        property alias titleName: title.objectName
+        width: parent.width
+        spacing: 6
+        Label {
+            id: context
+            visible: text.length > 0
+            width: parent.width
+            wrapMode: Text.Wrap
+            font.pixelSize: 13
+            font.bold: true
+            font.capitalization: Font.AllUppercase
+            font.letterSpacing: 1.6
+            color: palette.highlight
+        }
+        Label {
+            id: title
+            width: parent.width
+            wrapMode: Text.Wrap
+            font.pixelSize: 32
+            font.bold: true
+        }
+    }
+
+    OrbitCard {
+        id: connectCard
+        width: Math.min(514, form.width)
+        anchors.horizontalCenter: parent.horizontalCenter
+        slim: form.connected
+        Heading {
+            visible: !form.connected
+            context: qsTrId("connection.context")
+            title: qsTrId("connection.title")
+        }
+        ConnectionStatus {
+            id: status
+            visible: !!form.connection
+            width: parent.width
+            connectionState: form.connection ? form.connection.state : Connection.Connecting
+            detail: form.connected ? form.server : ""
+        }
+        OrbitField {
             id: address
-            objectName: "address"
-            width: form.width - connectButton.width - parent.spacing
+            visible: !form.connected
+            width: parent.width
+            name: "address"
+            label: qsTrId("server.address")
             readOnly: !form.canConnect
-            onTextEdited: form.invalidAddress = false
+            onEdited: form.invalidAddress = false
             onAccepted: form.connectServer()
         }
-        Button {
-            id: connectButton
+        Notice {
+            objectName: "addressError"
+            visible: form.invalidAddress
+            color: palette.linkVisited
+            text: qsTrId("server.address.invalid")
+        }
+        OrbitButton {
             objectName: "connectButton"
+            visible: !form.connected
+            width: parent.width
             text: qsTrId("connection.action.connect")
             enabled: form.canConnect
             onClicked: form.connectServer()
         }
-    }
-    Label {
-        objectName: "addressError"
-        visible: form.invalidAddress
-        width: parent.width
-        wrapMode: Text.WordWrap
-        text: qsTrId("server.address.invalid")
-    }
-    Button {
-        objectName: "retry"
-        visible: form.offline
-        text: qsTrId("connection.action.retry")
-        onClicked: form.connection.retry()
+        OrbitButton {
+            objectName: "retry"
+            visible: form.offline
+            width: parent.width
+            primary: false
+            text: qsTrId("connection.action.retry")
+            onClicked: form.connection.retry()
+        }
     }
 
-    Column {
-        visible: form.available && form.login?.labelId !== "login.signed_in"
-        spacing: 6
-        Label { objectName: "title"; text: qsTrId("login.title"); font.bold: true }
-        Label { objectName: "usernameLabel"; text: qsTrId("login.username") }
-        TextField {
-            id: username
-            objectName: "username"
-            width: form.width
-            enabled: signIn.enabled
-            onAccepted: password.forceActiveFocus()
+    Grid {
+        id: cards
+        readonly property bool wide: form.width >= 760
+        readonly property bool pair: signInCard.offered && setupCard.offered
+        readonly property real cardWidth: Math.min(514, columns > 1 ? (form.width - spacing) / 2 : form.width)
+        anchors.horizontalCenter: parent.horizontalCenter
+        columns: wide && pair ? 2 : 1
+        spacing: 14
+
+        OrbitCard {
+            id: signInCard
+            readonly property bool offered: !form.codesPending && (form.signInOffered || form.promptsSignIn
+                                                                   || form.loginLabel.length > 0)
+            visible: offered
+            width: cards.cardWidth
+            slim: form.signedIn
+            rim: cards.wide ? 36 : 24
+            Heading {
+                visible: !form.signedIn
+                context: cards.pair && !cards.wide ? "" : qsTrId("login.context")
+                titleName: "title"
+                title: qsTrId("login.title")
+            }
+            Column {
+                id: promptSlot
+                visible: form.promptsSignIn
+                width: parent.width
+            }
+            OrbitField {
+                id: username
+                visible: form.signInOffered
+                width: parent.width
+                name: "username"
+                label: qsTrId("login.username")
+                enabled: signIn.enabled
+                onAccepted: password.focusInput()
+            }
+            OrbitField {
+                id: password
+                visible: form.signInOffered
+                width: parent.width
+                name: "password"
+                label: qsTrId("login.password")
+                enabled: signIn.enabled
+                secret: true
+                onAccepted: form.submit()
+            }
+            OrbitButton {
+                id: signIn
+                objectName: "signIn"
+                visible: form.signInOffered
+                width: parent.width
+                enabled: form.available && !!form.login && form.login.canSignIn
+                text: qsTrId("login.action.sign_in")
+                onClicked: form.submit()
+            }
+            Notice {
+                id: message
+                objectName: "message"
+                text: form.loginLabel ? qsTrId(form.loginLabel) : ""
+                color: form.signedIn ? palette.link : palette.linkVisited
+            }
         }
-        Label { objectName: "passwordLabel"; text: qsTrId("login.password") }
-        TextField {
-            id: password
-            objectName: "password"
-            width: form.width
-            enabled: signIn.enabled
-            echoMode: TextInput.Password
-            onAccepted: form.submit()
-        }
-        Button {
-            id: signIn
-            objectName: "signIn"
-            enabled: form.available && !!form.login && form.login.canSignIn
-            text: qsTrId("login.action.sign_in")
-            onClicked: form.submit()
+
+        // #1187: initial-owner setup, offered whenever the server advertises
+        // api.owner-setup.v1; the client never asks whether an owner exists (owner-setup l.156).
+        // Its recovery codes take the place of both forms until they are confirmed.
+        OrbitCard {
+            id: setupCard
+            readonly property bool offered: form.setupOffered || form.codesPending
+                                            || (form.setupLabel.length > 0 && !form.promptsSignIn)
+            visible: offered
+            width: cards.cardWidth
+            rim: cards.wide ? 36 : 24
+            Heading {
+                visible: !form.codesPending
+                context: cards.pair && !cards.wide ? "" : qsTrId("owner_setup.context")
+                titleName: "setupTitle"
+                title: qsTrId("owner_setup.title")
+            }
+            Heading {
+                id: recoveryTitle
+                visible: form.codesPending
+                context: qsTrId("owner_setup.codes_context")
+                title: qsTrId("owner_setup.codes_title")
+            }
+            Column {
+                id: setupForm
+                objectName: "setupForm"
+                visible: form.setupOffered
+                width: parent.width
+                spacing: parent.spacing
+                Paragraph {
+                    objectName: "setupHint"
+                    text: qsTrId("owner_setup.hint")
+                }
+                OrbitField {
+                    id: setupCode
+                    width: parent.width
+                    name: "setupCode"
+                    label: qsTrId("owner_setup.code")
+                    enabled: setUp.enabled
+                    secret: true
+                    revealable: true
+                    font.family: "monospace"
+                    onEdited: form.wrongLength = false
+                    onAccepted: setupUsername.focusInput()
+                }
+                Notice {
+                    id: setupCodeError
+                    objectName: "setupCodeError"
+                    visible: form.wrongLength
+                    color: palette.linkVisited
+                    text: qsTrId("owner_setup.code_length")
+                }
+                OrbitField {
+                    id: setupUsername
+                    width: parent.width
+                    name: "setupUsername"
+                    label: qsTrId("login.username")
+                    enabled: setUp.enabled
+                    onAccepted: setupPassword.focusInput()
+                }
+                OrbitField {
+                    id: setupPassword
+                    width: parent.width
+                    name: "setupPassword"
+                    label: qsTrId("login.password")
+                    enabled: setUp.enabled
+                    secret: true
+                    onAccepted: form.submitSetup()
+                }
+                OrbitButton {
+                    id: setUp
+                    objectName: "setUp"
+                    width: parent.width
+                    enabled: form.setupAvailable && form.ownerSetup.canSetUp
+                    text: qsTrId("owner_setup.action")
+                    onClicked: form.submitSetup()
+                }
+            }
+            Column {
+                id: setupSlot
+                visible: form.setupLabel.length > 0 && !form.promptsSignIn
+                width: parent.width
+                // Moves to the sign-in card once sign-in is what is left to do.
+                Notice {
+                    id: setupMessage
+                    objectName: "setupMessage"
+                    parent: form.promptsSignIn ? promptSlot : setupSlot
+                    text: form.setupLabel ? qsTrId(form.setupLabel) : ""
+                    color: form.setupCompleted ? palette.windowText : palette.linkVisited
+                }
+            }
+            // The recovery codes are shown once: confirming wipes them from the model.
+            Rectangle {
+                visible: form.codesPending
+                width: parent.width
+                height: recoveryCodes.height + 24
+                radius: 17
+                color: palette.base
+                border.color: palette.mid
+                Column {
+                    id: recoveryCodes
+                    objectName: "recoveryCodes"
+                    x: 15
+                    y: 12
+                    width: parent.width - 30
+                    spacing: 6
+                    Repeater {
+                        model: form.codes
+                        TextEdit {
+                            required property string modelData
+                            objectName: "recoveryCode"
+                            width: recoveryCodes.width
+                            text: modelData
+                            textFormat: TextEdit.PlainText
+                            readOnly: true
+                            selectByMouse: true
+                            activeFocusOnTab: true
+                            wrapMode: TextEdit.WrapAnywhere
+                            font.family: "monospace"
+                            font.pixelSize: 16
+                            color: palette.text
+                            selectionColor: palette.highlight
+                            selectedTextColor: palette.highlightedText
+                            Accessible.name: qsTrId("owner_setup.recovery_code")
+                            Rectangle {
+                                visible: parent.activeFocus
+                                anchors.fill: parent
+                                anchors.margins: -3
+                                radius: 6
+                                color: "transparent"
+                                border.width: 2
+                                border.color: palette.highlight
+                            }
+                        }
+                    }
+                }
+            }
+            OrbitButton {
+                objectName: "copyCodes"
+                visible: form.codesPending
+                enabled: form.codesPending
+                width: parent.width
+                primary: false
+                text: qsTrId("owner_setup.codes_copy")
+                onClicked: OrbitClipboard.copy(form.ownerSetup.recoveryCodes)
+            }
+            Paragraph {
+                objectName: "copyCodesNote"
+                visible: form.codesPending
+                font.pixelSize: 14
+                text: qsTrId("owner_setup.codes_copy_note")
+            }
+            OrbitButton {
+                objectName: "codesSaved"
+                visible: form.codesPending
+                enabled: form.codesPending
+                width: parent.width
+                text: qsTrId("owner_setup.codes_saved")
+                onClicked: form.acknowledgeCodes()
+            }
         }
     }
-    // #1187: initial-owner setup next to sign-in, offered whenever the server advertises
-    // api.owner-setup.v1; the client never asks whether an owner exists (owner-setup l.156).
-    Column {
-        objectName: "setupForm"
-        visible: form.setupAvailable && form.login?.labelId !== "login.signed_in"
-            && !form.setupCompleted
-        spacing: 6
-        Label { objectName: "setupTitle"; text: qsTrId("owner_setup.title"); font.bold: true }
-        Label { objectName: "setupCodeLabel"; text: qsTrId("owner_setup.code") }
-        TextField {
-            id: setupCode
-            objectName: "setupCode"
-            width: form.width
-            enabled: setUp.enabled
-            echoMode: TextInput.Password
-            onAccepted: setupUsername.forceActiveFocus()
-        }
-        Label { objectName: "setupUsernameLabel"; text: qsTrId("login.username") }
-        TextField {
-            id: setupUsername
-            objectName: "setupUsername"
-            width: form.width
-            enabled: setUp.enabled
-            onAccepted: setupPassword.forceActiveFocus()
-        }
-        Label { objectName: "setupPasswordLabel"; text: qsTrId("login.password") }
-        TextField {
-            id: setupPassword
-            objectName: "setupPassword"
-            width: form.width
-            enabled: setUp.enabled
-            echoMode: TextInput.Password
-            onAccepted: form.submitSetup()
-        }
-        Button {
-            id: setUp
-            objectName: "setUp"
-            enabled: form.setupAvailable && form.ownerSetup.canSetUp
-            text: qsTrId("owner_setup.action")
-            onClicked: form.submitSetup()
-        }
-    }
-    Label {
-        objectName: "setupMessage"
-        width: parent.width
-        wrapMode: Text.WordWrap
-        text: form.ownerSetup && form.ownerSetup.labelId ? qsTrId(form.ownerSetup.labelId) : ""
-        visible: text.length > 0
-    }
-    // The recovery codes are shown once: confirming wipes them from the model.
-    Column {
-        objectName: "recoveryCodes"
-        visible: !!form.ownerSetup && form.ownerSetup.recoveryCodes.length > 0
-        Repeater {
-            model: form.ownerSetup ? form.ownerSetup.recoveryCodes : []
-            Label { objectName: "recoveryCode"; text: modelData; font.family: "monospace" }
-        }
-    }
-    Button {
-        objectName: "codesSaved"
-        visible: !!form.ownerSetup && form.ownerSetup.recoveryCodes.length > 0
-        enabled: visible
-        text: qsTrId("owner_setup.codes_saved")
-        onClicked: form.acknowledgeCodes()
-    }
-    Label {
-        objectName: "message"
-        width: parent.width
-        wrapMode: Text.WordWrap
-        text: form.login && form.login.labelId ? qsTrId(form.login.labelId) : ""
-        visible: text.length > 0
-    }
-    Button {
+    OrbitButton {
         objectName: "twitch"
+        width: Math.min(514, form.width)
+        primary: false
         text: qsTrId("login.action.twitch")
-        visible: !!form.login
+        visible: form.twitchOffered && !!form.login
         onClicked: form.login.signInWithTwitch()
     }
-    Label {
+    Notice {
         objectName: "twitchMessage"
-        visible: !!form.login && form.login.twitchUnavailable
+        visible: form.twitchOffered && !!form.login && form.login.twitchUnavailable
         text: qsTrId("login.twitch.unavailable")
     }
 }
