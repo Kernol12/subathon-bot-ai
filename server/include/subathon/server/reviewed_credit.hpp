@@ -98,6 +98,9 @@ namespace subathon::server::reviewed_credit {
 //    commits acceptance, CID claim, effects, checkpoint, pass, phase 3 to 4 and the decision
 //    here together. Until then the work always rolls back: write_failed.
 // 4. Only after a known rollback of the work: kind 0 for this unit, without a decision.
+// Preview, decision, attempt and Resume all require that the contribution has no stored pass,
+// and an attempt never stores the last number U4294967295. Otherwise unavailable. If that unit is
+// already stored, it stays readable and closable.
 // needs_resume at step 1 found an earlier attempt and stops nothing. If the attempt of this call
 // stays open because its kind 0 is known to be missing, the answer is needs_resume too, and it
 // stops like uncertain and committed_unavailable above, Resume included. Never infer a closure
@@ -109,7 +112,8 @@ namespace subathon::server::reviewed_credit {
 //    review permission does not include. A denial ends here, before pair and attempts are read.
 // 3. The original pair as for a preview, and its first attempts: U1 onwards without a gap, each
 //    closed except possibly the last, no root, pass, operation, claim or terminal decision.
-//    Otherwise unavailable. Never repaired.
+//    Otherwise unavailable. Never repaired. Damaged attempts that all name this receipt no longer
+//    stop the start of the rule host, which does not read them.
 // 4. check_resume authorize and disclose for the pair, the decision and the asked unit. If no
 //    such unit is stored, for the last one, empty when there is none.
 // 5. Closed by kind 1 with this decision: repeated, without a write. The last unit and open:

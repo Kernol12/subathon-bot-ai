@@ -101,6 +101,11 @@ struct StoredChain {
 // Root refs of the installation's chains: a roots row, or an attempt without one.
 [[nodiscard]] std::vector<std::string> chain_roots(const SqliteWorkSession &,
                                                    const std::string &installation);
+// The same list in the same order without the first units of reviewed contributions (phase 3),
+// whose history the host neither loads nor lists (#1611). At most two statements, both before the
+// caller reads a chain. Only a root proven to be one is left out.
+[[nodiscard]] std::vector<std::string> unreviewed_roots(const SqliteWorkSession &,
+                                                        const std::string &installation);
 // The root bound to a normalized occurrence, if any (§3 _roots UNIQUE).
 [[nodiscard]] std::optional<std::string>
 root_for_occurrence(const SqliteWorkSession &, const std::string &installation,

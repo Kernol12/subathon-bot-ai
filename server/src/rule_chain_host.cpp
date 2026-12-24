@@ -962,7 +962,7 @@ ChainRefusal RuleChainHost::start() {
                     refusal = ChainRefusal::unsupported_version;
                 } else {
                     st.marker_hold = store::uncleared_marker(session);
-                    for (const auto &root : store::chain_roots(session, st.installation)) {
+                    for (const auto &root : store::unreviewed_roots(session, st.installation)) {
                         const auto stored = store::read_chain(session, {st.installation, root});
                         if (terminal(st.ports.milestones, session, stored) ||
                             has_open_attempt(stored))
@@ -1750,7 +1750,7 @@ std::optional<FirstAttempts> RuleChainHost::first_attempts(const SqliteWorkSessi
         return {};
     const auto &row = rows.front();
     const auto count = row[0].toLongLong();
-    if (count != row[1].toLongLong() || count >= UINT32_MAX || row[0].isNull())
+    if (count != row[1].toLongLong() || count > UINT32_MAX || row[0].isNull())
         return {};
     out.count = std::uint32_t(count);
     out.last_resume = row[4].toByteArray().toStdString();
@@ -1786,6 +1786,9 @@ FirstTrial RuleChainHost::trial(const SqliteWorkSession &s, const Arrival &arriv
         out.result = Result::needs_resume;
         return out;
     }
+    // The last possible number is never stored: nothing could follow it.
+    if (!own && history->count >= UINT32_MAX - 1)
+        return out;
     const auto number = own ? own : history->count + 1;
     out.recovery = st.marker_hold || store::uncleared_marker(s);
     if (st.held_receipts.contains(id.value)) {
@@ -2172,17 +2175,6 @@ RuleChainHost::begin_disposition(const chain::ChainKey &key, const std::string &
 }
 
 namespace {
-// The intake root names its receipt, so roots of other arrival owners never reach the table.
-bool reviewed_first(const SqliteWorkSession &s, const store::StoredChain &stored) {
-    if (stored.attempts.empty() || !stored.attempts.front().receipt)
-        return false;
-    const auto receipt = *stored.attempts.front().receipt;
-    return stored.key.root == rule_intake::root(receipt) &&
-           !s.execute({"SELECT 1 FROM main.subathon_rule_intake WHERE receipt_id=? AND "
-                       "installation=? AND phase=3 LIMIT 1",
-                       {encode_receipt_uint64(receipt.value), bytes(stored.key.installation)}})
-                .empty();
-}
 // One chain's Recovery review item, or none when it is not held (§6, [75], [76], [81], [84]).
 // Two classifiers share it (round 6, the owner's; 1026.21, 1026.23, 1026.27):
 // - listing (strict = false), for review() only: rows that do not read and a classification that
@@ -2198,8 +2190,9 @@ bool reviewed_first(const SqliteWorkSession &s, const store::StoredChain &stored
 // open-attempt and stop checks, and next_work_hold() reads the group owner only for a chain
 // neither holds (V1026b2-15, V1026b2-17, V1026b2-18; 1026.31, 1026.33). Read only; a
 // SqliteWorkFailure always propagates.
-// An attempt of a reviewed contribution (phase 3) is no item. Only the reviewer's Resume offers
-// and closes it, and the reviewer's preview shows it (#1611, 1330.7).
+// The attempts of a reviewed contribution (phase 3) are not listed (store::unreviewed_roots). By
+// its chain key such a root gives an item without a chain, which no decision takes. Only the
+// reviewer's Resume offers and closes it (#1611, 1330.7).
 std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
                                 const chain::ChainKey &key, MarkerRead &marker, bool strict) {
     const auto read = strict ? std::optional{store::read_chain(s, key)} : read_rows(s, key);
@@ -2228,8 +2221,6 @@ std::optional<HeldItem> item_of(host::HostState &st, const SqliteWorkSession &s,
     }
     const auto attempt = open_attempt_of(stored);
     if (!stored.root) {
-        if (reviewed_first(s, stored))
-            return std::nullopt;
         if (attempt)
             return HeldItem{std::nullopt,    attempt->receipt,  HoldReason::first_unit,
                             {Offer::resume}, attempt->unit,     {},
@@ -2306,7 +2297,7 @@ std::optional<std::vector<HeldItem>> RuleChainHost::review() const {
     return read_work(st.writer, [&](const SqliteWorkSession &s) {
         std::vector<HeldItem> out;
         MarkerRead marker(s);
-        for (const auto &root : store::chain_roots(s, st.installation))
+        for (const auto &root : store::unreviewed_roots(s, st.installation))
             if (auto item = chain_item(st, s, {st.installation, root}, marker))
                 out.push_back(std::move(*item));
         if (!st.ports.actions.undispatched(s)) // [78]: dispatch is held.
@@ -2393,7 +2384,7 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
             if (const auto now = strict_item(st, s, *item.chain, marker); now && now->chain)
                 take(*now, *item.chain);
         } else if (item.receipt) {
-            for (const auto &root : store::chain_roots(s, st.installation)) {
+            for (const auto &root : store::unreviewed_roots(s, st.installation)) {
                 const chain::ChainKey key{st.installation, root};
                 if (store::read_chain(s, key).root)
                     continue; // A first unit has no roots row; rooted chains are not classified.
