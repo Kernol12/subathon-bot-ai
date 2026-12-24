@@ -378,6 +378,9 @@ bool addressed(const ApplicationPrincipalBinding &who, const SessionLookupReques
            who.installation_ref.size() <= 4096 && who.installation_ref == proof.installation_ref &&
            !who.principal_ref.empty() && who.principal_ref.size() <= 4096;
 }
+// Ends a read. A store that met bad data has already rolled back, and a second rollback would
+// replace its normal report. An unknown rollback still reaches the writer's report.
+void settle(const SqliteWorkSession &s) { (void)s.cleanup(); }
 std::string unit_ref(std::uint32_t number) { return "U" + std::to_string(number); }
 
 // The INSERT just before stored its row. Nothing skipped it.
@@ -719,7 +722,7 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
     rs::chain::ChainKey key;
     const auto attempt = run([&](const SqliteWorkSession &s) {
         if (!check(s))
-            return s.rollback();
+            return settle(s);
         const auto &arrival = *deciding.arrival;
         key = {request.account.installation_ref, arrival.root_ref};
         rs::store::insert_attempt(s, key, unit_ref(deciding.attempt),
@@ -741,16 +744,16 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
 
     out.unit = unit_ref(deciding.attempt);
     deciding.own = deciding.attempt;
-    if (extra_.recheck)
-        consent.previous = extra_.recheck;
     if (!alive(Step::between))
         return unresolved();
+    if (extra_.recheck)
+        consent.previous = extra_.recheck;
     matched = false;
     const auto work = run([&](const SqliteWorkSession &s) {
         if (check(s))
             reached(Step::prepared, &s);
         // #1619 publishes the matched credit and its decision here.
-        s.rollback();
+        settle(s);
     });
     out.work = {work.transaction, work.error};
     if (const auto status = state_->broken<rc::DecisionStatus>(work))
@@ -858,7 +861,7 @@ rc::ResumeReply RulePorts::recover(const ApplicationPrincipalBinding &who, rc::S
             reply = {unavailable};
         }
         if (!closing) {
-            s.rollback();
+            settle(s);
             return {};
         }
         reached(Step::resuming, &s);
