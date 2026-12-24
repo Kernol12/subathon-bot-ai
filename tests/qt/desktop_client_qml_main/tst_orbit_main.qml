@@ -1171,7 +1171,11 @@ TestCase {
         enter({page: row.tag === "field" ? "Server" : "Connections", setup: row.tag === "field" ? 0 : 1})
         const flick = view(), all = commands(), index = all.findIndex(command => command.lineCount > 1)
         const target = row.tag === "field" ? shown("trialBits") : all[index]
-        verify((index > 0 || row.tag === "field") && !target.activeFocus)
+        if (row.tag === "field")
+            compare(all.length, 0, "no console command on Server")
+        else
+            verify(index > 0)
+        verify(!target.activeFocus)
         if (row.tag === "keys")
             all[index - 1].forceActiveFocus(Qt.TabFocusReason)
         const from = target.positionToRectangle(row.tag === "field" ? 0 : 5), to = target.positionToRectangle(20)
