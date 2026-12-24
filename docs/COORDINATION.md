@@ -666,33 +666,52 @@ separate owner authorization.
 - Every PR, including careful work, merges on passing reviews and one complete
   green short CI run on its final head. No PR needs full CI first. Merging does
   not wait for a run on `main`. GitHub protections still apply.
-- If `main` moved since that run, the coordinator joins the PR head and `main`
-  locally and does not push the result (owner decisions, 2026-12-24, "HC: A"
-  and "HD: A"). The PR merges without another CI run only if all of these hold:
-  - Git joins them without a conflict.
-  - No file is changed on both sides, except `CMakeLists.txt` files,
-    `tests/acceptance-map.json`, `.github/workflows/ci.yml` and `.md` files
-    under `docs/`.
-  - On the joined state, the `scaffold-debug` checks pass, and the presets
-    `core-acceptance-debug`, `sqlite-reference-capture-debug` and
-    `api-host-native-debug` configure and build completely, the last two with
-    the suites and options that the joined `ci.yml` gives them. If the PR is
-    docs-only, only the `scaffold-debug` checks are needed.
-  - The ten groups pass on the joined state if they are required below.
+- If `main` moved since that run, a **local join** can replace another CI run
+  (owner decisions, 2026-12-24, "HC: A" and "HD: A"). H is the final PR head,
+  M the current `origin/main`. The joined state is a clean local merge of H
+  into M that is not pushed. All of these must hold:
+  - Git merges without a conflict. Nobody resolves a conflict on this path.
+  - No file is changed on both sides. Compare H and M each with their merge
+    base and count both paths of a rename. Exceptions are `CMakeLists.txt`
+    files, `tests/acceptance-map.json`, `.github/workflows/ci.yml` and the
+    documentation files that [CI.md](CI.md#rules) accepts in a docs-only PR.
+  - Neither side changes a path that contains `bounded_http`,
+    `native_websocket`, `session_ingress`, `session_010` or `session_012`, or
+    is under `tests/qt/api_013/`: two sealed CI builds that use them cannot be
+    made locally. Not both sides change `web/overlay/`.
+  - On the joined state, the three `scaffold-debug` commands in
+    [AGENTS.md](../AGENTS.md#commands) pass, and these build completely:
+    `core-acceptance-debug`; `sqlite-reference-capture-debug` with the targets
+    `subathon_server` and `subathon_dev_server`; the diagnostics suite in
+    `tests/qt/release_002`; `password-hashing-debug`;
+    `session-resolution-debug`; `translation-catalog-debug`; and
+    `api-host-native-debug` as in the `native` job. Use the suites and options
+    of the joined `ci.yml` with local dependency paths. If the joined `ci.yml`
+    builds more, build that too. A docs-only PR needs only the scaffold
+    commands here, because PR CI skips these builds for it as well.
+  - The ten groups pass on the joined state whenever the rule below requires
+    them, also for a docs-only PR.
 
-  Otherwise take `main` into the PR once and run PR CI again. If `main` moves
-  again before the merge, repeat the join. After the merge, the tree of the
-  merge commit must equal the joined tree; if it does not, stop merging and ask
-  the advisor.
-- If `ci.yml` was changed on both sides of such a join, start a manual full run
-  directly after the merge, unless one on that commit is already running. The
-  next merge does not wait for it.
-- For each merge without another run, post a PR comment with the PR head and
-  its green run, the `main` commit, the joined tree, the files changed on both
-  sides, the result and duration of each build, and the groups. After the first
-  day the advisor reports to the owner: merges with and without another run,
-  local build and test times, the time from approval to merge, and each red
-  full run with its cause. The rule stays in force until the owner decides.
+  If one of these does not hold or a build cannot be made here, take `main`
+  into the PR once and run PR CI again. Do the same if GitHub asks for an
+  updated branch or more checks. The rules for
+  [merge conflicts](AGENT_WORKFLOW.md#roles) and reviews apply there unchanged.
+- Directly before the merge, check that the PR head and `main` are still H and
+  M. If `main` moved, repeat the whole procedure; earlier local results do not
+  count. If the PR head changed, it first needs its reviews and its own green
+  CI run. After the merge, the tree of the merge commit must equal the joined
+  tree; if it does not, stop merging and ask the advisor.
+- If both sides of a local join changed `ci.yml`, start a manual full run
+  directly after the merge, unless one on that commit is already running. This
+  adds no wait of its own. The rules below for red, cancelled and timed-out
+  full runs, for corrections and for ten merges still apply.
+- For each local join, post a PR comment with H and its green run, M, the
+  joined commit and tree, the files changed on both sides, the result and
+  duration of each build, and the groups. The trial starts when this rule is
+  on `main`. After 24 hours the advisor reports to the owner on all PRs for
+  which `main` had moved: local joins and second CI runs, their durations, the
+  time from approval to merge, and each red full run with its cause. The rule
+  stays in force until the owner decides.
 - Before each merge and each new task pick, the coordinator reads the last
   completed [full run on `main`](CI.md). Apply the setup exceptions above and
   the [snapshot re-run rule](CI.md#ubuntu-package-preparation) first.
@@ -719,7 +738,8 @@ separate owner authorization.
   test lock. PR CI may run alongside. Post a PR comment with the commit,
   all ten commands and the number passed per command. A missing comment or
   a failed required test blocks the merge. If the head changes again, repeat
-  only when the new commits themselves meet the `yes` rule. CI selects Caddy
+  only when the new commits themselves meet the `yes` rule. A new joined state
+  always needs its own run. CI selects Caddy
   separately and no local Caddy run is required.
 
 ### Design exploration (owner decision, 2026-12-14)
