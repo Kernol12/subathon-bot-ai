@@ -3,7 +3,8 @@
 // (#1429) builds these parts; #1306 enables the capabilities.
 // - Routes: POST /api/v1/login (purpose desktop_sign_in, EI A), POST /api/v1/owner-setup
 //   (guarded initial_owner, purpose public_pre_session, ET A) and POST
-//   /api/v1/reauthenticate (answered 503 after phases 1-3, http-api-login-v1 l.29-31).
+//   /api/v1/reauthenticate (answered 503 after phases 1-3). The Host does not offer the last
+//   one until #1445 (http-api-login-v1 §1).
 // - One cold install_auth call with the concrete decoders (auth_route_decoders.hpp) and the
 //   AuthHost's reservation port; the shared elapsed source stays the host's (R606-4).
 // - Replies on the peer's IO owner: guard refusals 403 not_authorized (1280.7 Q2); the

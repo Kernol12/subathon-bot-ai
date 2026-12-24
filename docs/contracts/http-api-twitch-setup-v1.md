@@ -1,10 +1,11 @@
 # HTTP API — Twitch setup v1, revision 1
 
-[#1573](https://github.com/Kernol12/subathon-bot-ai/issues/1573) part 1 A,
-specification v0.45 §§10 and 14, AUTH-15 and INTEGRATION-01, decisions 961.1,
-1573.1 and 1573.2. Identity `subathon.http-api.twitch-setup.v1` in the
+[#1573](https://github.com/Kernol12/subathon-bot-ai/issues/1573),
+specification v0.45 §§10 and 14, AUTH-15 and INTEGRATION-01, decisions 961.1
+and 1573.1 to 1573.5. Identity `subathon.http-api.twitch-setup.v1` in the
 [api.v1 package](../../schemas/http/api-v1/manifest.json). Starting and completing
-the link over HTTP is part 1 B. Until then the server console makes the link.
+the link over HTTP is [#1657](https://github.com/Kernol12/subathon-bot-ai/issues/1657).
+Until then the server console makes the link.
 
 ## 1. Routes and access
 
@@ -32,6 +33,8 @@ five minutes or older before that unit. Refusals before acceptance:
 | POST with a valid session whose sign-in is too old | 403 `not_authorized` with `X-Subathon-Reauthenticate: 1` |
 | Changed pin, unreadable session or graph, disabled capability | 503 `unavailable` |
 | Server stopping, or without credential key, callback address or ready Twitch service | 503 `unavailable` |
+
+A stopped timer clock blocks neither route.
 
 If the outcome of the unit is unknown, the command is not handed over.
 
@@ -83,11 +86,14 @@ composed on Qt from the facts which that thread has reported. All members of the
 | `link.state` | `none`, `linked`, `link_again`, `unverified` or `uncertain` for the broadcaster |
 | `link.reason` | `rejected`, `application_changed`, `refresh_uncertain` or null |
 | `link.login` | The login stored with the link, in every state in which the server has it, so also for `link_again`; otherwise null |
-| `attempt` | `state` `none`, `waiting` or `expired`, and `address`, text or null. In part 1 A always `none` and null, also while an attempt of the console waits |
+| `attempt` | `state` `none`, `waiting` or `expired`, and `address`, text or null. Until #1657 always `none` and null, also while an attempt of the console waits |
 | `last_command` | null before the first command of this server run, otherwise the three members below |
 | `last_command.kind` | `application`, `start` or `complete` |
 | `last_command.state` | `running` or `done` |
 | `last_command.refusal` | null while running and after success, otherwise the name of the `Refusal` in `twitch_authorization.hpp`. `sign_in_unavailable` and `binding_mismatch` do not occur |
+
+`store_failed` also stands for a write whose outcome is unknown. The next server start
+reads what is stored.
 
 [Before the setup](../../schemas/http/api-v1/examples/twitch-setup-empty.json) nothing
 is stored and no command has run.

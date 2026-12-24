@@ -21,6 +21,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QScopeGuard>
 #include <QTimer>
 #include <algorithm>
 #include <mutex>
@@ -318,9 +319,10 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     // First the route with a secret: each `handles` below copies the body and does not wipe it.
     auto input = protected_post::decode_input(view.bytes);
     if (input && input->command.route == twitch_enter_index) {
+        const auto wipe =
+            qScopeGuard([&body = input->body] { sodium_memzero(body.data(), body.size()); });
         auto pair = std::make_shared<twitch_setup::Application>();
         const auto refused = twitch_setup::decode(input->body, *pair);
-        sodium_memzero(input->body.data(), input->body.size());
         if (refused)
             return (void)handle.finish();
         if (!policy || !policy->is_current(pin))
