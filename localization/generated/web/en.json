@@ -633,6 +633,13 @@
         "text": "Sign in"
       }
     },
+    "login.action.sign_out": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sign out"
+      }
+    },
     "login.action.twitch": {
       "parameters": {},
       "plural": null,
@@ -668,11 +675,32 @@
         "text": "Sign-in refused. Check the username and password."
       }
     },
+    "login.sign_out_offline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "There is no connection to the server. The sign-out was not sent."
+      }
+    },
+    "login.sign_out_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not confirm the sign-out. You may still be signed in there. Please try again."
+      }
+    },
     "login.signed_in": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Signed in"
+      }
+    },
+    "login.signed_out": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You are signed out."
       }
     },
     "login.title": {

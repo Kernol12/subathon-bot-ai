@@ -21,8 +21,8 @@ class SessionToken final {
     QByteArray token_;
 };
 
-// Ends the session on the server too. One operation at a time, completed on the owning event loop.
-// The names are this port's own, so that one object can serve it beside the other ports.
+// Ends the session on the server. One operation at a time; the names are this port's own, so that
+// one object can serve it beside the other ports.
 struct SignOutTransport {
     using Completion = std::function<void(TransportResult)>;
     virtual ~SignOutTransport() = default;
@@ -45,6 +45,7 @@ class LoginModel final : public QObject {
 
     LoginModel(ConnectionModel &connection, NegotiateTransport &transport,
                QObject *parent = nullptr);
+    ~LoginModel() override;
 
     State state() const;
     bool canSignIn() const;
@@ -54,23 +55,33 @@ class LoginModel final : public QObject {
     QByteArray authorizationValue() const;
 
     // The transport must outlive the model.
-    void bindSignOut(SignOutTransport &transport);
+    void bindSignOut(SignOutTransport &transport) { signOutTransport_ = &transport; }
 
     // Native protected requests only, on a 401 for the current session.
     void invalidateSession();
 
     Q_INVOKABLE void signIn(const QString &username, QString password);
     Q_INVOKABLE void signInWithTwitch();
+    // The session ends here once the server has ended it. Until then the token stays, and a
+    // refused or lost answer is never repeated by itself.
     Q_INVOKABLE void signOut();
 
   signals:
     void changed();
 
   private:
+    // Done outlasts the session until the next attempt to sign in.
+    enum class SignOut { None, Offline, Running, Unsure, Done };
+    void answerSignOut(const TransportResult &result);
+    void endSession(SignOut outcome);
+
     ConnectionModel &connection_;
     NegotiateTransport &transport_;
     SessionToken token_;
     State state_ = State::SignedOut;
+    SignOutTransport *signOutTransport_ = nullptr;
+    SignOut signOut_ = SignOut::None;
+    quint64 signOuts_ = 0; // a late answer carries an older one
     bool busy_ = false;
     bool twitchUnavailable_ = false;
 };

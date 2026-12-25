@@ -633,6 +633,13 @@
         "text": "Anmelden"
       }
     },
+    "login.action.sign_out": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Abmelden"
+      }
+    },
     "login.action.twitch": {
       "parameters": {},
       "plural": null,
@@ -668,11 +675,32 @@
         "text": "Anmeldung abgelehnt. Bitte Benutzernamen und Passwort prüfen."
       }
     },
+    "login.sign_out_offline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es besteht keine Verbindung zum Server. Die Abmeldung wurde nicht gesendet."
+      }
+    },
+    "login.sign_out_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Abmeldung nicht bestätigt. Möglicherweise sind Sie dort noch angemeldet. Bitte versuchen Sie es erneut."
+      }
+    },
     "login.signed_in": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Angemeldet"
+      }
+    },
+    "login.signed_out": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie sind abgemeldet."
       }
     },
     "login.title": {

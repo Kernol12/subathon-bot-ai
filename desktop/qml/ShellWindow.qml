@@ -69,6 +69,8 @@ Window {
 
     // The Tab stop with the focus; it keeps its place while the whole window is inactive.
     property Item stop: null
+    // The Tab stop that has just lost the focus to nobody.
+    property Item lost: null
     // The layout as last drawn: its extent, where the Tab stop stood and whether one could see it.
     property var drawn: ({})
     // While a press or a release is being delivered; only then does a pointer move the focus.
@@ -180,6 +182,7 @@ Window {
         if (!item)
             return
         stop = item.activeFocusOnTab ? item : null
+        lost = item === contentItem ? before : null
         if (stop !== before) {
             due = null
             if (stop)
@@ -202,12 +205,14 @@ Window {
         page: window.page
         offered: window.pages
         timer: window.timerView
+        login: window.login
         warn: tones.warn
         attention: ["provider.twitch", "provider.streamelements"].some(provider =>
             ["connection.status.disconnected", "provider.setup_required"].includes(window.connectionOf(provider)))
         onChosen: page => window.picked = page
         // Later, when the open page is settled too.
         onAbandoned: Qt.callLater(window.passFocus)
+        onSignedOut: Qt.callLater(access.focusSignIn)
     }
 
     ScrollView {
@@ -240,6 +245,12 @@ Window {
                 Grid {
                     id: choices
                     parent: access.signedIn ? menu.foot : header
+                    // The move takes the focus from a choice that has it.
+                    onParentChanged: {
+                        const choice = window.stop ?? window.lost
+                        if (window.within(choice, choices))
+                            Qt.callLater(() => choice.forceActiveFocus(Qt.TabFocusReason))
+                    }
                     x: access.signedIn ? 0 : header.width - width - 4
                     y: access.signedIn ? 0 : (header.height - height) / 2
                     columns: access.signedIn ? 1 : 2
