@@ -48,7 +48,7 @@ other; [setup status](http-api-setup-status-v1.md) §3 reports it as a Start blo
 | --- | --- |
 | Session absent, invalid, expired or revoked | 401 `not_authorized` with the Bearer challenge |
 | Origin or CSRF refused, or another account | 403 `not_authorized` |
-| Changed pin, unreadable session or permission graph, damaged or unknown saved section, failed read | 503 `unavailable` |
+| Changed pin, unreadable session or permission graph, damaged or unknown saved section, a newest saved timer other than the one in force, failed read | 503 `unavailable` |
 | The server cannot take the read, for example because its queue is full | 503 `unavailable` at once |
 | The outcome of the unit is unknown | No reply; the connection closes at once |
 
@@ -61,7 +61,7 @@ other; [setup status](http-api-setup-status-v1.md) §3 reports it as a Start blo
 | V03 | Two saved revisions, other valid values in the file | Values and revision of the second |
 | V04 | After the Start and while paused | The same values, `editable` false |
 | V05 | No session, another account, an old sign-in of the owner, after logout | 401, 403, 200, 401 |
-| V06 | A stored section with an unknown name | 503 |
+| V06 | A stored section with an unknown name, a damaged newest timer, or a sound timer other than the one in force | 503 each |
 | V07 | Repeated reads before and after the Start | The store stays byte for byte |
 | V08 | Private names in the server file | None in reply or log |
 | V09 | Negotiation with and without the edge, and a pending review | Last or absent, and 200 with `editable` false |
