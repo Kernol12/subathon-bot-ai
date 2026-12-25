@@ -1319,9 +1319,11 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.seClean());
     }
     void H47() {
-        SetupRig r;
+        SetupRig r(false);
         QVERIFY(r.listen());
-        QVERIFY(r.seStored(r.seA));
+        QVERIFY(r.seStored(r.seA) && r.startTimer());
+        QTRY_VERIFY(r.statusOf(1)["health"] == "connected");
+        QVERIFY(r.statusOf(1)["linked"] == true);
         const auto intact = r.stored();
         const auto refused = [&] {
             const auto before = r.seRevision();
@@ -1329,11 +1331,18 @@ class TwitchSetup final : public QObject {
             QVERIFY(r.seEnter(before, r.seB) == conflict);
             QCOMPARE(r.seState(), SetupRig::seExpected(before, "unreadable"));
             QVERIFY(r.stored() == stored);
+            QCOMPARE(r.statusOf(1)["linked"], QJsonValue(QJsonValue::Null));
         };
         // Damaged while the server runs: only the refused write can notice it.
         r.damage();
         QVERIFY(r.stored() != intact);
         refused();
+        if (QTest::currentTestFailed())
+            return;
+        // The connection with the old token goes on, and its health still follows it.
+        QVERIFY(r.statusOf(1)["health"] == "connected");
+        r.se.lose();
+        QTRY_VERIFY(r.statusOf(1)["health"] != "connected");
         for (const auto *key : {"key", "wrong"}) {
             QVERIFY(r.restart(key));
             QCOMPARE(r.seState()["token"].toString(), "unreadable");
@@ -1385,6 +1394,10 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.seClean());
     }
     void H50() {
+        // The queued callbacks use these until the rig has drained the writer.
+        bool full = true;
+        qsizetype pending = 0;
+        std::function<void()> fill;
         SetupRig r(false);
         QVERIFY(r.listen());
         const auto before = r.seRevision();
@@ -1395,9 +1408,7 @@ class TwitchSetup final : public QObject {
             return reply.empty() || reply == unavailable;
         };
         // The writer refuses: every completion admits the next filler, so its queue stays full.
-        bool full = true;
-        qsizetype pending = 0;
-        std::function<void()> fill = [&] {
+        fill = [&] {
             while (full && r.program->enqueue(
                                [](SqliteWorkContext context) {
                                    context.begin().rollback();
@@ -1410,9 +1421,9 @@ class TwitchSetup final : public QObject {
                 ++pending;
         };
         fill();
-        QVERIFY(pending > 0);
-        QVERIFY(refused());
+        const bool filled = pending > 0, held = refused();
         full = false;
+        QVERIFY(filled && held);
         QVERIFY(QTest::qWaitFor([&] { return pending == 0; }, 10000));
         QVERIFY(r.stored().isEmpty());
         QCOMPARE(r.seState(), SetupRig::seExpected(before, "none"));
@@ -1449,6 +1460,7 @@ class TwitchSetup final : public QObject {
     void H52() {
         channel978 = false;
         SetupRig r;
+        channel978 = true;
         const QJsonObject neutral{{"configured", false}, {"revision", "1"}, {"token", "unknown"}};
         QCOMPARE(r.seState(), neutral);
         QVERIFY(r.seEnter("1", r.seA) == unavailable);
@@ -1509,7 +1521,13 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.boot() && r.libraryOwner() && r.signIn());
         const std::string value(24, 'j');
         const auto read = [&] { return r.wire(request("GET", se_state_path, r.auth())); };
-        const auto shown = [&] { return QJsonDocument::fromJson(bytes_of(payload(read()))); };
+        // The body of an exact 200, otherwise empty.
+        const auto shown = [&] {
+            const auto reply = read();
+            const auto body = payload(reply);
+            return reply.bytes == ok_reply(body) ? QJsonDocument::fromJson(bytes_of(body)).object()
+                                                 : QJsonObject{};
+        };
         const auto enter = [&](const QString &revision) {
             const auto body = body_of(
                 {{"expected_revision", revision}, {"token", QString::fromStdString(value)}});
@@ -1532,8 +1550,11 @@ class TwitchSetup final : public QObject {
         QVERIFY(enter(before) == SetupRig::accepted(SetupRig::next(before)));
         QCOMPARE(shown()["token"].toString(), "stored");
         QVERIFY(reboot());
-        QTRY_COMPARE(shown()["token"].toString(), "stored");
-        QVERIFY(shown()["revision"].toString() != SetupRig::next(before));
+        QJsonObject after;
+        QTRY_VERIFY((after = shown())["token"] == "stored");
+        const auto revision = after["revision"].toString();
+        QVERIFY(revision.toULongLong() >= 1 && revision.toULongLong() <= (1ULL << 62));
+        QVERIFY(revision != before && revision != SetupRig::next(before));
         QVERIFY(r.shutdown());
         r.diagnostics += r.server.process.readAllStandardError();
         QVERIFY(!r.diagnostics.contains(bytes_of(value)));
