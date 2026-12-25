@@ -293,6 +293,11 @@
       "schema_pointer": "/components/schemas/SetupRules"
     },
     {
+      "path": "examples/setup-rules-try.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupRulesTry"
+    },
+    {
       "path": "examples/setup-status-before.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SetupStatus"

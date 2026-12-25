@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1729: the owner reads the rules in force (docs/contracts/http-api-setup-rules-v1.md). An own
-// dispatcher beside the one of the time settings; the composition gives the route number.
+// #1729, #1730: the owner reads the rules in force and tries them with a number of Bits
+// (docs/contracts/http-api-setup-rules-v1.md). An own dispatcher beside the one of the time
+// settings; the composition gives the route numbers.
 #include "milestone_read.hpp"
+#include "protected_post.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -13,9 +15,14 @@
 namespace subathon::server::program::setup_rules {
 inline constexpr std::string_view capability = "api.setup-rules.v1";
 inline constexpr std::string_view target = "/api/v1/setup/rules";
+inline constexpr std::string_view try_target = "/api/v1/setup/rules/try";
 
 // The reply of §2 for the settings in force, or the 503 of §3 for a body over 65,536 bytes.
 api_negotiation::Reply reply(const ServerFileConfiguration &file);
+
+struct Routes {
+    std::uint32_t read, dry_run;
+};
 
 struct Ports {
     std::string installation;
@@ -26,20 +33,23 @@ struct Ports {
     std::function<milestone::Access(SqliteWorkContext &, const SqliteWorkSession &,
                                     const SessionLookupRequest &, const milestone::Permission &)>
         owner;
+    // Reads the closed body of a dry run, the one of the setup trial.
+    std::optional<auth_body::BodyCause> (*bits)(std::span<const std::byte>,
+                                                std::uint32_t &) noexcept;
 };
 
 class Dispatcher final {
   public:
-    Dispatcher(std::uint32_t route, Ports ports) : route_(route), ports_(std::move(ports)) {}
-    // Whether `view` is a command of this route.
+    Dispatcher(Routes routes, Ports ports) : routes_(routes), ports_(std::move(ports)) {}
+    // Whether `view` is a command of these routes.
     bool handles(api_host::CommandView view) const;
     // Qt owner, one command: one writer unit that writes nothing, whose completion finishes with
-    // the reply.
+    // the reply. A dry run simulates in that completion, never in the unit.
     void execute(api_host::CommandHandle handle, api_host::CommandView view);
 
   private:
     struct Operation;
-    std::uint32_t route_;
+    Routes routes_;
     Ports ports_;
 };
 } // namespace subathon::server::program::setup_rules
