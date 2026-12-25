@@ -5,6 +5,7 @@
 #include "program/review_service.hpp"
 #include "providers.hpp"
 #include "reviewed_accept_cases.hpp"
+#include <QTimer>
 
 namespace {
 using namespace api009a4::accept;
@@ -374,10 +375,10 @@ void damagedReject() {
     require(x.receipts() == Ids{2}, "the held one stays in sight");
     fails(x.reads(d), F::unavailable);
 }
-// The last list has 128 statements, enough for one held original. Checking one stored Reject takes
-// about four, so 32 of them alone would use them up.
+// The last list has 128 statements. A list of one held original fails at 89, so it needs at least
+// 90. With only one more for each of the 48 Rejects it would need at least 138.
 void manyRejects() {
-    constexpr std::uint64_t rejects = 32;
+    constexpr std::uint64_t rejects = 48;
     Desk x;
     for (std::uint64_t receipt = 1; receipt <= rejects; ++receipt) {
         x.q.subject = {{receipt - 1}, {receipt}};
@@ -675,9 +676,21 @@ void unconnected() {
     require(value(s.list(x.who)).items.size() == 1, "listed before a connection");
     fails(s.resume(x.who, pair1, "U1", one), F::conflict);
     const auto basis = value(s.preview(x.who, pair1, I::accept)).basis.value();
-    p.intake->drive([](auto) {});
+    bool ended = false, met = false;
+    p.intake->drive([&](auto) { ended = true; });
     x.refuses(); // a turn is scheduled
+    QObject here;
+    QTimer::singleShot(0, &here, [&] { // the turn has begun, and the writer has its work
+        const auto probed = p.c.r.writer->run_idle_owner_work([](auto) { return QVariant(); });
+        met = !ended && !p.intake->idle_rules() && probed.error == WorkError::busy;
+        try {
+            x.refuses();
+        } catch (...) {
+            met = false; // No exception may reach the event loop.
+        }
+    });
     p.drive();
+    require(met && ended && value(s.list(x.who)).items.size() == 1, "only the turn refuses");
     require(value(decided([&](auto done) {
                 s.decide({x.who, pair1, I::accept, one, basis, "x"}, done);
             })) == uncapped &&

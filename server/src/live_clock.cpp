@@ -253,9 +253,9 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     }
 
     // ---- Resync: one read, then the clock's own head or a journal hit (N3, N4) ----
-    // `then` runs once after a successful resync. `failed` (only the pause path passes one,
-    // R988-4) runs once on every other path: the admission refused, the state gone, a latch or
-    // not_started. Without `failed` those paths call nothing, as before.
+    // `then` runs once after a successful resync. `failed` (only the pause path, R988-4, and the
+    // reread, #1681, pass one) runs once on every other path: the admission refused, the state
+    // gone, a latch or not_started. Without `failed` those paths call nothing, as before.
     void resync(std::function<void()> then, std::function<void()> failed = {}) {
         unavailable = LiveUnavailable::entering;
         const auto admitted = LiveClockStore::read(

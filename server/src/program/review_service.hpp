@@ -42,7 +42,9 @@
 // Repeating it answers the same. Another operation on a closed unit, or a unit that is not the
 // open one: conflict.
 // A known rollback or an abnormal end after a COMMIT is unavailable, an unknown COMMIT or ROLLBACK
-// outcome_unknown. After an unknown or abnormal end the rule host stays stopped until a restart.
+// of a command outcome_unknown. After an unknown or abnormal end the rule host stays stopped until
+// a restart. A list, a preview and the first check of a command only read: an unknown ROLLBACK
+// there is unavailable.
 //
 // Examples. The timer is paused at 80,000 ms, the cap is 82,000 ms. 250 bits request 5,000 ms and
 // 2,500,000 micro-points on a goal track at zero with targets m1, m2 and m3 at 1, 2 and 4 points.
