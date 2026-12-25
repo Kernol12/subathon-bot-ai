@@ -46,7 +46,7 @@ struct Consoles : AssemblyRig {
     tt::Harness script;
     bool hold = false;
     std::unique_ptr<pg::ProviderConsoles> consoles;
-    std::atomic<int> calls{}, sends{}, tick{};
+    std::atomic<int> calls{}, sends{}, closes{}, tick{}; // sends counts the closes too
     const std::string user = std::string(9, '7'), loginMarker = std::string(9, 'l'),
                       scope = std::string(9, 's'), jwt = std::string(24, 'x');
     struct Lane {
@@ -80,6 +80,8 @@ struct Consoles : AssemblyRig {
         }
         void execute(const ws978::Command &cmd) override {
             ++r.sends;
+            if (std::holds_alternative<ws978::Close>(cmd))
+                ++r.closes;
             if (auto o = std::get_if<ws978::Open>(&cmd)) {
                 lane.id = o->id;
                 if (&lane == &r.se && r.hold)
