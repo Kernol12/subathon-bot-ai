@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+// #1681, contract revision 1: the owner's list, preview, decision and Resume of held Twitch
+// contributions, over reviewed_credit.hpp. Typed results only. #1330 maps them to HTTP. Until
+// then nothing in the server calls this service.
+//
+// Every call runs on the Qt owner, in this order. The first refusal ends it.
+// 1. Input. operation_id is 1 to 113 bytes, a reason 1 to 256 bytes of complete UTF-8, a unit "U"
+//    and a canonical decimal from 1 to 4294967295, a receipt at least 1. Contribution 0 is an
+//    ordinary one. Else invalid: nothing is read or written.
+// 2. The pinned policy and the running rule host with a Twitch setup. Without either: unavailable.
+//    The service starts no host and never waits for one. No provider has to be connected.
+// 3. The session of the request, not a name from the client, gives the account. Missing, expired or
+//    revoked: unauthorized. Not the enrolled owner: denied, for every pair, stored or not. An
+//    unreadable session, clock or permission graph: unavailable. No grant is asked (board.315 A1).
+//    Each check runs again in the transaction of each read and write, on the same borrowed session.
+//    A transaction that only reads ends with its rollback.
+// 4. The operation. A denial or a failure carries no fact. A denial credits nothing. A failure can
+//    follow a credit that stays: see decide.
+//
+// list: the held originals of this installation, by receipt after the exclusive cursor: Twitch,
+// paused on arrival, still pending, without a final decision. One read, ended by its rollback. At
+// most 16 rows, and only whole ones within 65,536 bytes of body(). `next` is the last receipt when
+// more follow. A first row over that size: unavailable, no rows. The same for damaged or
+// contradicting history of an original that this page inspected. It says nothing about later ones.
+// The statement that selects them leaves an original out in two cases only. Rejected: the
+// contribution is rejected and not applied, and its only decision is a Reject, status 2, of the
+// same installation, contribution and receipt, without a link to an operation. Another provider:
+// the receipt and the intake entry name the same one. If only one side says so, the original is
+// selected and fails its check. The stored record of a Reject is not read here, but whenever its
+// decision is used again.
+// preview: ready, held, finished, needs_resume or unsupported, with the details and basis of
+// reviewed_credit.hpp. No write.
+// decide: the operation ID in lowercase hex is both the work key and the decision ref. Applied and
+// rejected also stand for the exact repeat, with the effects stored then. conflict: the consent is
+// stale, the operation belongs to another request, or another operation decided this exact pair and
+// its stored record is verified and may be disclosed. Any doubt about that record: unavailable.
+// After every committed credit, also when the answer got lost, the live clock reads the committed
+// head and arms its wake from it, and then the milestone progress is read from that head, all in
+// the same turn. `done` runs once, after both and before decide returns, and may be empty. One
+// failed read: unavailable. The credit stays, and the same request later returns the stored result.
+// resume: closes only the named open unit of a pair, without any credit. It needs a new preview.
+// While the pair is still held, repeating it answers the same, and another operation on a closed
+// unit, or a unit that is not the open one, is conflict. After a decision: unavailable.
+// A known rollback or an abnormal end after a COMMIT is unavailable, an unknown COMMIT or ROLLBACK
+// of a command outcome_unknown. After an unknown or abnormal end the rule host stays stopped until
+// a restart. A list, a preview and the first check of a command only read: an unknown ROLLBACK
+// there is unavailable.
+//
+// Examples. The timer is paused at 80,000 ms, the cap is 82,000 ms. 250 bits request 5,000 ms and
+// 2,500,000 micro-points on a goal track at zero with targets m1, m2 and m3 at 1, 2 and 4 points.
+//   Given the owner previews Accept, expected ready: 2,000 ms added, 0 repaid, 3,000 lost to the
+//     cap, 2,500,000 micro-points, crossing m1 then m2. Nothing is written.
+//   Given that consent and operation 01, expected applied {2000, 0, 3000, 2500000}. The clock is at
+//     82,000 ms, still paused. The same request after a restart and another credit: the same
+//     answer. The same operation with another reason: conflict.
+//   Given a Reject with operation 02 instead, expected rejected without totals, and no list row.
+//   Given two operations with consent for one pair, expected the first decides, the second gets
+//     conflict. With the first record damaged it gets unavailable.
+//   Given 17 held originals with receipts 1 to 17, expected 1 to 16 and next 16, then 17 and none.
+//   Given an attempt U1 that was cut off, expected the row with resume_unit U1, a preview
+//     needs_resume without a basis, and after its Resume an Accept in U2 with new consent.
+//   Given 500 bits by Ada at 1234 ms, contribution 7, receipt 12 and the open unit U1, expected
+//     body() of one row: {"items":[{"contribution_id":"7","receipt_id":"12","kind":"cheer",
+//     "amount":"500","arrival_utc_ms":"1234","supporter_name":"Ada","needs_resume":true,
+//     "resume_unit":"U1"}],"next_after_receipt_id":null} without the line breaks and indents.
+#include "intake.hpp"
+
+namespace subathon::server::program::review {
+namespace credit = reviewed_credit;
+enum class Failure { invalid, unauthorized, denied, conflict, unavailable, outcome_unknown };
+template <class T> using Result = std::variant<Failure, T>;
+
+enum class Kind { cheer, gift_bundle, new_subscription, reported_resub };
+struct Row {
+    credit::Selector subject;
+    Kind kind{};
+    std::optional<std::uint64_t> amount; // Bits or gifts. Never a count for a subscription.
+    std::int64_t arrival_utc_ms{};       // The server's time of arrival. Twitch's own is unknown.
+    std::optional<std::string> supporter_name; // Exact, as shown at arrival. Absent if anonymous.
+    std::optional<std::string> resume_unit;    // The open unit of a cut off attempt.
+};
+struct Page {
+    std::vector<Row> items;
+    std::optional<std::uint64_t> next;
+};
+// The list reply, which the size limit counts. Integers are decimal strings. Text stays UTF-8 with
+// \" and \\, and \u00xx below 0x20.
+std::string body(const Page &);
+
+struct Totals {
+    std::int64_t main_added_ms{}, debt_repaid_ms{}, cap_loss_ms{}, micro_points{};
+    bool operator==(const Totals &) const = default;
+};
+struct Decided {
+    credit::DecisionStatus status{}; // applied, rejected, held, finished, needs_resume, unsupported
+    std::optional<Totals> actual{};  // Applied only, zero for no matching rule.
+    std::optional<std::vector<credit::Reason>> blockers{}; // held and finished only
+    bool operator==(const Decided &) const = default;
+};
+struct Decide {
+    SessionLookupRequest session;
+    credit::Selector subject;
+    credit::Intent intent;
+    std::string operation_id; // decoded bytes
+    credit::Basis expected_revision;
+    std::string reason;
+};
+struct Resumed {};
+
+struct Ports {
+    SqliteWriter &writer;
+    CurrentSessionClock &clock; // sampled on the writer's thread
+    SqliteReader &reader;       // for the milestone progress
+    std::function<bool()> current;
+    std::function<RulePorts *()> rules; // Intake::idle_rules, asked again for every call
+};
+// Keeps no session and no proof between calls. The ports outlive it.
+class Service final {
+  public:
+    explicit Service(Ports ports) : ports_(std::move(ports)) {}
+    Result<Page> list(const SessionLookupRequest &, std::optional<std::uint64_t> after = {});
+    Result<credit::Preview> preview(const SessionLookupRequest &, credit::Selector, credit::Intent);
+    void decide(const Decide &, std::function<void(Result<Decided>)> done);
+    Result<Resumed> resume(const SessionLookupRequest &, credit::Selector, const std::string &unit,
+                           const std::string &operation_id);
+
+  private:
+    Ports ports_;
+};
+} // namespace subathon::server::program::review

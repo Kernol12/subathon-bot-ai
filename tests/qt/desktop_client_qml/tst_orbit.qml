@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1601, #1656: the look of the shipped window, connecting, first setup, recovery and sign-in.
+// #1601, #1656, #1663: the look of the shipped window, connecting, first setup, recovery and sign-in.
 // Rows A-J are the examples table of the pull request. All values are synthetic.
 import QtQuick
 import QtQuick.Controls.Basic
@@ -27,7 +27,7 @@ TestCase {
     // The default window is tall enough to keep every control in reach of the mouse.
     function open(capabilities = both, width = 1100, height = 1100) {
         win = orbit.launch(capabilities)
-        verify(!!win && win.visible)
+        verify(!!win && win.visible && width >= 940 && height >= 600)
         win.width = width
         win.height = height
         choose("en", false)
@@ -73,6 +73,8 @@ TestCase {
         keyClick(key)
         settle()
     }
+
+    function go(page) { press("menu" + page) }
 
     function texts(root = win.contentItem) {
         if (!root.visible)
@@ -144,9 +146,17 @@ TestCase {
             tryVerify(() => orbit.setupPending() && orbit.pending() && orbit.providersPending())
             verify(orbit.setupReply(0) && orbit.answer(1) && orbit.answerProviders(true))
             settle()
-            if (state === "scrolled")
-                press("consoleJump")
-            return ["message", "timerPanel", "milestonePanel", "providerPanel", "guidedSetup"]
+            for (const [page, part] of [["Timer", "timerPanel"], ["Milestones", "milestonePanel"], ["Connections", "providerPanel"], ["Server", "message"]]) {
+                go(page)
+                shown(part)
+                compare(orbit.problems(win.contentItem), "", page)
+            }
+            shown("guidedSetup")
+            verify(hidden("twitch"), "on Server")
+            if (state === "signed-in")
+                return ["message", "guidedSetup"]
+            press("consoleJump")
+            return ["providerPanel"]
         }
         if (state === "reconnecting") {
             orbit.loseServer()
@@ -172,17 +182,15 @@ TestCase {
             state, width, height, language, darkTheme})
         for (const screen of ["connect", "setup-only", "connected", "recovery", "signed-in"]) {
             for (let i = 0; i < 4; ++i)
-                add(screen, 640, 600, i % 2 ? "de" : "en", i > 1)
-            for (const [width, height] of [[540, 360], [1100, 650]]) {
-                add(screen, width, height, "de", true)
-                add(screen, width, height, "en", false)
-            }
+                add(screen, 940, 600, i % 2 ? "de" : "en", i > 1)
+            add(screen, 1100, 650, "de", true)
+            add(screen, 1100, 650, "en", false)
         }
         // "setup-only" is above already and only keeps its place, so that the others keep theirs.
         ["initial", "invalid", "connecting", "offline", "reconnecting", "mismatch", "login-only", "setup-only",
          "neither", "revealed", "short-code", "setup-refused", "setup-failed", "setup-no-answer", "acknowledged",
          "login-refused", "login-unavailable", "login-failed", "focus", "scrolled"].forEach(
-            (state, i) => state === "setup-only" || add(state, 640, 600, i % 2 ? "de" : "en", i % 4 > 1))
+            (state, i) => state === "setup-only" || add(state, 940, 600, i % 2 ? "de" : "en", i % 4 > 1))
         return rows
     }
 
@@ -207,10 +215,10 @@ TestCase {
     // A. Tab reaches every control, scrolls it into view, marks it and says its name.
     function test_A_keyboard_data() {
         const forms = ["username", "password", "signIn", "setupCode", "codeToggle", "setupUsername", "setupPassword", "setUp"]
-        return [{tag: "connect-540", state: "connect", width: 540, height: 360, darkTheme: true, controls: ["address", "connectButton"]},
-                {tag: "forms-540", state: "connected", width: 540, height: 360, darkTheme: false, controls: forms},
+        return [{tag: "connect-940", state: "connect", width: 940, height: 600, darkTheme: true, controls: ["address", "connectButton"]},
+                {tag: "forms-940", state: "connected", width: 940, height: 600, darkTheme: false, controls: forms},
                 {tag: "forms-1100", state: "connected", width: 1100, height: 650, darkTheme: true, controls: forms},
-                {tag: "recovery-540", state: "recovery", width: 540, height: 360, darkTheme: true,
+                {tag: "recovery-940", state: "recovery", width: 940, height: 600, darkTheme: true,
                  controls: ["recoveryCode", "copyCodes", "codesSaved"]}]
     }
 
@@ -330,7 +338,7 @@ TestCase {
 
     // B. The accepted address stays in the strip as text to mark and copy, also after sign-in.
     function openStrip(state) {
-        open(state === "signed-in" ? everything : both, 640, 600)
+        open(state === "signed-in" ? everything : both, 940, 600)
         reach(state)
         orbit.setClipboard("untouched")
         const holds = parent => parent.visible && (parent.text === origin ? parent
@@ -369,7 +377,7 @@ TestCase {
         keyClick(Qt.Key_A, Qt.ControlModifier)
         settle()
         compare(address.selectedText, origin, "all marked")
-        verify(orbit.capture("address-640x600-" + row.tag), "picture")
+        verify(orbit.capture("address-940x600-" + row.tag), "picture")
         keyClick(Qt.Key_C, Qt.ControlModifier)
         compare(orbit.copiedLine(), origin)
         orbit.setClipboard("other")
@@ -424,11 +432,12 @@ TestCase {
         if (!row.login || !row.setup)
             return
         const at = name => shown(name).mapToItem(win.contentItem, 0, 0)
-        verify(at("setupTitle").x > at("signIn").x + item("signIn").width, "side by side")
-        fuzzyCompare(at("setupTitle").y, at("title").y, 1)
-        win.width = win.minimumWidth
-        settle()
-        verify(at("setupTitle").y > at("signIn").y, "stacked, sign-in first")
+        for (const width of [win.width, win.minimumWidth]) {
+            win.width = width
+            settle()
+            verify(at("setupTitle").x > at("signIn").x + item("signIn").width, width + ": side by side")
+            fuzzyCompare(at("setupTitle").y, at("title").y, 1)
+        }
         verify(orbit.languageModel().setLanguage("de"))
         verify(shown("setupHint").text.includes("15 Minuten"))
     }
@@ -494,8 +503,7 @@ TestCase {
     }
 
     function test_D_wholeCode_data() {
-        return [["de", 540, 600], ["de", 640, 600], ["de", 799, 650], ["de", 800, 650], ["de", 1100, 650],
-                ["en", 540, 600], ["en", 800, 650]].map(([language, width, height]) => (
+        return [["de", 940, 600], ["de", 1100, 650], ["en", 940, 600]].map(([language, width, height]) => (
             {tag: "code-" + width + "x" + height + "-" + language, language, width, height}))
     }
 
@@ -506,11 +514,10 @@ TestCase {
         verify(orbit.capture(row.tag), "picture")
     }
 
-    // D. The same while an open window grows across the change to two columns and on.
+    // D. The same while an open window grows.
     function test_D_wholeCodeWidening() {
-        showCode("de", 799, 1100)
-        verifyWholeCode()
-        for (let width = 800; width <= 1100; width += 20) {
+        showCode("de", 940, 1100)
+        for (let width = 940; width <= 1100; width += 20) {
             win.width = width
             settle()
             verifyWholeCode()
@@ -669,9 +676,12 @@ TestCase {
         compare(shown("setupMessage").text, created)
         orbit.script("login", 200)
         signIn()
-        verify(texts().includes("Signed in") && hidden("signIn", "setUp"));
-        ["guidedSetup", "timerPanel", "milestonePanel", "providerPanel"].forEach(shown)
-        verify(!texts().includes(created), "over with the first sign-in")
+        for (const [page, part] of [["Timer", "timerPanel"], ["Milestones", "milestonePanel"], ["Connections", "providerPanel"], ["Server", "guidedSetup"]]) {
+            go(page)
+            shown(part)
+            verify(!texts().includes(created), "over with the first sign-in")
+        }
+        verify(texts().includes("Signed in") && hidden("signIn", "setUp"))
         orbit.expireSession()
         settle()
         verify(shown("signIn").enabled && hidden("timerPanel"))

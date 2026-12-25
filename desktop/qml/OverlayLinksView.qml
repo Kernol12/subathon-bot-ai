@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 
 // The links for OBS, one row for each overlay. Replace and Revoke ask first, in place of the
 // row's buttons. A new link stays covered until Show, and nothing here keeps it after that.
+// Leaving the page covers it again and closes an open question.
 Column {
     id: panel
     objectName: "overlayPanel"
@@ -14,6 +15,7 @@ Column {
     property string action: "replace"
     property string revision: ""
     visible: offered
+    onVisibleChanged: asked = ""
     spacing: 14
 
     component Line: Label {
@@ -104,6 +106,7 @@ Column {
 
             Component.onCompleted: cover()
             onHeldChanged: cover()
+            onVisibleChanged: cover()
             onBusyChanged: busy ? cover() : Qt.callLater(resume)
             onFactChanged: if (asking && fact.revision !== panel.revision) dismiss()
 
@@ -142,8 +145,10 @@ Column {
                     onClicked: {
                         const show = !row.open
                         row.cover()
-                        if (show)
+                        if (show) {
                             field.text = panel.links.link(row.modelData)
+                            field.showStart()
+                        }
                         row.open = show
                         if (!enabled)
                             row.rest()

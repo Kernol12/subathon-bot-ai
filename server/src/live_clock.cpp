@@ -416,6 +416,17 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
             return;
         resync([this] { arm(); });
     }
+    bool read_again() {
+        if (latched())
+            return false;
+        const auto o = LiveClockStore::read_now(writer);
+        if (o.transaction == TransactionOutcome::not_started && o.error == WorkError::busy) {
+            reread = true; // for the next wake
+            return false;
+        }
+        resynced(o, [this] { arm(); }, {});
+        return !unavailable;
+    }
 
     // ---- Projection (D11, N14) ----
     std::variant<LiveCut, LiveUnavailable> project(const ApplicationStateSnapshot &head) {
@@ -549,6 +560,7 @@ std::variant<LiveStartObservation, LiveUnavailable> LiveClock::issue_start() {
     return state_->issue_start();
 }
 void LiveClock::started() { state_->started(); }
+bool LiveClock::reread() { return state_->read_again(); }
 std::variant<LiveCut, LiveUnavailable> LiveClock::project(const ApplicationStateSnapshot &head) {
     return state_->project(head);
 }

@@ -3,16 +3,19 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // The three appearance choices in AppearanceModel order: System, Light, Dark. Choosing one
-// sets `appearance.appearance`, which applies immediately.
+// sets `appearance.appearance`, which applies immediately. With `room` they fill just that width.
 Row {
     id: selector
     property var appearance: null
+    property real room: 0
 
     readonly property var labels: [qsTrId("appearance.system"), qsTrId("appearance.light"),
                                    qsTrId("appearance.dark")]
+    readonly property real words: labels.reduce((sum, label) => sum + Math.ceil(metrics.advanceWidth(label)), 0)
 
     Retranslation {}
-    spacing: 10
+    FontMetrics { id: metrics; font.pixelSize: 14; font.bold: true }
+    spacing: room ? 6 : 10
 
     Repeater {
         model: ["appearanceSystem", "appearanceLight", "appearanceDark"]
@@ -21,6 +24,7 @@ Row {
             required property string modelData
             objectName: modelData
             compact: true
+            horizontalPadding: selector.room ? Math.max(2, (selector.room - 2 * selector.spacing - selector.words) / 6) : 14
             checkable: true
             autoExclusive: true
             checked: selector.appearance?.appearance === index

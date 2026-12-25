@@ -78,10 +78,12 @@ class RulePorts final {
                                                           const SessionLookupRequest &,
                                                           reviewed_credit::Reviewer *);
     // One final Reject (#1610) or Accept (#1619), or the stored answer of its key. Between turns,
-    // like the preview.
+    // like the preview. Only the review service (#1681) passes `credited`. It gets whether a credit
+    // was committed, however the call ended. A free key whose pair another key has decided is then
+    // conflict, once that record is verified and may be disclosed. Without it: unavailable.
     [[nodiscard]] reviewed_credit::DecisionReply
     decide_review(const reviewed_credit::DecisionRequest &, const SessionLookupRequest &,
-                  reviewed_credit::Reviewer *);
+                  reviewed_credit::Reviewer *, bool *credited = nullptr);
     // The open first attempt of one held contribution and its Resume (#1611). Between turns too.
     [[nodiscard]] reviewed_credit::ResumeReply review_attempt(const ApplicationPrincipalBinding &,
                                                               reviewed_credit::Selector,
@@ -90,6 +92,18 @@ class RulePorts final {
     [[nodiscard]] reviewed_credit::ResumeReply resume_review(const reviewed_credit::ResumeRequest &,
                                                              const SessionLookupRequest &,
                                                              reviewed_credit::Reviewer *);
+    // For the review service (#1681). One held original with its first attempts, in the caller's
+    // read. Throws on anything that is not verified, and always once the reviews have stopped.
+    struct Held {
+        rule_intake::Arrivals::Paused original;
+        chain_state::FirstAttempts attempts;
+    };
+    [[nodiscard]] Held held_original(const SqliteWorkSession &, std::string_view installation,
+                                     reviewed_credit::Selector) const;
+    [[nodiscard]] bool stopped() const;
+    // After a committed credit: the live clock, then the milestone progress from the reader, both
+    // within this call. Whether both reads worked.
+    [[nodiscard]] bool reread(SqliteReader &) const;
 
   private:
     // Synthetic owner facts for otherwise unreachable holds and publication proposals.
@@ -156,7 +170,8 @@ class RulePorts final {
     };
     Attempted attempt_review(const reviewed_credit::DecisionRequest &, const SessionLookupRequest &,
                              reviewed_credit::Reviewer *,
-                             std::optional<reviewed_credit::StoredDecision> *decision = nullptr);
+                             std::optional<reviewed_credit::StoredDecision> *decision = nullptr,
+                             bool rivals = false);
     struct State;
     struct Deciding;
     // The one evaluation of preview, decision and both checks of an attempt on a borrowed session.
@@ -333,6 +348,11 @@ class Intake final {
     void drive(Completion);
     void stop(Drained);
     IntakeResult status() const;
+    // The started rule host between turns (#1681). Null before its start, without a Twitch setup
+    // and while a turn, a delivery, a stop or an unavailable clock is in the way. The connection
+    // does not matter. Connects nothing and starts nothing. Valid only within the caller's own
+    // turn.
+    [[nodiscard]] RulePorts *idle_rules() const;
     // The callback destination for owned EventSub deliveries on Qt.
     void receive(connector_intake::Selection, connector_intake::Item, core::ReceiptArrival,
                  Completion);

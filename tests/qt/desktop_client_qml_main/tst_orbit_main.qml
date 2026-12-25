@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1602, #1656: the look of the signed-in main screen. Rows A-M are the examples table of the
+// #1602, #1656, #1663: the look of the signed-in pages. Rows A-M are the examples table of the
 // pull request. The window is the shipped one; every server answer is scripted and synthetic.
 import QtQuick
 import QtTest
@@ -25,6 +25,7 @@ TestCase {
     readonly property var light: ({page: "#e9e9eb", panel: "#f7f7f8", input: "#ffffff", dial: "#e9e9eb", track: "#b4b6bc",
                                    accent: "#0b6685", ink: "#1c1b1f", soft: "#50505a", good: "#176543", alert: "#ab2329", warn: "#7a4d00",
                                    cyan: "#0c86aa", cyanDim: "#cfeaf2", purpleDim: "#ecd6ee"})
+    readonly property var pages: ["Timer", "Milestones", "Connections", "Server"]
     readonly property var actions: ["timerStart", "timerPause", "timerResume", "timerRetry"]
     // The room for text inside the ring as a share of the dial's half width.
     readonly property real face: 0.78
@@ -42,13 +43,13 @@ TestCase {
 
     function without(...ids) { return everything.filter(id => !ids.includes(id)) }
 
-    // A signed-in window whose first reads are answered.
+    // A signed-in window whose first reads are answered, never smaller than a user can make it.
     function enter(options = {}) {
-        const o = Object.assign({capabilities: everything, width: 640, height: 600, language: "en", darkTheme: false,
-                                 timer: "paused", setup: 1, progress: 2, services: known, address: origin}, options)
+        const o = Object.assign({capabilities: everything, width: 940, height: 600, language: "en", darkTheme: false,
+                                 page: "Timer", timer: "paused", setup: 1, progress: 2, services: known, address: origin}, options)
         now = {setup: null, progress: null, services: null}
         win = orbit.launch(o.capabilities)
-        verify(!!win && win.visible)
+        verify(!!win && win.visible && o.width >= 940 && o.height >= 600)
         win.width = o.width
         win.height = o.height
         orbit.timer(o.timer)
@@ -62,6 +63,19 @@ TestCase {
         press("signIn")
         now = {setup: o.setup, progress: o.progress, services: o.services}
         settle()
+        if (o.page !== "Timer")
+            go(o.page)
+    }
+
+    function go(page) { press("menu" + page) }
+
+    // The texts of all pages together; afterwards the same page is open.
+    function everywhere() {
+        const offered = pages.filter(page => !hidden("menu" + page))
+        const open = offered.find(page => orbit.tabOf(item("menu" + page)) === "chosen")
+        const found = offered.reduce((sum, page) => { go(page); return sum.concat(texts(view().contentItem)) }, [])
+        go(open)
+        return found
     }
 
     function feed() {
@@ -143,9 +157,9 @@ TestCase {
     function sent() { return Array.from(orbit.commands()) }
     function usable() { return actions.filter(name => item(name).visible && item(name).enabled) }
 
-    // How often each of these texts shows in the whole window.
+    // How often each of these texts shows on all pages together.
     function once(...expected) {
-        const all = texts()
+        const all = everywhere()
         for (const text of expected)
             compare(all.filter(other => other === text).length, 1, text)
     }
@@ -262,25 +276,26 @@ TestCase {
         return bits
     }
 
-    // Two columns from 920 usable pixels on, stacked below, centred, nothing on top of another.
+    // Every page is centred beside the menu and at most 941 wide, nothing on top of another.
     function verifyLayout() {
-        const wide = win.width >= 960
-        const clock = at(item("timerPanel")), side = at(card(item("milestonePanel")))
-        const address = at(labels(win.contentItem).find(label => label.text === origin)), session = at(item("message"))
-        if (wide) {
-            verify(side.x >= clock.right + 23 && side.y < clock.bottom, win.width + ": beside the timer")
-            verify(side.right - side.x >= 395 && side.right - side.x <= 418, win.width + ": right column")
-            verify(side.right - clock.x <= 942, win.width + ": at most 941")
-            verify(session.x > address.right && session.y < address.bottom && address.y < session.bottom, "strips side by side")
-        } else {
-            verify(side.y >= clock.bottom, win.width + ": below the timer")
-            verify(session.y >= address.bottom, "strips stacked")
+        layPage("Timer", "timerPanel")
+        layPage("Milestones", "milestonePanel")
+        layPage("Connections", "connectionSummary", "providerPanel")
+        layPage("Server", "message", "guidedSetup")
+        const address = labels(win.contentItem).find(label => label.text === origin)
+        verify(at(address).bottom <= at(item("message")).y, "address above the session")
+        compare([card(address).x, card(address).width], [card(item("message")).x, card(item("message")).width])
+    }
+    function layPage(page, ...names) {
+        go(page)
+        const parts = names.map(shown)
+        for (const box of parts.map(part => at(page === "Timer" ? part : card(part)))) {
+            verify(box.right - box.x <= 942, win.width + ": at most 941")
+            fuzzyCompare(box.x + box.right, 224 + win.width, 3, win.width + ": centred")
         }
-        fuzzyCompare(clock.x + (wide ? side : clock).right, win.width, 3, win.width + ": centred")
-        const parts = ["guidedSetup", "timerPanel", "milestonePanel", "connectionSummary", "providerPanel"].map(shown)
         parts.forEach((part, i) => {
             const a = at(part)
-            verify(a.x >= 0 && a.right <= win.width + 1, win.width + ": " + part.objectName)
+            verify(a.x >= 224 && a.right <= win.width + 1, win.width + ": " + part.objectName)
             for (const other of parts.slice(i + 1).map(at))
                 verify(a.right <= other.x + 1 || other.right <= a.x + 1 || a.bottom <= other.y + 1 || other.bottom <= a.y + 1,
                        win.width + ": overlap with " + part.objectName)
@@ -290,34 +305,42 @@ TestCase {
     // A. Distinct sections at every size, legible from the first line to the last.
     function test_A_screen_data() {
         const rows = []
-        for (const [width, height] of [[540, 360], [640, 600], [1100, 650]])
+        for (const [width, height] of [[940, 600], [1100, 650]])
             for (let i = 0; i < 4; ++i)
                 rows.push({tag: [width, i % 2 ? "de" : "en", i > 1 ? "dark" : "light"].join("-"), width, height,
-                           language: i % 2 ? "de" : "en", darkTheme: i > 1, pictured: width === 640 || i % 3 === 0})
+                           language: i % 2 ? "de" : "en", darkTheme: i > 1, pictured: width === 940 || i % 3 === 0})
         return rows
     }
 
-    function test_A_screen(row) {
-        enter({width: row.width, height: row.height, language: row.language, darkTheme: row.darkTheme, timer: "ready", setup: 0})
-        const colors = row.darkTheme ? dark : light, flick = view()
-        press("runTrial")
-        take(orbit.trial("result"))
-        const drawn = new Set()
+    // Scrolls through the open page: all of it is legible and drawn.
+    function readAll(page) {
+        const flick = view(), drawn = new Set()
+        go(page)
         for (let y = 0, end = false; !end; y += flick.height - 40) {
             end = y >= flick.contentHeight - flick.height
             flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
             settle()
             const seen = orbit.survey(win.contentItem)
-            compare(seen.problems, "", "at " + y)
+            compare(seen.problems, "", page + " at " + y)
             seen.drawn.forEach(text => drawn.add(text))
         }
-        compare(texts().filter(text => !drawn.has(text)), [], "every text was drawn")
-        const sections = ["guidedSetup", "milestonePanel", "providerPanel"].map(name => card(shown(name)))
+        compare(texts().filter(text => !drawn.has(text)), [], page + ": every text was drawn")
+    }
+
+    function test_A_screen(row) {
+        enter({width: row.width, height: row.height, language: row.language, darkTheme: row.darkTheme, page: "Server",
+               timer: "ready", setup: 0})
+        const colors = row.darkTheme ? dark : light
+        press("runTrial")
+        take(orbit.trial("result"))
+        pages.forEach(readAll)
+        const sections = ["milestonePanel", "providerPanel", "guidedSetup"].map(name => card(item(name)))
         compare(new Set(sections).size, 3, "distinct sections")
-        const dial = shown("timerDial")
+        const dial = item("timerDial")
         verifyLayout()
         for (const section of sections) {
-            verify(section.radius === 8)
+            go(pages[sections.indexOf(section) + 1])
+            verify(section.visible && section.radius === 8)
             scrollTo(section)
             compare(String(orbit.pixel(section, section.width / 2, 8)), colors.panel)
         }
@@ -328,23 +351,26 @@ TestCase {
             const seen = orbit.pixel(run, x, run.height / 2)
             verify(near(seen, fill), "gradient at " + x + ": " + seen)
         }
-        scrollTo(dial)
+        verify(shown("message") && hidden("twitch"), "on Server")
+        go("Timer")
+        verify(dial.visible)
         tryVerify(() => faceColor(dial) === colors.dial)
         ringed(dial, colors)
-        verify(hidden("twitch") && !texts().some(text => /Sign in with Twitch|Mit Twitch anmelden/.test(text)), "no Twitch sign-in")
+        verify(hidden("twitch") && !everywhere().some(text => /Sign in with Twitch|Mit Twitch anmelden/.test(text)), "no Twitch sign-in")
         if (!row.pictured)
             return
-        flick.contentY = 0
         frame("screen-top", null, row.language, row.darkTheme)
-        for (const [name, part] of [["setup", "guidedSetup"], ["trial", "trialBits"], ["clock", "timerDial"],
-                                    ["milestone", "milestonePanel"], ["services", "providerPanel"], ["console", "consoleGuide"]])
-            frame("screen-" + name, item(part), row.language, row.darkTheme)
+        for (const [name, part, page] of [["clock", "timerDial", "Timer"], ["setup", "guidedSetup", "Server"], ["trial", "trialBits", "Server"],
+                ["milestone", "milestonePanel", "Milestones"], ["services", "providerPanel", "Connections"], ["console", "consoleGuide", "Connections"]]) {
+            go(page)
+            frame("screen-" + name, shown(part), row.language, row.darkTheme)
+        }
     }
 
     // A. System is followed live, by the ring too, and the controls keep their names.
     function test_A_live() {
         enter()
-        const dial = shown("timerDial"), controls = ["setupToggle", "timerStart", "timerPause", "timerResume"]
+        const dial = shown("timerDial"), controls = ["timerStart", "timerPause", "timerResume"]
         press("appearanceSystem")
         scrollTo(dial)
         for (const systemDark of [true, false]) {
@@ -354,9 +380,13 @@ TestCase {
             tryVerify(() => faceColor(dial) === (systemDark ? dark : light).dial)
             ringed(dial, systemDark ? dark : light)
         }
-        compare(names(controls), ["Show setup", "Start", "Pause", "Resume"])
+        compare(names(controls), ["Start", "Pause", "Resume"])
+        go("Server")
+        compare(names(["setupToggle"]), ["Show setup"])
         verify(orbit.languageModel().setLanguage("de"))
-        compare(names(controls), ["Einrichtung anzeigen", "Starten", "Pausieren", "Fortsetzen"])
+        compare(names(["setupToggle"]), ["Einrichtung anzeigen"])
+        go("Timer")
+        compare(names(controls), ["Starten", "Pausieren", "Fortsetzen"])
     }
 
     // B. The ring says what the server's timer says, and nothing before that.
@@ -495,8 +525,8 @@ TestCase {
     function test_D_setup_data() {
         const noTimer = without("api.timer-lifecycle.v1")
         return [
-            {tag: "open-before", setup: 0, open: true, guidance: "Review the open steps. When you are ready, choose Start in the timer below."},
-            {tag: "disabled", setup: 0, open: true, timer: "hold", guidance: "Check the timer below. Start is not available right now."},
+            {tag: "open-before", setup: 0, open: true, guidance: "Review the open steps. When you are ready, choose Start on the Timer page."},
+            {tag: "disabled", setup: 0, open: true, timer: "hold", guidance: "Check the Timer page. Start is not available right now."},
             {tag: "no-timer", setup: 0, open: true, capabilities: noTimer, guidance: "Timer controls are unavailable."},
             {tag: "folded-before", setup: 0, toggle: true},
             {tag: "folded-after", setup: 1, timer: "paused"},
@@ -508,7 +538,7 @@ TestCase {
     }
 
     function test_D_setup(row) {
-        enter({capabilities: row.capabilities, timer: row.timer, setup: row.setup})
+        enter({capabilities: row.capabilities, page: "Server", timer: row.timer, setup: row.setup})
         const panel = shown("guidedSetup"), later = "Not available yet"
         if (row.toggle)
             press("setupToggle")
@@ -537,16 +567,18 @@ TestCase {
         frame("setup-" + row.tag, panel)
 
         const blockers = ["Start blockers", deadline, permission]
-        compare(texts().filter(text => blockers.includes(text)), row.blocked ? blockers : row.guidance ? blockers.slice(0, 1) : [])
+        compare(everywhere().filter(text => blockers.includes(text)), row.blocked ? blockers : row.guidance ? blockers.slice(0, 1) : [])
         if (!row.blocked)
             return
+        if (row.blocked === "timerPanel")
+            go("Timer")
         const place = texts(item(row.blocked)), start = place.indexOf("Start")
         compare(row.blocked === "timerPanel" ? place.slice(start - 3, start) : place, blockers)
         legible(item(row.blocked), ...blockers)
         frame("blockers-" + row.tag, item(row.blocked))
         if (row.expires) {
             now = Object.assign({}, now, {setup: null})
-            tryVerify(() => !texts().some(text => blockers.includes(text)), 5000, "no stale blockers")
+            tryVerify(() => !everywhere().some(text => blockers.includes(text)), 5000, "no stale blockers")
         }
     }
 
@@ -567,7 +599,7 @@ TestCase {
     }
 
     function test_E_notice(row) {
-        enter({capabilities: row.capabilities, setup: row.setup, timer: "ready"})
+        enter({capabilities: row.capabilities, page: "Server", setup: row.setup, timer: "ready"})
         const panel = shown("guidedSetup")
         legible(panel, row.notice)
         compare(texts(panel).includes("Owner account"), row.steps, "no invented steps")
@@ -589,7 +621,7 @@ TestCase {
 
     // F. Only a whole number from 1 to 1000000 is sent, exactly as entered, and nothing goes live.
     function test_F_bits() {
-        enter({timer: "ready", setup: 0})
+        enter({page: "Server", timer: "ready", setup: 0})
         const bits = shown("trialBits"), run = shown("runTrial"), panel = item("guidedSetup")
         const refusal = "Enter 1 to 1000000 Bits using digits only, without leading zeros."
         for (const value of ["0", "01", "1000001"]) {
@@ -643,7 +675,7 @@ TestCase {
     }
 
     function test_F_outcomes(row) {
-        enter({timer: "ready", setup: 0})
+        enter({page: "Server", timer: "ready", setup: 0})
         const panel = item("guidedSetup")
         press("runTrial")
         take(orbit.trial("result"))
@@ -677,7 +709,7 @@ TestCase {
     }
 
     function test_G_progress(row) {
-        enter({progress: row.progress})
+        enter({page: "Milestones", progress: row.progress})
         const panel = shown("milestonePanel"), bar = item("milestoneBar"), words = texts(panel)
         const facts = row.words.concat("Milestones", row.percent || [])
         compare(facts.map(text => words.filter(word => word === text).length), facts.map(() => 1), "each once")
@@ -725,7 +757,7 @@ TestCase {
     function services() { return texts(findChild(win.contentItem, "connectionSummary")) }
 
     function test_H_services(row) {
-        enter({capabilities: row.capabilities, services: row.services})
+        enter({capabilities: row.capabilities, page: "Connections", services: row.services})
         const panel = shown("providerPanel"), words = texts(panel)
         compare(words.filter((word, i) => words[i - 1] === "Connection"), row.health)
         compare(commands().length, row.guide ? 19 : 0)
@@ -736,7 +768,14 @@ TestCase {
         } else {
             const summary = shown("connectionSummary")
             compare(services(), ["Services", "Twitch", row.health[0], "StreamElements", row.health[1]])
-            compare(card(summary), card(item("milestonePanel")))
+            const own = card(summary), below = card(panel), cards = Array.from(own.parent.children)
+            verify(own !== below && own !== card(item("milestonePanel")), "a card of its own")
+            compare(cards.indexOf(own) + 1, cards.indexOf(below), "directly above the details")
+            compare([at(own).x, at(own).right, at(own).bottom + 14], [at(below).x, at(below).right, at(below).y])
+            for (const page of ["Timer", "Milestones", "Server", "Connections"]) {
+                go(page)
+                compare(hidden("connectionSummary"), page !== "Connections", page)
+            }
             for (let up = summary; up; up = up.parent)
                 verify(up !== panel && up !== item("milestonePanel"), "outside both panels")
             legible(summary, ...services())
@@ -748,7 +787,7 @@ TestCase {
 
     // H. Facts go with the next failed read; the guide stays unless access is denied.
     function test_H_lost() {
-        enter()
+        enter({page: "Connections"})
         compare(services().length, 5)
         tell({services: ["503"]})
         verify(!services().includes("Connected") && guided())
@@ -760,37 +799,49 @@ TestCase {
     // I. A lost server leaves only recent facts, for three seconds, and no action.
     function test_I_loss() {
         enter({timer: "running"})
-        const time = shown("timerCountdown")
+        const time = shown("timerCountdown"), dial = shown("timerDial")
+        go("Server")
         press("setupToggle")
         press("runTrial")
         take(orbit.trial("result"))
         orbit.loseServer()
         settle()
+        verify(hidden("guidedSetup", "trialBits", "setupBlockers") && !everywhere().includes("+0:01:00"), "setup and trial cleared")
+        go("Connections")
+        verify(texts().includes("Disconnected") && guided())
+        go("Timer")
         verify(time.visible, "recent time stays")
         compare(usable(), [])
-        verify(hidden("guidedSetup", "trialBits", "setupBlockers") && !texts().includes("+0:01:00"), "setup and trial cleared")
-        verify(texts().includes("Disconnected") && guided())
-        const dial = shown("timerDial")
         pill("retry")
-        view().contentY = 0
         frame("loss-offline", null)
         orbit.nextAttempt()
         settle()
         verify(texts().includes("Reconnecting") && hidden("retry"))
         frame("loss-reconnecting", null)
-        tryVerify(() => !time.visible && !services().includes("Connected") && hidden("milestoneBar"), 5000)
+        // One deadline for the three facts. Without a rest tryVerify would wait its own five seconds.
+        const end = Date.now() + 5000
+        const rest = () => { const left = end - Date.now(); verify(left > 0, "five seconds are over"); return left }
+        const over = check => tryVerify(check, rest(), "within five seconds")
+        over(() => !time.visible)
+        go("Connections")
+        over(() => !services().includes("Connected"))
+        go("Milestones")
+        over(() => shown("milestonePanel") && hidden("milestoneBar"))
+        console.info("test_I_loss, left of the five seconds:", rest(), "ms")
         settle()
-        verify(!texts().some(text => /%$/.test(text) || text === "Connected"), "no false health")
+        verify(!everywhere().some(text => /%$/.test(text) || text === "Connected"), "no false health")
         const notices = ["Timer unavailable.", "Milestone progress unavailable.", "Provider status is temporarily unavailable."]
         once(...notices)
-        legible(win.contentItem, ...notices)
-        verify(dial.visible && guided())
+        notices.forEach((notice, i) => { go(pages[i]); legible(win.contentItem, notice) })
+        verify(guided())
+        go("Timer")
+        verify(dial.visible)
         frame("loss-expired", dial)
         orbit.timer("hold")
         orbit.serve(everything)
         orbit.nextAttempt()
         settle()
-        verify(texts().includes("Connected"))
+        verify(everywhere().includes("Connected"))
         compare(usable(), [], "no write before a valid read")
         orbit.timer("running")
         settle()
@@ -806,45 +857,46 @@ TestCase {
 
     // J. Every width up and down through each change of layout: nothing cut, lost or covered.
     function test_J_reflow() {
-        enter({width: 1100, height: 650, language: "de", darkTheme: true, timer: "long", setup: 0})
-        const dial = shown("timerDial"), time = shown("timerCountdown"), bits = enterBits("1000000")
+        enter({width: 1100, height: 650, language: "de", darkTheme: true, page: "Server", timer: "long", setup: 0})
+        const dial = item("timerDial"), time = item("timerCountdown"), bits = enterBits("1000000")
+        go("Connections")
         const command = commands().reduce((long, other) => other.text.length > long.text.length ? other : long)
         verify(command.text.length > 90)
-        for (const width of [1100, 980, 960, 959, 800, 640, 540, 640, 959, 960, 1100]) {
+        for (const width of [1100, 980, 960, 959, 940, 959, 960, 1100]) {
+            go("Server")
+            bits.forceActiveFocus(Qt.TabFocusReason)
             win.width = width
             settle()
-            verifyLayout()
             verify(bits.activeFocus && bits.text === "1000000", width + ": same field focused")
+            scrollTo(bits, 100)
+            compare(orbit.look(bits), "", width + ": Bits")
+            const inner = bits.width - bits.leftPadding - bits.rightPadding
+            verify(bits.positionToRectangle(0).x >= -1 && bits.positionToRectangle(7).x <= inner + 1, width + ": seven digits")
+            verifyLayout()
+            go("Timer")
             fuzzyCompare(dial.width, dial.height, 0.5)
-            verify(dial.width >= (width >= 960 ? 300 : 240) && dial.width <= 462, width + ": ring " + dial.width)
-            scrollTo(dial)
+            verify(dial.width >= 300 && dial.width <= 462, width + ": ring " + dial.width)
             tryVerify(() => faceColor(dial) === dark.dial)
             ringed(dial, dark)
             compare(time.text, "1000:00:00")
             onFace(dial, time)
             compare(orbit.look(time), "", width + ": time")
-            scrollTo(bits, 100)
-            compare(orbit.look(bits), "", width + ": Bits")
-            const inner = bits.width - bits.leftPadding - bits.rightPadding
-            verify(bits.positionToRectangle(0).x >= -1 && bits.positionToRectangle(7).x <= inner + 1, width + ": seven digits")
+            go("Connections")
             scrollTo(command, 100)
             compare(orbit.look(command), "", width + ": command")
             const end = command.positionToRectangle(command.length)
             verify(command.contentWidth <= command.width + 1 && end.x <= command.width + 1 && end.y + end.height <= command.height + 1)
-            if (width === 540)
+            if (width === 940)
                 verify(command.lineCount > 1, "wrapped")
         }
-        for (const width of [959, 960]) {
-            win.width = width
-            settle()
-            scrollTo(dial)
-            frame("reflow", dial, "de", width === 959)
-        }
+        win.width = 1300
+        settle()
+        verifyLayout()
     }
 
     // J. The longest German lines, each found, drawn and legible as a whole.
     function test_J_subjects_data() {
-        return [{tag: "540-dark", width: 540, height: 360, darkTheme: true}, {tag: "540-light", width: 540, height: 360, darkTheme: false},
+        return [{tag: "940-dark", width: 940, height: 600, darkTheme: true}, {tag: "940-light", width: 940, height: 600, darkTheme: false},
                 {tag: "1100-dark", width: 1100, height: 650, darkTheme: true}, {tag: "1100-light", width: 1100, height: 650, darkTheme: false}]
     }
 
@@ -853,33 +905,36 @@ TestCase {
         const timer = item("timerPanel")
         press("timerResume")
         take(orbit.command("unknown"))
-        for (const [root, subjects] of [
-                [timer, ["0:00:00", "Warten auf Bestätigung des Endes", "Starthindernisse",
+        for (const [page, root, subjects] of [
+                ["Timer", timer, ["0:00:00", "Warten auf Bestätigung des Endes", "Starthindernisse",
                          "Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern.",
                          "Der Server erlaubt diesem Konto nicht, den Timer zu starten. Diese App kann das nicht ändern.",
                          "Befehlsausgang unbestätigt.", "Erneut versuchen"]],
-                [item("guidedSetup"), ["Test starten"]], [item("milestonePanel"), ["Punktestand", "Fehlbetrag", "0%"]],
-                [item("consoleGuide"), ["Bei Abweichungen"]]])
+                ["Milestones", item("milestonePanel"), ["Punktestand", "Fehlbetrag", "0%"]], ["Server", item("guidedSetup"), ["Test starten"]],
+                ["Connections", item("consoleGuide"), ["Bei Abweichungen"]]]) {
+            go(page)
             legible(root, ...subjects)
-        const bits = enterBits("1000000")
-        compare(orbit.look(bits), "")
+        }
         for (const command of commands()) {
             scrollTo(command, 100)
             compare(orbit.look(command), "", command.text)
         }
         legible(shown("connectionSummary"), "Einrichtung erforderlich")
+        go("Server")
+        const bits = enterBits("1000000")
+        compare(orbit.look(bits), "")
     }
 
     // K. The jump lands at the first instruction; a marked command stays marked until copied.
     function test_K_console() {
-        enter({width: 540, setup: 0})
-        const guide = shown("consoleGuide")
+        enter({page: "Server", setup: 0})
+        const guide = item("consoleGuide")
+        pill("consoleJump")
         press("consoleJump")
         tryVerify(() => Math.abs(guide.mapToItem(win.contentItem, 0, 0).y - 20) < 2)
         const first = win.activeFocusItem
         verify(!!first && (texts(first)[0] ?? "").startsWith("Before you begin"), "focus at the first instruction")
         verify(marked(first), "visible focus")
-        pill("consoleJump")
         frame("console-jump", guide)
         keyClick(Qt.Key_Tab)
         settle()
@@ -896,7 +951,7 @@ TestCase {
         mouseDrag(command, from.x + 1, from.y + from.height / 2, to.x - from.x, 0)
         compare(command.selectedText, part)
         tell({services: known, setup: 0})
-        for (const width of [1100, 960, 959, 540]) {
+        for (const width of [1100, 960, 959, 940]) {
             win.width = width
             settle()
             compare([command.selectedText, command.activeFocus], [part, true], width)
@@ -908,11 +963,13 @@ TestCase {
         keyClick(Qt.Key_A, Qt.ControlModifier)
         keyClick(Qt.Key_C, Qt.ControlModifier)
         compare(orbit.copiedLine(), firstCommand)
+        go("Server")
         const address = labels(win.contentItem).find(label => label.text === origin)
         address.forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_A, Qt.ControlModifier)
         keyClick(Qt.Key_C, Qt.ControlModifier)
         compare(orbit.copiedLine(), origin)
+        go("Connections")
         for (const [picture, start] of [["twitch", "Twitch 1."], ["elements", "StreamElements 1."], ["finish", "When you are finished"]])
             frame("console-" + picture, labels(guide).find(label => label.text.startsWith(start)))
         command.forceActiveFocus(Qt.TabFocusReason)
@@ -933,14 +990,23 @@ TestCase {
     }
 
     function test_L_keys(row) {
-        enter({width: 540, height: 360, language: "de", darkTheme: row.tag === "running" || row.tag === "uncertain",
-               timer: row.timer, setup: 0})
+        enter({language: "de", darkTheme: row.tag === "running" || row.tag === "uncertain", timer: row.timer, setup: 0})
         if (row.tag === "uncertain") {
             press("timerResume")
             take(orbit.command("unknown"))
         }
-        const order = ["appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice", origin, "setupToggle",
-                       "consoleJump", "trialBits", "runTrial", row.action, firstCommand]
+        walk([...pages.map(page => "menu" + page), "appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice",
+              "openSetup", row.action])
+        compare(names([row.action]), [row.name])
+        go("Connections")
+        walk(["languageChoice", firstCommand])
+        go("Server")
+        walk(["languageChoice", origin, "setupToggle", "consoleJump", "trialBits", "runTrial"])
+        compare(names(["setupToggle", "consoleJump", "trialBits", "runTrial"]),
+                ["Einrichtung ausblenden", "Konsolenanleitung anzeigen", "Bits", "Test starten"])
+    }
+
+    function walk(order) {
         const here = () => win.activeFocusItem.objectName || win.activeFocusItem.text
         item(order[0]).forceActiveFocus(Qt.TabFocusReason)
         settle()
@@ -951,12 +1017,10 @@ TestCase {
             verify(orbit.nameOf(target).length > 0, "named: " + expected)
             verify(marked(target), "focus mark: " + expected)
             compare(orbit.survey(target).problems, "")
-            if (expected !== firstCommand)
+            if (expected !== order[order.length - 1])
                 keyClick(Qt.Key_Tab)
             settle()
         }
-        compare(names(["setupToggle", "consoleJump", "trialBits", "runTrial", row.action]),
-                ["Einrichtung ausblenden", "Konsolenanleitung anzeigen", "Bits", "Test starten", row.name])
         for (const expected of order.slice(0, -1).reverse()) {
             keyClick(Qt.Key_Backtab, Qt.ShiftModifier)
             settle()
@@ -966,18 +1030,19 @@ TestCase {
 
     // L. Wheel and page keys reach all of the text; scrolling never presses or moves a button.
     function test_L_pointer() {
-        enter({width: 540, height: 360, timer: "running", setup: 0})
-        const flick = view(), pause = item("timerPause"), rest = () => flick.contentHeight - flick.height - flick.contentY
+        enter({page: "Server", timer: "running", setup: 0})
+        const flick = view(), run = item("runTrial"), rest = () => flick.contentHeight - flick.height - flick.contentY
         const bits = enterBits("77")
         tell({setup: 0})
         verify(bits.activeFocus && bits.text === "77", "entry kept through a poll")
-        flick.contentY = 0
-        for (const button of ["runTrial", "timerPause"]) {
-            scrollTo(item(button), 100)
-            const before = flick.contentY
-            mouseWheel(item(button), 10, 10, 0, -120)
-            tryVerify(() => flick.contentY > before)
-        }
+        scrollTo(run, 450)
+        const start = flick.contentY
+        mouseWheel(run, 10, 10, 0, -120)
+        tryVerify(() => flick.contentY > start)
+        go("Timer")
+        mouseWheel(shown("timerPause"), 10, 10, 0, -120)
+        settle()
+        go("Server")
         compare([orbit.trials().length, orbit.commands().length], [0, 0])
         flick.contentY = 0
         item("setupToggle").forceActiveFocus(Qt.TabFocusReason)
@@ -994,38 +1059,33 @@ TestCase {
         tryVerify(() => flick.contentY < end)
 
         // Half of the button is below the window: pressing must not pull it up.
-        const place = pause.mapToItem(flick.contentItem, 0, 0).y + pause.height / 2 - flick.height
+        const place = run.mapToItem(flick.contentItem, 0, 0).y + run.height / 2 - flick.height
         flick.contentY = place
         settle()
-        mousePress(pause, pause.width / 2, 8)
+        mousePress(run, run.width / 2, 8)
         settle()
-        compare([flick.contentY, orbit.commands().length], [place, 0])
-        mouseRelease(pause, pause.width / 2, 8)
-        compare(sent(), ["pause"])
+        compare([flick.contentY, orbit.trials().length], [place, 0])
+        mouseRelease(run, run.width / 2, 8)
+        compare([Array.from(orbit.trials()), sent()], [["77"], []])
     }
 
-    // M. After the first Start the ring, the time and its buttons are what one sees.
+    // M. The ring, the time and its buttons are what one sees first, without scrolling.
     function test_M_firstView_data() {
         const rows = []
-        for (const language of ["en", "de"]) {
-            rows.push({width: 1100, height: 650, language, timer: "running"}, {width: 1100, height: 650, language, timer: "paused"},
-                      {width: 640, height: 600, language, timer: "running"}, {width: 540, height: 360, language, timer: "running"})
-        }
+        for (const language of ["en", "de"])
+            for (const [width, height] of [[1100, 650], [940, 600]])
+                rows.push({width, height, language, timer: "running"}, {width, height, language, timer: "paused"})
         return rows.map(row => Object.assign({tag: [row.width, row.language, row.timer].join("-")}, row))
     }
 
     function test_M_firstView(row) {
         const night = row.language === "de"
         enter({width: row.width, height: row.height, language: row.language, darkTheme: night, timer: row.timer})
-        const dial = shown("timerDial"), time = shown("timerCountdown"), status = shown("timerStatus"), wide = row.width >= 960
-        if (wide)
-            compare(view().contentY, 0, "nothing to scroll")
-        view().contentY = 0
-        if (row.width >= 640 && row.timer === "running")
+        const dial = shown("timerDial"), time = shown("timerCountdown"), status = shown("timerStatus")
+        compare(view().contentY, 0, "nothing to scroll")
+        if (row.timer === "running")
             frame("first-view", null, row.language, night)
-        if (!wide)
-            scrollTo(dial, 4)
-        verify(dial.width >= (wide ? 300 : 240) && Math.abs(dial.width - dial.height) < 1, "ring " + dial.width)
+        verify(dial.width >= 300 && Math.abs(dial.width - dial.height) < 1, "ring " + dial.width)
         for (const part of [dial, time, status].concat(actions.slice(0, 3).map(shown)))
             verify(orbit.inView(part), "in the window: " + (part.objectName || part.text))
         for (const label of [time, status]) {
@@ -1052,26 +1112,26 @@ TestCase {
         return flick.contentY
     }
 
-    // N. The strips grow with a wrapped address, so that nothing below covers it (R1602-1).
+    // N. The card grows with a wrapped address, so that nothing below covers it (R1602-1).
     function test_N_address_data() {
         return [{tag: "long", address: "https://" + ["a", "b", "c"].map(letter => letter.repeat(40)).join(".") + ".example.org"},
                 {tag: "short", address: origin}]
     }
 
     function test_N_address(row) {
-        enter({width: 960, height: 650, address: row.address})
+        enter({width: 960, height: 650, page: "Server", address: row.address})
         const address = labels(win.contentItem).find(label => label.text === row.address)
         verify(address instanceof TextEdit)
-        const left = card(address), right = card(item("message")), below = card(item("guidedSetup"))
+        const upper = card(address), lower = card(item("message")), below = card(item("guidedSetup"))
         for (const width of [960, 1100]) {
             win.width = width
             settle()
             compare(address.lineCount >= 2, row.tag === "long", width + ": wrapped")
             const end = at(address).y + address.contentHeight
-            verify(end < at(left).bottom, width + ": address ends at " + end + ", its card at " + at(left).bottom)
-            verify(at(left).bottom < at(below).y && at(right).bottom < at(below).y, width + ": above the setup")
+            verify(end < at(upper).bottom, width + ": address ends at " + end + ", its card at " + at(upper).bottom)
+            verify(at(upper).bottom < at(below).y && at(lower).bottom < at(below).y, width + ": above the setup")
             if (row.tag === "short")
-                compare(left.height, right.height, width + ": equal strips")
+                compare(upper.height, lower.height, width + ": equal strips")
         }
         const last = address.positionToRectangle(address.length)
         mouseDrag(address, last.x - 40, last.y + last.height / 2, 60, 0)
@@ -1080,69 +1140,33 @@ TestCase {
             frame("long-address", null, "en", false)
     }
 
-    // N. The focused command stays in the window when the columns change, unless one had scrolled
+    // N. The focused command stays in the window when the text above it wraps again, unless one had scrolled
     // away from it (R1602-2).
     function test_N_reflow_data() { return [{tag: "in-view"}, {tag: "scrolled-away", away: true}] }
 
     function test_N_reflow(row) {
-        enter({width: 960, height: 360})
-        item("timerResume").forceActiveFocus(Qt.TabFocusReason)
+        enter({width: 1100, page: "Connections"})
+        item("languageChoice").forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Tab)
         settle()
-        const command = win.activeFocusItem
+        const command = win.activeFocusItem, stands = () => command.mapToItem(view().contentItem, 0, 0).y
         compare(command.text, firstCommand)
         inWindow(command, "after Tab")
         const place = row.away ? turnAway(command, false) : 0
-        for (const width of [959, 960]) {
+        for (const width of [940, 1100]) {
+            const before = stands()
             win.width = width
             settle()
+            verify(Math.abs(stands() - before) > 20, width + ": the command moved")
             verify(command.activeFocus, width + ": same focus")
             if (row.away) {
                 compare(view().contentY, place, width + ": not scrolled back")
                 continue
             }
             inWindow(command, width + ":")
-            if (width === 959)
+            if (width === 940)
                 frame("reflow-command", null, "en", false)
         }
-    }
-
-    // N. The first Start folds the setup above the timer; the timer stays in the window, unless
-    // one had scrolled away from it (R1602-2).
-    function test_N_start_data() {
-        return [{tag: "640-keys", width: 640, height: 600, keys: true}, {tag: "640-mouse", width: 640, height: 600},
-                {tag: "1100-keys", width: 1100, height: 650, keys: true}, {tag: "1100-mouse", width: 1100, height: 650},
-                {tag: "scrolled-away", width: 640, height: 600, away: true}]
-    }
-
-    function test_N_start(row) {
-        enter({width: row.width, height: row.height, timer: "ready", setup: 0})
-        verify(shown("consoleJump") && guided(), "open setup, full guide")
-        if (row.keys) {
-            item("runTrial").forceActiveFocus(Qt.TabFocusReason)
-            keyClick(Qt.Key_Tab)
-            settle()
-            verify(item("timerStart").activeFocus)
-            keyClick(Qt.Key_Space)
-            settle()
-        } else {
-            click("timerStart")
-        }
-        compare(sent(), ["start"])
-        orbit.timer("running")
-        take(orbit.command("started"))
-        const place = row.away ? turnAway(item("timerPanel"), true) : 0
-        tell({setup: 1})
-        verify(hidden("consoleJump"), "folded by itself")
-        if (row.away) {
-            compare(view().contentY, place, "not scrolled back")
-            return
-        }
-        compare(item("timerStatus").text, "Running")
-        for (const name of ["timerCountdown", "timerStatus"].concat(actions.slice(0, 3)))
-            inWindow(shown(name), "after Start")
-        if (row.keys)
-            frame("first-start", null, "en", false)
     }
 
     // N. Pressing and marking a line at the lower edge leaves it under the pointer; reaching the
@@ -1150,10 +1174,14 @@ TestCase {
     function test_N_edge_data() { return [{tag: "mouse"}, {tag: "field"}, {tag: "keys"}] }
 
     function test_N_edge(row) {
-        enter({width: 540, height: 360, setup: row.tag === "field" ? 0 : 1})
+        enter({page: row.tag === "field" ? "Server" : "Connections", setup: row.tag === "field" ? 0 : 1})
         const flick = view(), all = commands(), index = all.findIndex(command => command.lineCount > 1)
         const target = row.tag === "field" ? shown("trialBits") : all[index]
-        verify(index > 0 && !target.activeFocus)
+        if (row.tag === "field")
+            compare(all.length, 0, "no console command on Server")
+        else
+            verify(index > 0)
+        verify(!target.activeFocus)
         if (row.tag === "keys")
             all[index - 1].forceActiveFocus(Qt.TabFocusReason)
         const from = target.positionToRectangle(row.tag === "field" ? 0 : 5), to = target.positionToRectangle(20)
@@ -1185,7 +1213,7 @@ TestCase {
 
     // N. Coming back to the program is no move of the focus: the view stays where one left it.
     function test_N_return() {
-        enter({width: 540, height: 360})
+        enter({page: "Connections"})
         const command = commands()[0]
         command.forceActiveFocus(Qt.TabFocusReason)
         settle()
@@ -1202,11 +1230,11 @@ TestCase {
     function test_N_held_data() { return [{tag: "Tab"}, {tag: "Backtab", back: true}] }
 
     function test_N_held(row) {
-        enter({width: 960, height: 360})
-        const [command, after] = commands(), from = row.back ? after : item("timerResume")
+        enter({width: 960, page: "Connections"})
+        const [command, after] = commands(), from = row.back ? after : item("languageChoice")
         from.forceActiveFocus(Qt.TabFocusReason)
         turnAway(command, !!row.back)
-        mousePress(win.contentItem, 5, 100)
+        mousePress(win.contentItem, 229, 100)
         settle()
         const kept = from.activeFocus
         if (row.back)
@@ -1214,7 +1242,7 @@ TestCase {
         else
             keyClick(Qt.Key_Tab)
         settle()
-        mouseRelease(win.contentItem, 5, 100)
+        mouseRelease(win.contentItem, 229, 100)
         settle()
         verify(kept && command.activeFocus, "only the key moved the focus")
         inWindow(command, "after the release")
