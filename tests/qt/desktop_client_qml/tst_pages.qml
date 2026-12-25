@@ -544,18 +544,19 @@ TestCase {
         }
         now = {}
         orbit.timer("hold")
-        tryVerify(() => orbit.timerPending() && reading())
+        tryVerify(() => orbit.openReads())
+        const reads = orbit.openReads()
         if (offline)
             orbit.loseServer()
         press("signOut")
         says(offline ? "Es besteht keine Verbindung zum Server. Die Abmeldung wurde nicht gesendet." : "Bitte warten…")
-        compare([reading(), orbit.answerLate()], offline ? [false, 5] : [true, 0], "only a loss cancels reads")
+        compare([orbit.openReads(), reading(), orbit.answerLate()], offline ? [0, false, 5] : [reads, true, 0], "no read more, only a loss cancels them")
         orbit.script("negotiate", 0)
         if (!offline) {
             verify(orbit.signOutReply(row.tag === "lost" ? 0 : 503))
             says(unsure)
         }
-        compare([reading(), orbit.answerLate(), !hidden("retry")], row.tag === "unsure" ? [true, 0, false] : [false, 5, true])
+        compare([orbit.openReads(), reading(), orbit.answerLate(), !hidden("retry")], row.tag === "unsure" ? [reads, true, 0, false] : [0, false, 5, true])
         compare(orbit.answer(2), row.tag === "unsure")
         orbit.serve(everything)
         orbit.nextAttempt()

@@ -174,9 +174,11 @@ class MilestoneScenario : public QObject {
         TransportResult timerReply = test::paused();
         bool timerHeld = false;
         TimerTransport::Completion timerRead, timerWrite, timerLate;
+        int timerReads = 0;
         QList<std::pair<Kind, QByteArray>> writes;
         void request(Kind kind, const QByteArray &, const QByteArray &body,
                      TimerTransport::Completion completion) override {
+            timerReads += kind == Kind::Read;
             if (kind != Kind::Read) {
                 writes.append({kind, body});
                 timerWrite = std::move(completion);
@@ -187,7 +189,8 @@ class MilestoneScenario : public QObject {
             }
         }
         void cancel() override {
-            timerLate = std::exchange(timerWrite ? timerWrite : timerRead, {});
+            timerLate = timerWrite ? timerWrite : timerRead;
+            timerRead = timerWrite = {};
         }
     };
     struct Shell {
@@ -567,7 +570,15 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE int roleOf(QQuickItem *item) const {
         return QAccessible::queryAccessibleInterface(item)->role();
     }
-    Q_INVOKABLE bool timerPending() const { return bool(shell->server.timerRead); }
+    // All reads sent so far, while each of the five routes has one waiting for its answer; else 0.
+    Q_INVOKABLE int openReads() const {
+        const auto &peer = shell->server;
+        const bool all =
+            peer.timerRead && peer.get.pending && peer.pending && peer.current && peer.linkPending;
+        return !all ? 0
+                    : peer.timerReads + peer.get.sent + reads() + peer.reads +
+                          int(peer.linkCalls.size());
+    }
     // Answers the last request that each route cancelled, and counts them.
     Q_INVOKABLE int answerLate() {
         int found = 0;
