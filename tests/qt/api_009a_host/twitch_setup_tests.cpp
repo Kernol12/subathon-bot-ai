@@ -379,9 +379,9 @@ struct SetupRig : Consoles {
     }
     bool clean() {
         return callback_once && !disclosed(first) && !disclosed(second) && !disclosed(token) &&
-               !disclosed(seA) && !disclosed(seB) && !disclosed(jwt) && !disclosed("app-1") &&
-               !disclosed("privatecb");
+               !disclosed("app-1") && !disclosed("privatecb");
     }
+    bool seClean() { return clean() && !disclosed(seA) && !disclosed(seB) && !disclosed(jwt); }
 };
 
 class TwitchSetup final : public QObject {
@@ -1164,7 +1164,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.seState(), example("streamelements-setup-stored", two));
         QCOMPARE(r.state(), twitch);
         QVERIFY(r.audited().isEmpty());
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     void H42() {
         SetupRig r;
@@ -1188,7 +1188,7 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.stored().isEmpty());
         QVERIFY(r.seEnter(before, r.seA) == SetupRig::accepted(SetupRig::next(before)));
         QVERIFY(r.opens(r.seA));
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     // §2: the checks inside the unit, which the transport hides, with a clock of their own.
     void H43() {
@@ -1267,7 +1267,7 @@ class TwitchSetup final : public QObject {
         const std::string limit = "!~" + std::string(2046, 'j');
         QVERIFY(r.seEnter(before, limit) == SetupRig::accepted(SetupRig::next(before)));
         QVERIFY(r.opens(limit));
-        QVERIFY(!r.disclosed(limit) && r.clean());
+        QVERIFY(!r.disclosed(limit) && r.seClean());
     }
     void H45() {
         SetupRig r;
@@ -1289,7 +1289,7 @@ class TwitchSetup final : public QObject {
         const auto shown = SetupRig::seExpected(SetupRig::next(before), "stored");
         QCOMPARE(r.seState(), shown);
         QCOMPARE(r.seState(second), shown);
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     void H46() {
         SetupRig r;
@@ -1305,7 +1305,7 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.seEnter(newest, r.seA) == conflict);
         QVERIFY(r.opens(r.seB));
         QCOMPARE(r.seState(), SetupRig::seExpected(restarted, "stored"));
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     void H47() {
         SetupRig r;
@@ -1336,7 +1336,7 @@ class TwitchSetup final : public QObject {
         // Control: the intact record with its own key.
         QVERIFY(r.restart());
         QVERIFY(r.seStored(r.seB) && r.opens(r.seB));
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     void H48() {
         SetupRig r;
@@ -1349,7 +1349,7 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.seEnter(before, r.seA) == SetupRig::accepted(SetupRig::next(before)));
         QVERIFY(r.opens(r.seA));
         QCOMPARE(r.stored().size(), 1);
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     // A replacement ends the connection with the old token.
     void H49() {
@@ -1371,7 +1371,7 @@ class TwitchSetup final : public QObject {
         r.hold = false;
         QVERIFY(r.seStored(r.seA));
         QTRY_VERIFY(r.statusOf(1)["health"] == "connected");
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     void H50() {
         SetupRig r(false);
@@ -1411,7 +1411,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(stored.size(), 1);
         QVERIFY(refused());
         QVERIFY(r.stored() == stored);
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     void H51() {
         SetupRig r;
@@ -1429,7 +1429,7 @@ class TwitchSetup final : public QObject {
         QTRY_VERIFY(stopped);
         QVERIFY(both());
         QVERIFY(r.stored() == stored);
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     void H52() {
         channel978 = false;
@@ -1442,7 +1442,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.seState(), neutral);
         QVERIFY(r.seEnter("1", r.seA) == unavailable);
         QVERIFY(r.stored().isEmpty());
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     // §5: a whole run with success and every refusal.
     void H53() {
@@ -1485,7 +1485,7 @@ class TwitchSetup final : public QObject {
         for (const auto &value : {r.seA, r.seB, r.jwt, refused, spaced, over})
             for (const auto &texts : {r.replies, messages(), audit})
                 QVERIFY(!in(texts, value));
-        QVERIFY(r.clean());
+        QVERIFY(r.seClean());
     }
     // The shipped server: 503 without a key, then one token that survives a restart.
     void H54() {
