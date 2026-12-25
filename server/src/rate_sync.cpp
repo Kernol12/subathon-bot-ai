@@ -976,8 +976,8 @@ struct Service::Impl {
         });
         if (done && open) {
             const auto reply = release(c, *open, Action::internal_sync, {});
-            return {reply, reply.outcome == Outcome::accepted && barred() == Cause::none &&
-                               c.next->open.size() < ports.policy.open_requests};
+            return {reply, reply.outcome == Outcome::accepted &&
+                               barred(Action::internal_sync, {}) == Cause::none};
         }
         if (done)
             arm(c.next, now);
@@ -1122,12 +1122,17 @@ struct Service::Impl {
         Change c;
         turn(c, [&](const SqliteWorkSession &) {
             need(c.prior.has_value(), Cause::not_chosen);
-            v.result = named(c.prior->status_reason);
+            need(c.prior->last_failure || !c.prior->retry, Cause::corrupt);
+            const auto latest = named(c.prior->status_reason);
+            v.result = c.prior->status == Status::failed ? latest : Cause::none;
             for (const auto &job : c.prior->pending)
                 if (job.past_day)
                     v.waiting.push_back(*job.past_day);
-                else
+                else {
                     v.press = named(job.reason);
+                    if (const auto held = hold_press(*c.prior, now))
+                        v.press = held->cause; // What a new press would be told now.
+                }
             return unchanged();
         });
         if (c.reply.outcome != Outcome::unchanged)
@@ -1164,7 +1169,7 @@ struct Service::Impl {
             v.failed = {f->attempt, checked(f->at).utc};
         v.retry_step = s.retry_step;
         if (s.retry)
-            v.retry = elapsed(v.failed ? v.failed->attempt : 0, *s.retry, now);
+            v.retry = elapsed(v.failed->attempt, *s.retry, now);
         v.requests = s.sent + s.uncertain;
         v.uncertain = s.uncertain;
         return v;
