@@ -131,9 +131,7 @@ QString LoginModel::labelId() const {
     case State::Failed:
         return QStringLiteral("login.failed");
     case State::SignedOut:
-        // Only a connected server can tell us that sign-in is unavailable.
-        if (connection_.state() != ConnectionState::Connected ||
-            connection_.hasCapability("api.login.v1"))
+        if (offered())
             return signOut_ == SignOut::Done ? QStringLiteral("login.signed_out") : QString();
         break;
     case State::Unavailable:
@@ -161,6 +159,12 @@ void LoginModel::endSession(SignOut outcome) {
     emit changed();
 }
 
+// Only a connected server can tell us that sign-in is unavailable.
+bool LoginModel::offered() const {
+    return connection_.state() != ConnectionState::Connected ||
+           connection_.hasCapability("api.login.v1");
+}
+
 QString LoginModel::signOutId() const {
     return signOut_ == SignOut::Offline   ? QStringLiteral("login.sign_out_offline")
            : signOut_ == SignOut::Running ? QStringLiteral("overlay.running")
@@ -169,7 +173,8 @@ QString LoginModel::signOutId() const {
 }
 
 void LoginModel::signOut() {
-    if (!signOutTransport_ || state_ != State::SignedIn || signOut_ == SignOut::Running)
+    if (!signOutTransport_ || state_ != State::SignedIn || signOut_ == SignOut::Running ||
+        !offered())
         return;
     const bool connected = connection_.state() == ConnectionState::Connected;
     // Without a connection nothing is sent, now or later. An unconfirmed sign-out weighs more.

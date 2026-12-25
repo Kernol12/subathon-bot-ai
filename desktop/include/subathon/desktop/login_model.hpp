@@ -38,6 +38,8 @@ class LoginModel final : public QObject {
     Q_PROPERTY(bool twitchUnavailable READ twitchUnavailable NOTIFY changed)
     // What a sign-out that has not ended the session has to say, or empty.
     Q_PROPERTY(QString signOutId READ signOutId NOTIFY changed)
+    // False only while a connected server does not offer the sign-in and with it the sign-out.
+    Q_PROPERTY(bool offered READ offered NOTIFY changed)
 
   public:
     enum class State { SignedOut, SignedIn, Refused, Unavailable, Failed };
@@ -52,6 +54,7 @@ class LoginModel final : public QObject {
     QString labelId() const;
     bool twitchUnavailable() const;
     QString signOutId() const;
+    bool offered() const;
     QByteArray authorizationValue() const;
 
     // The transport must outlive the model.
