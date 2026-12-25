@@ -30,11 +30,11 @@ Step digest `60fb4fa4e5f8e10c9ccb16eb6f360c5ee83b442deacad4c0d422e96c2e72782a`, 
 `81860791a28639a4ce40aa399aafc1cc54419e3d7485c512b920c150f16309ff`. Limits {34, 55, 390, 4,188,451}, allowance
 {66, 3,564, 854, 903,506}, fresh allowance {235, 8,804, 429, 451,776}.
 
-Production creates the whole prefix only on proved empty or verifies v34. Only tests perform guarded advance and
+Production creates the whole prefix only on proved empty or verifies v35 (v34 before #1682). Only tests perform guarded advance and
 reopen on populated older heads. Deployment remains #855. Every reader of
 [scene drafts §7](sqlite-scene-drafts-v1.md#7-reader-inventory-and-catalog-controls), the image reader of #320 and
-[past days](sqlite-historical-display-v1.md) retain their results at v34. Each gate adds the exact `verified_v34`,
-never a range.
+[past days](sqlite-historical-display-v1.md) retain their results at v34 and v35. Each gate adds the exact
+`verified_v34`, and [#1682](sqlite-setup-sections-v1.md) `verified_v35`, never a range.
 
 ## 3. RFS1
 
@@ -112,7 +112,7 @@ identities derive from the binding, the selector and the attempt number.
 ## 5. Store
 
 Each function runs on the caller's active `SqliteWorkSession` in its one BEGIN IMMEDIATE, bounds its inputs first and
-requires the exact v34 head and the installation in singleton 1 (else `unavailable`). It never commits, retries or
+requires the exact v34 or v35 head and the installation in singleton 1 (else `unavailable`). It never commits, retries or
 sends. The caller publishes only after a normal commit. A `SqliteWorkFailure` passes through.
 
 | Case | Result |

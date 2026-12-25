@@ -2,13 +2,13 @@
 // ACCESS-001a (#1387, Part 1 under advisor 1387.1): the v27 migration rows A1-A8 of
 // docs/contracts/identity-storage-v1.md §9 on real SQL. Expected values come from the contract
 // (§3 DDL, §5 identity, §6 gates, §7 paths), never from a run. Stores: the production fresh-store
-// entry on an empty file (head N, 34 since #1616) and v26, v27 and v28 heads built outside the
+// entry on an empty file (head N, 35 since #1682) and v26, v27 and v28 heads built outside the
 // writer on an empty v23 store (776.95: build_v24, build_v25, build_v26, then api_882's build_v27
 // and #963's build_v28). SQL text, names and version tokens are compared as whole tokens; each
 // compared token has near-miss probes, one assertion each. K17 (882.11, #963): A1-A3 and A6-A8
 // follow the production head N.
 #include "../api_882/v28_entry.hpp"
-#include "../storage_035/v34_entry.hpp"
+#include "../storage_035/v35_entry.hpp"
 #include "v27_entry.hpp"
 #include "w1_heads.hpp"
 
@@ -31,6 +31,7 @@ namespace v31 = overlay_v31;
 namespace v32 = scene_v32;
 namespace v33 = history_v33;
 namespace v34 = rate_state_v34;
+namespace v35 = setup_sections_v35;
 namespace rc = subathon::server::rule_chain_state;
 
 // A disposable store and its ordinary writer, closed before the file goes.
@@ -257,7 +258,7 @@ class Access001aStorageTests final : public QObject {
     void a1_production_entry_is_v27() {
         row([] {
             const auto &entries = production().entries;
-            require(entries.size() == 11, "The production list holds v24 through v34 (P1)");
+            require(entries.size() == 12, "The production list holds v24 through v35 (P1)");
             const auto &e = entries[3];
             require(e.version == 27, "The fourth entry is version 27");
             require(e.version != 26, "Near miss: the fourth entry is not version 26");
@@ -276,17 +277,17 @@ class Access001aStorageTests final : public QObject {
         });
     }
 
-    // A2: the fresh store reaches N (34 since #1616) with history 1-N and the §3/§5 schema
+    // A2: the fresh store reaches N (35 since #1682) with history 1-N and the §3/§5 schema
     // objects.
     void a2_fresh_store_at_27() {
         row([] {
             Store s;
             const auto result = fresh(s);
             require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 34 && result.report->applied == 34,
-                    "The fresh-store entry takes the empty file to head 34 with 34 applied");
-            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 35), v34::history34(),
-                            "History rows 1-34, row 27 the I1 ID and I2 digest, no row 35");
+                        result.report->version == 35 && result.report->applied == 35,
+                    "The fresh-store entry takes the empty file to head 35 with 35 applied");
+            s3::expect_rows(s3::read_stopped(s.file, s3::select_history, 36), v35::history35(),
+                            "History rows 1-35, row 27 the I1 ID and I2 digest, no row 36");
             Raw raw(s.path());
             for (std::size_t i = 0; i < 5; ++i) {
                 const auto name = q(v27::tables[i]);
@@ -308,7 +309,7 @@ class Access001aStorageTests final : public QObject {
         });
     }
 
-    // A3: a built v26 store advances once to N (34 since #1616; M1); it keeps every earlier object
+    // A3: a built v26 store advances once to N (35 since #1682; M1); it keeps every earlier object
     // (M5) and its v27 objects and history equal the fresh store's (A2).
     void a3_v26_advances_to_27() {
         row([this] {
@@ -317,16 +318,17 @@ class Access001aStorageTests final : public QObject {
             require(head(s->writer) == 26, "The built v26 store is recognized at head 26");
             const auto result = advance(s->writer);
             require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 34 && result.report->applied == 8,
-                    "The v26 store advances to 34, applying the v27 through v34 entries");
+                        result.report->version == 35 && result.report->applied == 9,
+                    "The v26 store advances to 35, applying the v27 through v35 entries");
             s->open();
-            require(head(s->writer) == 34, "The reopened store is at head 34");
+            require(head(s->writer) == 35, "The reopened store is at head 35");
             s3::shutdown_writer(s->writer);
-            s3::expect_rows(s3::read_stopped(s->file, s3::select_history, 35), v34::history34(),
-                            "History rows 1-34 after the advance");
+            s3::expect_rows(s3::read_stopped(s->file, s3::select_history, 36), v35::history35(),
+                            "History rows 1-35 after the advance");
             const auto after = catalog(s->path());
+            const auto at34 = v35::without_v35(after);
             require(without_v29(without_v28(without_v27(v30::without_v30(v31::without_v31(
-                        v32::without_v32(v33::without_v33(v34::without_v34(after)))))))) == before,
+                        v32::without_v32(v33::without_v33(v34::without_v34(at34)))))))) == before,
                     "Every v26 schema object keeps its bytes");
             Store f;
             (void)fresh(f);
@@ -643,20 +645,20 @@ class Access001aStorageTests final : public QObject {
         });
     }
 
-    // A6: the exact-head gates hold at N (34 since #1616), at a built 28, at a built 27 and at a
+    // A6: the exact-head gates hold at N (35 since #1682), at a built 28, at a built 27 and at a
     // built 26; each witness holds only at its head.
     void a6_exact_head_gates() {
         row([this] {
             Store s;
             (void)fresh(s);
             s.open();
-            require(head(s.writer) == 34, "The fresh store is at head 34");
-            const auto at34 = gates(s.writer);
-            require(at34.routed, "routed_successor holds at 34");
-            require(at34.rate_sync, "rate_sync_relation holds at 34");
-            require(at34.carriers, "settlement_carriers holds at 34");
-            require(!at34.v27, "verified_v27 is false at 34");
-            require(!at34.v26, "verified_v26 is false at 34");
+            require(head(s.writer) == 35, "The fresh store is at head 35");
+            const auto at35 = gates(s.writer);
+            require(at35.routed, "routed_successor holds at 35");
+            require(at35.rate_sync, "rate_sync_relation holds at 35");
+            require(at35.carriers, "settlement_carriers holds at 35");
+            require(!at35.v27, "verified_v27 is false at 35");
+            require(!at35.v26, "verified_v26 is false at 35");
             s3::shutdown_writer(s.writer);
             const auto built28 = open_v28();
             require(head(built28->writer) == 28, "The built v28 store is at head 28");
@@ -689,7 +691,7 @@ class Access001aStorageTests final : public QObject {
     }
 
     // A7: the RULES-007 host starts only on the current head: a built 26 under the list ending at
-    // N is unsupported_version, the fresh N starts (W3; N = 34 since #1616).
+    // N is unsupported_version, the fresh N starts (W3; N = 35 since #1682).
     void a7_rule_chain_host_head() {
         row([this] {
             const auto built = open_v26();
@@ -702,18 +704,18 @@ class Access001aStorageTests final : public QObject {
             Store s;
             (void)fresh(s);
             s.open();
-            require(head(s.writer) == 34, "The fresh store is at head 34");
-            const auto at34 = host_start(s.writer);
-            require(at34 == rc::ChainRefusal::none,
-                    QString("start() at 34 answers none (got %1)").arg(static_cast<int>(at34)));
+            require(head(s.writer) == 35, "The fresh store is at head 35");
+            const auto at35 = host_start(s.writer);
+            require(at35 == rc::ChainRefusal::none,
+                    QString("start() at 35 answers none (got %1)").arg(static_cast<int>(at35)));
             s3::shutdown_writer(s.writer);
         });
     }
 
-    // A8: recognition at N (34 since #1616) within the unchanged caps; the row field is 431, I7's
+    // A8: recognition at N (35 since #1682) within the unchanged caps; the row field is 434, I7's
     // 391 plus v28's 7 schema rows and 1 history row plus three v29, six v30, five v31, six
-    // v32, nine v33 and three v34 rows. The built v27 store keeps I7's 391 and the built v28 store
-    // 399.
+    // v32, nine v33, three v34 and three v35 rows. The built v27 store keeps I7's 391 and the built
+    // v28 store 399.
     void a8_recognition_charge() {
         row([this] {
             const auto built27 = open_v27();
@@ -729,10 +731,10 @@ class Access001aStorageTests final : public QObject {
             Store s;
             (void)fresh(s);
             s.open();
-            require(head(s.writer) == 34, "The fresh store is recognized at head 34");
+            require(head(s.writer) == 35, "The fresh store is recognized at head 35");
             const auto charge = Fixture::recognition_charge(s.writer);
             s3::shutdown_writer(s.writer);
-            require(charge[2] == 431, QString("Recognition rows 431 (got %1)").arg(charge[2]));
+            require(charge[2] == 434, QString("Recognition rows 434 (got %1)").arg(charge[2]));
             constexpr std::array<qsizetype, 5> caps{12, 1322, 634, 7334, 693'858};
             for (std::size_t i = 0; i < caps.size(); ++i)
                 require(charge[i] <= caps[i],

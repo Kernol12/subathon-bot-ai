@@ -97,7 +97,7 @@ unit. `ManagementContext` holds `unit`, a `UnitAuthority` (session) or a `Consol
    context's shape (§3 table, the console rule, `intent` present exactly for `link_grant`) and the adapter's
    `installation_ref` and `connector_ref` (§2 bound). Any failure: `writer_terminal`, no unit (caller error, as
    R333I1-2).
-1. **Audit head:** the writer verified v29 (§7), v30 (#1470), v31 (#484), v32 (#1262), v33 (#1574) or v34 (#1616). Otherwise the unit rolls back before any
+1. **Audit head:** the writer verified v29 (§7), v30 (#1470), v31 (#484), v32 (#1262), v33 (#1574), v34 (#1616) or v35 (#1682). Otherwise the unit rolls back before any
    statement.
 2. **Guards:** state §3 step 1 (C333-AEAD unchanged).
 3. **Authority:** for a `UnitAuthority`, `AuthorityPort::in_unit` exactly as in `stage`; no decision → commit with

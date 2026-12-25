@@ -13,6 +13,10 @@ The server reads one owner-edited JSON server file at start; its format is the c
 
 Once a subathon has started, the server binds the exact file it was started with. Adding or changing either key, or any other byte of the file, after the first Start leaves the application unavailable with the reason `configuration.changed-after-start`. That reason maps to the operator message id `configuration.changed_after_start` (`localization/messages.json`), which says the same thing.
 
+A timer that the owner saved in the database replaces the whole `timer` value of the file. From then on the server ignores other valid values inside that `timer` value, before and after the first Start. An invalid file is still refused, and every byte outside the `timer` value still counts as above.
+
+Two refusals can follow at startup. `configuration.invalid`: the file is invalid, or the saved timer does not fit it because the file names another `timer_ref` or both together are too large. Repair the file. `store.refused`: the saved timer is damaged, or the database belongs to another version. The server changes nothing.
+
 ## Linux startup example
 
 Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Each missing key leaves its own provider setup unavailable. Keep credentials out of this file.
@@ -42,7 +46,7 @@ Use the `deployment.release` file that the Host build places beside `subathon-se
 and fill the three site fields while stopped. **Keep public access closed**
 until you complete the [record, isolation and readiness checks](native/README.md#deployment-record).
 
-Reuse the same installation ID and database on restart. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
+Reuse the same installation ID and database on restart. A database of an older version is refused unchanged: there is no update in place yet. Keep the old database and start with a new, empty one. An empty database is initialized without creating an owner or starting a timer. If initialization was interrupted after migration and the identity is missing, startup refuses with `installation.missing`. It never recreates the identity on restart.
 
 ### Initial owner setup with the native Host
 

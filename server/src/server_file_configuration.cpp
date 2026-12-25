@@ -953,6 +953,11 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
                                    std::move(providers->callback_url)};
 }
 
+// Inert until the implementation of #1682: every file stays as it is.
+SavedTimerResolution apply_saved_timer(const ServerFileConfiguration &file, QByteArrayView) {
+    return file;
+}
+
 ServerFileResolution read_server_file(const QString &path) {
     const QFileInfo info(path);
     QFile file(path);

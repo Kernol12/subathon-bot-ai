@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1616 cases C2-C8 and D1-D4, sqlite-rate-sync-state-v1.md §§3-5. Wire composes the expected bytes
 // from the contract's layout, never through the store. Every row calls the public operation first.
-#include "../storage_035/v34_entry.hpp"
+#include "../storage_035/v35_entry.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "program/writer_profile.hpp"
 #include "sqlite_rate_sync.hpp"
@@ -479,7 +479,7 @@ struct Db {
 
 class RateSyncTests final : public QObject {
     Q_OBJECT
-    s3::DisposableFile fresh_, v33_;
+    s3::DisposableFile fresh_, v33_, v34_;
 
     static void rows(std::initializer_list<const char *> names) {
         QTest::addColumn<int>("index");
@@ -503,11 +503,14 @@ class RateSyncTests final : public QObject {
             build_empty_v22(v33_);
             rebuild_v23(v33_);
             rate_state_v34::build_v33(v33_);
+            v33_.copy_to(v34_);
+            setup_sections_v35::build_v34(v34_, 33);
         });
     }
     void init() { qt_test_support::fail_on_sql_warnings(); }
 
-    // C2. Only the bound installation at v34 is served, and only there is a missing row an answer.
+    // C2. Only the bound installation from v34 on is served, and only there is a missing row an
+    // answer.
     void bindings_data() { rows({"bound", "v33", "no-installation", "other", "empty", "long"}); }
     void bindings() {
         QFETCH(int, index);
@@ -521,6 +524,25 @@ class RateSyncTests final : public QObject {
             same(db.read(), index ? wanted : "missing");
             same(db.save(0, full()), index ? wanted : "staged");
             same(db.resolve({}, full()), index ? wanted : "applied");
+        });
+    }
+    // #1682. The state of a v34 store keeps its bytes, and v35 reads, extends and settles it.
+    void upgraded() {
+        row([this] {
+            Db db(v34_);
+            const auto first = full(), second = next(full(), "work-10");
+            same(db.save(0, first), "staged");
+            s3::expect_current(advance(*db.writer), 35, 1);
+            db.open();
+            db.holds(wire(first));
+            same(db.read(), wire(first));
+            same(db.resolve({}, first), "applied");
+            same(db.save(0, first), "identical");
+            same(db.save(1, second), "staged");
+            db.reopen();
+            db.holds(wire(second));
+            same(db.read(), wire(second));
+            same(db.resolve(first, second), "applied");
         });
     }
     // C3 and C4. The exact bytes and every field come back after a restart.

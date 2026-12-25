@@ -50,10 +50,10 @@ struct Override {
         c.config("cfg-override-A");
     }
 
-    // Preconditions: head N = 34, and the v20 setup's head and configurations, byte for byte.
+    // Preconditions: head N = 35, and the v20 setup's head and configurations, byte for byte.
     void require_v20_pre_state() {
-        require(c.db.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{34}},
-                "Precondition: the store is at catalog head 34");
+        require(c.db.rows("SELECT max(version) FROM subathon_migration_history") == SqlRows{{35}},
+                "Precondition: the store is at catalog head 35");
         const auto head =
             c.read([](const auto &s) { return SqliteApplicationBundleStore(s).read_state(); });
         require(head && sas1_document::snapshot_difference(*head, initial_head, "head").isEmpty(),
