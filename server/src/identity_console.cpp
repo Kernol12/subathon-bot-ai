@@ -233,7 +233,8 @@ int run_console_client(const QString &path, std::ostream &out) {
     QByteArray got; // the reply, until the server closes (C7 bounds it)
     while (got.size() < 256 && s.waitForReadyRead(30000))
         got += s.readAll();
-    got += s.readAll();
+    if (s.bytesAvailable() > 0) // a failed write closes the socket: Qt warns on a read then
+        got += s.readAll();
     out.write(got.constData(), got.size());
     out.flush();
     return got.startsWith(QByteArray(code_head.data(), static_cast<qsizetype>(code_head.size())))

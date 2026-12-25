@@ -416,7 +416,8 @@ int run_client(const QString &path, Command command, int input_fd, std::ostream 
     QByteArray got; // the reply, until the server closes
     while (std::size_t(got.size()) <= reply_limit && s.waitForReadyRead(client_wait_ms))
         got += s.readAll();
-    got += s.readAll();
+    if (s.bytesAvailable() > 0) // a failed write closes the socket: Qt warns on a read then
+        got += s.readAll();
     return print(printable(got) ? got : refused_locally);
 }
 

@@ -339,7 +339,8 @@ int run_client(const QString &path, int input_fd, std::ostream &out) {
     QByteArray got; // the reply, until the server closes (S7 bounds it)
     while (got.size() <= 64 && s.waitForReadyRead(client_wait_ms))
         got += s.readAll();
-    got += s.readAll();
+    if (s.bytesAvailable() > 0) // a failed write closes the socket: Qt warns on a read then
+        got += s.readAll();
     // S7: print one of the three lines once; anything else counts as unavailable.
     for (const auto line : {stored_line, busy_line, unavailable_line})
         if (got == QByteArray(line.data(), static_cast<qsizetype>(line.size())))
