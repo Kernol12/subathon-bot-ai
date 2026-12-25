@@ -314,7 +314,7 @@ class TwitchSetupHttp final : public TwitchSetupTransport {
     }
     ~TwitchSetupHttp() override { cancelTwitch(); }
 
-    void requestTwitch(const QByteArray &authorization, const QByteArray &body,
+    void requestTwitch(TwitchRequest, const QByteArray &authorization, const QByteArray &body,
                        Completion completion) override {
         if (pending_ || authorization.isEmpty())
             return completion(TransportFailure{});

@@ -3,6 +3,8 @@
 
 #include "subathon/desktop/login_model.hpp"
 
+#include <QUrl>
+
 namespace subathon::desktop {
 
 // The link of the broadcaster in the words of the contract; empty for null.
@@ -24,15 +26,23 @@ struct TwitchState {
     }
 };
 
+enum class TwitchRequest { Read, Application, Start, Complete };
+
 // One operation at a time, completed on the owning event loop. The names are this port's own,
 // so that one object can serve it beside the other ports.
 struct TwitchSetupTransport {
     using Completion = std::function<void(TransportResult)>;
     virtual ~TwitchSetupTransport() = default;
-    // Reads the state, or enters the application when there is a `body`.
-    virtual void requestTwitch(const QByteArray &authorization, const QByteArray &body,
-                               Completion completion) = 0;
+    // Reads the state, which takes no `body`, or sends one of the three commands.
+    virtual void requestTwitch(TwitchRequest kind, const QByteArray &authorization,
+                               const QByteArray &body, Completion completion) = 0;
     virtual void cancelTwitch() = 0;
+};
+
+// Shows Twitch's address of an attempt outside of the program; false when that fails.
+struct TwitchBrowser {
+    virtual ~TwitchBrowser() = default;
+    virtual bool open(const QUrl &address) = 0;
 };
 
 // The Twitch application (http-api-twitch-setup-v1). It reads the server's state every second and
@@ -61,12 +71,25 @@ class TwitchSetupModel final : public QObject {
     Q_PROPERTY(bool open READ open NOTIFY changed)
     // An entry replaces an application: the one of the open form, otherwise the present one.
     Q_PROPERTY(bool replaces READ replaces NOTIFY changed)
+    // The attempt at the link in words; empty without one and without a return address.
+    Q_PROPERTY(QString attemptId READ attemptId NOTIFY changed)
+    // Twitch's address is here and current, and no own command can be using it up.
+    Q_PROPERTY(bool attemptUsable READ attemptUsable NOTIFY changed)
+    // The last press could not open it.
+    Q_PROPERTY(bool browserFailed READ browserFailed NOTIFY changed)
+    // There is an application to link with, and no form or question in the way.
+    Q_PROPERTY(bool linkable READ linkable NOTIFY changed)
+    // The other two editors: the form for the pasted address, and the question about the account.
+    Q_PROPERTY(bool pasting READ pasting NOTIFY changed)
+    Q_PROPERTY(bool asking READ asking NOTIFY changed)
 
   public:
     using Time = std::chrono::milliseconds;
     TwitchSetupModel(Clock &wake, std::function<Time()> now);
     ~TwitchSetupModel() override;
-    void bind(ConnectionModel &connection, LoginModel &login, TwitchSetupTransport &transport);
+    // Without a `browser` opening always fails.
+    void bind(ConnectionModel &connection, LoginModel &login, TwitchSetupTransport &transport,
+              TwitchBrowser *browser = nullptr);
     void detach();
     bool offered() const { return offered_; }
     QString stateId() const;
@@ -80,6 +103,12 @@ class TwitchSetupModel final : public QObject {
     bool ready() const { return enterable() && !running(); }
     bool open() const { return form_.has_value(); }
     bool replaces() const;
+    QString attemptId() const;
+    bool attemptUsable() const;
+    bool browserFailed() const;
+    bool linkable() const;
+    bool pasting() const;
+    bool asking() const;
 
     // Opens the form, or says that the sign-in is too old for it.
     Q_INVOKABLE void enter();
@@ -88,6 +117,17 @@ class TwitchSetupModel final : public QObject {
     Q_INVOKABLE void dismiss();
     // Sends the ID and the secret of the open form once, or says that they cannot be used.
     Q_INVOKABLE void save(QString id, QString secret);
+    // Starts an attempt at the link. An account that is linked already stays.
+    Q_INVOKABLE void start();
+    // Opens the form for the address that the browser shows after the approval.
+    Q_INVOKABLE void paste();
+    // Sends this address once, or says that it cannot be used.
+    Q_INVOKABLE void finish(QString address);
+    // Yes to the open question: starts an attempt that may replace the linked account.
+    Q_INVOKABLE void replaceAccount();
+    Q_INVOKABLE void openAttempt();
+    // Twitch's address for Copy, empty while it is not usable. No property holds it.
+    Q_INVOKABLE QString attemptAddress() const;
 
   signals:
     void changed();

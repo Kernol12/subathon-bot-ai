@@ -21,6 +21,7 @@ TestCase {
         panel = null
         win = null
         milestoneScenario.close()
+        orbit.close()
     }
 
     function item(name) { return findChild(win.contentItem, name) }
@@ -240,5 +241,31 @@ TestCase {
         open()
         answer(0)
         verify(texts(panel).includes("Hide setup") && !texts(panel).includes(scoreChange))
+    }
+
+    // G1 (#1702): the setup page names Connections first, and the console steps stay the other way.
+    function test_G1_link_data() {
+        return [{tag: "en", state: "At least one service is configured",
+                 link: "Check Connections to link Twitch and enter the StreamElements token. Use the server console if the option is missing.",
+                 help: "If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, a message or a log. In the desktop app, use only the dedicated field."},
+                {tag: "de", state: "Mindestens ein Dienst ist eingerichtet",
+                 link: "Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen und das StreamElements-Token einzugeben. Fehlt die jeweilige Option, verwenden Sie die Serverkonsole.",
+                 help: "Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, Nachrichten oder Protokolle ein. Verwenden Sie in der Desktop-App nur das dafür vorgesehene Feld."}]
+    }
+    function test_G1_link(row) {
+        win = orbit.openGuide(true, false, true)
+        verify(orbit.languageModel().setLanguage(row.tag) && orbit.signIn())
+        verify(orbit.answerProviders(true) && orbit.setupReply(3))
+        click("menuServer")
+        click("setupToggle")
+        const page = texts(item("guidedSetup"))
+        compare([row.state, row.link].map(text => page.includes(text)), [true, true])
+        win.reveal(item("consoleJump"))
+        verify(orbit.capture("guide-setup-" + row.tag), "picture")
+        click("consoleJump")
+        compare(texts(item("consoleGuide")).includes(row.help), true)
+        const commands = item("consoleGuide").item.steps.map(step => step.command)
+        for (const command of ["application", "link", "complete"])
+            verify(commands.includes("/opt/subathon/bin/subathon-server twitch-" + command + " --runtime-directory /run/subathon-server"), command)
     }
 }

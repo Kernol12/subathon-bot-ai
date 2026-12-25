@@ -36,7 +36,7 @@ TwitchSetupModel::TwitchSetupModel(Clock &wake, std::function<Time()> now)
 TwitchSetupModel::~TwitchSetupModel() { cancel(); }
 
 void TwitchSetupModel::bind(ConnectionModel &connection, LoginModel &login,
-                            TwitchSetupTransport &transport) {
+                            TwitchSetupTransport &transport, TwitchBrowser *) {
     detach();
     connection_ = &connection;
     login_ = &login;
@@ -186,7 +186,8 @@ void TwitchSetupModel::request(const QByteArray &body) {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
-    transport_->requestTwitch(authorization, body,
+    transport_->requestTwitch(command ? TwitchRequest::Application : TwitchRequest::Read,
+                              authorization, body,
                               [self, operation, command](TransportResult result) {
                                   auto *reply = std::get_if<HttpReply>(&result);
                                   if (self && self->operation_ == operation && self->pending_)
@@ -322,5 +323,18 @@ QStringList TwitchSetupModel::messageIds() const {
 bool TwitchSetupModel::replaces() const {
     return form_ ? form_->application == u"ready" : known() && state_->application == u"ready";
 }
+
+QString TwitchSetupModel::attemptId() const { return {}; }
+bool TwitchSetupModel::attemptUsable() const { return false; }
+bool TwitchSetupModel::browserFailed() const { return false; }
+bool TwitchSetupModel::linkable() const { return false; }
+bool TwitchSetupModel::pasting() const { return false; }
+bool TwitchSetupModel::asking() const { return false; }
+void TwitchSetupModel::start() {}
+void TwitchSetupModel::paste() {}
+void TwitchSetupModel::finish(QString) {}
+void TwitchSetupModel::replaceAccount() {}
+void TwitchSetupModel::openAttempt() {}
+QString TwitchSetupModel::attemptAddress() const { return {}; }
 
 } // namespace subathon::desktop
