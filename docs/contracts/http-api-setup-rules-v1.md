@@ -1,17 +1,18 @@
-# HTTP API — setup rules v1, revision 1
+# HTTP API — setup rules v1, revision 2
 
 [#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), specification v0.45 §§6
 and 16, decisions board.315, board.320, board.339 and board.340. Identity
 `subathon.http-api.setup-rules.v1` in the
-[api.v1 package](../../schemas/http/api-v1/manifest.json). This revision has only the read.
-A dry run that shows what each rule does follows in revision 2
-([#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730)).
+[api.v1 package](../../schemas/http/api-v1/manifest.json). Revision 1 (#1729) has the
+read, revision 2 ([#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730)) adds the
+dry run of §5.
 
 ## 1. Route and access
 
 | Route | Result |
 | --- | --- |
 | GET `/api/v1/setup/rules` | The rules in force |
+| POST `/api/v1/setup/rules/try` | What each rule does with a number of Bits (§5) |
 
 Import [HTTP API v1](http-api-v1.md) §§1–6. Append `api.setup-rules.v1` last in registry
 order and advertise it only with the verified edge. Headers and listener limits are those of
@@ -88,3 +89,71 @@ obligation of the server that the schema does not express.
 | Y12 | Private names in the server file | In the reply, not in the log |
 | Y13 | Negotiation with and without the edge, and a pending review | Last or absent, and 200 |
 | Y14 | A full queue, then a lost acknowledgement | 503 at once, then no reply |
+
+## 5. Dry run
+
+The owner tries a number of Bits and sees what each rule does. The run is that of the
+[setup trial](http-api-setup-trial-v1.md) §2, with the settings in force and the initial time of
+the timer, never the running timer. It answers when the read answers. Access and the writer unit
+are those of §1, and the simulation runs after the unit. Nothing is stored or sent. The command
+rule of [HTTP API v1](http-api-v1.md) §5 does not apply, and a repeated request is a new run.
+
+The body is the closed [SetupTrialRequest](../../schemas/http/api-v1/examples/setup-trial-request.json).
+The 200 [SetupRulesTry](../../schemas/http/api-v1/examples/setup-rules-try.json) is closed and
+every member is required. Every reference is OpaqueBytes and every number a canonical decimal
+string.
+
+| Member | Value |
+| --- | --- |
+| `simulated`, `bits` | Always true, and the exact request value |
+| `configuration_ref` | The version of the settings that the run used, the same value as in the read |
+| `reason` | null, or `limit_reached`, `missing_fact` or `unsupported_rule` in the cases and the order of the [setup trial](http-api-setup-trial-v1.md) §3 |
+| `totals` | null if there is a reason. Otherwise `matched_rules`, `main_delta_ms`, `main_after_ms`, `score_delta_micro_points` and `limited`, equal to the setup trial |
+| `rules` | null if the simulator made no selection. Otherwise one entry for each rule in the order of the server file |
+| `priority_ties` | Lists of `rule_ref`: enabled rules of one group with the same priority, in the order of the file, so the first one ranks highest. They do not depend on the Bits. Empty if `rules` is null |
+| `not_covered` | As in the setup trial, also with a reason |
+
+| Member of a rule | Value |
+| --- | --- |
+| `rule_ref` | As in the read |
+| `decision` | `selected`, `disabled`, `condition_no_match`, `condition_unknown`, `excluded` or `exclusive_group` |
+| `blocked_by` | For `excluded` and `exclusive_group` the `rule_ref` of the highest-ranked selected rule that blocks this one, otherwise null. If a rule is blocked in both ways, the decision is `excluded` |
+| `actions` | Empty if there is a reason or the rule is not selected. Otherwise every action in the order of the file: `action_ref`, `unit`, `requested`, `applied` and `limited` |
+
+`requested` and `applied` are Signed64 in `unit`, both after rounding. `limited` is true if the
+maximum of the timer cut this action. Rules run by rank, not in the order of the file, so a later
+rule can use up the room that an earlier one asks for.
+
+This is the shape of the simulation that the rule editor shows (specification §6), for what the
+server can run today. Modifiers, messages, animations and generated events cannot occur, because
+the server file refuses them.
+
+A request is refused in this order. The setup trial does not have the refusal for a damaged saved
+section.
+
+| Condition | Reply |
+| --- | --- |
+| The body, before the credentials: no valid JSON text, or a wrong, missing or extra member | 400 `invalid_encoding`, `invalid_json` or `invalid_primitive` |
+| The body, before the credentials: a string over the scan bounds | 413 `resource_limit` |
+| The conditions of §3 | As there |
+
+| ID | Given | Result |
+| --- | --- | --- |
+| Z01 | The sample server file and 100 Bits | The package example |
+| Z02 | 99 Bits | `condition_no_match`, no action, totals of 0 |
+| Z03 | Large and fractional points, time of −0.4 ms, a timer name with spaces | Every digit, half-to-even, "0" |
+| Z04 | A maximum that cuts one action, the lower-ranked rule or two actions | What each asked for and got |
+| Z05 | An unknown fact, also under `not`, and a rule that is off | `missing_fact` without a number, `disabled` |
+| Z06 | Exclusion, a group, both, and equal priorities | The decision, the blocking rule and the tie |
+| Z07 | Negative time, a run over its memory limit, a number over the range | The reason and no number. `rules` is null only without a selection |
+| Z08 | Every file of Z02 to Z07 | The totals or the reason of the setup trial |
+| Z09 | A body of exactly 65,536 bytes, and one byte more | 200 whole, 503 |
+| Z10, Z11 | Runs before and after the Start, a past hard end | Settings, store and running timer stay the same |
+| Z12 | A pause during the event, a restart before it | The full initial time each time |
+| Z13 | A save of the time settings between two runs | Read and run name the same version, and the new maximum counts |
+| Z14 | No session, another account, an Origin, an old sign-in, after logout | 401, 403, 403, 200, 401 |
+| Z15 | Wrong bodies, with and without credentials | 400 or 413 |
+| Z16 | A saved section with an unknown name, a damaged newest timer, a sound timer other than the one in force | 503 each |
+| Z17 | A pending review | 200 |
+| Z18 | A full queue, a lost acknowledgement | 503 at once, no reply |
+| Z19 | Private names in the server file | Not in the log, in the reply only as OpaqueBytes |

@@ -12,4 +12,8 @@ inline constexpr rule_simulator::Limits trial_limits{
 
 api_negotiation::Reply trial(const ServerFileConfiguration &, std::uint32_t bits,
                              const rule_simulator::Limits & = trial_limits);
+
+// The same run with the decision and the effects of each rule (http-api-setup-rules-v1.md §5).
+api_negotiation::Reply try_rules(const ServerFileConfiguration &, std::uint32_t bits,
+                                 const rule_simulator::Limits & = trial_limits);
 } // namespace subathon::server::program::setup

@@ -81,3 +81,5 @@ to 3600000 ms. At 99 bits it selects none. A cap of 3610000 ms cuts the
 addition to 10000 ms. A rounded negative time action credits nothing live
 and suppresses all trial numbers, even after an accepted action. A fixed
 −0.4 ms rounds to zero and succeeds.
+
+What each rule and action does stands in [setup rules](http-api-setup-rules-v1.md) §5.

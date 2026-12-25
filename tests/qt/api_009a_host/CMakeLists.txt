@@ -334,21 +334,22 @@ if(SUBATHON_BUILD_API_1678_HOST_TESTS)
     endforeach()
 endif()
 
-# #1729 reads the rules in force; its dry run (#1730) adds rows to the same label.
+# #1729 reads the rules in force (Y rows) and #1730 is their dry run (Z rows).
 if(SUBATHON_BUILD_API_1729_HOST_TESTS)
     set(target server_api_009a_host_setup_rules)
     add_executable(${target} setup_rules_tests.cpp)
     add_dependencies(${target} subathon_server)
     set_target_properties(${target} PROPERTIES AUTOMOC ON BUILD_RPATH "${sbt_drogon_root}/lib")
     target_include_directories(${target} PRIVATE "${PROJECT_SOURCE_DIR}/server/src")
-    target_compile_definitions(${target} PRIVATE
+    target_compile_definitions(${target} PRIVATE QT_NO_KEYWORDS
         $<TARGET_PROPERTY:server_api_009a_host_host,COMPILE_DEFINITIONS>
         SETUP_EXAMPLES="${PROJECT_SOURCE_DIR}/schemas/http/api-v1/examples")
-    target_link_libraries(${target} PRIVATE Qt6::Network subathon_clock_start_checkpoint
+    target_link_libraries(${target} PRIVATE subathon_rule_simulator Qt6::Network subathon_clock_start_checkpoint
         subathon_keyed_recovery_store subathon_combined_permissions
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
-    foreach(row Y01 Y02 Y03 Y04 Y05 Y06 Y07 Y08 Y09 Y10 Y11 Y12 Y13 Y14)
+    foreach(row Y01 Y02 Y03 Y04 Y05 Y06 Y07 Y08 Y09 Y10 Y11 Y12 Y13 Y14
+            Z01 Z02 Z03 Z04 Z05 Z06 Z07 Z08 Z09 Z10 Z11 Z12 Z13 Z14 Z15 Z16 Z17 Z18 Z19)
         add_test(NAME api-1729-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1729-host.${row} PROPERTIES
             LABELS "api-1729-host;acceptance;qt;server;loopback" TIMEOUT 240

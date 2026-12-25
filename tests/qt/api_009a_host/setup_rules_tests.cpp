@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// http-api-setup-rules-v1, examples Y01–Y14 of the read (#1729).
+// http-api-setup-rules-v1, examples Y01–Y14 of the read (#1729) and Z01–Z19 of the dry run (#1730).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 #include "program/setup_rules.hpp"
+#include "program/setup_trial.hpp"
+#include <subathon/server/arrival_rule_configuration.hpp>
 
 using namespace assembly;
 namespace {
-constexpr auto rulesPath = "/api/v1/setup/rules"sv;
+constexpr auto rulesPath = "/api/v1/setup/rules"sv, tryPath = "/api/v1/setup/rules/try"sv;
+constexpr auto hundred = R"({"bits":"100"})"sv;
 
 QByteArray readFile(const QString &path) {
     QFile input(path);
@@ -75,6 +78,162 @@ QByteArray rule(const QByteArray &ref, const QByteArray &priority, const QByteAr
 const QByteArray cheer = R"({"kind":"cheer","condition":[]})";
 const QByteArray escaped = "\"a\\\"b\\\\c\\nd\\u0001é\"";
 
+// The dry run, contract §5. The package example is the sample with 100 Bits.
+const QByteArray tried = readFile(SETUP_EXAMPLES "/setup-rules-try.json").trimmed();
+
+// The parts of an expected reply, with the marks of text(). An action is `limited` when it got
+// less than it asked for, because only the maximum of the timer cuts one.
+QByteArray sums(const QByteArray &matched, const QByteArray &delta, const QByteArray &after,
+                bool limited = false, const QByteArray &score = "0") {
+    return R"({"matched_rules":#)" + matched + R"(#,"main_delta_ms":#)" + delta +
+           R"(#,"main_after_ms":#)" + after + R"(#,"score_delta_micro_points":#)" + score +
+           R"(#,"limited":)" + (limited ? "true}" : "false}");
+}
+QByteArray got(const QByteArray &ref, const QByteArray &asked, const QByteArray &given,
+               const QByteArray &unit = "milliseconds") {
+    return R"({"action_ref":@)" + ref + R"(@,"unit":")" + unit + R"(","requested":#)" + asked +
+           R"(#,"applied":#)" + given + R"(#,"limited":)" + (asked == given ? "false}" : "true}");
+}
+QByteArray points(const QByteArray &ref, const QByteArray &units) {
+    return got(ref, units, units, "micro_points");
+}
+QByteArray decided(const QByteArray &ref, const QByteArray &decision, const QByteArray &by = "",
+                   const QByteArray &actions = "") {
+    return R"({"rule_ref":@)" + ref + R"(@,"decision":")" + decision + R"(","blocked_by":)" +
+           (by.isEmpty() ? "null" : '@' + by + '@') + R"(,"actions":[)" + actions + "]}";
+}
+QByteArray ran(const QByteArray &ref, const QByteArray &actions = got("t", "60000", "60000")) {
+    return decided(ref, "selected", "", actions);
+}
+
+// One run without a server and its expected reply.
+struct Try {
+    QByteArray file, rules, totals, reason = "null", ties = "", bits = "100";
+    std::size_t memory = pg::setup::trial_limits.owned_bytes;
+
+    QByteArray body() const {
+        return R"({"simulated":true,"bits":")" + bits + R"(","configuration_ref":")" +
+               version(file) + R"(","reason":)" + reason + R"(,"totals":)" + text(totals, true) +
+               R"(,"rules":)" + (rules == "null" ? rules : text('[' + rules + ']', true)) +
+               R"(,"priority_ties":[)" + text(ties, true) + "]," +
+               R"("not_covered":["other_events","live_state","permissions","milestones","providers"]})";
+    }
+    api_negotiation::Reply run(decltype(pg::setup::try_rules) &view = pg::setup::try_rules) const {
+        auto limits = pg::setup::trial_limits;
+        limits.owned_bytes = memory;
+        return view(std::get<ServerFileConfiguration>(decode_server_file(file)), bits.toUInt(),
+                    limits);
+    }
+};
+QByteArray capped(const QByteArray &file, const QByteArray &maximum) {
+    return edit(file, R"("maximum_main_ms": null)", R"("maximum_main_ms": )" + maximum);
+}
+// Rules for every cheer, by default with 60000 ms.
+QByteArray plain(const QByteArray &ref, const QByteArray &priority = "0",
+                 const QByteArray &actions = action("t", "60000"),
+                 const QByteArray &condition = "") {
+    return rule(ref, priority, condition, cheer, actions);
+}
+QByteArray grouped(const QByteArray &ref, const QByteArray &priority = "0") {
+    return edit(plain(ref, priority), R"("exclusive_group_ref":null)",
+                R"("exclusive_group_ref":@one@)");
+}
+QByteArray off(const QByteArray &rule) {
+    return edit(rule, R"("enabled":true)", R"("enabled":false)");
+}
+
+// The runs of the rows Z02 to Z07, each with the numbers of the contract.
+std::vector<Try> runs(int row) {
+    const auto file = [](const QByteArray &rules) { return withRules('[' + rules + ']'); };
+    const auto acts = [&](const QByteArray &actions) { return file(plain("a", "0", actions)); };
+    const QByteArray start = "3600000", null = "null",
+                     name = R"({"text":{"field":"actor_display_name","op":"equal","value":"v"}})",
+                     missing = R"("missing_fact")", unsupported = R"("unsupported_rule")",
+                     limit = R"("limit_reached")";
+    const auto none = sums("0", "0", start), minute = sums("1", "60000", "3660000");
+    if (row == 2)
+        return {{sample, decided("sub", "condition_no_match"), none, null, "", "99"}};
+    if (row == 3)
+        return {{acts(action("p", "9007199254740993", true)),
+                 ran("a", points("p", "9007199254740993")),
+                 sums("1", "0", start, false, "9007199254740993")},
+                {acts(action("p", "0.4", true) + ',' + action("q", "2.5", true) + ',' +
+                      action("r", "3.5", true)),
+                 ran("a", points("p", "0") + ',' + points("q", "2") + ',' + points("r", "4")),
+                 sums("1", "0", start, false, "6")},
+                {acts(action("t", "-0.4")), ran("a", got("t", "0", "0")), sums("1", "0", start)},
+                {QByteArray(sample).replace("\"main\"", "\"a timer\""),
+                 ran("sub", got("add", "60000", "60000")), minute}};
+    if (row == 4)
+        return {{capped(sample, "3610000"), ran("sub", got("add", "60000", "10000")),
+                 sums("1", "10000", "3610000", true)},
+                {capped(file(plain("low") + ',' + plain("high", "1")), "3700000"),
+                 ran("low", got("t", "60000", "40000")) + ',' + ran("high"),
+                 sums("2", "100000", "3700000", true)},
+                {capped(acts(action("t", "60000") + ',' + action("u", "17")), "3610000"),
+                 ran("a", got("t", "60000", "10000") + ',' + got("u", "17", "0")),
+                 sums("1", "10000", "3610000", true)}};
+    if (row == 5) {
+        const auto unknown = plain("a", "0", action("t", "60000"), name);
+        return {{file(unknown + ',' + plain("b")),
+                 decided("a", "condition_unknown") + ',' + decided("b", "selected"), null, missing},
+                {file(plain("a", "0", action("t", "60000"), R"({"not":#1#},)" + name)),
+                 decided("a", "condition_unknown"), null, missing},
+                {file(off(unknown)), decided("a", "disabled"), none}};
+    }
+    if (row == 6) {
+        const auto winner = edit(grouped("win", "1"), R"("excluded_rule_refs":[])",
+                                 R"("excluded_rule_refs":[@ex@])");
+        const auto pair = grouped("a") + ',' + grouped("b");
+        return {{file(off(plain("off")) + ',' + plain("ex") + ',' + grouped("lose") + ',' + winner),
+                 decided("off", "disabled") + ',' + decided("ex", "excluded", "win") + ',' +
+                     decided("lose", "exclusive_group", "win") + ',' + ran("win"),
+                 minute},
+                {file(grouped("ex") + ',' + winner),
+                 decided("ex", "excluded", "win") + ',' + ran("win"), minute},
+                {file(pair), ran("a") + ',' + decided("b", "exclusive_group", "a"), minute, null,
+                 "[@a@,@b@]"},
+                {file(pair + ',' + grouped("c", "1")),
+                 decided("a", "exclusive_group", "c") + ',' + decided("b", "exclusive_group", "c") +
+                     ',' + ran("c"),
+                 minute, null, "[@a@,@b@]"}};
+    }
+    const auto chosen = decided("a", "selected");
+    return {{acts(action("t", "-60000")), chosen, null, unsupported},
+            {acts(action("t", "60000") + ',' + action("u", "-1")), chosen, null, unsupported},
+            {file(grouped("a") + ',' + grouped("b")), null, null, limit, "", "100", 1},
+            {acts(action("t", "9223372036854775807")), chosen, null, limit}};
+}
+std::string plainly(const api_negotiation::Reply &reply) {
+    return std::to_string(reply.status) + ' ' + reply.body;
+}
+// Shows a wrong case and goes on, so that one run of a row shows each of them.
+bool same(const char *name, const std::string &actual, const std::string &expected) {
+    if (actual != expected)
+        qInfo("%s: %s\ninstead of: %s", name, actual.c_str(), expected.c_str());
+    return actual == expected;
+}
+bool runAs(const std::vector<Try> &cases) {
+    bool good = true;
+    for (const auto &t : cases)
+        good &= same("run", plainly(t.run()), "200 " + t.body().toStdString());
+    return good;
+}
+QJsonObject members(const std::string &reply) {
+    return QJsonDocument::fromJson(bytes_of(reply.substr(reply.find('{')))).object();
+}
+auto settings(const ServerFileConfiguration &f) {
+    std::vector<std::pair<std::string, qint64>> targets;
+    for (const auto &target : f.milestones.targets)
+        targets.emplace_back(target.milestone_ref, target.target_micro_points);
+    const auto &[ref, initial, maximum, timer] = f.timer;
+    return std::tuple(f.configuration_ref, f.file_ref, f.rules_document, f.file_document,
+                      encode_rule_configuration(f.rules), f.currency, ref, initial, maximum,
+                      timer.end_mode, timer.grace_duration_ms, timer.grace_reuse,
+                      timer.hard_end_utc_ms, f.streamelements_settlement, f.milestones.track_ref,
+                      targets, f.streamelements_channel_id, f.twitch_installation_callback_url);
+}
+
 struct RulesRig : AssemblyRig {
     void open() {
         launch_scripted(deployment(true));
@@ -84,6 +243,13 @@ struct RulesRig : AssemblyRig {
         return wire(request("GET", rulesPath, lines)).bytes;
     }
     std::string rules() { return rules(auth()); }
+    std::string run(std::string_view lines, std::string_view body = hundred) {
+        return wire(post_json(tryPath, body, lines)).bytes;
+    }
+    std::string run() { return run(auth()); }
+    bool runs(const char *name, const QByteArray &body = tried) {
+        return same(name, run(), ok_reply(body.toStdString()));
+    }
     // The shipped server, a process of its own, on `bytes`.
     bool bootFile(const QByteArray &bytes) {
         file = dir.filePath("rules-" + QString::number(launchIndex) + ".json");
@@ -103,7 +269,7 @@ struct RulesRig : AssemblyRig {
 
 class SetupRulesTests final : public QObject {
     Q_OBJECT
-  private slots:
+  private Q_SLOTS:
     void Y01() {
         RulesRig r;
         r.open();
@@ -365,6 +531,235 @@ class SetupRulesTests final : public QObject {
         RULES(r.rules(), example);
         r.lose_next_commit();
         QCOMPARE(read(), closed_at_once);
+    }
+
+    void Z01() {
+        bool good =
+            same("direct", plainly(Try{sample, "", ""}.run()), "200 " + tried.toStdString());
+        RulesRig r;
+        r.open();
+        good &= r.runs("route");
+        QVERIFY(good);
+    }
+    void Z02() { QVERIFY(runAs(runs(2))); }
+    void Z03() { QVERIFY(runAs(runs(3))); }
+    void Z04() { QVERIFY(runAs(runs(4))); }
+    void Z05() { QVERIFY(runAs(runs(5))); }
+    void Z06() { QVERIFY(runAs(runs(6))); }
+    void Z07() { QVERIFY(runAs(runs(7))); }
+    void Z08() {
+        bool good = true;
+        for (int row = 2; row <= 7; ++row)
+            for (const auto &t : runs(row)) {
+                const auto trial = t.run(pg::setup::trial), dry = t.run();
+                const auto seen = members(dry.body);
+                auto totals = members(trial.body);
+                QCOMPARE(totals["simulated"], true);
+                const auto reason = totals["reason"].toString(); // empty with numbers
+                for (const auto *key :
+                     {"simulated", "bits", "disposition", "reason", "not_covered"})
+                    totals.remove(key);
+                if (dry.status != 200 || seen["totals"].toObject() != totals ||
+                    seen["reason"].toString() != reason ||
+                    (!reason.isEmpty() && bytes_of(dry.body).contains("requested")))
+                    good = same("trial", plainly(dry), plainly(trial));
+            }
+        QVERIFY(good);
+    }
+    void Z09() {
+        const auto filled = [](qsizetype size) {
+            QByteArray asked = action("1000", "1"), given = got("1000", "1", "1");
+            for (int i = 1001; i <= 1690; ++i) {
+                const auto ref = QByteArray::number(i) + QByteArray(i == 1690 ? size : 0, 'x');
+                asked += ',' + action(ref, "1");
+                given += ',' + got(ref, "1", "1");
+            }
+            return Try{withRules('[' + plain("r", "0", asked) + ']'), ran("r", given),
+                       sums("1", "691", "3600691")};
+        };
+        // One byte of a reference has two digits.
+        auto t = filled((65536 - filled(0).body().size()) / 2);
+        QCOMPARE(t.body().size(), 65536);
+        bool good = runAs({t});
+        t.bits = "1000";
+        good &=
+            same("over", plainly(t.run()), R"(503 {"code":"unavailable","correlation_id":null})");
+        QVERIFY(good);
+    }
+    void Z10() {
+        bool good = true;
+        for (const auto &bytes :
+             {sample, edit(sample, R"("hard_end_utc_ms": null)", R"("hard_end_utc_ms": 0)")}) {
+            const auto file = std::get<ServerFileConfiguration>(decode_server_file(bytes));
+            const auto before = settings(file);
+            good &= same("copy", plainly(pg::setup::try_rules(file, 100)),
+                         "200 " + edit(tried, version(sample), version(bytes)).toStdString());
+            QVERIFY(settings(file) == before);
+        }
+        QVERIFY(good);
+    }
+    void Z11() {
+        RulesRig r;
+        r.open();
+        const auto state = [&] {
+            const auto *file = r.program->configuration();
+            return std::tuple(r.image("subathon_app_head"), r.count("subathon_app_jobs"),
+                              r.count("subathon_receipts"), file, file->configuration_ref,
+                              readFile(r.db), readFile(r.db + "-wal"));
+        };
+        bool good = true;
+        const auto repeated = [&](std::string_view timer) {
+            REPLY(r.exchange(RulesRig::get(r.auth())), ok_reply(timer));
+            const auto before = state();
+            for (int i = 0; i < 3; ++i)
+                good &= r.runs("again");
+            QVERIFY(state() == before);
+            REPLY(r.exchange(RulesRig::get(r.auth())), ok_reply(timer));
+        };
+        repeated(l01);
+        QVERIFY(r.startTimer());
+        repeated(l02);
+        QVERIFY(good);
+    }
+    void Z12() {
+        bool good = true;
+        {
+            RulesRig r;
+            r.open();
+            QVERIFY(r.startTimer());
+            r.now = {2000, 3000};
+            QVERIFY(r.manual(true, "02") && r.manual(false, "03"));
+            good &= r.runs("running");
+            QCOMPARE(r.mainTime(false), 3598000);
+        }
+        RulesRig r;
+        r.first(sample);
+        good &= r.runs("before the restart");
+        r.closeReader();
+        QVERIFY(r.shutdown() && r.bootFile(sample));
+        QCOMPARE(r.count("subathon_app_head"), 0);
+        REPLY(r.wire(RulesRig::get(r.auth())).bytes, ok_reply(l01));
+        QVERIFY(r.startTimer());
+        const auto ms = r.mainTime(false);
+        QVERIFY(good && ms > 0 && ms <= 3600000);
+    }
+    void Z13() {
+        RulesRig r;
+        r.first(sample);
+        const auto ref = [&] {
+            return members(r.rules())["configuration_ref"].toString().toLatin1();
+        };
+        QCOMPARE(ref(), version(sample));
+        bool good = r.runs("before the save");
+        constexpr auto shorter =
+            R"({"initial_main_ms":"3500000","maximum_main_ms":"3510000","hard_end_utc_ms":null,)"
+            R"("end_mode":"grace","grace_duration_ms":"120000","grace_reuse":"fresh",)"
+            R"("operation_id":"0a01","expected_revision":"0"})"sv;
+        REPLY(r.wire(RulesRig::post_json("/api/v1/setup/time/save", shorter, r.auth())).bytes,
+              ok_reply(R"({"revision":"1"})"));
+        QVERIFY(ref() != version(sample));
+        const Try cut{sample, ran("sub", got("add", "60000", "10000")),
+                      sums("1", "10000", "3510000", true)};
+        good &= r.runs("after the save", edit(cut.body(), version(sample), ref()));
+        QVERIFY(good);
+    }
+    void Z14() {
+        RulesRig r;
+        r.open();
+        // A second signed-in account B, as in Y09.
+        const std::string token(64, 'b');
+        const auto digest = std::get<AccountSessionDigest>(prepare_account_session(token));
+        const auto hex = QByteArray(reinterpret_cast<const char *>(digest.data()), 32).toHex();
+        r.exec("INSERT INTO subathon_accounts VALUES(X'49',X'42',1,X'45',X'52')");
+        r.exec("INSERT INTO subathon_account_sessions SELECT installation_ref,X'42',X'5342',"
+               "installation_epoch_ref,X'45',X'52',digest_format,X'" +
+               hex +
+               "',state,retention,lifetime_started_utc_ms,authenticated_utc_ms,expires_utc_ms "
+               "FROM subathon_account_sessions LIMIT 1");
+        bool good = same("no session", r.run(""), unauthorized);
+        good &= same("another account", r.run(bearer(token)), forbidden);
+        good &= same("an origin", r.run(r.auth() + origin_line), forbidden);
+        r.exec("UPDATE subathon_account_sessions SET lifetime_started_utc_ms=1,"
+               "authenticated_utc_ms=1");
+        good &= r.runs("an old sign-in");
+        REPLY(r.logout(r.auth()), ok_reply("{}"));
+        good &= same("after logout", r.run(), unauthorized);
+        QVERIFY(good);
+    }
+    void Z15() {
+        RulesRig r;
+        r.open();
+        const auto bad = [](const char *code) { return failure("HTTP/1.1 400 Bad Request", code); };
+        std::vector<std::pair<std::string, std::string>> bodies{
+            {R"({"bits":"100")", bad("invalid_json")},
+            {R"({"bits":"\ud800"})", bad("invalid_encoding")},
+            {edit(bytes_of(hundred), "100", QByteArray(513, '1')).toStdString(),
+             failure("HTTP/1.1 413 Payload Too Large", "resource_limit")}};
+        for (const auto *body : {R"({"bits":"0"})", R"({"bits":"1000001"})", R"({"bits":"01"})",
+                                 R"({"bits":100})", "{}", R"({"bits":"100","operation_id":"01"})"})
+            bodies.emplace_back(body, bad("invalid_primitive"));
+        bool good = true;
+        for (const auto &[body, reply] : bodies)
+            for (const auto &lines : {r.auth(), std::string()}) // before the credentials
+                good &= same(body.c_str(), r.run(lines, body), reply);
+        QVERIFY(good);
+    }
+    void Z16() {
+        bool good = true;
+        for (const auto &[section, document] : std::vector<std::pair<QString, QByteArray>>{
+                 {"rules", "{}"},
+                 {"timer", "{}"},
+                 {"timer", R"({"timer_ref":"main","initial_main_ms":9000,"maximum_main_ms":null,)"
+                           R"("end_mode":"immediate","grace_duration_ms":1,"grace_reuse":"fresh",)"
+                           R"("hard_end_utc_ms":null})"}}) {
+            RulesRig r;
+            r.first(sample);
+            RULES(r.rules(), example);
+            r.exec("INSERT INTO subathon_setup_sections VALUES(X'49','" + section + "',1,CAST(X'" +
+                   document.toHex() + "' AS TEXT),X'41',500)");
+            good &= same(document.constData(), r.run(), unavailable);
+        }
+        QVERIFY(good);
+    }
+    void Z17() {
+        RulesRig r;
+        pending_store(r.db);
+        r.open();
+        REPLY(r.exchange(RulesRig::get(r.auth())), unavailable); // the pending review
+        QVERIFY(r.runs("pending"));
+    }
+    void Z18() {
+        RulesRig r;
+        r.open();
+        const auto run = [&] {
+            return r.ending(RulesRig::post_json(tryPath, hundred, r.auth())).toStdString();
+        };
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        bool good = same("a full queue", run(), refused_at_once.toStdString());
+        QVERIFY(queue.drain());
+        r.lose_next_commit();
+        good &= same("a lost commit", run(), closed_at_once.toStdString());
+        QVERIFY(good);
+    }
+    void Z19() {
+        RulesRig r;
+        auto file = edit(sample, "Subscription or cheer", "SecretRule");
+        file = edit(file, "\"sub\"", "\"SecretRef\"").replace("\"main\"", "\"SecretTimer\"");
+        file = edit(file, "\"track\"", "\"SecretTrack\"");
+        r.first(file);
+        const auto reply = r.run();
+        QVERIFY(r.shutdown());
+        const auto log = r.diagnostics + r.server.process.readAllStandardError() +
+                         r.server.process.readAllStandardOutput();
+        QVERIFY(log.contains("listening "));
+        for (const auto &marker :
+             {QByteArray("Secret"), QByteArray("Secret").toHex(), version(file),
+              QByteArray::fromHex(version(file)), bytes_of(r.token)})
+            QVERIFY(!log.contains(marker));
+        const auto named = edit(edit(tried, version(sample), version(file)), "737562",
+                                QByteArray("SecretRef").toHex());
+        QVERIFY(same("names", reply, ok_reply(named.toStdString())));
     }
 };
 QTEST_GUILESS_MAIN(SetupRulesTests)

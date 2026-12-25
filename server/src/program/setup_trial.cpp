@@ -149,4 +149,9 @@ api_negotiation::Reply trial(const ServerFileConfiguration &file, std::uint32_t 
         return failure;
     }
 }
+
+api_negotiation::Reply try_rules(const ServerFileConfiguration &, std::uint32_t,
+                                 const rule_simulator::Limits &) {
+    return public_reply::failure(503, "unavailable"); // #1730: not built yet
+}
 } // namespace subathon::server::program::setup
