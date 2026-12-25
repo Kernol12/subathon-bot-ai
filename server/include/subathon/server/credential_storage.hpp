@@ -79,7 +79,9 @@ class CredentialValue final {
 };
 
 struct CredentialMissing {};
-struct CredentialStaged {};
+struct CredentialStaged {
+    bool replaced = false; // whether the scope had a record before
+};
 using CredentialProvisionResult = std::variant<CredentialKey, CredentialError>;
 using CredentialLoadResult = std::variant<CredentialValue, CredentialMissing, CredentialError>;
 using CredentialPutResult = std::variant<CredentialStaged, CredentialError>;

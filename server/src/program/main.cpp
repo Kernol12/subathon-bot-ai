@@ -233,8 +233,10 @@ int main(int argc, char **argv) {
                         [&consoles] {
                             return consoles ? consoles->token_setup().read() : std::nullopt;
                         },
-                        [&consoles](const auto &session, const auto &request) {
-                            return consoles ? consoles->token_setup().stage(session, request)
+                        [&consoles](const auto &session, const auto &request, const auto &account,
+                                    auto utc_ms) {
+                            return consoles ? consoles->token_setup().stage(session, request,
+                                                                            account, utc_ms)
                                             : program::streamelements_setup::Entry::unavailable;
                         },
                         [&consoles] {

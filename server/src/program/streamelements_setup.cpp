@@ -79,10 +79,16 @@ Outcome enter(bool pinned, const SqliteWorkSession &session, const SessionLookup
         const auto graph = SqlitePermissionGraphUnit(session, actor.installation_ref, trust).load();
         const auto owner =
             setup::owner(std::get_if<StoredPermissionGraph>(&graph), actor.account_ref);
-        if (owner == Access::permit)
-            out.entry = !actor.fresh  ? Entry::sign_in
-                        : ports.stage ? ports.stage(session, request)
-                                      : Entry::unavailable;
+        if (owner != Access::permit)
+            return owner;
+        if (!actor.fresh) {
+            out.entry = Entry::sign_in;
+            return owner;
+        }
+        const auto now = clock.sample_current();
+        const auto *time = std::get_if<SessionClockSample>(&now);
+        if (time && ports.stage)
+            out.entry = ports.stage(session, request, actor.account_ref, time->now_utc_ms);
         return owner;
     });
     return out;

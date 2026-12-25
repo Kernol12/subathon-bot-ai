@@ -1036,9 +1036,9 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #1375: the suite exactly once, rows K01-K18 as 31 invocations (data rows for the
+          # #1375: the suite exactly once, rows K01-K21 as 34 invocations (data rows for the
           # refusal sweeps and the whole-token control) plus both Qt hooks.
-          expected = {"se-setup-1375-console.suite": "33"}
+          expected = {"se-setup-1375-console.suite": "36"}
           cases = ET.parse("build/sqlite-reference-capture-debug/se-setup-1375-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -2850,7 +2850,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-009a-4-host$' "$@"
           }
           count="$(run_console_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 4 || { echo "Expected exactly 4 API-009a-4 host tests, found $count"; exit 1; }
+          test "$count" = 6 || { echo "Expected exactly 6 API-009a-4 host tests, found $count"; exit 1; }
           run_console_ctest --no-tests=error --output-on-failure
           # Production writer profile (#889), one native lifetime per process.
           run_writer_profile_ctest() {
@@ -2972,7 +2972,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-1573-host$' "$@"
           }
           count="$(run_twitch_setup -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 50 || { echo "Expected 50 Twitch setup tests, found $count"; exit 1; }
+          test "$count" = 63 || { echo "Expected 63 Twitch setup tests, found $count"; exit 1; }
           run_twitch_setup --no-tests=error --output-on-failure
       - name: Run owner contribution review (#1330)
         run: |
