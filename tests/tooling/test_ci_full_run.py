@@ -185,7 +185,7 @@ class ScheduledRun(unittest.TestCase):
         self.assertEqual(re.findall(r"""cron: ['"]([^'"]+)""", triggers),
                          ["47 4 * * *", "47 11,18,23 * * *"])
         self.assertEqual(triggers.count("'\n      timezone: 'Europe/Berlin'\n"), 2)
-        self.assertIn("    timeout-minutes: 150\n", jobs["native"])
+        self.assertIn("    timeout-minutes: 200\n", jobs["native"])
         self.assertIn("    timeout-minutes: 120\n", jobs["qt"])
         self.assertEqual([name for name, body in jobs.items()
                           for _ in re.findall(r"(?m)^    if: .*already_green.*$", body)],
@@ -199,6 +199,12 @@ class ScheduledRun(unittest.TestCase):
 
         self.assertEqual(guarded("qt", "if: github.event_name != 'pull_request'"), [
             "Run milestone replacement and interruption acceptance",
+            "Run STORAGE-021 fixture acceptance",
+            "Run catalog reader routing acceptance",
+            "Run guarded successor catalog acceptance",
+            "Check Twitch observer and default archive (#1549)",
+            "Check StreamElements observer and default archive (#1525)",
+            "Run owner review service acceptance (#1681)",
             "Run and verify the STORAGE-041 keyed recovery store acceptance",
             "Run and verify the STORAGE-003 live clock store and runtime acceptance",
             "Run STORAGE-025 guarded shared-reader acceptance",
@@ -208,6 +214,17 @@ class ScheduledRun(unittest.TestCase):
             "Run authoritative intake recovery acceptance",
             "Run connector intake owner acceptance",
             "Run all reviewed milestone interruption storage suites",
+            "Run reviewed contribution review acceptance",
+            "Verify every contribution review invocation and zero skips",
+        ])
+        self.assertEqual(guarded("native", "if: github.event_name != 'pull_request'"), [
+            "Run overlay credential reads (#982)",
+            "Run owner overlay links (#1649)",
+            "Run owner setup status (#290)",
+            "Run owner setup trial (#1527)",
+            "Run owner provider status (#978)",
+            "Run owner Twitch setup (#1573)",
+            "Run owner contribution review (#1330)",
         ])
         self.assertEqual(guarded("native", "needs.changes.outputs.caddy_edge == 'false'"),
                          ["Run required-success DEPLOYMENT-007 bundled Caddy edge tests (#593)"])

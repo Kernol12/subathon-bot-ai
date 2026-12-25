@@ -3,9 +3,11 @@
 [CI](../.github/workflows/ci.yml) runs a short check on each PR to `main`.
 On `main` it runs at 04:47, 11:47, 18:47 and 23:47 local time (`Europe/Berlin`,
 summer time included). Pushes do not start CI. The 04:47 run and a manual run
-always run in full. Start one with `gh workflow run ci.yml --ref main`. GitHub
-can start a scheduled run late or not at all; the advisor checks each one
-("Advisor loop" in [the coordination page](COORDINATION.md#advisor-loop)).
+always run in full. GitHub can start a scheduled run late or not at all; the
+advisor checks each one ("Advisor loop" in
+[the coordination page](COORDINATION.md#advisor-loop)). Only the advisor starts
+a manual run, in place of a scheduled run that GitHub left out, with
+`gh workflow run ci.yml --ref main`.
 
 A full run is a scheduled or manual CI run on `main` whose `native` job was
 not skipped. At 11:47, 18:47 and 23:47, `changes` sets `already_green` only
@@ -35,7 +37,7 @@ done
 | `changes` | Checks PR paths and previous full runs. Optional job | none |
 | `core` | Every pure GoogleTest suite in one build: time credit, exact numeric, timer lifecycle, pause policy, time debt, timer editorial, milestone progression, effective permissions, rate snapshots, receipt intake, contribution evidence and application plans. Pinned Boost 1.83 | `core-acceptance-debug` |
 | `qt` | 120 minutes. Qt 6.12 suites on one toolchain, including real-SQLite storage (permission graphs and current reference authority) and the application service, password hashing and session resolution against the selected libsodium, translation catalogs, and the development walking skeleton (not the production host) | `sqlite-reference-capture-debug` (including `dev-server`), `password-hashing-debug`, `session-resolution-debug`, `translation-catalog-debug` |
-| `native` | 150 minutes. API-013 and Caddy selection below. Successor Drogon SDK: all 34 bounded HTTP foundation methods and 44 unchanged native WebSocket methods behind separate consumer gates, then the host lifecycle baseline build/registration check | `bounded-http-foundation-debug`, `api-host-native-debug` |
+| `native` | 200 minutes. API-013 and Caddy selection below. Successor Drogon SDK: all 34 bounded HTTP foundation methods and 44 unchanged native WebSocket methods behind separate consumer gates, then the host lifecycle baseline build/registration check | `bounded-http-foundation-debug`, `api-host-native-debug` |
 | `web` | Browser overlay pages (#451) in `web/overlay/`: type check, the Vitest rows, a build that must equal the tracked `output/` pages byte for byte, then the Playwright rows in the Chromium headless shell. Node.js is a build and test tool only | none (npm scripts) |
 
 The single-suite presets (`exact-numeric-debug`, `time-debt-debug` and so on) remain
@@ -96,6 +98,17 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   `^milestone-006(-slice[2-6])?$`, `^storage-041$`, `^storage-836$`, `^storage-025$`,
   `^rates-015$`, `^storage-026$`, `^api-029$`, `^api-030$`, `^api-006$`, `^storage-027$`.
   STORAGE-003 W1–W4, head-writer and STORAGE-033 stay on PRs.
+- `native` and `qt` also build the programs of these suites on PRs but leave their
+  tests to full runs (#1741). Unlike the ten groups, they need **no** local run
+  before a merge: `moved_tests_local_run=yes` asks only for the ten. A task that adds
+  or changes one of these tests still runs it locally and names it in its PR
+  ([test credit rule](AGENT_WORKFLOW.md#continuous-integration)).
+  - `native`: overlay credential reads (#982), owner overlay links (#1649), setup
+    status (#290), setup trial (#1527), provider status (#978), Twitch setup (#1573)
+    and contribution review (#1330).
+  - `qt`: STORAGE-021 fixture, catalog reader routing, guarded successor catalog,
+    Twitch (#1549) and StreamElements (#1525) observer and default archive, owner
+    review service (#1681), contribution review and the check of its results.
 - On a PR, `changes` prints `moved_tests_local_run=yes` for changes under
   `core/`, `server/src/` or `server/include/`, except `server/src/api_host*`,
   `server/include/subathon/server/api_host*` and `server/src/program/*`.
@@ -136,7 +149,8 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
 ## Required checks
 
 A green PR shows only what its current jobs ran. Only a full run checks all
-API-013 cases, all ten moved groups and Caddy together on `main`. Follow the
+API-013 cases, all ten moved groups, the suites that #1741 left to full runs and
+Caddy together on `main`. Follow the
 [merge and local-run rule](COORDINATION.md#ci-and-merges) and the
 [test credit rule](AGENT_WORKFLOW.md#continuous-integration).
 
