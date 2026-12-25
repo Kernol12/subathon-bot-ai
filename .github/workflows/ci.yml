@@ -1085,7 +1085,7 @@ jobs:
       - name: Run API-009a server startup acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-009a$' --output-on-failure --no-tests=error
       - name: Run API-009a-3 first Start, timer port and provider gate acceptance (#1468)
-        # One suite of 18 rows (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
+        # One suite of 56 rows (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-3$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
@@ -1105,7 +1105,7 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          expected = {"overlay-grants-484-grants.suite": "25", "overlay-grants-484-upgrade.suite": "7"}
+          expected = {"overlay-grants-484-grants.suite": "25", "overlay-grants-484-upgrade.suite": "8"}
           cases = ET.parse("build/sqlite-reference-capture-debug/overlay-grants-484-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1141,7 +1141,7 @@ jobs:
           import xml.etree.ElementTree as ET
 
           expected = {"scene-drafts-1262-drafts.suite": "27", "scene-drafts-1262-bytes.suite": "42",
-                      "scene-drafts-1262-upgrade.suite": "13"}
+                      "scene-drafts-1262-upgrade.suite": "17"}
           cases = ET.parse("build/sqlite-reference-capture-debug/scene-drafts-1262-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1232,8 +1232,8 @@ jobs:
               raise SystemExit("API-009a-4a failed or skipped")
           output = case.findtext("system-out", "")
           totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
-          if totals != [("24", "0", "0", "0")]:
-              raise SystemExit("Expected 22 handover cases and both Qt hooks")
+          if totals != [("25", "0", "0", "0")]:
+              raise SystemExit("Expected 23 handover cases and both Qt hooks")
           if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
               raise SystemExit("Unexpected Qt warning in API-009a-4a")
           PYTHON
@@ -2731,7 +2731,7 @@ jobs:
           test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-001b identity producer acceptance (#1401, #1409)
-        # 49 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
+        # 51 rows, one process each: the SQL identity producers P6-P14 on a real v27 store and the
         # writer-session seam in the API-013/014 stage bodies. Built with API-014's option; needs
         # the subathon_sqlite_successor_advance target.
         run: |
@@ -2742,7 +2742,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 49 || { echo "Expected exactly 49 ACCESS-001b tests, found $count"; exit 1; }
+          test "$count" = 51 || { echo "Expected exactly 51 ACCESS-001b tests, found $count"; exit 1; }
           run_ctest -j4 --no-tests=error --output-on-failure
       - name: Run required-success ACCESS-008 local-login acceptance (#585)
         # 60 rows, one process each: the local-login owner of the sign_in purpose on the API-013
