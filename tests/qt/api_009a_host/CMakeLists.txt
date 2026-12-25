@@ -46,7 +46,8 @@ if(SUBATHON_BUILD_API_009A_4_HOST_TESTS)
         subathon_clock_start_checkpoint subathon_keyed_recovery_store subathon_combined_permissions
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${console})
-    foreach(row D05a_twitch D05b_missing_key D05c_rotate D05d_failed_rotation)
+    foreach(row D05a_twitch D05b_missing_key D05c_rotate D05d_failed_rotation D05e_no_ordinal
+            D05f_damaged_record)
         add_test(NAME api-009a-4-host.console.${row} COMMAND ${console} ${row})
         set_tests_properties(api-009a-4-host.console.${row} PROPERTIES
             LABELS "api-009a-4-host;acceptance;qt;server;loopback" TIMEOUT 240
@@ -247,7 +248,7 @@ if(SUBATHON_BUILD_API_1573_HOST_TESTS)
     subathon_target_options(${target})
     foreach(row H11 H14 H15 H16 H17 H18 H19 H20 H21 H22 H23 H24 H25 H26 H27 H28 H29 H30 H31 H32
             H33 H34 H35 H36 H37 H38 H39 H40 H41 H42 H43 H44 H45 H46 H47 H48 H49 H50 H51 H52 H53 H54
-            H55 H56 H57 H58 H59 H60 H61 H62)
+            H55 H56 H57 H58 H59 H60 H61 H62 H63 H64 H65 H66 H67 H68 H69 H70 H71 H72 H73 H74 H75)
         add_test(NAME api-1573-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1573-host.${row} PROPERTIES
             LABELS "api-1573-host;acceptance;qt;server;loopback" TIMEOUT 240

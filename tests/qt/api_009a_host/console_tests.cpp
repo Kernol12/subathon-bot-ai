@@ -422,6 +422,46 @@ class ConsoleTests final : public QObject {
         QVERIFY(r.value("SELECT record FROM subathon_provider_credentials").toByteArray() ==
                 record);
     }
+    // #1688: a second entry that finds no ordinal, or a damaged record.
+    void D05e_no_ordinal() {
+        refused_entry("INSERT INTO subathon_identity_security_audit "
+                      "VALUES(X'49',9223372036854775807,'synthetic',X'01',NULL,NULL,NULL,0)");
+    }
+    void D05f_damaged_record() {
+        refused_entry("UPDATE subathon_provider_credentials SET record=zeroblob(length(record))");
+    }
+
+  private:
+    // One good entry, then `change`, then an entry that must leave everything as it is.
+    void refused_entry(const QString &change) {
+        ConsoleStack r;
+        r.boot(false);
+        QVERIFY(r.listen().state == pg::IntakeState::admitted &&
+                r.client("streamelements-jwt", first + "\n") == "stored\n" && r.start());
+        const auto changed = qt_test_support::run_work(
+            *r.clock.writer,
+            [&](SqliteWorkContext ctx) {
+                auto s = ctx.begin();
+                (void)s.execute({change, {}});
+                s.commit();
+                return QVariant(1);
+            },
+            10000);
+        QCOMPARE(changed.transaction, TransactionOutcome::committed);
+        const auto stored = [&] {
+            return r.value("SELECT quote(record)||(SELECT group_concat(ordinal||category||"
+                           "quote(operation_ref)||quote(actor_ref)||utc_ms) FROM "
+                           "subathon_identity_security_audit) FROM subathon_provider_credentials");
+        };
+        const auto before = stored();
+        QVERIFY(r.client("streamelements-jwt", second + "\n", 1) == "unavailable\n");
+        QVERIFY(!before.isNull() && stored() == before);
+        const QString rows = "subathon_identity_security_audit WHERE category";
+        QCOMPARE(r.count(rows + " LIKE 'streamelements_token_%'"), 1);
+        QCOMPARE(r.count(rows + "='streamelements_token_entered' AND actor_ref IS NULL"), 1);
+        QVERIFY(r.effects == std::vector<char>{'O'} && r.consoles->status().replacements == 1 &&
+                r.subscribe());
+    }
 };
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);

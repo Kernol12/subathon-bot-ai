@@ -81,7 +81,7 @@ Outcome enter(bool pinned, const SqliteWorkSession &session, const SessionLookup
             setup::owner(std::get_if<StoredPermissionGraph>(&graph), actor.account_ref);
         if (owner == Access::permit)
             out.entry = !actor.fresh  ? Entry::sign_in
-                        : ports.stage ? ports.stage(session, request)
+                        : ports.stage ? ports.stage(session, request, actor.account_ref, 0)
                                       : Entry::unavailable;
         return owner;
     });

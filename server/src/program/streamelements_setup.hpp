@@ -43,8 +43,11 @@ enum class Entry { unavailable, sign_in, conflict, staged };
 // Qt only. An empty port, or one that answers unavailable, gives 503.
 struct Ports {
     std::function<std::optional<State>()> read;
-    // Inside the writer unit of the authorized owner: readiness, revision, then the write.
-    std::function<Entry(const SqliteWorkSession &, const Request &)> stage;
+    // Inside the writer unit of the authorized owner: readiness, revision, then the write with
+    // its audit row for `account` at `utc_ms`.
+    std::function<Entry(const SqliteWorkSession &, const Request &, const std::string &account,
+                        std::int64_t utc_ms)>
+        stage;
     // After the acknowledged commit of a staged write, before its reply.
     std::function<void()> stored;
 };

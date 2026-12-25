@@ -420,7 +420,8 @@ struct ProviderConsoles::State : QObject {
     }
     // Inside the unit of the authorized owner (http-api-streamelements-setup-v1 §2).
     streamelements_setup::Entry stage(const SqliteWorkSession &session,
-                                      const streamelements_setup::Request &request) {
+                                      const streamelements_setup::Request &request,
+                                      const std::string &, std::int64_t) {
         using streamelements_setup::Entry;
         if (!tokenReady())
             return Entry::unavailable;
@@ -678,9 +679,8 @@ streamelements_setup::Ports ProviderConsoles::token_setup() {
     return {[s = state_.get()] {
                 return s->tokenReady() ? std::optional(s->tokenSetup) : std::nullopt;
             },
-            [s = state_.get()](const auto &session, const auto &request) {
-                return s->stage(session, request);
-            },
+            [s = state_.get()](const auto &session, const auto &request, const auto &account,
+                               auto utc_ms) { return s->stage(session, request, account, utc_ms); },
             [s = state_.get()] { s->replaced(); }};
 }
 api_negotiation::Reply ProviderConsoles::review(const review::Call &call) {

@@ -23,7 +23,7 @@ concrete class layout. Borrowed inputs are synchronous and owner-scoped.
 | `CredentialScope` | Exact installation ref, `ConnectorProvider`, connector instance ref, a subject variant (`InstallationSubject` or `AccountSubject{account_ref}`), and secret slot ref. The caller supplies stable server-owned refs and selects the scope after its own authority checks. |
 | `provision(PrivateKeyPath)` | Return an owned move-only `CredentialKey` handle or a typed failure. Only trusted startup code supplies the path. The key has no raw export from this boundary. |
 | `load(scope)` | On the active `SqliteWorkSession` with a provisioned key, return an owned move-only `CredentialValue`, `missing`, or a typed failure. Plaintext is available through a synchronous byte view for trusted server consumers. |
-| `stage_put(scope, bytes)` | Stage one exact-scope insert or replacement and return `staged` or a typed failure. On replacement, the selected prior record must authenticate before writing. |
+| `stage_put(scope, bytes)` | Stage one exact-scope insert or replacement and return `staged`, which says whether a record was replaced, or a typed failure. On replacement, the selected prior record must authenticate before writing. |
 
 [SESSION-016 #730](https://github.com/Kernol12/subathon-bot-ai/issues/730) owns
 authorized removal and recovery reset. Until it lands, an undecryptable

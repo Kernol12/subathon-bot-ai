@@ -59,12 +59,14 @@ struct Loaded {
 struct Setup {
     srv::StorageLimits limits{};
     bool pass_key = true;
+    bool pass_audit = true;
     uid_t server_uid = ::geteuid();
     int deadline_ms = sc::default_request_deadline_ms;
 };
 
 // A copy of the migrated template, a writer, the key, and a listening console whose sink
-// counts its calls (and runs `on_sink` first when set).
+// counts its calls (and runs `on_sink` first when set). The audit port notes each call with the
+// record that its session then shows (and runs `on_audit` last when set).
 class Rig final {
   public:
     Rig(const QString &migrated, Setup setup = {}) : store(dir.filePath("store.sqlite")) {
@@ -77,6 +79,14 @@ class Rig final {
         require(writer.open(store, setup.limits) == srv::StorageError::none, "Writer opens");
         sc::Options options{socket, setup.server_uid, std::string(installation),
                             setup.pass_key ? &*key : nullptr, setup.deadline_ms};
+        if (setup.pass_audit)
+            options.audit = [this](const srv::SqliteWorkSession &s, bool replaced) {
+                const auto now =
+                    s.execute({"SELECT record FROM main.subathon_provider_credentials", {}});
+                audits.append({replaced, now.value(0).value(0).toByteArray()});
+                if (on_audit)
+                    on_audit();
+            };
         console = std::make_unique<sc::Console>(writer, std::move(options), [this] {
             if (on_sink)
                 on_sink();
@@ -143,6 +153,8 @@ class Rig final {
     srv::SqliteWriter writer;
     int sink_calls = 0;
     std::function<void()> on_sink;
+    QList<std::pair<bool, QByteArray>> audits; // replaced, record
+    std::function<void()> on_audit;
     std::unique_ptr<sc::Console> console;
 };
 

@@ -1,4 +1,4 @@
-# HTTP API — StreamElements setup v1, revision 2
+# HTTP API — StreamElements setup v1, revision 3
 
 [#1652](https://github.com/Kernol12/subathon-bot-ai/issues/1652), specification v0.45
 §§10 and 14, AUTH-15 and INTEGRATION-01, decisions 961.1 and 1652.1. Identity
@@ -32,8 +32,8 @@ read-only unit with the same session and owner check. It never loads or decrypts
 | Another revision, or a stored record that this key cannot open | 409 `conflict` |
 | Changed pin, unreadable session or graph, disabled capability | 503 `unavailable` |
 | POST without a configured channel ID | 503 `unavailable` |
-| With a channel ID: server stopping, or without credential key or ready provider setup | 503 `unavailable` |
-| The write or its commit failed | 503 `unavailable` |
+| With a channel ID: server stopping, no current time, or without credential key or ready provider setup | 503 `unavailable` |
+| The write, its audit row or its commit failed | 503 `unavailable` |
 | The server could not take the write, for example because its queue is full | 503 `unavailable` at once; nothing is stored |
 | The outcome of the commit is unknown | No reply; the connection closes at once |
 
@@ -47,8 +47,8 @@ bytes, can be entered in the server console. The real length, form, expiry and c
 token are not known, so nothing else is checked.
 
 Inside the unit the server checks in this order: pinned policy, session, current owner,
-sign-in younger than 300,000 ms, provider setup ready, revision, stored record. The first
-that fails decides, and nothing is stored.
+sign-in younger than 300,000 ms, a current time, provider setup ready, revision, stored
+record. The first that fails decides, and nothing is stored.
 
 The 200 body is `{"revision":"<new>"}`. It comes only after the acknowledged commit and means
 that the token is **stored**. It does not say that StreamElements accepts it. The server then
@@ -112,6 +112,27 @@ Not wiped are the copies of the request body in the shared transport and the Hos
 queue (`server/src/api_host_drogon.cpp`);
 [#1672](https://github.com/Kernol12/subathon-bot-ai/issues/1672) covers them.
 
-This revision writes no audit row;
-[#1688](https://github.com/Kernol12/subathon-bot-ai/issues/1688) adds it for the client and
-the console.
+Every entry by a client or in the console appends one row to `subathon_identity_security_audit`
+([identity storage](identity-storage-v1.md)) in the transaction that stores the token: first
+the token, then the row, then the commit. Without its row no token is stored.
+
+| Column | Value |
+| --- | --- |
+| `ordinal` | The next one. No room is `unavailable` |
+| `category` | `streamelements_token_entered` if no record was stored before, otherwise `streamelements_token_replaced`, also for the same token |
+| `operation_ref` | 32 fresh random bytes as 64 lowercase hex characters |
+| `actor_ref` | The account of the client's session; NULL for the console |
+| `target_ref` | `streamelements` |
+| `subject_ref` | NULL |
+| `utc_ms` | The current time of the entry |
+
+A row without an actor comes from the server's console. The row never holds the token, a part
+of it, its length or a hash of it. Rows are only appended.
+
+A refused or failed entry leaves no row. After an unknown commit the row is there exactly if
+that entry was stored. Without a synchronized clock there is no current time: the client gets
+503, the console answers `unavailable`, and nothing is stored. The console has no revision, so
+repeating its command stores the token again and appends a second row, `replaced`.
+
+A stored token without a row was stored before this record existed. The server does not know
+by whom or when.
