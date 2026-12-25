@@ -245,7 +245,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The server did not confirm the input, and its state cannot be read right now. The program keeps asking."
+        "text": "The server did not confirm the input, and its state cannot be read right now. The program checks again whenever it is connected."
       }
     },
     "elements.unreadable": {

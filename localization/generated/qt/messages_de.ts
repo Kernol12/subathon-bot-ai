@@ -173,9 +173,9 @@
       <translation>Der Server kann noch nicht sagen, ob ein Token gespeichert ist.</translation>
     </message>
     <message id="elements.unread">
-      <source>The server did not confirm the input, and its state cannot be read right now. The program keeps asking.</source>
+      <source>The server did not confirm the input, and its state cannot be read right now. The program checks again whenever it is connected.</source>
       <extracomment>StreamElements token card, unread.</extracomment>
-      <translation>Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt weiter nach.</translation>
+      <translation>Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt erneut nach, sobald es verbunden ist.</translation>
     </message>
     <message id="elements.unreadable">
       <source>The server cannot read the stored token, and it cannot be replaced here. Ask the administrator.</source>

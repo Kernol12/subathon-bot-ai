@@ -245,7 +245,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt weiter nach."
+        "text": "Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt erneut nach, sobald es verbunden ist."
       }
     },
     "elements.unreadable": {
