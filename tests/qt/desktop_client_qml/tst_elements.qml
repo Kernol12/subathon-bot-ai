@@ -44,8 +44,8 @@ TestCase {
                  "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein."],
         open: ["The server did not confirm the input. The state shown does not tell whether your token was saved. If you are unsure, enter it again.",
                "Der Server hat die Eingabe nicht bestätigt. Der angezeigte Stand sagt nicht, ob Ihr Token gespeichert wurde. Geben Sie es im Zweifel erneut ein."],
-        unread: ["The server did not confirm the input, and its state cannot be read right now. The program keeps asking.",
-                 "Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt weiter nach."],
+        unread: ["The server did not confirm the input, and its state cannot be read right now. The program checks again whenever it is connected.",
+                 "Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt erneut nach, sobald es verbunden ist."],
         console: ["Linking Twitch is unavailable here. Use the server console.",
                   "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie die Serverkonsole."]})
     readonly property var en: wordsIn(0)

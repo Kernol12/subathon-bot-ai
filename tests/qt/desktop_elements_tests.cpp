@@ -207,6 +207,7 @@ class DesktopElementsTests : public QObject {
     // visit.
     void M06_unseen_data() {
         table({"answer", "then", "seen"}, {{"too old", "stored 7", "stored on refused again"},
+                                           {"denied", "stored 7", "stored on refused"},
                                            {"stored", "stored 8", "stored on saved"},
                                            {"conflict", "stored 9", "stored on elsewhere"}});
     }
@@ -216,11 +217,12 @@ class DesktopElementsTests : public QObject {
         ElementsRig r;
         QVERIFY(r.sent("stored 7"));
         QVERIFY(r.elementAnswer(answer == u"too old"  ? elementsTooOld()
+                                : answer == u"denied" ? elementsFailure(403, "not_authorized")
                                 : answer == u"stored" ? elementsStored("8")
                                                       : elementsFailure(409, "conflict")));
         QVERIFY(r.elementOpen(false));
         r.model.dismiss();
-        QCOMPARE(r.at(), "stored off running");
+        QCOMPARE(r.at(), answer == u"denied" ? "denied refused" : "stored off running");
         QVERIFY(r.read(then));
         QTEST(r.at(), "seen");
         r.model.dismiss();
