@@ -191,10 +191,13 @@ Window {
         drawn = survey()
     }
 
-    // The focus of a menu entry or button that went away goes to the entry of the open page.
+    // The focus of a menu entry or button that went away goes to the entry of the open page, or to
+    // the sign-in once the session is over.
     function passFocus() {
         if (access.signedIn)
             menu.focusEntry(page)
+        else
+            access.focusSignIn()
     }
 
     // Before sign-in there is no menu, and the choices at its foot stand at the top instead.
