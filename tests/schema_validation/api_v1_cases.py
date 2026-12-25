@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 19,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 20,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 2, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
+http-api-setup-time-v1 revision 1,
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
-http-api-streamelements-setup-v1 revision 2,
+http-api-streamelements-setup-v1 revision 3,
 http-api-contribution-review-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
@@ -24,6 +25,9 @@ _SE = {"provider": "streamelements", "configured": False, "linked": None}
 _STATUS = {"steps": _STEPS, "start_blockers": [], "reporting_currency": "EUR",
            "timer_initial_ms": "1", "timer_maximum_ms": None, "rule_count": "0",
            "milestone_count": "0", "providers": [_TWITCH, _SE]}
+_TIME = {"initial_main_ms": "1", "maximum_main_ms": None, "hard_end_utc_ms": None, "end_mode": "grace",
+         "grace_duration_ms": "0", "grace_reuse": "fresh", "revision": "0", "editable": True}
+_MAXIMUM = "9223372036854775807"
 _TRIAL = {"simulated": True, "bits": "1", "matched_rules": "0", "main_delta_ms": "0",
           "main_after_ms": "1", "score_delta_micro_points": "0", "limited": False,
           "not_covered": ["other_events", "live_state", "permissions", "milestones", "providers"]}
@@ -336,6 +340,27 @@ API_V1_CASES = (
     ("status.short", "SetupStatus", {**_STATUS, "steps": _STEPS[:-1]}, False),
     ("status.long", "SetupStatus", {**_STATUS, "steps": _STEPS + _STEPS[:1]}, False),
     ("status.blocker", "SetupStatus", {**_STATUS, "start_blockers": ["other"]}, False),
+    ("time.unsaved", "SetupTime", _TIME, True),
+    ("time.largest", "SetupTime",
+     {"initial_main_ms": _MAXIMUM, "maximum_main_ms": _MAXIMUM, "hard_end_utc_ms": _MAXIMUM,
+      "end_mode": "immediate", "grace_duration_ms": _MAXIMUM, "grace_reuse": "shared",
+      "revision": _MAXIMUM, "editable": False}, True),
+    ("time.hard_end_zero", "SetupTime", {**_TIME, "hard_end_utc_ms": "0"}, True),
+    ("time.start_zero", "SetupTime", {**_TIME, "initial_main_ms": "0"}, False),
+    ("time.maximum_zero", "SetupTime", {**_TIME, "maximum_main_ms": "0"}, False),
+    ("time.over", "SetupTime", {**_TIME, "initial_main_ms": "9223372036854775808"}, False),
+    ("time.leading_zero", "SetupTime", {**_TIME, "maximum_main_ms": "01"}, False),
+    ("time.negative_end", "SetupTime", {**_TIME, "hard_end_utc_ms": "-1"}, False),
+    ("time.negative_grace", "SetupTime", {**_TIME, "grace_duration_ms": "-1"}, False),
+    ("time.null_grace", "SetupTime", {**_TIME, "grace_duration_ms": None}, False),
+    ("time.number", "SetupTime", {**_TIME, "initial_main_ms": 1}, False),
+    ("time.confirmation", "SetupTime", {**_TIME, "end_mode": "confirmation"}, False),
+    ("time.reuse", "SetupTime", {**_TIME, "grace_reuse": "never"}, False),
+    ("time.null_revision", "SetupTime", {**_TIME, "revision": None}, False),
+    ("time.editable_text", "SetupTime", {**_TIME, "editable": "true"}, False),
+    *((f"time.missing_{name}", "SetupTime",
+       {key: value for key, value in _TIME.items() if key != name}, False) for name in _TIME),
+    ("time.extra", "SetupTime", {**_TIME, "timer_ref": "main"}, False),
     ("identifier.api_v1", "ProtocolIdentifier", "api.v1", True),
     ("identifier.maximum_length", "ProtocolIdentifier", "a" * 64, True),
     ("identifier.too_long", "ProtocolIdentifier", "a" * 65, False),

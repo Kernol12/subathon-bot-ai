@@ -134,7 +134,10 @@ if(SUBATHON_BUILD_API_009A_3_TESTS)
             subathon_combined_permissions subathon_timer_lifecycle_routes Qt6::Sql
         LABELS "api-009a-3;acceptance;qt;server" TIMEOUT 300)
     target_compile_definitions(server_api_009a_3 PRIVATE
-        CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
+        CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures"
+        SUBATHON_SERVER_PROGRAM="$<TARGET_FILE:subathon_server>")
+    # #1700: S06 runs the built program.
+    add_dependencies(server_api_009a_3 subathon_server)
 endif()
 
 option(SUBATHON_BUILD_OVERLAY_GRANTS_484_TESTS "Overlay grants and guarded upgrade" OFF)

@@ -75,6 +75,7 @@ void Program::start(QStringList arguments, std::function<void(Startup)> done) {
     auto resolved = read_server_file(args->file);
     if (auto *error = std::get_if<ServerFileUnresolved>(&resolved)) {
         startup_.file_error = error->refusal;
+        startup_.file_fault = server_file_fault(*error);
         return finish(Status::invalid_file);
     }
     file_.emplace(std::get<ServerFileConfiguration>(std::move(resolved)));
@@ -164,6 +165,7 @@ void Program::bind(bool fresh) {
             if (auto *unfit = std::get_if<ServerFileUnresolved>(&applied)) {
                 status = Status::invalid_file;
                 startup_.file_error = unfit->refusal;
+                startup_.file_fault = "saved timer: " + server_file_fault(*unfit);
             } else if (auto *file = std::get_if<ServerFileConfiguration>(&applied)) {
                 status = Status::ready;
                 effective.emplace(std::move(*file));

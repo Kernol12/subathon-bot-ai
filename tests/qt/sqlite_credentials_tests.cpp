@@ -332,6 +332,27 @@ class SqliteCredentialsTests final : public QObject {
         });
     }
 
+    // #1688: `staged` says whether the exact scope had a record.
+    void stagedTellsReplacement_C1() {
+        checked([&] {
+            KeyFixture keys;
+            const auto path = keys.file();
+            KeyFixture::write(path);
+            const auto key = key_from(path);
+            Database db;
+            const auto put = [&](const CredentialScope &scope) {
+                CredentialPutResult result;
+                db.commit([&](const auto &s) {
+                    result = CredentialRepository(s, key).stage_put(scope, v::plaintext);
+                });
+                return std::get<CredentialStaged>(result).replaced;
+            };
+            QCOMPARE(put(v::exact), false);
+            QCOMPARE(put(v::exact), true);
+            QCOMPARE(put(alternate_scopes().back().scope), false);
+        });
+    }
+
     void rejectsMismatchedKeyAndAuthenticatedIdEdit_SC05_data() {
         QTest::addColumn<int>("change");
         QTest::newRow("same-id-wrong-key") << 0;

@@ -5,6 +5,7 @@
 // (monotonic since the head's anchor, UTC) as TL §7 gives them. Server file: config_1305 F
 // (timer "main", Main 3600000, Grace 120000 fresh, no hard end) unless a row edits it.
 #include "start_fixture.hpp"
+#include "start_program.hpp"
 
 #include <QCryptographicHash>
 
@@ -600,6 +601,14 @@ class StartTests final : public QObject {
             QCOMPARE(refused.status, Status::invalid_file);
             QCOMPARE(refused.file_error,
                      size ? ServerFileRefusal::resource_limit : ServerFileRefusal::invalid_value);
+            untouched(r, before);
+            // #1700: the built program on the same store says so without the other reference.
+            r.stop();
+            refused_start(r.file, r.db, r.dir.path(),
+                          size ? "configuration.invalid (saved timer: resource_limit, no key)"
+                               : "configuration.invalid (saved timer: invalid_value at "
+                                 "timer.timer_ref)",
+                          {"other"});
             untouched(r, before);
         });
     }

@@ -502,13 +502,17 @@ class Review1330 final : public QObject {
     void HR15() {
         ReviewRig r;
         const auto other = r.stranger();
-        // Neither an answer about a contribution nor a new request to a provider.
-        const auto refused = [&r] {
+        // No answer about a contribution, and nothing is written.
+        const auto unanswered = [&r] {
             const auto before = r.written();
-            const int requests = r.calls + r.sends;
             for (const auto &[path, fields] : ReviewRig::family(QString(64, '0')))
                 SAME(r.post(path, body_of(fields)), unavailable);
             QVERIFY(r.written() == before);
+        };
+        // Nor a new request to a provider.
+        const auto refused = [&r, &unanswered] {
+            const int requests = r.calls + r.sends;
+            unanswered();
             QCOMPARE(r.calls + r.sends, requests);
         };
         refused(); // before the consoles listen
@@ -523,10 +527,15 @@ class Review1330 final : public QObject {
             return;
         QVERIFY(r.startTimer() && r.connect());
         SAME(r.list(), page(""));
+        // The stop sends one Close, at any time until it is done, and nothing else.
+        const int calls = r.calls, sends = r.sends, closes = r.closes;
         bool stopped = false;
         r.consoles->stop([&] { stopped = true; });
-        refused(); // stopping
+        unanswered(); // stopping
         QTRY_VERIFY(stopped);
+        QCOMPARE(r.calls.load(), calls);
+        QCOMPARE(r.closes.load(), closes + 1);
+        QCOMPARE(r.sends.load(), sends + 1);
         refused();
         if (QTest::currentTestFailed())
             return;

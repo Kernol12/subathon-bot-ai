@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSqlError>
 #include <QUrlQuery>
 #include <iostream>
 #include <sys/stat.h>
@@ -421,6 +422,69 @@ class ConsoleTests final : public QObject {
                 r.subscribe());
         QVERIFY(r.value("SELECT record FROM subathon_provider_credentials").toByteArray() ==
                 record);
+    }
+    // #1688: a second entry that finds no ordinal, or a damaged record.
+    void D05e_no_ordinal() {
+        refused_entry("INSERT INTO subathon_identity_security_audit "
+                      "VALUES(X'49',9223372036854775807,'synthetic',X'01',NULL,NULL,NULL,0)");
+    }
+    void D05f_damaged_record() {
+        refused_entry("UPDATE subathon_provider_credentials SET record=zeroblob(length(record))");
+    }
+
+  private:
+    // One good entry, then `change`, then an entry that must leave everything as it is.
+    void refused_entry(const QString &change) {
+        ConsoleStack r;
+        r.boot(false);
+        QVERIFY(r.listen().state == pg::IntakeState::admitted &&
+                r.client("streamelements-jwt", first + "\n") == "stored\n" && r.start());
+        const auto changed = qt_test_support::run_work(
+            *r.clock.writer,
+            [&](SqliteWorkContext ctx) {
+                auto s = ctx.begin();
+                (void)s.execute({change, {}});
+                s.commit();
+                return QVariant(1);
+            },
+            10000);
+        QCOMPARE(changed.transaction, TransactionOutcome::committed);
+        // The credential record, then the eight columns of each audit row. Each value is a text of
+        // its own, and quote() tells NULL from an empty value. The category is read as a BLOB,
+        // because quote() ends a text at its first NUL.
+        const auto stored = [&] {
+            QStringList cells{
+                r.value("SELECT quote(record) FROM subathon_provider_credentials").toString()};
+            QSqlQuery rows(r.sql());
+            require(rows.exec("SELECT quote(installation_ref),quote(ordinal),"
+                              "quote(CAST(category AS BLOB)),"
+                              "quote(operation_ref),quote(actor_ref),quote(target_ref),"
+                              "quote(subject_ref),quote(utc_ms) "
+                              "FROM subathon_identity_security_audit "
+                              "ORDER BY installation_ref,ordinal"),
+                    "FIXTURE: audit rows");
+            while (rows.next())
+                for (int i = 0; i < 8; ++i)
+                    cells.append(rows.value(i).toString());
+            require(rows.lastError().type() == QSqlError::NoError, "FIXTURE: audit rows end");
+            return cells;
+        };
+        const auto before = stored();
+        QVERIFY(r.client("streamelements-jwt", second + "\n", 1) == "unavailable\n");
+        const auto after = stored();
+        QVERIFY(before.size() > 1 && !before[0].isEmpty());
+        QCOMPARE(after.size(), before.size());
+        // A failure names the place and never shows the value.
+        QVERIFY2(after[0] == before[0], "the credential record changed");
+        for (qsizetype i = 1; i < after.size(); ++i)
+            QVERIFY2(
+                after[i] == before[i],
+                qPrintable(QString("row %1, column %2 changed").arg((i + 7) / 8).arg((i - 1) % 8)));
+        const QString rows = "subathon_identity_security_audit WHERE category";
+        QCOMPARE(r.count(rows + " LIKE 'streamelements_token_%'"), 1);
+        QCOMPARE(r.count(rows + "='streamelements_token_entered' AND actor_ref IS NULL"), 1);
+        QVERIFY(r.effects == std::vector<char>{'O'} && r.consoles->status().replacements == 1 &&
+                r.subscribe());
     }
 };
 int main(int argc, char **argv) {

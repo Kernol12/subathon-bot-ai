@@ -166,7 +166,7 @@ int main(int argc, char **argv) {
                 qCritical("installation.missing");
                 break;
             case Status::invalid_file:
-                qCritical("configuration.invalid");
+                qCritical("configuration.invalid (%s)", result.file_fault.c_str());
                 break;
             case Status::store_refused:
                 qCritical("store.refused");
@@ -233,8 +233,10 @@ int main(int argc, char **argv) {
                         [&consoles] {
                             return consoles ? consoles->token_setup().read() : std::nullopt;
                         },
-                        [&consoles](const auto &session, const auto &request) {
-                            return consoles ? consoles->token_setup().stage(session, request)
+                        [&consoles](const auto &session, const auto &request, const auto &account,
+                                    auto utc_ms) {
+                            return consoles ? consoles->token_setup().stage(session, request,
+                                                                            account, utc_ms)
                                             : program::streamelements_setup::Entry::unavailable;
                         },
                         [&consoles] {

@@ -22,8 +22,9 @@
 //    is complete ends the invocation with nothing stored and nothing written: a read EOF
 //    closes Qt's local socket, so no reply can be written (advisor 1375.4).
 // S5 Write: one writer work: stage_streamelements_jwt(...) on the scope of
-//    streamelements_credential_scope(installation_ref), then COMMIT. With no key handle the
-//    answer is `unavailable` and no work runs.
+//    streamelements_credential_scope(installation_ref), then Options::audit stages the row of
+//    this entry (#1688), then COMMIT. With no key handle or no audit port the answer is
+//    `unavailable` and no work runs. If the row cannot be staged, nothing is stored.
 // S6 Only after an acknowledged COMMIT and normal work completion is the generation sink called
 //    once and then `stored` written. A refusal (among them a prior record that does not
 //    authenticate, which stays stored: CS l.27-30), a rollback, a writer error or an unknown
@@ -90,6 +91,8 @@ struct Options {
     std::string installation_ref;                          // S5
     const CredentialKey *key = nullptr;                    // S5: borrowed; null means no key handle
     int request_deadline_ms = default_request_deadline_ms; // S4
+    // S5: stages the audit row inside the work, after the JWT. It throws when it cannot.
+    std::function<void(const SqliteWorkSession &, bool replaced)> audit = {};
 };
 
 // S1-S7. Construct, use and destroy on the writer's owner thread.
