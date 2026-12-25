@@ -205,7 +205,8 @@ TestCase {
         press("twitchSave")
         look("invalid", card(say, "none", ["invalid"], true))
     }
-    // The whole return address stands there however long it is, and nothing about the link.
+    // The whole return address stands there however long it is. The login stands
+    // in its own line alone, and an attempt's address nowhere.
     function test_Q1_longAddress() {
         const long = "https://timer.example/" + "a".repeat(300)
         enter("ready 7")

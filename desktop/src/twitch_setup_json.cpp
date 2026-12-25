@@ -40,9 +40,14 @@ std::optional<TwitchState> state(const HttpReply &reply) {
     const auto last = object["last_command"], callback = object["callback_address"];
     const auto command = last.toObject();
     const auto number = object["revision"].toString();
-    const TwitchState found{number.toLongLong(),           object["application"].toString(),
-                            callback.toString(),           command["kind"].toString(),
-                            command["state"] == "running", command["refusal"].toString()};
+    const TwitchState found{
+        number.toLongLong(),
+        object["application"].toString(),
+        callback.toString(),
+        command["kind"].toString(),
+        command["state"] == "running",
+        command["refusal"].toString(),
+        {link["state"].toString(), link["reason"].toString(), link["login"].toString()}};
     // A decimal string from 1 on in its only spelling.
     if (found.revision < 1 || QString::number(found.revision) != number ||
         !oneOf(object["application"], {"none", "checking", "ready", "unreadable", "unknown"}) ||
