@@ -184,6 +184,9 @@ std::string encode(const std::vector<RuleDefinition> &rules, const sim::TurnTrac
                                   "condition_unknown", "excluded", "exclusive_group"};
     const auto &selection = turn.selection->selection;
     std::string out = "[";
+    // A text over the limit stays unfinished: it never leaves the server, because `try_rules`
+    // compares the size of the body and answers 503.
+    const auto over = [&] { return out.size() > maximum_body_bytes; };
     for (std::size_t i = 0; i < rules.size(); ++i) {
         const auto &rule = rules[i];
         const auto &[decision, blocker] = selection.decisions[i];
@@ -191,7 +194,7 @@ std::string encode(const std::vector<RuleDefinition> &rules, const sim::TurnTrac
                R"(,"decision":")" + names[std::size_t(decision)] + R"(","blocked_by":)" +
                (blocker ? opaque(rules[*blocker].rule_ref) : "null") + R"(,"actions":[)";
         const bool shown = effects && decision == RuleSelectionDisposition::selected;
-        for (std::size_t j = 0; shown && j < rule.actions.size(); ++j) {
+        for (std::size_t j = 0; shown && j < rule.actions.size() && !over(); ++j) {
             // The trace has the actions by rank, so each is found by its key.
             const auto &action = rule.actions[j];
             const RuleActionKey key{rule.rule_ref, rule.version_ref, action.action_ref,
@@ -200,13 +203,18 @@ std::string encode(const std::vector<RuleDefinition> &rules, const sim::TurnTrac
                 turn.actions, [&](const auto &row) { return row.intent.key == key; });
             out += (j ? "," : "") + encode(*trace);
         }
+        if (over())
+            return out;
         out += "]}";
     }
     out += R"(],"priority_ties":[)";
     for (const auto &tie : selection.priority_ties) {
         out += out.back() == '[' ? "[" : ",[";
-        for (const auto rule : tie.rule_indices)
+        for (const auto rule : tie.rule_indices) {
             out += (out.back() == '[' ? "" : ",") + opaque(rules[rule].rule_ref);
+            if (over())
+                return out;
+        }
         out += ']';
     }
     return out + ']';
