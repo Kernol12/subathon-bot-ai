@@ -408,8 +408,9 @@ class DesktopLoginTests : public QObject {
         const QByteArrayList json{"Content-Type: application/json"};
         for (int status : {403, 503, 400, 404, 413, 302, 201})
             QTest::addRow("%d", status) << status << QByteArray("{}") << json;
-        for (const char *body : {"", "[]", "{ }", "{} ", R"({"ended":true})"})
-            QTest::addRow("body '%s'", body) << 200 << QByteArray(body) << json;
+        for (const QByteArray body : {"", "[]", "{ }", "{} ", "{}\n", R"({"ended":true})"})
+            QTest::addRow("body '%s'", QByteArray(body).replace('\n', "\\n").constData())
+                << 200 << body << json;
         for (const auto &types : {QByteArrayList{}, {"Content-Type: text/plain"}, json + json})
             QTest::addRow("type %s", types.join().data()) << 200 << QByteArray("{}") << types;
     }
@@ -513,6 +514,53 @@ class DesktopLoginTests : public QObject {
             QVERIFY(server.signOutLate);
             std::exchange(server.signOutLate, {})(server.signOutReply(200));
             QVERIFY(!desktop || desktop->login()->labelId().isEmpty());
+        }
+    }
+
+    // Connected again, but the server no longer offers the sign-in: it is asked for nothing, and
+    // an unconfirmed sign-out stays in doubt. G11: one that is on its way still counts.
+    void G10_withdrawn_data() {
+        QTest::addColumn<bool>("unsure");
+        QTest::newRow("idle") << false;
+        QTest::newRow("unsure") << true;
+    }
+    void G10_withdrawn() {
+        QFETCH(bool, unsure);
+        const QString text = unsure ? "login.sign_out_unsure" : "";
+        Session s;
+        s.enter();
+        if (unsure) {
+            s.login.signOut();
+            QVERIFY(s.answer(503));
+        }
+        s.server.replies = {negotiatedEmpty(), TransportFailure{}, negotiatedLogin()};
+        s.connection.transportLost();
+        QCOMPARE(s.connection.state(), ConnectionState::Connected);
+        s.login.signOut();
+        QCOMPARE(s.peer.signOuts, int(unsure));
+        QVERIFY(!s.advertised() && s.stays(text));
+        s.connection.transportLost();
+        s.login.signOut();
+        QVERIFY(s.stays(unsure ? text : "login.sign_out_offline"));
+        s.clock.advance(2s);
+        QVERIFY(s.advertised() && s.stays(text));
+        QCOMPARE(s.peer.signOuts, int(unsure));
+        s.login.signOut();
+        QCOMPARE(s.peer.signOuts, unsure + 1);
+    }
+
+    void G11_withdrawnOnItsWay() {
+        for (int status : {200, 401, 503, 0}) {
+            Session s;
+            QVERIFY(s.leave());
+            s.server.replies = {negotiatedEmpty(), negotiatedLogin()};
+            s.connection.transportLost();
+            QVERIFY(!s.advertised() && s.stays("overlay.running"));
+            QCOMPARE(s.peer.signOutsCancelled, 0);
+            QVERIFY(s.answer(status));
+            QVERIFY(status == 200 || status == 401 ? s.ended("login.unavailable")
+                                                   : s.stays("login.sign_out_unsure"));
+            QCOMPARE(s.peer.signOuts, 1);
         }
     }
 

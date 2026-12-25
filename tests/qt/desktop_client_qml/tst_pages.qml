@@ -43,9 +43,9 @@ TestCase {
     }
 
     function enter(options = {}) {
-        const o = Object.assign({capabilities: everything, timer: "paused", language: "en", darkTheme: false}, options)
+        const o = Object.assign({capabilities: everything, timer: "paused", language: "en", darkTheme: false, files: false}, options)
         now = {}
-        win = orbit.launch(o.capabilities)
+        win = orbit.launch(o.capabilities, o.files)
         verify(!!win && win.visible)
         win.width = 940
         win.height = 600
@@ -287,7 +287,7 @@ TestCase {
 
     // P10. Leaving the page covers a new link and closes an open question; nothing is sent.
     function test_P10_link() {
-        enter()
+        enter({files: true})
         go("Links")
         press("timer-make")
         verify(orbit.linkIssued(1))
@@ -424,7 +424,7 @@ TestCase {
         compare([focused, shown("pageTitle").text], [[], "Timer"])
     }
 
-    // #1664: signing out. Rows U01-U06 are the examples table of its pull request.
+    // #1664: signing out. Rows U01-U07 are the examples table of its pull request.
     readonly property var held: ({timer: "hold", setup: undefined, progress: undefined, services: undefined, links: undefined})
     readonly property var signOutWords: ({
         en: ["Sign out", "You are signed out.",
@@ -480,7 +480,8 @@ TestCase {
 
     // U03. Nothing of the old session is left, and its late answers change nothing.
     function test_U03_wiped() {
-        const all = () => pages.map(page => { go(page); return texts().concat(item("trialBits").text).join("|") })
+        // Of each page what only it shows, then everything and the trial field.
+        const all = () => pages.map(page => { go(page); return [texts(view().contentItem), texts().concat(item("trialBits").text)].map(found => found.join("|")) })
         enter(held)
         const fresh = all()
         cleanup()
@@ -488,7 +489,7 @@ TestCase {
         go("Server")
         item("trialBits").forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_7)
-        verify(all().every((page, i) => page !== fresh[i]), "every page has something to lose")
+        compare(all().map(([own], i) => own !== fresh[i][0]), pages.map(() => true), "every page has something to lose")
         now = {}
         go("Server")
         press("runTrial")
@@ -501,7 +502,7 @@ TestCase {
         signIn()
         compare(shown("pageTitle").text, "Timer")
         compare(all(), fresh)
-        compare(orbit.answerLate(), 6)
+        compare([orbit.commandLate(), orbit.answerLate()], [true, 6])
         settle()
         compare(all(), fresh)
     }
@@ -510,7 +511,7 @@ TestCase {
     function test_U04_U05_links_data() { return [{tag: "U04 link"}, {tag: "U05 question"}] }
     function test_U04_U05_links(row) {
         const link = row.tag === "U04 link", panel = () => ["asked", "action", "revision"].map(name => item("overlayPanel")[name])
-        enter({links: link ? "none" : "active 4"})
+        enter({links: link ? "none" : "active 4", files: true})
         go("Links")
         press(link ? "timer-make" : "timer-revoke")
         if (link) {
@@ -562,5 +563,39 @@ TestCase {
         orbit.nextAttempt()
         says(offline ? "" : unsure)
         compare(orbit.signOuts(), offline ? 0 : 1)
+    }
+
+    // U07. While a connected server does not offer the sign-in, the button and its text are away and
+    // the focus goes to the entry of the open page. The doubt comes back with the button.
+    function test_U07_withdrawn_data() { return [{tag: "idle"}, {tag: "unsure"}, {tag: "running"}] }
+    function test_U07_withdrawn(row) {
+        const sent = row.tag === "idle" ? 0 : 1
+        const again = capabilities => {
+            orbit.loseServer()
+            settle()
+            shown("signOut")
+            orbit.serve(capabilities)
+            orbit.nextAttempt()
+            settle()
+        }
+        const away = () => [hidden("signOut", "signOutMessage"), win.activeFocusItem?.objectName, shown("pageTitle").text, orbit.signOuts()]
+        enter()
+        go("Milestones")
+        tabTo("signOut")
+        if (sent)
+            press("signOut")
+        if (row.tag === "unsure")
+            verify(orbit.signOutReply(503))
+        again(everything.filter(id => id !== "api.login.v1"))
+        compare(away(), [true, "menuMilestones", "Milestones", sent])
+        if (row.tag === "running") {
+            verify(orbit.signOutReply(503), "still on its way")
+            settle()
+            compare(away(), [true, "menuMilestones", "Milestones", sent])
+        }
+        again(everything)
+        compare(hidden("signOutMessage") ? "" : item("signOutMessage").text, sent ? signOutWords.en[2] : "")
+        press("signOut")
+        compare(orbit.signOuts(), sent + 1)
     }
 }

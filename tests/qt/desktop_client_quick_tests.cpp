@@ -174,6 +174,7 @@ class MilestoneScenario : public QObject {
         TransportResult timerReply = test::paused();
         bool timerHeld = false;
         TimerTransport::Completion timerRead, timerWrite, timerLate;
+        bool commandLate = false; // timerLate is a command, not a read
         int timerReads = 0;
         QList<std::pair<Kind, QByteArray>> writes;
         void request(Kind kind, const QByteArray &, const QByteArray &body,
@@ -189,7 +190,8 @@ class MilestoneScenario : public QObject {
             }
         }
         void cancel() override {
-            timerLate = timerWrite ? timerWrite : timerRead;
+            commandLate = bool(timerWrite);
+            timerLate = commandLate ? timerWrite : timerRead;
             timerRead = timerWrite = {};
         }
     };
@@ -310,14 +312,17 @@ class OrbitScenario final : public MilestoneScenario {
     Q_PROPERTY(bool codeMaskedOnPost MEMBER codeMaskedOnPost_)
 
   public:
-    Q_INVOKABLE QObject *launch(const QStringList &capabilities) {
+    // With `files` the window keeps its preferences in a fresh profile, for linkTraces.
+    Q_INVOKABLE QObject *launch(const QStringList &capabilities, bool files = false) {
         codeField_ = nullptr;
         shell = std::make_unique<Shell>();
+        profile = files ? std::make_unique<QTemporaryDir>() : nullptr;
         serve(capabilities);
         script("login", 200);
         script("owner-setup", 200);
         wire().onPost = [this] { observePost(); };
-        if (!shell->desktop.loadShell(shell->engine))
+        if (!shell->desktop.loadShell(shell->engine,
+                                      files ? profile->filePath("preferences.ini") : QString()))
             return nullptr;
         QQmlEngine::setObjectOwnership(window(), QQmlEngine::CppOwnership);
         return window();
@@ -541,6 +546,8 @@ class OrbitScenario final : public MilestoneScenario {
     }
     // Every text property, name and file of the window that holds the link's 64 characters.
     Q_INVOKABLE QStringList linkTraces() const {
+        if (!profile || !QFileInfo::exists(profile->filePath("preferences.ini")))
+            return {"no preferences file"};
         const QString secret(64, '1');
         QStringList found;
         QFile file(profile->filePath("preferences.ini"));
@@ -579,6 +586,7 @@ class OrbitScenario final : public MilestoneScenario {
                     : peer.timerReads + peer.get.sent + reads() + peer.reads +
                           int(peer.linkCalls.size());
     }
+    Q_INVOKABLE bool commandLate() const { return shell->server.commandLate; }
     // Answers the last request that each route cancelled, and counts them.
     Q_INVOKABLE int answerLate() {
         int found = 0;
