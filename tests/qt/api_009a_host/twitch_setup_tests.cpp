@@ -4,7 +4,8 @@
 // shared by include. Its four hooks are defined here, and its main() starts the H rows below.
 // H20 to H24 and H32 to H40 are the start and the completion of the link (#1657). H41 to H54 are
 // the StreamElements token (#1652, http-api-streamelements-setup-v1). H55 to H62 are commands
-// whose write is refused or whose outcome is unknown (#1694, http-api-v1 §5).
+// whose write is refused or whose outcome is unknown (#1694, http-api-v1 §5). H63 to H75 are the
+// audit rows of the StreamElements token (#1688).
 #include "provider_status_tests.cpp"
 
 #include "program/writer_profile.hpp"
@@ -42,8 +43,10 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
     };
     using Entry = pg::streamelements_setup::Entry;
     d.streamelements.read = [&made] { return made ? made->token_setup().read() : std::nullopt; };
-    d.streamelements.stage = [&made](const auto &session, const auto &request) {
-        return made ? made->token_setup().stage(session, request) : Entry::unavailable;
+    d.streamelements.stage = [&made](const auto &session, const auto &request, const auto &account,
+                                     auto utc_ms) {
+        return made ? made->token_setup().stage(session, request, account, utc_ms)
+                    : Entry::unavailable;
     };
     d.streamelements.stored = [&made] { made->token_setup().stored(); };
     r.program = std::make_unique<pg::Program>(static_cast<ReferenceClockSampler &>(r), r.entropy,
@@ -99,6 +102,60 @@ struct FixedClock final : CurrentSessionClock {
     explicit FixedClock(qint64 at) : now(at) {}
     SessionClockResolution sample_current() override { return SessionClockSample{now}; }
 };
+
+// Gives the time once, as to the session check of a unit, and then has none.
+struct OnceClock final : CurrentSessionClock {
+    std::optional<SessionClockSample> now;
+    explicit OnceClock(qint64 at) : now(SessionClockSample{at}) {}
+    SessionClockResolution sample_current() override {
+        if (const auto sample = std::exchange(now, {}))
+            return *sample;
+        return SessionSourceUnavailable{};
+    }
+};
+
+// The rows of the StreamElements token in the security audit (#1688), and one that is expected:
+// its category, its account (none for the console) and the readings around its command.
+auto seRows(AssemblyRig &r) {
+    return r.image("subathon_identity_security_audit WHERE category LIKE 'streamelements_token_%' "
+                   "ORDER BY ordinal");
+}
+struct Entered {
+    QString category;
+    QVariant account;
+    qint64 from, to;
+};
+const QString entered = "streamelements_token_entered", replaced = "streamelements_token_replaced";
+// Compares every column of every row; empty if all are exact. It names a wrong column and never
+// shows its value. All other rows were written before, or have the last ordinal.
+QString seAudit(AssemblyRig &r, const std::vector<Entered> &expected) {
+    const auto rows = seRows(r);
+    if (rows.size() != qsizetype(expected.size()))
+        return QString("%1 rows, expected %2").arg(rows.size()).arg(expected.size());
+    auto ordinal = r.count("subathon_identity_security_audit WHERE ordinal<9223372036854775807 AND "
+                           "category NOT LIKE 'streamelements_token_%'");
+    static const QRegularExpression form("^[0-9a-f]{64}$");
+    QSet<QByteArray> references;
+    for (qsizetype i = 0; i < rows.size(); ++i) {
+        const auto &row = rows[i];
+        const auto &[category, account, from, to] = expected[std::size_t(i)];
+        const auto reference = row.at(3).toByteArray();
+        references.insert(reference);
+        const bool good[]{row.at(0) == QByteArray("I"),
+                          row.at(1) == ++ordinal,
+                          row.at(2) == category,
+                          references.size() == i + 1 && reference.size() == 64 &&
+                              form.match(reference).hasMatch(),
+                          account.isNull() ? row.at(4).isNull() : row.at(4) == account,
+                          row.at(5) == QByteArray("streamelements"),
+                          row.at(6).isNull(),
+                          from <= row.at(7).toLongLong() && row.at(7).toLongLong() <= to};
+        if (const auto wrong = std::ranges::find(good, false); wrong != std::end(good))
+            return QString("row %1, column %2").arg(i + 1).arg(wrong - good);
+    }
+    return {};
+}
+qint64 utc_now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 // Holds one Twitch request until it is opened. Shared with the authorization thread.
 struct Gate {
@@ -361,10 +418,11 @@ struct SetupRig : Consoles {
         const auto in = [&](const std::string &text) {
             return text.find(value) != std::string::npos;
         };
-        for (const auto &row : audited())
-            for (const auto &cell : row)
-                if (in(cell.toByteArray().toStdString()))
-                    return true;
+        for (const auto &rows : {audited(), seRows(*this)})
+            for (const auto &row : rows)
+                for (const auto &cell : row)
+                    if (in(cell.toByteArray().toStdString()))
+                        return true;
         return std::ranges::any_of(replies, in) || std::ranges::any_of(messages(), in);
     }
     // The StreamElements state read's body; empty unless it is an exact 200 reply.
@@ -435,6 +493,51 @@ struct SetupRig : Consoles {
                !disclosed("app-1") && !disclosed("privatecb");
     }
     bool seClean() { return clean() && !disclosed(seA) && !disclosed(seB) && !disclosed(jwt); }
+};
+
+// Enters tokens and keeps the rows that the audit must then have (#1688).
+struct AuditRig : SetupRig {
+    std::vector<Entered> rows;
+    bool empty = true; // no token was stored before
+    const QByteArray owner = owner_account();
+    explicit AuditRig(bool twitch = true) : SetupRig(twitch) { require(listen(), "listen"); }
+    // Runs a command that must store a token, of `account` or at the console.
+    template <class Command> bool entry(const QVariant &account, Command command) {
+        const auto from = utc_now();
+        const bool done = command();
+        rows.push_back(
+            {std::exchange(empty, false) ? entered : replaced, account, from, utc_now()});
+        return done;
+    }
+    bool put(const std::string &value) {
+        return entry(owner, [&] { return seStored(value); });
+    }
+    bool console() {
+        return entry({}, [&] { return client("streamelements-jwt", jwt + "\n") == "stored\n"; });
+    }
+    QString audit() { return seAudit(*this, rows); }
+    // One POST in a unit of its own with another clock. Its session signed in at 1000000.
+    se1652::Entry unit(CurrentSessionClock &clock, const std::string &value, bool commit = true) {
+        const std::string own(64, 'c');
+        if (!count("subathon_account_sessions WHERE authenticated_utc_ms=1000000"))
+            session(own, owner, 1000000);
+        se1652::Request request;
+        request.expected_revision = seRevision().toULongLong();
+        request.token_size = value.size();
+        std::ranges::copy(value, request.token.begin());
+        const auto digest = std::get<AccountSessionDigest>(prepare_account_session(own));
+        se1652::Outcome out;
+        const auto work =
+            commit ? account_sessions_fixture::run : account_sessions_fixture::outcome;
+        work(*writer, [&](SqliteWorkContext c) -> QVariant {
+            auto s = c.begin();
+            out = se1652::enter(true, s, {"I", digest}, clock, consoles->token_setup(), request);
+            commit ? s.commit() : s.rollback();
+            return 1;
+        });
+        require(out.access == pg::milestone::Access::permit, "FIXTURE: the owner's session");
+        return out.entry;
+    }
 };
 
 class TwitchSetup final : public QObject {
@@ -1535,11 +1638,16 @@ class TwitchSetup final : public QObject {
         for (const auto &row : r.audited())
             for (const auto &cell : row)
                 audit.push_back(cell.toByteArray().toStdString());
+        std::vector<std::string> entries;
+        for (const auto &row : seRows(r))
+            for (const auto &cell : row)
+                entries.push_back(cell.toByteArray().toStdString());
         QVERIFY(in(r.replies, "unreadable"));
         QVERIFY(in(messages(), "control-log-line"));
         QVERIFY(in(audit, r.owner_account().toStdString()));
+        QVERIFY(in(entries, r.owner_account().toStdString()));
         for (const auto &value : {r.seA, r.seB, r.jwt, refused, spaced, over})
-            for (const auto &texts : {r.replies, messages(), audit})
+            for (const auto &texts : {r.replies, messages(), audit, entries})
                 QVERIFY(!in(texts, value));
         QVERIFY(r.seClean());
     }
@@ -1765,6 +1873,230 @@ class TwitchSetup final : public QObject {
         QVERIFY(queue.drain());
         QCOMPARE(r.seState(), SetupRig::seExpected(before, "none"));
         QVERIFY(r.stored().isEmpty());
+    }
+
+    // --- #1688, the audit rows of the token
+    void H63() {
+        AuditRig r;
+        QVERIFY(r.put(r.seA) && r.put(r.seB) && r.put(r.seB));
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.audited().isEmpty() && r.seClean());
+    }
+    // The time is the one of the unit's clock, and without a time nothing is stored.
+    void H64() {
+        AuditRig r;
+        FixedClock clock{1299999};
+        QVERIFY(r.unit(clock, r.seA) == se1652::Entry::staged);
+        r.rows = {{entered, r.owner, 1299999, 1299999}};
+        QCOMPARE(r.audit(), "");
+        const auto before = r.seRevision();
+        OnceClock once{1299999};
+        QVERIFY(r.unit(once, r.seB) == se1652::Entry::unavailable);
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.opens(r.seA));
+        QCOMPARE(r.seRevision(), before);
+    }
+    void H65() {
+        AuditRig r;
+        QVERIFY(r.console() && r.put(r.seA) && r.console());
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.seClean());
+    }
+    void H66() {
+        AuditRig r;
+        const auto stale = r.seRevision();
+        QVERIFY(r.put(r.seA));
+        const auto now = r.seRevision();
+        const std::string other(64, 'b'), old(64, 'c'), unknown(64, 'd');
+        r.sql_unit("INSERT INTO main.subathon_accounts VALUES(X'49',X'42',1,X'43',X'4b')");
+        r.session(other, "B", utc_now());
+        r.session(old, r.owner, utc_now() - 300001);
+        QVERIFY(r.seEnter(now, r.seB, unknown) == unauthorized);
+        QVERIFY(r.seEnter(now, r.seB, other) == forbidden);
+        QVERIFY(r.seEnter(now, r.seB, old) == sign_in_again);
+        QVERIFY(r.seEnter(stale, r.seB) == conflict);
+        QVERIFY(r.sePost("{\"token\":\"" + r.seB + '"') == broken_json);
+        QVERIFY(r.seEnter(now, std::string(2049, 'k')).starts_with("HTTP/1.1 413 "));
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.opens(r.seA) && r.seClean());
+    }
+    void H67() {
+        AuditRig r;
+        FixedClock clock{1000000};
+        QVERIFY(r.unit(clock, r.seA, false) == se1652::Entry::staged);
+        QVERIFY(r.stored().isEmpty());
+        QCOMPARE(r.audit(), "");
+        clock.now = 1000001;
+        QVERIFY(r.unit(clock, r.seB) == se1652::Entry::staged);
+        QVERIFY(r.opens(r.seB));
+        r.rows = {{entered, r.owner, 1000001, 1000001}};
+        QCOMPARE(r.audit(), "");
+    }
+    // No ordinal is left, so the row cannot be staged and the token is not stored.
+    void H68() {
+        AuditRig r;
+        QVERIFY(r.put(r.seA));
+        r.sql_unit("INSERT INTO main.subathon_identity_security_audit VALUES"
+                   "(X'49',9223372036854775807,'synthetic',X'01',NULL,NULL,NULL,0)");
+        const auto before = r.seRevision();
+        QVERIFY(r.seEnter(before, r.seB) == unavailable);
+        QVERIFY(r.opens(r.seA));
+        QCOMPARE(r.seRevision(), before);
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.seClean());
+    }
+    void H69() {
+        AuditRig r(false);
+        const auto text = r.seText(r.seRevision(), r.seA);
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        QCOMPARE(r.ending(text, &r.replies), refused_at_once);
+        QVERIFY(queue.drain());
+        QVERIFY(r.stored().isEmpty());
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.entry(r.owner, [&] { return r.ask(text).starts_with("HTTP/1.1 200 "); }));
+        QVERIFY(r.opens(r.seA));
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.seClean());
+    }
+    // The lost acknowledgement of the commit also stops the writer.
+    void H70() {
+        AuditRig r(false);
+        const auto before = r.seRevision();
+        r.lose_next_commit();
+        QVERIFY(r.entry(r.owner, [&] {
+            return r.ending(r.seText(before, r.seA), &r.replies) == closed_at_once;
+        }));
+        const auto stored = r.stored();
+        QCOMPARE(stored.size(), 1);
+        QCOMPARE(r.audit(), "");
+        QCOMPARE(r.ending(r.seText(SetupRig::next(before), r.seB), &r.replies), refused_at_once);
+        QVERIFY(r.stored() == stored);
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.seClean());
+    }
+    // The console has no revision, so its repeated command counts again.
+    void H71() {
+        AuditRig r;
+        const auto before = r.seRevision();
+        QVERIFY(r.put(r.seA));
+        QVERIFY(r.seEnter(before, r.seA) == conflict);
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.console() && r.console());
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.seClean());
+    }
+    void H72() {
+        AuditRig r;
+        QVERIFY(r.put(r.seA));
+        r.damage();
+        const auto damaged = r.stored();
+        QVERIFY(r.seEnter(r.seRevision(), r.seB) == conflict);
+        QVERIFY(r.stored() == damaged);
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.seClean());
+    }
+    // A token from before this record existed: no row is invented for it.
+    void H73() {
+        AuditRig r;
+        const auto key = std::get<CredentialKey>(
+            credential_test_support::provision_path(QFile::encodeName(r.keys.filePath("key"))));
+        account_sessions_fixture::run(*r.writer, [&](SqliteWorkContext c) -> QVariant {
+            auto s = c.begin();
+            const auto put = CredentialRepository(s, key).stage_put(
+                {"I", ConnectorProvider::streamelements, "streamelements", InstallationSubject{},
+                 "astro-jwt"},
+                {reinterpret_cast<const unsigned char *>(r.seA.data()), r.seA.size()});
+            require(std::holds_alternative<CredentialStaged>(put), "FIXTURE: token without a row");
+            s.commit();
+            return 1;
+        });
+        r.empty = false;
+        QVERIFY(r.restart());
+        for (int i = 0; i < 2; ++i)
+            QCOMPARE(r.seState()["token"].toString(), "stored");
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.put(r.seB));
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.restart());
+        QCOMPARE(r.audit(), "");
+        QVERIFY(r.opens(r.seB) && r.seClean());
+    }
+    // The shipped server.
+    void H74() {
+        AssemblyRig r;
+        r.configure();
+        QVERIFY(r.boot() && r.libraryOwner() && r.signIn());
+        const auto owner = r.value("SELECT account_ref FROM subathon_accounts");
+        const std::string value(24, 'j');
+        QTemporaryDir keys{QStringLiteral(API_009A_KEY_PARENT "/keys-XXXXXX")};
+        const auto key = keys.filePath("key");
+        credential_test_support::KeyFixture::write(QFile::encodeName(key));
+        QByteArray log;
+        const auto stop = [&] {
+            r.closeReader();
+            const bool stopped = r.shutdown();
+            log += r.diagnostics + r.server.process.readAllStandardError();
+            return stopped;
+        };
+        const auto reboot = [&] {
+            return stop() && r.boot(true, key, [&] {
+                return r.diagnostics.contains("listening 127.0.0.1:") &&
+                       QFileInfo::exists(QDir(r.run).filePath("streamelements.sock"));
+            });
+        };
+        const auto shown = [&] {
+            const auto reply = r.wire(request("GET", se_state_path, r.auth()));
+            return QJsonDocument::fromJson(bytes_of(payload(reply))).object();
+        };
+        QVERIFY(reboot());
+        QTRY_COMPARE(shown()["token"].toString(), "none");
+        const auto revision = shown()["revision"].toString();
+        const auto body =
+            body_of({{"expected_revision", revision}, {"token", QString::fromStdString(value)}});
+        const auto from = utc_now();
+        QVERIFY(r.wire(SetupRig::post_json(se_enter_path, body, r.auth())).bytes ==
+                SetupRig::accepted(SetupRig::next(revision)));
+        const std::vector<Entered> rows{{entered, owner, from, utc_now()}};
+        QCOMPARE(seAudit(r, rows), "");
+        QVERIFY(reboot());
+        QTRY_COMPARE(shown()["token"].toString(), "stored");
+        QCOMPARE(seAudit(r, rows), "");
+        QVERIFY(stop());
+        QVERIFY(log.contains("listening 127.0.0.1:") && !log.contains(bytes_of(value)));
+    }
+    // The other readers of the table pass over the new rows.
+    void H75() {
+        AuditRig r;
+        const auto links = [&] {
+            return r.wire(request("GET", "/api/v1/overlay-links", r.auth())).bytes;
+        };
+        constexpr auto issue =
+            R"({"overlay":"timer","operation_id":"0a01","expected_revision":"0"})"sv;
+        QVERIFY(r.wire(SetupRig::post_json("/api/v1/overlay-links/issue", issue, r.auth()))
+                    .bytes.starts_with("HTTP/1.1 200 "));
+        const auto link = links();
+        QVERIFY(link.starts_with("HTTP/1.1 200 ") &&
+                link.find(R"("overlay":"timer","state":"active")") != std::string::npos);
+        const auto setup = [&] {
+            const auto digest = std::get<AccountSessionDigest>(prepare_account_session(r.token));
+            FixedClock clock{utc_now()};
+            auto result = OwnerSetup::unavailable;
+            account_sessions_fixture::run(*r.writer, [&](SqliteWorkContext c) -> QVariant {
+                auto s = c.begin();
+                result = provision_owner_permissions(s, {"I", digest}, {}, clock,
+                                                     *r.program->configuration(), "synthetic", 1);
+                s.commit();
+                return 1;
+            });
+            return result;
+        };
+        QVERIFY(setup() == OwnerSetup::already_provisioned);
+        QVERIFY(r.put(r.seA) && r.console());
+        QCOMPARE(r.audit(), "");
+        QVERIFY(links() == link);
+        QVERIFY(setup() == OwnerSetup::already_provisioned);
+        QVERIFY(r.seClean());
     }
 };
 } // namespace

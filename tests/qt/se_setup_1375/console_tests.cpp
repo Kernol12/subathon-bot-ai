@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1375: rows K01-K18 of the StreamElements JWT console, one function per row (case table in
-// the PR body). Expected values come from the contract rows S1-S9 in
+// #1375: rows K01-K18, and #1688: rows K19-K21, of the StreamElements JWT console, one function per
+// row (case table in the PR body). Expected values come from the contract rows S1-S9 in
 // server/src/streamelements_console.hpp, docs/contracts/server-credential-storage-v1.md (CS)
 // and the rulings 1375.2 and 374.2, never from the code. Synthetic values only.
 #include "support.hpp"
@@ -262,6 +262,7 @@ class SeSetup1375 : public QObject {
         const auto jwt_line = line(unknown ? jwt2 : QByteArray(4000, 'a'));
         QCOMPARE(exchange(r.socket, request(jwt_line)), unavailable);
         QCOMPARE(r.sink_calls, 0);
+        QCOMPARE(r.audits.size(), unknown ? 1 : 0); // a failed write never reaches the port
         if (unknown)
             return; // the writer is closed after an unknown outcome
         const auto got = r.load();
@@ -306,6 +307,7 @@ class SeSetup1375 : public QObject {
         QCOMPARE(got.kind, missing);
         QCOMPARE(got.value, QByteArray());
         QCOMPARE(r.sink_calls, 0);
+        QCOMPARE(r.audits.size(), 0);
     }
     // K15 (S1; IE C1): the socket folder must have no group or other access.
     void K15_folder_access() {
@@ -381,6 +383,41 @@ class SeSetup1375 : public QObject {
         QCOMPARE(run.out, unavailable);
         QCOMPARE(run.status, 1);
         QVERIFY(!listener.waitForNewConnection(100));
+    }
+    // K19 (S5): the audit port runs once in each unit, after the write and before the commit.
+    void K19_audit_in_the_unit() {
+        Rig r(migrated);
+        QCOMPARE(exchange(r.socket, request(line(jwt))), stored);
+        QCOMPARE(r.audits.size(), 1);
+        QCOMPARE(r.audits.at(0).first, false);
+        QVERIFY(r.audits.at(0).second == r.rows().at(0).second);
+        QCOMPARE(exchange(r.socket, request(line(jwt2))), stored);
+        QCOMPARE(r.audits.size(), 2);
+        QCOMPARE(r.audits.at(1).first, true);
+        QVERIFY(r.audits.at(1).second == r.rows().at(0).second);
+    }
+    // K20 (S5, S6): the row cannot be staged, so the token is not stored either.
+    void K20_audit_throws() {
+        Rig r(migrated);
+        r.seed(jwt);
+        const auto before = r.rows();
+        r.on_audit = [] { throw std::runtime_error("synthetic"); };
+        QCOMPARE(exchange(r.socket, request(line(jwt2))), unavailable);
+        QCOMPARE(r.sink_calls, 0);
+        QVERIFY(r.rows() == before);
+        r.on_audit = {};
+        QCOMPARE(exchange(r.socket, request(line(jwt2))), stored);
+        QCOMPARE(r.sink_calls, 1);
+        QCOMPARE(r.load().value, jwt2);
+        QCOMPARE(r.audits.size(), 2);
+        QVERIFY(r.audits.at(0).first && r.audits.at(1).first);
+    }
+    // K21 (S5): no audit port.
+    void K21_no_audit_port() {
+        Rig r(migrated, {.pass_audit = false});
+        QCOMPARE(exchange(r.socket, request(line(jwt))), unavailable);
+        QCOMPARE(r.load().kind, missing);
+        QCOMPARE(r.sink_calls, 0);
     }
 };
 

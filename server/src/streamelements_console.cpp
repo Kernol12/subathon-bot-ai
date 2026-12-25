@@ -199,22 +199,25 @@ struct Console::Impl {
         inv->jwt = *jwt;
         write(inv);
     }
-    // S5: one writer work stages the JWT under the invocation's ConsoleOperator and commits.
+    // S5: one writer work stages the JWT under the invocation's ConsoleOperator and its audit row,
+    // and commits.
     void write(const Live &inv) {
-        if (!options.key)
+        if (!options.key || !options.audit)
             return finish(inv, unavailable_line);
         inv->writing = true;
         inv->deadline.stop();
         const CredentialKey &key = *options.key;
-        auto work = [inv, &key, installation = options.installation_ref](
-                        SqliteWorkContext context) -> QVariant {
+        auto work = [inv, &key, installation = options.installation_ref,
+                     audit = options.audit](SqliteWorkContext context) -> QVariant {
             const auto session = context.begin();
             const CredentialRepository repository(session, key);
-            if (!std::holds_alternative<CredentialStaged>(
-                    stage_streamelements_jwt(inv->op, repository, installation, inv->jwt))) {
+            const auto put = stage_streamelements_jwt(inv->op, repository, installation, inv->jwt);
+            const auto *staged = std::get_if<CredentialStaged>(&put);
+            if (!staged) {
                 session.rollback();
                 return {};
             }
+            audit(session, staged->replaced);
             session.commit();
             return true;
         };
