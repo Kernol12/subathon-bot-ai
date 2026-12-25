@@ -19,10 +19,10 @@ TestCase {
     readonly property var everything: ["api.login.v1", "api.timer-lifecycle.v1", "api.milestone-progress.v1",
         "api.provider-status.v1", "api.setup-status.v1", "api.setup-trial.v1"]
     readonly property var known: ["connected", "setup_required"]
-    readonly property var dark: ({page: "#1c1b1e", panel: "#232226", input: "#19181b", dial: "#1c1b1e", track: "#55545b",
+    readonly property var dark: ({page: "#1c1b1e", panel: "#232226", input: "#19181b", dial: "#232226", track: "#55545b",
                                   accent: "#52bfe0", good: "#74d1a0", alert: "#ff9f9f", warn: "#e8ba6c",
                                   cyan: "#22aad0", cyanDim: "#123d47", purpleDim: "#3f2142"})
-    readonly property var light: ({page: "#e9e9eb", panel: "#f7f7f8", input: "#ffffff", dial: "#e9e9eb", track: "#b4b6bc",
+    readonly property var light: ({page: "#e9e9eb", panel: "#f7f7f8", input: "#ffffff", dial: "#f7f7f8", track: "#b4b6bc",
                                    accent: "#0b6685", ink: "#1c1b1f", soft: "#50505a", good: "#176543", alert: "#ab2329", warn: "#7a4d00",
                                    cyan: "#0c86aa", cyanDim: "#cfeaf2", purpleDim: "#ecd6ee"})
     readonly property var pages: ["Timer", "Milestones", "Connections", "Server"]
@@ -278,7 +278,11 @@ TestCase {
 
     // Every page is centred beside the menu and at most 941 wide, nothing on top of another.
     function verifyLayout() {
-        layPage("Timer", "timerPanel")
+        layPage("Timer", "timerPage")
+        const panel = at(item("timerPanel")), own = at(card(item("timerPanel"))), beside = item("timerBeside")
+        fuzzyCompare(panel.x + panel.right, own.x + own.right, 1, win.width + ": the dial in the middle of its card")
+        for (const part of [beside].concat(labels(beside)))
+            verify(at(part).x >= own.right, win.width + ": beside the dial's card")
         layPage("Milestones", "milestonePanel")
         layPage("Connections", "connectionSummary", "providerPanel")
         layPage("Server", "message", "guidedSetup")
@@ -391,7 +395,7 @@ TestCase {
 
     // B. The ring says what the server's timer says, and nothing before that.
     function test_B_timer_data() {
-        const main = "Main countdown", grace = "Grace period"
+        const main = "Time left", grace = "Grace period"
         return [
             {tag: "first-read", timer: "hold", status: "", phase: "", time: [], reasons: [], enabled: []},
             {tag: "ready", timer: "ready", status: "Ready", phase: "", time: [], reasons: [], enabled: ["timerStart"]},
@@ -417,10 +421,12 @@ TestCase {
         compare(status.text, row.status)
         compare(time.visible, row.time.length > 0)
         verify(!time.visible || row.time.includes(time.text), time.text)
-        for (const phase of ["Main countdown", "Grace period"])
+        for (const phase of ["Time left", "Grace period"])
             compare(words.includes(phase), phase === row.phase, phase)
         compare(words.filter(text => ["Manual pause", "Stream offline", "Scheduled pause"].includes(text)), row.reasons)
         compare(usable(), row.enabled)
+        compare(texts(item("timerBeside")), ["Next milestone", "50%", "1500 of 2000 points, 500 to go",
+                                             "Connections", "Twitch", "Connected", "StreamElements", "Setup required"])
         const dial = shown("timerDial")
         verify(dial.Accessible.ignored && !dial.enabled, "decoration")
         scrollTo(dial)
@@ -451,7 +457,7 @@ TestCase {
         const within = (hue, low, high) => hue >= low && hue <= high
         tryVerify(() => within(ring(140).hslHue, 0.50, 0.57), 5000, "cyan near the start")
         verify(within(ring(400).hslHue, 0.79, 0.85), "purple near the end: " + ring(400).hslHue)
-        compare(String(ring(90)), light.page, "open at the bottom")
+        compare(String(ring(90)), light.panel, "open at the bottom")
         const first = time.text, print = orbit.ringPrint(dial, face)
         paints.target = dial
         paints.clear()
@@ -842,6 +848,9 @@ TestCase {
         orbit.nextAttempt()
         settle()
         verify(everywhere().includes("Connected"))
+        go("Connections")
+        verify(services().includes("Connected"), "on Connections")
+        go("Timer")
         compare(usable(), [], "no write before a valid read")
         orbit.timer("running")
         settle()
@@ -1246,5 +1255,173 @@ TestCase {
         settle()
         verify(kept && command.activeFocus, "only the key moved the focus")
         inWindow(command, "after the release")
+    }
+
+    // O. #1665: beside the dial stand the next milestone and the two services, from the same reads as
+    // their pages. A missing value is never an old one.
+    function beside() { return ["nextMilestone", "timerServices"].map(name => texts(shown(name))) }
+
+    function test_O1_next_data() {
+        const unknown = (tag, progress) => ({tag, progress, en: ["Unknown"], de: ["Unbekannt"]})
+        return [
+            {tag: "before-first", progress: 1, place: 0.25, en: ["25%", "250 of 1000 points, 750 to go"], de: ["25%", "250 von 1000 Punkten, noch 750"]},
+            {tag: "between", progress: 2, place: 0.5, en: ["50%", "1500 of 2000 points, 500 to go"], de: ["50%", "1500 von 2000 Punkten, noch 500"]},
+            {tag: "all-completed", progress: 3, en: ["All targets completed"], de: ["Alle Ziele erreicht"]},
+            {tag: "deficit", progress: 4, place: 0, en: ["0%", "800 of 2000 points, 1200 to go"], de: ["0%", "800 von 2000 Punkten, noch 1200"]},
+            {tag: "empty", progress: 5, en: ["No targets"], de: ["Keine Ziele"]},
+            unknown("loading", null), unknown("denied", 403), unknown("invalid", 400), unknown("unavailable", 503)
+        ]
+    }
+
+    function test_O1_next(row) {
+        enter({progress: row.progress})
+        for (const [language, heading] of [["en", "Next milestone"], ["de", "Nächster Meilenstein"]]) {
+            choose(language, false)
+            compare(texts(shown("nextMilestone")), [heading].concat(row[language]))
+            const bar = item("nextBar")
+            compare(bar.visible, row.place !== undefined, "bar")
+            if (bar.visible)
+                fuzzyCompare(bar.position, row.place, 0.000001)
+        }
+        frame("next-" + row.tag, null)
+    }
+
+    function test_O2_services_data() { return test_H_services_data().filter(row => row.tag !== "absent") }
+
+    function test_O2_services(row) {
+        const german = {"Connected": "Verbunden", "Connecting": "Verbindung wird hergestellt", "Disconnected": "Nicht verbunden",
+                        "Setup required": "Einrichtung erforderlich", "Unknown": "Unbekannt"}
+        const health = row.notice ? ["Unknown", "Unknown"] : row.health
+        enter({services: row.services})
+        for (const [language, heading, words] of [["en", "Connections", health], ["de", "Verbindungen", health.map(word => german[word])]]) {
+            choose(language, false)
+            const part = shown("timerServices")
+            compare(texts(part), [heading, "Twitch", words[0], "StreamElements", words[1]])
+            const good = labels(part).filter(label => String(label.color) === light.good).map(label => label.text)
+            compare(good, words.filter((word, i) => health[i] === "Connected"), "good only when connected")
+            compare(orbit.pixels(part, light.good) > 0, good.length > 0)
+        }
+        frame("beside-" + row.tag, null)
+        const lines = beside()[1].slice(1)
+        go("Connections")
+        compare(services().slice(1), row.notice ? [] : lines, "the same words on Connections")
+    }
+
+    // O3. A card that the server has nothing for leaves no gap.
+    function test_O3_offers_data() {
+        const [milestones, providers] = ["api.milestone-progress.v1", "api.provider-status.v1"]
+        return [{tag: "no-milestones", capabilities: without(milestones), gone: ["nextMilestone"], left: "timerServices"},
+                {tag: "no-providers", capabilities: without(providers), gone: ["timerServices"], left: "nextMilestone"},
+                {tag: "neither", capabilities: without(milestones, providers), gone: ["nextMilestone", "timerServices"], left: ""}]
+    }
+
+    function test_O3_offers(row) {
+        enter({capabilities: row.capabilities})
+        const own = at(card(shown("timerPanel"))), dial = at(shown("timerDial"))
+        verify(hidden(...row.gone))
+        if (row.left)
+            compare(at(shown(row.left)).y, own.y, "level with the dial's card")
+        else
+            compare(own.right - own.x, 676, "the whole width")
+        fuzzyCompare(dial.x + dial.right, own.x + own.right, 1, "the dial in the middle")
+    }
+
+    function test_O4_caption_data() { return [{tag: "paused", caption: "Restzeit"}, {tag: "finished", caption: "Nachfrist"}] }
+
+    function test_O4_caption(row) {
+        enter({timer: row.tag, language: "de"})
+        const words = texts(item("timerPanel"))
+        compare(words.filter(text => ["Restzeit", "Hauptzeit", "Nachfrist"].includes(text)), [row.caption])
+    }
+
+    // O5. A refused read takes its own card's value at once, and only that.
+    function test_O5_refused() {
+        enter()
+        const next = ["Next milestone", "50%", "1500 of 2000 points, 500 to go"]
+        const facts = (twitch, elements) => ["Connections", "Twitch", twitch, "StreamElements", elements]
+        compare(beside(), [next, facts("Connected", "Setup required")])
+        tell({progress: 503})
+        compare(beside(), [["Next milestone", "Unknown"], facts("Connected", "Setup required")])
+        tell({progress: 2})
+        tell({services: ["403"]})
+        compare(beside(), [next, facts("Unknown", "Unknown")])
+        tell({progress: 4, services: ["connecting", "disconnected"]})
+        compare(beside(), [["Next milestone", "0%", "800 of 2000 points, 1200 to go"], facts("Connecting", "Disconnected")])
+    }
+
+    // O6. After a loss the last values stay for three seconds, under the word that the connection is gone.
+    function test_O6_loss() {
+        enter({timer: "running"})
+        const page = shown("timerPage"), before = beside()
+        const unknown = [["Next milestone", "Unknown"], ["Connections", "Twitch", "Unknown", "StreamElements", "Unknown"]]
+        orbit.loseServer()
+        settle()
+        compare(beside(), before)
+        verify(!texts(page).includes("Disconnected") && texts().includes("Disconnected"), "said at the top")
+        pill("retry")
+        // One deadline for the three facts, as in I_loss.
+        const end = Date.now() + 5000
+        const rest = () => { const left = end - Date.now(); verify(left > 0, "five seconds are over"); return left }
+        tryVerify(() => JSON.stringify(beside()) === JSON.stringify(unknown), rest(), "both unknown")
+        tryVerify(() => !texts(page).some(text => /[\d%]|^Connected$/.test(text)), rest(), "no old value")
+        frame("beside-lost", null)
+        orbit.timer("hold")
+        now = {setup: null, progress: null, services: null}
+        orbit.serve(everything)
+        orbit.nextAttempt()
+        settle()
+        compare(beside(), unknown, "nothing before the first answers")
+        tell({setup: 1, progress: 4, services: ["disconnected", "connected"]})
+        compare(beside(), [["Next milestone", "0%", "800 of 2000 points, 1200 to go"],
+                           ["Connections", "Twitch", "Disconnected", "StreamElements", "Connected"]])
+    }
+
+    // O7. The page at its smallest and at its full width, first with short and then with the longest texts.
+    function test_O7_fit_data() {
+        const rows = []
+        for (const [width, height, page, dial] of [[940, 600, 676, 300], [1300, 800, 941, 450]])
+            for (const [language, darkTheme] of [["en", false], ["en", true], ["de", false], ["de", true]])
+                rows.push({tag: [width, language, darkTheme ? "dark" : "light"].join("-"), width, height, page, dial, language, darkTheme})
+        return rows
+    }
+
+    function fits(row) {
+        const page = shown("timerPage"), box = at(page), right = at(shown("timerBeside"))
+        const own = at(card(item("timerPanel"))), dial = at(shown("timerDial"))
+        compare([box.right - box.x, right.right - right.x, right.x - own.right, dial.right - dial.x], [row.page, 264, 12, row.dial])
+        fuzzyCompare(box.x + box.right, 224 + win.width, 1, "the page is centred")
+        fuzzyCompare(dial.x + dial.right, own.x + own.right, 1, "the dial in the middle of its card")
+        compare([right.y, at(shown("nextMilestone")).y], [own.y, own.y], "tops level")
+        for (const label of labels(page)) {
+            const text = at(label), edge = at(card(label))
+            verify(text.x > edge.x && text.right < edge.right, "sideways: " + label.text)
+        }
+    }
+
+    function test_O7_fit(row) {
+        const picture = name => frame(name, null, row.language, row.darkTheme)
+        enter({width: row.width, height: row.height, language: row.language, darkTheme: row.darkTheme, timer: "running", setup: 0})
+        fits(row)
+        compare(view().contentY, 0, "nothing scrolled")
+        for (const name of ["timerDial", "timerStart", "timerPause", "timerResume", "nextMilestone", "timerServices"])
+            inWindow(shown(name), "first view")
+        picture("fit-running")
+        orbit.timer("awaiting")
+        tell({progress: 6, services: ["connecting", "setup_required"]})
+        tryCompare(item("timerCountdown"), "text", "0:00:00")
+        settle()
+        const flick = view(), words = texts(item("timerPage")), whole = new Set()
+        const longest = /^-9223372036854\D775808 (of|von) 9223372036854\D775807 .*\b18446744073709\D551615\b/
+        verify(words.some(text => longest.test(text)), "the longest numbers")
+        for (const [name, place] of [["top", 0], ["bottom", Math.max(0, flick.contentHeight - flick.height)]]) {
+            flick.contentY = place
+            settle()
+            const seen = orbit.survey(win.contentItem), drawn = Array.from(seen.drawn)
+            compare(seen.problems, "", name)
+            labels(item("timerPage")).filter(label => orbit.inView(label) && drawn.includes(label.text)).forEach(label => whole.add(label.text))
+            fits(row)
+            picture("fit-long-" + name)
+        }
+        compare(words.filter(text => !whole.has(text)), [], "every text drawn whole")
     }
 }

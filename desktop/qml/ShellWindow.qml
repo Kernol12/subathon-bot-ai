@@ -101,8 +101,9 @@ Window {
 
     // Positions everything now; a Column otherwise waits for the next frame.
     function arrange() {
-        for (const part of [access, setup, setupCard, timer, milestones, milestoneCard, twitch, twitchCard,
-                            elements, elementsCard, services, servicesCard, providers, providerCard, links, linkCard, panels])
+        for (const part of [access, setup, setupCard, timer, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
+                            timerBeside, timerPage, milestones, milestoneCard, twitch, twitchCard, elements, elementsCard,
+                            serviceLines, services, servicesCard, providers, providerCard, links, linkCard, panels])
             part.forceLayout()
     }
 
@@ -410,17 +411,81 @@ Window {
                     }
                 }
             }
-            TimerView {
-                id: timer
+            // The dial, and at its right in short what Milestones and Connections say.
+            Row {
+                id: timerPage
+                objectName: "timerPage"
                 visible: window.page === "timer"
-                width: Math.min(500, window.pageWidth)
+                width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
-                // Small enough that the ring and its actions fit into the smallest window.
-                dialSize: Math.max(300, Math.min(460, window.height - 350))
-                dark: window.dark
-                warn: tones.warn
-                blockerIds: setup.blockers
-                model: window.timerView
+                spacing: 12
+                OrbitCard {
+                    id: timerCard
+                    width: parent.width - (timerBeside.wanted ? timerBeside.width + parent.spacing : 0)
+                    side: 16
+                    rim: 16
+                    TimerView {
+                        id: timer
+                        width: Math.min(500, parent.width)
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        // Small enough that the ring and its actions fit into the smallest window.
+                        dialSize: Math.max(300, Math.min(460, window.height - 350, parent.width))
+                        dark: window.dark
+                        warn: tones.warn
+                        blockerIds: setup.blockers
+                        model: window.timerView
+                    }
+                }
+                Column {
+                    id: timerBeside
+                    // Not from `visible`, which is also false while another page is open.
+                    readonly property bool servicesOffered: !!window.providerStatus
+                                                            && window.providerStatus.statusId !== "provider.absent"
+                    readonly property bool wanted: next.offered || servicesOffered
+                    objectName: "timerBeside"
+                    visible: wanted
+                    width: 264
+                    spacing: 12
+                    OrbitCard {
+                        id: nextCard
+                        objectName: "nextMilestone"
+                        visible: next.offered
+                        width: parent.width
+                        side: 16
+                        rim: 16
+                        NextMilestone {
+                            id: next
+                            width: parent.width
+                            track: tones.track
+                            model: window.milestoneView
+                        }
+                    }
+                    OrbitCard {
+                        id: timerServices
+                        objectName: "timerServices"
+                        visible: timerBeside.servicesOffered
+                        width: parent.width
+                        side: 16
+                        rim: 16
+                        Column {
+                            id: timerFacts
+                            width: parent.width
+                            spacing: 8
+                            Label {
+                                text: qsTrId("page.connections")
+                                font.pixelSize: 13
+                                font.weight: Font.DemiBold
+                                color: palette.placeholderText
+                            }
+                            ServiceLines {
+                                id: timerLines
+                                compact: true
+                                width: parent.width
+                                connectionOf: window.connectionOf
+                            }
+                        }
+                    }
+                }
             }
             OrbitCard {
                 id: milestoneCard
@@ -483,35 +548,10 @@ Window {
                         font.weight: Font.DemiBold
                         color: palette.placeholderText
                     }
-                    Repeater {
-                        model: ["provider.twitch", "provider.streamelements"]
-                        Row {
-                            id: service
-                            required property string modelData
-                            readonly property string health: window.connectionOf(modelData)
-                            spacing: 10
-                            Label {
-                                width: services.width * 0.45
-                                text: qsTrId(service.modelData)
-                                font.pixelSize: 16
-                            }
-                            Rectangle {
-                                y: 7
-                                width: 8
-                                height: 8
-                                radius: 4
-                                color: reading.color
-                            }
-                            Label {
-                                id: reading
-                                width: services.width * 0.55 - 28
-                                wrapMode: Text.Wrap
-                                text: service.health ? qsTrId(service.health) : ""
-                                font.pixelSize: 16
-                                color: service.health === "connection.status.connected" ? palette.link
-                                                                                        : palette.windowText
-                            }
-                        }
+                    ServiceLines {
+                        id: serviceLines
+                        width: parent.width
+                        connectionOf: window.connectionOf
                     }
                 }
             }

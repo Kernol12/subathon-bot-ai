@@ -1365,6 +1365,16 @@
       }
     },
     {
+      "id": "milestone.progress",
+      "description": "Way to the next milestone in one sentence beside the timer, without a full stop. The numbers are formatted already.",
+      "parameters": {"next": "text", "remaining": "text", "score": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "{score} of {next} points, {remaining} to go"},
+        "de": {"text": "{score} von {next} Punkten, noch {remaining}"}
+      }
+    },
+    {
       "id": "milestone.protocol",
       "description": "The milestone progress response could not be used.",
       "parameters": {},
@@ -1412,6 +1422,16 @@
       "translations": {
         "en": {"text": "Milestone progress unavailable."},
         "de": {"text": "Meilensteinfortschritt nicht verfügbar."}
+      }
+    },
+    {
+      "id": "milestone.upcoming",
+      "description": "Heading of the card with the next milestone beside the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Next milestone"},
+        "de": {"text": "Nächster Meilenstein"}
       }
     },
     {
@@ -3946,12 +3966,12 @@
     },
     {
       "id": "timer.phase.main",
-      "description": "Main phase, including when the timer is paused.",
+      "description": "Caption above the time left in the main phase, including when the timer is paused.",
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Main countdown"},
-        "de": {"text": "Hauptzeit"}
+        "en": {"text": "Time left"},
+        "de": {"text": "Restzeit"}
       }
     },
     {

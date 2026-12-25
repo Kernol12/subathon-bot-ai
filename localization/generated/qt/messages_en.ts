@@ -682,6 +682,11 @@
       <extracomment>Current threshold of the last completed milestone.</extracomment>
       <translation>Last target reached</translation>
     </message>
+    <message id="milestone.progress">
+      <source>{score} of {next} points, {remaining} to go</source>
+      <extracomment>Way to the next milestone in one sentence beside the timer, without a full stop. The numbers are formatted already.</extracomment>
+      <translation>{score} of {next} points, {remaining} to go</translation>
+    </message>
     <message id="milestone.protocol">
       <source>Invalid progress response.</source>
       <extracomment>The milestone progress response could not be used.</extracomment>
@@ -706,6 +711,11 @@
       <source>Milestone progress unavailable.</source>
       <extracomment>No current milestone progress is available.</extracomment>
       <translation>Milestone progress unavailable.</translation>
+    </message>
+    <message id="milestone.upcoming">
+      <source>Next milestone</source>
+      <extracomment>Heading of the card with the next milestone beside the timer.</extracomment>
+      <translation>Next milestone</translation>
     </message>
     <message id="overlay.active">
       <source>Active</source>
@@ -1979,9 +1989,9 @@
       <translation>Grace period</translation>
     </message>
     <message id="timer.phase.main">
-      <source>Main countdown</source>
-      <extracomment>Main phase, including when the timer is paused.</extracomment>
-      <translation>Main countdown</translation>
+      <source>Time left</source>
+      <extracomment>Caption above the time left in the main phase, including when the timer is paused.</extracomment>
+      <translation>Time left</translation>
     </message>
     <message id="timer.reason.designated_client_disconnected">
       <source>Designated client disconnected</source>
