@@ -4,9 +4,10 @@ import QtQuick.Controls.Basic
 
 // The Twitch application and the link of the channel: what the server says about them, the return
 // address to register at Twitch, what became of the last action, a button that opens the form for
-// the application in its own place, and last the way to link. Only one form or question is open at
-// a time. Its fields are wiped before their text is sent and whenever it closes, and leaving the
-// page closes it. Twitch's address of an attempt is in none of the texts here.
+// the application in its own place, or first the question for the password, and last the way to
+// link. Only one form or question is open at a time. Its fields are wiped before their text is sent
+// and whenever it closes, and leaving the page closes it. Twitch's address of an attempt is in none
+// of the texts here.
 Column {
     id: panel
     objectName: "twitchPanel"
@@ -15,6 +16,7 @@ Column {
     readonly property bool open: !!model?.open
     readonly property bool pasting: !!model?.pasting
     readonly property bool asking: !!model?.asking
+    readonly property bool confirming: !!model?.confirming
     readonly property var messages: model?.messageIds ?? []
     readonly property Item active: Window.activeFocusItem
     // The last control with the focus is in this card, although it may be gone by now.
@@ -31,9 +33,12 @@ Column {
         else if (active && !within(panel, active))
             held = false
     }
+    // Neither opens on a press alone, and then only a focus that was in this card follows.
+    onConfirmingChanged: if (held) Qt.callLater(focusEditor)
+    onOpenChanged: if (held) Qt.callLater(focusEditor)
     spacing: 14
     // From every control of the card, Copy above the form too.
-    Keys.enabled: open || pasting || asking
+    Keys.enabled: open || pasting || asking || confirming
     Keys.onEscapePressed: model.dismiss()
 
     function within(item, root) {
@@ -59,14 +64,25 @@ Column {
         addressField.wipe()
         model.finish(text)
     }
+    // Puts the focus into the question for the password or the form for the application.
+    function focusEditor() {
+        if (confirming) {
+            question.focusInput()
+        } else if (open) {
+            form.forceLayout()
+            idField.focusInput()
+        }
+    }
     // Gives a focus whose control is gone to the button that was pressed, once a command is through.
     // A question gets it on Cancel, so that a key that is still held agrees to nothing.
     function resume() {
-        if (!held || open || pasting || messages.includes("overlay.running")
+        if (!held || open || pasting || confirming || messages.includes("overlay.running")
                 || within(active, panel) && active.visible && active.enabled)
             return
         const next = asking ? refuse : [opener, startButton, button].find(item => item?.visible)
         if (!next) {
+            if (!model.stateId) // The first read of a session is out, and a form can wait for it.
+                return
             held = false
             abandoned()
         } else if (next.enabled) {
@@ -138,17 +154,22 @@ Column {
         id: button
         objectName: "twitchEnter"
         visible: !!panel.model?.enterable && !panel.open && !panel.pasting && !panel.asking
+                 && !panel.confirming
         enabled: !!panel.model?.ready
         compact: true
         text: panel.model?.replaces ? qsTrId("twitch.change") : qsTrId("twitch.enter")
         onClicked: {
             panel.opener = button
             panel.model.enter()
-            if (panel.open) {
-                form.forceLayout()
-                idField.focusInput()
-            }
+            panel.focusEditor()
         }
+    }
+    PasswordQuestion {
+        id: question
+        width: panel.width
+        model: panel.model
+        card: "twitch"
+        attempt: linking.waiting
     }
     Column {
         id: form
@@ -196,7 +217,8 @@ Column {
     // How the link stands and what can be done for it.
     Column {
         id: linking
-        visible: panel.pasting || panel.asking || !!panel.model?.linkable || !panel.open && !!panel.model?.attemptId
+        visible: panel.pasting || panel.asking || !!panel.model?.linkable
+                 || !panel.open && !panel.confirming && !!panel.model?.attemptId
         enabled: visible
         width: panel.width
         spacing: 14

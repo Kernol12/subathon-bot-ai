@@ -46,6 +46,7 @@ class ProviderStatusModel final : public QObject {
     LoginModel *login_ = nullptr;
     ProviderTransport *transport_ = nullptr;
     quint64 generation_ = 0;
+    quint64 session_ = 0; // the one the last request was sent with
     bool active_ = false;
     bool pending_ = false;
     bool steps_ = false;

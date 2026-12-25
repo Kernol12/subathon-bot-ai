@@ -10,6 +10,7 @@
 namespace subathon::desktop {
 namespace {
 
+using namespace std::chrono_literals;
 using State = LoginModel::State;
 
 // The wire limits apply both before and after JSON escaping (§2). Reject invalid
@@ -102,8 +103,10 @@ QByteArray SessionToken::authorizationValue() const {
     return token_.isEmpty() ? QByteArray{} : "Bearer " + token_;
 }
 
-LoginModel::LoginModel(ConnectionModel &connection, NegotiateTransport &transport, QObject *parent)
-    : QObject(parent), connection_(connection), transport_(transport) {
+LoginModel::LoginModel(ConnectionModel &connection, NegotiateTransport &transport, Clock &wake,
+                       std::function<Time()> now, QObject *parent)
+    : QObject(parent), connection_(connection), transport_(transport), wake_(wake),
+      now_(std::move(now)) {
     connect(&connection_, &ConnectionModel::stateChanged, this, [this](ConnectionState state) {
         if (state == ConnectionState::Connected && signOut_ == SignOut::Offline)
             signOut_ = SignOut::None;
@@ -112,8 +115,10 @@ LoginModel::LoginModel(ConnectionModel &connection, NegotiateTransport &transpor
 }
 
 LoginModel::~LoginModel() {
-    if (signOut_ == SignOut::Running)
+    wake_.cancel();
+    if (signOut_ == SignOut::Running || ending_)
         signOutTransport_->cancelEndSession();
+    username_.fill(QChar::Null);
 }
 
 LoginModel::State LoginModel::state() const { return state_; }
@@ -152,11 +157,46 @@ void LoginModel::invalidateSession() {
     endSession(asked ? SignOut::Done : SignOut::None);
 }
 
+bool LoginModel::denied(quint64 session) {
+    if (session != sessions_)
+        return false;
+    invalidateSession();
+    return true;
+}
+
 void LoginModel::endSession(SignOut outcome) {
     token_.clear();
+    username_.fill(QChar::Null);
+    username_.clear();
+    signedIn_.reset();
     state_ = State::SignedOut;
     signOut_ = outcome;
+    earlierDue_ = now_();
+    QPointer self(this);
     emit changed();
+    if (self)
+        endEarlier();
+}
+
+// Ends the session before the last password once its minute is over and the port is free. It is
+// tried once, and whatever becomes of it says nothing about the present session.
+void LoginModel::endEarlier() {
+    if (earlier_.isEmpty() || signOut_ == SignOut::Running || ending_)
+        return;
+    const auto rest = earlierDue_ - now_();
+    if (rest > 0ms)
+        return wake_.singleShot(rest, [this] { endEarlier(); });
+    const auto authorization = earlier_.authorizationValue();
+    earlier_.clear();
+    if (!signOutTransport_)
+        return;
+    const auto number = ending_ = ++endings_;
+    signOutTransport_->endSession(authorization, [self = QPointer(this), number](TransportResult) {
+        if (!self || self->ending_ != number)
+            return;
+        self->ending_ = 0;
+        self->endEarlier();
+    });
 }
 
 // Only a connected server can tell us that sign-in is unavailable.
@@ -173,13 +213,16 @@ QString LoginModel::signOutId() const {
 }
 
 void LoginModel::signOut() {
-    if (!signOutTransport_ || state_ != State::SignedIn || signOut_ == SignOut::Running ||
+    if (!signOutTransport_ || state_ != State::SignedIn || signOut_ == SignOut::Running || busy_ ||
         !offered())
         return;
     const bool connected = connection_.state() == ConnectionState::Connected;
     // Without a connection nothing is sent, now or later. An unconfirmed sign-out weighs more.
     if (!connected && signOut_ == SignOut::Unsure)
         return;
+    // The owner's goes first. The end of an earlier session that is out is not tried again.
+    if (connected && std::exchange(ending_, 0))
+        signOutTransport_->cancelEndSession();
     signOut_ = connected ? SignOut::Running : SignOut::Offline;
     const auto number = ++signOuts_;
     QPointer self(this);
@@ -201,6 +244,8 @@ void LoginModel::answerSignOut(const TransportResult &result) {
     signOut_ = SignOut::Unsure;
     QPointer self(this);
     emit changed();
+    if (self)
+        endEarlier();
     // Last, because it can run a nested event loop. The next reads tell whether the session lives.
     if (self && (!reply || reply->status == 0))
         connection_.transportLost();
@@ -231,8 +276,14 @@ void LoginModel::signIn(const QString &username, QString password) {
     auto result = transport_.post(QStringLiteral("/api/v1/login"), body);
     body.fill('\0');
     if (auto *reply = std::get_if<HttpReply>(&result)) {
-        if (self)
+        if (self) {
             state_ = classify(*reply, token_);
+            if (state_ == State::SignedIn) {
+                username_ = QString(username.constData(), username.size());
+                signedIn_ = now_();
+                ++sessions_;
+            }
+        }
         reply->body.fill('\0');
     } else if (self) {
         state_ = State::Failed;
@@ -242,6 +293,73 @@ void LoginModel::signIn(const QString &username, QString password) {
         busy_ = false;
         emit changed();
     }
+}
+
+bool LoginModel::fresh() const { return signedIn_ && now_() - *signedIn_ < 4min; }
+
+QString LoginModel::renewalId(Renewal outcome) {
+    return outcome == Renewal::Renewed   ? QString()
+           : outcome == Renewal::Refused ? QStringLiteral("confirm.refused")
+           : outcome == Renewal::Failed  ? QStringLiteral("confirm.lost")
+                                         : QStringLiteral("confirm.unavailable");
+}
+
+LoginModel::Renewal LoginModel::renew(QString password) {
+    const bool possible = state_ == State::SignedIn && !busy_ && signOut_ != SignOut::Running &&
+                          connection_.hasCapability("api.login.v1") && !username_.isEmpty() &&
+                          !password.isEmpty();
+    auto body = possible ? loginRequest(username_, password) : QByteArray();
+    password.fill(QChar::Null);
+    if (body.isEmpty())
+        return possible ? Renewal::Refused : Renewal::NotSent;
+
+    // The call runs the event loop, in which the session can end and wipe its name. A password that
+    // is accepted all the same is a new sign-in of the same owner.
+    auto username = std::exchange(username_, {});
+    SessionToken token;
+    auto answer = State::Failed;
+    QPointer self(this);
+    busy_ = true;
+    auto result = transport_.post(QStringLiteral("/api/v1/login"), body);
+    body.fill('\0');
+    if (auto *reply = std::get_if<HttpReply>(&result)) {
+        answer = classify(*reply, token);
+        reply->body.fill('\0');
+    }
+    if (!self) {
+        username.fill(QChar::Null);
+        return Renewal::Failed;
+    }
+
+    busy_ = false;
+    const bool ended = state_ != State::SignedIn;
+    const bool accepted = answer == State::SignedIn;
+    if (accepted) {
+        if (ended) {
+            signOut_ = SignOut::None;
+        } else {
+            earlier_.clear(); // Only one waits. The one before it ends by itself.
+            earlier_.swap(token_);
+            earlierDue_ = now_() + 60s;
+            endEarlier();
+        }
+        token_.swap(token);
+        signedIn_ = now_();
+        ++sessions_;
+        state_ = State::SignedIn;
+    }
+    if (state_ == State::SignedIn)
+        username_ = std::move(username);
+    else
+        username.fill(QChar::Null);
+    if (accepted || ended)
+        emit changed();
+    if (self && accepted && !ended)
+        emit renewed();
+    return accepted                       ? Renewal::Renewed
+           : answer == State::Refused     ? Renewal::Refused
+           : answer == State::Unavailable ? Renewal::Unavailable
+                                          : Renewal::Failed;
 }
 
 void LoginModel::signInWithTwitch() {

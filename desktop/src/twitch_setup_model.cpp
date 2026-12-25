@@ -71,6 +71,7 @@ void TwitchSetupModel::bind(ConnectionModel &connection, LoginModel &login,
     browser_ = browser;
     // Login also forwards every connection state change.
     connect(login_, &LoginModel::changed, this, &TwitchSetupModel::sessionChanged);
+    connect(login_, &LoginModel::renewed, this, &TwitchSetupModel::renewed);
     sessionChanged();
 }
 
@@ -80,7 +81,6 @@ void TwitchSetupModel::detach() {
     disconnect(login_, nullptr, this, nullptr);
     cancel();
     forget();
-    signedIn_.reset();
     login_ = nullptr;
     connection_ = nullptr;
     transport_ = nullptr;
@@ -110,6 +110,7 @@ void TwitchSetupModel::forget() {
     offered_ = active_ = busy_ = false;
     dropFacts();
     form_.reset();
+    confirm_ = Confirm::None;
     command_.reset();
     status_.clear();
     messages_.clear();
@@ -117,10 +118,6 @@ void TwitchSetupModel::forget() {
 
 void TwitchSetupModel::sessionChanged() {
     const bool signedIn = login_->state() == LoginModel::State::SignedIn;
-    if (!signedIn)
-        signedIn_.reset();
-    else if (!signedIn_)
-        signedIn_ = now_();
     if (signedIn && connection_->hasCapability("api.twitch-setup.v1")) {
         if (active_)
             return;
@@ -135,7 +132,7 @@ void TwitchSetupModel::sessionChanged() {
         // The same session can come back. A command that was out is judged by the next read.
         active_ = busy_ = false;
         dropFacts();
-        form_.reset();
+        close();
         status_ = "twitch.unavailable";
     } else {
         forget();
@@ -176,13 +173,22 @@ void TwitchSetupModel::update() {
 void TwitchSetupModel::enter() {
     if (!ready() || form_)
         return;
-    messages_.clear();
-    // The server wants a sign-in younger than five minutes. Later than four nobody starts typing.
-    if (now_() - *signedIn_ < 4min)
-        open(Editor::Application);
-    else
-        messages_ = {"twitch.again"};
+    begin();
     emit changed();
+}
+
+void TwitchSetupModel::begin() {
+    messages_.clear();
+    confirmId_.clear();
+    confirm_ = Confirm::None;
+    open(login_->fresh() ? Editor::Application : Editor::Password);
+}
+
+// Closes the open editor. A question that is still to be opened stays wanted.
+void TwitchSetupModel::close() {
+    form_.reset();
+    if (confirm_ != Confirm::Wanted)
+        confirm_ = Confirm::None;
 }
 
 void TwitchSetupModel::open(Editor editor) {
@@ -199,10 +205,49 @@ void TwitchSetupModel::paste() {
 }
 
 void TwitchSetupModel::dismiss() {
-    form_.reset();
-    if (!running())
+    close();
+    if (!running()) {
+        confirm_ = Confirm::None;
         messages_.clear();
+    }
     emit changed();
+}
+
+void TwitchSetupModel::confirm(QString password) {
+    if (!confirming() || confirm_ == Confirm::Sent || !ready() || password.isEmpty()) {
+        password.fill(QChar::Null);
+        return;
+    }
+    confirm_ = Confirm::Sent;
+    const QPointer self(this);
+    const auto outcome = login_->renew(std::move(password));
+    // The call runs the event loop. A question that has closed meanwhile has nothing to say.
+    if (!self || confirm_ != Confirm::Sent)
+        return;
+    confirm_ = Confirm::None;
+    confirmId_ = LoginModel::renewalId(outcome);
+    emit changed();
+}
+
+// The password was accepted here or on another card, whose answer also closes this question. An
+// attempt at the link belongs to the session before, so its address goes at once and the state is
+// read again. A command that is out stays and is judged as always; the read after it comes then.
+void TwitchSetupModel::renewed() {
+    const bool passed = confirm_ == Confirm::Sent;
+    confirm_ = passed ? Confirm::Passed : Confirm::None;
+    if (passed)
+        messages_.clear();
+    if (confirming())
+        form_.reset();
+    if (pending_ && sending_) {
+        if (state_)
+            state_->addressed = false;
+        return emit changed();
+    }
+    cancel();
+    dropFacts();
+    next_ = now_();
+    update();
 }
 
 void TwitchSetupModel::save(QString id, QString secret) {
@@ -270,7 +315,7 @@ void TwitchSetupModel::send(TwitchRequest kind, QByteArray body) {
 
 void TwitchSetupModel::request(TwitchRequest kind, const QByteArray &body) {
     pending_ = true;
-    const bool command = kind != TwitchRequest::Read;
+    const bool command = sending_ = kind != TwitchRequest::Read;
     const auto operation = operation_;
     const QPointer self(this);
     emit changed();
@@ -279,6 +324,7 @@ void TwitchSetupModel::request(TwitchRequest kind, const QByteArray &body) {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
+    session_ = login_->session();
     transport_->requestTwitch(kind, authorization, body,
                               [self, operation, command](TransportResult result) {
                                   auto *reply = std::get_if<HttpReply>(&result);
@@ -293,8 +339,8 @@ void TwitchSetupModel::complete(bool command, HttpReply *reply) {
     pending_ = false;
     if (!reply || reply->status == 0)
         return connection_->transportLost();
-    if (reply->status == 401)
-        return login_->invalidateSession();
+    if (reply->status == 401 && login_->denied(session_))
+        return;
     const auto received = now_();
     if (command) {
         next_ = received; // Only a read tells what the state is now.
@@ -322,7 +368,8 @@ void TwitchSetupModel::settle(const HttpReply &reply) {
         messages_ = {refused};
         if (entry &&
             http_json::hasExactlyOne(reply, "x-subathon-reauthenticate", "1", Qt::CaseSensitive)) {
-            messages_ << "twitch.again";
+            login_->requirePassword();
+            confirm_ = Confirm::Wanted;
         } else {
             dropFacts();
             status_ = "elements.denied";
@@ -355,10 +402,24 @@ void TwitchSetupModel::acceptRead(HttpReply &reply) {
     if (state_->revision != checked_)
         messages_.removeOne("twitch.checked");
     checkCommand();
+    if (confirm_ == Confirm::Wanted && state_->enterable()) {
+        confirm_ = Confirm::None;
+        confirmId_.clear();
+        open(Editor::Password);
+    } else if (confirm_ == Confirm::Passed && ready()) {
+        begin();
+    }
 }
 
-// The console can change the application without a new revision, so every pinned part counts.
+// The console can change the application without a new revision, so every pinned part counts. Only
+// the question for the password is not bound to a state, as long as that allows an entry or a
+// command still runs in it.
 void TwitchSetupModel::checkForm() {
+    if (confirming() || confirm_ == Confirm::Passed) {
+        if (!state_->enterable() && !state_->running)
+            close();
+        return;
+    }
     if (!form_ ||
         (!state_->running && state_->revision == form_->revision &&
          state_->application == form_->application && state_->callback == form_->callback &&

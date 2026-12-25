@@ -38,8 +38,8 @@ TestCase {
         elsewhere: ["This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed.",
                     "Diese Eingabe wurde nicht gespeichert. Der Stand auf dem Server kann sich inzwischen geändert haben. Prüfen Sie ihn und geben Sie das Token bei Bedarf erneut ein."],
         refused: ["The server refused the input. Nothing was saved.", "Der Server hat die Eingabe abgelehnt. Es wurde nichts gespeichert."],
-        again: ["For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more.",
-                "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie das Token bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."],
+        question: [["For this your last sign-in must be less than five minutes old. Enter your password. You stay signed in.", "Password", "Continue", "Cancel"],
+                   ["Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Geben Sie Ihr Passwort ein. Sie bleiben angemeldet.", "Passwort", "Weiter", "Abbrechen"]],
         unsure: ["The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again.",
                  "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein."],
         open: ["The server did not confirm the input. The state shown does not tell whether your token was saved. If you are unsure, enter it again.",
@@ -124,6 +124,14 @@ TestCase {
         settle()
     }
 
+    // #1723: answers the question for the password. The form then opens empty, with the focus in it.
+    function confirm() {
+        shown("elementsPassword").text = "q".repeat(24)
+        press("elementsPasswordContinue")
+        until(() => focused() === "elementsToken")
+        compare(shown("elementsToken").text, "")
+    }
+
     // E01. Every state, the form and every message: exact words, legible, nothing cut off.
     function test_E01_look_data() {
         return ["en-light", "en-dark", "de-light", "de-dark"].map(tag => ({tag}))
@@ -160,12 +168,16 @@ TestCase {
         look("invalid", say.none, say.invalid, say.form)
         now = "stored 8"
         look("elsewhere", say.stored, say.elsewhere, say.replace)
-        for (const [name, answer, then, ...lines] of [["refused", "again", "stored 8", say.stored, say.refused, say.again, say.replace],
+        for (const [name, answer, then, ...lines] of [["refused", "again", "stored 8", say.stored, say.refused, say.question],
                                                       ["unsure", "503", "stored 8", say.stored, say.unsure, say.replace],
                                                       ["open", "503", "none 9", say.none, say.open, say.enter],
                                                       ["saved", "200 10", "stored 10", say.stored, say.saved, say.replace]]) {
             send(answer, then)
             look(name, ...lines)
+            if (name === "refused") {
+                confirm()
+                press("elementsCancel")
+            }
         }
         verify(texts(shown("providerPanel")).includes(say.console))
     }
@@ -245,14 +257,15 @@ TestCase {
         compare(orbit.closeFilled(["elementsToken"]), [])
     }
 
-    // E04. A refusal because of an old sign-in: both texts, an empty field and one request.
+    // E04. A refusal because of an old sign-in: the question, then an empty field and one request.
     function test_E04_tooOld() {
         enter("stored 7")
         send("again", "stored 7")
-        until(() => says(en.stored, en.refused, en.again, en.replace))
+        until(() => says(en.stored, en.refused, en.question))
         compare([orbit.linkTraces(token), orbit.elementsSent(token)], [[], ["7"]])
-        press("elementsEnter")
-        verify(says(en.stored, en.form) && shown("elementsToken").text === "")
+        confirm()
+        verify(says(en.stored, en.form))
+        compare(orbit.elementsSent(token), ["7"])
     }
 
     // E06. Without a usable answer the card says only what the reads prove, also after a visit to
@@ -292,8 +305,8 @@ TestCase {
         verify(orbit.elementsRead("stored 7"))
         now = "stored 7"
         press("menuConnections")
-        until(() => [en.refused, en.again].every(message => texts().includes(message)))
-        verify(says(en.stored, en.refused, en.again, en.replace))
+        until(() => [en.refused, en.question[0]].every(message => texts().includes(message)))
+        verify(says(en.stored, en.refused, en.question))
         compare(orbit.elementsSent(token), ["7"])
     }
 

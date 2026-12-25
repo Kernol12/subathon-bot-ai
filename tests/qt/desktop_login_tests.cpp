@@ -6,6 +6,7 @@
 #include "subathon/desktop/desktop_application.hpp"
 
 #include <QMetaProperty>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTest>
 
@@ -13,6 +14,7 @@ using namespace subathon::desktop;
 using namespace subathon::desktop::test;
 using namespace std::chrono_literals;
 using State = LoginModel::State;
+using Renewal = LoginModel::Renewal;
 
 namespace {
 
@@ -25,7 +27,8 @@ struct Session {
     SignOutPeer peer;
     FakeClock clock;
     ConnectionModel connection{server, {}, {2s, 15}, clock};
-    LoginModel login{connection, server};
+    FakeClock life; // the age of the sign-in and of an earlier session
+    LoginModel login{connection, server, life, [this] { return life.now(); }};
 
     void start(TransportResult result) {
         server.replies = {negotiatedLogin()};
@@ -53,6 +56,21 @@ struct Session {
         enter();
         login.signOut();
         return peer.signOuts == 1 && stays("overlay.running");
+    }
+    // #1723: signed in, and this password is accepted for a new session.
+    bool renew(char digit = '1') {
+        server.loginReplies = {loginAgain(digit)};
+        return login.renew(secret()) == Renewal::Renewed;
+    }
+    bool again() { return enter(), stays({}) && renew(); }
+    // A signed-in model of its own, which a test may destroy.
+    std::unique_ptr<LoginModel> own() {
+        start(loginSuccess());
+        auto model =
+            std::make_unique<LoginModel>(connection, server, life, [this] { return life.now(); });
+        model->bindSignOut(peer);
+        model->signIn(selection(), secret());
+        return model;
     }
     bool answer(TransportResult result) { return peer.answerSignOut(std::move(result)); }
     bool answer(int status) { return answer(peer.signOutReply(status)); }
@@ -562,6 +580,364 @@ class DesktopLoginTests : public QObject {
                                                    : s.stays("login.sign_out_unsure"));
             QCOMPARE(s.peer.signOuts, 1);
         }
+    }
+
+    // #1723. P1-P13: the password is entered again while signed in. No test waits a minute.
+    void P1_renewed() {
+        Session s;
+        s.enter();
+        const QString other(9, 'b');
+        auto body = s.server.calls.last().body;
+        body.replace(secret().toUtf8(), other.toUtf8());
+        QSignalSpy renewed(&s.login, &LoginModel::renewed);
+        int changes = 0, outside = 0;
+        connect(&s.login, &LoginModel::changed, this, [&] {
+            ++changes;
+            outside += s.login.state() != State::SignedIn;
+        });
+        s.server.loginReplies = {loginAgain()};
+        QCOMPARE(s.login.renew(other), Renewal::Renewed);
+        QVERIFY(s.stays({}, QByteArray(64, '1')));
+        QVERIFY(changes > 0 && outside == 0);
+        QCOMPARE(renewed.size(), 1);
+        QCOMPARE(s.server.calls.size(), 3);
+        QCOMPARE(s.server.calls.last().path, "/api/v1/login");
+        QVERIFY(s.server.calls.last().body == body);
+        QCOMPARE(s.peer.signOuts, 0);
+    }
+
+    void P2_outcomes_data() {
+        QTest::addColumn<Renewal>("outcome");
+        QTest::newRow("403") << Renewal::Refused;
+        QTest::newRow("503") << Renewal::Unavailable;
+        for (const char *row : {"400", "unusable", "lost"})
+            QTest::newRow(row) << Renewal::Failed;
+    }
+    void P2_outcomes() {
+        QFETCH(Renewal, outcome);
+        Session s;
+        s.enter();
+        QSignalSpy states(&s.connection, &ConnectionModel::stateChanged);
+        QSignalSpy renewed(&s.login, &LoginModel::renewed);
+        s.server.loginReplies = {loginAnswer(QTest::currentDataTag())};
+        QCOMPARE(s.login.renew(secret()), outcome);
+        s.life.advance(60s);
+        QVERIFY(s.stays({}));
+        QCOMPARE(s.server.calls.size(), 3);
+        QCOMPARE(states.size() + renewed.size() + s.peer.signOuts, 0);
+        QVERIFY(s.renew()); // the next one is not in the way
+    }
+
+    void P3_notSent_data() {
+        QTest::addColumn<QString>("typed");
+        QTest::addColumn<Renewal>("outcome");
+        QTest::newRow("empty") << "" << Renewal::NotSent;
+        QTest::newRow("1,025 bytes") << QString(512, u'\u00fc') + 'a' << Renewal::Refused;
+        QTest::newRow("invalid UTF-16") << QString(QChar(0xD800)) << Renewal::Refused;
+        for (const char *row : {"offline", "withdrawn", "signing out", "signed out"})
+            QTest::newRow(row) << secret() << Renewal::NotSent;
+    }
+    void P3_notSent() {
+        QFETCH(QString, typed);
+        QFETCH(Renewal, outcome);
+        const QString row = QTest::currentDataTag();
+        Session s;
+        s.enter();
+        if (row == u"offline" || row == u"withdrawn") {
+            s.server.replies = {row == u"offline" ? TransportResult(TransportFailure{})
+                                                  : negotiatedEmpty()};
+            s.connection.transportLost();
+        }
+        if (row == u"signing out")
+            s.login.signOut();
+        if (row == u"signed out")
+            s.login.invalidateSession();
+        const auto now = [&s] {
+            return QVariantList{
+                s.server.calls.size(), int(s.login.state()),         s.login.labelId(),
+                s.login.signOutId(),   s.login.authorizationValue(), s.peer.signOuts};
+        };
+        const auto before = now();
+        s.server.loginReplies = {loginAgain()};
+        QCOMPARE(s.login.renew(typed), outcome);
+        s.life.advance(60s);
+        QVERIFY(now() == before);
+    }
+
+    // What happens while the password is on its way.
+    void P4_inside_data() {
+        QTest::addColumn<QString>("event");
+        for (const char *row : {"second password", "401", "loss", "destroyed"})
+            QTest::newRow(row) << row;
+    }
+    void P4_inside() {
+        QFETCH(QString, event);
+        Session s;
+        auto model = s.own();
+        const auto body = s.server.calls.last().body;
+        QCOMPARE(model->state(), State::SignedIn);
+        s.life.advance(4min);
+        s.server.loginReplies = {loginAgain()};
+        int posts = 0;
+        auto inner = Renewal::Renewed;
+        s.server.onPost = [&] {
+            if (++posts > 1)
+                return;
+            if (event == u"second password")
+                inner = model->renew(secret());
+            if (event == u"401")
+                model->invalidateSession();
+            if (event == u"destroyed")
+                model.reset();
+            if (event == u"loss") {
+                s.server.replies = {TransportFailure{}};
+                s.connection.transportLost();
+            }
+        };
+        const auto outcome = model->renew(secret());
+        s.server.onPost = {};
+        QVERIFY2(posts > 0, "No second sign-in");
+        QCOMPARE(logins(s.server), 2);
+        if (event == u"destroyed") {
+            s.life.advance(60s);
+            QCOMPARE(s.peer.signOuts, 0);
+            return;
+        }
+        QCOMPARE(outcome, Renewal::Renewed);
+        QVERIFY(model->state() == State::SignedIn && model->fresh());
+        QCOMPARE(model->authorizationValue(), bearerAgain());
+        QCOMPARE(s.connection.state() == ConnectionState::Connected, event != u"loss");
+        if (event == u"second password")
+            QCOMPARE(inner, Renewal::NotSent);
+        if (event != u"401")
+            return;
+        // The 401 ended the session, so this was a new sign-in: nothing is left to be ended, and
+        // the name and the time are there for the next password.
+        s.life.advance(60s);
+        QCOMPARE(s.peer.signOuts, 0);
+        s.server.loginReplies = {loginAgain('2')};
+        QCOMPARE(model->renew(secret()), Renewal::Renewed);
+        QCOMPARE(model->authorizationValue(), bearerAgain('2'));
+        QVERIFY(s.server.calls.last().body == body);
+    }
+
+    // The earlier session is ended after a minute, once and silently. The peer checks the bearer.
+    void P5_minute() {
+        Session s;
+        QVERIFY2(s.again(), "No second sign-in");
+        s.life.advance(59'999ms);
+        QCOMPARE(s.peer.signOuts, 0);
+        s.life.advance(1ms);
+        QCOMPARE(s.peer.signOuts, 1);
+        QVERIFY(s.answer(200));
+        s.life.advance(120s);
+        QCOMPARE(s.peer.signOuts, 1);
+    }
+    void P6_silent_data() {
+        QTest::addColumn<int>("status"); // 0: no answer
+        for (int status : {200, 401, 503, 0})
+            QTest::addRow("%d", status) << status;
+    }
+    void P6_silent() {
+        QFETCH(int, status);
+        Session s;
+        QVERIFY2(s.again(), "No second sign-in");
+        s.server.replies = {TransportFailure{}};
+        s.life.advance(60s);
+        QCOMPARE(s.peer.signOuts, 1);
+        QVERIFY(s.stays({}, QByteArray(64, '1')));
+        QVERIFY(s.answer(status));
+        s.life.advance(120s);
+        QVERIFY(s.stays({}, QByteArray(64, '1')) && s.advertised());
+        QCOMPARE(s.server.calls.size(), 3);
+        QCOMPARE(s.peer.signOuts, 1);
+    }
+
+    // The owner's sign-out goes first.
+    void P7_signOutBefore_data() {
+        QTest::addColumn<int>("status");
+        for (int status : {200, 503})
+            QTest::addRow("%d", status) << status;
+    }
+    void P7_signOutBefore() {
+        QFETCH(int, status);
+        Session s;
+        QVERIFY2(s.again(), "No second sign-in");
+        s.life.advance(10s);
+        s.peer.signOutBearer = bearerAgain();
+        s.login.signOut();
+        QCOMPARE(s.peer.signOuts, 1);
+        QVERIFY(s.stays("overlay.running", QByteArray(64, '1')));
+        s.peer.signOutBearer = timerAuthorization();
+        QVERIFY(s.answer(status));
+        if (status == 200) {
+            QVERIFY(s.ended());
+        } else {
+            s.life.advance(49'999ms);
+            QCOMPARE(s.peer.signOuts, 1);
+            s.life.advance(1ms);
+        }
+        QCOMPARE(s.peer.signOuts, 2);
+        QVERIFY(s.answer(200));
+        s.life.advance(120s);
+        QCOMPARE(s.peer.signOuts, 2);
+        QVERIFY(status == 200 ? s.ended() : s.stays("login.sign_out_unsure", QByteArray(64, '1')));
+    }
+    void P8_deniedBefore() {
+        Session s;
+        QVERIFY2(s.again(), "No second sign-in");
+        s.life.advance(10s);
+        s.login.invalidateSession();
+        QVERIFY(s.ended({}));
+        QCOMPARE(s.peer.signOuts, 1);
+        QVERIFY(s.answer(503));
+        s.life.advance(120s);
+        QCOMPARE(s.peer.signOuts, 1);
+    }
+    // Only one earlier session waits. The one before it ends by itself.
+    void P9_secondPassword() {
+        Session s;
+        QVERIFY2(s.again(), "No second sign-in");
+        s.life.advance(10s);
+        QVERIFY(s.renew('2'));
+        s.life.advance(59'999ms);
+        QCOMPARE(s.peer.signOuts, 0);
+        s.peer.signOutBearer = bearerAgain();
+        s.life.advance(1ms);
+        QCOMPARE(s.peer.signOuts, 1);
+        QVERIFY(s.answer(200));
+        s.life.advance(120s);
+        QCOMPARE(s.peer.signOuts, 1);
+        QVERIFY(s.stays({}, QByteArray(64, '2')));
+    }
+
+    // Given up without a request.
+    void P10_otherServer() {
+        struct : FakeServer, SignOutPeer {
+        } server;
+        FakeClock clock;
+        DesktopApplication desktop(server, clock);
+        for (int round : {1, 2}) {
+            server.replies = {negotiatedLogin(), TransportFailure{}};
+            server.loginReplies = {loginSuccess()};
+            QVERIFY(desktop.connectToServer("http://127.0.0.1"));
+            desktop.login()->signIn(selection(), secret());
+            server.loginReplies = {loginAgain()};
+            if (round == 1)
+                QCOMPARE(desktop.login()->renew(secret()), Renewal::Renewed);
+            else
+                desktop.login()->invalidateSession(); // would end an earlier session at once
+            desktop.connection()->transportLost();
+        }
+        QCOMPARE(server.signOuts + server.signOutsCancelled, 0);
+    }
+    void P10_destroyed() {
+        for (const bool running : {false, true}) {
+            Session s;
+            auto model = s.own();
+            s.server.loginReplies = {loginAgain()};
+            QCOMPARE(model->renew(secret()), Renewal::Renewed);
+            s.life.advance(running ? 60s : 59s);
+            model.reset();
+            s.life.advance(120s);
+            QCOMPARE(s.peer.signOuts, int(running));
+            QCOMPARE(s.peer.signOutsCancelled, int(running));
+            if (running)
+                s.peer.signOutLate(s.peer.signOutReply(200));
+        }
+    }
+
+    // The port takes one sign-out at a time.
+    void P11_ownOut() {
+        Session s;
+        QVERIFY2(s.again(), "No second sign-in");
+        s.peer.signOutBearer = bearerAgain();
+        s.login.signOut();
+        s.life.advance(60s);
+        QCOMPARE(s.peer.signOuts, 1);
+        s.peer.signOutBearer = timerAuthorization();
+        QVERIFY(s.answer(503));
+        QCOMPARE(s.peer.signOuts, 2);
+        QVERIFY(s.answer(200));
+        s.life.advance(120s);
+        QCOMPARE(s.peer.signOuts, 2);
+    }
+    void P11_earlierOut() {
+        Session s;
+        QVERIFY2(s.again(), "No second sign-in");
+        s.life.advance(60s);
+        QCOMPARE(s.peer.signOuts, 1);
+        s.peer.signOutBearer = bearerAgain();
+        s.login.signOut();
+        QCOMPARE(s.peer.signOutsCancelled, 1);
+        QCOMPARE(s.peer.signOuts, 2);
+        s.peer.signOutLate(s.peer.signOutReply(200));
+        QVERIFY(s.stays("overlay.running", QByteArray(64, '1')));
+        QVERIFY(s.answer(200));
+        s.life.advance(120s);
+        QVERIFY(s.ended());
+        QCOMPARE(s.peer.signOuts, 2);
+    }
+
+    // Neither password, name nor earlier token in a property, a message or a later request.
+    void P12_noTrace() {
+        messages.clear();
+        const auto previous = qInstallMessageHandler(capture);
+        const auto restore = qScopeGuard([previous] { qInstallMessageHandler(previous); });
+        Session s;
+        int looks = 0, traces = 0;
+        const auto count = [&](const QString &text) {
+            for (const auto &trace : {secret(), selection(), QString(token())})
+                traces += text.contains(trace);
+        };
+        const auto look = [&] {
+            ++looks;
+            const auto *meta = s.login.metaObject();
+            for (int i = 0; i < meta->propertyCount(); ++i)
+                count(meta->property(i).read(&s.login).toString());
+        };
+        connect(&s.login, &LoginModel::changed, this, look);
+        connect(&s.login, &LoginModel::renewed, this, look);
+        s.enter();
+        for (const char *answer : {"403", "lost"}) {
+            s.server.loginReplies = {loginAnswer(answer)};
+            s.login.renew(secret());
+            look();
+        }
+        QVERIFY2(s.renew(), "No second sign-in");
+        QCOMPARE(logins(s.server), 4);
+        const auto sent = s.server.calls.size();
+        s.life.advance(60s);
+        s.connection.transportLost();
+        QVERIFY(s.server.calls.size() > sent);
+        for (const auto &call : s.server.calls.mid(sent))
+            count(call.path + QString::fromUtf8(call.body));
+        s.peer.signOutBearer = bearerAgain();
+        s.login.signOut();
+        QVERIFY(s.answer(200) && s.ended());
+        QCOMPARE(s.peer.signOuts, 2);
+        count(messages.join('\n'));
+        QVERIFY(looks > 5 && traces == 0);
+    }
+
+    // From four minutes on a card asks first.
+    void P13_time_data() {
+        QTest::addColumn<bool>("again");
+        QTest::newRow("sign-in") << false;
+        QTest::newRow("second password") << true;
+    }
+    void P13_time() {
+        QFETCH(bool, again);
+        Session s;
+        s.enter();
+        if (again) {
+            s.life.advance(4min);
+            QVERIFY(s.renew());
+        }
+        s.life.advance(239'999ms);
+        QVERIFY(s.login.fresh());
+        s.life.advance(1ms);
+        QVERIFY(!s.login.fresh());
     }
 
     void D34_noSecretsInDiagnostics() {
