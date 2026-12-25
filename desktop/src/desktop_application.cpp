@@ -6,6 +6,7 @@
 #include "milestone_http.hpp"
 #include "overlay_links_http.hpp"
 #include "provider_http.hpp"
+#include "sign_out_http.hpp"
 
 #include <QGuiApplication>
 #include <QLocale>
@@ -29,6 +30,7 @@ struct DesktopApplication::Models {
     NegotiateTransport *injected = nullptr;
     std::unique_ptr<QtHttpTransport> http;
     std::unique_ptr<ConnectionModel> connection;
+    std::unique_ptr<SignOutTransport> signOutHttp; // outlives login
     std::unique_ptr<LoginModel> login;
     std::unique_ptr<GuidedSetupTransport> guidedHttp;
     QTimerClock guidedWake;
@@ -107,6 +109,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->timerView.reset();
         models_->setup.reset();
         models_->login.reset();
+        models_->signOutHttp.reset();
         models_->connection.reset();
     }
 
@@ -115,6 +118,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     auto *progress = dynamic_cast<MilestoneTransport *>(transport);
     auto *providers = dynamic_cast<ProviderTransport *>(transport);
     auto *overlays = dynamic_cast<OverlayLinksTransport *>(transport);
+    auto *signOut = dynamic_cast<SignOutTransport *>(transport);
     if (!transport) {
         models_->http = std::make_unique<QtHttpTransport>(origin);
         transport = models_->http.get();
@@ -126,10 +130,14 @@ bool DesktopApplication::connectToServer(const QString &address) {
         providers = models_->providerHttp.get();
         models_->overlayHttp = makeOverlayLinksHttp(origin);
         overlays = models_->overlayHttp.get();
+        models_->signOutHttp = makeSignOutHttp(origin);
+        signOut = models_->signOutHttp.get();
     }
     models_->connection = std::make_unique<ConnectionModel>(*transport, QStringList{},
                                                             retryPolicy(), *models_->clock);
     models_->login = std::make_unique<LoginModel>(*connection(), *transport);
+    if (signOut)
+        login()->bindSignOut(*signOut);
     models_->setup = std::make_unique<OwnerSetupModel>(*connection(), *transport);
     if (auto *timerTransport = dynamic_cast<TimerTransport *>(transport)) {
         models_->wake = std::make_unique<QTimerClock>();

@@ -104,7 +104,16 @@ QByteArray SessionToken::authorizationValue() const {
 
 LoginModel::LoginModel(ConnectionModel &connection, NegotiateTransport &transport, QObject *parent)
     : QObject(parent), connection_(connection), transport_(transport) {
-    connect(&connection_, &ConnectionModel::stateChanged, this, &LoginModel::changed);
+    connect(&connection_, &ConnectionModel::stateChanged, this, [this](ConnectionState state) {
+        if (state == ConnectionState::Connected && signOut_ == SignOut::Offline)
+            signOut_ = SignOut::None;
+        emit changed();
+    });
+}
+
+LoginModel::~LoginModel() {
+    if (signOut_ == SignOut::Running)
+        signOutTransport_->cancelEndSession();
 }
 
 LoginModel::State LoginModel::state() const { return state_; }
@@ -122,10 +131,8 @@ QString LoginModel::labelId() const {
     case State::Failed:
         return QStringLiteral("login.failed");
     case State::SignedOut:
-        // Only a connected server can tell us that sign-in is unavailable.
-        if (connection_.state() != ConnectionState::Connected ||
-            connection_.hasCapability("api.login.v1"))
-            return {};
+        if (offered())
+            return signOut_ == SignOut::Done ? QStringLiteral("login.signed_out") : QString();
         break;
     case State::Unavailable:
         break;
@@ -139,14 +146,70 @@ QByteArray LoginModel::authorizationValue() const { return token_.authorizationV
 void LoginModel::invalidateSession() {
     if (state_ != State::SignedIn)
         return;
+    if (signOut_ == SignOut::Running)
+        signOutTransport_->cancelEndSession();
+    const bool asked = signOut_ == SignOut::Running || signOut_ == SignOut::Unsure;
+    endSession(asked ? SignOut::Done : SignOut::None);
+}
+
+void LoginModel::endSession(SignOut outcome) {
     token_.clear();
     state_ = State::SignedOut;
+    signOut_ = outcome;
     emit changed();
+}
+
+// Only a connected server can tell us that sign-in is unavailable.
+bool LoginModel::offered() const {
+    return connection_.state() != ConnectionState::Connected ||
+           connection_.hasCapability("api.login.v1");
+}
+
+QString LoginModel::signOutId() const {
+    return signOut_ == SignOut::Offline   ? QStringLiteral("login.sign_out_offline")
+           : signOut_ == SignOut::Running ? QStringLiteral("overlay.running")
+           : signOut_ == SignOut::Unsure  ? QStringLiteral("login.sign_out_unsure")
+                                          : QString();
+}
+
+void LoginModel::signOut() {
+    if (!signOutTransport_ || state_ != State::SignedIn || signOut_ == SignOut::Running ||
+        !offered())
+        return;
+    const bool connected = connection_.state() == ConnectionState::Connected;
+    // Without a connection nothing is sent, now or later. An unconfirmed sign-out weighs more.
+    if (!connected && signOut_ == SignOut::Unsure)
+        return;
+    signOut_ = connected ? SignOut::Running : SignOut::Offline;
+    const auto number = ++signOuts_;
+    QPointer self(this);
+    emit changed();
+    if (!connected || !self || signOut_ != SignOut::Running)
+        return;
+    signOutTransport_->endSession(authorizationValue(), [self, number](TransportResult result) {
+        if (self && self->signOut_ == SignOut::Running && self->signOuts_ == number)
+            self->answerSignOut(result);
+    });
+}
+
+// Only the exact LogoutResult (§3) and a 401 prove that the session is over.
+void LoginModel::answerSignOut(const TransportResult &result) {
+    const auto *reply = std::get_if<HttpReply>(&result);
+    if (reply && (reply->status == 401 ||
+                  (reply->status == 200 && jsonReply(*reply) && reply->body == "{}")))
+        return endSession(SignOut::Done);
+    signOut_ = SignOut::Unsure;
+    QPointer self(this);
+    emit changed();
+    // Last, because it can run a nested event loop. The next reads tell whether the session lives.
+    if (self && (!reply || reply->status == 0))
+        connection_.transportLost();
 }
 
 void LoginModel::signIn(const QString &username, QString password) {
     if (!canSignIn())
         return;
+    signOut_ = SignOut::None;
 
     auto body = loginRequest(username, password);
     password.fill(QChar::Null);

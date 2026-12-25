@@ -7,6 +7,7 @@
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_overlay_links_fixture.hpp"
 #include "desktop_provider_fixture.hpp"
+#include "desktop_sign_out_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include <QAccessible>
 #include <QClipboard>
@@ -167,14 +168,18 @@ class MilestoneScenario : public QObject {
                     test::ProviderPeer,
                     test::SetupPeer,
                     test::OverlayPeer,
+                    test::SignOutPeer,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
         bool timerHeld = false;
-        TimerTransport::Completion timerRead, timerWrite;
+        TimerTransport::Completion timerRead, timerWrite, timerLate;
+        bool commandLate = false; // timerLate is a command, not a read
+        int timerReads = 0;
         QList<std::pair<Kind, QByteArray>> writes;
         void request(Kind kind, const QByteArray &, const QByteArray &body,
                      TimerTransport::Completion completion) override {
+            timerReads += kind == Kind::Read;
             if (kind != Kind::Read) {
                 writes.append({kind, body});
                 timerWrite = std::move(completion);
@@ -184,7 +189,11 @@ class MilestoneScenario : public QObject {
                 completion(timerReply);
             }
         }
-        void cancel() override { timerRead = timerWrite = {}; }
+        void cancel() override {
+            commandLate = bool(timerWrite);
+            timerLate = commandLate ? timerWrite : timerRead;
+            timerRead = timerWrite = {};
+        }
     };
     struct Shell {
         Server server;
@@ -303,14 +312,17 @@ class OrbitScenario final : public MilestoneScenario {
     Q_PROPERTY(bool codeMaskedOnPost MEMBER codeMaskedOnPost_)
 
   public:
-    Q_INVOKABLE QObject *launch(const QStringList &capabilities) {
+    // With `files` the window keeps its preferences in a fresh profile, for linkTraces.
+    Q_INVOKABLE QObject *launch(const QStringList &capabilities, bool files = false) {
         codeField_ = nullptr;
         shell = std::make_unique<Shell>();
+        profile = files ? std::make_unique<QTemporaryDir>() : nullptr;
         serve(capabilities);
         script("login", 200);
         script("owner-setup", 200);
         wire().onPost = [this] { observePost(); };
-        if (!shell->desktop.loadShell(shell->engine))
+        if (!shell->desktop.loadShell(shell->engine,
+                                      files ? profile->filePath("preferences.ini") : QString()))
             return nullptr;
         QQmlEngine::setObjectOwnership(window(), QQmlEngine::CppOwnership);
         return window();
@@ -402,7 +414,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1663/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1664/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -413,7 +425,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1663/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1664/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -534,6 +546,8 @@ class OrbitScenario final : public MilestoneScenario {
     }
     // Every text property, name and file of the window that holds the link's 64 characters.
     Q_INVOKABLE QStringList linkTraces() const {
+        if (!profile || !QFileInfo::exists(profile->filePath("preferences.ini")))
+            return {"no preferences file"};
         const QString secret(64, '1');
         QStringList found;
         QFile file(profile->filePath("preferences.ini"));
@@ -553,6 +567,41 @@ class OrbitScenario final : public MilestoneScenario {
                 self(self, child);
         };
         search(search, window()->contentItem());
+        return found;
+    }
+    // #1664: signing out; the statuses are those of SignOutPeer.
+    Q_INVOKABLE int signOuts() const { return shell->server.signOuts; }
+    Q_INVOKABLE bool signOutReply(int status) {
+        return shell->server.answerSignOut(shell->server.signOutReply(status));
+    }
+    Q_INVOKABLE int roleOf(QQuickItem *item) const {
+        return QAccessible::queryAccessibleInterface(item)->role();
+    }
+    // All reads sent so far, while each of the five routes has one waiting for its answer; else 0.
+    Q_INVOKABLE int openReads() const {
+        const auto &peer = shell->server;
+        const bool all =
+            peer.timerRead && peer.get.pending && peer.pending && peer.current && peer.linkPending;
+        return !all ? 0
+                    : peer.timerReads + peer.get.sent + reads() + peer.reads +
+                          int(peer.linkCalls.size());
+    }
+    Q_INVOKABLE bool commandLate() const { return shell->server.commandLate; }
+    // Answers the last request that each route cancelled, and counts them.
+    Q_INVOKABLE int answerLate() {
+        int found = 0;
+        const auto answer = [&found](const auto &late, const HttpReply &reply) {
+            if (late)
+                late(reply);
+            found += bool(late);
+        };
+        auto &peer = shell->server;
+        answer(peer.timerLate, test::disposition("applied"));
+        answer(peer.get.late, test::setupSample(true));
+        answer(peer.postTrial.late, test::trialSample());
+        answer(peer.late, test::progressExample(2));
+        answer(peer.stale, test::providers());
+        answer(peer.linkLate, test::linkStates("active 1"));
         return found;
     }
     Q_INVOKABLE QString describe(QQuickItem *item) const {

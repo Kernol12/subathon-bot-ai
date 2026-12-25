@@ -81,7 +81,8 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     // The running cut.
     std::string head_token, lineage;
     qint64 revision{0}, cadence_ms{0};
-    bool reread{false};       // the head was adopted in project(): read the revision first (N14)
+    bool reread{false};       // read the head again before the next store request (N14, resync)
+    bool reading{false};      // a read of resync() waits at the writer
     std::int64_t anchor_m{0}; // the monotonic reading of the head's anchor (elapsed base)
     std::int64_t ack_m{0};    // the monotonic reading of the last acknowledged write (N7)
     std::optional<core::TimerClockStep> step; // the durable heartbeat since the anchor
@@ -170,7 +171,7 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
         if (unavailable)
             return;
         if (reread) {
-            resync([this] { arm(); });
+            resync();
             return;
         }
         const auto now = sample();
@@ -232,12 +233,12 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
             arm();
             return;
         }
-        unacknowledged(o, [this] { arm(); });
+        unacknowledged(o);
     }
     // A refusal or a writer failure (N5): stale cuts resync; busy re-arms; others stop.
-    void unacknowledged(const LiveOutcome &o, std::function<void()> then) {
+    void unacknowledged(const LiveOutcome &o) {
         if (o.refused == LiveRefusal::stale_head || o.refused == LiveRefusal::stale_revision) {
-            resync(std::move(then));
+            resync();
             return;
         }
         if (o.transaction != TransactionOutcome::outcome_unknown && o.error == WorkError::busy &&
@@ -253,19 +254,32 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     }
 
     // ---- Resync: one read, then the clock's own head or a journal hit (N3, N4) ----
-    // `then` runs once after a successful resync. `failed` (only the pause path passes one,
-    // R988-4) runs once on every other path: the admission refused, the state gone, a latch or
-    // not_started. Without `failed` those paths call nothing, as before.
-    void resync(std::function<void()> then, std::function<void()> failed = {}) {
-        unavailable = LiveUnavailable::entering;
+    // A running clock keeps its cut until the read, so support that arrives meanwhile is not
+    // refused (#1690); `reread` keeps it from writing with that cut. Without a cut it is entering.
+    // A successful read sets the wake by the due rule. A running clock never waits for two reads: a
+    // second caller queues nothing, and only its `failed` runs.
+    // Only the pause path passes callbacks (R988-4). `then` runs once after a successful resync,
+    // `failed` once on every other path: the admission refused, the state gone, a latch or
+    // not_started.
+    void resync(std::function<void()> then = {}, std::function<void()> failed = {}) {
+        if (unavailable)
+            unavailable = LiveUnavailable::entering;
+        else if (reading) {
+            if (failed)
+                failed();
+            return;
+        } else
+            reread = true;
         const auto admitted = LiveClockStore::read(
             writer, [w = weak(), then = std::move(then), failed](LiveReadOutcome o) {
-                if (const auto s = w.lock())
+                if (const auto s = w.lock()) {
+                    s->reading = false;
                     s->resynced(o, then, failed);
-                else if (failed)
+                } else if (failed)
                     failed();
             });
-        if (admitted != StorageError::none) {
+        reading = admitted == StorageError::none;
+        if (!reading) {
             latch(LiveUnavailable::stopped);
             if (failed)
                 failed();
@@ -324,7 +338,9 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
         timer = cut.head.timer;
         reread = false;
         unavailable.reset();
-        then();
+        arm();
+        if (then)
+            then();
     }
 
     // ---- Entry (D7, 836.1 D10, N9, N10) ----
@@ -394,7 +410,7 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
         }
         lineage = anchored_lineage;
         acknowledged(o, at);
-        resync([this] { arm(); });
+        resync();
     }
 
     // ---- Start (N8) ----
@@ -414,7 +430,7 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     void started() {
         if (latched())
             return;
-        resync([this] { arm(); });
+        resync();
     }
     bool read_again() {
         if (latched())
@@ -424,7 +440,7 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
             reread = true; // for the next wake
             return false;
         }
-        resynced(o, [this] { arm(); }, {});
+        resynced(o, {}, {});
         return !unavailable;
     }
 
@@ -548,7 +564,7 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
         }
         if (o.refused == LiveRefusal::unchanged || o.refused == LiveRefusal::finished)
             return; // nothing written; the clock is unchanged (S2, TL G2)
-        unacknowledged(o, [this] { arm(); });
+        unacknowledged(o);
     }
 };
 

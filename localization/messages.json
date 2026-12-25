@@ -905,6 +905,16 @@
       }
     },
     {
+      "id": "login.action.sign_out",
+      "description": "End the session, here and on the server.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Sign out"},
+        "de": {"text": "Abmelden"}
+      }
+    },
+    {
       "id": "login.action.twitch",
       "description": "Select the Twitch sign-in option.",
       "parameters": {},
@@ -955,6 +965,26 @@
       }
     },
     {
+      "id": "login.sign_out_offline",
+      "description": "Signing out was asked for without a connection; nothing was sent.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "There is no connection to the server. The sign-out was not sent."},
+        "de": {"text": "Es besteht keine Verbindung zum Server. Die Abmeldung wurde nicht gesendet."}
+      }
+    },
+    {
+      "id": "login.sign_out_unsure",
+      "description": "The server refused the sign-out or its answer was lost; the session may still exist.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server did not confirm the sign-out. You may still be signed in there. Please try again."},
+        "de": {"text": "Der Server hat die Abmeldung nicht bestätigt. Möglicherweise sind Sie dort noch angemeldet. Bitte versuchen Sie es erneut."}
+      }
+    },
+    {
       "id": "login.signed_in",
       "description": "The server confirmed local sign-in.",
       "parameters": {},
@@ -962,6 +992,16 @@
       "translations": {
         "en": {"text": "Signed in"},
         "de": {"text": "Angemeldet"}
+      }
+    },
+    {
+      "id": "login.signed_out",
+      "description": "The session has ended after the owner signed out.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You are signed out."},
+        "de": {"text": "Sie sind abgemeldet."}
       }
     },
     {

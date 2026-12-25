@@ -466,6 +466,31 @@ inline Live counted_pause(Process &p, bool on, const QString &what) {
     return std::move(**out);
 }
 
+// #1690: the clock has to read its head again (inside a work reread() finds the writer busy and
+// only notes it). Then two Manual requests come in one turn: the second one meets the waiting read
+// of the first. Each is answered once, and the read sets the wake by the due rule (`due`, or none).
+inline void two_pauses(Process &p, bool on, sd::LiveRefusal first, std::optional<qint64> due,
+                       const QString &what) {
+    bool read = true;
+    in_work(p, [&](const SqliteWorkSession &) { read = p.clock->reread(); });
+    require(!read && !p.clock->unavailable(), what + ": the read is only noted");
+    p.scheduler.mark();
+    auto a = std::make_shared<std::vector<Live>>(), b = std::make_shared<std::vector<Live>>();
+    p.clock->set_manual_pause(on, [a](Live o) { a->push_back(std::move(o)); });
+    p.clock->set_manual_pause(on, [b](Live o) { b->push_back(std::move(o)); });
+    settle(p);
+    require(a->size() == 1 && a->front().refused == first && a->front().write == Write::none,
+            what + ": the first pause is answered once by the store");
+    require(b->size() == 1 && b->front().error == WorkError::writer_unavailable &&
+                b->front().refused == sd::LiveRefusal::none && b->front().write == Write::none,
+            what + ": the second pause is refused once");
+    if (due)
+        return expect_armed(p, *due, what);
+    const auto &arms = p.scheduler.arms();
+    require(!p.scheduler.armed(),
+            what + QString(": nothing armed, got %1").arg(arms.empty() ? -1 : arms.back()));
+}
+
 class Storage836RuntimeTests final : public QObject {
     Q_OBJECT
 
@@ -912,6 +937,57 @@ class Storage836RuntimeTests final : public QObject {
                         "RT20 heartbeat");
             expect_armed(p, 1'000, "RT20 heartbeat");
         });
+    }
+    void rt21_two_pauses_finished() {
+        row([] {
+            s41::Store store(f0());
+            s11(store);
+            Entropy entropy;
+            Process p(store.file().path(), entropy, {0, 60'000});
+            p.clock->enter();
+            settle(p);
+            const auto n = current(p);
+            two_pauses(p, true, sd::LiveRefusal::finished, {}, "RT21");
+            // The anchor took E1 and E2, the first pause E3.
+            p.sampler.at(10, 60'010);
+            expect_cut(p.clock->project(current(p)),
+                       {n.token, e(1), e(4), utc(60'010), {}, n.timer, {}, false}, "RT21 project");
+        });
+    }
+    void rt22_two_pauses_hard_end() {
+        row([] {
+            s41::Store store(f0());
+            Entropy entropy;
+            Process p(store.file().path(), entropy, {0, 0}, config(1'900));
+            const auto n0 = r0(p, "RT22");
+            wake(p, 1'000, 1'000);
+            p.sampler.at(1'800, 1'800);
+            two_pauses(p, false, sd::LiveRefusal::unchanged, 100, "RT22");
+            // The heartbeat took E3, the first pause E4.
+            wake(p, 1'900, 1'900);
+            const auto finished = timer(L::Finished, Ph::Main, 9'000, 3'000);
+            (void)expect_moved(
+                p, n0,
+                sas1(n0, E(1), E(5), 1'900, {{1'000, 1'000, false}, {900, 1'900, false}}, finished),
+                finished, "RT22 hard end");
+            expect_slot(p, 4, 3, 9'000, 3'000, slot_doc(E(5), E(1), 1'900, 0), "RT22 hard end");
+            expect_unarmed(p, "RT22 hard end");
+        });
+    }
+    void rt23_two_pauses_paused() {
+        for (const auto hard_end : {std::optional<qint64>{4'500}, std::optional<qint64>{}})
+            row([&] {
+                const QString what = hard_end ? "RT23 with hard end" : "RT23";
+                s41::Store store(f0());
+                Entropy entropy;
+                Process p(store.file().path(), entropy, {0, 0}, config(hard_end));
+                (void)r0(p, what);
+                p.sampler.at(3'000, 3'000);
+                expect_outcome(pause(p, true), Write::semantic, 3, 3, what + " pause");
+                p.sampler.at(4'000, 4'000);
+                const auto due = hard_end ? std::optional<qint64>{500} : std::nullopt;
+                two_pauses(p, true, sd::LiveRefusal::unchanged, due, what);
+            });
     }
 
     // ---- #280 (API-002) live-clock rows: TL G2 (http-api-timer-lifecycle-v1 l.194-201) ----

@@ -70,6 +70,8 @@ Column {
         settle(message)
     }
 
+    function focusSignIn() { if (username.visible) username.focusInput() }
+
     // Only spaces and line breaks around the code are dropped. The code and the password leave
     // the fields, masked, before the request; the username stays for sign-in.
     function submitSetup() {
@@ -296,7 +298,7 @@ Column {
                 id: message
                 objectName: "message"
                 text: form.loginLabel ? qsTrId(form.loginLabel) : ""
-                color: form.signedIn ? palette.link : palette.linkVisited
+                color: form.signedIn || form.loginLabel === "login.signed_out" ? palette.link : palette.linkVisited
             }
         }
 

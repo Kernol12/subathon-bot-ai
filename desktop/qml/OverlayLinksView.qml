@@ -15,7 +15,7 @@ Column {
     property string action: "replace"
     property string revision: ""
     visible: offered
-    onVisibleChanged: asked = ""
+    onVisibleChanged: { asked = revision = ""; action = "replace" }
     spacing: 14
 
     component Line: Label {
