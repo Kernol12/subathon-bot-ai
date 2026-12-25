@@ -40,8 +40,9 @@ member is required.
 These are the rules that the server uses: before the Start those of the next Start, after it
 those that the event began with. They come only from the server file. A save of the
 [time settings](http-api-setup-time-v1.md) is visible from its commit on, without a restart,
-and changes no rule. `configuration_ref` changes with it if the settings in force change; a
-save of the same values keeps it.
+and changes no rule. `configuration_ref` stands for the exact text of the settings in force,
+not only for their values. The first save can change it even with unchanged values, because
+the server writes them in its own format. Saving the same values again keeps it.
 
 Every rule has the members, the order and the spellings of the
 [server file](../../server/include/subathon/server/server_file_configuration.hpp), section
@@ -79,7 +80,7 @@ obligation of the server that the schema does not express.
 | Y04 | A name with a quote, a backslash, a line break and U+0001, a rule that is off, a group and an exclusion | Valid JSON with the same characters |
 | Y05 | No rules | `definitions` is an empty list |
 | Y06 | A body of exactly 65,536 bytes, and one byte more | 200 whole, 503 |
-| Y07 | A save of the time settings, then a changed rule in the file before the Start and a restart | The rules of the file each time. `configuration_ref` is another one each time |
+| Y07 | A save of the time settings, the same save again, then a changed rule in the file before the Start and a restart | The rules of the file each time. `configuration_ref` changes with the first save and with the changed rule; the repeated save keeps it |
 | Y08 | The Start, then a pause | The same reply as before |
 | Y09 | No session, another account, an old sign-in of the owner, after logout | 401, 403, 200, 401 |
 | Y10 | A saved section with an unknown name, a damaged newest timer, a sound timer other than the one in force | 503 each |
