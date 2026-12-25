@@ -638,7 +638,7 @@ struct Borrowed {
     OwnerClock clock;
     SqliteReader reader;
     const SessionLookupRequest who = StartRig::lookup('A');
-    explicit Borrowed(bool setup = true) : p(true, false, {}, !setup) {}
+    explicit Borrowed(bool setup = true, bool twitch = true) : p(twitch, !twitch, {}, !setup) {}
     rv::Service service() {
         (void)reader.close();
         require(reader.open(p.c.r.db) == StorageError::none, "reader");
@@ -710,6 +710,43 @@ void withoutSetup() {
     x.refuses();
     require(!x.p.opens, "no provider call");
 }
+void withoutTwitch() {
+    Borrowed x(true, false);
+    require(x.p.activate() && x.p.ack(), "the host runs for StreamElements alone");
+    x.refuses();
+}
+// A Cheer waits in the event loop while an Accept is decided. The lane of StreamElements asks the
+// same clock state.
+void deliveredMeanwhile() {
+    Borrowed x;
+    auto &p = x.p;
+    const auto cheer = [&](const std::string &id) {
+        p.event(
+            ws::Text{1, R"({"metadata":{"message_type":"notification","message_id":")" + id +
+                            R"(","subscription_type":"channel.cheer","subscription_version":"1"},
+"payload":{"subscription":{"type":"channel.cheer","version":"1","condition":{
+"broadcaster_user_id":"1001"}},"event":{"broadcaster_user_id":"1001","user_id":"2001",
+"user_name":"Ada","is_anonymous":false,"bits":250}}})"});
+    };
+    p.c.manual(true);
+    require(p.welcome(), "connected");
+    cheer("m1");
+    p.drive();
+    auto s = x.service();
+    const auto basis = value(s.preview(x.who, pair1, I::accept)).basis.value();
+    std::vector<Answer> got;
+    p.now = 500;
+    cheer("m2");
+    s.decide({x.who, pair1, I::accept, one, basis, "x"}, [&](auto a) { got.push_back(a); });
+    const auto gap = p.c.r.program->unavailable();
+    p.drive();
+    const auto rows = value(s.list(x.who)).items;
+    require(rows.size() == 1 && rows[0].subject.receipt.value == 2 &&
+                rows[0].arrival_utc_ms == 1500 && p.c.r.count("subathon_receipts") == 2,
+            "the waiting Cheer is held once, as it arrived");
+    require(!gap, "the clock has its cut when decide returns");
+    require(got.size() == 1 && value(got[0]) == uncapped && p.c.follows(85000), "credited");
+}
 
 struct Row {
     std::string name;
@@ -740,7 +777,9 @@ const std::vector<Row> cases = [] {
                          {"clock unread", [] { unread(false); }},
                          {"stops meanwhile", stopsMeanwhile},
                          {"before a connection", unconnected},
-                         {"without setup", withoutSetup}};
+                         {"without setup", withoutSetup},
+                         {"only StreamElements", withoutTwitch},
+                         {"delivered meanwhile", deliveredMeanwhile}};
     auto closed = [&](const char *name, F failure, const Change &change) {
         out.push_back({name, [=] { access(failure, change); }});
     };
