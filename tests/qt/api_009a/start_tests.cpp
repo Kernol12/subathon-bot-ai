@@ -530,9 +530,11 @@ class StartTests final : public QObject {
             QCOMPARE(r.connects, 1);
             r.stop();
             r.bytes = file + '\n';
+            const auto before = r.image();
             const auto changed = r.launch();
             QCOMPARE(changed.status, Status::configuration_changed);
             QCOMPARE(changed.operator_reason, "configuration.changed-after-start");
+            untouched(r, before);
         });
     }
     // An invalid file is refused at its own fault before the database opens.
@@ -615,22 +617,28 @@ class StartTests final : public QObject {
             QVERIFY(r.image() == before && r.connects == 0);
         });
     }
-    // The effective R2 exceeds the binding limit: Start rolls back, and a later one succeeds.
+    // Padding outside the timer makes the effective R2 alone exceed the binding limit: Start rolls
+    // back. The same limit admits every other binding, as the unpadded file then shows.
     void S08_saved_retention_rolls_back() {
         row([] {
             StartRig r;
             r.prepare();
             save(r, 1, saved);
+            const auto file = f();
+            r.bytes = file + QByteArray(100000 - file.size(), ' ');
+            const auto wanted = effective(r.bytes);
             StorageLimits limits;
-            limits.bound_value_bytes = effective().size() - 1;
+            limits.bound_value_bytes = wanted.size() - 1;
             QCOMPARE(r.launch(limits).status, Status::ready);
-            runs_on(r, effective());
+            runs_on(r, wanted);
             const auto before = r.image();
             r.now = {0, 1000};
             QCOMPARE(r.call(Route::start, start_01), unavailable);
             QVERIFY(r.image() == before && r.connects == 0);
             r.stop();
-            QCOMPARE(r.launch().status, Status::ready);
+            r.bytes = file;
+            QCOMPARE(r.launch(limits).status, Status::ready);
+            runs_on(r, effective());
             QCOMPARE(r.call(Route::start, start_01), disposition("started"));
             QCOMPARE(r.call(Route::state), state("active", "main", 1000, 7000, "[]", 1000));
         });

@@ -616,6 +616,9 @@ class Api882StepTests final : public QObject {
             require(Fixture::recognition_charge(rate.writer) ==
                         std::array<qsizetype, 5>{10, 1009, 431, 4933, 451857},
                     "Exact v34 recognition charge");
+            const auto at34 = gates(rate.writer);
+            require(at34.routed && at34.rate_sync && at34.carriers,
+                    "The exact-head gates hold on the authenticated v34 store");
             require(host_start(rate.writer) == rc::ChainRefusal::unsupported_version,
                     "RULES-007 refuses v34");
             s3::expect_current(advance(rate.writer), 35, 1);
@@ -696,17 +699,20 @@ class Api882StepTests final : public QObject {
     }
 
     void t22_audit_after_upgrade_data() {
-        QTest::addColumn<bool>("via");
-        QTest::newRow("original") << false;
-        QTest::newRow("rate-state") << true;
+        QTest::addColumn<int>("via"); // the version built before the advance, or 0
+        QTest::newRow("original") << 0;
+        QTest::newRow("past-day") << 33;
+        QTest::newRow("rate-state") << 34;
     }
     void t22_audit_after_upgrade() {
-        QFETCH(bool, via);
+        QFETCH(int, via);
         row([this, via] {
             twitch_audit_rows::m6_below_head(v28_.path());
             Store s;
             build_v29(s);
-            if (via)
+            if (via == 33)
+                v34::build_v33(s.file, 29);
+            else if (via == 34)
                 v35::build_v34(s.file, 29);
             s.open();
             if (via)
@@ -716,7 +722,7 @@ class Api882StepTests final : public QObject {
                 s3::shutdown_writer(s.writer);
             twitch_audit_rows::x1_session_configure(s.path());
             require(result.report && result.report->version == 35 &&
-                        result.report->applied == (via ? 1 : 6),
+                        result.report->applied == (via ? 35 - via : 6),
                     "Audited configure commits after the advance to v35");
         });
     }
@@ -923,16 +929,19 @@ class Api882StepTests final : public QObject {
     }
 
     void u3_receipt_reader_control_at_28_data() {
-        QTest::addColumn<bool>("via");
-        QTest::newRow("original") << false;
-        QTest::newRow("rate-state") << true;
+        QTest::addColumn<int>("via"); // the version built before the advance, or 0
+        QTest::newRow("original") << 0;
+        QTest::newRow("past-day") << 33;
+        QTest::newRow("rate-state") << 34;
     }
     void u3_receipt_reader_control_at_28() {
-        QFETCH(bool, via);
+        QFETCH(int, via);
         row([this, via] {
             auto s = std::make_unique<Store>();
             v27_.copy_to(s->file);
-            if (via)
+            if (via == 33)
+                v34::build_v33(s->file, 27);
+            else if (via == 34)
                 v35::build_v34(s->file, 27);
             s->open();
             seed_legacy(s->writer);
