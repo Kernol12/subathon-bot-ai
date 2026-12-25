@@ -57,36 +57,11 @@ Column {
     }
     Line { visible: panel.targeted; font.pixelSize: 14; text: qsTrId("milestone.next") }
     Line { visible: panel.targeted; font.pixelSize: 28; font.bold: true; text: panel.sample.next ?? "" }
-    Row {
-        visible: !!panel.sample.percent
-        spacing: 12
-        ProgressBar {
-            id: bar
-            objectName: "milestoneBar"
-            width: panel.width - parent.spacing - percentage.width
-            height: 18
-            anchors.verticalCenter: parent.verticalCenter
-            to: 1000000
-            value: panel.sample.fill ?? 0
-            background: Rectangle {
-                radius: 6
-                color: "transparent"
-                border.color: panel.track
-            }
-            contentItem: Item {
-                OrbitGlow {
-                    visible: bar.position > 0
-                    width: Math.max(14, bar.position * parent.width)
-                    height: parent.height
-                }
-            }
-        }
-        Label {
-            id: percentage
-            font.pixelSize: 16
-            font.bold: true
-            text: panel.sample.percent ?? ""
-        }
+    MilestoneBar {
+        width: panel.width
+        barName: "milestoneBar"
+        sample: panel.sample
+        track: panel.track
     }
     Metric { caption: qsTrId("milestone.score"); amount: panel.sample.score ?? "" }
     Metric { caption: qsTrId("milestone.completed"); amount: panel.sample.count ?? "" }

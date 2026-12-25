@@ -2,8 +2,8 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// The countdown on its dial. Everything longer stands on opaque cards below: pause reasons and
-// start blockers before the actions, their outcome after them.
+// The countdown on its dial, inside the card of the page Timer. Everything longer stands below:
+// pause reasons and start blockers before the actions, their outcome after them.
 Column {
     id: panel
     objectName: "timerPanel"
@@ -13,7 +13,6 @@ Column {
     required property color warn
     property real dialSize: 460
     readonly property real zoom: dialSize / 460
-    visible: !!model && model.visible
     width: 500
     spacing: 10
 
@@ -23,16 +22,16 @@ Column {
         wrapMode: Text.Wrap
         font.pixelSize: 16
     }
-    component Notes: OrbitCard {
+    component Notes: Column {
         width: panel.width
-        side: 22
-        rim: 9
+        spacing: 6
     }
     component Action: OrbitButton {
         id: action
         property bool pauses: false
         readonly property real room: width - contentItem.implicitWidth - 22
-        width: (panel.width - 24) / 3
+        compact: true
+        width: (panel.width - 2 * 6) / 3
         horizontalPadding: 10
         leftPadding: mark.visible ? 32 : 10
         // A small play or pause mark where the text leaves room for it.
@@ -119,26 +118,22 @@ Column {
     }
     Notes {
         visible: (panel.model?.reasonIds.length ?? 0) + panel.blockerIds.length > 0
-        Column {
-            width: parent.width
-            spacing: 6
-            Repeater {
-                model: panel.model?.reasonIds ?? []
-                Line { required property string modelData; text: qsTrId(modelData) }
-            }
-            Repeater {
-                model: panel.blockerIds
-                Line {
-                    required property string modelData
-                    required property int index
-                    font.bold: index === 0
-                    text: qsTrId(modelData)
-                }
+        Repeater {
+            model: panel.model?.reasonIds ?? []
+            Line { required property string modelData; text: qsTrId(modelData) }
+        }
+        Repeater {
+            model: panel.blockerIds
+            Line {
+                required property string modelData
+                required property int index
+                font.bold: index === 0
+                text: qsTrId(modelData)
             }
         }
     }
     Row {
-        spacing: 12
+        spacing: 6
         Action {
             objectName: "timerStart"
             text: qsTrId("timer.action.start")
