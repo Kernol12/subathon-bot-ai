@@ -15,6 +15,7 @@
 #include "protected_post.hpp"
 #include "public_reply.hpp"
 #include "session_host.hpp"
+#include "setup_rules.hpp"
 #include "setup_status.hpp"
 #include "setup_time.hpp"
 #include "setup_trial.hpp"
@@ -69,8 +70,9 @@ constexpr std::string_view twitch_complete_target = "/api/v1/providers/twitch/li
 // All GETs precede POSTs on the transport. The timer dispatcher retains local indices 0–2.
 constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
                         overlay_links_index = 4, twitch_state_index = 5, token_state_index = 6,
-                        setup_time_index = 7, start_index = 8, pause_index = 9, trial_index = 10,
-                        twitch_enter_index = 11, twitch_complete_index = 13, token_enter_index = 14;
+                        setup_time_index = 7, setup_rules_index = 8, start_index = 9,
+                        pause_index = 10, trial_index = 11, twitch_enter_index = 12,
+                        twitch_complete_index = 14, token_enter_index = 15;
 // The three Twitch commands follow each other in the order of twitch_setup::Kind.
 constexpr bool twitch_command(std::uint32_t route) {
     return route >= twitch_enter_index && route <= twitch_complete_index;
@@ -174,6 +176,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     std::optional<logout_route::Dispatcher> logout;
     std::optional<overlay_links::Dispatcher> link_routes;
     std::optional<setup_time::Dispatcher> time_route;
+    std::optional<setup_rules::Dispatcher> rules_route;
 
     ah::OwnedReply diagnostic(ah::CommandView) override { return {}; }
     void execute(ah::CommandHandle handle, ah::CommandView view) override;
@@ -455,6 +458,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         return link_routes->execute(std::move(handle), view);
     if (time_route && time_route->handles(view))
         return time_route->execute(std::move(handle), view);
+    if (rules_route && rules_route->handles(view))
+        return rules_route->execute(std::move(handle), view);
     if (input && review_index && input->command.route >= review_index) {
         review::Request request;
         if (review::decode(review::Route(input->command.route - review_index), input->body,
@@ -774,7 +779,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    setup_capability,       trial_capability,
                    provider_capability,    overlay_links::capability,
                    twitch_capability,      streamelements_setup::capability,
-                   review::capability,     setup_time::capability};
+                   review::capability,     setup_time::capability,
+                   setup_rules::capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -803,7 +809,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                      {std::string(overlay_links::state_target), false},
                                      {std::string(twitch_state_target), false},
                                      {std::string(streamelements_setup::state_target), false},
-                                     {std::string(setup_time::state_target), false}};
+                                     {std::string(setup_time::state_target), false},
+                                     {std::string(setup_rules::target), false}};
         composition.posts = {
             {std::string(timer_start_target), false, nullptr},
             {std::string(timer_pause_target), false, nullptr},
@@ -872,6 +879,12 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                             program->publish(work, std::move(next));
                         },
                         utc_clock(i.grant_clock), current, owner});
+                i.timer->rules_route.emplace(setup_rules_index,
+                                             setup_rules::Ports{i.installation,
+                                                                [program = i.timer->program] {
+                                                                    return program->configuration();
+                                                                },
+                                                                current, owner});
             }
             return pin;
         };
