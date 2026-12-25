@@ -94,6 +94,8 @@ TestCase {
             (root instanceof Text || root instanceof TextEdit) && root.text ? [root] : [])
     }
     function texts(root) { return labels(root).map(label => label.text) }
+    // What a page alone shows; on Timer only its own part, because the cards beside it repeat other pages.
+    function own(page) { return texts(page === "Timer" ? item("timerPanel") : view().contentItem) }
     function view() {
         let up = item("guidedSetup")
         while (up.contentY === undefined)
@@ -155,7 +157,7 @@ TestCase {
         compare(shown("pageTitle").text, row.start)
         for (const page of entries()) {
             go(page)
-            verify(texts(view().contentItem).length > 1, "empty: " + page)
+            verify(own(page).length > 1, "empty: " + page)
             compare(hidden("menuTimeState"), page === "Timer" || row.tag === "Timer")
         }
     }
@@ -481,7 +483,7 @@ TestCase {
     // U03. Nothing of the old session is left, and its late answers change nothing.
     function test_U03_wiped() {
         // Of each page what only it shows, then everything and the trial field.
-        const all = () => pages.map(page => { go(page); return [texts(view().contentItem), texts().concat(item("trialBits").text)].map(found => found.join("|")) })
+        const all = () => pages.map(page => { go(page); return [own(page), texts().concat(item("trialBits").text)].map(found => found.join("|")) })
         enter(held)
         const fresh = all()
         cleanup()

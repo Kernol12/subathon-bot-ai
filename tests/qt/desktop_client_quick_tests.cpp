@@ -300,6 +300,14 @@ class MilestoneScenario : public QObject {
             return shell->server.answer(test::unavailable());
         if (row == 400)
             return shell->server.answer(test::reply(400, {}));
+        if (row == 6) { // the longest numbers of the contract
+            auto body = QJsonDocument::fromJson(test::progressExample(1).body).object();
+            body["score_micro_points"] = "-9223372036854775808";
+            body["milestones"] = QJsonArray{QJsonObject{
+                {"milestone_ref", "61"}, {"target_micro_points", "9223372036854775807"}}};
+            body["remaining_micro_points"] = "18446744073709551615";
+            return shell->server.answer(test::reply(200, QJsonDocument(body).toJson()));
+        }
         return row >= 1 && row <= 5 && shell->server.answer(test::progressExample(row));
     }
 
@@ -427,7 +435,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1723/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1665/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -438,7 +446,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1723/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1665/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
