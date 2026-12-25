@@ -133,7 +133,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein. Die Schritte stehen weiter unten."
+        "text": "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein."
       }
     },
     "elements.denied": {
@@ -147,7 +147,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Das wurde inzwischen an anderer Stelle geändert. Ihre Eingabe wurde nicht gespeichert. Prüfen Sie den Stand und geben Sie das Token bei Bedarf erneut ein."
+        "text": "Diese Eingabe wurde nicht gespeichert. Der Stand auf dem Server kann sich inzwischen geändert haben. Prüfen Sie ihn und geben Sie das Token bei Bedarf erneut ein."
       }
     },
     "elements.enter": {
@@ -224,7 +224,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Ein Token ist gespeichert. Ob StreamElements es annimmt, zeigt der Anbieterstatus weiter unten."
+        "text": "Ein Token ist gespeichert. Ob StreamElements es annimmt, ist damit nicht gesagt."
       }
     },
     "elements.unavailable": {
@@ -259,7 +259,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Der Server hat die Eingabe nicht bestätigt. Bisher ist der Stand unverändert."
+        "text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein."
       }
     },
     "guided.absent": {

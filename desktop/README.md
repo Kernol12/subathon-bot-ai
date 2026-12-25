@@ -70,7 +70,7 @@ owner enters or replaces it on Connections. "Saved" means that the server stored
 StreamElements accepts it. The program never sends a token twice by itself; after a lost or
 unusable answer it reads the state and says what that proves. The server wants a sign-in younger
 than five minutes, so from four minutes on the page asks for a new one instead of opening the form.
-The field is wiped before the token is sent and whenever the form closes, and the program's own
-copies of it are overwritten after the call. Not wiped are short-lived copies in QML and `QString`,
-Qt's copy of the request until the reply is released, Qt's network and TLS buffers, the clipboard
-and its history, swap and crash files.
+The field is wiped before the token is sent and whenever the form closes. The model overwrites its
+argument as soon as the request is built, and the request body after the call. Not wiped are
+short-lived copies in QML and `QString`, Qt's copy of the request until the reply is released, Qt's
+network and TLS buffers, the clipboard and its history, swap and crash files.

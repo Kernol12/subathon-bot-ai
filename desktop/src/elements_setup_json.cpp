@@ -32,6 +32,9 @@ std::optional<ElementsState> state(const HttpReply &reply) {
         QString::number(found.revision) != revision ||
         !QStringList{"none", "stored", "unreadable", "unknown"}.contains(found.token))
         return {};
+    // Without a channel the server reads no store and always answers the same.
+    if (!found.configured && (found.revision != 1 || found.token != u"unknown"))
+        return {};
     return found;
 }
 

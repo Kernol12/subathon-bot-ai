@@ -190,8 +190,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The server has no StreamElements channel yet. Enter the channel ID in the server file first. The steps are further down."},
-        "de": {"text": "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein. Die Schritte stehen weiter unten."}
+        "en": {"text": "The server has no StreamElements channel yet. Enter the channel ID in the server file first."},
+        "de": {"text": "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein."}
       }
     },
     {
@@ -210,8 +210,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "This was changed elsewhere in the meantime. Your input was not saved. Check the state and enter the token again if needed."},
-        "de": {"text": "Das wurde inzwischen an anderer Stelle geändert. Ihre Eingabe wurde nicht gespeichert. Prüfen Sie den Stand und geben Sie das Token bei Bedarf erneut ein."}
+        "en": {"text": "This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed."},
+        "de": {"text": "Diese Eingabe wurde nicht gespeichert. Der Stand auf dem Server kann sich inzwischen geändert haben. Prüfen Sie ihn und geben Sie das Token bei Bedarf erneut ein."}
       }
     },
     {
@@ -320,8 +320,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "A token is stored. The provider status further down shows whether StreamElements accepts it."},
-        "de": {"text": "Ein Token ist gespeichert. Ob StreamElements es annimmt, zeigt der Anbieterstatus weiter unten."}
+        "en": {"text": "A token is stored. That does not say whether StreamElements accepts it."},
+        "de": {"text": "Ein Token ist gespeichert. Ob StreamElements es annimmt, ist damit nicht gesagt."}
       }
     },
     {
@@ -370,8 +370,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The server did not confirm the input. So far the state is unchanged."},
-        "de": {"text": "Der Server hat die Eingabe nicht bestätigt. Bisher ist der Stand unverändert."}
+        "en": {"text": "The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again."},
+        "de": {"text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein."}
       }
     },
     {

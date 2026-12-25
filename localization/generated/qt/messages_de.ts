@@ -93,9 +93,9 @@
       <translation>Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie das Token bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut.</translation>
     </message>
     <message id="elements.channel">
-      <source>The server has no StreamElements channel yet. Enter the channel ID in the server file first. The steps are further down.</source>
+      <source>The server has no StreamElements channel yet. Enter the channel ID in the server file first.</source>
       <extracomment>StreamElements token card, channel.</extracomment>
-      <translation>Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein. Die Schritte stehen weiter unten.</translation>
+      <translation>Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein.</translation>
     </message>
     <message id="elements.denied">
       <source>Only the signed-in owner can see and change this.</source>
@@ -103,9 +103,9 @@
       <translation>Nur der angemeldete Inhaber kann das sehen und ändern.</translation>
     </message>
     <message id="elements.elsewhere">
-      <source>This was changed elsewhere in the meantime. Your input was not saved. Check the state and enter the token again if needed.</source>
+      <source>This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed.</source>
       <extracomment>StreamElements token card, elsewhere.</extracomment>
-      <translation>Das wurde inzwischen an anderer Stelle geändert. Ihre Eingabe wurde nicht gespeichert. Prüfen Sie den Stand und geben Sie das Token bei Bedarf erneut ein.</translation>
+      <translation>Diese Eingabe wurde nicht gespeichert. Der Stand auf dem Server kann sich inzwischen geändert haben. Prüfen Sie ihn und geben Sie das Token bei Bedarf erneut ein.</translation>
     </message>
     <message id="elements.enter">
       <source>Enter token</source>
@@ -158,9 +158,9 @@
       <translation>Das Token wurde gespeichert.</translation>
     </message>
     <message id="elements.stored">
-      <source>A token is stored. The provider status further down shows whether StreamElements accepts it.</source>
+      <source>A token is stored. That does not say whether StreamElements accepts it.</source>
       <extracomment>StreamElements token card, stored.</extracomment>
-      <translation>Ein Token ist gespeichert. Ob StreamElements es annimmt, zeigt der Anbieterstatus weiter unten.</translation>
+      <translation>Ein Token ist gespeichert. Ob StreamElements es annimmt, ist damit nicht gesagt.</translation>
     </message>
     <message id="elements.unavailable">
       <source>The StreamElements state is temporarily unavailable.</source>
@@ -183,9 +183,9 @@
       <translation>Der Server kann das gespeicherte Token nicht lesen, und hier lässt es sich nicht ersetzen. Fragen Sie den Administrator.</translation>
     </message>
     <message id="elements.unsure">
-      <source>The server did not confirm the input. So far the state is unchanged.</source>
+      <source>The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again.</source>
       <extracomment>StreamElements token card, unsure.</extracomment>
-      <translation>Der Server hat die Eingabe nicht bestätigt. Bisher ist der Stand unverändert.</translation>
+      <translation>Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein.</translation>
     </message>
     <message id="guided.absent">
       <source>This server does not offer setup status.</source>

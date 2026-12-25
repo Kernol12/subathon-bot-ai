@@ -133,7 +133,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The server has no StreamElements channel yet. Enter the channel ID in the server file first. The steps are further down."
+        "text": "The server has no StreamElements channel yet. Enter the channel ID in the server file first."
       }
     },
     "elements.denied": {
@@ -147,7 +147,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "This was changed elsewhere in the meantime. Your input was not saved. Check the state and enter the token again if needed."
+        "text": "This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed."
       }
     },
     "elements.enter": {
@@ -224,7 +224,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "A token is stored. The provider status further down shows whether StreamElements accepts it."
+        "text": "A token is stored. That does not say whether StreamElements accepts it."
       }
     },
     "elements.unavailable": {
@@ -259,7 +259,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The server did not confirm the input. So far the state is unchanged."
+        "text": "The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again."
       }
     },
     "guided.absent": {

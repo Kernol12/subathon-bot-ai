@@ -4,7 +4,6 @@
 #include "http_json.hpp"
 
 #include <QPointer>
-#include <QScopeGuard>
 
 namespace subathon::desktop {
 using namespace std::chrono_literals;
@@ -124,15 +123,17 @@ void ElementsSetupModel::enter() {
 
 void ElementsSetupModel::dismiss() {
     open_ = false;
-    messages_.clear();
+    if (!busy_)
+        messages_.clear();
     emit changed();
 }
 
 void ElementsSetupModel::save(QString token) {
-    const auto wipe = qScopeGuard([&token] { token.fill(QChar::Null); });
-    if (!open_ || !ready())
+    const bool wanted = open_ && ready();
+    auto body = wanted ? elements_setup::command(revision_, token) : QByteArray();
+    token.fill(QChar::Null); // At once: every signal and the request come after it.
+    if (!wanted)
         return;
-    auto body = elements_setup::command(revision_, token);
     if (body.isEmpty()) {
         messages_ = {"elements.invalid"};
         emit changed();
@@ -192,7 +193,6 @@ void ElementsSetupModel::settle(const HttpReply &reply) {
         if (http_json::hasExactlyOne(reply, "x-subathon-reauthenticate", "1", Qt::CaseSensitive)) {
             messages_ << "elements.again";
         } else {
-            busy_ = false;
             state_.reset();
             status_ = "elements.denied";
         }
@@ -240,7 +240,7 @@ QString ElementsSetupModel::stateId() const {
 }
 
 QStringList ElementsSetupModel::messageIds() const {
-    if (busy_)
+    if (busy_ && state_)
         return {"overlay.running"};
     QStringList ids;
     if (unsure_)

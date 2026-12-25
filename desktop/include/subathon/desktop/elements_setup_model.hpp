@@ -56,7 +56,8 @@ class ElementsSetupModel final : public QObject {
 
     // Opens the form, or says that the sign-in is too old for it.
     Q_INVOKABLE void enter();
-    // Cancel, and leaving the page: closes the form and drops what is settled.
+    // Cancel, and leaving the page: closes the form and drops what is settled, but not while a
+    // command runs. Its result waits for the next visit.
     Q_INVOKABLE void dismiss();
     // Sends the token of the open form once, or says that it cannot be used.
     Q_INVOKABLE void save(QString token);
@@ -73,6 +74,7 @@ class ElementsSetupModel final : public QObject {
     void complete(bool command, const HttpReply *reply);
     void settle(const HttpReply &reply);
     void acceptRead(const HttpReply &reply);
+    // While a command runs, the last state stays, marked as running; otherwise for 3,001 ms.
     bool known() const { return state_ && (busy_ || now_() < expires_); }
 
     Clock &wake_;
