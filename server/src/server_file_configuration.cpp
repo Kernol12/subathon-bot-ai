@@ -953,9 +953,29 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
                                    std::move(providers->callback_url)};
 }
 
-// Inert until the implementation of #1682: every file stays as it is.
-SavedTimerResolution apply_saved_timer(const ServerFileConfiguration &file, QByteArrayView) {
-    return file;
+SavedTimerResolution apply_saved_timer(const ServerFileConfiguration &file, QByteArrayView timer) {
+    if (timer.isEmpty())
+        return file;
+    // The reader allows whitespace around a document, but nothing may surround this object.
+    const auto parsed = json::parse(timer, maximum_depth);
+    const auto *value = std::get_if<Value>(&parsed);
+    if (!value || !timer.startsWith('{') || !timer.endsWith('}'))
+        return SavedTimerDamaged{};
+    Findings findings;
+    const auto saved = Decoder(findings).timer(value, "timer");
+    if (!saved || findings.first())
+        return SavedTimerDamaged{};
+    if (saved->timer_ref != file.timer.timer_ref)
+        return refused(Refusal::invalid_value, "timer.timer_ref");
+
+    // A validated file holds the key exactly once.
+    const QByteArrayView bytes = file.file_document;
+    json::Source source{"timer"};
+    (void)json::parse(bytes, maximum_depth, source);
+    QByteArray effective;
+    effective.append(bytes.first(source.begin)).append(timer).append(bytes.sliced(source.end));
+    return std::visit([](auto &&result) -> SavedTimerResolution { return std::move(result); },
+                      decode_server_file(effective));
 }
 
 ServerFileResolution read_server_file(const QString &path) {

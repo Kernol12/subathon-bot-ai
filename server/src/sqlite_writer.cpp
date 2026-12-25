@@ -1754,6 +1754,11 @@ bool detail::CatalogWriterAccess::verified_v34(const SqliteWorkSession &session)
                           rate_state_v34_identity);
 }
 
+bool detail::CatalogWriterAccess::verified_v35(const SqliteWorkSession &session) {
+    return verified_entry(live_work_state(session.state_)->verified_catalog_head(),
+                          setup_sections_v35_identity);
+}
+
 bool detail::CatalogWriterAccess::governing(const SqliteWorkSession &session) {
     return live_work_state(session.state_)->verified_catalog_head() != 0;
 }

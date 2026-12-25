@@ -325,7 +325,8 @@ std::optional<Stored> read(const SqliteWorkSession &session, const QByteArray &i
                            std::span<const Day> lists) {
     need(installation.size() <= 4096, Refusal::limit);
     need(!installation.isEmpty());
-    need(detail::CatalogWriterAccess::verified_v34(session) &&
+    need((detail::CatalogWriterAccess::verified_v34(session) ||
+          detail::CatalogWriterAccess::verified_v35(session)) &&
              session.execute({"SELECT 1 FROM main.subathon_account_installation WHERE "
                               "singleton=1 AND installation_ref=?",
                               {installation}})

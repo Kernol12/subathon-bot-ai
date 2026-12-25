@@ -62,7 +62,8 @@ class Program final {
     // proceed(false) always gives `unavailable` without entry. Ready means verified head,
     // acknowledged installation, activated Host, clock entry. `writer` and `drain` (stop) are
     // lent only to this call, for api_host::ProductionStore; no getter exists. `configuration`
-    // is the validated server file (the owner grant reads it). #1468: `program` (the timer
+    // is the validated server file, with a saved timer in place of its timer (#1682; the owner
+    // grant reads it). #1468: `program` (the timer
     // family's ports run on it) and `database`, the store path a read-only SqliteReader opens
     // for the access step's session resolve (1468.2 Q2).
     struct Bound {
@@ -115,7 +116,7 @@ class Program final {
     QString runtime_;
     StorageLimits limits_{}; // the production entry's writer limits; start() opens with {}
     Activate activate_;      // the production entry's activation, called once from bind()
-    std::optional<ServerFileConfiguration> file_;
+    std::optional<ServerFileConfiguration> file_; // from bind() on: the effective one (#1682)
     std::unique_ptr<detail::LiveClock> clock_;
     std::function<void(Startup)> completion_;
     Startup startup_;
