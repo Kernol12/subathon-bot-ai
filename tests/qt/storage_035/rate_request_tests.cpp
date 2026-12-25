@@ -2179,19 +2179,21 @@ class RateRequestTests final : public QObject {
         });
     }
     // N13. Stopped between the commit and the send, while two days wait. Everything that the
-    // request took is given back.
+    // request took is given back. In the last case nothing but one day is due.
     void takenBack_data() {
         rows({"activation-denied", "activation-clock", "slot-denied", "slot-clock", "retry-denied",
-              "retry-clock"});
+              "retry-clock", "day-denied"});
     }
     void takenBack() {
         QFETCH(int, index);
         row([this, index] {
             const int kind = index / 2;
             const bool denied = index % 2 == 0;
-            auto seed = kind == 1 ? anchored() : chosen();
+            auto seed = kind % 2 ? anchored() : chosen();
             seed.issued = seed.sent = 9;
             seed.pending = {queued(past3), queued(past2)};
+            if (kind == 3)
+                seed.next = on(2, 8), seed.pending.pop_back();
             if (denied || !kind) // One attempt per hour, permitted again at 20:00.
                 seed.waits.unreadable = {9, {hour, Tick{"E", 19 * hour}}};
             if (kind == 2) {
@@ -2223,7 +2225,8 @@ class RateRequestTests final : public QObject {
             w.right = right;
             w.at(on(1, 20));
             same(w.wake(), "accepted 11");
-            w.asks(1);
+            w.asks(kind == 3 ? 0 : 1);
+            check(w.sent.size() == 1, "In the same hour");
         });
     }
 
@@ -2506,6 +2509,45 @@ class RateRequestTests final : public QObject {
             w.next("D1 20:00");
             check(w.state().anchor == on(1, 8), "The same grid");
             same(QByteArray::fromStdString(w.counts()), "2/0/0");
+        });
+    }
+    // N28, ruling 402.53. Before the first anchor an edit changes the length of the wait, and the
+    // wait still counts from its start.
+    void unanchoredEdit() {
+        row([this] {
+            Newest w(fresh_);
+            w.succeed_without_utc();
+            w.now.tick->ms = 105 * hour;
+            const auto mark = w.arms.size();
+            same(w.choose(24h), "accepted");
+            same(w.arm(mark), "- E/124:00");
+            w.now.tick->ms = 112 * hour;
+            same(w.wake(), "unchanged");
+            w.asks(1);
+            w.now.tick->ms = 113 * hour;
+            same(w.choose(12h), "accepted");
+            same(w.wake(), "accepted 2");
+            w.asks(2);
+        });
+    }
+    // N29, ruling 402.53. An edit that keeps the interval keeps a held slot, also without UTC.
+    void thresholdEdit() {
+        row([this] {
+            Newest w(fresh_, anchored());
+            w.refuse_until(on(1, 22));
+            w.at(on(1, 21));
+            auto settings = wanted_settings();
+            for (const auto threshold : {25h, 26h}) {
+                w.now.utc = threshold == 25h ? std::nullopt : std::optional(on(1, 21));
+                settings.fetch_threshold = threshold;
+                same(w.choose(settings, w.command()), "accepted");
+                w.next("D1 20:00");
+            }
+            same(w.wake(), held);
+            w.at(on(1, 22));
+            same(w.wake(), "accepted 3");
+            w.asks(1);
+            w.next("D2 08:00");
         });
     }
 };
