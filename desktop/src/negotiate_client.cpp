@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QSet>
 
+#include <limits>
 #include <vector>
 
 namespace subathon::desktop {
@@ -21,11 +22,12 @@ constexpr qsizetype kMaxFailureBytes = 1024; // CommonFailure bound, http-api-v1
 
 // Capabilities this client understands: the http-api-v1 §6 registry. Others are ignored.
 const QStringList kKnownCapabilities = {
-    QStringLiteral("api.timer-editorial.v1"), QStringLiteral("api.login.v1"),
-    QStringLiteral("api.timer-lifecycle.v1"), QStringLiteral("api.milestone-progress.v1"),
-    QStringLiteral("api.owner-setup.v1"),     QStringLiteral("api.provider-status.v1"),
-    QStringLiteral("api.setup-status.v1"),    QStringLiteral("api.setup-trial.v1"),
-    QStringLiteral("api.overlay-links.v1"),   QStringLiteral("api.streamelements-setup.v1")};
+    QStringLiteral("api.timer-editorial.v1"),     QStringLiteral("api.login.v1"),
+    QStringLiteral("api.timer-lifecycle.v1"),     QStringLiteral("api.milestone-progress.v1"),
+    QStringLiteral("api.owner-setup.v1"),         QStringLiteral("api.provider-status.v1"),
+    QStringLiteral("api.setup-status.v1"),        QStringLiteral("api.setup-trial.v1"),
+    QStringLiteral("api.overlay-links.v1"),       QStringLiteral("api.twitch-setup.v1"),
+    QStringLiteral("api.streamelements-setup.v1")};
 
 // Common ProtocolIdentifier grammar, applied to the decoded value (reference §2).
 bool isIdentifier(const QString &value) {
@@ -130,6 +132,29 @@ std::optional<QString> failureCode(const HttpReply &reply) {
     if (!id.isNull() && !(id.isString() && correlation.match(id.toString()).hasMatch()))
         return std::nullopt;
     return object->value("code").toString();
+}
+
+bool isJson(const HttpReply &reply) {
+    return hasExactlyOne(reply, "content-type", "application/json", Qt::CaseInsensitive);
+}
+
+QJsonObject successObject(const HttpReply &reply, const QStringList &members) {
+    const auto object =
+        reply.status == 200 && isJson(reply) ? strictObject(reply.body) : std::nullopt;
+    return object && hasExactMembers(*object, members) ? *object : QJsonObject{};
+}
+
+bool nextRevision(const HttpReply &reply, qint64 revision) {
+    return revision < std::numeric_limits<qint64>::max() &&
+           successObject(reply, {"revision"}).value("revision") == QString::number(revision + 1);
+}
+
+bool requestRefused(const HttpReply &reply) {
+    const auto code = isJson(reply) ? failureCode(reply) : std::nullopt;
+    return reply.status == 400
+               ? code == u"invalid_encoding" || code == u"invalid_json" ||
+                     code == u"invalid_primitive"
+               : (reply.status == 413 || reply.status == 431) && code == u"resource_limit";
 }
 
 } // namespace http_json

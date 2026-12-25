@@ -306,6 +306,35 @@ class ElementsSetupHttp final : public ElementsSetupTransport {
     QNetworkAccessManager network_;
 };
 
+class TwitchSetupHttp final : public TwitchSetupTransport {
+  public:
+    TwitchSetupHttp(const QUrl &origin, std::chrono::milliseconds timeout)
+        : origin_(origin), timeout_(timeout) {
+        configureNetwork(origin_, network_);
+    }
+    ~TwitchSetupHttp() override { cancelTwitch(); }
+
+    void requestTwitch(const QByteArray &authorization, const QByteArray &body,
+                       Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        const bool read = body.isEmpty();
+        auto *reply = beginRequest(network_, origin_, timeout_, read ? "GET" : "POST",
+                                   read ? QStringLiteral("/api/v1/providers/twitch/setup")
+                                        : QStringLiteral("/api/v1/providers/twitch/application"),
+                                   {{"Authorization", authorization}}, body);
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void cancelTwitch() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    std::chrono::milliseconds timeout_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 } // namespace
 
 std::unique_ptr<GuidedSetupTransport> makeGuidedSetupHttp(const QUrl &origin) {
@@ -334,9 +363,9 @@ std::unique_ptr<ElementsSetupTransport> makeElementsSetupHttp(const QUrl &origin
     return std::make_unique<ElementsSetupHttp>(origin, timeout);
 }
 
-std::unique_ptr<TwitchSetupTransport> makeTwitchSetupHttp(const QUrl &,
-                                                          std::chrono::milliseconds) {
-    return nullptr;
+std::unique_ptr<TwitchSetupTransport> makeTwitchSetupHttp(const QUrl &origin,
+                                                          std::chrono::milliseconds timeout) {
+    return std::make_unique<TwitchSetupHttp>(origin, timeout);
 }
 
 bool QtHttpTransport::acceptsOrigin(const QUrl &origin) {

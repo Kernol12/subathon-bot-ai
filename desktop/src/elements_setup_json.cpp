@@ -3,27 +3,10 @@
 #include "http_json.hpp"
 
 #include <algorithm>
-#include <limits>
 
 namespace subathon::desktop::elements_setup {
-namespace {
-using namespace http_json;
-
-bool isJson(const HttpReply &reply) {
-    return hasExactlyOne(reply, "content-type", "application/json", Qt::CaseInsensitive);
-}
-
-// The body of a 200 with exactly these members, otherwise an empty object.
-QJsonObject success(const HttpReply &reply, const QStringList &members) {
-    const auto object =
-        reply.status == 200 && isJson(reply) ? strictObject(reply.body) : std::nullopt;
-    return object && hasExactMembers(*object, members) ? *object : QJsonObject{};
-}
-
-} // namespace
-
 std::optional<ElementsState> state(const HttpReply &reply) {
-    const auto object = success(reply, {"configured", "revision", "token"});
+    const auto object = http_json::successObject(reply, {"configured", "revision", "token"});
     const auto revision = object.value("revision").toString();
     const ElementsState found{object.value("configured").toBool(), revision.toLongLong(),
                               object.value("token").toString()};
@@ -36,19 +19,6 @@ std::optional<ElementsState> state(const HttpReply &reply) {
     if (!found.configured && (found.revision != 1 || found.token != u"unknown"))
         return {};
     return found;
-}
-
-bool stored(const HttpReply &reply, qint64 revision) {
-    return revision < std::numeric_limits<qint64>::max() &&
-           success(reply, {"revision"}).value("revision") == QString::number(revision + 1);
-}
-
-bool refused(const HttpReply &reply) {
-    const auto code = isJson(reply) ? failureCode(reply) : std::nullopt;
-    return reply.status == 400
-               ? code == u"invalid_encoding" || code == u"invalid_json" ||
-                     code == u"invalid_primitive"
-               : (reply.status == 413 || reply.status == 431) && code == u"resource_limit";
 }
 
 QByteArray command(qint64 revision, QStringView token) {
