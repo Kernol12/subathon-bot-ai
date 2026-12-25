@@ -170,7 +170,8 @@ endif()
 if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS)
     set(assembly_rows F01_restart F03_logout F04_missing_bearer F05_owner_exists
         F06_unavailable F08_unqualified F09_public)
-    set(assembly_credit_rows F02_simulated_providers F10_drain F11_overlay_links)
+    set(assembly_credit_rows F02_simulated_providers F10_drain F11_overlay_links
+        F12_saved_maximum)
     set(assembly_rollback_rows F07_simulated_fault_real_host_and_transaction)
     foreach(part assembly assembly_credit assembly_rollback)
         set(target server_api_009a_host_${part})
@@ -325,7 +326,7 @@ if(SUBATHON_BUILD_API_1678_HOST_TESTS)
         subathon_keyed_recovery_store subathon_combined_permissions
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
-    foreach(row V01 V02 V03 V04 V05 V06 V07 V08 V09)
+    foreach(row V01 V02 V03 V04 V05 V06 V07 V08 V09 V10 V11 V12 V13 V14 V15 V16 V17 V18 V19 V20)
         add_test(NAME api-1678-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1678-host.${row} PROPERTIES
             LABELS "api-1678-host;acceptance;qt;server;loopback" TIMEOUT 240

@@ -3,8 +3,9 @@
 ## 1. Scope
 
 #1682 (rulings board.320, 321 and 324). One schema step stores saved setup sections as immutable revisions, and the
-server uses the newest saved timer at every start and at the first Start. Saving, its HTTP route and replacement
-while running are #1678. The only section that the code knows is `timer`. The server file stays read-only.
+server uses the newest saved timer at every start and at the first Start. [Setup time](http-api-setup-time-v1.md)
+(#1678) saves a timer over HTTP before the first Start and uses it without a restart. The only section that the code
+knows is `timer`. The server file stays read-only.
 
 ## 2. Catalog entry and row
 
@@ -64,3 +65,7 @@ read, and nothing is repaired, retried or replaced by an older row. A `SqliteWor
 | Sound timer with another `timer_ref` than the file, or both together over 262,144 bytes | `invalid_file`: the owner can repair it in the file. The start prints `configuration.invalid (saved timer: invalid_value at timer.timer_ref)` or `configuration.invalid (saved timer: resource_limit, no key)` |
 
 A refusal activates nothing, writes nothing and contacts no provider.
+
+A save reads in the same way inside its own unit. It appends the complete timer as the next revision, only while no
+timer state is stored. The effective configuration made from it is in force from the acknowledged commit on, before any
+later work runs. An unknown commit puts nothing in force; the next start reads what is stored.

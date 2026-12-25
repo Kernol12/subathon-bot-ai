@@ -82,6 +82,10 @@ class Program final {
     // The settings in force now, on Qt. Ask at the moment of use and keep no reference beyond that
     // turn of the loop (#1716).
     const ServerFileConfiguration *configuration() const;
+    // #1678: the first step of the completion of a unit that ran save_timer. Only its known commit
+    // puts `next` in force; an empty `next` changes nothing.
+    void publish(const SqliteWorkResult &work,
+                 std::unique_ptr<const ServerFileConfiguration> next) noexcept;
     std::optional<detail::LiveUnavailable> unavailable() const;
     // Setup status only, on Qt. A fresh sample without a live clock journal entry.
     std::optional<std::int64_t> sample_utc_ms() const;
@@ -119,7 +123,10 @@ class Program final {
     QString runtime_;
     StorageLimits limits_{}; // the production entry's writer limits; start() opens with {}
     Activate activate_;      // the production entry's activation, called once from bind()
-    std::optional<ServerFileConfiguration> file_; // from bind() on: the effective one (#1682)
+    std::optional<ServerFileConfiguration> file_; // from bind() on: the one of the start (#1682)
+    // In force instead of file_ after a save of this run (#1678). file_ stays, because the
+    // activation lent it (Bound).
+    std::unique_ptr<const ServerFileConfiguration> saved_;
     std::unique_ptr<detail::LiveClock> clock_;
     std::function<void(Startup)> completion_;
     Startup startup_;

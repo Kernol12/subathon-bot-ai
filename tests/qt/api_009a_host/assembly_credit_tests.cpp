@@ -258,6 +258,16 @@ static bool linked(Providers &r, std::string_view action, std::string_view seen)
     return status_line(r.wire(Providers::post_json(path, body, r.auth()))) == "HTTP/1.1 200 OK";
 }
 
+// F12 (#1678): the owner saves another start value and a maximum. Outside for the same reason.
+static bool saved(Providers &r) {
+    const auto body =
+        R"({"initial_main_ms":"80000","maximum_main_ms":"82000","hard_end_utc_ms":null,)"
+        R"("end_mode":"grace","grace_duration_ms":"120000","grace_reuse":"fresh",)"
+        R"("operation_id":"01","expected_revision":"0"})";
+    return r.wire(Providers::post_json("/api/v1/setup/time/save", body, r.auth())).bytes ==
+           ok_reply(R"({"revision":"1"})");
+}
+
 class CreditTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -302,6 +312,18 @@ class CreditTests final : public QObject {
                  qint64(3));
         QVERIFY(r.begin() && r.deliver(ci::IntakeStatus::committed));
         QVERIFY(r.credited() && r.mainTime(false) == 85000);
+    }
+
+    // #1678: the maximum of a saved timer limits the credit, without a restart.
+    void F12_saved_maximum() {
+        Providers r;
+        QVERIFY(r.open());
+        QVERIFY2(saved(r), "The save answers 200 with revision 1");
+        QVERIFY(r.begin());
+        QVERIFY(r.deliver(ci::IntakeStatus::committed));
+        QCOMPARE(r.mainTime(false), 82000);
+        QCOMPARE(r.count("subathon_app_effects WHERE requested_units=5000"), qint64(1));
+        QCOMPARE(r.count("subathon_app_components WHERE units=2000"), qint64(1));
     }
 
     void F10_drain() {
