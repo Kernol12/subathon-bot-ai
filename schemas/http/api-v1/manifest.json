@@ -273,6 +273,11 @@
       "schema_pointer": "/components/schemas/SetupTrialResult"
     },
     {
+      "path": "examples/setup-time.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupTime"
+    },
+    {
       "path": "examples/setup-status-before.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SetupStatus"
