@@ -117,7 +117,7 @@ string.
 | --- | --- |
 | `rule_ref` | As in the read |
 | `decision` | `selected`, `disabled`, `condition_no_match`, `condition_unknown`, `excluded` or `exclusive_group` |
-| `blocked_by` | For `excluded` and `exclusive_group` the `rule_ref` of the highest-ranked selected rule that blocks this one, otherwise null. If a rule is blocked in both ways, the decision is `excluded` |
+| `blocked_by` | For `excluded` and `exclusive_group` the `rule_ref` of the highest-ranked selected rule that blocks this one, otherwise null. The decision says how that rule blocks this one. If it does so in both ways, the decision is `excluded`. |
 | `actions` | Empty if there is a reason or the rule is not selected. Otherwise every action in the order of the file: `action_ref`, `unit`, `requested`, `applied` and `limited` |
 
 `requested` and `applied` are Signed64 in `unit`, both after rounding. `limited` is true if the

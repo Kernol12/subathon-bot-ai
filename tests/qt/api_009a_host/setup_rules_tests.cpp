@@ -196,7 +196,14 @@ std::vector<Try> runs(int row) {
                 {file(pair + ',' + grouped("c", "1")),
                  decided("a", "exclusive_group", "c") + ',' + decided("b", "exclusive_group", "c") +
                      ',' + ran("c"),
-                 minute, null, "[@a@,@b@]"}};
+                 minute, null, "[@a@,@b@]"},
+                // Two rules block c: a by the group and b, which ranks lower, by exclusion.
+                {file(grouped("a", "30") + ',' +
+                      edit(plain("b", "20"), R"("excluded_rule_refs":[])",
+                           R"("excluded_rule_refs":[@c@])") +
+                      ',' + grouped("c", "10")),
+                 ran("a") + ',' + ran("b") + ',' + decided("c", "exclusive_group", "a"),
+                 sums("2", "120000", "3720000")}};
     }
     const auto chosen = decided("a", "selected");
     return {{acts(action("t", "-60000")), chosen, null, unsupported},
@@ -559,10 +566,13 @@ class SetupRulesTests final : public QObject {
                 for (const auto *key :
                      {"simulated", "bits", "disposition", "reason", "not_covered"})
                     totals.remove(key);
-                if (dry.status != 200 || seen["totals"].toObject() != totals ||
-                    seen["reason"].toString() != reason ||
-                    (!reason.isEmpty() && bytes_of(dry.body).contains("requested")))
-                    good = same("trial", plainly(dry), plainly(trial));
+                if (trial.status != 200 || dry.status != 200 ||
+                    seen["totals"].toObject() != totals || seen["reason"].toString() != reason ||
+                    (!reason.isEmpty() && bytes_of(dry.body).contains("requested"))) {
+                    good = false;
+                    qInfo("dry run: %s\nand trial: %s", plainly(dry).c_str(),
+                          plainly(trial).c_str());
+                }
             }
         QVERIFY(good);
     }
