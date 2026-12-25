@@ -5,6 +5,7 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QStringDecoder>
 #include <limits>
 #include <subathon/server/sqlite_application_bundle.hpp>
 
@@ -17,8 +18,11 @@ QJsonValue number(const std::optional<std::int64_t> &value) {
 // The complete timer object of the server file. The caller has refused `confirmation`.
 QByteArray encode(const ServerFileTimer &timer, const std::string &timer_ref) {
     const auto &config = timer.config;
+    // QString::fromStdString would drop a leading U+FEFF, and the row could never be used.
+    QStringDecoder utf8(QStringDecoder::Utf8, QStringDecoder::Flag::ConvertInitialBom);
+    const QString reference = utf8(QByteArrayView(timer_ref));
     const QJsonObject object{
-        {"timer_ref", QString::fromStdString(timer_ref)},
+        {"timer_ref", reference},
         {"initial_main_ms", qint64(timer.initial_main_ms)},
         {"maximum_main_ms", number(timer.maximum_main_ms)},
         {"end_mode", config.end_mode == core::TimerEndMode::Immediate ? "immediate" : "grace"},
