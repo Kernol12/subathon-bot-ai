@@ -3020,9 +3020,9 @@ class RateRequestTests final : public QObject {
             Newest no_failure(fresh_, seed);
             seed = anchored();
             seed.status = Status::held, seed.status_reason = Reason::provider_wait;
-            Newest waits(fresh_, seed);
+            Newest on_hold(fresh_, seed);
             same("repeat without a failure: " + look(no_failure) +
-                     ", result while held: " + say(waits.shown().result),
+                     ", result while held: " + say(on_hold.shown().result),
                  "repeat without a failure: corrupt, result while held: ");
         });
     }
