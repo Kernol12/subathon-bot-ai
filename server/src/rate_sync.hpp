@@ -81,9 +81,10 @@ struct Ports {
     std::function<void(Dispatch &&)> send;
     Policy policy{};
     Publisher publisher{}; // Without both: the newest rates are never asked for.
-    // When to wake next, after a restore and each saved change. Absent: not at all. An empty
-    // clock: at once. Else at the UTC time and at the tick, each on its own and in force until the
-    // next call. A time that is now or past wakes at once.
+    // When to wake next, after a restore, each saved change and a wake that finds another time.
+    // Absent: not at all. An empty clock: at once. Else at the UTC time and at the tick, each on
+    // its own and in force until the next call, also if the clock steps back over it. A time that
+    // is now or past wakes at once.
     std::function<void(const std::optional<Clock> &)> arm{};
 };
 
@@ -97,7 +98,8 @@ class Service final : public Requests {
 
     // First of all, and again after resolve() has found a reservation. Closes an open request as
     // uncertain and never sends it again. One for the newest rates is a failed fetch,
-    // `interrupted`. Renews lost elapsed proofs.
+    // `interrupted`. Renews lost elapsed proofs. A request that this process has stopped before it
+    // left is given back instead, if that could not be saved before.
     [[nodiscard]] Reply restore();
     // Renews lost elapsed proofs, resolves a date after UTC came back, uses up a slot that the open
     // request serves, then sends at most one request: the newest rates if they are due, else a
