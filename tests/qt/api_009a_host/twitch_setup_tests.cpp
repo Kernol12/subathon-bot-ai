@@ -1201,7 +1201,7 @@ class TwitchSetup final : public QObject {
         r.session(own, r.owner_account(), signed_in);
         using enum pg::milestone::Access;
         const auto enter = [&](const std::string &who, qint64 at, const QString &revision,
-                               const std::string &value, bool pinned = true) {
+                               const std::string &value, bool pinned = true, bool commit = true) {
             FixedClock clock{at};
             se1652::Request request;
             request.expected_revision = revision.toULongLong();
@@ -1209,11 +1209,13 @@ class TwitchSetup final : public QObject {
             std::ranges::copy(value, request.token.begin());
             const auto digest = std::get<AccountSessionDigest>(prepare_account_session(who));
             se1652::Outcome out;
-            account_sessions_fixture::run(*r.writer, [&](SqliteWorkContext c) -> QVariant {
+            const auto unit =
+                commit ? account_sessions_fixture::run : account_sessions_fixture::outcome;
+            unit(*r.writer, [&](SqliteWorkContext c) -> QVariant {
                 auto s = c.begin();
                 out = se1652::enter(pinned, s, {"I", digest}, clock, r.consoles->token_setup(),
                                     request);
-                s.commit();
+                commit ? s.commit() : s.rollback();
                 return 1;
             });
             return std::pair(out.access, out.entry);
@@ -1232,6 +1234,15 @@ class TwitchSetup final : public QObject {
                 std::pair(permit, se1652::Entry::conflict));
         QVERIFY(r.stored() == stored);
         QCOMPARE(r.seRevision(), one);
+        // §3: a staged write that is not committed.
+        QVERIFY(r.seStored(r.seA));
+        const auto kept = r.stored();
+        const auto two = SetupRig::next(one);
+        QVERIFY(enter(own, last_fresh, two, r.seB, true, false) ==
+                std::pair(permit, se1652::Entry::staged));
+        QCOMPARE(r.seState(), SetupRig::seExpected(SetupRig::next(two), "stored"));
+        QVERIFY(enter(own, last_fresh, two, r.seB) == std::pair(permit, se1652::Entry::conflict));
+        QVERIFY(r.stored() == kept);
     }
     void H44() {
         SetupRig r;
@@ -1378,7 +1389,15 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.listen());
         const auto before = r.seRevision();
         QVERIFY(!before.isEmpty());
-        const auto refused = [&] { return !r.seEnter(before, r.seA).starts_with("HTTP/1.1 200"); };
+        const auto silent = [&] {
+            const auto body =
+                body_of({{"expected_revision", before}, {"token", QString::fromStdString(r.seA)}});
+            const auto reply = r.wire(SetupRig::post_json(se_enter_path, body, bearer(r.token)));
+            r.replies.push_back(reply.bytes);
+            return reply.closed && reply.bytes.empty();
+        };
+        // §3 allows a 503 or no reply, and nothing else.
+        const auto refused = [&] { return silent() || r.replies.back() == unavailable; };
         // The writer refuses: every completion admits the next filler, so its queue stays full.
         bool full = true;
         qsizetype pending = 0;
@@ -1406,7 +1425,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
                      *r.writer, WorkControlFault::lose_next_commit_ack),
                  StorageError::none);
-        QVERIFY(refused());
+        QVERIFY(silent());
         const auto stored = r.stored();
         QCOMPARE(stored.size(), 1);
         QVERIFY(refused());
