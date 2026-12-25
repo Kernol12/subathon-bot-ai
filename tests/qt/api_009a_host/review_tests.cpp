@@ -554,8 +554,8 @@ class Review1330 final : public QObject {
         SAME(r.post(decision_path, body),
              failure("HTTP/1.1 503 Service Unavailable", "outcome_unknown"));
         for (const auto &[path, fields] : ReviewRig::family(QString(64, '0')))
-            QVERIFY(!r.post(path, body_of(fields)).starts_with("HTTP/1.1 200"));
-        QVERIFY(!r.post(decision_path, body).starts_with("HTTP/1.1 200"));
+            SAME(r.post(path, body_of(fields)), unavailable);
+        SAME(r.post(decision_path, body), unavailable);
     }
     // §§3 to 6: every name and code that a row above cannot reach.
     void HR17() {
@@ -610,8 +610,8 @@ class Review1330 final : public QObject {
         is(rv::reply(asked, {D::applied, rv::Totals{low, high, high, low}, {}}), 200,
            about("accept", operation + "'applied','actual':{" + totals + "}"));
         std::vector<rc::Reason> all;
-        for (int i = 0; i < 13; ++i)
-            all.push_back(rc::Reason(i));
+        for (int i = 0; i < 13; ++i) // The rule host has its own order, the reply that of §3.
+            all.push_back(rc::Reason((5 * i) % 13));
         for (const auto &[status, decision, name, blocked] :
              {std::tuple{S::held, D::held, "held", true},
               {S::finished, D::finished, "finished", true},
