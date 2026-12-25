@@ -7,9 +7,9 @@
 // - Public routes: compose_public_routes with overlay_assets::built(); reference.v1 is not
 //   composed. Only with `edge` does the profile advertise api.milestone-progress.v1,
 //   api.timer-lifecycle.v1, api.owner-setup.v1, api.login.v1, api.setup-status.v1,
-//   api.setup-trial.v1, api.provider-status.v1, api.overlay-links.v1 and api.twitch-setup.v1.
-//   Setup status, provider status, setup trials, overlay links and the Twitch setup check the
-//   enrolled owner on every request.
+//   api.setup-trial.v1, api.provider-status.v1, api.overlay-links.v1, api.twitch-setup.v1 and
+//   api.streamelements-setup.v1. Setup status, provider status, setup trials, overlay links and
+//   the Twitch and StreamElements setup check the enrolled owner on every request.
 // - AUTH (#1280): with `edge`, auth_routes' transport, an AuthHost with SetupIssuer,
 //   InitialOwner, SqlIdentityProducers, random_candidate_keys() and LoginIssue, the budget of
 //   `edge.edge`, one elapsed source (the Host's). Without `edge` the network AUTH routes are not

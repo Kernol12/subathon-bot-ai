@@ -2,22 +2,89 @@
 #include "streamelements_setup.hpp"
 
 #include "public_reply.hpp"
+#include "setup_status.hpp"
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <algorithm>
+#include <charconv>
 #include <sodium.h>
+#include <subathon/server/combined_permissions.hpp>
+#include <subathon/server/sqlite_account_sessions.hpp>
 
-// Tests stage of #1652: every call answers unavailable.
 namespace subathon::server::program::streamelements_setup {
+namespace {
+using namespace auth_body;
+using Body = std::span<const std::byte>;
+constexpr std::array tokens{"none", "stored", "unreadable", "unknown"};
+
+// Decodes a nonempty string member that fits into `out`.
+bool text(Body body, const MemberSlot &slot, std::span<unsigned char> out) noexcept {
+    return slot.present && slot.kind == ValueKind::string && slot.decoded_size != 0 &&
+           slot.decoded_size <= out.size() &&
+           decode_string(body.subspan(slot.token_at, slot.token_size),
+                         std::as_writable_bytes(out.first(slot.decoded_size)));
+}
+} // namespace
+
 Request::~Request() { sodium_memzero(token.data(), token.size()); }
 
-Checked decode(std::span<const std::byte>, Request &) noexcept {
-    return auth_body::BodyCause::invalid_primitive;
+Checked decode(Body body, Request &out) noexcept {
+    // The body has at most 4096 bytes, so only the token can be a resource_limit here.
+    constexpr MemberRule rules[]{{"expected_revision", 4096, 4096}, {"token", 4096, 2048}};
+    MemberSlot slots[2];
+    RootShape root;
+    if (auto cause = scan_body(body, rules, slots, root))
+        return cause;
+    std::array<unsigned char, 19> digits;
+    if (!root.object || root.members != 2 || !text(body, slots[0], digits) ||
+        !text(body, slots[1], out.token))
+        return BodyCause::invalid_primitive;
+    out.token_size = slots[1].decoded_size;
+    const auto *first = reinterpret_cast<const char *>(digits.data());
+    const auto *last = first + slots[0].decoded_size;
+    std::int64_t revision{};
+    const auto [end, error] = std::from_chars(first, last, revision);
+    out.expected_revision = static_cast<std::uint64_t>(revision);
+    if (error != std::errc{} || end != last || *first == '0' || revision < 1 ||
+        !std::ranges::all_of(
+            std::span(out.token).first(out.token_size),
+            [](unsigned char c) { return c >= 0x21 && c <= 0x7e; }))
+        return BodyCause::invalid_primitive;
+    return {};
 }
-Checked check(std::span<const std::byte> body) noexcept {
+Checked check(Body body) noexcept {
     Request request;
     return decode(body, request);
 }
-api_negotiation::Reply project(const State &) { return public_reply::failure(503, "unavailable"); }
-Outcome enter(bool, const SqliteWorkSession &, const SessionLookupRequest &, CurrentSessionClock &,
-              const Ports &, const Request &) {
-    return {};
+
+api_negotiation::Reply project(const State &state) {
+    const QJsonObject body{
+        {"configured", state.configured},
+        {"revision", QString::number(state.revision)},
+        {"token", QString::fromLatin1(tokens.at(static_cast<std::size_t>(state.token)))}};
+    return {200,
+            {public_reply::no_store, public_reply::json, public_reply::nosniff},
+            QJsonDocument(body).toJson(QJsonDocument::Compact).toStdString()};
+}
+
+Outcome enter(bool pinned, const SqliteWorkSession &session, const SessionLookupRequest &lookup,
+              CurrentSessionClock &clock, const Ports &ports, const Request &request) {
+    using milestone::Access;
+    AccountSessionReadScope scope;
+    randombytes_buf(scope.read_scope_ref.data(), scope.read_scope_ref.size());
+    SqliteAccountSessionUnit accounts(session, scope);
+    Outcome out;
+    out.access = milestone::authorize(pinned, lookup, accounts, clock, [&](const auto &actor) {
+        const auto trust = combined_permission_graph_trust();
+        const auto graph = SqlitePermissionGraphUnit(session, actor.installation_ref, trust).load();
+        const auto owner =
+            setup::owner(std::get_if<StoredPermissionGraph>(&graph), actor.account_ref);
+        if (owner == Access::permit)
+            out.entry = !actor.fresh  ? Entry::sign_in
+                        : ports.stage ? ports.stage(session, request)
+                                      : Entry::unavailable;
+        return owner;
+    });
+    return out;
 }
 } // namespace subathon::server::program::streamelements_setup
