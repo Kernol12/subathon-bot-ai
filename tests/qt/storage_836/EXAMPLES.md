@@ -93,6 +93,9 @@ A's timer, segments [], S(2,2), document lineage E1, u 0, elapsed 0); armed 1,00
 | RT18 | configuration | F0; the config port answers nullopt for K; enter() | `configuration`; no write; nothing armed |
 | RT19 | QtLiveScheduler | event loop; arm(50, a), arm(0, b); arm(0, c), cancel(); 100 ms of events | b ran once; a and c never ran |
 | RT20 | Start (N8) | empty v22 store; issue_start() at (0, 0); W1 staged with its ref, lineage and u 0 (F0 values); started(); wake at (1,000, 1,000) | start observation E2, lineage E1, u 0; after the read armed 1,000; heartbeat e 1,000, Main 9,000, S(2,1) |
+| RT21 | two pauses, Finished (#1690) | RT12's Finished head; the clock has to read again; two set_manual_pause(on) in one turn; then project at (10, 60,010) | first `finished`, second refused with `writer_unavailable`, each once; nothing armed; cut as in RT12 |
+| RT22 | two pauses, hard end next (#1690) | R0 with hard end 1,900; wake at (1,000, 1,000); at (1,800, 1,800) as RT21 with off; wake at (1,900, 1,900) | first `unchanged`, second as RT21; armed 100 (due 2,000, hard end 1,900); HardEndReached, Finished, Main 9,000, segments [{1,000, 1,000, 0}, {900, 1,900, 0}], S(4,3) |
+| RT23 | two pauses, already paused (#1690) | R0 with hard end 4,500, and without; set_manual_pause(on) at (3,000, 3,000); at (4,000, 4,000) as RT21 with on | first `unchanged`, second as RT21; armed 500; without a hard end nothing armed |
 
 ## #318 Start checkpoint stage
 
