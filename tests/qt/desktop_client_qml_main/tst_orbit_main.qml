@@ -995,7 +995,7 @@ TestCase {
             press("timerResume")
             take(orbit.command("unknown"))
         }
-        walk([...pages.map(page => "menu" + page), "appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice",
+        walk([...pages.map(page => "menu" + page), "signOut", "appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice",
               "openSetup", row.action])
         compare(names([row.action]), [row.name])
         go("Connections")

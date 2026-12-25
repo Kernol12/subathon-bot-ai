@@ -3,6 +3,7 @@
 #include "management_authority.hpp"
 #include "provider_status.hpp"
 #include "streamelements_console.hpp"
+#include "streamelements_setup.hpp"
 #include "twitch_console.hpp"
 #include "twitch_setup.hpp"
 #include "writer_profile.hpp"
@@ -225,6 +226,9 @@ struct ProviderConsoles::State : QObject {
     provider::Snapshot snapshot;
     // Qt only. The random first revision refuses a command from before a restart.
     twitch_setup::State twitchSetup{.revision = first_revision()};
+    // Its revision counts the staged writes of clients only and is not the one of Twitch.
+    using Token = streamelements_setup::Token;
+    streamelements_setup::State tokenSetup{.configured = true, .revision = first_revision()};
     // The result of a command whose message to Qt failed: 1 for success, 2 and up for the refusal.
     std::atomic<int> unposted{};
     std::mutex identityMutex;
@@ -255,15 +259,7 @@ struct ProviderConsoles::State : QObject {
         QDir dir(bound.runtime_directory);
         if (bound.configuration.streamelements_channel_id) {
             sc::Options options{dir.filePath(astroPath), geteuid(), bound.installation, &*key};
-            stream = std::make_unique<sc::Console>(bound.writer, options, [this] {
-                ++report.replacements;
-                snapshot.token.reset();
-                snapshot.astro.connection = ConnectorConnection::unknown;
-                if (intake)
-                    intake->credential({});
-                reload = true;
-                update();
-            });
+            stream = std::make_unique<sc::Console>(bound.writer, options, [this] { replaced(); });
             if (!stream->listen())
                 return done(report);
             reload = true;
@@ -412,6 +408,56 @@ struct ProviderConsoles::State : QObject {
             state.address.reset();
         return state;
     }
+    // The four errors of a stored record that this key cannot open.
+    static bool unreadable(CredentialError e) {
+        using enum CredentialError;
+        return e == authentication_failed || e == invalid_record || e == resource_limit ||
+               e == key_unavailable;
+    }
+    bool tokenReady() const {
+        return !stopping && stream && key && report.state == IntakeState::admitted;
+    }
+    // Inside the unit of the authorized owner (http-api-streamelements-setup-v1 §2).
+    streamelements_setup::Entry stage(const SqliteWorkSession &session,
+                                      const streamelements_setup::Request &request) {
+        using streamelements_setup::Entry;
+        if (!tokenReady())
+            return Entry::unavailable;
+        if (request.expected_revision != tokenSetup.revision)
+            return Entry::conflict;
+        const auto put = CredentialRepository(session, *key)
+                             .stage_put(sc::streamelements_credential_scope(bound.installation),
+                                        std::span(request.token).first(request.token_size));
+        if (const auto *error = std::get_if<CredentialError>(&put)) {
+            if (!unreadable(*error))
+                return Entry::unavailable;
+            tokenSetup.token = Token::unreadable;
+            return Entry::conflict;
+        }
+        ++tokenSetup.revision;
+        return Entry::staged;
+    }
+    // After the committed replacement of the token by the console or a client. The facts come
+    // first: nothing before them can throw.
+    void replaced() {
+        tokenSetup.token = Token::stored;
+        ++report.replacements;
+        snapshot.token.reset();
+        snapshot.astro.connection = ConnectorConnection::unknown;
+        if (intake)
+            intake->credential({});
+        reload = true;
+        update();
+    }
+    static Token found(const std::optional<CredentialLoadResult> &slot,
+                       const SqliteWorkResult &work) {
+        if (!slot || work.transaction != TransactionOutcome::committed ||
+            work.error != WorkError::none || !work.value)
+            return Token::unknown;
+        if (const auto *error = std::get_if<CredentialError>(&*slot))
+            return unreadable(*error) ? Token::unreadable : Token::unknown;
+        return std::holds_alternative<CredentialMissing>(*slot) ? Token::none : Token::stored;
+    }
     // Serialize replacements with the drain. Never let the old session borrow a new key.
     void update() {
         restart = true;
@@ -444,12 +490,13 @@ struct ProviderConsoles::State : QObject {
             },
             [this, slot](auto work) {
                 ++report.loads;
-                const bool absent = *slot && std::holds_alternative<CredentialMissing>(**slot) &&
-                                    work.transaction == TransactionOutcome::committed &&
-                                    work.error == WorkError::none && work.value;
+                const auto token = found(*slot, work);
                 jwt = finish_credential_load(std::move(*slot), work);
-                if (!stopping && !reload && (jwt || absent))
-                    snapshot.token = jwt.has_value();
+                if (!stopping && !reload) {
+                    tokenSetup.token = token;
+                    if (jwt || token == Token::none)
+                        snapshot.token = jwt.has_value();
+                }
                 start();
             });
         if (error != StorageError::none) {
@@ -610,6 +657,10 @@ provider::Snapshot ProviderConsoles::providers() const {
     if (s.stopping || s.report.state != IntakeState::admitted)
         return {};
     auto current = s.snapshot;
+    // A refused write found the record unreadable. The connection with the old token goes on, so
+    // only the link is unknown and publishDrivers still follows it.
+    if (s.tokenSetup.token == streamelements_setup::Token::unreadable)
+        current.token.reset();
     if (s.published != s.generation.load()) {
         current.grant = {};
         current.twitch = {};
@@ -621,6 +672,15 @@ twitch_setup::Ports ProviderConsoles::setup() {
             [s = state_.get()](auto session, auto request) {
                 return s->enter(std::move(session), std::move(request));
             }};
+}
+streamelements_setup::Ports ProviderConsoles::token_setup() {
+    return {[s = state_.get()] {
+                return s->tokenReady() ? std::optional(s->tokenSetup) : std::nullopt;
+            },
+            [s = state_.get()](const auto &session, const auto &request) {
+                return s->stage(session, request);
+            },
+            [s = state_.get()] { s->replaced(); }};
 }
 void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }
 

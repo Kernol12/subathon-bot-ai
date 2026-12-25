@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 16,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 17,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 1, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
 http-api-overlay-links-v1 revision 1,
-http-api-twitch-setup-v1 revision 2).
+http-api-twitch-setup-v1 revision 2,
+http-api-streamelements-setup-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -65,6 +66,8 @@ _DONE = {"kind": "application", "state": "done", "refusal": None}
 _TWITCH_SETUP = {"revision": "4611686018427387904", "application": "ready", "link": _NO_TWITCH_LINK,
                  "attempt": _NO_ATTEMPT, "callback_address": "https://timer.example/twitch",
                  "last_command": _DONE}
+_SE_TOKEN = {"expected_revision": "1", "token": "a"}
+_SE_SETUP = {"configured": True, "revision": "4611686018427387904", "token": "stored"}
 
 
 def _failure(code, correlation=None):
@@ -162,6 +165,31 @@ API_V1_CASES = (
     ("twitch.missing", "TwitchSetup",
      {k: v for k, v in _TWITCH_SETUP.items() if k != "attempt"}, False),
     ("twitch.extra", "TwitchSetup", {**_TWITCH_SETUP, "client_id": "a"}, False),
+    ("streamelements.request", "StreamElementsTokenRequest", _SE_TOKEN, True),
+    ("streamelements.request_range", "StreamElementsTokenRequest", {**_SE_TOKEN, "token": "!~"}, True),
+    ("streamelements.request_2048", "StreamElementsTokenRequest", {**_SE_TOKEN, "token": "a" * 2048}, True),
+    ("streamelements.request_2049", "StreamElementsTokenRequest", {**_SE_TOKEN, "token": "a" * 2049}, False),
+    ("streamelements.request_empty", "StreamElementsTokenRequest", {**_SE_TOKEN, "token": ""}, False),
+    ("streamelements.request_space", "StreamElementsTokenRequest", {**_SE_TOKEN, "token": "a a"}, False),
+    ("streamelements.request_delete", "StreamElementsTokenRequest", {**_SE_TOKEN, "token": "a\x7f"}, False),
+    ("streamelements.request_newline", "StreamElementsTokenRequest", {**_SE_TOKEN, "token": "a\n"}, False),
+    ("streamelements.request_letter", "StreamElementsTokenRequest", {**_SE_TOKEN, "token": "\u00e9"}, False),
+    ("streamelements.request_number", "StreamElementsTokenRequest", {**_SE_TOKEN, "token": 1}, False),
+    ("streamelements.request_zero", "StreamElementsTokenRequest", {**_SE_TOKEN, "expected_revision": "0"}, False),
+    ("streamelements.request_missing", "StreamElementsTokenRequest", {"token": "a"}, False),
+    ("streamelements.request_no_token", "StreamElementsTokenRequest", {"expected_revision": "1"}, False),
+    ("streamelements.request_extra", "StreamElementsTokenRequest", {**_SE_TOKEN, "operation_id": "01"}, False),
+    ("streamelements.reply", "StreamElementsTokenStored", {"revision": "2"}, True),
+    ("streamelements.reply_extra", "StreamElementsTokenStored", {"revision": "2", "token": "stored"}, False),
+    ("streamelements.stored", "StreamElementsSetup", _SE_SETUP, True),
+    ("streamelements.none", "StreamElementsSetup", {**_SE_SETUP, "token": "none"}, True),
+    ("streamelements.unreadable", "StreamElementsSetup", {**_SE_SETUP, "token": "unreadable"}, True),
+    ("streamelements.unknown", "StreamElementsSetup",
+     {"configured": False, "revision": "1", "token": "unknown"}, True),
+    ("streamelements.other_token", "StreamElementsSetup", {**_SE_SETUP, "token": "accepted"}, False),
+    ("streamelements.null_token", "StreamElementsSetup", {**_SE_SETUP, "token": None}, False),
+    ("streamelements.missing", "StreamElementsSetup", {"configured": True, "revision": "1"}, False),
+    ("streamelements.extra", "StreamElementsSetup", {**_SE_SETUP, "health": "connected"}, False),
     ("trial.minimum", "SetupTrialRequest", {"bits": "1"}, True),
     ("trial.maximum", "SetupTrialRequest", {"bits": "1000000"}, True),
     ("trial.zero", "SetupTrialRequest", {"bits": "0"}, False),

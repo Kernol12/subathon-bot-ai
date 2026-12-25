@@ -50,6 +50,12 @@ and go on reading. The menu shows the dial's time and state on every page but Ti
 unknown" without a current read. A red mark at Connections means that a service is disconnected or
 needs its setup. While the connection is lost, every page says so at the top.
 
+"Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
+confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,
+a held link and all data of the session. Otherwise the program stays signed in, says that nothing is
+confirmed or sent and never repeats the request. Not wiped are copies in request headers, Qt's
+network and TLS buffers, the clipboard and its history, swap and crash files.
+
 DESKTOP links for OBS (#1654): when the server advertises `api.overlay-links.v1`, the owner
 makes, replaces and revokes the timer and progress bar links. The program never repeats a
 command; after a lost or unusable answer it reads the state and says what that proves. A new

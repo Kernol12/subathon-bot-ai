@@ -2,11 +2,13 @@
 // #1573 rows 14-19, 25-27 and 29 (http-api-twitch-setup-v1): the two Twitch setup routes over the
 // real Host, writer and authorization thread with the scripted Twitch of #978. That suite's rig is
 // shared by include. Its four hooks are defined here, and its main() starts the H rows below.
-// H20 to H24 and H32 to H40 are the start and the completion of the link (#1657).
+// H20 to H24 and H32 to H40 are the start and the completion of the link (#1657). H41 to H54 are
+// the StreamElements token (#1652, http-api-streamelements-setup-v1).
 #include "provider_status_tests.cpp"
 
 #include "program/writer_profile.hpp"
 #include <QSemaphore>
+#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 QByteArray read978(QString path) {
     QFile input(path);
@@ -17,13 +19,16 @@ QJsonObject example978(QString name) {
     return QJsonDocument::fromJson(read978(SETUP_EXAMPLES "/" + name + ".json")).object();
 }
 // As in the provider status rows, and with the setup ports of the consoles under test.
+// Set to false before a rig is made, it leaves the StreamElements channel ID out.
+bool channel978 = true;
 void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
     auto config = read978(API_009A_SAMPLE);
     if (twitch)
         config.replace(
             "\"providers\": {",
             R"("providers": {"twitch":{"installation_callback_url":"https://example.test/privatecb"},)");
-    config.replace("\"settlement_policy\"", R"("channel_id":"room-1","settlement_policy")");
+    if (channel978)
+        config.replace("\"settlement_policy\"", R"("channel_id":"room-1","settlement_policy")");
     r.writeOnce(r.file, config);
     auto d = r.deployment(true);
     d.providers = std::move(reader);
@@ -35,6 +40,12 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
     d.twitch.enter = [&made](auto who, auto pair) {
         return made->setup().enter(std::move(who), std::move(pair));
     };
+    using Entry = pg::streamelements_setup::Entry;
+    d.streamelements.read = [&made] { return made ? made->token_setup().read() : std::nullopt; };
+    d.streamelements.stage = [&made](const auto &session, const auto &request) {
+        return made ? made->token_setup().stage(session, request) : Entry::unavailable;
+    };
+    d.streamelements.stored = [&made] { made->token_setup().stored(); };
     r.program = std::make_unique<pg::Program>(static_cast<ReferenceClockSampler &>(r), r.entropy,
                                               static_cast<sd::LiveScheduler &>(r));
     r.serving = std::make_unique<pg::Serving>(std::move(d));
@@ -54,6 +65,9 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
 
 namespace {
 namespace setup1573 = pg::twitch_setup;
+namespace se1652 = pg::streamelements_setup;
+constexpr auto se_state_path = "/api/v1/providers/streamelements/setup"sv,
+               se_enter_path = "/api/v1/providers/streamelements/token"sv;
 constexpr auto state_path = "/api/v1/providers/twitch/setup"sv,
                enter_path = "/api/v1/providers/twitch/application"sv,
                begin_path = "/api/v1/providers/twitch/link/start"sv,
@@ -65,6 +79,7 @@ const auto conflict = failure("HTTP/1.1 409 Conflict", "conflict");
 const auto invalid = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
 const auto sign_in_again =
     failure("HTTP/1.1 403 Forbidden", "not_authorized", "X-Subathon-Reauthenticate: 1\r\n");
+const auto broken_json = failure("HTTP/1.1 400 Bad Request", "invalid_json");
 const QJsonObject no_link{{"state", "none"}, {"reason", {}}, {"login", {}}};
 
 QJsonObject command(const char *state, QJsonValue refusal = {}, const char *kind = "application") {
@@ -79,6 +94,12 @@ std::string body_of(QJsonObject fields) {
     return QJsonDocument(fields).toJson(QJsonDocument::Compact).toStdString();
 }
 
+struct FixedClock final : CurrentSessionClock {
+    qint64 now;
+    explicit FixedClock(qint64 at) : now(at) {}
+    SessionClockResolution sample_current() override { return SessionClockSample{now}; }
+};
+
 // Holds one Twitch request until it is opened. Shared with the authorization thread.
 struct Gate {
     std::atomic<bool> armed{};
@@ -88,6 +109,7 @@ struct Gate {
 struct SetupRig : Consoles {
     using Endpoint = tt::Endpoint;
     const std::string first = std::string(20, 'x'), second = std::string(20, 'y');
+    const std::string seA = std::string(24, 'j'), seB = std::string(24, 'k');
     std::shared_ptr<Gate> gate = std::make_shared<Gate>();
     std::vector<std::string> replies;
     const bool configured_callback;
@@ -300,10 +322,66 @@ struct SetupRig : Consoles {
                     return true;
         return std::ranges::any_of(replies, in) || std::ranges::any_of(messages(), in);
     }
+    // The StreamElements state read's body; empty unless it is an exact 200 reply.
+    QJsonObject seState(std::string_view who = {}) {
+        const auto bytes = ask(request("GET", se_state_path, bearer(who.empty() ? token : who)));
+        const auto at = bytes.find("\r\n\r\n");
+        const auto body = at == std::string::npos ? std::string() : bytes.substr(at + 4);
+        return bytes == ok_reply(body) ? QJsonDocument::fromJson(bytes_of(body)).object()
+                                       : QJsonObject{};
+    }
+    QString seRevision() { return seState()["revision"].toString(); }
+    static QJsonObject seExpected(const QString &revision, const char *token) {
+        return {{"configured", true}, {"revision", revision}, {"token", token}};
+    }
+    std::string sePost(const std::string &body, std::string_view who = {}) {
+        return ask(post_json(se_enter_path, body, bearer(who.empty() ? token : who)));
+    }
+    std::string seEnter(const QString &revision, const std::string &value,
+                        std::string_view who = {}) {
+        return sePost(
+            body_of({{"expected_revision", revision}, {"token", QString::fromStdString(value)}}),
+            who);
+    }
+    // Enters a token that must be stored.
+    bool seStored(const std::string &value) {
+        const auto before = seRevision();
+        return !before.isEmpty() && seEnter(before, value) == accepted(next(before));
+    }
+    // Whether the stored record opens to `value`. No failure prints either text.
+    bool opens(const std::string &value) {
+        const auto key = std::get<CredentialKey>(
+            credential_test_support::provision_path(QFile::encodeName(keys.filePath("key"))));
+        bool same = false;
+        account_sessions_fixture::run(*writer, [&](SqliteWorkContext c) -> QVariant {
+            auto s = c.begin();
+            const auto loaded = CredentialRepository(s, key).load(
+                {"I", ConnectorProvider::streamelements, "streamelements", InstallationSubject{},
+                 "astro-jwt"});
+            if (const auto *found = std::get_if<CredentialValue>(&loaded))
+                same = std::ranges::equal(found->bytes(), value);
+            s.commit();
+            return 1;
+        });
+        return same;
+    }
+    // Changes the last byte of the StreamElements record, which sorts after those of Twitch.
+    void damage() {
+        const auto last = stored().back();
+        auto record = last.at(1).toByteArray();
+        record.back() = char(record.back() ^ 1);
+        sql_unit("UPDATE main.subathon_provider_credentials SET record=? WHERE scope=?",
+                 {record, last.at(0)});
+    }
+    bool restart(const QString &key = "key") {
+        resetConsole();
+        return listen(key);
+    }
     bool clean() {
         return callback_once && !disclosed(first) && !disclosed(second) && !disclosed(token) &&
                !disclosed("app-1") && !disclosed("privatecb");
     }
+    bool seClean() { return clean() && !disclosed(seA) && !disclosed(seB) && !disclosed(jwt); }
 };
 
 class TwitchSetup final : public QObject {
@@ -1059,6 +1137,427 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.exchanges(), exchanges);
         QVERIFY(r.hide(address) > 0);
         QVERIFY(r.clean());
+    }
+
+    // --- #1652, the StreamElements token
+    // ------------------------------------------------------------------
+    void H41() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto before = r.seRevision(), one = SetupRig::next(before), two = SetupRig::next(one);
+        QVERIFY(before.toULongLong() >= 1 && before.toULongLong() <= (1ULL << 62));
+        const auto example = [](const char *name, const QString &revision) {
+            auto body = example978(name);
+            body["revision"] = revision;
+            return body;
+        };
+        QCOMPARE(r.seState(), example("streamelements-setup-none", before));
+        const auto twitch = r.state();
+        QVERIFY(r.seEnter(before, r.seA) == SetupRig::accepted(one));
+        QCOMPARE(r.seState(), example("streamelements-setup-stored", one)); // before the next load
+        QVERIFY(r.opens(r.seA) && !r.opens(r.seB));
+        QVERIFY(r.seEnter(one, r.seB) == SetupRig::accepted(two));
+        QCOMPARE(r.seState(), example("streamelements-setup-stored", two));
+        QVERIFY(r.opens(r.seB) && !r.opens(r.seA));
+        QCOMPARE(r.stored().size(), 1);
+        QTRY_VERIFY(r.statusOf(1)["linked"] == true);
+        QCOMPARE(r.seState(), example("streamelements-setup-stored", two));
+        QCOMPARE(r.state(), twitch);
+        QVERIFY(r.audited().isEmpty());
+        QVERIFY(r.seClean());
+    }
+    void H42() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const std::string other(64, 'b'), old(64, 'c'), unknown(64, 'd');
+        r.sql_unit("INSERT INTO main.subathon_accounts VALUES(X'49',X'42',1,X'43',X'4b')");
+        r.session(other, "B", now);
+        r.session(old, r.owner_account(), now - 300001);
+        const auto before = r.seRevision();
+        QVERIFY(!before.isEmpty());
+        // The current revision, then another one: a refusal of the caller is never a 409.
+        for (const auto &revision : {before, SetupRig::next(before)}) {
+            QVERIFY(r.seEnter(revision, r.seA, unknown) == unauthorized);
+            QVERIFY(r.seEnter(revision, r.seA, other) == forbidden);
+            QVERIFY(r.seEnter(revision, r.seA, old) == sign_in_again);
+        }
+        QVERIFY(r.ask(request("GET", se_state_path, {})) == unauthorized);
+        QVERIFY(r.ask(request("GET", se_state_path, bearer(other))) == forbidden);
+        QCOMPARE(r.seState(old), SetupRig::seExpected(before, "none"));
+        QVERIFY(r.stored().isEmpty());
+        QVERIFY(r.seEnter(before, r.seA) == SetupRig::accepted(SetupRig::next(before)));
+        QVERIFY(r.opens(r.seA));
+        QVERIFY(r.seClean());
+    }
+    // §2: the checks inside the unit, which the transport hides, with a clock of their own.
+    void H43() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        constexpr qint64 signed_in = 1000000, last_fresh = signed_in + 299999;
+        const std::string other(64, 'b'), own(64, 'c');
+        r.sql_unit("INSERT INTO main.subathon_accounts VALUES(X'49',X'42',1,X'43',X'4b')");
+        r.session(other, "B", signed_in);
+        r.session(own, r.owner_account(), signed_in);
+        using enum pg::milestone::Access;
+        const auto enter = [&](const std::string &who, qint64 at, const QString &revision,
+                               const std::string &value, bool pinned = true, bool commit = true) {
+            FixedClock clock{at};
+            se1652::Request request;
+            request.expected_revision = revision.toULongLong();
+            request.token_size = value.size();
+            std::ranges::copy(value, request.token.begin());
+            const auto digest = std::get<AccountSessionDigest>(prepare_account_session(who));
+            se1652::Outcome out;
+            const auto unit =
+                commit ? account_sessions_fixture::run : account_sessions_fixture::outcome;
+            unit(*r.writer, [&](SqliteWorkContext c) -> QVariant {
+                auto s = c.begin();
+                out = se1652::enter(pinned, s, {"I", digest}, clock, r.consoles->token_setup(),
+                                    request);
+                commit ? s.commit() : s.rollback();
+                return 1;
+            });
+            return std::pair(out.access, out.entry);
+        };
+        const auto before = r.seRevision(), one = SetupRig::next(before);
+        QVERIFY(enter(own, last_fresh, before, r.seA) == std::pair(permit, se1652::Entry::staged));
+        QVERIFY(r.opens(r.seA));
+        const auto stored = r.stored();
+        for (const auto &revision : {one, before}) {
+            QVERIFY(enter(own, last_fresh + 1, revision, r.seB) ==
+                    std::pair(permit, se1652::Entry::sign_in));
+            QVERIFY(enter(other, last_fresh, revision, r.seB).first == denied);
+            QVERIFY(enter(own, last_fresh, revision, r.seB, false).first == unavailable);
+        }
+        QVERIFY(enter(own, last_fresh, before, r.seB) ==
+                std::pair(permit, se1652::Entry::conflict));
+        QVERIFY(r.stored() == stored);
+        QCOMPARE(r.seRevision(), one);
+        // §3: a staged write that is not committed.
+        QVERIFY(r.seStored(r.seA));
+        const auto kept = r.stored();
+        const auto two = SetupRig::next(one);
+        QVERIFY(enter(own, last_fresh, two, r.seB, true, false) ==
+                std::pair(permit, se1652::Entry::staged));
+        QCOMPARE(r.seState(), SetupRig::seExpected(SetupRig::next(two), "stored"));
+        QVERIFY(enter(own, last_fresh, two, r.seB) == std::pair(permit, se1652::Entry::conflict));
+        QVERIFY(r.stored() == kept);
+    }
+    void H44() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto before = r.seRevision();
+        QVERIFY(!before.isEmpty());
+        const QJsonObject valid{{"expected_revision", before}, {"token", "abc"}};
+        const auto with = [&](const char *name, QJsonValue v) {
+            auto fields = valid;
+            fields[name] = v;
+            return body_of(fields);
+        };
+        const auto without = [&](const char *name) {
+            auto fields = valid;
+            fields.remove(name);
+            return body_of(fields);
+        };
+        std::vector<std::string> bodies{"[]", without("token"), without("expected_revision"),
+                                        with("operation_id", "01"), with("token", 1)};
+        for (const auto &wrong : {QString(), QString("a b"), QString("a") + QChar(0x7f),
+                                  QString("a") + QChar(0xe9), QString("a\n")})
+            bodies.push_back(with("token", wrong));
+        for (const auto &wrong : {QJsonValue(1), QJsonValue("0"), QJsonValue("0" + before),
+                                  QJsonValue("9223372036854775808")})
+            bodies.push_back(with("expected_revision", wrong));
+        for (const auto &body : bodies)
+            QVERIFY(r.sePost(body) == invalid);
+        const auto over = r.seEnter(before, std::string(2049, 'j'));
+        QVERIFY(over.starts_with("HTTP/1.1 413 ") &&
+                over.ends_with(R"({"code":"resource_limit","correlation_id":null})"));
+        QCOMPARE(r.seState(), SetupRig::seExpected(before, "none"));
+        QVERIFY(r.stored().isEmpty());
+        const std::string limit = "!~" + std::string(2046, 'j');
+        QVERIFY(r.seEnter(before, limit) == SetupRig::accepted(SetupRig::next(before)));
+        QVERIFY(r.opens(limit));
+        QVERIFY(!r.disclosed(limit) && r.seClean());
+    }
+    void H45() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const std::string second(64, 'e');
+        r.session(second, r.owner_account(), QDateTime::currentMSecsSinceEpoch());
+        const auto before = r.seRevision();
+        QVERIFY(!before.isEmpty());
+        const auto whole =
+            body_of({{"expected_revision", before}, {"token", QString::fromStdString(r.seA)}});
+        QVERIFY(r.sePost(whole.substr(0, whole.size() - 1)) == broken_json);
+        QVERIFY(r.stored().isEmpty());
+        (void)r.sePost(whole); // this answer is lost
+        const auto stored = r.stored();
+        QCOMPARE(stored.size(), 1);
+        QVERIFY(r.sePost(whole) == conflict);
+        QVERIFY(r.sePost(whole, second) == conflict);
+        QVERIFY(r.stored() == stored && r.opens(r.seA));
+        const auto shown = SetupRig::seExpected(SetupRig::next(before), "stored");
+        QCOMPARE(r.seState(), shown);
+        QCOMPARE(r.seState(second), shown);
+        QVERIFY(r.seClean());
+    }
+    void H46() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto before = r.seRevision();
+        QVERIFY(r.seStored(r.seA) && r.seStored(r.seB));
+        const auto newest = SetupRig::next(SetupRig::next(before));
+        QVERIFY(r.seEnter(before, r.seA) == conflict);
+        QVERIFY(r.opens(r.seB));
+        QVERIFY(r.restart());
+        const auto restarted = r.seRevision();
+        QVERIFY(!restarted.isEmpty() && restarted != newest);
+        QVERIFY(r.seEnter(newest, r.seA) == conflict);
+        QVERIFY(r.opens(r.seB));
+        QCOMPARE(r.seState(), SetupRig::seExpected(restarted, "stored"));
+        QVERIFY(r.seClean());
+    }
+    void H47() {
+        SetupRig r(false);
+        QVERIFY(r.listen());
+        QVERIFY(r.seStored(r.seA) && r.startTimer());
+        QTRY_VERIFY(r.statusOf(1)["health"] == "connected");
+        QVERIFY(r.statusOf(1)["linked"] == true);
+        const auto intact = r.stored();
+        const auto refused = [&] {
+            const auto before = r.seRevision();
+            const auto stored = r.stored();
+            QVERIFY(r.seEnter(before, r.seB) == conflict);
+            QCOMPARE(r.seState(), SetupRig::seExpected(before, "unreadable"));
+            QVERIFY(r.stored() == stored);
+            QCOMPARE(r.statusOf(1)["linked"], QJsonValue(QJsonValue::Null));
+        };
+        // Damaged while the server runs: only the refused write can notice it.
+        r.damage();
+        QVERIFY(r.stored() != intact);
+        refused();
+        if (QTest::currentTestFailed())
+            return;
+        // The connection with the old token goes on, and its health still follows it.
+        QVERIFY(r.statusOf(1)["health"] == "connected");
+        r.se.lose();
+        QTRY_VERIFY(r.statusOf(1)["health"] != "connected");
+        for (const auto *key : {"key", "wrong"}) {
+            QVERIFY(r.restart(key));
+            QCOMPARE(r.seState()["token"].toString(), "unreadable");
+            refused();
+            if (QTest::currentTestFailed())
+                return;
+            QVERIFY(r.statusOf(1)["linked"].isNull());
+            r.sql_unit("UPDATE main.subathon_provider_credentials SET record=?",
+                       {intact.at(0).at(1)});
+        }
+        // Control: the intact record with its own key.
+        QVERIFY(r.restart());
+        QVERIFY(r.seStored(r.seB) && r.opens(r.seB));
+        QVERIFY(r.seClean());
+    }
+    void H48() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto before = r.seRevision();
+        QVERIFY(!before.isEmpty());
+        QVERIFY(r.client("streamelements-jwt", r.jwt + "\n") == "stored\n");
+        QTRY_COMPARE(r.seState(), SetupRig::seExpected(before, "stored"));
+        QVERIFY(r.opens(r.jwt));
+        QVERIFY(r.seEnter(before, r.seA) == SetupRig::accepted(SetupRig::next(before)));
+        QVERIFY(r.opens(r.seA));
+        QCOMPARE(r.stored().size(), 1);
+        QVERIFY(r.seClean());
+    }
+    // A replacement ends the connection with the old token.
+    void H49() {
+        SetupRig r(false);
+        QVERIFY(r.listen());
+        QVERIFY(r.seStored(r.seA) && r.startTimer());
+        QTRY_VERIFY(r.statusOf(1)["health"] == "connected");
+        r.hold = true;
+        const int sends = r.sends;
+        QVERIFY(r.seStored(r.seB));
+        bool connected = false;
+        const auto shows = [&](const char *name, QJsonValue value) {
+            const auto now = r.statusOf(1);
+            connected = connected || now["health"] == "connected";
+            return now[name] == value;
+        };
+        QVERIFY(QTest::qWaitFor([&] { return shows("linked", true) && r.sends > sends; }, 10000));
+        QVERIFY(shows("linked", true) && !connected);
+        r.hold = false;
+        QVERIFY(r.seStored(r.seA));
+        QTRY_VERIFY(r.statusOf(1)["health"] == "connected");
+        QVERIFY(r.seClean());
+    }
+    void H50() {
+        // The queued callbacks use these until the rig has drained the writer.
+        bool full = true;
+        qsizetype pending = 0;
+        std::function<void()> fill;
+        SetupRig r(false);
+        QVERIFY(r.listen());
+        const auto before = r.seRevision();
+        QVERIFY(!before.isEmpty());
+        // §1: a 503 or no byte, and nothing else. Without a reply the connection can stay open.
+        const auto refused = [&] {
+            const auto reply = r.seEnter(before, r.seA);
+            return reply.empty() || reply == unavailable;
+        };
+        // The writer refuses: every completion admits the next filler, so its queue stays full.
+        fill = [&] {
+            while (full && r.program->enqueue(
+                               [](SqliteWorkContext context) {
+                                   context.begin().rollback();
+                                   return QVariant{};
+                               },
+                               [&](SqliteWorkResult) {
+                                   --pending;
+                                   fill();
+                               }) == StorageError::none)
+                ++pending;
+        };
+        fill();
+        const bool filled = pending > 0, held = refused();
+        full = false;
+        QVERIFY(filled && held);
+        QVERIFY(QTest::qWaitFor([&] { return pending == 0; }, 10000));
+        QVERIFY(r.stored().isEmpty());
+        QCOMPARE(r.seState(), SetupRig::seExpected(before, "none"));
+        // The acknowledgement of the commit is lost, which also stops the writer.
+        using namespace subathon::server::testing;
+        QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                     *r.writer, WorkControlFault::lose_next_commit_ack),
+                 StorageError::none);
+        QVERIFY(r.seEnter(before, r.seA).empty());
+        const auto stored = r.stored();
+        QCOMPARE(stored.size(), 1);
+        QVERIFY(refused());
+        QVERIFY(r.stored() == stored);
+        QVERIFY(r.seClean());
+    }
+    void H51() {
+        SetupRig r;
+        const auto both = [&] {
+            return r.ask(request("GET", se_state_path, r.auth())) == unavailable &&
+                   r.seEnter("1", r.seA) == unavailable;
+        };
+        QVERIFY(both());
+        QVERIFY(r.listen());
+        QVERIFY(r.seStored(r.seB));
+        const auto stored = r.stored();
+        bool stopped = false;
+        r.consoles->stop([&] { stopped = true; });
+        QVERIFY(both());
+        QTRY_VERIFY(stopped);
+        QVERIFY(both());
+        QVERIFY(r.stored() == stored);
+        QVERIFY(r.seClean());
+    }
+    void H52() {
+        channel978 = false;
+        SetupRig r;
+        channel978 = true;
+        const QJsonObject neutral{{"configured", false}, {"revision", "1"}, {"token", "unknown"}};
+        QCOMPARE(r.seState(), neutral);
+        QVERIFY(r.seEnter("1", r.seA) == unavailable);
+        r.consoles->listen({"--credential-key", r.keys.filePath("key")}, [](auto) {});
+        QTRY_VERIFY(r.consoles->status().state == pg::IntakeState::admitted);
+        QCOMPARE(r.seState(), neutral);
+        QVERIFY(r.seEnter("1", r.seA) == unavailable);
+        QVERIFY(r.stored().isEmpty());
+        QVERIFY(r.seClean());
+    }
+    // §5: a whole run with success and every refusal.
+    void H53() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first)); // this pair writes an audit row
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const std::string other(64, 'b'), old(64, 'c'), unknown(64, 'd');
+        r.sql_unit("INSERT INTO main.subathon_accounts VALUES(X'49',X'42',1,X'43',X'4b')");
+        r.session(other, "B", now);
+        r.session(old, r.owner_account(), now - 300001);
+        const std::string refused(24, 'h'), spaced = std::string(12, 'n') + ' ' + refused,
+                                            over(2049, 'm');
+        QVERIFY(r.seStored(r.seA) && r.seStored(r.seB) && r.opens(r.seB));
+        const auto before = r.seRevision();
+        QVERIFY(r.seEnter(before, spaced) == invalid);
+        QVERIFY(r.sePost("{\"token\":\"" + refused + '"') == broken_json);
+        QVERIFY(r.seEnter(before, over).starts_with("HTTP/1.1 413 "));
+        QVERIFY(r.seEnter(before, refused, unknown) == unauthorized);
+        QVERIFY(r.seEnter(before, refused, other) == forbidden);
+        QVERIFY(r.seEnter(before, refused, old) == sign_in_again);
+        QVERIFY(r.seEnter(SetupRig::next(before), refused) == conflict);
+        QVERIFY(r.client("streamelements-jwt", r.jwt + "\n") == "stored\n" && r.opens(r.jwt));
+        r.damage();
+        QVERIFY(r.seEnter(before, refused) == conflict);
+        QCOMPARE(r.seState(), SetupRig::seExpected(before, "unreadable"));
+
+        // Positive controls: each of the three places is searched and can show a value.
+        qInfo("control-%s", "log-line");
+        const auto in = [](const auto &texts, std::string_view value) {
+            return std::ranges::any_of(
+                texts, [&](const auto &text) { return text.find(value) != std::string::npos; });
+        };
+        std::vector<std::string> audit;
+        for (const auto &row : r.audited())
+            for (const auto &cell : row)
+                audit.push_back(cell.toByteArray().toStdString());
+        QVERIFY(in(r.replies, "unreadable"));
+        QVERIFY(in(messages(), "control-log-line"));
+        QVERIFY(in(audit, r.owner_account().toStdString()));
+        for (const auto &value : {r.seA, r.seB, r.jwt, refused, spaced, over})
+            for (const auto &texts : {r.replies, messages(), audit})
+                QVERIFY(!in(texts, value));
+        QVERIFY(r.seClean());
+    }
+    // The shipped server: 503 without a key, then one token that survives a restart.
+    void H54() {
+        AssemblyRig r;
+        r.configure();
+        QVERIFY(r.boot() && r.libraryOwner() && r.signIn());
+        const std::string value(24, 'j');
+        const auto read = [&] { return r.wire(request("GET", se_state_path, r.auth())); };
+        // The body of an exact 200, otherwise empty.
+        const auto shown = [&] {
+            const auto reply = read();
+            const auto body = payload(reply);
+            return reply.bytes == ok_reply(body) ? QJsonDocument::fromJson(bytes_of(body)).object()
+                                                 : QJsonObject{};
+        };
+        const auto enter = [&](const QString &revision) {
+            const auto body = body_of(
+                {{"expected_revision", revision}, {"token", QString::fromStdString(value)}});
+            return r.wire(SetupRig::post_json(se_enter_path, body, r.auth())).bytes;
+        };
+        QVERIFY(read().bytes == unavailable && enter("1") == unavailable);
+        QTemporaryDir keys{QStringLiteral(API_009A_KEY_PARENT "/keys-XXXXXX")};
+        const auto key = keys.filePath("key");
+        credential_test_support::KeyFixture::write(QFile::encodeName(key));
+        const auto reboot = [&] {
+            r.closeReader();
+            return r.shutdown() && r.boot(true, key, [&] {
+                return r.diagnostics.contains("listening 127.0.0.1:") &&
+                       QFileInfo::exists(QDir(r.run).filePath("streamelements.sock"));
+            });
+        };
+        QVERIFY(reboot());
+        QTRY_COMPARE(shown()["token"].toString(), "none");
+        const auto before = shown()["revision"].toString();
+        QVERIFY(enter(before) == SetupRig::accepted(SetupRig::next(before)));
+        QCOMPARE(shown()["token"].toString(), "stored");
+        QVERIFY(reboot());
+        QJsonObject after;
+        QTRY_VERIFY((after = shown())["token"] == "stored");
+        const auto revision = after["revision"].toString();
+        QVERIFY(revision.toULongLong() >= 1 && revision.toULongLong() <= (1ULL << 62));
+        QVERIFY(revision != before && revision != SetupRig::next(before));
+        QVERIFY(r.shutdown());
+        r.diagnostics += r.server.process.readAllStandardError();
+        QVERIFY(!r.diagnostics.contains(bytes_of(value)));
     }
 };
 } // namespace

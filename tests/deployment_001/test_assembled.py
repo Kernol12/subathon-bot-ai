@@ -29,7 +29,7 @@ HOST = "timer.example"
 BACKEND = ("127.0.0.1", 18080)
 HTTPS = ("127.0.0.1", 443)
 NEGOTIATE = {"supported_versions": ["api.v1"], "required_capabilities": []}
-CAPABILITIES = ["api.milestone-progress.v1", "api.timer-lifecycle.v1", "api.owner-setup.v1", "api.login.v1", "api.setup-status.v1", "api.setup-trial.v1", "api.provider-status.v1", "api.overlay-links.v1", "api.twitch-setup.v1"]
+CAPABILITIES = ["api.milestone-progress.v1", "api.timer-lifecycle.v1", "api.owner-setup.v1", "api.login.v1", "api.setup-status.v1", "api.setup-trial.v1", "api.provider-status.v1", "api.overlay-links.v1", "api.twitch-setup.v1", "api.streamelements-setup.v1"]
 
 
 def deployment():
