@@ -114,6 +114,7 @@ struct World {
     std::function<bool(Action, const Ref &)> right = [](Action, const Ref &) { return true; };
     std::function<Ref()> work = [this] { return "work-" + std::to_string(++works); };
     std::vector<Dispatch> sent;
+    std::function<void()> after_send = [] {}; // Runs inside the send, once it is recorded.
     std::vector<SettingsEntry> logged;
     // Runs before the log row is written. False undoes the change.
     std::function<bool(const SqliteWorkSession &)> before_log = [](const auto &) { return true; };
@@ -155,8 +156,8 @@ struct World {
                                   return right(action, actor);
                               },
                               [this] { return clock(); }, [this] { return work(); },
-                              [this](Dispatch &&d) { sent.push_back(std::move(d)); }, policy,
-                              publisher(),
+                              [this](Dispatch &&d) { sent.push_back(std::move(d)), after_send(); },
+                              policy, publisher(),
                               [this](const std::optional<Clock> &next) { arms.push_back(next); }});
     }
     // The step writes one row of its own in the settlement, numbered above every revision.
@@ -607,6 +608,11 @@ struct Newest final : World {
         now = std::move(then);
         return say(service->restore());
     }
+    void two_places() {
+        policy.open_requests = 2;
+        begin();
+        (void)service->restore();
+    }
     // The requests for the newest rates among all that were sent.
     std::vector<std::size_t> newest() const {
         std::vector<std::size_t> all;
@@ -665,7 +671,7 @@ struct Newest final : World {
         asks(2, 0, line);
         same(reply(1, timed_out, line), "rejected transient 2", line);
     }
-    // The same without a valid UTC time, at E/100h.
+    // As anchor(), but at E/100h without a valid UTC time.
     void succeed_without_utc(Where line = Where::current()) {
         now = {{}, Tick{"E", 100 * hour}};
         same(choose(), "accepted", line);
@@ -3008,6 +3014,16 @@ class RateRequestTests final : public QObject {
             seed.status = Status::failed, seed.status_reason = Reason::quota;
             Newest odd(fresh_, seed);
             same(look(odd), "corrupt"); // This owner never gives this reason.
+            // R1617-2 and R1617-3, compared together so that neither hides the other.
+            seed = anchored();
+            seed.retry_step = 1, seed.retry = {minute, Tick{"E", 8 * hour}};
+            Newest no_failure(fresh_, seed);
+            seed = anchored();
+            seed.status = Status::held, seed.status_reason = Reason::provider_wait;
+            Newest waits(fresh_, seed);
+            same("repeat without a failure: " + look(no_failure) +
+                     ", result while held: " + say(waits.shown().result),
+                 "repeat without a failure: corrupt, result while held: ");
         });
     }
     // N24. Two days fill the queue.
@@ -3090,6 +3106,68 @@ class RateRequestTests final : public QObject {
             w.asks(3);
             w.at(on(1, 20));
             same(w.wake(), "accepted 4");
+        });
+    }
+
+    // The findings of the review, ruling 402.62. R1617-1: the view names what holds a press now.
+    void pressHeldAnew() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 9));
+            same(w.day(past), "accepted 2");
+            same(w.press(), "pending busy");
+            same("press " + say(w.shown().press.value_or(Cause::none)), "press busy");
+            same(w.settle(1, frame(429, {"Tue, 01 Dec 2026 11:00:00 GMT"})),
+                 "rejected provider_wait 2");
+            const auto before = w.image();
+            same("press " + say(w.shown().press.value_or(Cause::none)), "press provider_wait");
+            same(w.press(), held);
+            check(w.image() == before, "Nothing written");
+            w.at(on(1, 11));
+            same(w.wake(), "accepted 3");
+            w.asks(2, 1);
+        });
+    }
+    // R1617-4. The reply to the press comes inside its send and leaves room for the third day.
+    void roomAfterReply() {
+        row([this] {
+            Newest w(fresh_, anchored());
+            w.two_places();
+            same(w.day(past), "accepted 2");
+            same(w.day(past2), "accepted 3");
+            same(w.press(), "pending busy");
+            same(w.day(past3), "pending busy");
+            same(w.settle(0, frame(200, {}, partial_for("2026-11-30"))), "accepted 2");
+            QByteArray answer;
+            w.after_send = [&] {
+                if (answer.isEmpty())
+                    answer = w.good(0);
+            };
+            same(w.wake(), "accepted 4");
+            same(answer, "accepted 4");
+            w.asks(1, 3);
+            same(w.kept(), "");
+        });
+    }
+    // R1617-5. The first send takes the right of the server away.
+    void rightBetweenSends() {
+        row([this] {
+            auto seed = anchored();
+            seed.pending = {queued(past2), queued(past)};
+            Newest w(fresh_, seed);
+            w.two_places();
+            SqlRows after;
+            w.after_send = [&] {
+                w.right = [](Action action, const Ref &) {
+                    return action != Action::internal_sync;
+                };
+                after = w.image();
+            };
+            same(w.wake(), "accepted 2");
+            w.asks(0, 1);
+            same(w.kept(), "day=30");
+            check(w.image() == after, "No further number and no further revision");
         });
     }
 };
