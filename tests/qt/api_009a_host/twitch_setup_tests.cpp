@@ -146,7 +146,7 @@ QString seAudit(AssemblyRig &r, const std::vector<Entered> &expected) {
                           row.at(2) == category,
                           references.size() == i + 1 && reference.size() == 64 &&
                               form.match(reference).hasMatch(),
-                          row.at(4) == account && row.at(4).isNull() == account.isNull(),
+                          account.isNull() ? row.at(4).isNull() : row.at(4) == account,
                           row.at(5) == QByteArray("streamelements"),
                           row.at(6).isNull(),
                           from <= row.at(7).toLongLong() && row.at(7).toLongLong() <= to};
