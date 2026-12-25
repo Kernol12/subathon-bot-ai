@@ -822,6 +822,30 @@ class StartTests final : public QObject {
             runs_on(r, wanted);
         });
     }
+    // A timer reference may begin with U+FEFF. The save stores the server's own bytes.
+    void S14_reference_with_bom() {
+        row([] {
+            const QByteArray plain = R"("main")", marked = "\"\xEF\xBB\xBFmain\"";
+            const QByteArray target = R"("target_ref": )";
+            StartRig r;
+            r.bytes = edit(edit(f(), file_timer, edit(file_timer, plain, marked)), target + plain,
+                           target + marked);
+            const auto file = r.bytes;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto first = queue_save(r, saved, 0);
+            QVERIFY(done(first));
+            QCOMPARE(*first, QString("staged"));
+            QCOMPARE(r.count("subathon_setup_sections"), qint64(1));
+            const auto document = document_of(r, 1, edit(saved, plain, marked));
+            QVERIFY(document.contains("\"timer_ref\":" + marked));
+            const auto wanted = edit(file, edit(file_timer, plain, marked), document);
+            runs_on(r, wanted);
+            r.stop();
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted);
+        });
+    }
 };
 QTEST_GUILESS_MAIN(StartTests)
 #include "start_tests.moc"
