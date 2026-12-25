@@ -187,6 +187,7 @@ class TwitchSetupModel final : public QObject {
     TwitchSetupTransport *transport_ = nullptr;
     TwitchBrowser *browser_ = nullptr;
     quint64 operation_ = 0; // a late answer carries an older one
+    quint64 session_ = 0;   // the one the last request was sent with
     bool offered_ = false;
     bool active_ = false; // offered, and the server can be asked
     bool pending_ = false;

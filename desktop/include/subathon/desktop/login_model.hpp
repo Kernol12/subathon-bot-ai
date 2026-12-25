@@ -69,8 +69,14 @@ class LoginModel final : public QObject {
     // The transport must outlive the model.
     void bindSignOut(SignOutTransport &transport) { signOutTransport_ = &transport; }
 
-    // Native protected requests only, on a 401 for the current session.
+    // Native protected requests only, when there is no token to send; for a 401 see denied().
     void invalidateSession();
+    // The number of the present session; every accepted sign-in makes a new one. A protected
+    // request keeps the number it was sent with.
+    quint64 session() const { return sessions_; }
+    // A request of this session got a 401. True when it was the present one, which ends with that.
+    // After a renewal the answer is about the earlier session and proves nothing.
+    bool denied(quint64 session);
 
     // The server wants a sign-in younger than five minutes for some commands. Later than four
     // nobody starts typing for one.
@@ -105,6 +111,7 @@ class LoginModel final : public QObject {
     Clock &wake_;
     std::function<Time()> now_;
     SessionToken token_;
+    quint64 sessions_ = 0;
     QString username_; // of this session, never shared, since only then can it be wiped
     std::optional<Time> signedIn_;
     SessionToken earlier_; // waits for its end on the server; nothing else is sent with it

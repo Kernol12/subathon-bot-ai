@@ -157,6 +157,13 @@ void LoginModel::invalidateSession() {
     endSession(asked ? SignOut::Done : SignOut::None);
 }
 
+bool LoginModel::denied(quint64 session) {
+    if (session != sessions_)
+        return false;
+    invalidateSession();
+    return true;
+}
+
 void LoginModel::endSession(SignOut outcome) {
     token_.clear();
     username_.fill(QChar::Null);
@@ -274,6 +281,7 @@ void LoginModel::signIn(const QString &username, QString password) {
             if (state_ == State::SignedIn) {
                 username_ = QString(username.constData(), username.size());
                 signedIn_ = now_();
+                ++sessions_;
             }
         }
         reply->body.fill('\0');
@@ -337,6 +345,7 @@ LoginModel::Renewal LoginModel::renew(QString password) {
         }
         token_.swap(token);
         signedIn_ = now_();
+        ++sessions_;
         state_ = State::SignedIn;
     }
     if (state_ == State::SignedIn)

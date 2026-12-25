@@ -133,14 +133,13 @@ void ElementsSetupModel::dismiss() {
 }
 
 void ElementsSetupModel::confirm(QString password) {
-    if (confirm_ != Confirm::Open || !ready()) {
+    if (confirm_ != Confirm::Open || !ready() || password.isEmpty()) {
         password.fill(QChar::Null);
         return;
     }
     confirm_ = Confirm::Sent;
     const QPointer self(this);
-    const auto outcome =
-        password.isEmpty() ? LoginModel::Renewal::Refused : login_->renew(std::move(password));
+    const auto outcome = login_->renew(std::move(password));
     // The call runs the event loop. A question that has closed meanwhile has nothing to say.
     if (!self || confirm_ != Confirm::Sent)
         return;
@@ -193,6 +192,7 @@ void ElementsSetupModel::request(const QByteArray &body) {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
+    session_ = login_->session();
     transport_->requestElements(authorization, body,
                                 [self, operation, command](const TransportResult &result) {
                                     if (self && self->operation_ == operation && self->pending_)
@@ -204,8 +204,8 @@ void ElementsSetupModel::complete(bool command, const HttpReply *reply) {
     pending_ = false;
     if (!reply || reply->status == 0)
         return connection_->transportLost();
-    if (reply->status == 401)
-        return login_->invalidateSession();
+    if (reply->status == 401 && login_->denied(session_))
+        return;
     const auto received = now_();
     if (command) {
         next_ = received; // Only a read tells what the state is now.

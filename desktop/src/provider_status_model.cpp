@@ -112,6 +112,7 @@ void ProviderStatusModel::update() {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
+    session_ = login_->session();
     transport_->readProviders(authorization, [self, generation](TransportResult result) {
         if (self && self->generation_ == generation && self->pending_)
             self->complete(result);
@@ -123,8 +124,8 @@ void ProviderStatusModel::complete(const TransportResult &result) {
     const auto *reply = std::get_if<HttpReply>(&result);
     if (!reply)
         return connection_->transportLost();
-    if (reply->status == 401)
-        return login_->invalidateSession();
+    if (reply->status == 401 && login_->denied(session_))
+        return;
     const auto received = now_();
     if (received >= next_)
         next_ = received + 1s;

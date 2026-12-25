@@ -108,6 +108,7 @@ void MilestoneViewModel::update() {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
+    session_ = login_->session();
     transport_->readProgress(authorization, [self, generation](TransportResult result) {
         if (self && self->generation_ == generation && self->pending_)
             self->complete(result);
@@ -119,8 +120,8 @@ void MilestoneViewModel::complete(const TransportResult &result) {
     const auto *reply = std::get_if<HttpReply>(&result);
     if (!reply)
         return connection_->transportLost();
-    if (reply->status == 401)
-        return login_->invalidateSession();
+    if (reply->status == 401 && login_->denied(session_))
+        return;
 
     const auto received = now_();
     if (received >= nextPoll_)

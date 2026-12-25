@@ -214,14 +214,13 @@ void TwitchSetupModel::dismiss() {
 }
 
 void TwitchSetupModel::confirm(QString password) {
-    if (!confirming() || confirm_ == Confirm::Sent || !ready()) {
+    if (!confirming() || confirm_ == Confirm::Sent || !ready() || password.isEmpty()) {
         password.fill(QChar::Null);
         return;
     }
     confirm_ = Confirm::Sent;
     const QPointer self(this);
-    const auto outcome =
-        password.isEmpty() ? LoginModel::Renewal::Refused : login_->renew(std::move(password));
+    const auto outcome = login_->renew(std::move(password));
     // The call runs the event loop. A question that has closed meanwhile has nothing to say.
     if (!self || confirm_ != Confirm::Sent)
         return;
@@ -232,7 +231,7 @@ void TwitchSetupModel::confirm(QString password) {
 
 // The password was accepted here or on another card, whose answer also closes this question. An
 // attempt at the link belongs to the session before, so its address goes at once and the state is
-// read again. A command that is out stays and is judged as always.
+// read again. A command that is out stays and is judged as always; the read after it comes then.
 void TwitchSetupModel::renewed() {
     const bool passed = confirm_ == Confirm::Sent;
     confirm_ = passed ? Confirm::Passed : Confirm::None;
@@ -240,8 +239,11 @@ void TwitchSetupModel::renewed() {
         messages_.clear();
     if (confirming())
         form_.reset();
-    if (pending_ && sending_)
+    if (pending_ && sending_) {
+        if (state_)
+            state_->addressed = false;
         return emit changed();
+    }
     cancel();
     dropFacts();
     next_ = now_();
@@ -322,6 +324,7 @@ void TwitchSetupModel::request(TwitchRequest kind, const QByteArray &body) {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
+    session_ = login_->session();
     transport_->requestTwitch(kind, authorization, body,
                               [self, operation, command](TransportResult result) {
                                   auto *reply = std::get_if<HttpReply>(&result);
@@ -336,8 +339,8 @@ void TwitchSetupModel::complete(bool command, HttpReply *reply) {
     pending_ = false;
     if (!reply || reply->status == 0)
         return connection_->transportLost();
-    if (reply->status == 401)
-        return login_->invalidateSession();
+    if (reply->status == 401 && login_->denied(session_))
+        return;
     const auto received = now_();
     if (command) {
         next_ = received; // Only a read tells what the state is now.
@@ -409,10 +412,11 @@ void TwitchSetupModel::acceptRead(HttpReply &reply) {
 }
 
 // The console can change the application without a new revision, so every pinned part counts. Only
-// the question for the password is not bound to a state, as long as that allows an entry.
+// the question for the password is not bound to a state, as long as that allows an entry or a
+// command still runs in it.
 void TwitchSetupModel::checkForm() {
     if (confirming() || confirm_ == Confirm::Passed) {
-        if (!state_->enterable())
+        if (!state_->enterable() && !state_->running)
             close();
         return;
     }

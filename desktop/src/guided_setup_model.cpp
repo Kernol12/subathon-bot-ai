@@ -159,6 +159,7 @@ void GuidedSetupModel::poll() {
     const auto auth = login_->authorizationValue();
     if (auth.isEmpty())
         return login_->invalidateSession();
+    readSession_ = login_->session();
     transport_->readSetup(auth, [self, generation](TransportResult result) {
         if (self && self->reading_ && self->readGeneration_ == generation)
             self->complete(false, result);
@@ -194,6 +195,7 @@ void GuidedSetupModel::submit() {
     const auto auth = login_->authorizationValue();
     if (auth.isEmpty())
         return login_->invalidateSession();
+    trialSession_ = login_->session();
     transport_->runTrial(auth, bits_, [self, generation](TransportResult result) {
         if (self && self->running_ && self->trialGeneration_ == generation)
             self->complete(true, result);
@@ -205,8 +207,8 @@ void GuidedSetupModel::complete(bool trial, const TransportResult &result) {
     const auto *reply = std::get_if<HttpReply>(&result);
     if (!reply)
         return connection_->transportLost();
-    if (reply->status == 401)
-        return login_->invalidateSession();
+    if (reply->status == 401 && login_->denied(trial ? trialSession_ : readSession_))
+        return;
     if (reply->status == 403) {
         clear();
         statusId_ = active_ ? "guided.denied" : "guided.absent";
