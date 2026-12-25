@@ -167,7 +167,8 @@ class SetupTimeTests final : public QObject {
         REPLY(r.time(), unavailable);
         // A newest timer that is damaged, and a sound one that is not in force. Both replies are
         // collected first, so that one run shows both. Each native listener needs its own process.
-        r.closeReader();
+        // Closing the side connection is not enough: its next use would open the old store again.
+        QSqlDatabase::removeDatabase("api009ahost");
         std::string lines, replies;
         for (const auto *timer :
              {"{}", R"({"timer_ref":"main","initial_main_ms":9000,"maximum_main_ms":null,)"
