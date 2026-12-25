@@ -294,6 +294,9 @@ INSTANTIATE_TEST_SUITE_P(Characterisation, Hc33Unclean,
 // deadline (50 ms profile, the elapsed source moved past it) or by stop/finish: no dispatch, no
 // port call, every raw owner wiped whole before free; pool destruction tags the final receive
 // wipe owner_teardown (R5) and the recorder stays consistent.
+// The read sample precedes the parse, so a deadline or a stop issued straight after it can win
+// and nothing is captured (#1738). One IO0 round trip ends that read's turn; the live scope then
+// holds its credit.
 enum class Exit { eof, deadline, stop };
 class Hc35MidBody : public ::testing::TestWithParam<Exit> {};
 TEST_P(Hc35MidBody, WipesWholeNoDispatch) {
@@ -304,6 +307,8 @@ TEST_P(Hc35MidBody, WipesWholeNoDispatch) {
     const auto raw = partial_auth();
     f.send(0, raw);
     ASSERT_TRUE(f.read_at_least(0, raw.size()));
+    (void)f.inspect();
+    ASSERT_EQ(f.held(), 1U) << "the AUTH credit was not taken before the exit";
     if (GetParam() == Exit::eof)
         end_peer(f);
     else if (GetParam() == Exit::deadline) {
@@ -393,6 +398,8 @@ TEST(Api013NativeHC35, Row35_6StopWipesPending) {
 // exit of 35.1, 35.2, 35.5 and 35.6 the AUTH request's credit stays held through every wipe of its
 // capture slots and body (field records, arena, method, target, body), and the count is 0 once
 // the peer is gone.
+// The three partial requests wait for the parse as 35.1 does (#1738). stop_pending does not: its
+// complete request is released, and its credit returned, before the rig reports the delivery.
 enum class CreditExit { eof, deadline, stop_mid_body, stop_pending };
 class Hc35Credit : public ::testing::TestWithParam<CreditExit> {};
 TEST_P(Hc35Credit, Row35_8HeldThroughWipesThenReturned) {
@@ -409,6 +416,8 @@ TEST_P(Hc35Credit, Row35_8HeldThroughWipesThenReturned) {
         const auto raw = partial_auth();
         f.send(0, raw);
         ASSERT_TRUE(f.read_at_least(0, raw.size()));
+        (void)f.inspect();
+        ASSERT_EQ(f.held(), 1U) << "the AUTH credit was not taken before the exit";
     }
     if (exit == CreditExit::eof)
         end_peer(f);
