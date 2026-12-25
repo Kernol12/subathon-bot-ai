@@ -60,6 +60,19 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   each of its twelve suites is discovered with its labels and timeouts intact.
 - Host lifecycle baselines stay enabled as intentional red: the `native` job compiles
   and inspects their registration but does not run them.
+- A Host step in `native` starts `ctest` in the build folder that registers its tests
+  (`--test-dir build/api-host-native-debug/<folder>`), because the list of the whole
+  build is about 30 MB (#1751). "Inspect registration" reads each written `--test-dir`
+  of the job. It fails if it cannot read the folder and the one selection as whole
+  arguments, if a folder lists no test for its selection, if the folders of a step together
+  do not list exactly the tests that the selection finds in the whole build, each name
+  once, or if one of these tests sets no `TIMEOUT`. It recognises starts on the literal
+  root of the foundation build, but does not check their selection or their `TIMEOUT`.
+  It does not see a start whose option comes from a variable or a filter that a call
+  passes in a variable, and it does not check that a function is called.
+  Three steps load the big list on purpose: API-013, which owns it,
+  "Inspect registration", which checks all of it, and STORAGE-047, registered in
+  `tests/qt` itself.
 - The `native` job first gates and executes candidate4/native44 with the original
   native source and unchanged main command shape. It builds the bounded HTTP
   successor SDK once. It independently

@@ -2642,7 +2642,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^session-010-s4$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/bounded_http_foundation -L '^session-010-s4$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 28 || { echo "Expected exactly 28 SESSION-010 S4 tests, found $count"; exit 1; }
@@ -2651,18 +2651,18 @@ jobs:
         # The seven Host rows of #1170, one process each. STORAGE-047 needs the STORAGE-021
         # option, which also builds its suites here; they run in the qt job.
         run: |
-          count="$(ctest --preset api-host-native-debug -N -R '^storage-047\.host\.' | sed -n 's/^Total Tests: //p')"
+          count="$(ctest --test-dir build/api-host-native-debug/tests/qt -N -R '^storage-047\.host\.' | sed -n 's/^Total Tests: //p')"
           test "$count" = 7 || { echo "Expected exactly 7 STORAGE-047 Host tests, found $count"; exit 1; }
-          ctest --preset api-host-native-debug -R '^storage-047\.host\.' --no-tests=error --output-on-failure
+          ctest --test-dir build/api-host-native-debug/tests/qt -R '^storage-047\.host\.' --no-tests=error --output-on-failure
       - name: Run required-success API-023 Host fatal consumer acceptance
-        run: ctest --preset api-host-native-debug -L '^api-023-host-consumer$' --no-tests=error --output-on-failure
+        run: ctest --test-dir build/api-host-native-debug/tests/qt/api_023 -L '^api-023-host-consumer$' --no-tests=error --output-on-failure
       - name: Run required-success API-040 ordered-peer acceptance
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-040$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_040 -L '^api-040$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 128 || { echo "Expected exactly 128 API-040 tests, found $count"; exit 1; }
@@ -2674,7 +2674,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^public-reply-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_host_public -L '^public-reply-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 4 || { echo "Expected exactly 4 public reply host tests, found $count"; exit 1; }
@@ -2686,7 +2686,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-004-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_004/host -L '^api-004-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 4 || { echo "Expected exactly 4 API-004 host tests, found $count"; exit 1; }
@@ -2723,7 +2723,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-014$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_014 -L '^api-014$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 584 || { echo "Expected exactly 584 API-014 tests, found $count"; exit 1; }
@@ -2736,7 +2736,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^access-001$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/access_001 -L '^access-001$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 45 || { echo "Expected exactly 45 ACCESS-001 tests, found $count"; exit 1; }
@@ -2750,7 +2750,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^access-001b$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/access_001b -L '^access-001b$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 51 || { echo "Expected exactly 51 ACCESS-001b tests, found $count"; exit 1; }
@@ -2763,7 +2763,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^access-008$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/access_008 -L '^access-008$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 64 || { echo "Expected exactly 64 ACCESS-008 tests, found $count"; exit 1; }
@@ -2776,7 +2776,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^session-002-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/session_002/host -L '^session-002-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 37 || { echo "Expected exactly 37 SESSION-002 host tests, found $count"; exit 1; }
@@ -2790,7 +2790,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^session-003-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/session_003 -L '^session-003-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 30 || { echo "Expected exactly 30 SESSION-003 host tests, found $count"; exit 1; }
@@ -2804,7 +2804,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-013-reg-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_013_reg_host -L '^api-013-reg-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 45 || { echo "Expected exactly 45 API-013-REG host tests, found $count"; exit 1; }
@@ -2818,7 +2818,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-010-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_010 -L '^api-010-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 35 || { echo "Expected exactly 35 API-010 host tests, found $count"; exit 1; }
@@ -2833,7 +2833,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-013-logout-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_013_logout -L '^api-013-logout-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 33 || { echo "Expected exactly 33 API-013 logout host tests, found $count"; exit 1; }
@@ -2847,7 +2847,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-009a-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-009a-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 26 || { echo "Expected exactly 26 API-009a host tests, found $count"; exit 1; }
@@ -2856,7 +2856,7 @@ jobs:
           run_console_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-009a-4-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-009a-4-host$' "$@"
           }
           count="$(run_console_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 6 || { echo "Expected exactly 6 API-009a-4 host tests, found $count"; exit 1; }
@@ -2865,7 +2865,7 @@ jobs:
           run_writer_profile_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^writer-profile-889-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^writer-profile-889-host$' "$@"
           }
           count="$(run_writer_profile_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 writer profile host tests, found $count"; exit 1; }
@@ -2874,7 +2874,7 @@ jobs:
           run_overlay_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^overlay-console-484-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^overlay-console-484-host$' "$@"
           }
           count="$(run_overlay_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 9 || { echo "Expected exactly 9 overlay console tests, found $count"; exit 1; }
@@ -2883,7 +2883,7 @@ jobs:
           run_deployment_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^deployment-input-1497$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^deployment-input-1497$' "$@"
           }
           count="$(run_deployment_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 deployment input tests, found $count"; exit 1; }
@@ -2892,7 +2892,7 @@ jobs:
           run_assembly_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-009a-final-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-009a-final-host$' "$@"
           }
           count="$(run_assembly_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 API-009a final Host tests, found $count"; exit 1; }
@@ -2901,7 +2901,7 @@ jobs:
           run_milestone_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-1331-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1331-host$' "$@"
           }
           count="$(run_milestone_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 35 || { echo "Expected exactly 35 milestone progress Host tests, found $count"; exit 1; }
@@ -2913,7 +2913,7 @@ jobs:
           run_overlay_reads() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-982-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-982-host$' "$@"
           }
           count="$(run_overlay_reads -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 23 || { echo "Expected 23 overlay read tests, found $count"; exit 1; }
@@ -2925,7 +2925,7 @@ jobs:
           run_overlay_links() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-1649-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1649-host$' "$@"
           }
           count="$(run_overlay_links -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 15 || { echo "Expected 15 overlay link tests, found $count"; exit 1; }
@@ -2937,7 +2937,7 @@ jobs:
           run_setup_status() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-290-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-290-host$' "$@"
           }
           count="$(run_setup_status -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 13 || { echo "Expected 13 setup status tests, found $count"; exit 1; }
@@ -2948,7 +2948,7 @@ jobs:
           run_setup_time() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-1678-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1678-host$' "$@"
           }
           count="$(run_setup_time -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 20 || { echo "Expected 20 time settings tests, found $count"; exit 1; }
@@ -2959,7 +2959,7 @@ jobs:
           run_setup_rules() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-1729-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1729-host$' "$@"
           }
           count="$(run_setup_rules -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 33 || { echo "Expected 33 setup rules tests, found $count"; exit 1; }
@@ -2971,7 +2971,7 @@ jobs:
           run_setup_trial() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-1527-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1527-host$' "$@"
           }
           count="$(run_setup_trial -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 10 || { echo "Expected 10 setup trial tests, found $count"; exit 1; }
@@ -2983,7 +2983,7 @@ jobs:
           run_provider_status() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-978-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-978-host$' "$@"
           }
           count="$(run_provider_status -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 15 || { echo "Expected 15 provider status tests, found $count"; exit 1; }
@@ -2995,7 +2995,7 @@ jobs:
           run_twitch_setup() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-1573-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1573-host$' "$@"
           }
           count="$(run_twitch_setup -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 63 || { echo "Expected 63 Twitch setup tests, found $count"; exit 1; }
@@ -3007,7 +3007,7 @@ jobs:
           run_review() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-1330-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1330-host$' "$@"
           }
           count="$(run_review -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 17 || { echo "Expected 17 contribution review tests, found $count"; exit 1; }
@@ -3021,7 +3021,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-009a-3-host$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-009a-3-host$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 19 || { echo "Expected exactly 19 API-009a-3 host tests, found $count"; exit 1; }
@@ -3034,7 +3034,7 @@ jobs:
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^api-009a-3-host-body$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-009a-3-host-body$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 body bound test, found $count"; exit 1; }
@@ -3044,13 +3044,21 @@ jobs:
         # 17 foundation cases, one process each.
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_foundation_ctest() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/bounded_http_foundation/session_012 -L '^session-012$' "$@"
+          }
+          count="$(run_foundation_ctest -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 17 || { echo "Expected exactly 17 SESSION-012 foundation tests, found $count"; exit 1; }
+          run_foundation_ctest --no-tests=error --output-on-failure
           run_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
-              "$ctest_command" --preset api-host-native-debug -L '^session-012$' "$@"
+              "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/session_012 -L '^session-012$' "$@"
           }
           count="$(run_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 118 || { echo "Expected exactly 118 SESSION-012 tests, found $count"; exit 1; }
+          test "$count" = 101 || { echo "Expected exactly 101 SESSION-012 Host tests, found $count"; exit 1; }
           run_ctest --no-tests=error --output-on-failure
       - name: Inspect registration without loading either new consumer
         run: |
@@ -3058,6 +3066,7 @@ jobs:
           import json
           import os
           from pathlib import Path
+          import re
           import subprocess
           data = json.loads(subprocess.check_output(
               ["ctest", "--preset", "api-host-native-debug", "--show-only=json-v1"], text=True))
@@ -3095,16 +3104,67 @@ jobs:
                                              "FAIL_REGULAR_EXPRESSION", "SKIP_REGULAR_EXPRESSION")):
                   raise SystemExit("Host baseline results must not be rewritten")
           print(json.dumps(selected, indent=2))
+
+          # A Host step loads only the folder of its tests (#1751). The folders of a step must list
+          # exactly the tests that its selection finds in the whole list, each with a TIMEOUT.
+          option = "--test-" + "dir"  # In parts, so that this line does not find itself.
+          # Folder and selection are whole arguments: nothing may touch their end, in the shell or in Python.
+          host = re.compile(r'(shlex\.split\("ctest )?' + option + r" (build/api-host-native-debug/[\w/-]+)"
+                            r"(?: -N)? (-[LR]) '([^']+)'" + r'(?(1)"\)$|(?!\S))', re.MULTILINE)
+          foundation = "build/bounded-http-foundation-debug"
+          bounded = re.compile(option + rf'(?: {foundation}(?!\S)|", "{foundation}",)')
+          narrower = re.compile(r"(?<![\w-])(?:-(?!N\b)[A-Z]|--(?:tests|label|exclude|rerun|union|fixture))")
+          job = Path(".github/workflows/ci.yml").read_text().split("\n  native:\n")[1]
+          selections = {}
+          for step in re.split(r"(?m)^      - ", re.split(r"(?m)^  \w", job)[0]):
+              # The comment lines go first: a comment that ends in a backslash continues nothing.
+              step = re.sub(r"\s*\\\n\s*", " ", re.sub(r"(?m)^[ \t]*#.*\n", "", step))
+              title = step.splitlines()[0]
+              for line in step.splitlines():
+                  starts = host.findall(line)
+                  if (len(starts) + len(bounded.findall(line)) != line.count(option)
+                          or re.search("#.*" + option, line)):
+                      raise SystemExit(f"{title}: cannot read the folder and selection of: {line.strip()}")
+                  for _, folder, kind, pattern in starts:
+                      selections.setdefault((step, kind, pattern), {})[folder] = None
+              if host.search(step) and narrower.search(host.sub("", step)):
+                  raise SystemExit(f"{title}: a second filter beside the selection")
+          if not selections:
+              raise SystemExit("No Host step names the folder of its tests")
+          tests = [(test["name"], {item["name"]: item["value"] for item in test["properties"]})
+                   for test in data["tests"]]
+          for (step, kind, pattern), folders in selections.items():
+              title = step.splitlines()[0]
+              whole = [(name, props) for name, props in tests if any(
+                  re.search(pattern, text) for text in (props.get("LABELS", []) if kind == "-L" else [name]))]
+              listed = []
+              for folder in folders:
+                  part = json.loads(subprocess.check_output(
+                      ["ctest", option, folder, kind, pattern, "--show-only=json-v1"], text=True))["tests"]
+                  if not part:
+                      raise SystemExit(f"{title}: {folder} lists no test for {pattern}")
+                  listed += [test["name"] for test in part]
+                  print(folder, kind, pattern, len(part))
+              names = [name for name, _ in whole]
+              if len(set(names)) != len(names):
+                  raise SystemExit(f"{title}: {pattern} finds {max(names, key=names.count)} twice in the whole list")
+              if sorted(names) != sorted(listed):
+                  raise SystemExit(f"{title}: {pattern} finds {len(names)} tests in the whole list and "
+                                   f"{len(listed)} in {list(folders)}: {sorted(set(names) ^ set(listed))[:5]}")
+              for name, props in whole:
+                  if "TIMEOUT" not in props:
+                      raise SystemExit(f"{name} needs its own TIMEOUT")
           PYTHON
       - name: Verify and run all 28 startup custody cases
         run: |
           python3 - <<'PYTHON'
           import json
+          import shlex
           import subprocess
           import xml.etree.ElementTree as ET
           from pathlib import Path
 
-          selection = ["ctest", "--preset", "api-host-native-debug", "-L", "^startup-custody$"]
+          selection = shlex.split("ctest --test-dir build/api-host-native-debug/tests -L '^startup-custody$'")
           data = json.loads(subprocess.check_output(
               [*selection, "--show-only=json-v1"], text=True))
           cases = data["tests"]
