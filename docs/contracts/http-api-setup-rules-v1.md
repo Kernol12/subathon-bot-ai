@@ -39,8 +39,9 @@ member is required.
 
 These are the rules that the server uses: before the Start those of the next Start, after it
 those that the event began with. They come only from the server file. A save of the
-[time settings](http-api-setup-time-v1.md) changes `configuration_ref` from its commit on,
-without a restart, and changes no rule.
+[time settings](http-api-setup-time-v1.md) is visible from its commit on, without a restart,
+and changes no rule. `configuration_ref` changes with it if the settings in force change; a
+save of the same values keeps it.
 
 Every rule has the members, the order and the spellings of the
 [server file](../../server/include/subathon/server/server_file_configuration.hpp), section
@@ -55,8 +56,10 @@ RULES, with these differences. The types are those of [common wire](wire-primiti
 
 A member that may be null in the file is null here. The nodes of a condition count from 0 and
 node 0 is the root, so no index is "0". An empty condition always holds. Every action has a
-`delta`, because the server file refuses every other kind. That excluded rules exist and that
-the nodes form one tree are obligations of the server that the schema does not express.
+`delta`, because the server file refuses every other kind. The read returns
+`excluded_rule_refs` as the file has them. It does not check that each of them names a rule in
+`definitions`, so a client must not rely on finding it. That the nodes form one tree is an
+obligation of the server that the schema does not express.
 
 ## 3. Failures
 

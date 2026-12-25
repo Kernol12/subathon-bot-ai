@@ -232,6 +232,14 @@ class SetupRulesTests final : public QObject {
             return file.first(begin) + timer + file.sliced(file.indexOf('}', begin) + 1);
         };
         RULES(r.rules(), rulesOf(inForce(sample)));
+        // The same values once more: another revision of the timer, the same settings in force.
+        const auto again =
+            edit(edit(QByteArray::fromStdString(std::string(longer)), "0a01", "0a02"),
+                 "revision\":\"0\"", "revision\":\"1\"")
+                .toStdString();
+        REPLY(r.wire(RulesRig::post_json("/api/v1/setup/time/save", again, r.auth())).bytes,
+              ok_reply(R"({"revision":"2"})"));
+        RULES(r.rules(), rulesOf(inForce(sample)));
         QVERIFY(r.shutdown());
         r.closeReader();
         const auto changed = edit(sample, "\"60000\"", "\"5000\"");
