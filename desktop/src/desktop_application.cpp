@@ -2,11 +2,13 @@
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
 
+#include "elements_setup_http.hpp"
 #include "guided_setup_http.hpp"
 #include "milestone_http.hpp"
 #include "overlay_links_http.hpp"
 #include "provider_http.hpp"
 #include "sign_out_http.hpp"
+#include "twitch_setup_http.hpp"
 
 #include <QGuiApplication>
 #include <QLocale>
@@ -41,6 +43,12 @@ struct DesktopApplication::Models {
     std::unique_ptr<OverlayLinksTransport> overlayHttp;
     QTimerClock overlayWake;
     OverlayLinksModel overlays{overlayWake, monotonicNow};
+    std::unique_ptr<TwitchSetupTransport> twitchHttp;
+    QTimerClock twitchWake;
+    TwitchSetupModel twitch{twitchWake, monotonicNow};
+    std::unique_ptr<ElementsSetupTransport> elementsHttp;
+    QTimerClock elementsWake;
+    ElementsSetupModel elements{elementsWake, monotonicNow};
     std::unique_ptr<MilestoneTransport> progressHttp;
     QTimerClock progressWake;
     MilestoneViewModel milestones{progressWake, monotonicNow};
@@ -79,6 +87,8 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
                                  {"guidedSetup", QVariant::fromValue(guidedSetup())},
                                  {"providerStatus", QVariant::fromValue(&models_->providers)},
                                  {"overlayLinks", QVariant::fromValue(&models_->overlays)},
+                                 {"twitchSetup", QVariant::fromValue(&models_->twitch)},
+                                 {"elementsSetup", QVariant::fromValue(&models_->elements)},
                                  {"milestoneView", QVariant::fromValue(&models_->milestones)},
                                  {"language", QVariant::fromValue(models_->language.get())},
                                  {"visible", true}});
@@ -104,6 +114,10 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->providerHttp.reset();
         models_->overlays.detach();
         models_->overlayHttp.reset();
+        models_->twitch.detach();
+        models_->twitchHttp.reset();
+        models_->elements.detach();
+        models_->elementsHttp.reset();
         models_->milestones.detach();
         models_->progressHttp.reset();
         models_->timerView.reset();
@@ -118,6 +132,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
     auto *progress = dynamic_cast<MilestoneTransport *>(transport);
     auto *providers = dynamic_cast<ProviderTransport *>(transport);
     auto *overlays = dynamic_cast<OverlayLinksTransport *>(transport);
+    auto *twitch = dynamic_cast<TwitchSetupTransport *>(transport);
+    auto *elements = dynamic_cast<ElementsSetupTransport *>(transport);
     auto *signOut = dynamic_cast<SignOutTransport *>(transport);
     if (!transport) {
         models_->http = std::make_unique<QtHttpTransport>(origin);
@@ -130,6 +146,10 @@ bool DesktopApplication::connectToServer(const QString &address) {
         providers = models_->providerHttp.get();
         models_->overlayHttp = makeOverlayLinksHttp(origin);
         overlays = models_->overlayHttp.get();
+        models_->twitchHttp = makeTwitchSetupHttp(origin);
+        twitch = models_->twitchHttp.get();
+        models_->elementsHttp = makeElementsSetupHttp(origin);
+        elements = models_->elementsHttp.get();
         models_->signOutHttp = makeSignOutHttp(origin);
         signOut = models_->signOutHttp.get();
     }
@@ -150,6 +170,10 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->providers.bind(*connection(), *login(), *providers);
     if (overlays)
         models_->overlays.bind(*connection(), *login(), *overlays);
+    if (twitch)
+        models_->twitch.bind(*connection(), *login(), *twitch);
+    if (elements)
+        models_->elements.bind(*connection(), *login(), *elements);
     if (progress)
         models_->milestones.bind(*connection(), *login(), *progress);
     emit modelsChanged();

@@ -122,6 +122,146 @@
         "text": "Connect to your server"
       }
     },
+    "elements.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more."
+      }
+    },
+    "elements.channel": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server has no StreamElements channel yet. Enter the channel ID in the server file first."
+      }
+    },
+    "elements.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Only the signed-in owner can see and change this."
+      }
+    },
+    "elements.elsewhere": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed."
+      }
+    },
+    "elements.enter": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter token"
+      }
+    },
+    "elements.field": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements token (JWT)"
+      }
+    },
+    "elements.hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving."
+      }
+    },
+    "elements.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent."
+      }
+    },
+    "elements.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No token is stored."
+      }
+    },
+    "elements.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not confirm the input. The state shown does not tell whether your token was saved. If you are unsure, enter it again."
+      }
+    },
+    "elements.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server sent an invalid StreamElements state."
+      }
+    },
+    "elements.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server refused the input. Nothing was saved."
+      }
+    },
+    "elements.replace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Replace token"
+      }
+    },
+    "elements.saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The token was saved."
+      }
+    },
+    "elements.stored": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "A token is stored. That does not say whether StreamElements accepts it."
+      }
+    },
+    "elements.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The StreamElements state is temporarily unavailable."
+      }
+    },
+    "elements.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server cannot tell yet whether a token is stored."
+      }
+    },
+    "elements.unread": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not confirm the input, and its state cannot be read right now. The program checks again whenever it is connected."
+      }
+    },
+    "elements.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server cannot read the stored token, and it cannot be replaced here. Ask the administrator."
+      }
+    },
+    "elements.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again."
+      }
+    },
     "guided.absent": {
       "parameters": {},
       "plural": null,
@@ -1261,6 +1401,13 @@
       "plural": null,
       "forms": {
         "text": "Linking Twitch and entering a StreamElements token are unavailable here. Use the server console."
+      }
+    },
+    "provider.console_twitch": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Linking Twitch is unavailable here. Use the server console."
       }
     },
     "provider.coverage": {
@@ -2678,6 +2825,174 @@
       "plural": null,
       "forms": {
         "text": "Running"
+      }
+    },
+    "twitch.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more."
+      }
+    },
+    "twitch.callback": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Return address"
+      }
+    },
+    "twitch.callback_missing": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Set the return address in the server file first."
+      }
+    },
+    "twitch.change": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change application"
+      }
+    },
+    "twitch.checked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch accepted the client ID and the client secret that you entered. At the time of the check they were stored on the server."
+      }
+    },
+    "twitch.checking": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Checking the application…"
+      }
+    },
+    "twitch.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This entry was not saved. The server state may have changed. Check it and try again if needed."
+      }
+    },
+    "twitch.enter": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter application"
+      }
+    },
+    "twitch.hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "In the Twitch developer console, register a confidential application with this exact return address. Enter its ID and secret here."
+      }
+    },
+    "twitch.id": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Client ID"
+      }
+    },
+    "twitch.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter the client ID and the client secret, each with at most 256 characters. Nothing was sent."
+      }
+    },
+    "twitch.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No Twitch application is set up."
+      }
+    },
+    "twitch.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The state shown does not tell what became of your input. If you are unsure, enter it again."
+      }
+    },
+    "twitch.pair": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch did not confirm the client ID and the client secret. Check both and enter them again."
+      }
+    },
+    "twitch.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server sent an invalid Twitch status."
+      }
+    },
+    "twitch.ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "A Twitch application is set up. Its status alone does not tell you whether the channel is linked."
+      }
+    },
+    "twitch.secret": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Client secret"
+      }
+    },
+    "twitch.store": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "It is not certain whether the entry was stored. Check the state. If you are unsure, enter it again."
+      }
+    },
+    "twitch.transport": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server got no usable connection to Twitch. Try again later."
+      }
+    },
+    "twitch.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch setup status is unavailable."
+      }
+    },
+    "twitch.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The application status is unknown."
+      }
+    },
+    "twitch.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server cannot read the stored credentials. Ask the administrator."
+      }
+    },
+    "twitch.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again."
+      }
+    },
+    "twitch.warning": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "If you change the ID or the secret, the channel and the bot must be linked again."
       }
     }
   }

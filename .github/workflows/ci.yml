@@ -2584,6 +2584,7 @@ jobs:
             -DSUBATHON_BUILD_API_1527_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_978_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_1573_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_API_1330_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_290_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
@@ -2961,6 +2962,17 @@ jobs:
           count="$(run_twitch_setup -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 42 || { echo "Expected 42 Twitch setup tests, found $count"; exit 1; }
           run_twitch_setup --no-tests=error --output-on-failure
+      - name: Run owner contribution review (#1330)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_review() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-1330-host$' "$@"
+          }
+          count="$(run_review -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 17 || { echo "Expected 17 contribution review tests, found $count"; exit 1; }
+          run_review --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed
         # program (advertising, GET, Start, manual pause, bodies, credentials, permission and a

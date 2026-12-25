@@ -3,6 +3,7 @@
 // #1469, revision 1. Private to the server program. Synthetic controls replace
 // external ports only. Inert distinguishes a tests-stage stub from an owner refusal.
 #include "program.hpp"
+#include <subathon/server/api_negotiation.hpp>
 #include <subathon/server/connector_intake_start.hpp>
 #include <subathon/server/credential_storage.hpp>
 #include <subathon/server/reviewed_credit.hpp>
@@ -391,6 +392,9 @@ struct Ports;
 namespace streamelements_setup {
 struct Ports;
 }
+namespace review {
+struct Call;
+}
 class ProviderConsoles final {
   public:
     ProviderConsoles(const Program::Bound &, ProviderIO,
@@ -402,6 +406,8 @@ class ProviderConsoles final {
     // Qt only (#1573, #1652). The ports are valid while this object lives.
     twitch_setup::Ports setup();
     streamelements_setup::Ports token_setup();
+    // Qt only (#1330). Answers one review request with the rule host of the running intake.
+    api_negotiation::Reply review(const review::Call &);
     void stop(Intake::Drained);
 
   private:

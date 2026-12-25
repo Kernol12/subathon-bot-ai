@@ -935,7 +935,8 @@ if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
         src/program/rule_ports.cpp src/program/progress.cpp src/program/twitch.cpp)
     target_sources(subathon_server_intake PRIVATE
         src/program/intake.cpp src/program/streamelements.cpp
-        src/program/management_authority.cpp src/program/review_service.cpp)
+        src/program/management_authority.cpp src/program/review_service.cpp
+        src/program/review_reply.cpp)
     target_link_libraries(subathon_server_intake PUBLIC subathon_streamelements_astro_session
         subathon_streamelements_intake subathon_credential_storage)
     target_link_libraries(subathon_server_intake PUBLIC subathon_server_timer_ports
@@ -965,7 +966,7 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         src/program/overlay_links.cpp)
     target_sources(subathon_server_host PRIVATE src/program/setup_status.cpp src/program/setup_trial.cpp
         src/program/provider_status.cpp src/program/twitch_setup.cpp
-        src/program/streamelements_setup.cpp)
+        src/program/streamelements_setup.cpp src/program/review_routes.cpp)
     target_include_directories(subathon_server_host PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program

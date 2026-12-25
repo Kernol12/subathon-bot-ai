@@ -2,6 +2,7 @@
 #include "intake.hpp"
 #include "management_authority.hpp"
 #include "provider_status.hpp"
+#include "review_routes.hpp"
 #include "streamelements_console.hpp"
 #include "streamelements_setup.hpp"
 #include "twitch_console.hpp"
@@ -681,6 +682,11 @@ streamelements_setup::Ports ProviderConsoles::token_setup() {
                 return s->stage(session, request);
             },
             [s = state_.get()] { s->replaced(); }};
+}
+api_negotiation::Reply ProviderConsoles::review(const review::Call &call) {
+    return review::answer(call, [s = state_.get()] {
+        return s->intake && !s->stopping && !s->changing ? s->intake->idle_rules() : nullptr;
+    });
 }
 void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }
 

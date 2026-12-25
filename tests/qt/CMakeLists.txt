@@ -18,7 +18,7 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     target_compile_definitions(desktop_client_models PRIVATE
         SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
 
-    foreach(suite login overlay_links transport)
+    foreach(suite login overlay_links elements twitch_setup transport)
         subathon_add_qt_suite(desktop_${suite}_tests
             NAME desktop-client.${suite} SOURCES desktop_${suite}_tests.cpp
             LIBRARIES subathon_desktop_runtime
@@ -201,6 +201,11 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
     if(SUBATHON_BUILD_API_1573_HOST_TESTS AND
             NOT (SUBATHON_BUILD_API_009A_4_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
         message(FATAL_ERROR "Twitch setup requires the native provider console rows")
+    endif()
+    option(SUBATHON_BUILD_API_1330_HOST_TESTS "Build the owner contribution review rows" OFF)
+    if(SUBATHON_BUILD_API_1330_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_4_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "Contribution review requires the native provider console rows")
     endif()
     option(SUBATHON_BUILD_API_290_HOST_TESTS "Build the owner setup status rows" OFF)
     if(SUBATHON_BUILD_API_290_HOST_TESTS AND

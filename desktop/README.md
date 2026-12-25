@@ -64,3 +64,24 @@ Close, at the end of the session, on a lost connection and when it is no longer 
 wiped are Qt's network and TLS buffers, the copies made by Show and Copy (QML, JavaScript, text
 field, accessibility), a marked text's selection, the clipboard and its history, swap and crash
 files.
+
+The StreamElements token (#1653): when the server advertises `api.streamelements-setup.v1`, the
+owner enters or replaces it on Connections. "Saved" means that the server stored it, not that
+StreamElements accepts it. The program never sends a token twice by itself; after a lost or
+unusable answer it reads the state and says what that proves. The server wants a sign-in younger
+than five minutes, so from four minutes on the page asks for a new one instead of opening the form.
+The field is wiped before the token is sent, whenever the form closes and at a normal end of the
+program, not after a crash or a kill. The model overwrites its argument as soon as the request is
+built, and the request body after the call. Not wiped are short-lived copies in QML and `QString`,
+Qt's copy of the request until the reply is released, Qt's network and TLS buffers, the clipboard
+and its history, swap and crash files.
+
+The Twitch application (#1698): when the server advertises `api.twitch-setup.v1`, Connections shows
+the return address and the owner enters or replaces client ID and client secret there. The program
+never sends them twice by itself, and it names a result only for the revision its own entry got.
+The four-minute rule is the one above. Both fields are wiped before the call into the model and
+whenever the form closes, and at the end of the program as above. The model overwrites its
+arguments as soon as the body is built, the body after the call and the server's raw answer after
+reading, since that can hold an attempt address; no link data is kept. Copy takes only the return
+address, and not while an own entry runs. Not wiped are the copies named for the token above and
+Qt's own JSON storage.

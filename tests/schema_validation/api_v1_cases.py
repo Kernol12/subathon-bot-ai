@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 17,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 18,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 1, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
 http-api-overlay-links-v1 revision 1,
 http-api-twitch-setup-v1 revision 2,
-http-api-streamelements-setup-v1 revision 1).
+http-api-streamelements-setup-v1 revision 1,
+http-api-contribution-review-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
@@ -68,6 +69,23 @@ _TWITCH_SETUP = {"revision": "4611686018427387904", "application": "ready", "lin
                  "last_command": _DONE}
 _SE_TOKEN = {"expected_revision": "1", "token": "a"}
 _SE_SETUP = {"configured": True, "revision": "4611686018427387904", "token": "stored"}
+_PAIR = {"contribution_id": "0", "receipt_id": "1"}
+_CHOICE = {**_PAIR, "intent": "accept"}
+_ROW = {**_PAIR, "kind": "cheer", "amount": "500", "arrival_utc_ms": "1234", "supporter_name": "Ada",
+        "needs_resume": False, "resume_unit": None}
+_TOTALS = {"main_added_ms": "2000", "debt_repaid_ms": "0", "cap_loss_ms": "3000", "micro_points": "2500000"}
+_CROSSING = {"milestone_ref": "6d31", "target_micro_points": "1000000"}
+_AWARD = {**_TOTALS, "track_ref": "676f616c73", "crossings": [_CROSSING]}
+_REVIEW_READY = {**_CHOICE, "status": "ready", "blockers": [], "award": _AWARD, "expected_revision": "0" * 64}
+_HELD = {**_REVIEW_READY, "status": "held", "blockers": ["settlement"], "award": None, "expected_revision": None}
+_DECIDE = {**_CHOICE, "operation_id": "01", "expected_revision": "0" * 64, "reason": "checked"}
+_APPLIED = {**_CHOICE, "operation_id": "01", "status": "applied", "actual": _TOTALS}
+_REJECTED = {**_APPLIED, "intent": "reject", "status": "rejected", "actual": None}
+_NOT_DECIDED = {**_CHOICE, "status": "held", "blockers": ["settlement"]}
+_RESUME = {**_PAIR, "unit": "U1", "operation_id": "01"}
+_RESUMED = {**_RESUME, "status": "resumed"}
+_BLOCKERS = ["evidence", "valuation", "settlement", "recovery", "ordinary", "financial", "repeated_payment",
+             "author_use", "author_grant", "authority_unavailable", "capacity", "numeric", "finished"]
 
 
 def _failure(code, correlation=None):
@@ -190,6 +208,76 @@ API_V1_CASES = (
     ("streamelements.null_token", "StreamElementsSetup", {**_SE_SETUP, "token": None}, False),
     ("streamelements.missing", "StreamElementsSetup", {"configured": True, "revision": "1"}, False),
     ("streamelements.extra", "StreamElementsSetup", {**_SE_SETUP, "health": "connected"}, False),
+    ("review.receipt", "ReviewReceipt", "18446744073709551615", True),
+    ("review.receipt_zero", "ReviewReceipt", "0", False),
+    ("review.receipt_over", "ReviewReceipt", "18446744073709551616", False),
+    ("review.receipt_leading_zero", "ReviewReceipt", "01", False),
+    ("review.intent", "ReviewIntent", "reject", True),
+    ("review.intent_other", "ReviewIntent", "hold", False),
+    ("review.operation_113", "ReviewOperation", "ab" * 113, True),
+    ("review.operation_114", "ReviewOperation", "ab" * 114, False),
+    ("review.operation_odd", "ReviewOperation", "abc", False),
+    ("review.operation_upper", "ReviewOperation", "AB", False),
+    ("review.revision", "ReviewRevision", "0" * 64, True),
+    ("review.revision_63", "ReviewRevision", "0" * 63, False),
+    ("review.revision_65", "ReviewRevision", "0" * 65, False),
+    ("review.unit", "ReviewUnit", "U4294967295", True),
+    ("review.unit_over", "ReviewUnit", "U4294967296", False),
+    ("review.unit_zero", "ReviewUnit", "U0", False),
+    ("review.blockers", "ReviewBlockers", _BLOCKERS, True),
+    ("review.blockers_other", "ReviewBlockers", ["other"], False),
+    ("review.blockers_twice", "ReviewBlockers", ["numeric", "numeric"], False),
+    ("review.list_request", "ReviewListRequest", {"after_receipt_id": "16"}, True),
+    ("review.list_request_missing", "ReviewListRequest", {}, False),
+    ("review.list_request_extra", "ReviewListRequest", {"after_receipt_id": None, "limit": "1"}, False),
+    ("review.row", "ReviewRow", _ROW, True),
+    ("review.row_subscription", "ReviewRow", {**_ROW, "kind": "new_subscription", "amount": None}, True),
+    ("review.row_subscription_amount", "ReviewRow", {**_ROW, "kind": "reported_resub"}, False),
+    ("review.row_cheer_no_amount", "ReviewRow", {**_ROW, "amount": None}, False),
+    ("review.row_anonymous", "ReviewRow", {**_ROW, "kind": "gift_bundle", "supporter_name": None}, True),
+    ("review.row_resume", "ReviewRow", {**_ROW, "needs_resume": True, "resume_unit": "U1"}, True),
+    ("review.row_resume_no_unit", "ReviewRow", {**_ROW, "needs_resume": True}, False),
+    ("review.row_unit_no_resume", "ReviewRow", {**_ROW, "resume_unit": "U1"}, False),
+    ("review.list_16", "ReviewList", {"items": [_ROW] * 16, "next_after_receipt_id": "16"}, True),
+    ("review.list_17", "ReviewList", {"items": [_ROW] * 17, "next_after_receipt_id": "17"}, False),
+    ("review.preview_request", "ReviewPreviewRequest", _CHOICE, True),
+    ("review.preview_request_missing", "ReviewPreviewRequest", _PAIR, False),
+    ("review.preview_request_extra", "ReviewPreviewRequest", {**_CHOICE, "operation_id": "01"}, False),
+    ("review.totals", "ReviewTotals", {**_TOTALS, "cap_loss_ms": "-1"}, True),
+    ("review.totals_missing", "ReviewTotals", {"main_added_ms": "0"}, False),
+    ("review.award_64", "ReviewAward", {**_AWARD, "crossings": [_CROSSING] * 64}, True),
+    ("review.award_65", "ReviewAward", {**_AWARD, "crossings": [_CROSSING] * 65}, False),
+    ("review.preview_ready", "ReviewPreview", _REVIEW_READY, True),
+    ("review.preview_ready_no_award", "ReviewPreview", {**_REVIEW_READY, "award": None}, False),
+    ("review.preview_ready_blocked", "ReviewPreview", {**_REVIEW_READY, "blockers": ["settlement"]}, False),
+    ("review.preview_reject", "ReviewPreview", {**_REVIEW_READY, "intent": "reject", "blockers": ["settlement"], "award": None}, True),
+    ("review.preview_held", "ReviewPreview", _HELD, True),
+    ("review.preview_held_empty", "ReviewPreview", {**_HELD, "blockers": []}, False),
+    ("review.preview_finished", "ReviewPreview", {**_HELD, "status": "finished", "blockers": ["finished"]}, True),
+    ("review.preview_finished_reject", "ReviewPreview", {**_HELD, "intent": "reject", "status": "finished", "blockers": ["finished"]}, False),
+    ("review.preview_finished_other", "ReviewPreview", {**_HELD, "status": "finished"}, False),
+    ("review.preview_resume", "ReviewPreview", {**_HELD, "status": "needs_resume", "blockers": None}, True),
+    ("review.preview_unsupported_blocked", "ReviewPreview", {**_HELD, "status": "unsupported"}, False),
+    ("review.decision_request", "ReviewDecisionRequest", {**_DECIDE, "reason": "a" * 256}, True),
+    ("review.decision_request_257", "ReviewDecisionRequest", {**_DECIDE, "reason": "a" * 257}, False),
+    ("review.decision_request_missing", "ReviewDecisionRequest", {**_CHOICE, "operation_id": "01"}, False),
+    ("review.decided", "ReviewDecided", _APPLIED, True),
+    ("review.decided_extra", "ReviewDecided", {**_APPLIED, "blockers": []}, False),
+    ("review.not_decided", "ReviewNotDecided", _NOT_DECIDED, True),
+    ("review.not_decided_finished", "ReviewNotDecided", {**_NOT_DECIDED, "status": "finished", "blockers": ["settlement", "finished"]}, True),
+    ("review.not_decided_finished_reject", "ReviewNotDecided", {**_NOT_DECIDED, "intent": "reject", "status": "finished", "blockers": ["finished"]}, False),
+    ("review.not_decided_finished_other", "ReviewNotDecided", {**_NOT_DECIDED, "status": "finished"}, False),
+    ("review.not_decided_operation", "ReviewNotDecided", {**_NOT_DECIDED, "operation_id": "01"}, False),
+    ("review.rejected", "ReviewDecision", _REJECTED, True),
+    ("review.rejected_totals", "ReviewDecision", {**_REJECTED, "actual": _TOTALS}, False),
+    ("review.applied_reject", "ReviewDecision", {**_APPLIED, "intent": "reject"}, False),
+    ("review.applied_no_totals", "ReviewDecision", {**_APPLIED, "actual": None}, False),
+    ("review.decision_unsupported", "ReviewDecision", {**_NOT_DECIDED, "status": "unsupported", "blockers": None}, True),
+    ("review.decision_held_null", "ReviewDecision", {**_NOT_DECIDED, "blockers": None}, False),
+    ("review.resume_request", "ReviewResumeRequest", _RESUME, True),
+    ("review.resume_request_missing", "ReviewResumeRequest", {**_PAIR, "unit": "U1"}, False),
+    ("review.resumed", "ReviewResumed", _RESUMED, True),
+    ("review.resumed_status", "ReviewResumed", {**_RESUMED, "status": "applied"}, False),
     ("trial.minimum", "SetupTrialRequest", {"bits": "1"}, True),
     ("trial.maximum", "SetupTrialRequest", {"bits": "1000000"}, True),
     ("trial.zero", "SetupTrialRequest", {"bits": "0"}, False),

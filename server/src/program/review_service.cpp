@@ -2,8 +2,8 @@
 #include "review_service.hpp"
 
 #include "contribution_review_wire.hpp"
+#include "review_bounds.hpp"
 #include "setup_status.hpp"
-#include <charconv>
 #include <sodium.h>
 #include <subathon/server/combined_permissions.hpp>
 #include <subathon/server/sqlite_account_sessions.hpp>
@@ -17,14 +17,6 @@ using credit::Access;
 using review_detail::require;
 constexpr std::size_t page_rows = 16, page_bytes = 65536;
 
-bool operation(std::string_view id) { return !id.empty() && id.size() <= 113; }
-bool numbered(std::string_view unit) {
-    std::uint32_t number{};
-    if (unit.size() < 2 || unit[0] != 'U' || unit[1] < '1' || unit[1] > '9')
-        return false;
-    const auto [end, error] = std::from_chars(unit.data() + 1, unit.data() + unit.size(), number);
-    return error == std::errc{} && end == unit.data() + unit.size();
-}
 std::string hex(std::string_view text) { return review_detail::bytes(text).toHex().toStdString(); }
 
 // The signed-in owner of one call. Every check reads session, account and permission graph again
@@ -314,8 +306,8 @@ Result<credit::Preview> Service::preview(const SessionLookupRequest &session,
 void Service::decide(const Decide &asked, std::function<void(Result<Decided>)> done) {
     if (!done)
         done = [](const auto &) {};
-    if (!asked.subject.receipt.value || !operation(asked.operation_id) || asked.reason.empty() ||
-        asked.reason.size() > 256 || !review_detail::utf8(asked.reason))
+    if (!asked.subject.receipt.value || !operation(asked.operation_id) || !reasoned(asked.reason) ||
+        !review_detail::utf8(asked.reason))
         return done(Failure::invalid);
     auto *rules = host(ports_);
     if (!rules)

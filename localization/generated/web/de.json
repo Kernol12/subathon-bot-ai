@@ -122,6 +122,146 @@
         "text": "Mit dem Server verbinden"
       }
     },
+    "elements.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie das Token bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."
+      }
+    },
+    "elements.channel": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein."
+      }
+    },
+    "elements.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur der angemeldete Inhaber kann das sehen und ändern."
+      }
+    },
+    "elements.elsewhere": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Eingabe wurde nicht gespeichert. Der Stand auf dem Server kann sich inzwischen geändert haben. Prüfen Sie ihn und geben Sie das Token bei Bedarf erneut ein."
+      }
+    },
+    "elements.enter": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Token eingeben"
+      }
+    },
+    "elements.field": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements-Token (JWT)"
+      }
+    },
+    "elements.hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kopieren Sie in StreamElements das JWT Ihres Kanals, nicht das Overlay-Token. Nach dem Speichern wird es nicht mehr angezeigt."
+      }
+    },
+    "elements.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Ein längeres lässt sich nur in der Serverkonsole eingeben. Es wurde nichts gesendet."
+      }
+    },
+    "elements.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es ist kein Token gespeichert."
+      }
+    },
+    "elements.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe nicht bestätigt. Der angezeigte Stand sagt nicht, ob Ihr Token gespeichert wurde. Geben Sie es im Zweifel erneut ein."
+      }
+    },
+    "elements.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat einen ungültigen StreamElements-Stand gesendet."
+      }
+    },
+    "elements.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe abgelehnt. Es wurde nichts gespeichert."
+      }
+    },
+    "elements.replace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Token ersetzen"
+      }
+    },
+    "elements.saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Token wurde gespeichert."
+      }
+    },
+    "elements.stored": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein Token ist gespeichert. Ob StreamElements es annimmt, ist damit nicht gesagt."
+      }
+    },
+    "elements.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der StreamElements-Stand ist vorübergehend nicht verfügbar."
+      }
+    },
+    "elements.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server kann noch nicht sagen, ob ein Token gespeichert ist."
+      }
+    },
+    "elements.unread": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt erneut nach, sobald es verbunden ist."
+      }
+    },
+    "elements.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server kann das gespeicherte Token nicht lesen, und hier lässt es sich nicht ersetzen. Fragen Sie den Administrator."
+      }
+    },
+    "elements.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein."
+      }
+    },
     "guided.absent": {
       "parameters": {},
       "plural": null,
@@ -1261,6 +1401,13 @@
       "plural": null,
       "forms": {
         "text": "Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole."
+      }
+    },
+    "provider.console_twitch": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie die Serverkonsole."
       }
     },
     "provider.coverage": {
@@ -2678,6 +2825,174 @@
       "plural": null,
       "forms": {
         "text": "Läuft"
+      }
+    },
+    "twitch.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie ID und Geheimnis bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."
+      }
+    },
+    "twitch.callback": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rücksprungadresse"
+      }
+    },
+    "twitch.callback_missing": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Tragen Sie zuerst die Rücksprungadresse in die Serverdatei ein."
+      }
+    },
+    "twitch.change": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anwendung ändern"
+      }
+    },
+    "twitch.checked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch hat die eingegebene Client-ID und das eingegebene Client-Geheimnis angenommen. Zum Zeitpunkt der Prüfung waren sie auf dem Server gespeichert."
+      }
+    },
+    "twitch.checking": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anwendung wird geprüft…"
+      }
+    },
+    "twitch.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Eingabe wurde nicht gespeichert. Der Serverstand kann sich geändert haben. Prüfen Sie ihn und wiederholen Sie die Eingabe bei Bedarf."
+      }
+    },
+    "twitch.enter": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anwendung eingeben"
+      }
+    },
+    "twitch.hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Registrieren Sie in der Twitch-Entwicklerkonsole eine vertrauliche Anwendung mit genau dieser Rücksprungadresse. Geben Sie hier ID und Geheimnis ein."
+      }
+    },
+    "twitch.id": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Client-ID"
+      }
+    },
+    "twitch.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie Client-ID und Client-Geheimnis ein, jeweils höchstens 256 Zeichen. Es wurde nichts gesendet."
+      }
+    },
+    "twitch.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es ist keine Twitch-Anwendung eingerichtet."
+      }
+    },
+    "twitch.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der angezeigte Stand sagt nicht, was aus Ihrer Eingabe wurde. Geben Sie sie im Zweifel erneut ein."
+      }
+    },
+    "twitch.pair": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch hat Client-ID und Client-Geheimnis nicht bestätigt. Prüfen Sie beide und geben Sie sie erneut ein."
+      }
+    },
+    "twitch.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat einen ungültigen Twitch-Stand gesendet."
+      }
+    },
+    "twitch.ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eine Twitch-Anwendung ist eingerichtet. Ob der Kanal verknüpft ist, ist damit nicht gesagt."
+      }
+    },
+    "twitch.secret": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Client-Geheimnis"
+      }
+    },
+    "twitch.store": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es ist nicht sicher, ob die Eingabe gespeichert wurde. Prüfen Sie den Stand. Geben Sie sie im Zweifel erneut ein."
+      }
+    },
+    "twitch.transport": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat keine brauchbare Verbindung zu Twitch bekommen. Versuchen Sie es später erneut."
+      }
+    },
+    "twitch.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Stand der Twitch-Einrichtung ist nicht verfügbar."
+      }
+    },
+    "twitch.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Stand der Anwendung ist unbekannt."
+      }
+    },
+    "twitch.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server kann die gespeicherten Zugangsdaten nicht lesen. Fragen Sie den Administrator."
+      }
+    },
+    "twitch.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob sie angenommen wurde. Bleibt diese Meldung stehen, geben Sie sie erneut ein."
+      }
+    },
+    "twitch.warning": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wenn Sie die ID oder das Geheimnis ändern, müssen Kanal und Bot neu verknüpft werden."
       }
     }
   }

@@ -87,6 +87,106 @@
       <extracomment>Heading of the card with the server address.</extracomment>
       <translation>Connect to your server</translation>
     </message>
+    <message id="elements.again">
+      <source>For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more.</source>
+      <extracomment>StreamElements token card, again.</extracomment>
+      <translation>For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more.</translation>
+    </message>
+    <message id="elements.channel">
+      <source>The server has no StreamElements channel yet. Enter the channel ID in the server file first.</source>
+      <extracomment>StreamElements token card, channel.</extracomment>
+      <translation>The server has no StreamElements channel yet. Enter the channel ID in the server file first.</translation>
+    </message>
+    <message id="elements.denied">
+      <source>Only the signed-in owner can see and change this.</source>
+      <extracomment>StreamElements token card, denied.</extracomment>
+      <translation>Only the signed-in owner can see and change this.</translation>
+    </message>
+    <message id="elements.elsewhere">
+      <source>This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed.</source>
+      <extracomment>StreamElements token card, elsewhere.</extracomment>
+      <translation>This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed.</translation>
+    </message>
+    <message id="elements.enter">
+      <source>Enter token</source>
+      <extracomment>StreamElements token card, enter.</extracomment>
+      <translation>Enter token</translation>
+    </message>
+    <message id="elements.field">
+      <source>StreamElements token (JWT)</source>
+      <extracomment>StreamElements token card, field.</extracomment>
+      <translation>StreamElements token (JWT)</translation>
+    </message>
+    <message id="elements.hint">
+      <source>Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving.</source>
+      <extracomment>StreamElements token card, hint.</extracomment>
+      <translation>Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving.</translation>
+    </message>
+    <message id="elements.invalid">
+      <source>This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent.</source>
+      <extracomment>StreamElements token card, invalid.</extracomment>
+      <translation>This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent.</translation>
+    </message>
+    <message id="elements.none">
+      <source>No token is stored.</source>
+      <extracomment>StreamElements token card, none.</extracomment>
+      <translation>No token is stored.</translation>
+    </message>
+    <message id="elements.open">
+      <source>The server did not confirm the input. The state shown does not tell whether your token was saved. If you are unsure, enter it again.</source>
+      <extracomment>StreamElements token card, open.</extracomment>
+      <translation>The server did not confirm the input. The state shown does not tell whether your token was saved. If you are unsure, enter it again.</translation>
+    </message>
+    <message id="elements.protocol">
+      <source>The server sent an invalid StreamElements state.</source>
+      <extracomment>StreamElements token card, protocol.</extracomment>
+      <translation>The server sent an invalid StreamElements state.</translation>
+    </message>
+    <message id="elements.refused">
+      <source>The server refused the input. Nothing was saved.</source>
+      <extracomment>StreamElements token card, refused.</extracomment>
+      <translation>The server refused the input. Nothing was saved.</translation>
+    </message>
+    <message id="elements.replace">
+      <source>Replace token</source>
+      <extracomment>StreamElements token card, replace.</extracomment>
+      <translation>Replace token</translation>
+    </message>
+    <message id="elements.saved">
+      <source>The token was saved.</source>
+      <extracomment>StreamElements token card, saved.</extracomment>
+      <translation>The token was saved.</translation>
+    </message>
+    <message id="elements.stored">
+      <source>A token is stored. That does not say whether StreamElements accepts it.</source>
+      <extracomment>StreamElements token card, stored.</extracomment>
+      <translation>A token is stored. That does not say whether StreamElements accepts it.</translation>
+    </message>
+    <message id="elements.unavailable">
+      <source>The StreamElements state is temporarily unavailable.</source>
+      <extracomment>StreamElements token card, unavailable.</extracomment>
+      <translation>The StreamElements state is temporarily unavailable.</translation>
+    </message>
+    <message id="elements.unknown">
+      <source>The server cannot tell yet whether a token is stored.</source>
+      <extracomment>StreamElements token card, unknown.</extracomment>
+      <translation>The server cannot tell yet whether a token is stored.</translation>
+    </message>
+    <message id="elements.unread">
+      <source>The server did not confirm the input, and its state cannot be read right now. The program checks again whenever it is connected.</source>
+      <extracomment>StreamElements token card, unread.</extracomment>
+      <translation>The server did not confirm the input, and its state cannot be read right now. The program checks again whenever it is connected.</translation>
+    </message>
+    <message id="elements.unreadable">
+      <source>The server cannot read the stored token, and it cannot be replaced here. Ask the administrator.</source>
+      <extracomment>StreamElements token card, unreadable.</extracomment>
+      <translation>The server cannot read the stored token, and it cannot be replaced here. Ask the administrator.</translation>
+    </message>
+    <message id="elements.unsure">
+      <source>The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again.</source>
+      <extracomment>StreamElements token card, unsure.</extracomment>
+      <translation>The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again.</translation>
+    </message>
     <message id="guided.absent">
       <source>This server does not offer setup status.</source>
       <extracomment>Guided setup, absent.</extracomment>
@@ -901,6 +1001,11 @@
       <source>Linking Twitch and entering a StreamElements token are unavailable here. Use the server console.</source>
       <extracomment>Desktop provider panel, console.</extracomment>
       <translation>Linking Twitch and entering a StreamElements token are unavailable here. Use the server console.</translation>
+    </message>
+    <message id="provider.console_twitch">
+      <source>Linking Twitch is unavailable here. Use the server console.</source>
+      <extracomment>Desktop provider panel, console twitch.</extracomment>
+      <translation>Linking Twitch is unavailable here. Use the server console.</translation>
     </message>
     <message id="provider.coverage">
       <source>Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries.</source>
@@ -1912,6 +2017,126 @@
       <source>Running</source>
       <extracomment>The main countdown is running.</extracomment>
       <translation>Running</translation>
+    </message>
+    <message id="twitch.again">
+      <source>For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more.</source>
+      <extracomment>Twitch application card, again.</extracomment>
+      <translation>For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more.</translation>
+    </message>
+    <message id="twitch.callback">
+      <source>Return address</source>
+      <extracomment>Twitch application card, callback.</extracomment>
+      <translation>Return address</translation>
+    </message>
+    <message id="twitch.callback_missing">
+      <source>Set the return address in the server file first.</source>
+      <extracomment>Twitch application card, callback_missing.</extracomment>
+      <translation>Set the return address in the server file first.</translation>
+    </message>
+    <message id="twitch.change">
+      <source>Change application</source>
+      <extracomment>Twitch application card, change.</extracomment>
+      <translation>Change application</translation>
+    </message>
+    <message id="twitch.checked">
+      <source>Twitch accepted the client ID and the client secret that you entered. At the time of the check they were stored on the server.</source>
+      <extracomment>Twitch application card, checked.</extracomment>
+      <translation>Twitch accepted the client ID and the client secret that you entered. At the time of the check they were stored on the server.</translation>
+    </message>
+    <message id="twitch.checking">
+      <source>Checking the application…</source>
+      <extracomment>Twitch application card, checking.</extracomment>
+      <translation>Checking the application…</translation>
+    </message>
+    <message id="twitch.conflict">
+      <source>This entry was not saved. The server state may have changed. Check it and try again if needed.</source>
+      <extracomment>Twitch application card, conflict.</extracomment>
+      <translation>This entry was not saved. The server state may have changed. Check it and try again if needed.</translation>
+    </message>
+    <message id="twitch.enter">
+      <source>Enter application</source>
+      <extracomment>Twitch application card, enter.</extracomment>
+      <translation>Enter application</translation>
+    </message>
+    <message id="twitch.hint">
+      <source>In the Twitch developer console, register a confidential application with this exact return address. Enter its ID and secret here.</source>
+      <extracomment>Twitch application card, hint.</extracomment>
+      <translation>In the Twitch developer console, register a confidential application with this exact return address. Enter its ID and secret here.</translation>
+    </message>
+    <message id="twitch.id">
+      <source>Client ID</source>
+      <extracomment>Twitch application card, id.</extracomment>
+      <translation>Client ID</translation>
+    </message>
+    <message id="twitch.invalid">
+      <source>Enter the client ID and the client secret, each with at most 256 characters. Nothing was sent.</source>
+      <extracomment>Twitch application card, invalid.</extracomment>
+      <translation>Enter the client ID and the client secret, each with at most 256 characters. Nothing was sent.</translation>
+    </message>
+    <message id="twitch.none">
+      <source>No Twitch application is set up.</source>
+      <extracomment>Twitch application card, none.</extracomment>
+      <translation>No Twitch application is set up.</translation>
+    </message>
+    <message id="twitch.open">
+      <source>The state shown does not tell what became of your input. If you are unsure, enter it again.</source>
+      <extracomment>Twitch application card, open.</extracomment>
+      <translation>The state shown does not tell what became of your input. If you are unsure, enter it again.</translation>
+    </message>
+    <message id="twitch.pair">
+      <source>Twitch did not confirm the client ID and the client secret. Check both and enter them again.</source>
+      <extracomment>Twitch application card, pair.</extracomment>
+      <translation>Twitch did not confirm the client ID and the client secret. Check both and enter them again.</translation>
+    </message>
+    <message id="twitch.protocol">
+      <source>The server sent an invalid Twitch status.</source>
+      <extracomment>Twitch application card, protocol.</extracomment>
+      <translation>The server sent an invalid Twitch status.</translation>
+    </message>
+    <message id="twitch.ready">
+      <source>A Twitch application is set up. Its status alone does not tell you whether the channel is linked.</source>
+      <extracomment>Twitch application card, ready.</extracomment>
+      <translation>A Twitch application is set up. Its status alone does not tell you whether the channel is linked.</translation>
+    </message>
+    <message id="twitch.secret">
+      <source>Client secret</source>
+      <extracomment>Twitch application card, secret.</extracomment>
+      <translation>Client secret</translation>
+    </message>
+    <message id="twitch.store">
+      <source>It is not certain whether the entry was stored. Check the state. If you are unsure, enter it again.</source>
+      <extracomment>Twitch application card, store.</extracomment>
+      <translation>It is not certain whether the entry was stored. Check the state. If you are unsure, enter it again.</translation>
+    </message>
+    <message id="twitch.transport">
+      <source>The server got no usable connection to Twitch. Try again later.</source>
+      <extracomment>Twitch application card, transport.</extracomment>
+      <translation>The server got no usable connection to Twitch. Try again later.</translation>
+    </message>
+    <message id="twitch.unavailable">
+      <source>Twitch setup status is unavailable.</source>
+      <extracomment>Twitch application card, unavailable.</extracomment>
+      <translation>Twitch setup status is unavailable.</translation>
+    </message>
+    <message id="twitch.unknown">
+      <source>The application status is unknown.</source>
+      <extracomment>Twitch application card, unknown.</extracomment>
+      <translation>The application status is unknown.</translation>
+    </message>
+    <message id="twitch.unreadable">
+      <source>The server cannot read the stored credentials. Ask the administrator.</source>
+      <extracomment>Twitch application card, unreadable.</extracomment>
+      <translation>The server cannot read the stored credentials. Ask the administrator.</translation>
+    </message>
+    <message id="twitch.unsure">
+      <source>The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again.</source>
+      <extracomment>Twitch application card, unsure.</extracomment>
+      <translation>The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again.</translation>
+    </message>
+    <message id="twitch.warning">
+      <source>If you change the ID or the secret, the channel and the bot must be linked again.</source>
+      <extracomment>Twitch application card, warning.</extracomment>
+      <translation>If you change the ID or the secret, the channel and the bot must be linked again.</translation>
     </message>
   </context>
 </TS>
