@@ -82,6 +82,7 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     std::string head_token, lineage;
     qint64 revision{0}, cadence_ms{0};
     bool reread{false};       // read the head again before the next store request (N14, resync)
+    bool reading{false};      // a read of resync() waits at the writer
     std::int64_t anchor_m{0}; // the monotonic reading of the head's anchor (elapsed base)
     std::int64_t ack_m{0};    // the monotonic reading of the last acknowledged write (N7)
     std::optional<core::TimerClockStep> step; // the durable heartbeat since the anchor
@@ -255,22 +256,31 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     // ---- Resync: one read, then the clock's own head or a journal hit (N3, N4) ----
     // A running clock keeps its cut until the read, so support that arrives meanwhile is not
     // refused (#1690); `reread` keeps it from writing with that cut. Without a cut it is entering.
+    // A running clock never waits for two reads: a second caller only moves the wake to one cadence
+    // later. Its `then` is dropped and its `failed` runs.
     // `then` runs once after a successful resync. `failed` (only the pause path passes one,
     // R988-4) runs once on every other path: the admission refused, the state gone, a latch or
     // not_started. Without `failed` those paths call nothing, as before.
     void resync(std::function<void()> then, std::function<void()> failed = {}) {
         if (unavailable)
             unavailable = LiveUnavailable::entering;
-        else
+        else if (reading) {
+            rearm_after_cadence();
+            if (failed)
+                failed();
+            return;
+        } else
             reread = true;
         const auto admitted = LiveClockStore::read(
             writer, [w = weak(), then = std::move(then), failed](LiveReadOutcome o) {
-                if (const auto s = w.lock())
+                if (const auto s = w.lock()) {
+                    s->reading = false;
                     s->resynced(o, then, failed);
-                else if (failed)
+                } else if (failed)
                     failed();
             });
-        if (admitted != StorageError::none) {
+        reading = admitted == StorageError::none;
+        if (!reading) {
             latch(LiveUnavailable::stopped);
             if (failed)
                 failed();

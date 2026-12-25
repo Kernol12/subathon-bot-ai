@@ -138,6 +138,8 @@ class LiveClock final {
     // Resync: one LiveClockStore::read; the head is the clock's, or its SAS1 observation_ref
     // is in the journal (adopt); otherwise reanchor_required. Then the due rule above. A running
     // clock keeps answering project() from its cut until that read, and writes nothing (#1690).
+    // Asked again meanwhile, it queues no second read: a wake or a refused write re-arms at
+    // now + cadence, a pause is refused as writer_unavailable.
 
   private:
     struct State;
