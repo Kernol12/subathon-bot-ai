@@ -61,7 +61,7 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
         auto work = read_->make_work(command->lookup, [shared](SnapshotReadCompletion c) {
             finish(*shared, snapshot_reply(c));
         });
-        // A refused forward ends the command without a reply (api_host.hpp CommandHandle).
+        // A refused forward ends the command; the Host then replies or closes (api_host.hpp).
         (void)shared->forward(std::move(work.body), std::move(work.completion));
     } catch (...) {
         // The unit could not be prepared (reservation, limits or allocation): 503, or no reply

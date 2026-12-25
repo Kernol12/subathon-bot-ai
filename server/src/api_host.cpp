@@ -1067,6 +1067,21 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
         event(K::owner_cleanup);
         event(K::stopped);
     }
+    // http-api-v1 §5 (#1694): tells the client of a protected command that ended without a
+    // reply, once per record and outside the lock. If nothing of the command ran it is refused
+    // with 503, else its connection closes. Shutdown and a client that has left need neither.
+    void end_unanswered(const std::shared_ptr<Record> &r, bool nothing_ran) {
+        if (r->route != RouteId::protected_route || r->auth || r->wake || r->peer->ordered ||
+            r->responding || stopping() || !r->peer->live.load())
+            return;
+        auto *composition = dynamic_cast<detail::TransportComposition *>(transport.get());
+        if (!composition)
+            return;
+        if (nothing_ran)
+            composition->refuse_peer(r->peer.get());
+        else
+            composition->close_peer(r->peer.get());
+    }
     void after_callback(const std::shared_ptr<Record> &r) {
         if (r->abandoned.load() && !r->terminal)
             end(r, End::abandoned);
@@ -1086,7 +1101,8 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
                 }
             }
         }
-        if (!r->ended) {
+        const bool ends = !r->ended;
+        if (ends) {
             r->ended = true;
             event(K::command_ended, r->id, 0, {}, {}, {}, r->end);
         }
@@ -1098,6 +1114,10 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
         }
         if (active == r)
             active.reset();
+        // Only a refusal of the first unit proves that nothing ran. A later one can follow
+        // work that the command started on the writer itself.
+        if (ends)
+            end_unanswered(r, r->end == End::writer_refused && r->unit == 1);
         wake();
     }
     void turn() {
@@ -1203,6 +1223,8 @@ struct Engine final : std::enable_shared_from_this<Engine>, detail::AuthEngine {
             }
             if (r->auth) // no unit, body, settle or completion (R1 Refused admission)
                 r->auth->denied(*denied);
+            if (*denied == Failure::unavailable || *denied == Failure::expired)
+                end_unanswered(r, true);
             wake();
             return;
         }

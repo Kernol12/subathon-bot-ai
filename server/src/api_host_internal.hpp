@@ -25,6 +25,9 @@ class TransportComposition {
     virtual ~TransportComposition() = default;
     virtual void peer_connected(const void *) = 0;
     virtual void close_peer(const void *) = 0;
+    // #1694: answers the peer's open protected command with 503 unavailable, for a command of
+    // which nothing ran. A peer that is gone is ignored.
+    virtual void refuse_peer(const void *) = 0;
     virtual void handoff_peer(const void *, ResponseLease) = 0;
     // The host's limits and its public routes (Options::public_routes, #1338), before start.
     virtual void configure(std::shared_ptr<const native_ws::ElapsedSource>, const Limits &,

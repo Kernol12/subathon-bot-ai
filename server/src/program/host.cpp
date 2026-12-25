@@ -139,8 +139,8 @@ std::optional<auth_body::BodyCause> check_trial(std::span<const std::byte> body)
 // its own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
 // timer_lifecycle::Dispatcher over the program's TimerPorts. Those ports run their works on the
 // program's writer outside this command, so the command keeps one forwarded no-op unit pending
-// until the reply exists: a command with no pending unit ends without a reply
-// (api_host.hpp CommandHandle).
+// until the reply exists: a command with no pending unit ends without a reply, and the Host then
+// closes the connection (api_host.hpp CommandHandle).
 class TimerDispatcher final : public ah::CommandDispatcher {
   public:
     // Set by Serving::start; `clock` once the Host exists. Without them no command is served.
@@ -191,7 +191,7 @@ struct TimerDispatcher::Operation {
                 (void)op->handle.finish();
             return;
         }
-        // A refused forward ends the command without a reply (api_host.hpp CommandHandle).
+        // A refused forward ends the command; the Host then replies or closes (api_host.hpp).
         (void)op->handle.forward(
             [](SqliteWorkContext context) -> QVariant {
                 context.begin().rollback();
