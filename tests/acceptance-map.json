@@ -1466,7 +1466,7 @@
         "https://github.com/Kernol12/subathon-bot-ai/pull/723#issuecomment-7006329998",
         "https://github.com/Kernol12/subathon-bot-ai/pull/723#issuecomment-7006425713"
       ],
-      "scope": "Synthetic connector status covers installation-owned setup, account consent, exact configured callback, supported link guidance and a projection without credential values. RATES-012 covers installation-owned FX credential authority, revocation and exact guarded use through synthetic ports. #1573 covers the owner entering the Twitch application from a client with a scripted Twitch. Live provider composition remains separate."
+      "scope": "Synthetic connector status covers installation-owned setup, account consent, exact configured callback, supported link guidance and a projection without credential values. RATES-012 covers installation-owned FX credential authority, revocation and exact guarded use through synthetic ports. #1573 and #1657 cover the owner entering the Twitch application and linking the broadcaster from a client with a scripted Twitch. Live provider composition remains separate."
     },
     {
       "id": "INTEGRATION-01",
@@ -1476,7 +1476,7 @@
         "https://github.com/Kernol12/subathon-bot-ai/pull/723#issuecomment-7006329998",
         "https://github.com/Kernol12/subathon-bot-ai/pull/723#issuecomment-7006425713"
       ],
-      "scope": "Synthetic connector status distinguishes installation setup, account consent, link capability and reconnect gaps for guided onboarding. #1573 covers entering the Twitch application and reading the setup over HTTP with a scripted Twitch. Client onboarding and provider checks, including public Twitch client feasibility, remain separate."
+      "scope": "Synthetic connector status distinguishes installation setup, account consent, link capability and reconnect gaps for guided onboarding. #1573 and #1657 cover entering the Twitch application, linking the broadcaster and reading the setup over HTTP with a scripted Twitch. Client onboarding and provider checks, including public Twitch client feasibility, remain separate."
     },
     {
       "id": "DEV-01",

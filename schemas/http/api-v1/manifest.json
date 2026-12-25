@@ -23,6 +23,21 @@
       "schema_pointer": "/components/schemas/TwitchApplicationRequest"
     },
     {
+      "path": "examples/twitch-link-start-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TwitchLinkStartRequest"
+    },
+    {
+      "path": "examples/twitch-link-complete-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TwitchLinkCompleteRequest"
+    },
+    {
+      "path": "examples/twitch-setup-waiting.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/TwitchSetup"
+    },
+    {
       "path": "examples/twitch-setup-accepted.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/TwitchSetupAccepted"

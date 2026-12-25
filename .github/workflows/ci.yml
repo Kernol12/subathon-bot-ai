@@ -1065,8 +1065,8 @@ jobs:
 
           # #977: the suite exactly once, rows W01-W25 as 49 invocations (data rows for the
           # refusal sweeps and the CLI, and the whole-token control), the #963 rows W26 (two data
-          # rows) and W27, plus both Qt hooks.
-          expected = {"twitch-console-977.suite": "54"}
+          # rows) and W27, the #1657 row W28, plus both Qt hooks.
+          expected = {"twitch-console-977.suite": "55"}
           cases = ET.parse("build/sqlite-reference-capture-debug/twitch-console-977-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -1442,7 +1442,7 @@ jobs:
           # the suites it turns green; the others stay intentional-red and are not run here.
           expected = {"twitch-001.controls.suite": "4", "twitch-001.records.suite": "29",
                       "twitch-001.store-outcome.suite": "41", "twitch-001.sqlite-store.suite": "180",
-                      "twitch-001.setup.suite": "46", "twitch-001.callback.suite": "34",
+                      "twitch-001.setup.suite": "46", "twitch-001.callback.suite": "37",
                       "twitch-001.management.suite": "44", "twitch-001.erasure.suite": "14",
                       "twitch-001.refresh.suite": "32", "twitch-001.health.suite": "79"}
           cases = ET.parse("build/sqlite-reference-capture-debug/twitch-001-results.xml").getroot().findall("testcase")
@@ -2959,7 +2959,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-1573-host$' "$@"
           }
           count="$(run_twitch_setup -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 14 || { echo "Expected 14 Twitch setup tests, found $count"; exit 1; }
+          test "$count" = 28 || { echo "Expected 28 Twitch setup tests, found $count"; exit 1; }
           run_twitch_setup --no-tests=error --output-on-failure
       - name: Run required-success API-009a-3 timer family host acceptance (#1468)
         # 19 rows, one process each: the timer family's three routes over HTTP on the composed
