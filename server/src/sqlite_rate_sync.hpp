@@ -145,7 +145,7 @@ enum class Refusal {
     corrupt,     // Stored damage, never repaired.
     unsupported, // A newer format or a list version that `lists` does not hold.
     limit,
-    unavailable, // Not the exact v34 head or not the bound installation.
+    unavailable, // Not the exact v34 or v35 head or not the bound installation.
     feature_not_implemented
 };
 struct Missing {}; // No source was chosen yet.

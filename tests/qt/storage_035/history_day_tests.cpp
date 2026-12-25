@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1574 cases E-J, sqlite-historical-display-v1.md §§3-4. wire() composes the expected bytes from
 // the contract's layout, never through the store. Every row calls the public operation first.
-#include "../storage_035/v34_entry.hpp"
+#include "../storage_035/v35_entry.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "program/writer_profile.hpp"
 #include "sqlite_history_day.hpp"
@@ -139,8 +139,10 @@ struct Db {
             build_empty_v22(file);
             rebuild_v23(file);
             history_v33::build_v32(file);
-            if (predecessor == 33)
+            if (predecessor >= 33)
                 rate_state_v34::build_v33(file, 32);
+            if (predecessor == 34)
+                setup_sections_v35::build_v34(file, 33);
         } else {
             open();
             s3::expect_commit(s3::collect_migration<MigrationResult>([&](auto done) {
@@ -346,10 +348,17 @@ class HistoryDayTests final : public QObject {
             s3::expect_rows(db.rows(), wanted, "The first success stays");
         });
     }
-    // #1616 B2. The rows of a v33 store keep their bytes, and v34 reads and extends them.
+    // #1616 B2 and #1682. The rows of an older store keep their bytes, and v35 reads and extends
+    // them.
+    void upgraded_data() {
+        QTest::addColumn<int>("start");
+        QTest::newRow("v33") << 33;
+        QTest::newRow("v34") << 34;
+    }
     void upgraded() {
-        row([] {
-            Db db(33);
+        QFETCH(int, start);
+        row([start] {
+            Db db(start);
             same(db.store(one()), "staged");
             db.sql("INSERT INTO subathon_reporting_currency "
                    "VALUES(X'49',1,X'455552',X'41',5,X'4F')");
@@ -362,7 +371,7 @@ class HistoryDayTests final : public QObject {
             const auto before = others();
             require(before.size() == 2, "A reporting currency and a manual day");
             same(db.find(one().key), wire(one()));
-            s3::expect_current(advance(*db.writer), 34, 1);
+            s3::expect_current(advance(*db.writer), 35, 35 - start);
             db.open();
             s3::expect_rows(db.rows(), {row_of(one())}, "The advance keeps the batch");
             same(db.find(one().key), wire(one()));
@@ -372,7 +381,7 @@ class HistoryDayTests final : public QObject {
             same(db.store(one("list-2")), "staged");
             db.reopen();
             s3::expect_rows(db.rows(), {row_of(one()), row_of(one("list-2"))}, "One added row");
-            s3::expect_rows(others(), before, "The other v33 rows stay unchanged");
+            s3::expect_rows(others(), before, "The other older rows stay unchanged");
         });
     }
     void refuses_data() { rows(refusals); }

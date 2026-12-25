@@ -105,12 +105,13 @@ nulls are producer invariants the schema does not express.
 lowercase hex, 1..256 decoded bytes (the K4 TimerReference profile). There is no
 `expected_revision`: before the first Start the timer has no head. The client
 cannot supply Main, configuration, deadline, observation, actor or lineage; they
-come from the server file (#1305) and the live clock.
+come from the server file (#1305), with a saved timer in place of its timer value
+([setup sections §3](sqlite-setup-sections-v1.md#3-effective-configuration)), and the live clock.
 
 Order: http-api-v1 §4.1 with `timer.start`; closed schema validation; then one
 Start work (`clock_start_checkpoint.hpp:10-11`; 318.1):
 `LiveClock::issue_start()` → `admit_timer_start` → `stage_timer_start` →
-retain the server file → COMMIT acknowledged → `LiveClock::started()`.
+retain the effective server file → COMMIT acknowledged → `LiveClock::started()`.
 Admission uses the Start observation of the same work: the Start facts'
 `observed_utc_ms` is the `utc_ms` of that work's `issue_start()` observation, with
 no second sample (988.2; gate G5). W1 requires the two to be equal

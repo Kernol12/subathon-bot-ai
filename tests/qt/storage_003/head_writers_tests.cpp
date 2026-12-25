@@ -50,7 +50,7 @@
 // current() (832.40 Note A). G-val: validate_initial keeps its place first. G-int: the intake's
 // work.error is work_exception with a confirmed rollback (1005.5, 1005.6 Q1). Row (v) is in
 // tests/qt/sqlite_application_bundle_tests.cpp.
-#include "../storage_035/v34_entry.hpp"
+#include "../storage_035/v35_entry.hpp"
 #include "../support/reference_intake_fixture.hpp"
 #include "../support/session_installation_epoch_fixture.hpp"
 #include "head_writers_fixture.hpp"
@@ -668,7 +668,7 @@ class Storage003HeadWritersTests final : public QObject {
             family_.build();
             refunds_.build();
             // #1005: the empty heads at v22, v23 and N by the shipped advances (e25 and u25 are
-            // at N = 34 since #1616), and an
+            // at N = 35 since #1682), and an
             // occupied v24 from Family's v23 (rates_015::build_v24, as STORAGE-036's S24).
             e22_ = empty_v22();
             e23_ = copy_of(*e22_);
@@ -686,13 +686,13 @@ class Storage003HeadWritersTests final : public QObject {
 
     void governingHeads() {
         s3::check([this] {
-            s3::expect_current(family_.advance_report, 34, 11);
-            s3::expect_current(refunds_.advance_report, 34, 11);
-            s3::expect_current(empty_report_, 34, 11);
+            s3::expect_current(family_.advance_report, 35, 12);
+            s3::expect_current(refunds_.advance_report, 35, 12);
+            s3::expect_current(empty_report_, 35, 12);
             // Each #1005 store is governing at its head (storage_035 head(): 22 and 23 by their
             // witnesses, above 23 by the history, with DDL refused before any SQL).
             const std::pair<int, qint32> heads[] = {{e22, 22}, {u22, 22}, {e23, 23}, {u23, 23},
-                                                    {u24, 24}, {e25, 34}, {u25, 34}};
+                                                    {u24, 24}, {e25, 35}, {u25, 35}};
             for (const auto &[store, head] : heads) {
                 const auto copy = governing_copy(store);
                 SqliteWriter governed;
@@ -718,7 +718,7 @@ class Storage003HeadWritersTests final : public QObject {
     void h1FromOverlay() {
         s3::check([this] {
             auto store = copy_of(*family_.u23);
-            rate_state_v34::upgrade(*store);
+            setup_sections_v35::upgrade(*store);
             follows(store, true, "H1 from v31");
         });
     }
@@ -849,7 +849,7 @@ class Storage003HeadWritersTests final : public QObject {
     void h2FromOverlay() {
         s3::check([this] {
             auto store = copy_of(*refunds_.u23);
-            rate_state_v34::upgrade(*store);
+            setup_sections_v35::upgrade(*store);
             accepts(store, true, "H2 from v31");
         });
     }

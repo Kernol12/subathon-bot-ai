@@ -575,12 +575,13 @@ class Handover final : public QObject {
         QTest::newRow("overlay") << 31;
         QTest::newRow("scene") << 32;
         QTest::newRow("past-days") << 33;
+        QTest::newRow("rate-state") << 34;
     }
     void M05_upgrade_and_resume() {
         QFETCH(int, start);
         check([start] {
-            require(sd::sqlite_successor_catalog().entries.back().version == 34,
-                    "Rate-state migration available for the custody upgrade");
+            require(sd::sqlite_successor_catalog().entries.back().version == 35,
+                    "Setup-section migration available for the custody upgrade");
             const auto upgrade = [start](auto &db, StorageLimits profile, auto prepare) {
                 // Prepare a stopped predecessor by removing exactly the empty additive delta.
                 storage_003_fixture::shutdown_writer(db.writer());
@@ -589,7 +590,13 @@ class Handover final : public QObject {
                     c.setDatabaseName(db.path());
                     require(c.open() && c.transaction(), "Open disposable predecessor");
                     QSqlQuery q(c);
-                    require(q.exec("DROP TABLE subathon_rate_sync_state") &&
+                    require(q.exec("DROP TABLE subathon_setup_sections") &&
+                                q.exec("DELETE FROM subathon_migration_history WHERE version=35") &&
+                                q.numRowsAffected() == 1,
+                            "Remove setup-section delta");
+                    if (start < 34)
+                        require(
+                            q.exec("DROP TABLE subathon_rate_sync_state") &&
                                 q.exec("DELETE FROM subathon_migration_history WHERE version=34") &&
                                 q.numRowsAffected() == 1,
                             "Remove rate-state delta");
@@ -622,8 +629,8 @@ class Handover final : public QObject {
                 require(storage_035_fixture::head(db.writer()) == start,
                         "Authenticated custody head");
                 prepare();
-                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 34,
-                                                    34 - start);
+                storage_003_fixture::expect_current(storage_035_fixture::advance(db.writer()), 35,
+                                                    35 - start);
                 db.reopen(profile);
             };
             Rig r;

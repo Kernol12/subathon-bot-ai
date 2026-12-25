@@ -425,6 +425,23 @@ constexpr V23SchemaObject v34_objects[]{
     {"table", "subathon_rate_sync_state", "subathon_rate_sync_state", v34_statements[0]},
     {"index", "sqlite_autoindex_subathon_rate_sync_state_1", "subathon_rate_sync_state", std::nullopt},
 };
+
+// #1682, sqlite-setup-sections-v1 §2.
+constexpr std::string_view v35_statements[]{
+R"sql(CREATE TABLE subathon_setup_sections(
+ installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),
+ section TEXT NOT NULL CHECK(typeof(section)='text' AND length(CAST(section AS BLOB)) BETWEEN 1 AND 64),
+ revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>0),
+ document TEXT NOT NULL CHECK(typeof(document)='text' AND length(CAST(document AS BLOB)) BETWEEN 1 AND 262144),
+ account_ref BLOB NOT NULL CHECK(typeof(account_ref)='blob' AND length(account_ref) BETWEEN 1 AND 4096),
+ saved_utc_ms INTEGER NOT NULL CHECK(typeof(saved_utc_ms)='integer' AND saved_utc_ms>=0),
+ PRIMARY KEY(installation_ref,section,revision),
+ FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref)))sql"
+};
+constexpr V23SchemaObject v35_objects[]{
+    {"table", "subathon_setup_sections", "subathon_setup_sections", v35_statements[0]},
+    {"index", "sqlite_autoindex_subathon_setup_sections_1", "subathon_setup_sections", std::nullopt},
+};
 // clang-format on
 #endif
 
@@ -598,9 +615,17 @@ std::array<V23SchemaObject, 390> v34_projection(const std::array<V23SchemaObject
     return projection;
 }
 
+std::array<V23SchemaObject, 392> v35_projection(const std::array<V23SchemaObject, 390> &p34) {
+    std::array<V23SchemaObject, 392> projection{};
+    const auto rest = std::ranges::copy(p34, projection.begin()).out;
+    std::ranges::copy(v35_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
 // The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a),
-// v28 (API-882), v29 (#963), v30 (#1470), v31 (#484), v32 (#1262), v33 (#1574), v34 (#1616).
-// Limits and allowances sealed at N = 34 (#943 §4, §5, §8a and K17).
+// v28 (API-882), v29 (#963), v30 (#1470), v31 (#484), v32 (#1262), v33 (#1574), v34 (#1616),
+// v35 (#1682). Limits and allowances sealed at N = 35 (#943 §4, §5, §8a and K17).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -613,6 +638,7 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p32 = v32_projection(p31);
     static const auto p33 = v33_projection(p32);
     static const auto p34 = v34_projection(p33);
+    static const auto p35 = v35_projection(p34);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -646,13 +672,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "2c708c6596d078e142520c0263628940373c7149762fdd8d24e0a3e835bd2bb5"},
         {rate_state_v34_identity.version, rate_state_v34_identity.id, v34_statements, p34,
          rate_state_v34_identity.step_sha256_hex,
-         "81860791a28639a4ce40aa399aafc1cc54419e3d7485c512b920c150f16309ff"}};
-    // K21: 12 inspection statements plus 43 DDL statements and 11 appends from v23.
-    // At v34 each inspection returns 427 rows and 451,753 value bytes.
-    // FS6: 4 + 3 + (188 + 34) + 6 statements, 2 extra rows and 23 extra bytes.
+         "81860791a28639a4ce40aa399aafc1cc54419e3d7485c512b920c150f16309ff"},
+        {setup_sections_v35_identity.version, setup_sections_v35_identity.id, v35_statements, p35,
+         setup_sections_v35_identity.step_sha256_hex,
+         "a37f23e276fed724da3037e95459b74aa5676982e8f58de11642a402c2d4fa12"}};
+    // K21: 12 inspection statements plus 44 DDL statements and 12 appends from v23.
+    // At v35 each inspection returns 430 rows and 453,928 value bytes.
+    // FS6: 4 + 3 + (189 + 35) + 6 statements, 2 extra rows and 23 extra bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{34, 55, 390, 4'188'451}, {66, 3'564, 854, 903'506}},
-                                          SuccessorAllowance{235, 8'804, 429, 451'776}};
+                                          {{35, 55, 392, 4'391'528}, {68, 3'564, 860, 907'856}},
+                                          SuccessorAllowance{237, 8'804, 432, 453'951}};
     return catalog;
 }
 #endif

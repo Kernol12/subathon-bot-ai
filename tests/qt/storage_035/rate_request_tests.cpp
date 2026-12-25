@@ -2,7 +2,7 @@
 // #1635, rate-sync-schedules-logic-v1.md with corrections 05-08 and decision 402.50. Every row
 // drives the real owner on a real store. The clock, the rights, the change log and the transport
 // are fakes, and no request leaves the process.
-#include "../storage_035/v34_entry.hpp"
+#include "../storage_035/v35_entry.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
 #include "frankfurter_ecb.hpp"
 #include "program/writer_profile.hpp"
@@ -498,7 +498,7 @@ const Dated dates[]{{"Thursday, 31-Dec-26 23:59:59 GMT", last_second - 1000, las
 
 class RateRequestTests final : public QObject {
     Q_OBJECT
-    s3::DisposableFile fresh_, v33_;
+    s3::DisposableFile fresh_, v33_, v34_;
 
     static void rows(std::initializer_list<const char *> names) {
         QTest::addColumn<int>("index");
@@ -523,6 +523,8 @@ class RateRequestTests final : public QObject {
             build_empty_v22(v33_);
             rebuild_v23(v33_);
             rate_state_v34::build_v33(v33_);
+            v33_.copy_to(v34_);
+            setup_sections_v35::build_v34(v34_, 33);
         });
     }
     void init() { qt_test_support::fail_on_sql_warnings(); }
@@ -550,6 +552,23 @@ class RateRequestTests final : public QObject {
             same(w.choose(wanted_settings(), {"alice", "panel", "key", 0}),
                  "rejected not_restored");
             check(w.sent.empty() && w.logged.empty(), "No effect at version 33");
+        });
+    }
+    // #1682. The choice made at v34 is served and edited after the advance.
+    void upgraded() {
+        row([this] {
+            World w(v34_);
+            same(w.choose(), "accepted");
+            const auto before = w.sql("SELECT * FROM subathon_rate_sync_state");
+            w.service.reset();
+            s3::expect_current(advance(*w.writer), 35, 1);
+            w.open();
+            w.begin();
+            (void)w.service->restore();
+            s3::expect_rows(w.sql("SELECT * FROM subathon_rate_sync_state"), before, "Kept");
+            same(w.choose(), "unchanged");
+            same(w.choose(24h), "accepted");
+            check(w.state().revision == 2 && w.state().interval == 24 * hour, "Edited at v35");
         });
     }
     void list() {

@@ -7,7 +7,8 @@
 // One owner-edited JSON file holds the rules, the StreamElements settlement setting, the one
 // currency, the milestone targets and the timer settings. It is read once at server start;
 // a changed file needs a restart. Nothing here edits the file, and no client or connector
-// supplies or changes any value.
+// supplies or changes any value. A timer that the owner saved in the store replaces the file's
+// timer value at start (#1682, apply_saved_timer below); the file itself stays as it is.
 //
 // FILE (revisions 1 and 2): strict RFC 8259 JSON, UTF-8 without BOM, at most 262,144 bytes,
 // nesting depth at most 16 (the top-level object is depth 1). Every key below is required at
@@ -82,7 +83,8 @@
 // downtime and disconnect policies, refund policies. Their keys are unknown_key.
 //
 // VERSION. digest = lower-case hex SHA-256 of the exact file bytes; n = the file's revision
-// (1 or 2).
+// (1 or 2). With a saved timer, "file bytes" here and below are the effective bytes: the file
+// with its timer value replaced.
 //   R  = "server-file/" + n + "/" + digest            the configuration version: retained
 //        kind configuration, document = RCF1 of the rules with configuration_ref R
 //   R2 = "server-file/" + n + "/" + digest + "/file"  retained kind configuration, document =
@@ -130,7 +132,7 @@ struct ServerFileConfiguration {
     std::string configuration_ref; // R
     std::string file_ref;          // R2
     QByteArray rules_document;     // RCF1, configuration_ref R, at most 32,768 bytes
-    QByteArray file_document;      // the exact file bytes
+    QByteArray file_document;      // the exact file bytes, or the effective ones
     std::string currency;
     ServerFileTimer timer;
     core::SettlementPolicy streamelements_settlement;
@@ -179,6 +181,17 @@ using ServerFileResolution = std::variant<ServerFileConfiguration, ServerFileUnr
 // Pure: decode and validate the bytes (no file, no SQL). Never file_unavailable or
 // retention_conflict. std::bad_alloc propagates.
 [[nodiscard]] ServerFileResolution decode_server_file(QByteArrayView bytes);
+// #1682, sqlite-setup-sections-v1.md §3. The effective configuration of a validated file and the
+// stored document of its newest saved timer; an empty view means never saved and returns `file`.
+// The document must be one timer object as in FILE, without outer bytes, else SavedTimerDamaged.
+// It replaces the value of the file's timer key byte for byte, and the result goes through
+// decode_server_file. ServerFileUnresolved: a sound timer does not fit this file, as it has
+// another timer_ref (invalid_value) or both together exceed the size limit (resource_limit).
+struct SavedTimerDamaged {};
+using SavedTimerResolution =
+    std::variant<ServerFileConfiguration, SavedTimerDamaged, ServerFileUnresolved>;
+[[nodiscard]] SavedTimerResolution apply_saved_timer(const ServerFileConfiguration &file,
+                                                     QByteArrayView timer);
 // Reads at most 262,145 bytes of the regular file at `path`, then decode_server_file.
 [[nodiscard]] ServerFileResolution read_server_file(const QString &path);
 

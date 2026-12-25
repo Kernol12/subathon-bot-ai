@@ -54,7 +54,8 @@ std::optional<Current> current(const SqliteWorkSession &s, const QByteArray &id,
     if ((!detail::CatalogWriterAccess::verified_v31(s) &&
          !detail::CatalogWriterAccess::verified_v32(s) &&
          !detail::CatalogWriterAccess::verified_v33(s) &&
-         !detail::CatalogWriterAccess::verified_v34(s)) ||
+         !detail::CatalogWriterAccess::verified_v34(s) &&
+         !detail::CatalogWriterAccess::verified_v35(s)) ||
         s.execute({"SELECT 1 FROM subathon_account_installation WHERE singleton=1 AND "
                    "installation_ref=?",
                    {id}})

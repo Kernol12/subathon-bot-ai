@@ -103,6 +103,7 @@ class CatalogWriterAccess final {
     [[nodiscard]] static bool verified_v32(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v33(const SqliteWorkSession &);
     [[nodiscard]] static bool verified_v34(const SqliteWorkSession &);
+    [[nodiscard]] static bool verified_v35(const SqliteWorkSession &);
     // Any recognized protected head (22, 23 or a successor entry) on this session.
     [[nodiscard]] static bool governing(const SqliteWorkSession &);
 

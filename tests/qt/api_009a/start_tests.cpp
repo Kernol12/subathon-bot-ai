@@ -6,6 +6,8 @@
 // (timer "main", Main 3600000, Grace 120000 fresh, no hard end) unless a row edits it.
 #include "start_fixture.hpp"
 
+#include <QCryptographicHash>
+
 using namespace api009a3;
 namespace {
 const auto l02 = state("active", "main", 3600000, 120000, "[]", 1000);            // TL l.225
@@ -13,6 +15,78 @@ const auto l04 = state("active", "main", 3598000, 120000, R"(["manual"])", 3000)
 const auto hard_end = [](QByteArray bytes) {
     return edit(bytes, R"("hard_end_utc_ms": null)", R"("hard_end_utc_ms": 1000)");
 };
+
+// #1682, sqlite-setup-sections-v1.md: a saved timer, one key of it changed, and F's timer value.
+const QByteArray saved = R"({"timer_ref":"main","initial_main_ms":1000,"maximum_main_ms":1500,)"
+                         R"("end_mode":"grace","grace_duration_ms":7000,"grace_reuse":"shared",)"
+                         R"("hard_end_utc_ms":2000})";
+const QByteArray older = R"({"timer_ref":"main","initial_main_ms":9000,"maximum_main_ms":null,)"
+                         R"("end_mode":"immediate","grace_duration_ms":1,"grace_reuse":"fresh",)"
+                         R"("hard_end_utc_ms":null})";
+const QByteArray file_timer = R"({
+    "timer_ref": "main",
+    "initial_main_ms": 3600000,
+    "maximum_main_ms": null,
+    "end_mode": "grace",
+    "grace_duration_ms": 120000,
+    "grace_reuse": "fresh",
+    "hard_end_utc_ms": null
+  })";
+QByteArray effective(const QByteArray &file = f(), const QByteArray &timer = saved) {
+    return edit(file, file_timer, timer);
+}
+// Other valid values under the same reference.
+QByteArray other_values(const QByteArray &file, const QByteArray &initial) {
+    return edit(edit(file, "3600000", initial), R"("maximum_main_ms": null)",
+                R"("maximum_main_ms": 5000)");
+}
+QByteArray padded(QByteArray timer, qsizetype spaces) {
+    return timer.insert(1, QByteArray(spaces, ' '));
+}
+void head35(StartRig &r) {
+    require(r.inspect("SELECT max(version) FROM subathon_migration_history") == SqlRows{{35}},
+            "The new store holds v35 setup-sections-v1");
+}
+void save(StartRig &r, int revision, const QByteArray &document, const char *section = "timer") {
+    head35(r);
+    seed::commit(r.db, [&](const SqliteWorkSession &s) {
+        (void)s.execute({"INSERT INTO main.subathon_setup_sections "
+                         "VALUES(X'49',?,?,CAST(? AS TEXT),X'41',500)",
+                         {section, revision, document}});
+    });
+}
+std::string version_of(const QByteArray &bytes) {
+    return ref_of(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+void runs_on(StartRig &r, const QByteArray &bytes) {
+    const auto *file = r.program->configuration();
+    require(file && file->file_document == bytes, "Exactly the effective bytes");
+    require(file->configuration_ref == version_of(bytes) &&
+                file->file_ref == version_of(bytes) + "/file",
+            "R and R2 of the effective bytes");
+}
+// Nothing of a refused start is left behind.
+void untouched(StartRig &r, const std::vector<SqlRows> &before) {
+    require(!r.writer && !r.wake && r.connects == 0, "No activation, clock or provider");
+    require(r.image() == before, "The store is unchanged");
+}
+
+struct Damage {
+    const char *name;
+    QByteArray document;
+};
+// Stored text that is no complete and valid timer object.
+const Damage damages[]{
+    {"broken-json", saved.chopped(1)},
+    {"leading-space", " " + saved},
+    {"trailing-newline", saved + "\n"},
+    {"sibling", saved + R"(,"currency":{})"},
+    {"no-object", "[" + saved + "]"},
+    {"missing-field", edit(saved, R"("grace_duration_ms":7000,)", "")},
+    {"unknown-field", edit(saved, "{", R"({"extra":1,)")},
+    {"duplicate-field", edit(saved, "{", R"({"end_mode":"grace",)")},
+    {"cap-below-initial", edit(saved, "1500", "999")},
+    {"confirmation", edit(saved, R"("grace","grace_d)", R"("confirmation","grace_d)")}};
 } // namespace
 
 class StartTests final : public QObject {
@@ -374,6 +448,238 @@ class StartTests final : public QObject {
                 r.now = {0, 60000};
                 (void)r.launch();
                 QCOMPARE(r.connects, latch == Latch::none ? 1 : 0);
+            }
+        });
+    }
+
+    // #1682. Without a saved row the file alone decides, before and after a restart.
+    void S01_no_saved_section() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            head35(r);
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, r.bytes);
+            r.now = {0, 1000};
+            QCOMPARE(r.call(Route::start, start_01), disposition("started"));
+            QCOMPARE(r.call(Route::state), l02);
+            r.stop();
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, r.bytes);
+            r.stop();
+            QCOMPARE(r.count("subathon_setup_sections"), qint64(0));
+        });
+    }
+    // The newest revision decides all six values, whatever the insertion order.
+    void S02_newest_saved_timer_starts() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            save(r, 2, saved);
+            save(r, 1, older);
+            const auto rows = r.inspect("SELECT * FROM subathon_setup_sections ORDER BY revision");
+            for (int i = 0; i < 2; ++i) {
+                QCOMPARE(r.launch().status, Status::ready);
+                runs_on(r, effective());
+                if (!i)
+                    r.stop();
+            }
+            const auto &timer = r.program->configuration()->timer;
+            QVERIFY(timer.timer_ref == "main" && timer.initial_main_ms == 1000 &&
+                    timer.maximum_main_ms == 1500 &&
+                    timer.config.end_mode == core::TimerEndMode::Grace &&
+                    timer.config.grace_duration_ms == 7000 &&
+                    timer.config.grace_reuse == core::GraceReuse::Shared &&
+                    timer.config.hard_end_utc_ms == 2000);
+            QCOMPARE(r.connects, 0);
+            r.now = {0, 1000};
+            QCOMPARE(r.call(Route::start, start_01), disposition("started"));
+            QCOMPARE(r.connects, 1);
+            QCOMPARE(r.call(Route::state), state("active", "main", 1000, 7000, "[]", 1000));
+            r.stop();
+            const auto file = resolved(decode_server_file(effective()));
+            QCOMPARE(r.cut().cut->head.configuration_ref, version_of(effective()));
+            QVERIFY(r.retained(file.configuration_ref, file.rules_document));
+            QVERIFY(r.retained(file.configuration_ref + "/file", effective()));
+            QCOMPARE(r.count("subathon_app_head"), qint64(1));
+            QCOMPARE(r.inspect("SELECT * FROM subathon_setup_sections ORDER BY revision"), rows);
+        });
+    }
+    // Valid file values that the saved timer replaces are ignored, also after Start. One byte
+    // outside the timer value is a changed file.
+    void S03_only_outer_bytes_bind() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            save(r, 1, saved);
+            const auto file = edit(f(), "\"timer\": {", "\"tim\\u0065r\" \n:\t {");
+            const auto wanted = effective(file);
+            r.bytes = file;
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted);
+            r.stop();
+            r.bytes = other_values(file, "4000");
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted);
+            r.now = {0, 1000};
+            QCOMPARE(r.call(Route::start, start_01), disposition("started"));
+            r.stop();
+            r.bytes = other_values(file, "3000");
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted);
+            QCOMPARE(r.connects, 1);
+            r.stop();
+            r.bytes = file + '\n';
+            const auto before = r.image();
+            const auto changed = r.launch();
+            QCOMPARE(changed.status, Status::configuration_changed);
+            QCOMPARE(changed.operator_reason, "configuration.changed-after-start");
+            untouched(r, before);
+        });
+    }
+    // An invalid file is refused at its own fault before the database opens.
+    void S04_invalid_file_despite_saved_timer() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            save(r, 1, saved);
+            const auto before = r.image();
+            r.bytes = edit(f(), "3600000", "0");
+            expect_unresolved(decode_server_file(r.bytes), ServerFileRefusal::invalid_value,
+                              "timer.initial_main_ms");
+            const auto refused = r.launch();
+            QCOMPARE(refused.status, Status::invalid_file);
+            QCOMPARE(refused.file_error, ServerFileRefusal::invalid_value);
+            QVERIFY(!refused.report && refused.transaction == Tx::not_started);
+            untouched(r, before);
+        });
+    }
+    // A damaged newest row or an unknown section refuses the store. No older row steps in.
+    void S05_damaged_section_data() {
+        QTest::addColumn<QByteArray>("document");
+        QTest::addColumn<QByteArray>("section");
+        for (const auto &d : damages)
+            QTest::newRow(d.name) << d.document << QByteArray("timer");
+        QTest::newRow("metadata") << QByteArray() << QByteArray("timer");
+        QTest::newRow("unknown-before") << saved << QByteArray("rules");
+        QTest::newRow("unknown-after") << saved << QByteArray("timer2");
+    }
+    void S05_damaged_section() {
+        QFETCH(QByteArray, document);
+        QFETCH(QByteArray, section);
+        row([&] {
+            StartRig r;
+            r.prepare();
+            save(r, 1, older);
+            save(r, 2, document.isEmpty() ? saved : document, section);
+            if (document.isEmpty())
+                account_sessions_fixture::corrupt(
+                    r.db, {"UPDATE subathon_setup_sections SET saved_utc_ms=-1 WHERE revision=2"});
+            const auto before = r.image();
+            QCOMPARE(r.launch().status, Status::store_refused);
+            untouched(r, before);
+        });
+    }
+    // A sound timer that does not fit this file is the file's fault, which the owner can repair.
+    void S06_file_does_not_fit_data() {
+        QTest::addColumn<bool>("size");
+        QTest::newRow("other-reference") << false;
+        QTest::newRow("combined-size") << true;
+    }
+    void S06_file_does_not_fit() {
+        QFETCH(bool, size);
+        row([&] {
+            StartRig r;
+            r.prepare();
+            save(r, 1, older);
+            save(r, 2, size ? padded(saved, 1000) : edit(saved, "main\"", "other\""));
+            if (size)
+                r.bytes += QByteArray(262144 - r.bytes.size(), ' ');
+            const auto before = r.image();
+            const auto refused = r.launch();
+            QCOMPARE(refused.status, Status::invalid_file);
+            QCOMPARE(refused.file_error,
+                     size ? ServerFileRefusal::resource_limit : ServerFileRefusal::invalid_value);
+            untouched(r, before);
+        });
+    }
+    // The saved hard end refuses the Start, and the row stays.
+    void S07_saved_deadline() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            save(r, 1, edit(saved, "2000", "1000"));
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto before = r.image();
+            r.now = {0, 1000};
+            QCOMPARE(r.call(Route::start, start_01), disposition("deadline_reached"));
+            QCOMPARE(r.call(Route::state), ready_state);
+            QVERIFY(r.image() == before && r.connects == 0);
+        });
+    }
+    // Padding outside the timer makes the effective R2 alone exceed the binding limit: Start rolls
+    // back. The same limit admits every other binding, as the unpadded file then shows.
+    void S08_saved_retention_rolls_back() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            save(r, 1, saved);
+            const auto file = f();
+            r.bytes = file + QByteArray(100000 - file.size(), ' ');
+            const auto wanted = effective(r.bytes);
+            StorageLimits limits;
+            limits.bound_value_bytes = wanted.size() - 1;
+            QCOMPARE(r.launch(limits).status, Status::ready);
+            runs_on(r, wanted);
+            const auto before = r.image();
+            r.now = {0, 1000};
+            QCOMPARE(r.call(Route::start, start_01), unavailable);
+            QVERIFY(r.image() == before && r.connects == 0);
+            r.stop();
+            r.bytes = file;
+            QCOMPARE(r.launch(limits).status, Status::ready);
+            runs_on(r, effective());
+            QCOMPARE(r.call(Route::start, start_01), disposition("started"));
+            QCOMPARE(r.call(Route::state), state("active", "main", 1000, 7000, "[]", 1000));
+        });
+    }
+    // The replacement alone, without a store. An empty document means never saved.
+    void S09_apply_saved_timer_data() {
+        QTest::addColumn<QByteArray>("file");
+        QTest::addColumn<QByteArray>("document");
+        QTest::addColumn<QByteArray>("wanted"); // effective bytes, "damaged", or the refusal
+        const auto text = edit(f(), "One minute per subscription", R"(\"timer\": {\"timer\": 1})");
+        const auto escaped = edit(text, "\"timer\": {", "\"\\u0074imer\"\t: \r\n{");
+        const auto full = f() + QByteArray(262144 - f().size(), ' ');
+        QTest::newRow("never-saved") << f() << QByteArray() << f();
+        QTest::newRow("exact") << f() << saved << effective();
+        QTest::newRow("escaped-key") << escaped << saved << effective(escaped);
+        QTest::newRow("inner-space") << f() << padded(saved, 9) << effective(f(), padded(saved, 9));
+        QTest::newRow("largest") << full << padded(saved, file_timer.size() - saved.size())
+                                 << effective(full,
+                                              padded(saved, file_timer.size() - saved.size()));
+        QTest::newRow("too-large") << full << padded(saved, file_timer.size() - saved.size() + 1)
+                                   << QByteArray("unresolved 1 at ''");
+        QTest::newRow("other-reference") << f() << edit(saved, "main\"", "other\"")
+                                         << QByteArray("unresolved 5 at 'timer.timer_ref'");
+        for (const auto &d : damages)
+            QTest::newRow(d.name) << f() << d.document << QByteArray("damaged");
+    }
+    void S09_apply_saved_timer() {
+        QFETCH(QByteArray, file);
+        QFETCH(QByteArray, document);
+        QFETCH(QByteArray, wanted);
+        row([&] {
+            const auto result = apply_saved_timer(resolved(decode_server_file(file)), document);
+            if (std::holds_alternative<SavedTimerDamaged>(result)) {
+                QCOMPARE(QByteArray("damaged"), wanted);
+            } else if (const auto *refusal = std::get_if<ServerFileUnresolved>(&result)) {
+                QCOMPARE(refusal_text(*refusal).toUtf8(), wanted);
+            } else {
+                const auto &got = std::get<ServerFileConfiguration>(result);
+                QCOMPARE(got.file_document, wanted);
+                QCOMPARE(got.configuration_ref, version_of(wanted));
+                QCOMPARE(got.timer.initial_main_ms, document.isEmpty() ? 3600000 : 1000);
             }
         });
     }

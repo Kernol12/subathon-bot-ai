@@ -124,6 +124,16 @@
       "sha256_hex": "60fb4fa4e5f8e10c9ccb16eb6f360c5ee83b442deacad4c0d422e96c2e72782a",
       "prefix_hex": "81860791a28639a4ce40aa399aafc1cc54419e3d7485c512b920c150f16309ff"
     },
+    "setup_sections": {
+      "version": 35,
+      "id": "setup-sections-v1",
+      "sql": [
+        "CREATE TABLE subathon_setup_sections(\n installation_ref BLOB NOT NULL CHECK(typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND 4096),\n section TEXT NOT NULL CHECK(typeof(section)='text' AND length(CAST(section AS BLOB)) BETWEEN 1 AND 64),\n revision INTEGER NOT NULL CHECK(typeof(revision)='integer' AND revision>0),\n document TEXT NOT NULL CHECK(typeof(document)='text' AND length(CAST(document AS BLOB)) BETWEEN 1 AND 262144),\n account_ref BLOB NOT NULL CHECK(typeof(account_ref)='blob' AND length(account_ref) BETWEEN 1 AND 4096),\n saved_utc_ms INTEGER NOT NULL CHECK(typeof(saved_utc_ms)='integer' AND saved_utc_ms>=0),\n PRIMARY KEY(installation_ref,section,revision),\n FOREIGN KEY(installation_ref) REFERENCES subathon_account_installation(installation_ref))"
+      ],
+      "objects": 392,
+      "sha256_hex": "9a2649f51477c164dae0c4feb879608e10a21e8edeb38b9ab97dd9e23edb8ffd",
+      "prefix_hex": "a37f23e276fed724da3037e95459b74aa5676982e8f58de11642a402c2d4fa12"
+    },
     "m1": {
       "version": 1,
       "id": "m1",
