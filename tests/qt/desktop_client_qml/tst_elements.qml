@@ -48,7 +48,14 @@ TestCase {
                  "Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt weiter nach."],
         console: ["Linking Twitch is unavailable here. Use the server console.",
                   "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie die Serverkonsole."]})
-    readonly property var en: Object.fromEntries(Object.entries(words).map(([id, text]) => [id, text[0]]))
+    readonly property var en: wordsIn(0)
+
+    function wordsIn(language) {
+        const said = {}
+        for (const id in words)
+            said[id] = words[id][language]
+        return said
+    }
 
     function cleanup() {
         win = null
@@ -122,7 +129,7 @@ TestCase {
         return ["en-light", "en-dark", "de-light", "de-dark"].map(tag => ({tag}))
     }
     function test_E01_look(row) {
-        const say = Object.fromEntries(Object.entries(words).map(([id, text]) => [id, text[row.tag.startsWith("de") ? 1 : 0]]))
+        const say = wordsIn(row.tag.startsWith("de") ? 1 : 0)
         const look = (name, ...lines) => {
             until(() => says(...lines))
             for (const [width, height] of [[1300, 800], [940, 600]]) {
