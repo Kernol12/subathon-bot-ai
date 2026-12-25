@@ -15,6 +15,8 @@ class SessionToken final {
 
     void clear();
     void set(QByteArray token);
+    void swap(SessionToken &other) { token_.swap(other.token_); }
+    bool isEmpty() const { return token_.isEmpty(); }
     QByteArray authorizationValue() const;
 
   private:
@@ -48,6 +50,8 @@ class LoginModel final : public QObject {
     // What became of a password that was entered while signed in.
     enum class Renewal { Renewed, Refused, Unavailable, Failed, NotSent };
     Q_ENUM(Renewal)
+    // What a card says about it, or empty.
+    static QString renewalId(Renewal outcome);
     using Time = std::chrono::milliseconds;
 
     LoginModel(ConnectionModel &connection, NegotiateTransport &transport, Clock &wake,
@@ -68,7 +72,14 @@ class LoginModel final : public QObject {
     // Native protected requests only, on a 401 for the current session.
     void invalidateSession();
 
+    // The server wants a sign-in younger than five minutes for some commands. Later than four
+    // nobody starts typing for one.
     bool fresh() const;
+    // After a refusal because of an old sign-in: not fresh until the next password.
+    void requirePassword() { signedIn_.reset(); }
+    // Signs in again for the owner who is signed in: one request, never repeated by itself. Only an
+    // accepted password changes the session. The earlier one is ended on the server a minute later,
+    // when no request with its token can be out any more; if that fails, it ends by itself.
     Renewal renew(QString password);
 
     Q_INVOKABLE void signIn(const QString &username, QString password);
@@ -79,6 +90,7 @@ class LoginModel final : public QObject {
 
   signals:
     void changed();
+    // A new session has replaced the one before, which goes on being signed in for the owner.
     void renewed();
 
   private:
@@ -86,12 +98,19 @@ class LoginModel final : public QObject {
     enum class SignOut { None, Offline, Running, Unsure, Done };
     void answerSignOut(const TransportResult &result);
     void endSession(SignOut outcome);
+    void endEarlier();
 
     ConnectionModel &connection_;
     NegotiateTransport &transport_;
     Clock &wake_;
     std::function<Time()> now_;
     SessionToken token_;
+    QString username_; // of this session, never shared, since only then can it be wiped
+    std::optional<Time> signedIn_;
+    SessionToken earlier_; // waits for its end on the server; nothing else is sent with it
+    Time earlierDue_{};
+    quint64 ending_ = 0; // the number of that request while it is out
+    quint64 endings_ = 0;
     State state_ = State::SignedOut;
     SignOutTransport *signOutTransport_ = nullptr;
     SignOut signOut_ = SignOut::None;

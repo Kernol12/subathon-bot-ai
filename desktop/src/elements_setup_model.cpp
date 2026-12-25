@@ -21,6 +21,7 @@ void ElementsSetupModel::bind(ConnectionModel &connection, LoginModel &login,
     transport_ = &transport;
     // Login also forwards every connection state change.
     connect(login_, &LoginModel::changed, this, &ElementsSetupModel::sessionChanged);
+    connect(login_, &LoginModel::renewed, this, &ElementsSetupModel::renewed);
     sessionChanged();
 }
 
@@ -30,7 +31,6 @@ void ElementsSetupModel::detach() {
     disconnect(login_, nullptr, this, nullptr);
     cancel();
     forget();
-    signedIn_.reset();
     login_ = nullptr;
     connection_ = nullptr;
     transport_ = nullptr;
@@ -46,6 +46,7 @@ void ElementsSetupModel::cancel() {
 
 void ElementsSetupModel::forget() {
     offered_ = active_ = busy_ = open_ = false;
+    confirm_ = Confirm::None;
     state_.reset();
     unsure_.reset();
     status_.clear();
@@ -54,10 +55,6 @@ void ElementsSetupModel::forget() {
 
 void ElementsSetupModel::sessionChanged() {
     const bool signedIn = login_->state() == LoginModel::State::SignedIn;
-    if (!signedIn)
-        signedIn_.reset();
-    else if (!signedIn_)
-        signedIn_ = now_();
     if (signedIn && connection_->hasCapability("api.streamelements-setup.v1")) {
         if (active_)
             return;
@@ -71,6 +68,8 @@ void ElementsSetupModel::sessionChanged() {
         (state == ConnectionState::Reconnecting || state == ConnectionState::Offline)) {
         // The same session can come back. A command that was out is judged by the next read.
         active_ = busy_ = open_ = false;
+        if (confirm_ != Confirm::Wanted)
+            confirm_ = Confirm::None;
         state_.reset();
         status_ = "elements.unavailable";
     } else {
@@ -110,25 +109,58 @@ void ElementsSetupModel::update() {
 }
 
 void ElementsSetupModel::enter() {
-    if (!ready() || open_)
+    if (!ready() || open_ || confirming())
         return;
-    messages_.clear();
-    // The server wants a sign-in younger than five minutes. Later than four nobody starts typing.
-    open_ = now_() - *signedIn_ < 4min;
-    revision_ = state_->revision;
-    if (!open_)
-        messages_ = {"elements.again"};
+    begin();
     emit changed();
+}
+
+void ElementsSetupModel::begin() {
+    messages_.clear();
+    confirmId_.clear();
+    open_ = login_->fresh();
+    confirm_ = open_ ? Confirm::None : Confirm::Open;
+    revision_ = state_->revision;
 }
 
 void ElementsSetupModel::dismiss() {
     open_ = false;
+    if (!busy_ || confirm_ != Confirm::Wanted)
+        confirm_ = Confirm::None;
     if (!busy_)
         messages_.clear();
     emit changed();
 }
 
-void ElementsSetupModel::confirm(QString) {}
+void ElementsSetupModel::confirm(QString password) {
+    if (confirm_ != Confirm::Open || !ready()) {
+        password.fill(QChar::Null);
+        return;
+    }
+    confirm_ = Confirm::Sent;
+    const QPointer self(this);
+    const auto outcome =
+        password.isEmpty() ? LoginModel::Renewal::Refused : login_->renew(std::move(password));
+    // The call runs the event loop. A question that has closed meanwhile has nothing to say.
+    if (!self || confirm_ != Confirm::Sent)
+        return;
+    confirm_ = Confirm::Open;
+    confirmId_ = LoginModel::renewalId(outcome);
+    emit changed();
+}
+
+// The password was accepted here or on another card, whose answer also closes this question.
+void ElementsSetupModel::renewed() {
+    if (confirm_ == Confirm::Sent) {
+        confirm_ = Confirm::Passed;
+        messages_.clear();
+        if (ready())
+            begin();
+    } else {
+        confirm_ = Confirm::None;
+    }
+    emit changed();
+}
 
 void ElementsSetupModel::save(QString token) {
     const bool wanted = open_ && ready();
@@ -193,7 +225,8 @@ void ElementsSetupModel::settle(const HttpReply &reply) {
     if (reply.status == 403) {
         messages_ = {"elements.refused"};
         if (http_json::hasExactlyOne(reply, "x-subathon-reauthenticate", "1", Qt::CaseSensitive)) {
-            messages_ << "elements.again";
+            login_->requirePassword();
+            confirm_ = Confirm::Wanted;
         } else {
             state_.reset();
             status_ = "elements.denied";
@@ -233,6 +266,16 @@ void ElementsSetupModel::acceptRead(const HttpReply &reply) {
         messages_.removeOne("elements.saved");
     if (state_->token == u"unreadable") // A 409 can also mean this, and the state says it.
         messages_.removeOne("elements.elsewhere");
+    // The question is not bound to a revision, since the form takes the present one.
+    if (!state_->enterable()) {
+        if (confirm_ != Confirm::Wanted)
+            confirm_ = Confirm::None;
+    } else if (confirm_ == Confirm::Wanted) {
+        confirm_ = Confirm::Open;
+        confirmId_.clear();
+    } else if (confirm_ == Confirm::Passed) {
+        begin();
+    }
 }
 
 QString ElementsSetupModel::stateId() const {

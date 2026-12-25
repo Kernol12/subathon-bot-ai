@@ -82,10 +82,10 @@ class TwitchSetupModel final : public QObject {
     Q_PROPERTY(bool browserFailed READ browserFailed NOTIFY changed)
     // There is an application to link with, and no form or question in the way.
     Q_PROPERTY(bool linkable READ linkable NOTIFY changed)
-    // The other two editors: the form for the pasted address, and the question about the account.
+    // Two other editors: the form for the pasted address, and the question about the account.
     Q_PROPERTY(bool pasting READ pasting NOTIFY changed)
     Q_PROPERTY(bool asking READ asking NOTIFY changed)
-    // The question for the password is open, and what became of the last one.
+    // The last editor, the question for the password, and what became of the last answer to it.
     Q_PROPERTY(bool confirming READ confirming NOTIFY changed)
     Q_PROPERTY(QString confirmId READ confirmId NOTIFY changed)
 
@@ -115,14 +115,15 @@ class TwitchSetupModel final : public QObject {
     bool linkable() const { return known() && state_->application == u"ready" && !form_; }
     bool pasting() const { return form_ && editor_ == Editor::Paste; }
     bool asking() const { return form_ && editor_ == Editor::Question; }
-    bool confirming() const { return false; }
-    QString confirmId() const { return {}; }
+    bool confirming() const { return form_ && editor_ == Editor::Password; }
+    QString confirmId() const { return confirming() ? confirmId_ : QString(); }
 
-    // Opens the form, or says that the sign-in is too old for it.
+    // Opens the form, or first the question for the password when the sign-in is too old for it.
     Q_INVOKABLE void enter();
     // Cancel, and leaving the page: closes the open editor and drops what is settled, but not while
     // a command runs. Its result waits for the next visit.
     Q_INVOKABLE void dismiss();
+    // Answers the open question once. The form opens after an accepted password.
     Q_INVOKABLE void confirm(QString password);
     // Sends the ID and the secret of the open form once, or says that they cannot be used.
     Q_INVOKABLE void save(QString id, QString secret);
@@ -151,9 +152,16 @@ class TwitchSetupModel final : public QObject {
         Phase phase = Phase::Unconfirmed;
     };
 
-    enum class Editor { Application, Paste, Question };
+    enum class Editor { Application, Paste, Question, Password };
+    // The question for the password beside its editor. Wanted: it opens with the first state that
+    // allows an entry. Sent: the answer is out. Passed: the form opens with the first state that is
+    // ready.
+    enum class Confirm { None, Wanted, Sent, Passed };
 
     void sessionChanged();
+    void renewed();
+    void begin();
+    void close();
     void cancel();
     void forget();
     void wipeAddress();
@@ -182,8 +190,8 @@ class TwitchSetupModel final : public QObject {
     bool offered_ = false;
     bool active_ = false; // offered, and the server can be asked
     bool pending_ = false;
-    bool busy_ = false;            // from a command to the outcome of the read after it
-    std::optional<Time> signedIn_; // when this session was first seen
+    bool sending_ = false; // the last request was a command
+    bool busy_ = false;    // from a command to the outcome of the read after it
     Time next_{};
     Time expires_{};
     std::optional<TwitchState> state_;
@@ -193,6 +201,8 @@ class TwitchSetupModel final : public QObject {
     QString status_;                  // why there is no state
     std::optional<TwitchState> form_; // what the open editor was opened for
     Editor editor_ = Editor::Application;
+    Confirm confirm_ = Confirm::None;
+    QString confirmId_; // what became of the last answer to the question
     std::optional<Command> command_;
     qint64 checked_ = 0;   // the revision that "checked" speaks of
     QStringList messages_; // what is settled

@@ -75,6 +75,66 @@
       }
     },
     {
+      "id": "confirm.attempt",
+      "description": "Question for the password on a card, attempt.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The Twitch link you have started ends with this. Start it again afterwards."},
+        "de": {"text": "Die begonnene Twitch-Verknüpfung endet damit. Beginnen Sie sie danach erneut."}
+      }
+    },
+    {
+      "id": "confirm.continue",
+      "description": "Question for the password on a card, continue.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Continue"},
+        "de": {"text": "Weiter"}
+      }
+    },
+    {
+      "id": "confirm.lost",
+      "description": "Question for the password on a card, lost.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server gave no usable answer. You are still signed in. Enter the password again."},
+        "de": {"text": "Der Server hat nicht verwertbar geantwortet. Sie sind weiterhin angemeldet. Geben Sie das Passwort erneut ein."}
+      }
+    },
+    {
+      "id": "confirm.refused",
+      "description": "Question for the password on a card, refused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server did not accept this password. You are still signed in."},
+        "de": {"text": "Der Server hat dieses Passwort nicht angenommen. Sie sind weiterhin angemeldet."}
+      }
+    },
+    {
+      "id": "confirm.text",
+      "description": "Question for the password on a card, text.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "For this your last sign-in must be less than five minutes old. Enter your password. You stay signed in."},
+        "de": {"text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Geben Sie Ihr Passwort ein. Sie bleiben angemeldet."}
+      }
+    },
+    {
+      "id": "confirm.unavailable",
+      "description": "Question for the password on a card, unavailable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server cannot check the password right now. You are still signed in. Please try again."},
+        "de": {"text": "Der Server kann das Passwort gerade nicht prüfen. Sie sind weiterhin angemeldet. Bitte versuchen Sie es erneut."}
+      }
+    },
+    {
       "id": "connection.action.connect",
       "description": "Connect to the entered server address.",
       "parameters": {},
@@ -172,16 +232,6 @@
       "translations": {
         "en": {"text": "Connect to your server"},
         "de": {"text": "Mit dem Server verbinden"}
-      }
-    },
-    {
-      "id": "elements.again",
-      "description": "StreamElements token card, again.",
-      "parameters": {},
-      "plural": null,
-      "translations": {
-        "en": {"text": "For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more."},
-        "de": {"text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie das Token bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."}
       }
     },
     {
@@ -4045,16 +4095,6 @@
       }
     },
     {
-      "id": "twitch.again",
-      "description": "Twitch application card, again.",
-      "parameters": {},
-      "plural": null,
-      "translations": {
-        "en": {"text": "For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more."},
-        "de": {"text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie ID und Geheimnis bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."}
-      }
-    },
-    {
       "id": "twitch.application_changed",
       "description": "Twitch application card, application_changed.",
       "parameters": {},
@@ -4360,8 +4400,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "This attempt is unavailable in this session. After signing out, start linking again."},
-        "de": {"text": "Dieser Versuch ist in dieser Sitzung nicht verfügbar. Beginnen Sie nach der Abmeldung erneut."}
+        "en": {"text": "This attempt is unavailable in this session. Start linking again."},
+        "de": {"text": "Dieser Versuch ist in dieser Sitzung nicht verfügbar. Beginnen Sie die Verknüpfung erneut."}
       }
     },
     {
