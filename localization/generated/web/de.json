@@ -2834,6 +2834,13 @@
         "text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie ID und Geheimnis bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."
       }
     },
+    "twitch.application_changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Twitch-Anwendung wurde geändert."
+      }
+    },
     "twitch.callback": {
       "parameters": {},
       "plural": null,
@@ -2904,6 +2911,20 @@
         "text": "Geben Sie Client-ID und Client-Geheimnis ein, jeweils höchstens 256 Zeichen. Es wurde nichts gesendet."
       }
     },
+    "twitch.link_again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verknüpfen Sie den Kanal erneut."
+      }
+    },
+    "twitch.login": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gespeicherter Twitch-Anmeldename"
+      }
+    },
     "twitch.none": {
       "parameters": {},
       "plural": null,
@@ -2936,7 +2957,21 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Eine Twitch-Anwendung ist eingerichtet. Ob der Kanal verknüpft ist, ist damit nicht gesagt."
+        "text": "Eine Twitch-Anwendung ist eingerichtet."
+      }
+    },
+    "twitch.refresh_uncertain": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Erneuerung des Zugriffs konnte nicht bestätigt werden."
+      }
+    },
+    "twitch.rejected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch hat diese Berechtigung nicht bestätigt."
       }
     },
     "twitch.secret": {
@@ -2967,11 +3002,25 @@
         "text": "Der Stand der Twitch-Einrichtung ist nicht verfügbar."
       }
     },
+    "twitch.uncertain": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Stand der Verknüpfung ist unbekannt."
+      }
+    },
     "twitch.unknown": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Der Stand der Anwendung ist unbekannt."
+      }
+    },
+    "twitch.unlinked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kein Kanal verknüpft."
       }
     },
     "twitch.unreadable": {
@@ -2986,6 +3035,13 @@
       "plural": null,
       "forms": {
         "text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob sie angenommen wurde. Bleibt diese Meldung stehen, geben Sie sie erneut ein."
+      }
+    },
+    "twitch.unverified": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Verknüpfung ist nicht bestätigt."
       }
     },
     "twitch.warning": {

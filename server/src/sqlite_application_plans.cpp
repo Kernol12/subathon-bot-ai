@@ -456,7 +456,8 @@ class Access final : public PlanReader<Access, Reason> {
                          detail::CatalogWriterAccess::verified_v31(session_) ||
                          detail::CatalogWriterAccess::verified_v32(session_) ||
                          detail::CatalogWriterAccess::verified_v33(session_) ||
-                         detail::CatalogWriterAccess::verified_v34(session_);
+                         detail::CatalogWriterAccess::verified_v34(session_) ||
+                         detail::CatalogWriterAccess::verified_v35(session_);
         ApplicationPlan result{ref, {}};
         result.revisions.reserve(size_t(h->head));
         std::uintmax_t total = 0;
@@ -496,7 +497,8 @@ class Access final : public PlanReader<Access, Reason> {
                          detail::CatalogWriterAccess::verified_v31(session_) ||
                          detail::CatalogWriterAccess::verified_v32(session_) ||
                          detail::CatalogWriterAccess::verified_v33(session_) ||
-                         detail::CatalogWriterAccess::verified_v34(session_);
+                         detail::CatalogWriterAccess::verified_v34(session_) ||
+                         detail::CatalogWriterAccess::verified_v35(session_);
         const auto initial = selected_scalar(ref, 1, *h, v23, revision != 1);
         if (!initial)
             fail(Reason::invalid_stored_data);

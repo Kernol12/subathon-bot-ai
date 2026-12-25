@@ -311,6 +311,7 @@ class SqliteMigrationTests final : public QObject {
     void sceneDraftsVector() { catalogVector("scene_drafts", 8); }
     void historicalDisplayVector() { catalogVector("historical_display", 9); }
     void rateSyncStateVector() { catalogVector("rate_sync_state", 10); }
+    void setupSectionsVector() { catalogVector("setup_sections", 11); }
 
   private:
     void catalogVector(const char *name, std::size_t index) {

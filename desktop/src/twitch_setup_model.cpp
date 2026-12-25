@@ -138,10 +138,12 @@ void TwitchSetupModel::enter() {
         return;
     messages_.clear();
     // The server wants a sign-in younger than five minutes. Later than four nobody starts typing.
-    if (now_() - *signedIn_ < 4min)
+    if (now_() - *signedIn_ < 4min) {
         form_ = state_;
-    else
+        form_->link = {}; // The form does not depend on it.
+    } else {
         messages_ = {"twitch.again"};
+    }
     emit changed();
 }
 
@@ -284,6 +286,20 @@ QString TwitchSetupModel::stateId() const {
         return state_ ? QStringLiteral("twitch.unavailable") : status_;
     return state_->callback.isEmpty() ? QStringLiteral("twitch.callback_missing")
                                       : "twitch." + state_->application;
+}
+
+QString TwitchSetupModel::linkId() const {
+    if (callback().isEmpty())
+        return {};
+    const auto &link = state_->link.state;
+    return link == u"none"     ? QStringLiteral("twitch.unlinked")
+           : link == u"linked" ? QStringLiteral("provider.linked")
+                               : "twitch." + link;
+}
+
+QString TwitchSetupModel::reasonId() const {
+    const auto reason = callback().isEmpty() ? QString() : state_->link.reason;
+    return reason.isEmpty() ? reason : "twitch." + reason;
 }
 
 QStringList TwitchSetupModel::messageIds() const {

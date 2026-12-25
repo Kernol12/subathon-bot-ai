@@ -42,11 +42,14 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     target_link_libraries(desktop_client_quick PRIVATE
         subathon_desktop_shell subathon_desktop_shellplugin Qt6::QuickTest subathon_desktop_runtime)
     subathon_target_options(desktop_client_quick)
-    # One program, two entries, so that neither comes near the time limit: the main screen's
-    # cases (#1602) have a folder of their own, all others stay in desktop_client_qml.
+    # One program, three entries, so that none comes near the time limit: the main screen's cases
+    # (#1602) and the cards of Connections (#1707) have folders of their own, all others stay in
+    # desktop_client_qml.
     add_test(NAME desktop-client.quick.suite COMMAND desktop_client_quick)
     add_test(NAME desktop-client.quick-main.suite COMMAND desktop_client_quick)
-    set_tests_properties(desktop-client.quick.suite desktop-client.quick-main.suite PROPERTIES
+    add_test(NAME desktop-client.quick-connections.suite COMMAND desktop_client_quick)
+    set_tests_properties(desktop-client.quick.suite desktop-client.quick-main.suite
+        desktop-client.quick-connections.suite PROPERTIES
         LABELS "desktop-client;acceptance;qt;desktop" TIMEOUT 120)
     set_tests_properties(desktop-client.models.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -56,6 +59,9 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         TIMEOUT 240)
     set_tests_properties(desktop-client.quick-main.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_main")
+    set_tests_properties(desktop-client.quick-connections.suite PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_connections"
+        TIMEOUT 240)
 
     subathon_add_qt_suite(desktop_timer_tests
         NAME desktop-timer.models SOURCES desktop_timer_tests.cpp

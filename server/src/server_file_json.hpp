@@ -39,6 +39,15 @@ enum class Fault { syntax, depth, encoding, limit };
 
 // CONFIG's reader: depth bound only; an encoding fault is reported as syntax.
 [[nodiscard]] std::variant<Value, Fault> parse(QByteArrayView bytes, int maximum_depth);
+// #1682: also records where the value of the top-level member `key` (decoded) stands in the
+// bytes: `begin` is its first byte and `end` is just past its last. Both stay 0 without it.
+struct Source {
+    std::string key;
+    qsizetype begin{0};
+    qsizetype end{0};
+};
+[[nodiscard]] std::variant<Value, Fault> parse(QByteArrayView bytes, int maximum_depth,
+                                               Source &source);
 
 // The bounded scan of reference-http-v1 §4 "JSON request scan" (API-004). Zero = no bound.
 struct Bounds {

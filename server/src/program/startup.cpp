@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "program.hpp"
+#include "setup_sections.hpp"
 #include "sqlite_successor_catalog.hpp"
 
 #include <QDir>
@@ -141,6 +142,7 @@ void Program::migrated(MigrationResult result, bool verifying) {
 void Program::bind(bool fresh) {
     bool bound = false;
     auto status = Status::store_refused;
+    std::optional<ServerFileConfiguration> effective;
     auto work = writer_.run_idle_owner_work([&](SqliteWorkContext context) -> QVariant {
         auto session = context.begin();
         AccountSessionReadScope scope;
@@ -155,15 +157,26 @@ void Program::bind(bool fresh) {
         if (auto *failure = std::get_if<AccountSessionReadFailure>(&identity)) {
             if (!fresh && *failure == AccountSessionReadFailure::missing)
                 status = Status::installation_missing;
-        } else {
-            status = Status::ready;
+        } else if (const auto saved = read_saved_timer(session, installation_)) {
+            // #1682: a damaged section keeps store_refused. A sound timer that does not fit the
+            // file is the file's fault.
+            auto applied = apply_saved_timer(*file_, saved->document);
+            if (auto *unfit = std::get_if<ServerFileUnresolved>(&applied)) {
+                status = Status::invalid_file;
+                startup_.file_error = unfit->refusal;
+            } else if (auto *file = std::get_if<ServerFileConfiguration>(&applied)) {
+                status = Status::ready;
+                effective.emplace(std::move(*file));
+            }
+        }
+        if (effective) {
             if (auto head = SqliteApplicationBundleStore(session).read_state()) {
-                if (auto mismatch = server_file_policy_check(*file_, head->configuration_ref)) {
+                if (auto mismatch = server_file_policy_check(*effective, head->configuration_ref)) {
                     status = Status::configuration_changed;
                     startup_.operator_reason = mismatch->reason_ref;
                     startup_.message_id = "configuration.changed_after_start";
                 } else {
-                    bound = retained(session, *file_);
+                    bound = retained(session, *effective);
                 }
             }
         }
@@ -174,6 +187,7 @@ void Program::bind(bool fresh) {
         return finish(Status::store_refused);
     if (status != Status::ready)
         return finish(status);
+    file_.emplace(std::move(*effective));
     // #1467 (Q4 = B): the production entry activates the Host before clock entry.
     if (auto activate = std::exchange(activate_, {}))
         return activate(Bound{installation_, runtime_, *file_, writer_,

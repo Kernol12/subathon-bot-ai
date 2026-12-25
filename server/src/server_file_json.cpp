@@ -14,8 +14,8 @@ struct Failure {
 
 class Parser {
   public:
-    Parser(QByteArrayView bytes, const Bounds &bounds, int maximum_depth)
-        : in_(bytes), bounds_(bounds), maximum_depth_(maximum_depth) {}
+    Parser(QByteArrayView bytes, const Bounds &bounds, int maximum_depth, Source *source = nullptr)
+        : in_(bytes), bounds_(bounds), maximum_depth_(maximum_depth), source_(source) {}
 
     Value document() {
         if (in_.size() >= 3 && byte(0) == 0xEF && byte(1) == 0xBB && byte(2) == 0xBF)
@@ -135,7 +135,12 @@ class Parser {
                 fail(); // duplicate key
             whitespace();
             expect(':');
+            whitespace();
+            const auto begin = at_;
+            const bool wanted = source_ && depth == 1 && key == source_->key;
             v.members.push_back({std::move(key), value(depth)});
+            if (wanted)
+                source_->begin = begin, source_->end = at_;
             whitespace();
             const auto c = peek();
             if (c == '}') {
@@ -361,16 +366,25 @@ class Parser {
     qsizetype at_{0};
     std::size_t values_{0};
     int maximum_depth_;
+    Source *source_;
 };
+
+std::variant<Value, Fault> parse_file(QByteArrayView bytes, int maximum_depth, Source *source) {
+    try {
+        return Parser(bytes, Bounds{}, maximum_depth, source).document();
+    } catch (const Failure &failure) {
+        return failure.fault == Fault::encoding ? Fault::syntax : failure.fault;
+    }
+}
 
 } // namespace
 
 std::variant<Value, Fault> parse(QByteArrayView bytes, int maximum_depth) {
-    try {
-        return Parser(bytes, Bounds{}, maximum_depth).document();
-    } catch (const Failure &failure) {
-        return failure.fault == Fault::encoding ? Fault::syntax : failure.fault;
-    }
+    return parse_file(bytes, maximum_depth, nullptr);
+}
+
+std::variant<Value, Fault> parse(QByteArrayView bytes, int maximum_depth, Source &source) {
+    return parse_file(bytes, maximum_depth, &source);
 }
 
 std::variant<Value, Fault> parse(QByteArrayView bytes, const Bounds &bounds) {

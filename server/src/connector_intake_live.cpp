@@ -461,7 +461,8 @@ bool custody_available(const SqliteWorkSession &s) {
            server::detail::CatalogWriterAccess::verified_v31(s) ||
            server::detail::CatalogWriterAccess::verified_v32(s) ||
            server::detail::CatalogWriterAccess::verified_v33(s) ||
-           server::detail::CatalogWriterAccess::verified_v34(s);
+           server::detail::CatalogWriterAccess::verified_v34(s) ||
+           server::detail::CatalogWriterAccess::verified_v35(s);
 }
 
 bool stage_custody(const SqliteWorkSession &s, const ManagedInput &input,

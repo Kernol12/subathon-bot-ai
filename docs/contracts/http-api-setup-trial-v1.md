@@ -36,7 +36,8 @@ credentials, names, references or URLs in a reply or request log.
 
 ## 2. Disposable state
 
-Use all rules from the validated server file for this process. In the copy,
+Use all rules from the validated server file for this process, with a
+[saved timer](sqlite-setup-sections-v1.md) in place of its timer value. In the copy,
 map each milliseconds target equal byte for byte to `timer_ref` to `Main`.
 Refuse any other milliseconds target. Keep micro-points on the file's own
 track. Validate the copied rules again. Clear `hard_end_utc_ms` only in the
@@ -44,7 +45,7 @@ copy because the trial has no clock.
 
 Run one confirmed synthetic cheer with only `bits` and provider `twitch` as
 facts. Supply no actor, name, time, account or pause fact. Main runs from
-the file's initial value with its configured cap and zero elapsed time.
+that timer's initial value with its configured cap and zero elapsed time.
 Start with zero score and debt, no modifiers and no milestone progression.
 Read no live timer or score. Discard the entire trial. Nothing reaches
 accounts, ledger, receipts, jobs, providers, chat, Start or a later session.
