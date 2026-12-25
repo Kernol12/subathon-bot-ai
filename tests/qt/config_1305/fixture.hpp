@@ -24,7 +24,7 @@ using qt_test_support::require;
 inline constexpr auto f_digest = "e2b2a43b17bf798f29c5b10a9fc7cbef7aa93cea354f24e0566fc4e02c48f58b";
 inline constexpr auto f_newline_digest =
     "aa06999c91526244c742455647d9793fcdbd5ed555a5d27579af5178784ef3aa";
-inline constexpr auto g_digest = "6d5f55e28dbe344181170232e9043a21fdde80e94b3a4798e5ecca12d2153145";
+inline constexpr auto g_digest = "755189d54fda5e5fc3a0bbdfcfec522d3025a8f8158509f6ad96739f76f611a9";
 
 inline std::string ref_of(const char *digest) { return std::string("server-file/1/") + digest; }
 
@@ -144,7 +144,15 @@ inline core::RuleConfigurationInput g_rules(const std::string &configuration_ref
         {"time", "1", RuleDeltaAction{RuleDeltaUnit::milliseconds, "main", RuleFixedDelta{"-1.5"}}},
         {"points", "1",
          RuleDeltaAction{RuleDeltaUnit::micro_points, "track", RuleFixedDelta{"2500000"}}}};
-    return {configuration_ref, {4'294'967'295U, 1}, {tip}};
+    RuleDefinition other; // The lower-ranked rule that `tip` excludes (#1750).
+    other.rule_ref = "other";
+    other.version_ref = "1";
+    other.name = "Other";
+    other.description = "";
+    other.enabled = true;
+    other.priority = -6;
+    other.triggers = {{RuleTriggerKind::subscription, {}}};
+    return {configuration_ref, {4'294'967'295U, 1}, {tip, other}};
 }
 
 inline bool same_config(const core::TimerConfig &a, const core::TimerConfig &b) {
