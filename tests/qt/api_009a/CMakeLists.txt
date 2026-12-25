@@ -50,6 +50,16 @@ if(SUBATHON_BUILD_API_009A_4_TESTS)
     target_include_directories(server_api_009a_4_intake PRIVATE "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
 endif()
 
+if(SUBATHON_BUILD_REVIEW_1681_TESTS)
+    subathon_add_qt_suite(server_review_1681
+        NAME review-1681 SOURCES review_service_tests.cpp
+        LIBRARIES $<TARGET_PROPERTY:server_api_009a_4_credit,LINK_LIBRARIES>
+        LABELS "review-1681;acceptance;qt;server" TIMEOUT 300)
+    target_compile_definitions(server_review_1681 PRIVATE
+        CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
+    target_include_directories(server_review_1681 PRIVATE "${PROJECT_SOURCE_DIR}/tests/qt/storage_021")
+endif()
+
 if(SUBATHON_BUILD_TWITCH_007_TESTS)
     set(program "${PROJECT_SOURCE_DIR}/server/src/program")
     foreach(part observer twitch intake)

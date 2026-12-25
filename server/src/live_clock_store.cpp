@@ -622,9 +622,10 @@ StorageError LiveClockStore::anchor(SqliteWriter &writer, AnchorRequest request,
 
 // #1328 (N1): the cut as stored. Absent when the store has neither a head nor a slot; anything
 // else goes through the checked cut's selects without a request, and read_snapshot's.
-StorageError LiveClockStore::read(SqliteWriter &writer, std::function<void(LiveReadOutcome)> done) {
+// The work, and what its result says.
+static auto stored_read() {
     auto cut = std::make_shared<std::optional<LiveStoredCut>>();
-    return writer.enqueue_work(
+    return std::pair(
         [cut](SqliteWorkContext context) -> QVariant {
             const auto s = context.begin();
             const auto counts = s.execute({"SELECT (SELECT count(*) FROM main.subathon_app_head),"
@@ -654,7 +655,7 @@ StorageError LiveClockStore::read(SqliteWriter &writer, std::function<void(LiveR
             s.rollback(); // read-only: nothing is written
             return {};
         },
-        [cut, done = std::move(done)](SqliteWorkResult result) {
+        [cut](const SqliteWorkResult &result) {
             LiveReadOutcome out;
             out.transaction = result.transaction;
             out.error = result.error;
@@ -662,8 +663,17 @@ StorageError LiveClockStore::read(SqliteWriter &writer, std::function<void(LiveR
             if (result.transaction == TransactionOutcome::rolled_back &&
                 result.error == WorkError::not_committed)
                 out.cut = std::move(*cut);
-            done(std::move(out));
+            return out;
         });
+}
+StorageError LiveClockStore::read(SqliteWriter &writer, std::function<void(LiveReadOutcome)> done) {
+    const auto [work, outcome] = stored_read();
+    return writer.enqueue_work(
+        work, [outcome = outcome, done = std::move(done)](const auto &r) { done(outcome(r)); });
+}
+LiveReadOutcome LiveClockStore::read_now(SqliteWriter &writer) {
+    const auto [work, outcome] = stored_read();
+    return outcome(writer.run_idle_owner_work(work));
 }
 
 } // namespace subathon::server::detail

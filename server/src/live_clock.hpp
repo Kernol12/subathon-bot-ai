@@ -99,6 +99,10 @@ class LiveClock final {
     // with them and calls started() after its COMMIT; started() resyncs (Resync below).
     std::variant<LiveStartObservation, LiveUnavailable> issue_start();
     void started();
+    // After another owner's committed credit (#1681): the same read and arming within this call, so
+    // that no other turn finds the clock without its cut. False when it gives none afterwards, or
+    // when the writer is not idle: then the clock keeps its state and reads at its next wake.
+    [[nodiscard]] bool reread();
 
     // Projection for a writer about to move `head` (D11), inside that writer's work. A fresh
     // sample; head.token == the clock's head -> the cut from the clock's anchor; otherwise

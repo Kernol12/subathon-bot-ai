@@ -407,35 +407,70 @@ struct RulePorts::Deciding {
     // this check prepared.
     std::optional<rs::Arrival> arrival{};
     std::uint32_t attempt{}, own{};
+    bool rivals{}; // For a free key, whether another key has decided the pair.
     std::shared_ptr<rs::FirstCredit> credit{};
     std::shared_ptr<ServerFileRuleActions> actions{};
     std::vector<ApplicationEffect> effects{};
 
-    // Reauthorize a stored decision under its own facts, then compare the request. The rule host
-    // replays the chain of an Applied first.
-    bool find(const SqliteWorkSession &s, const rs::RuleChainHost &host,
-              const SessionLookupRequest &proof, rc::Reviewer &reviewer,
-              const std::string &revision) {
-        const auto record = rc::find_record(s, asked);
-        if (!record)
-            return false;
-        const auto &first = record->decision;
+    // Reauthorize a stored decision under its own facts. The rule host replays the chain of an
+    // Applied first. Without the permission `known` has the refusal.
+    bool visible(const SqliteWorkSession &s, const rs::RuleChainHost &host,
+                 const SessionLookupRequest &proof, rc::Reviewer &reviewer,
+                 const std::string &revision, const rc::StoredDecision &first) {
         review_detail::require(first.intent == rc::Intent::reject ||
                                host.stored_answer(s, {asked.account.installation_ref,
                                                       rule_intake::root(first.subject.receipt)}) ==
                                    rs::ChainRefusal::none);
         known.status = rc::DecisionStatus::unavailable;
         for (auto check : {rc::Check::authorize, rc::Check::disclose}) {
-            const auto decision =
-                reviewer.check_stored(s, check, asked.account, proof, record->decision);
+            const auto decision = reviewer.check_stored(s, check, asked.account, proof, first);
             if (decision.access == rc::Access::denied)
                 known.status = rc::DecisionStatus::denied;
             if (decision.access != rc::Access::permit || decision.revision != revision)
-                return true;
+                return false;
         }
+        return true;
+    }
+    // A used key: compare the request with the stored one.
+    bool find(const SqliteWorkSession &s, const rs::RuleChainHost &host,
+              const SessionLookupRequest &proof, rc::Reviewer &reviewer,
+              const std::string &revision) {
+        const auto record = rc::find_record(s, asked);
+        if (!record)
+            return rivals && taken(s, host, proof, reviewer, revision);
+        if (!visible(s, host, proof, reviewer, revision, record->decision))
+            return true;
         if (record->request == request)
             known = {rc::DecisionStatus::repeated, record->decision};
         else
+            known.status = rc::DecisionStatus::conflict;
+        return true;
+    }
+    // A free key: the final decision of exactly this pair under another key. Any doubt about its
+    // record stays unavailable.
+    bool taken(const SqliteWorkSession &s, const rs::RuleChainHost &host,
+               const SessionLookupRequest &proof, rc::Reviewer &reviewer,
+               const std::string &revision) {
+        const auto rows = s.execute(
+            {"SELECT CASE WHEN length(work_ref)<=242 THEN work_ref END "
+             "FROM main.subathon_review_entries WHERE contribution_id=? AND receipt_id=? AND "
+             "installation_ref=? AND work_scope=? AND decision_kind IS NOT NULL LIMIT 2",
+             {review_detail::id(asked.subject.cid.value),
+              review_detail::id(asked.subject.receipt.value),
+              review_detail::bytes(asked.account.installation_ref),
+              review_detail::bytes(rc::record_key(asked).operation_scope)}});
+        if (rows.empty())
+            return false;
+        known.status = rc::DecisionStatus::unavailable;
+        const std::string_view prefix = "reviewed-credit:";
+        const auto key = rows[0][0].toByteArray().toStdString();
+        review_detail::require(rows.size() == 1 && key.starts_with(prefix));
+        auto other = asked;
+        other.work_ref = key.substr(prefix.size());
+        const auto winner = rc::find_record(s, other);
+        review_detail::require(winner && winner->decision.subject.cid == asked.subject.cid &&
+                               winner->decision.subject.receipt == asked.subject.receipt);
+        if (visible(s, host, proof, reviewer, revision, winner->decision))
             known.status = rc::DecisionStatus::conflict;
         return true;
     }
@@ -622,12 +657,14 @@ Preview RulePorts::preview_review(const rc::Request &request, const SessionLooku
 
 rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
                                            const SessionLookupRequest &proof,
-                                           rc::Reviewer *reviewer) {
+                                           rc::Reviewer *reviewer, bool *credited) {
     using enum rc::DecisionStatus;
     using Step = TrialInputs::Step;
     rc::DecisionReply reply{unavailable};
     if (request.intent == rc::Intent::accept) {
-        auto a = attempt_review(request, proof, reviewer, &reply.stored);
+        auto a = attempt_review(request, proof, reviewer, &reply.stored, credited != nullptr);
+        if (credited)
+            *credited = a.work.transaction == TransactionOutcome::committed;
         reply.status = a.status;
         if (a.status != applied && a.status != repeated)
             reply.stored.reset();
@@ -648,6 +685,7 @@ rc::DecisionReply RulePorts::decide_review(const rc::DecisionRequest &request,
     } catch (...) {
         return reply; // Malformed or oversize.
     }
+    deciding.rivals = credited != nullptr;
     const rc::Request consent{request.account, request.subject, request.intent, request.basis};
     const auto read = evaluation(consent, proof, reviewer, &deciding);
     if (!read || state_->stopped)
@@ -714,7 +752,8 @@ void RulePorts::reached(TrialInputs::Step step, const SqliteWorkSession *session
 RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &request,
                                                const SessionLookupRequest &proof,
                                                rc::Reviewer *reviewer,
-                                               std::optional<rc::StoredDecision> *decision) {
+                                               std::optional<rc::StoredDecision> *decision,
+                                               bool rivals) {
     using enum rc::DecisionStatus;
     using Step = TrialInputs::Step;
     Attempted out{unavailable};
@@ -726,6 +765,7 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
     } catch (...) {
         return out; // Oversize as a whole.
     }
+    deciding.rivals = rivals;
     rc::Request consent{request.account, request.subject, request.intent, request.basis};
     const auto read = evaluation(consent, proof, reviewer, &deciding);
     if (!read || state_->stopped)
@@ -875,6 +915,19 @@ RulePorts::Attempted RulePorts::attempt_review(const rc::DecisionRequest &reques
     return out;
 }
 
+RulePorts::Held RulePorts::held_original(const SqliteWorkSession &s, std::string_view installation,
+                                         rc::Selector subject) const {
+    auto source = state_->arrivals.reviewed(s, installation, subject.cid, subject.receipt);
+    auto attempts = state_->host.first_attempts(s, source.arrival);
+    review_detail::require(!state_->stopped && attempts);
+    return {std::move(source), std::move(*attempts)};
+}
+bool RulePorts::stopped() const { return state_->stopped; }
+bool RulePorts::reread(SqliteReader &reader) const {
+    const bool clock = Intake::clock(state_->program).reread();
+    return milestone::observe(reader, &state_->file, milestone::Derive{}).status == 200 && clock;
+}
+
 rc::ResumeReply RulePorts::review_attempt(const ApplicationPrincipalBinding &who,
                                           rc::Selector subject, const SessionLookupRequest &proof,
                                           rc::Reviewer *reviewer) {
@@ -909,13 +962,9 @@ rc::ResumeReply RulePorts::recover(const ApplicationPrincipalBinding &who, rc::S
         };
         if (!permitted(rc::Check::admission, nullptr))
             return {refused};
-        const auto source =
-            state_->arrivals.reviewed(s, who.installation_ref, subject.cid, subject.receipt);
-        const auto history = state_->host.first_attempts(s, source.arrival);
-        if (!history)
-            return {unavailable};
+        const auto [source, history] = held_original(s, who.installation_ref, subject);
         key = {who.installation_ref, source.arrival.root_ref};
-        const auto last = history->count ? unit_ref(history->count) : std::string{};
+        const auto last = history.count ? unit_ref(history.count) : std::string{};
         const auto unit = asked ? asked->unit : last;
         const auto decision = asked ? asked->decision_ref : std::string{};
         // The history is verified, so a stored unit has a closure unless it is the open last one.
