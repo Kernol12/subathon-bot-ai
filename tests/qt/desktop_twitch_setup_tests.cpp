@@ -136,18 +136,27 @@ class DesktopTwitchSetupTests : public QObject {
     // M2: no state is shown until the next good read, and an open form cannot be sent.
     void M2_badReads_data() {
         table(R"(
-            ready 7, 401 | absent | 0
+            ready 7, 401, ended | absent | 0
             ready 7, 403, = denied, ready 7; ready 7, 503 unavailable, = unavailable, ready 7 | ready on | 0
             ready 7, 400 invalid_json, = protocol, ready 7 | ready on | 0
             ready 7, 431 resource_limit, = protocol, ready 7 | ready on | 0
             ready 7, 405 invalid_primitive, = protocol, ready 7 | ready on | 0
             ready 7, 406 invalid_primitive, = protocol, ready 7 | ready on | 0
-            ready 7, 302, = protocol; ready 7, 404, = protocol; ready 7, 409, = protocol | protocol | 0
-            ready 7, 429, = protocol; ready 7, 500, = protocol | protocol | 0
+            ready 7, 302, = protocol, ready 7; ready 7, 404, = protocol, ready 7 | ready on | 0
+            ready 7, 409, = protocol, ready 7; ready 7, 429, = protocol, ready 7 | ready on | 0
+            ready 7, 500, = protocol, ready 7 | ready on | 0
             ready 7, lost, = unavailable, dialled 2, ready 7 | ready on | 0
             ready 7, 0, = unavailable, dialled 2, ready 7 | ready on | 0)");
     }
-    void M2_badReads() { play(); }
+    void M2_badReads() {
+        TwitchRig r;
+        r.signIn();
+        const auto calls = r.server.calls.size();
+        QCOMPARE(r.play(cell("steps")), cell("seen"));
+        QCOMPARE(r.twitch.elementPosts(), 0);
+        // Only a lost connection is dialled again.
+        QCOMPARE(r.server.calls.size() - calls, cell("steps").contains("dialled") ? 1 : 0);
+    }
     void M2_invalid() {
         const auto body = twitchSetup("ready 7");
         auto bad = editions(kInvalid);
@@ -204,8 +213,11 @@ class DesktopTwitchSetupTests : public QObject {
             r.model.save(secret ? r.id : typed, secret ? typed : r.secret);
             QCOMPARE(r.at(), sent.isEmpty() ? "none form invalid" : "none off running");
             QCOMPARE(r.twitch.elementPosts(), sent.isEmpty() ? 0 : 1);
-            if (sent.isEmpty())
+            if (sent.isEmpty()) {
+                QCOMPARE(r.play("leave"), "none on");
+                QCOMPARE(r.twitch.elementPosts(), 0);
                 continue;
+            }
             const auto &body = r.twitch.elementCalls.last();
             const QJsonObject wanted{{"expected_revision", "4096"},
                                      {"client_id", secret ? r.id : sent},
@@ -230,7 +242,7 @@ class DesktopTwitchSetupTests : public QObject {
             none 7, +120000, none 7, +119999, none 7, enter, = none form, none 7, save | none off running | 1
             none 7, +120000, none 7, +120000, none 7, enter, save | none on again | 0
             none 7, +120000, loss, none 7, +120000, none 7, enter, save | none on again | 0
-            none 7, +120000, sign-out, sign-in, none 7, +120000, none 7, enter | none form | 0)");
+            none 7, +120000, sign-out, sign-in, none 7, +120000, none 7, enter, = none form, none 7, save | none off running | 1)");
     }
     void M3_fourMinutes() { play(); }
 
@@ -261,7 +273,7 @@ class DesktopTwitchSetupTests : public QObject {
     }
     void M4_result() {
         for (const QString before : {"none", "ready"})
-            play(QString("%1 7, send, > accepted 8, = %1 off running, ").arg(before));
+            play(QString("%1 7, send, > accepted 8, = %1 off running, reading, ").arg(before));
     }
     // Every refusal of the contract. The own one stays although the state is good again; the same
     // of another command is only read.
@@ -281,7 +293,7 @@ class DesktopTwitchSetupTests : public QObject {
     void M4_refusals() {
         const auto steps =
             QString("ready 6 application %1, = ready on, ready 7 complete %1, = ready on, send, "
-                    "> accepted 8, ready 8 application %1, = ready on %2, "
+                    "> accepted 8, reading, ready 8 application %1, = ready on %2, "
                     "ready 9 application done, = ready on %2, enter");
         TwitchRig r;
         r.signIn();
@@ -291,25 +303,25 @@ class DesktopTwitchSetupTests : public QObject {
     // M5: A2 to A7, then the read after the answer.
     void M5_refused_data() {
         table(R"(
-            400 invalid_encoding, ready 7; 400 invalid_json, ready 7 | ready on refused | 1
-            400 invalid_primitive, ready 7; 413 resource_limit, ready 7 | ready on refused | 1
-            431 resource_limit, ready 7 | ready on refused | 1
-            401 not_authorized | absent | 1
+            400 invalid_encoding, reading, ready 7; 400 invalid_json, reading, ready 7 | ready on refused | 1
+            400 invalid_primitive, reading, ready 7; 413 resource_limit, reading, ready 7 | ready on refused | 1
+            431 resource_limit, reading, ready 7 | ready on refused | 1
+            401 not_authorized, ended | absent | 1
             403 not_authorized, reading | denied refused | 1
-            403 not_authorized, ready 7; 403 not_authorized 1+1, ready 7 | ready on refused | 1
-            403 not_authorized 1,1, ready 7; 403 not_authorized 0, ready 7 | ready on refused | 1
-            403 not_authorized 1, = ready off running, ready 7 | ready on refused again | 1
-            409 conflict 1, ready 7; 409 conflict, ready 9 application done | ready on conflict | 1
-            409 conflict, checking 8 application running | checking running conflict | 1)");
+            403 not_authorized, reading, ready 7; 403 not_authorized 1+1, reading, ready 7 | ready on refused | 1
+            403 not_authorized 1,1, reading, ready 7; 403 not_authorized 0, reading, ready 7 | ready on refused | 1
+            403 not_authorized 1, reading, = ready off running, ready 7 | ready on refused again | 1
+            409 conflict 1, reading, ready 7; 409 conflict, reading, ready 9 application done | ready on conflict | 1
+            409 conflict, reading, checking 8 application running | checking running conflict | 1)");
     }
     void M5_refused() { play("ready 7, send, > "); }
     // The page is left between the answer and the read after it, or while the server checks: the
     // result waits for the next visit, and is gone after that.
     void M5_unseen_data() {
         table(R"(
-            accepted 8, leave, checking 8 application running, leave, ready 8 application done, = ready on checked, leave | ready on | 1
-            403 not_authorized 1, leave, checking 8 application running, leave, ready 9, = ready on refused again, leave | ready on | 1
-            409 conflict, leave, checking 8 application running, leave, ready 9, = ready on conflict, leave | ready on | 1)");
+            accepted 8, reading, leave, = ready off running, checking 8 application running, leave, ready 8 application done, = ready on checked, leave | ready on | 1
+            403 not_authorized 1, reading, leave, = ready off running, checking 8 application running, leave, ready 9, = ready on refused again, leave | ready on | 1
+            409 conflict, reading, leave, = ready off running, checking 8 application running, leave, ready 9, = ready on conflict, leave | ready on | 1)");
     }
     void M5_unseen() { play("ready 7, send, > "); }
 
@@ -319,6 +331,7 @@ class DesktopTwitchSetupTests : public QObject {
             302; 404; 429; 500; 503 | {"revision":"8"}
             405; 406; 415 | {"code":"invalid_primitive","correlation_id":null}
             503 | {"code":"unavailable","correlation_id":null}
+            503 |
             400 | {"code":"conflict","correlation_id":null}
             413 | {"code":"invalid_json","correlation_id":null}
             431 | {"code":"unavailable","correlation_id":null}
@@ -371,8 +384,10 @@ class DesktopTwitchSetupTests : public QObject {
             send, save, enter, save, +5000, = none off running, > accepted 8, save, enter, save, +5000, = none off running, none 8 start running, save, enter, save, = none off running open, +5000 | unavailable | 1
             send, sign-out, = absent, sign-in, late accepted 8, = , reading, dialled 1, ready 8 application done | ready on | 1
             send, sign-out, = absent, sign-in, late 403, = , reading, dialled 1, ready 8 application done | ready on | 1
+            send, sign-out, = absent, sign-in, late 503, = , reading, dialled 1, ready 8 application done | ready on | 1
             send, sign-out, = absent, sign-in, late lost, = , reading, dialled 1, ready 8 application done | ready on | 1
             send, detach, = absent, bind, late accepted 8, = , reading, dialled 1, ready 8 application done | ready on | 1
+            send, detach, = absent, bind, late 403, = , reading, dialled 1, ready 8 application done | ready on | 1
             send, detach, = absent, bind, late 503, = , reading, dialled 1, ready 8 application done | ready on | 1
             send, detach, = absent, bind, late lost, = , reading, dialled 1, ready 8 application done | ready on | 1
             enter, none 7, = none form, save | none off running | 1

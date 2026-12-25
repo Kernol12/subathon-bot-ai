@@ -36,7 +36,8 @@ TestCase {
         form: [["Client ID", "Client secret", "Save", "Cancel"], ["Client-ID", "Client-Geheimnis", "Speichern", "Abbrechen"]],
         running: ["Please wait…", "Bitte warten…"],
         invalid: ["Enter the client ID and the client secret, each with at most 256 characters. Nothing was sent.", "Geben Sie Client-ID und Client-Geheimnis ein, jeweils höchstens 256 Zeichen. Es wurde nichts gesendet."],
-        checked: ["Twitch accepted the client ID and the client secret. They are stored.", "Twitch hat Client-ID und Client-Geheimnis angenommen. Sie sind gespeichert."],
+        checked: ["Twitch accepted the client ID and the client secret that you entered. At the time of the check they were stored on the server.",
+                  "Twitch hat die eingegebene Client-ID und das eingegebene Client-Geheimnis angenommen. Zum Zeitpunkt der Prüfung waren sie auf dem Server gespeichert."],
         refused: ["The server refused the input. Nothing was saved.", "Der Server hat die Eingabe abgelehnt. Es wurde nichts gespeichert."],
         pair: ["Twitch did not confirm the client ID and the client secret. Check both and enter them again.", "Twitch hat Client-ID und Client-Geheimnis nicht bestätigt. Prüfen Sie beide und geben Sie sie erneut ein."],
         transport: ["The server got no usable connection to Twitch. Try again later.", "Der Server hat keine brauchbare Verbindung zu Twitch bekommen. Versuchen Sie es später erneut."],
@@ -274,6 +275,58 @@ TestCase {
         wait(50)
         compare([focused(), orbit.twitchSent(clientId, secret)], ["languageChoice", ["malformed", "8"]])
     }
+    // Escape closes the form from Copy too, which keeps the focus.
+    function test_Q2_escapeFromCopy() {
+        enter("none 7")
+        type()
+        keyClick(Qt.Key_Tab, Qt.ShiftModifier)
+        compare(focused(), "twitchCopy")
+        keyClick(Qt.Key_Escape)
+        settle()
+        compare([hidden("twitchId", "twitchSecret"), orbit.linkTraces(clientId), orbit.linkTraces(secret), focused()], [true, [], [], "twitchCopy"])
+        compare(orbit.twitchSent(clientId, secret), [])
+    }
+    // From the own command to the read after it the address stays, however old, but is not copied.
+    function test_Q2_copyRunning_data() { return [{tag: "command"}, {tag: "read"}] }
+    function test_Q2_copyRunning(row) {
+        orbit.setClipboard("before")
+        enter("none 7")
+        type()
+        now = ""
+        press("twitchSave")
+        if (row.tag === "read")
+            verify(orbit.twitchAnswer("accepted 8"))
+        for (const age of [0, 3100]) {
+            wait(age)
+            settle()
+            verify(says(card(en, "none", ["running"])))
+            const copy = shown("twitchCopy")
+            win.reveal(copy)
+            mouseClick(copy)
+            copy.clicked()
+            compare([copy.enabled, orbit.copiedLine()], [false, "before"])
+        }
+        if (row.tag === "command")
+            verify(orbit.twitchAnswer("accepted 8"))
+        now = "ready 8 application done"
+        until(() => shown("twitchCopy").enabled)
+        press("twitchCopy")
+        compare(orbit.copiedLine(), address)
+    }
+    // Without an own command it goes with the facts. A command of somebody else does not stop it.
+    function test_Q2_copyExpired() {
+        enter("ready 7 start running")
+        press("twitchCopy")
+        compare([orbit.copiedLine(), shown("twitchEnter").enabled], [address, false])
+        now = ""
+        tryVerify(() => hidden("twitchCopy"))
+        verify(says(card(en, "503")))
+        orbit.setClipboard("before")
+        now = "none 8"
+        until(() => !hidden("twitchCopy"))
+        press("twitchCopy")
+        compare(orbit.copiedLine(), address)
+    }
 
     // Q3. Whatever closes the form leaves no trace of the pair, and it opens empty.
     function test_Q3_wiped_data() {
@@ -301,6 +354,12 @@ TestCase {
             keyClick(Qt.Key_Z, Qt.ControlModifier)
         }
         compare(traces(), [])
+    }
+    function test_Q3_teardown() {
+        enter("none 7")
+        type()
+        win = null
+        compare(orbit.closeFilled(["twitchId", "twitchSecret"]), [])
     }
 
     // Q4. Each card needs only its own capability, and the guide to the console stays as it is.

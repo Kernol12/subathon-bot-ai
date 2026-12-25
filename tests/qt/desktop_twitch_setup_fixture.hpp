@@ -132,6 +132,7 @@ struct TwitchRig : TimerRig, TwitchPeer {
         const std::pair<const char *, std::function<bool()>> words[]{
             {"idle", [&] { return !twitch.elementPending; }},
             {"reading", [&] { return twitch.elementOpen(false); }},
+            {"ended", [&] { return login.canSignIn(); }},
             {"enter", [&] { return act([&] { model.enter(); }); }},
             {"leave", [&] { return act([&] { model.dismiss(); }); }},
             {"save", [&] { return save(); }},

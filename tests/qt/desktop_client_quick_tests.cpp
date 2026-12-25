@@ -634,6 +634,20 @@ class OrbitScenario final : public MilestoneScenario {
         }
         return sent;
     }
+    // Takes the window down, as the end of the program does, and names every one of these filled
+    // inputs that kept its text.
+    Q_INVOKABLE QStringList closeFilled(const QStringList &inputs) {
+        kept_.clear();
+        for (const auto &name : inputs) {
+            auto *input = window()->findChild<QQuickItem *>(name);
+            if (!input || input->property("text").toString().isEmpty())
+                return {"not filled: " + name};
+            kept_ << name;
+            connect(input, SIGNAL(textChanged()), this, SLOT(noteText()));
+        }
+        close();
+        return kept_;
+    }
     // #1664: signing out; the statuses are those of SignOutPeer.
     Q_INVOKABLE int signOuts() const { return shell->server.signOuts; }
     Q_INVOKABLE bool signOutReply(int status) {
@@ -842,6 +856,13 @@ class OrbitScenario final : public MilestoneScenario {
             inspect(child, image, found, drawn);
     }
 
+    Q_SLOT void noteText() {
+        kept_.removeAll(sender()->objectName());
+        if (!sender()->property("text").toString().isEmpty())
+            kept_ << sender()->objectName();
+    }
+
+    QStringList kept_;
     QString postName_;
     QString postStatus_;
     QString postProblems_;
