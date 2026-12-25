@@ -16,6 +16,7 @@
 #include "public_reply.hpp"
 #include "session_host.hpp"
 #include "setup_status.hpp"
+#include "setup_time.hpp"
 #include "setup_trial.hpp"
 #include "timer_ports.hpp"
 
@@ -68,8 +69,8 @@ constexpr std::string_view twitch_complete_target = "/api/v1/providers/twitch/li
 // All GETs precede POSTs on the transport. The timer dispatcher retains local indices 0–2.
 constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
                         overlay_links_index = 4, twitch_state_index = 5, token_state_index = 6,
-                        start_index = 7, pause_index = 8, trial_index = 9, twitch_enter_index = 10,
-                        twitch_complete_index = 12, token_enter_index = 13;
+                        setup_time_index = 7, start_index = 8, pause_index = 9, trial_index = 10,
+                        twitch_enter_index = 11, twitch_complete_index = 13, token_enter_index = 14;
 // The three Twitch commands follow each other in the order of twitch_setup::Kind.
 constexpr bool twitch_command(std::uint32_t route) {
     return route >= twitch_enter_index && route <= twitch_complete_index;
@@ -145,7 +146,6 @@ class TimerDispatcher final : public ah::CommandDispatcher {
   public:
     // Set by Serving::start; `clock` once the Host exists. Without them no command is served.
     Program *program = nullptr;
-    const ServerFileConfiguration *file = nullptr;
     session_clock::HostClock *clock = nullptr;    // the units' execution clock
     CurrentSessionClock *session_clock = nullptr; // TimerPorts' session clock
     SqliteReader *reader = nullptr;
@@ -160,12 +160,15 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     sp::Pin pin;
     std::optional<logout_route::Dispatcher> logout;
     std::optional<overlay_links::Dispatcher> link_routes;
+    std::optional<setup_time::Dispatcher> time_route;
 
     ah::OwnedReply diagnostic(ah::CommandView) override { return {}; }
     void execute(ah::CommandHandle handle, ah::CommandView view) override;
 
   private:
     struct Operation;
+    // The settings in force now. Every use asks again (#1716).
+    const ServerFileConfiguration &file() const { return *program->configuration(); }
     void read(ah::CommandHandle, protected_route::Command, std::uint32_t bits = 0,
               std::shared_ptr<twitch_setup::Request> twitch_request = {});
     api_negotiation::Reply twitch_reply(twitch::SessionBinding,
@@ -249,14 +252,14 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
             result.access = milestone::authorize(
                 policy && policy->is_current(pin), lookup, accounts, *now, [&](const auto &actor) {
                     if (route == progress_index)
-                        return milestone::current_use(session, actor, file->milestones.track_ref);
+                        return milestone::current_use(session, actor, file().milestones.track_ref);
                     const auto access = setup_owner(session, actor);
                     if (twitch_route(route))
                         result.actor = {actor.installation_ref, lookup.digest, actor.session_ref,
                                         actor.account_ref};
                     if (access != milestone::Access::permit || route != setup_index)
                         return access;
-                    return setup_facts(session, lookup, *now, file->timer.timer_ref, result.facts);
+                    return setup_facts(session, lookup, *now, file().timer.timer_ref, result.facts);
                 });
             session.commit();
             return QVariant::fromValue(result);
@@ -281,7 +284,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                         return twitch_reply(result.actor, twitch_request);
                     if (route == token_state_index) {
                         // Without a channel ID the server file alone answers.
-                        if (!file->streamelements_channel_id)
+                        if (!file().streamelements_channel_id)
                             return streamelements_setup::project({});
                         const auto state =
                             streamelements.read ? streamelements.read() : std::nullopt;
@@ -289,7 +292,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                                      : public_reply::failure(503, "unavailable");
                     }
                     if (route == trial_index)
-                        return setup::trial(*file, bits);
+                        return setup::trial(file(), bits);
                     const auto reason = program->unavailable();
                     if (route == setup_index || route == provider_index) {
                         if (reason && *reason != detail::LiveUnavailable::not_started)
@@ -297,13 +300,13 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                         try {
                             const auto snapshot = providers ? providers() : provider::Snapshot{};
                             if (route == provider_index)
-                                return provider::project(*file, snapshot);
+                                return provider::project(file(), snapshot);
                             auto observed = facts;
-                            observed.links = provider::links(*file, snapshot);
+                            observed.links = provider::links(file(), snapshot);
                             std::optional<std::int64_t> utc;
-                            if (!facts.started && file->timer.config.hard_end_utc_ms)
+                            if (!facts.started && file().timer.config.hard_end_utc_ms)
                                 utc = program->sample_utc_ms();
-                            return setup::project(*file, observed, reason, utc);
+                            return setup::project(file(), observed, reason, utc);
                         } catch (const std::bad_alloc &) {
                             return public_reply::failure(503, "unavailable");
                         }
@@ -311,7 +314,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                     if (!reader || reason)
                         return public_reply::failure(503, "unavailable");
                     // No reversal, edit, manual completion or reset owner in this composition.
-                    return milestone::observe(*reader, file, milestone::Derive{});
+                    return milestone::observe(*reader, &file(), milestone::Derive{});
                 });
             if (reply)
                 (void)command->finish(ah::OwnedReply{protected_route::encode_reply(*reply)});
@@ -332,11 +335,11 @@ TimerDispatcher::twitch_reply(twitch::SessionBinding actor,
                               std::shared_ptr<twitch_setup::Request> request) const {
     if (!request) {
         // Without a configured callback address nothing is read (§4), so no port is asked.
-        if (!file->twitch_installation_callback_url)
+        if (!file().twitch_installation_callback_url)
             return twitch_setup::project({.revision = 1, .link = twitch::GrantState::uncertain},
                                          {});
         const auto state = twitch.read ? twitch.read(actor) : std::nullopt;
-        return state ? twitch_setup::project(*state, file->twitch_installation_callback_url)
+        return state ? twitch_setup::project(*state, file().twitch_installation_callback_url)
                      : public_reply::failure(503, "unavailable");
     }
     if (!twitch.enter)
@@ -398,7 +401,8 @@ void TimerDispatcher::enter_token(ah::CommandHandle handle, protected_route::Com
 }
 
 void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
-    if (view.route != ah::RouteId::protected_route || !program || !file || !clock || !session_clock)
+    if (view.route != ah::RouteId::protected_route || !program || !program->configuration() ||
+        !clock || !session_clock)
         return;
     // One decoding chooses the route. A POST that it cannot read (allocation) ends here, because
     // each `handles` below would decode it again and does not wipe its copy of the body.
@@ -436,6 +440,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     }
     if (link_routes && link_routes->handles(view))
         return link_routes->execute(std::move(handle), view);
+    if (time_route && time_route->handles(view))
+        return time_route->execute(std::move(handle), view);
     if (input && review_index && input->command.route >= review_index) {
         review::Request request;
         if (review::decode(review::Route(input->command.route - review_index), input->body,
@@ -485,12 +491,12 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
                                 : TimerPermission::manual_pause;
     auto checked = std::make_shared<std::optional<std::variant<std::uint64_t, TimerRefusal>>>();
     (void)op->handle.forward(
-        [lookup = op->command.lookup, timer = file->timer.timer_ref, host_clock = clock, permission,
+        [this, lookup = op->command.lookup, permission,
          checked](SqliteWorkContext context) -> QVariant {
             auto session = context.begin();
-            const auto now = host_clock->bind(context);
-            *checked =
-                check_timer_permission(session, lookup, fresh_scope(), *now, permission, timer);
+            const auto now = clock->bind(context);
+            *checked = check_timer_permission(session, lookup, fresh_scope(), *now, permission,
+                                              file().timer.timer_ref);
             session.rollback(); // the check writes nothing
             return 1;
         },
@@ -755,7 +761,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    setup_capability,       trial_capability,
                    provider_capability,    overlay_links::capability,
                    twitch_capability,      streamelements_setup::capability,
-                   review::capability};
+                   review::capability,     setup_time::capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -783,7 +789,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                      {std::string(provider_target), false},
                                      {std::string(overlay_links::state_target), false},
                                      {std::string(twitch_state_target), false},
-                                     {std::string(streamelements_setup::state_target), false}};
+                                     {std::string(streamelements_setup::state_target), false},
+                                     {std::string(setup_time::state_target), false}};
         composition.posts = {
             {std::string(timer_start_target), false, nullptr},
             {std::string(timer_pause_target), false, nullptr},
@@ -822,24 +829,30 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
                                                             session_store});
+                const auto current = [&i, pin] { return i.policy->is_current(pin); };
+                const auto owner = [&i, pin](SqliteWorkContext &context,
+                                             const SqliteWorkSession &session,
+                                             const SessionLookupRequest &lookup,
+                                             const milestone::Permission &act) {
+                    const auto now = i.clock->bind(context);
+                    SqliteAccountSessionUnit accounts(session, fresh_scope());
+                    return milestone::authorize(
+                        i.policy->is_current(pin), lookup, accounts, *now, [&](const auto &actor) {
+                            const auto access = setup_owner(session, actor);
+                            return access == milestone::Access::permit ? act(actor) : access;
+                        });
+                };
                 i.timer->link_routes.emplace(
                     link_routes,
-                    overlay_links::Ports{
-                        i.grants.get(), f.origin == i.deployment.origin ? f.origin : std::string{},
-                        [&i, pin] { return i.policy->is_current(pin); },
-                        [&i, pin](SqliteWorkContext &context, const SqliteWorkSession &session,
-                                  const SessionLookupRequest &lookup,
-                                  const milestone::Permission &act) {
-                            const auto now = i.clock->bind(context);
-                            SqliteAccountSessionUnit accounts(session, fresh_scope());
-                            return milestone::authorize(
-                                i.policy->is_current(pin), lookup, accounts, *now,
-                                [&](const auto &actor) {
-                                    const auto access = setup_owner(session, actor);
-                                    return access == milestone::Access::permit ? act(actor)
-                                                                               : access;
-                                });
-                        }});
+                    overlay_links::Ports{i.grants.get(),
+                                         f.origin == i.deployment.origin ? f.origin : std::string{},
+                                         current, owner});
+                i.timer->time_route.emplace(setup_time_index,
+                                            setup_time::Ports{i.installation,
+                                                              [program = i.timer->program] {
+                                                                  return program->configuration();
+                                                              },
+                                                              current, owner});
             }
             return pin;
         };
@@ -876,7 +889,6 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     timer->review = d.review;
     timer->writer = &bound.writer;
     timer->advertised = &i.advertised;
-    timer->file = &bound.configuration;
     timer->session_clock = i.grant_clock.get();
     i.timer = timer.get();
     // The same SESSION-009 Linux monitor as other program work outside Host stages.
