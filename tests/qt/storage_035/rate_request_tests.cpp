@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1635 and #1731, rate-sync-schedules-logic-v1.md with corrections 05-09 and decisions 402.50 to
-// 402.55. Every row drives the real owner on a real store. The clock, the rights, the change log,
-// the publishing step, the timer and the transport are fakes, and no request leaves the process.
+// #1635, #1731 and #1617, rate-sync-schedules-logic-v1.md with corrections 05-10 and decisions
+// 402.50 to 402.60. Every row drives the real owner on a real store. The clock, the rights, the
+// change log, the publishing step, the timer and the transport are fakes, and no request leaves the
+// process.
 #include "../storage_035/v35_entry.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
 #include "frankfurter_ecb.hpp"
@@ -34,11 +35,13 @@ const std::vector<std::string> codes{"AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "
                                      "SGD", "THB", "TRY", "USD", "ZAR"};
 
 QByteArray say(Cause cause) {
+    // clang-format off
     constexpr const char *names[]{
         "",        "denied",        "not_restored",  "unresolved",    "not_chosen",
         "stale",   "invalid",       "limit",         "cadence",       "full",
-        "busy",    "provider_wait", "clock_unknown", "invalid_reply", "transient",
+        "busy",    "provider_wait", "retry",         "clock_unknown", "invalid_reply", "transient",
         "corrupt", "unsupported",   "unavailable",   "not_saved",     "feature_not_implemented"};
+    // clang-format on
     return names[int(cause)];
 }
 QByteArray say(const Reply &r) {
@@ -77,6 +80,7 @@ State counted() {
 Job queued(Day day, Day list = version) {
     return {1, 1, list, day, codes, Origin::dependent, Reason::busy};
 }
+Job queued_press(Reason reason) { return {1, 1, version, {}, codes, Origin::manual, reason}; }
 Settings wanted_settings(std::chrono::milliseconds interval = 12h) {
     return {"Frankfurter/ECB", "EUR", version, interval};
 }
@@ -256,7 +260,8 @@ struct World {
             return '/' + QByteArray::fromStdString(text);
         });
         for (const auto &job : s.pending)
-            all << "day=" + QByteArray::number(unsigned(job.past_day->day()));
+            all << (job.past_day ? "day=" + QByteArray::number(unsigned(job.past_day->day()))
+                                 : "press");
         return all.join(' ');
     }
     std::string counts() {
@@ -299,6 +304,8 @@ struct World {
     }
     QByteArray day(Day day, const Command &c) { return say(service->request_day(c, day)); }
     QByteArray day(Day wanted) { return day(wanted, command()); }
+    QByteArray press(const Command &c) { return say(service->request_newest(c)); }
+    QByteArray press() { return press(command()); }
     QByteArray wake() { return say(service->wake()); }
     // The reply arrives now.
     QByteArray settle(std::size_t index, FrankfurterHttpResult result, Sent sent_as = Sent::yes) {
@@ -349,6 +356,7 @@ QByteArray look(World &w) {
 }
 QByteArray restore(World &w) { return say(w.service->restore()); }
 QByteArray another(World &w) { return w.day(day19); }
+QByteArray press(World &w) { return w.press(); }
 QByteArray edit(World &w) { return w.choose(24h); }
 void rewrite(World &w, auto change) {
     auto bytes = w.sql("SELECT document FROM subathon_rate_sync_state")[0][0].toByteArray();
@@ -390,6 +398,11 @@ const Act refusals[]{
     {"no-choice-view", look, "not_chosen", nothing},
     {"early-choose", edit, "rejected not_restored", nothing, false},
     {"early-day", another, "rejected not_restored", [] { return std::optional(counted()); }, false},
+    {"no-choice-press", press, "rejected not_chosen", nothing},
+    {"early-press", press, "rejected not_restored", [] { return std::optional(counted()); }, false},
+    {"denied-press", [](World &w) { return only<Action::configure_provider>(w, press); },
+     "rejected denied"},
+    {"stale-press", [](World &w) { return w.press(w.command({}, 7)); }, "rejected stale"},
     {"early-view", look, "not_restored", [] { return std::optional(counted()); }, false},
     {"other-installation", [](World &w) { return w.installation = "J", w.begin(), restore(w); },
      "rejected unavailable"},
@@ -644,6 +657,14 @@ struct Newest final : World {
         asks(1, 0, line);
         same(good(0), "accepted 1", line);
     }
+    // Anchored at D1 08:00, and the request of the 20:00 slot fails at 20:00.
+    void failed_slot(Where line = Where::current()) {
+        anchor(on(1, 8), 12h, line);
+        at(on(1, 20));
+        (void)wake();
+        asks(2, 0, line);
+        same(reply(1, timed_out, line), "rejected transient 2", line);
+    }
     // The same without a valid UTC time, at E/100h.
     void succeed_without_utc(Where line = Where::current()) {
         now = {{}, Tick{"E", 100 * hour}};
@@ -651,6 +672,9 @@ struct Newest final : World {
         same(wake(), "accepted 1", line);
         asks(1, 0, line);
         same(good(0), "accepted 1", line);
+    }
+    void last_success(const QByteArray &wanted, Where line = Where::current()) {
+        same("success " + day_text(shown().success_utc), "success " + wanted, line);
     }
     // A past day whose reply asks for no request before this time.
     void refuse_until(Ms utc) {
@@ -1624,8 +1648,75 @@ class RateRequestTests final : public QObject {
         });
     }
 
-    // #1731. The 39 old cases of tests/acceptance/rates_005 at ba891a71 that need no manual
-    // request, each under its old name with its own times and counts.
+    // #1731 and #1617. The 42 old cases of tests/acceptance/rates_005 at ba891a71, each under its
+    // old name with its own times and counts. The three with a manual request come first.
+    void S1_ImmediateAttemptRetryAnchorAndManualKeepGrid() {
+        row([this] {
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            (void)w.wake();
+            w.asks(1);
+            same(w.reply(0, timed_out), "rejected transient 1");
+            w.at(on(1, 8, 1));
+            (void)w.wake();
+            w.asks(2);
+            same(w.good(1), "accepted 2");
+            w.next("D1 20:01");
+            w.at(on(1, 10));
+            same(w.press(), "accepted 3");
+            w.asks(3);
+            same(w.good(2), "accepted 3");
+            w.last_success("D1 10:00");
+            w.next("D1 20:01");
+            const auto mark = w.arms.size();
+            same(w.again({on(1, 11), Tick{"N", 0}}), "unchanged");
+            check(w.armed(mark, w.now) == 0, "No immediate wake");
+            same(w.arm(mark), "D1 20:01 -");
+            (void)w.wake();
+            w.asks(3);
+            w.next("D1 20:01");
+            w.last_success("D1 10:00");
+        });
+    }
+    void ManualPressJoinsPendingRetry() {
+        row([this] {
+            Newest w(fresh_);
+            w.failed_slot();
+            w.at(on(1, 20) + 30'000);
+            same(w.press(), "held retry");
+            w.asks(2);
+            w.at(on(1, 20, 1));
+            (void)w.wake();
+            w.asks(3);
+            same(w.good(2), "accepted 3");
+            (void)w.wake();
+            w.asks(3);
+        });
+    }
+    // The policy of this case permits another list and two open requests.
+    void DifferentQuotesPressWaitsOnItsOwn() {
+        row([this] {
+            Newest w(fresh_);
+            w.policy.open_requests = 2, w.policy.press = {"GBP"};
+            w.begin();
+            same(restore(w), "unchanged");
+            w.failed_slot();
+            const auto quotes = [&w](std::size_t i) {
+                return w.sent.at(w.newest().at(i)).request.admitted.quotes;
+            };
+            const auto automatic = quotes(1);
+            const std::vector<std::string> other{"GBP"};
+            check(automatic != other, "Another list");
+            w.at(on(1, 20) + 30'000);
+            same(w.press(), "held retry");
+            w.asks(2);
+            w.at(on(1, 20, 1));
+            (void)w.wake();
+            w.asks(4);
+            const auto a = quotes(2), b = quotes(3);
+            check((a == automatic && b == other) || (a == other && b == automatic), "One of each");
+        });
+    }
     void S2_RestoreCatchUpAndBackstepDoesNotReplay() {
         row([this] {
             Newest w(fresh_);
@@ -2684,6 +2775,321 @@ class RateRequestTests final : public QObject {
             w.at(on(1, 8) + 20'000);
             same(w.good(0), "accepted 1");
             w.next("D1 20:00:20");
+        });
+    }
+
+    // #1617, the manual request with Correction 10. N2, R1: a press adds nothing to the repeat that
+    // waits already, also while a provider's wait holds both. A past day does not wait for it.
+    void pressDuringRepeat() {
+        row([this] {
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            for (std::size_t n = 0; const Ms then : {0, 1, 6}) {
+                w.at(on(1, 8, then));
+                (void)w.wake();
+                check(w.reply(n++, timed_out).startsWith("rejected transient"), "Failed");
+            }
+            w.at(on(1, 8, 20));
+            const auto refused = [&w](const char *wanted) {
+                const auto before = w.image();
+                const auto answer = w.service->request_newest(w.command());
+                same(say(answer), wanted);
+                check(!answer.eligible_utc, "No time is known");
+                check(w.image() == before, "Nothing is saved or queued");
+            };
+            refused("held retry");
+            w.refuse_until(on(1, 9)); // The day leaves at once.
+            refused(held);
+            w.asks(3, 1);
+            w.at(on(1, 9));
+            same(w.wake(), "accepted 5");
+            w.asks(4, 1);
+        });
+    }
+    // 402.60 point 3. A press in the queue that only the repeat holds. One request serves both.
+    void queuedDuringRepeat() {
+        row([this] {
+            auto seed = anchored();
+            seed.retry_step = 1, seed.retry = {minute, Tick{"E", 8 * hour}};
+            seed.last_failure = {1, {}, FailureKind::timeout};
+            seed.pending = {queued_press(Reason::retry)};
+            Newest w(fresh_, seed);
+            const auto before = w.image();
+            same(w.wake(), "held retry");
+            same(w.arm(), "- E/08:01");
+            check(w.image() == before, "Nothing written");
+            w.at(on(1, 8, 1));
+            same(w.wake(), "accepted 2");
+            same(w.wake(), "unchanged");
+            w.asks(1);
+            same(w.kept(), "");
+        });
+    }
+    // N9, C2a. A press just before the slot leaves the slot due. The next one joins it.
+    void pressBeforeSlot() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 19, 59));
+            same(w.press(), "accepted 2");
+            same(w.good(1), "accepted 2");
+            w.next("D1 20:00");
+            w.at(on(1, 20));
+            same(w.wake(), "accepted 3");
+            const auto before = w.image();
+            same(w.press(), "joined 3");
+            check(w.image() == before, "A follower writes nothing");
+            w.asks(3);
+            w.next("D2 08:00");
+        });
+    }
+    // N10, C1. The slot that falls due while the press is on its way is served by it.
+    void slotDuringPress() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 19, 59));
+            const auto c = w.command();
+            same(w.press(c), "accepted 2");
+            w.at(on(1, 20));
+            same(w.wake(), "accepted");
+            w.next("D2 08:00");
+            const auto before = w.image();
+            same(w.press(c), "replayed accepted 2");
+            same(w.day(past, c), "conflict");
+            check(w.image() == before, "Nothing written");
+            same(w.good(1), "accepted 2");
+            same(w.wake(), "unchanged");
+            w.asks(2);
+        });
+    }
+    // N12. A held press stays through an edit and leaves with the server's own right.
+    void heldPress() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.refuse_until(on(1, 10));
+            same(w.press(), held);
+            const auto queued_for = [&w](Cause why) {
+                check(w.kept().endsWith(" press") && w.shown().press == why, "It waits");
+            };
+            queued_for(Cause::provider_wait);
+            const auto server_only = [](Action action, const Ref &) {
+                return action != Action::manual_sync;
+            };
+            w.right = server_only;
+            same(w.choose(24h), "accepted");
+            queued_for(Cause::provider_wait);
+            w.at(on(1, 10));
+            const auto plan = w.plan();
+            w.right = [&w](Action, const Ref &) { return w.state().open.empty(); };
+            same(w.wake(), "held denied 3");
+            same(w.plan(), plan);
+            queued_for(Cause::denied);
+            w.asks(1, 1);
+            w.right = server_only;
+            same(w.wake(), "accepted 4");
+            w.asks(2, 1);
+            check(w.state().open.at(0).job.origin == Origin::manual, "Still asked for by hand");
+            w.next("D2 08:00");
+        });
+    }
+    // N12. Stopped between the commit and the send, at 10:00 or for the slot of 20:00. All that the
+    // press took is given back, and it waits, unless the activation is due again or two days wait.
+    void pressTakenBack_data() { rows({"free", "unsaved", "two-days", "activation", "slot"}); }
+    void pressTakenBack() {
+        QFETCH(int, index);
+        row([this, index] {
+            const bool two_days = index == 2, slot = index == 4;
+            auto seed = index == 3 ? chosen() : anchored();
+            seed.issued = seed.sent = 9;
+            seed.waits.unreadable = {9, {hour, Tick{"E", 9 * hour}}}; // Permitted again at 10:00.
+            if (two_days)
+                seed.pending = {queued(past3), queued(past2)};
+            if (slot) // The request of the slot serves this press too.
+                seed.pending = {queued_press(Reason::busy)};
+            Newest w(fresh_, seed);
+            const Ms then = on(1, slot ? 20 : 10);
+            w.at(then);
+            const auto plan = w.plan(), kept = w.kept();
+            const auto right = w.right;
+            w.right = [&](Action, const Ref &) {
+                if (!w.last.value || w.state().open.empty())
+                    return true;
+                if (slot)
+                    w.at(then - 1);
+                if (index == 1)
+                    w.fault = World::refused;
+                return slot;
+            };
+            const char *const answers[]{"held denied 10", "rejected unavailable",
+                                        "rejected denied 10", "held denied 10",
+                                        "held clock_unknown 10"};
+            same(slot ? w.wake() : w.press(), answers[index]);
+            w.right = right;
+            if (index == 1)
+                same(restore(w), "accepted");
+            check(w.sent.empty(), "Not sent");
+            same(w.plan(), plan);
+            same(w.kept(), index < 2 ? kept + " press" : kept);
+            same(QByteArray::fromStdString(w.counts()), "9/0/0");
+            w.at(then);
+            same(w.wake(), "accepted 11");
+            w.asks(two_days ? 0 : 1, two_days ? 1 : 0);
+        });
+    }
+    // N22, F1 and F3. The warning about the age of the last success.
+    void fetchWarning() {
+        row([this] {
+            const auto shows = [](Newest &w, Warning warning, std::optional<Ms> age,
+                                  std::source_location line = std::source_location::current()) {
+                const auto v = w.shown();
+                check(v.fetch_warning == warning, "The warning", line);
+                check(v.fetch_age_ms == age, "The age", line);
+            };
+            Newest never(fresh_);
+            same(never.choose(), "accepted");
+            shows(never, Warning::no_fetch, {});
+            auto seed = anchored();
+            Newest w(fresh_, seed);
+            w.at(on(2, 8) - 1);
+            shows(w, Warning::clear, 24 * hour - 1);
+            w.at(on(2, 8));
+            shows(w, Warning::due, 24 * hour);
+            auto settings = wanted_settings();
+            settings.fetch_threshold = 25h;
+            same(w.choose(settings, w.command()), "accepted");
+            shows(w, Warning::clear, 24 * hour);
+            const std::optional<Ms> receipts[]{{}, on(2, 8) + 1, std::numeric_limits<Ms>::min()};
+            for (const auto &receipt : receipts) {
+                seed.success->at.utc = receipt;
+                Newest other(fresh_, seed);
+                other.at(on(2, 8));
+                shows(other, Warning::unknown, {});
+            }
+            seed = chosen();
+            seed.history = History::unknown;
+            Newest unknown(fresh_, seed);
+            shows(unknown, Warning::unknown, {});
+        });
+    }
+    // N23. The whole status while a press is on its way and after it has failed.
+    void failureShown() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 10));
+            same(w.press(), "accepted 2");
+            auto v = w.shown();
+            check(v.newest == 2 && v.result == Cause::none && v.requests == 2 && v.uncertain == 1,
+                  "On its way and counted once");
+            same(w.choose(24h), "rejected busy");
+            same(w.reply(1, timed_out), "rejected transient 2");
+            w.refuse_until(on(1, 11));
+            w.at(on(1, 10) + 20'000);
+            const auto before = w.image();
+            v = w.shown();
+            check(!v.newest && !v.press && v.requests == 3 && v.uncertain == 0, "None is open");
+            w.last_success("D1 08:00");
+            check(v.fetch_age_ms == 2 * hour + 20'000 && v.fetch_warning == Warning::clear,
+                  "The last success stays");
+            check(v.failed && v.failed->attempt == 2 && v.failed->utc == on(1, 10) &&
+                      v.result == Cause::transient && v.absolute_utc && v.eligible == false,
+                  "The failure and the provider's wait");
+            check(v.retry_step == 1 && v.retry && v.retry->attempt == 2 &&
+                      v.retry->left_ms == 40'000 && v.retry->met == false && !v.retry->until_utc,
+                  "What is left of the minute");
+            w.now.tick.reset();
+            v = w.shown();
+            check(v.retry_step == 1 && v.retry && !v.retry->left_ms && !v.retry->met, "No proof");
+            check(w.image() == before, "Looking changes nothing");
+            auto seed = anchored();
+            seed.last_failure = {1, {}, FailureKind::timeout};
+            seed.status = Status::failed, seed.status_reason = Reason::quota;
+            Newest odd(fresh_, seed);
+            same(look(odd), "corrupt"); // This owner never gives this reason.
+        });
+    }
+    // N24. Two days fill the queue.
+    void pressWithoutRoom() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            same(w.day(past), "accepted 2");
+            same(w.day(past2), "pending busy");
+            same(w.day(past3), "pending busy");
+            const auto before = w.image();
+            same(w.press(), "rejected full");
+            check(w.image() == before, "Nothing written");
+            w.asks(1, 1);
+        });
+    }
+    // N31. A press sends the one request for what is due, or waits with it.
+    void pressServesDue_data() { rows({"activation", "slot", "held-slot"}); }
+    void pressServesDue() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_);
+            if (index)
+                w.anchor(on(1, 8));
+            else
+                same(w.choose(), "accepted");
+            if (index == 2)
+                w.refuse_until(on(1, 21));
+            if (index)
+                w.at(on(1, 20));
+            const char *const next[]{"-", "D2 08:00", "D2 08:00"};
+            if (index == 2) {
+                const auto before = w.image();
+                const auto answer = w.service->request_newest(w.command());
+                same(say(answer), held);
+                check(answer.eligible_utc == on(1, 21), "Only this time is left");
+                check(w.image() == before, "Nothing is saved or queued");
+                w.at(on(1, 21));
+                same(w.wake(), "accepted 3");
+            } else {
+                same(w.press(), index ? "accepted 2" : "accepted 1");
+                check(w.state().open.at(0).job.origin == Origin::manual, "Asked for by hand");
+            }
+            check(!w.state().activation, "Used up");
+            w.next(next[index]);
+            same(w.wake(), "unchanged");
+            w.asks(index ? 2 : 1, index == 2 ? 1 : 0);
+        });
+    }
+    // N32, 402.60 point 4.
+    void pressWithoutStep() {
+        row([this] {
+            World w(fresh_);
+            same(w.choose(), "accepted");
+            const auto before = w.image();
+            same(w.press(), "feature_not_implemented");
+            check(w.image() == before && w.sent.empty(), "Nothing is saved, sent or queued");
+            same(w.day(day19), "accepted 1");
+        });
+    }
+    // N33, 402.60. A press that fails starts the repeat and leaves the grid alone.
+    void failedPress() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 10));
+            same(w.press(), "accepted 2");
+            same(w.reply(1, timed_out), "rejected transient 2");
+            const auto s = w.state();
+            check(s.last_failure && s.last_failure->attempt == 2 && s.retry_step == 1, "Step 1");
+            same(QByteArray::fromStdString(w.counts()), "2/0/0");
+            w.at(on(1, 10, 1) - 1);
+            same(w.wake(), "unchanged");
+            w.at(on(1, 10, 1));
+            same(w.wake(), "accepted 3");
+            same(w.good(2), "accepted 3");
+            w.next("D1 20:00");
+            w.at(on(1, 20) - 1);
+            same(w.wake(), "unchanged");
+            w.asks(3);
+            w.at(on(1, 20));
+            same(w.wake(), "accepted 4");
         });
     }
 };

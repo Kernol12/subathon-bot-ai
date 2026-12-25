@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "frankfurter_ecb.hpp"
 #include "sqlite_rate_sync.hpp"
 #include <memory>
 #include <subathon/server/frankfurter_rates.hpp>
@@ -20,6 +21,8 @@ enum class Sent { no, yes, possibly };
 struct Policy {
     std::optional<Ms> minimum;    // A proved interval below 12 hours. Production has none.
     std::size_t open_requests{1}; // To this provider at one time, for both lanes together.
+    // The currencies that a manual request for the newest rates asks for. Production: all.
+    std::vector<std::string> press{ecb_quotes.begin(), ecb_quotes.end()};
 };
 
 // Names the one reserved attempt. Only the service makes it, and the transport hands it back.
@@ -94,6 +97,7 @@ class Service final : public Requests {
     ~Service() override;
     [[nodiscard]] Reply choose(const Command &, const Settings &, const SettingsLog &) override;
     [[nodiscard]] Reply request_day(const Command &, Day) override;
+    [[nodiscard]] Reply request_newest(const Command &) override;
     [[nodiscard]] std::variant<View, Cause> view(const Ref &actor) override;
 
     // First of all, and again after resolve() has found a reservation. Closes an open request as

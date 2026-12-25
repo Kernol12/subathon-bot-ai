@@ -1103,6 +1103,7 @@ Reply Service::request_day(const Command &by, Day day) {
         return rejected(Cause::invalid);
     return impl_->request_day(by, day);
 }
+Reply Service::request_newest(const Command &) { return {}; }
 std::variant<View, Cause> Service::view(const Ref &actor) {
     if (const auto cause = impl_->barred(Action::view_usage_cache, actor); cause != Cause::none)
         return cause;
