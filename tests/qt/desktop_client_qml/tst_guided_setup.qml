@@ -264,7 +264,10 @@ TestCase {
         verify(orbit.capture("guide-setup-" + row.tag), "picture")
         click("consoleJump")
         compare(texts(item("consoleGuide")).includes(row.help), true)
-        const commands = item("consoleGuide").item.steps.map(step => step.command)
+        // The commands that the page shows.
+        const edits = root => !root.visible ? [] : root instanceof TextEdit ? [root.text]
+            : Array.from(root.children).reduce((found, child) => found.concat(edits(child)), [])
+        const commands = edits(item("consoleGuide"))
         for (const command of ["application", "link", "complete"])
             verify(commands.includes("/opt/subathon/bin/subathon-server twitch-" + command + " --runtime-directory /run/subathon-server"), command)
     }

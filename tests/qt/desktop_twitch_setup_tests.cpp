@@ -812,7 +812,7 @@ class DesktopTwitchSetupTests : public QObject {
             ASK, ready 8 complete account_changed with linked - other_login, no replace | ready on link_refused account | 1
             ASK, ready 8 complete account_changed, no replace | ready on link_refused account | 1
             ASK, missing, no replace | callback_missing link_refused account | 1
-            ASK, loss, no replace | unavailable | 1
+            ASK, loss, no replace | unavailable link_refused account | 1
             ASK, sign-out, no replace | absent | 1)");
     }
     void M18_question() { playLink(); }
