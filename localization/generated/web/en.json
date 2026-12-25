@@ -238,7 +238,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Check the timer below. Start is not available right now."
+        "text": "Check the Timer page. Start is not available right now."
       }
     },
     "guided.done": {
@@ -371,7 +371,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Console steps are unavailable. Check provider status below."
+        "text": "Console steps are unavailable. Check the Connections page."
       }
     },
     "guided.no_timer": {
@@ -511,7 +511,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Review the open steps. When you are ready, choose Start in the timer below."
+        "text": "Review the open steps. When you are ready, choose Start on the Timer page."
       }
     },
     "guided.started": {
@@ -1100,6 +1100,69 @@
       "plural": null,
       "forms": {
         "text": "Setup not possible: check the code, or issue a new one on the server console."
+      }
+    },
+    "page.attention": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Needs attention"
+      }
+    },
+    "page.connections": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Connections"
+      }
+    },
+    "page.links": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Overlay links"
+      }
+    },
+    "page.menu": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Pages"
+      }
+    },
+    "page.open_setup": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Open setup"
+      }
+    },
+    "page.server": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Server"
+      }
+    },
+    "page.setup_open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The guided setup is still open."
+      }
+    },
+    "page.time_unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time unknown"
+      }
+    },
+    "page.timer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer"
       }
     },
     "provider.absent": {

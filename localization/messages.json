@@ -340,8 +340,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Check the timer below. Start is not available right now."},
-        "de": {"text": "Prüfen Sie unten den Timer. Start ist momentan nicht verfügbar."}
+        "en": {"text": "Check the Timer page. Start is not available right now."},
+        "de": {"text": "Prüfen Sie die Seite „Timer“. Start ist momentan nicht verfügbar."}
       }
     },
     {
@@ -530,8 +530,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Console steps are unavailable. Check provider status below."},
-        "de": {"text": "Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie unten den Anbieterstatus."}
+        "en": {"text": "Console steps are unavailable. Check the Connections page."},
+        "de": {"text": "Die Konsolenanleitung ist nicht verfügbar. Prüfen Sie die Seite „Verbindungen“."}
       }
     },
     {
@@ -730,8 +730,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Review the open steps. When you are ready, choose Start in the timer below."},
-        "de": {"text": "Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie unten beim Timer „Start“."}
+        "en": {"text": "Review the open steps. When you are ready, choose Start on the Timer page."},
+        "de": {"text": "Prüfen Sie die offenen Schritte. Wenn Sie bereit sind, wählen Sie auf der Seite „Timer“ die Schaltfläche „Starten“."}
       }
     },
     {
@@ -1572,6 +1572,96 @@
       "translations": {
         "en": {"text": "Setup not possible: check the code, or issue a new one on the server console."},
         "de": {"text": "Einrichtung nicht möglich: Code prüfen oder an der Serverkonsole einen neuen ausgeben."}
+      }
+    },
+    {
+      "id": "page.attention",
+      "description": "Mark in the menu for screen readers: a service on the page Connections needs the owner.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Needs attention"},
+        "de": {"text": "Braucht Aufmerksamkeit"}
+      }
+    },
+    {
+      "id": "page.connections",
+      "description": "Page in the menu.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Connections"},
+        "de": {"text": "Verbindungen"}
+      }
+    },
+    {
+      "id": "page.links",
+      "description": "Page in the menu, with the links for OBS.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Overlay links"},
+        "de": {"text": "Overlay-Links"}
+      }
+    },
+    {
+      "id": "page.menu",
+      "description": "Name of the menu for screen readers.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Pages"},
+        "de": {"text": "Seiten"}
+      }
+    },
+    {
+      "id": "page.open_setup",
+      "description": "Button beside page.setup_open; opens the page Server.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Open setup"},
+        "de": {"text": "Einrichtung öffnen"}
+      }
+    },
+    {
+      "id": "page.server",
+      "description": "Page in the menu, with the address, the sign-in and the guided setup.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Server"},
+        "de": {"text": "Server"}
+      }
+    },
+    {
+      "id": "page.setup_open",
+      "description": "Line on the page Timer until the first Start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The guided setup is still open."},
+        "de": {"text": "Die geführte Einrichtung ist noch offen."}
+      }
+    },
+    {
+      "id": "page.time_unknown",
+      "description": "In the menu in place of the time left.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time unknown"},
+        "de": {"text": "Zeit unbekannt"}
+      }
+    },
+    {
+      "id": "page.timer",
+      "description": "Page in the menu.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer"},
+        "de": {"text": "Timer"}
       }
     },
     {

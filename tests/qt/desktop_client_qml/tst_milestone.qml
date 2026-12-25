@@ -30,6 +30,7 @@ TestCase {
         compare(milestoneScenario.reads(), 0)
         verify(milestoneScenario.signIn())
         verify(findChild(root, "timerPanel").visible)
+        findChild(root, "menuMilestones").clicked()
         panel = findChild(root, "milestonePanel")
         verify(!!panel && panel.visible, "Signed-in milestone panel")
         compare(milestoneScenario.reads(), 1)

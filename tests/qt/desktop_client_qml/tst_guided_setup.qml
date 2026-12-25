@@ -52,14 +52,26 @@ TestCase {
         return words[index + 1]
     }
 
+    function signIn() {
+        verify(milestoneScenario.signIn())
+        click("menuServer")
+    }
+
+    // The texts of all pages together; afterwards Server is open.
+    function everywhere() {
+        return ["menuTimer", "menuConnections", "menuServer"].filter(name => item(name).visible)
+            .reduce((found, name) => { click(name); return found.concat(texts(win.contentItem)) }, [])
+    }
+
     function open(status = true, trial = true, panels = false) {
         win = milestoneScenario.openGuide(status, trial, panels)
         verify(!!win && win.visible)
         win.width = win.minimumWidth
+        win.height = win.minimumHeight
         verify(milestoneScenario.languageModel().setLanguage("en"))
         panel = item("guidedSetup")
         compare(texts(panel), [])
-        verify(milestoneScenario.signIn())
+        signIn()
         if (status)
             compare(texts(panel), [checking])
     }
@@ -110,40 +122,46 @@ TestCase {
         }
         compare(before[before.indexOf("Full simulation") + 1], "Not available yet")
         verify(before.includes("No limit") && before.includes("Hide setup"))
-        verify(before.includes("Console steps are unavailable. Check provider status below."))
+        verify(before.includes("Console steps are unavailable. Check the Connections page."))
         verify(!before.includes("Show console steps"))
         verify(before.includes("No blockers reported. The server checks again when you start."))
-        verify(before.includes("Check the timer below. Start is not available right now."))
+        verify(before.includes("Check the Timer page. Start is not available right now."))
         verify(milestoneScenario.answerProviders(true))
         tryVerify(() => texts(panel).includes("Show console steps"))
         click("setupToggle")
         answer(2)
+        click("menuTimer")
         const start = item("timerStart")
         const live = texts(item("timerPanel"))
         compare(live.slice(live.indexOf(start.text) - 3, live.indexOf(start.text)),
                 ["Start blockers", deadline, permission])
-        compare(texts(win.contentItem).filter(s => s === deadline).length, 1)
+        compare(everywhere().filter(s => s === deadline).length, 1)
         tryVerify(() => texts(panel).includes(unavailable))
-        verify(!texts(win.contentItem).includes(permission))
+        verify(!everywhere().includes(permission))
         answer(503)
         verify(texts(panel).includes("Show setup") && texts(panel).includes(unavailable))
         answer(2)
-        verify(texts(panel).includes("Show setup") && texts(item("timerPanel")).includes(deadline))
+        verify(texts(panel).includes("Show setup"))
+        click("menuTimer")
+        verify(texts(item("timerPanel")).includes(deadline))
+        click("menuServer")
         click("setupToggle")
         click("consoleJump")
         const guide = item("consoleGuide")
         tryVerify(() => Math.abs(guide.mapToItem(win.contentItem, 0, 0).y - 20) < 2)
-        const all = texts(win.contentItem).join("\n")
+        const all = everywhere().join("\n")
         compare(all.split("Before you begin").length, 2)
         verify(all.includes("Twitch 1.") && all.includes("StreamElements 1."))
         milestoneScenario.loseServer()
         compare(texts(panel), [])
+        click("menuConnections")
         verify(guide.visible)
         verify(milestoneScenario.reconnectGuide(false))
         answer(2)
-        verify(!item("timerPanel").visible)
+        verify(!item("menuTimer").visible)
+        click("menuServer")
         compare(texts(item("setupBlockers")), ["Start blockers", deadline, permission])
-        compare(texts(win.contentItem).filter(s => s === permission).length, 1)
+        compare(everywhere().filter(s => s === permission).length, 1)
         verify(texts(panel).includes("Hide setup"))
     }
 
@@ -196,7 +214,7 @@ TestCase {
         click("setupToggle")
         answer(401)
         compare(texts(panel), [])
-        verify(milestoneScenario.signIn())
+        signIn()
         compare(texts(panel), [checking])
         answer(1)
         compare(texts(panel), [started, "Show setup"])
@@ -213,7 +231,8 @@ TestCase {
         answer(1)
         verify(texts(panel).includes("Hide setup") && !texts(panel).includes(scoreChange))
         milestoneScenario.loseServer()
-        verify(milestoneScenario.reconnectGuide(true) && milestoneScenario.signIn())
+        verify(milestoneScenario.reconnectGuide(true))
+        signIn()
         compare(texts(panel), [checking])
         answer(1)
         compare(texts(panel), [started, "Show setup"])

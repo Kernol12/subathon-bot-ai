@@ -42,10 +42,19 @@ A slow or interrupted read leaves the last good sample visible for up to three
 seconds from receipt. Denial or an invalid response clears it immediately. A 401
 ends the shared session. Editing and actions remain unavailable.
 
+The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
+Milestones, Connections, Overlay links and Server; the first, second and fourth only if the server
+offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
+Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded
+and go on reading. The menu shows the dial's time and state on every page but Timer, and "Time
+unknown" without a current read. A red mark at Connections means that a service is disconnected or
+needs its setup. While the connection is lost, every page says so at the top.
+
 DESKTOP links for OBS (#1654): when the server advertises `api.overlay-links.v1`, the owner
 makes, replaces and revokes the timer and progress bar links. The program never repeats a
 command; after a lost or unusable answer it reads the state and says what that proves. A new
-link is held only in memory, covered until Show, and wiped on Close, at the end of the session,
-on a lost connection and when it is no longer current. Not wiped are Qt's network and TLS
-buffers, the copies made by Show and Copy (QML, JavaScript, text field, accessibility), a
-marked text's selection, the clipboard and its history, swap and crash files.
+link is held only in memory, covered until Show and again when the page changes, and wiped on
+Close, at the end of the session, on a lost connection and when it is no longer current. Not
+wiped are Qt's network and TLS buffers, the copies made by Show and Copy (QML, JavaScript, text
+field, accessibility), a marked text's selection, the clipboard and its history, swap and crash
+files.

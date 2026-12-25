@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1654: the card with the links for OBS in the shipped window. Rows U01-U04 are the examples
+// #1654, #1663: the card with the links for OBS in the shipped window. Rows U01-U04 are the examples
 // table of the pull request. Every server answer is scripted and every link synthetic.
 import QtQuick
 import QtQuick.Controls.Basic
@@ -26,12 +26,15 @@ TestCase {
         now = ""
         win = orbit.openLinks(capabilities)
         verify(!!win && win.visible)
+        resize(940, 600)
         choose("en", false)
         win.requestActivate()
         tryVerify(() => win.active)
         verify(orbit.signIn() && orbit.answerProviders(true))
         now = link
         settle()
+        if (capabilities.includes("api.overlay-links.v1"))
+            press("menuLinks")
     }
 
     function settle() {
@@ -91,10 +94,16 @@ TestCase {
     // U01. The card stands after the provider card and offers only what fits the state.
     function test_U01_card() {
         enter("none")
-        const card = shown("overlayPanel").parent.parent, provider = shown("providerPanel").parent.parent
+        press("menuConnections")
+        const provider = shown("providerPanel").parent.parent
+        press("menuLinks")
+        const card = shown("overlayPanel").parent.parent
         const cards = Array.from(card.parent.children)
         compare(cards.indexOf(card), cards.indexOf(provider) + 1)
         compare([card.x, card.width], [provider.x, provider.width])
+        resize(1300, 600)
+        verify(card.width <= 942, "1300: at most 941")
+        resize(940, 600)
         verify(says("Links for OBS", "Timer link", "No link yet", "Make link", "Progress bar link", "Active", "Last change"))
         compare(buttons(), progressButtons.concat("timer-make"))
         compare(["timer-make", "progress-revoke"].map(name => orbit.describe(item(name))), ["Timer link", "Progress bar link"])
@@ -127,7 +136,7 @@ TestCase {
         cleanup()
         enter("", served.slice(0, 2))
         shown("providerPanel")
-        verify(hidden("overlayPanel"))
+        verify(hidden("overlayPanel", "menuLinks"))
     }
 
     // U02. By keyboard alone: the new link is covered, shown and copied only on request, then gone.
@@ -143,6 +152,7 @@ TestCase {
                     "A copied link may remain in clipboard history."))
         press("timer-show")
         compare([field.text, item("timer-show").text], [link, "Hide"])
+        verify(field.positionToRectangle(0).x >= -1, "the start of the link is in the field")
         verify(orbit.linkTraces().includes("timer-link"))
         press("timer-show")
         verify(covered())
@@ -225,7 +235,7 @@ TestCase {
         compare(buttons(), ["timer-cancel", "timer-close", "timer-confirm"])
     }
 
-    readonly property var sizes: [[540, 360], [1100, 650]]
+    readonly property var sizes: [[940, 600], [1100, 650]]
     function resize(width, height) {
         win.width = width
         win.height = height
@@ -304,17 +314,12 @@ TestCase {
         const held = progressButtons.concat("timer-close", "timer-copy", "timer-replace", "timer-revoke", "timer-show")
         const expected = {none: progressButtons.concat("timer-make"), covered: held, shown: held,
                           question: ["timer-cancel", "timer-confirm"]}[row.state]
-        for (const [width, height] of [[540, 360], [640, 600]]) {
-            win.width = width
-            win.height = height
-            wait(20)
-            compare(buttons(), expected)
-            for (const button of expected) {
-                item(button).forceActiveFocus(Qt.TabFocusReason)
-                settle()
-                verify(orbit.inView(item(button)), "out of view: " + button)
-                compare(orbit.problems(win.contentItem), "")
-            }
+        compare(buttons(), expected)
+        for (const button of expected) {
+            item(button).forceActiveFocus(Qt.TabFocusReason)
+            settle()
+            verify(orbit.inView(item(button)), "out of view: " + button)
+            compare(orbit.problems(win.contentItem), "")
         }
         win.reveal(item("overlayPanel"))
         settle()

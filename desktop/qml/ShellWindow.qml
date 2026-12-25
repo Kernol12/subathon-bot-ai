@@ -18,9 +18,13 @@ Window {
 
     readonly property bool dark: appearance !== null && appearance.dark
     readonly property color textColor: tones.ink
-    // Two columns, the timer beside the milestones, once both fit.
-    readonly property bool wide: scroll.availableWidth >= 920
     readonly property real pageWidth: Math.min(941, scroll.availableWidth)
+    // The pages of the menu: what the server offers, and always Connections and Server.
+    readonly property var pages: [timerView?.visible ? "timer" : "", milestoneView?.visible ? "milestones" : "",
+                                  "connections", overlayLinks?.offered ? "links" : "", "server"].filter(id => id)
+    // The page picked in this session; until then, or when it is gone, the first one is open.
+    property string picked: ""
+    readonly property string page: !access.signedIn ? "" : pages.includes(picked) ? picked : pages[0]
     readonly property string statusLabel: access.statusLabel
 
     OrbitTones { id: tones; dark: window.dark }
@@ -55,15 +59,16 @@ Window {
             buttonText: tones.soft
         }
     }
-    width: 640
-    height: 600
-    minimumWidth: 540
-    minimumHeight: 360
+    width: 1080
+    height: 700
+    minimumWidth: 940
+    minimumHeight: 600
+
+    // Every page starts at its top.
+    onPageChanged: scroll.contentItem.contentY = 0
 
     // The Tab stop with the focus; it keeps its place while the whole window is inactive.
     property Item stop: null
-    // From pressing Start until the setup above the timer has folded.
-    property bool starting: false
     // The layout as last drawn: its extent, where the Tab stop stood and whether one could see it.
     property var drawn: ({})
     // While a press or a release is being delivered; only then does a pointer move the focus.
@@ -92,8 +97,8 @@ Window {
 
     // Positions everything now; a Column otherwise waits for the next frame.
     function arrange() {
-        for (const part of [setup, setupCard, timer, milestones, milestoneCard, dashboard, providers, providerCard,
-                            links, linkCard, panels])
+        for (const part of [access, setup, setupCard, timer, milestones, milestoneCard, services, servicesCard,
+                            providers, providerCard, links, linkCard, panels])
             part.forceLayout()
     }
 
@@ -110,16 +115,12 @@ Window {
     }
 
     // Every layout is finished once a frame is about to be drawn. What it moved comes back into
-    // the window if it could be seen before: the Tab stop, and the timer after the first Start.
+    // the window if it could be seen before: the Tab stop.
     onAfterAnimating: {
         const now = survey()
         if (drawn.seen && drawn.item === now.item
                 && ["room", "top", "size"].some(part => drawn[part] !== now[part]))
             reveal(stop)
-        if (starting && !setup.open) {
-            starting = false
-            reveal(timer)
-        }
         drawn = survey()
     }
     Connections {
@@ -127,11 +128,8 @@ Window {
         // A new extent can shift the view too; only without one it is a person who scrolls.
         function onContentYChanged() {
             const now = window.survey()
-            if (now.extent !== window.drawn.extent || now.room !== window.drawn.room)
-                return
-            window.drawn = now
-            if (!window.inSight(timer))
-                window.starting = false
+            if (now.extent === window.drawn.extent && now.room === window.drawn.room)
+                window.drawn = now
         }
     }
 
@@ -187,14 +185,35 @@ Window {
             if (stop)
                 follow(stop)
         }
-        if (stop && !within(stop, timer))
-            starting = false
         drawn = survey()
+    }
+
+    // The focus of a menu entry or button that went away goes to the entry of the open page.
+    function passFocus() {
+        if (access.signedIn)
+            menu.focusEntry(page)
+    }
+
+    // Before sign-in there is no menu, and the choices at its foot stand at the top instead.
+    SideMenu {
+        id: menu
+        visible: access.signedIn
+        height: parent.height
+        page: window.page
+        offered: window.pages
+        timer: window.timerView
+        warn: tones.warn
+        attention: ["provider.twitch", "provider.streamelements"].some(provider =>
+            ["connection.status.disconnected", "provider.setup_required"].includes(window.connectionOf(provider)))
+        onChosen: page => window.picked = page
+        // Later, when the open page is settled too.
+        onAbandoned: Qt.callLater(window.passFocus)
     }
 
     ScrollView {
         id: scroll
         anchors.fill: parent
+        anchors.leftMargin: menu.visible ? menu.width : 0
         leftPadding: 20
         rightPadding: 20
         contentWidth: availableWidth
@@ -208,28 +227,34 @@ Window {
 
             Item {
                 id: header
-                readonly property bool wraps: brand.width + choices.width + 20 > width
+                visible: !access.signedIn
                 width: parent.width
-                height: wraps ? brand.height + choices.height + 8 : Math.max(brand.height, choices.height)
+                height: 42
                 Label {
                     id: brand
-                    height: 42
-                    verticalAlignment: Text.AlignVCenter
+                    anchors.verticalCenter: parent.verticalCenter
                     text: "Subathon"
                     font.pixelSize: 25
                     font.bold: true
                 }
-                Row {
+                Grid {
                     id: choices
-                    x: header.wraps ? 4 : header.width - width - 4
-                    y: header.wraps ? brand.height + 8 : (header.height - height) / 2
-                    spacing: 18
-                    AppearanceSelector { appearance: window.appearance }
+                    parent: access.signedIn ? menu.foot : header
+                    x: access.signedIn ? 0 : header.width - width - 4
+                    y: access.signedIn ? 0 : (header.height - height) / 2
+                    columns: access.signedIn ? 1 : 2
+                    columnSpacing: 18
+                    rowSpacing: 8
+                    AppearanceSelector {
+                        appearance: window.appearance
+                        room: access.signedIn ? menu.room : 0
+                    }
                     ComboBox {
                         id: languages
                         objectName: "languageChoice"
                         readonly property var codes: ["en", "de"]
                         visible: !!window.language
+                        width: access.signedIn ? menu.room : implicitWidth
                         height: 38
                         font.pixelSize: 14
                         Accessible.name: qsTrId("language.label")
@@ -265,9 +290,22 @@ Window {
                 height: access.signedIn ? 0
                     : Math.max(0, (scroll.availableHeight - 40 - header.height - access.height) / 2 - 2 * panels.spacing)
             }
+            Label {
+                objectName: "pageTitle"
+                visible: access.signedIn
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: menu.title
+                font.pixelSize: 20
+                font.bold: true
+            }
             LoginView {
                 id: access
-                width: parent.width
+                visible: whole || !connected
+                width: signedIn ? window.pageWidth : parent.width
+                anchors.horizontalCenter: parent.horizontalCenter
+                whole: !signedIn || window.page === "server"
+                onSignedInChanged: window.picked = ""
                 application: window.desktop
                 connection: window.connection
                 login: window.login
@@ -277,7 +315,7 @@ Window {
             }
             OrbitCard {
                 id: setupCard
-                visible: access.signedIn && setup.offered
+                visible: window.page === "server" && setup.offered
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 side: 24
@@ -286,11 +324,12 @@ Window {
                     id: setup
                     width: parent.width
                     model: window.guidedSetup
-                    timerVisible: timer.visible
+                    timerVisible: !!window.timerView?.visible
                     canStart: !!window.timerView?.canStart
                     providerFacts: providers.hasFacts
                     guide: providers.guide
                     onShowGuide: {
+                        window.picked = "connections"
                         guide.begin()
                         window.arrange()
                         const view = scroll.contentItem
@@ -299,11 +338,11 @@ Window {
                 }
                 Column {
                     objectName: "setupBlockers"
-                    visible: !timer.visible && setup.blockers.length > 0
+                    visible: !setup.timerVisible && setup.blockers.length > 0
                     width: parent.width
                     spacing: 8
                     Repeater {
-                        model: timer.visible ? [] : setup.blockers
+                        model: setup.timerVisible ? [] : setup.blockers
                         Label {
                             required property string modelData
                             required property int index
@@ -317,83 +356,115 @@ Window {
                     }
                 }
             }
-            Grid {
-                id: dashboard
-                visible: access.signedIn
+            // Until the first Start the timer's page leads to the setup.
+            OrbitCard {
+                visible: window.page === "timer" && setup.valid && !setup.started
+                width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
-                columns: window.wide && timer.visible && milestoneCard.visible ? 2 : 1
-                columnSpacing: 24
-                rowSpacing: 14
-                horizontalItemAlignment: Grid.AlignHCenter
-                TimerView {
-                    id: timer
-                    width: Math.min(500, window.pageWidth)
-                    // Small enough that the ring and its actions fit below the strips.
-                    dialSize: Math.max(window.wide ? 300 : 240, Math.min(460, window.height - 350))
-                    dark: window.dark
-                    warn: tones.warn
-                    blockerIds: visible ? setup.blockers : []
-                    model: window.timerView
-                    onStarting: window.starting = setup.open && !setup.started
-                }
-                OrbitCard {
-                    id: milestoneCard
-                    visible: milestones.offered || providers.hasFacts
-                    width: window.wide ? window.pageWidth - 524 : window.pageWidth
-                    side: window.wide ? 36 : 24
-                    rim: 28
-                    MilestoneView {
-                        id: milestones
-                        width: parent.width
-                        track: tones.track
-                        model: window.milestoneView
+                slim: true
+                Row {
+                    width: parent.width
+                    spacing: 14
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: parent.width - openSetup.width - parent.spacing
+                        wrapMode: Text.Wrap
+                        text: qsTrId("page.setup_open")
+                        font.pixelSize: 16
                     }
-                    Rectangle {
-                        visible: milestones.offered && providers.hasFacts
-                        width: parent.width
-                        height: 1
-                        color: palette.midlight
-                    }
-                    Column {
-                        id: connections
-                        objectName: "connectionSummary"
-                        visible: providers.hasFacts
-                        width: parent.width
-                        spacing: 12
-                        Label {
-                            text: qsTrId("guided.services")
-                            font.pixelSize: 13
-                            font.weight: Font.DemiBold
-                            color: palette.placeholderText
+                    OrbitButton {
+                        id: openSetup
+                        objectName: "openSetup"
+                        compact: true
+                        primary: false
+                        text: qsTrId("page.open_setup")
+                        // As in the menu. Its `focus` counts only while the scroll view has the focus.
+                        enabled: visible
+                        onVisibleChanged: {
+                            if (!visible && focus) {
+                                focus = false
+                                if (scroll.focus)
+                                    Qt.callLater(window.passFocus)
+                            }
                         }
-                        Repeater {
-                            model: ["provider.twitch", "provider.streamelements"]
-                            Row {
-                                id: service
-                                required property string modelData
-                                readonly property string health: window.connectionOf(modelData)
-                                spacing: 10
-                                Label {
-                                    width: connections.width * 0.45
-                                    text: qsTrId(service.modelData)
-                                    font.pixelSize: 16
-                                }
-                                Rectangle {
-                                    y: 7
-                                    width: 8
-                                    height: 8
-                                    radius: 4
-                                    color: reading.color
-                                }
-                                Label {
-                                    id: reading
-                                    width: connections.width * 0.55 - 28
-                                    wrapMode: Text.Wrap
-                                    text: service.health ? qsTrId(service.health) : ""
-                                    font.pixelSize: 16
-                                    color: service.health === "connection.status.connected" ? palette.link
-                                                                                            : palette.windowText
-                                }
+                        onClicked: {
+                            window.picked = "server"
+                            menu.focusEntry("server")
+                        }
+                    }
+                }
+            }
+            TimerView {
+                id: timer
+                visible: window.page === "timer"
+                width: Math.min(500, window.pageWidth)
+                anchors.horizontalCenter: parent.horizontalCenter
+                // Small enough that the ring and its actions fit into the smallest window.
+                dialSize: Math.max(300, Math.min(460, window.height - 350))
+                dark: window.dark
+                warn: tones.warn
+                blockerIds: setup.blockers
+                model: window.timerView
+            }
+            OrbitCard {
+                id: milestoneCard
+                visible: window.page === "milestones"
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                side: 24
+                rim: 28
+                MilestoneView {
+                    id: milestones
+                    width: parent.width
+                    track: tones.track
+                    model: window.milestoneView
+                }
+            }
+            OrbitCard {
+                id: servicesCard
+                visible: window.page === "connections" && providers.hasFacts
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                side: 24
+                rim: 28
+                Column {
+                    id: services
+                    objectName: "connectionSummary"
+                    width: parent.width
+                    spacing: 12
+                    Label {
+                        text: qsTrId("guided.services")
+                        font.pixelSize: 13
+                        font.weight: Font.DemiBold
+                        color: palette.placeholderText
+                    }
+                    Repeater {
+                        model: ["provider.twitch", "provider.streamelements"]
+                        Row {
+                            id: service
+                            required property string modelData
+                            readonly property string health: window.connectionOf(modelData)
+                            spacing: 10
+                            Label {
+                                width: services.width * 0.45
+                                text: qsTrId(service.modelData)
+                                font.pixelSize: 16
+                            }
+                            Rectangle {
+                                y: 7
+                                width: 8
+                                height: 8
+                                radius: 4
+                                color: reading.color
+                            }
+                            Label {
+                                id: reading
+                                width: services.width * 0.55 - 28
+                                wrapMode: Text.Wrap
+                                text: service.health ? qsTrId(service.health) : ""
+                                font.pixelSize: 16
+                                color: service.health === "connection.status.connected" ? palette.link
+                                                                                        : palette.windowText
                             }
                         }
                     }
@@ -401,7 +472,7 @@ Window {
             }
             OrbitCard {
                 id: providerCard
-                visible: access.signedIn && providers.offered
+                visible: window.page === "connections" && providers.offered
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 side: 24
@@ -414,7 +485,7 @@ Window {
             }
             OrbitCard {
                 id: linkCard
-                visible: access.signedIn && links.offered
+                visible: window.page === "links"
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 side: 24
