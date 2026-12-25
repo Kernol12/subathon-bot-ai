@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "setup_trial.hpp"
 #include "public_reply.hpp"
+#include <QByteArray>
 #include <algorithm>
+#include <functional>
 
 namespace subathon::server::program::setup {
 namespace {
@@ -14,10 +16,13 @@ Reply ok(std::string body) {
         200, {public_reply::no_store, public_reply::json, public_reply::nosniff}, std::move(body)};
 }
 
-Reply refusal(const char *reason) {
-    return ok(std::string{R"({"simulated":true,"disposition":"not_simulated","reason":")"} +
-              reason + R"("})");
-}
+constexpr auto not_covered =
+    R"(,"not_covered":["other_events","live_state","permissions","milestones","providers"]})";
+
+// The reply for a run (null: the rules were refused before it) with a reason and no number, or
+// without a reason and with the five members of its totals.
+using View = std::function<Reply(const sim::SimulationResult *run, const char *reason,
+                                 const std::string &totals)>;
 
 bool map_targets(RuleConfigurationInput &copy, const ServerFileConfiguration &file) {
     for (auto &rule : copy.rules) {
@@ -86,7 +91,8 @@ sim::Scenario cheer(const ServerFileTimer &timer, const RuleConfiguration &rules
     return {"trial", 1, sim::Hypothetical{"capture", std::move(input)}};
 }
 
-Reply project(const sim::SimulationResult &run, std::uint32_t bits, std::int64_t initial) {
+Reply project(const sim::SimulationResult &run, std::int64_t initial, const View &view) {
+    const auto refusal = [&](const char *reason) { return view(&run, reason, {}); };
     if (run.completion == sim::Completion::resource_hold)
         return refusal("limit_reached");
     if (run.trace.size() != 1)
@@ -118,35 +124,119 @@ Reply project(const sim::SimulationResult &run, std::uint32_t bits, std::int64_t
             limited |= time->cap_loss_ms > 0;
     }
     const auto after = run.final_state.timer.main_remaining_ms;
-    std::string body = R"({"simulated":true,"bits":")" + std::to_string(bits);
-    body += R"(","matched_rules":")" + std::to_string(turn.selection->selected.size());
+    std::string body = R"("matched_rules":")" + std::to_string(turn.selection->selected.size());
     body += R"(","main_delta_ms":")" + std::to_string(after - initial);
     body += R"(","main_after_ms":")" + std::to_string(after);
     body +=
         R"(","score_delta_micro_points":")" + std::to_string(run.final_state.score_micro_points);
     body += R"(","limited":)";
     body += limited ? "true" : "false";
-    body +=
-        R"(,"not_covered":["other_events","live_state","permissions","milestones","providers"]})";
-    return ok(std::move(body));
+    return view(&run, nullptr, body);
 }
-} // namespace
 
-api_negotiation::Reply trial(const ServerFileConfiguration &file, std::uint32_t bits,
-                             const rule_simulator::Limits &limits) {
+Reply simulate(const ServerFileConfiguration &file, std::uint32_t bits, const sim::Limits &limits,
+               const View &view) {
+    const auto refusal = [&](const char *reason) { return view(nullptr, reason, {}); };
     auto failure = public_reply::failure(503, "unavailable");
     try {
         auto copy = file.rules.data();
         if (!map_targets(copy, file))
             return refusal("unsupported_rule");
         auto scenario = cheer(file.timer, validate_rule_configuration(copy), bits);
-        return project(rule_simulator::inspect_simulation(scenario, limits), bits,
-                       file.timer.initial_main_ms);
+        return project(rule_simulator::inspect_simulation(scenario, limits),
+                       file.timer.initial_main_ms, view);
     } catch (const RuleDefinitionFailure &error) {
         return refusal(error.code() == RuleDefinitionError::resource_limit ? "limit_reached"
                                                                            : "unsupported_rule");
-    } catch (const std::bad_alloc &) {
+    } catch (...) {
         return failure;
     }
+}
+
+std::string opaque(const std::string &ref) {
+    return '"' + QByteArray::fromStdString(ref).toHex().toStdString() + '"';
+}
+
+// The core function that books the score rounds it here too.
+std::int64_t units(const PermissionRational &exact) {
+    using boost::multiprecision::cpp_int;
+    return round_effect_units(Exact{cpp_int{exact.numerator}, cpp_int{exact.denominator}});
+}
+
+// An accepted action of a run without a reason.
+std::string encode(const sim::ActionTrace &action) {
+    const auto &change = std::get<RuleEffectObservation>(*action.accepted).change;
+    const auto *time = std::get_if<RuleTimeObservation>(&change);
+    const auto *points = time ? nullptr : &std::get<RuleQuantityObservation>(change);
+    return R"({"action_ref":)" + opaque(action.intent.key.action_ref) + R"(,"unit":")" +
+           (time ? "milliseconds" : "micro_points") + R"(","requested":")" +
+           std::to_string(time ? time->requested_ms : units(points->requested)) +
+           R"(","applied":")" +
+           std::to_string(time ? time->main_change_ms : units(points->actual)) + R"(","limited":)" +
+           (time && time->cap_loss_ms > 0 ? "true}" : "false}");
+}
+
+// `rules` and `priority_ties` (http-api-setup-rules-v1.md §5), both in the order of the file.
+std::string encode(const std::vector<RuleDefinition> &rules, const sim::TurnTrace &turn,
+                   bool effects) {
+    // In the order of RuleSelectionDisposition.
+    constexpr const char *names[]{"selected",          "disabled", "condition_no_match",
+                                  "condition_unknown", "excluded", "exclusive_group"};
+    const auto &selection = turn.selection->selection;
+    std::string out = "[";
+    for (std::size_t i = 0; i < rules.size(); ++i) {
+        const auto &rule = rules[i];
+        const auto &[decision, blocker] = selection.decisions[i];
+        out += (i ? R"(,{"rule_ref":)" : R"({"rule_ref":)") + opaque(rule.rule_ref) +
+               R"(,"decision":")" + names[std::size_t(decision)] + R"(","blocked_by":)" +
+               (blocker ? opaque(rules[*blocker].rule_ref) : "null") + R"(,"actions":[)";
+        const bool shown = effects && decision == RuleSelectionDisposition::selected;
+        for (std::size_t j = 0; shown && j < rule.actions.size(); ++j) {
+            // The trace has the actions by rank, so each is found by its key.
+            const auto &action = rule.actions[j];
+            const RuleActionKey key{rule.rule_ref, rule.version_ref, action.action_ref,
+                                    action.version_ref, j};
+            const auto trace = std::ranges::find_if(
+                turn.actions, [&](const auto &row) { return row.intent.key == key; });
+            out += (j ? "," : "") + encode(*trace);
+        }
+        out += "]}";
+    }
+    out += R"(],"priority_ties":[)";
+    for (const auto &tie : selection.priority_ties) {
+        out += out.back() == '[' ? "[" : ",[";
+        for (const auto rule : tie.rule_indices)
+            out += (out.back() == '[' ? "" : ",") + opaque(rules[rule].rule_ref);
+        out += ']';
+    }
+    return out + ']';
+}
+} // namespace
+
+api_negotiation::Reply trial(const ServerFileConfiguration &file, std::uint32_t bits,
+                             const rule_simulator::Limits &limits) {
+    return simulate(file, bits, limits, [&](auto, const char *reason, const auto &totals) {
+        if (reason)
+            return ok(R"({"simulated":true,"disposition":"not_simulated","reason":")" +
+                      std::string(reason) + R"("})");
+        return ok(R"({"simulated":true,"bits":")" + std::to_string(bits) + R"(",)" + totals +
+                  not_covered);
+    });
+}
+
+api_negotiation::Reply try_rules(const ServerFileConfiguration &file, std::uint32_t bits,
+                                 const rule_simulator::Limits &limits) {
+    return simulate(file, bits, limits, [&](auto run, const char *reason, const auto &totals) {
+        const bool selected = run && !run->trace.empty() && run->trace.front().selection;
+        auto body = R"({"simulated":true,"bits":")" + std::to_string(bits) +
+                    R"(","configuration_ref":)" + opaque(file.configuration_ref) + R"(,"reason":)" +
+                    (reason ? '"' + std::string(reason) + '"' : "null") + R"(,"totals":)" +
+                    (reason ? "null" : '{' + totals + '}') + R"(,"rules":)" +
+                    (selected ? encode(file.rules.data().rules, run->trace.front(), !reason)
+                              : R"(null,"priority_ties":[])") +
+                    not_covered;
+        return body.size() > maximum_body_bytes ? public_reply::failure(503, "unavailable")
+                                                : ok(std::move(body));
+    });
 }
 } // namespace subathon::server::program::setup

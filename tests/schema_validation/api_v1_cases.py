@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 22,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 22 to 23,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 2, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
 http-api-setup-time-v1 revision 2,
-http-api-setup-rules-v1 revision 1,
+http-api-setup-rules-v1 revision 1 to 2 (#1730),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 3,
@@ -54,6 +54,15 @@ _TRIAL = {"simulated": True, "bits": "1", "matched_rules": "0", "main_delta_ms":
           "main_after_ms": "1", "score_delta_micro_points": "0", "limited": False,
           "not_covered": ["other_events", "live_state", "permissions", "milestones", "providers"]}
 _REFUSED = {"simulated": True, "disposition": "not_simulated", "reason": "missing_fact"}
+_TRIED_ACTION = {"action_ref": "61", "unit": "milliseconds", "requested": "5", "applied": "-9223372036854775808",
+                 "limited": True}
+_RAN = {"rule_ref": "72", "decision": "selected", "blocked_by": None, "actions": [_TRIED_ACTION]}
+_OFF = {"rule_ref": "73", "decision": "disabled", "blocked_by": None, "actions": []}
+_TOTALS = {key: _TRIAL[key] for key in ("matched_rules", "main_delta_ms", "main_after_ms",
+                                        "score_delta_micro_points", "limited")}
+_TRY = {"simulated": True, "bits": "1000000", "configuration_ref": "52", "reason": None, "totals": _TOTALS,
+        "rules": [_RAN, _OFF], "priority_ties": [["72", "73"]], "not_covered": _TRIAL["not_covered"]}
+_TRY_REFUSED = {**_TRY, "reason": "missing_fact", "totals": None, "rules": [{**_RAN, "actions": []}, _OFF]}
 _LINK_COMMAND = {"overlay": "timer", "operation_id": "01", "expected_revision": "0"}
 _LINK = {"overlay": "timer", "generation": "1",
          "link": "https://timer.example/overlay/timer#credential=ov1." + "0" * 64}
@@ -410,6 +419,36 @@ API_V1_CASES = (
     *((f"rules.missing_{name}", "SetupRules",
        {key: value for key, value in _RULES.items() if key != name}, False) for name in _RULES),
     ("rules.extra", "SetupRules", {**_RULES, "revision": "0"}, False),
+    ("try.numbers", "SetupRulesTry", _TRY, True),
+    ("try.reason", "SetupRulesTry", _TRY_REFUSED, True),
+    ("try.no_selection", "SetupRulesTry", {**_TRY_REFUSED, "rules": None, "priority_ties": []}, True),
+    *((f"try.blocked_{decision}", "SetupRulesTry",
+       {**_TRY, "rules": [{**_OFF, "decision": decision, "blocked_by": "72"}]}, True)
+      for decision in ("excluded", "exclusive_group")),
+    *((f"try.missing_{name}", "SetupRulesTry",
+       {key: value for key, value in _TRY.items() if key != name}, False) for name in _TRY),
+    ("try.extra", "SetupRulesTry", {**_TRY, "disposition": "not_simulated"}, False),
+    *((f"try.{name}_{index}", "SetupRulesTry", {**_TRY, name: value}, False) for index, (name, value) in enumerate((
+        ("simulated", False), ("bits", "0"), ("bits", 100), ("configuration_ref", ""), ("reason", "other"),
+        ("reason", "missing_fact"), ("totals", None), ("totals", {**_TOTALS, "main_delta_ms": 0}),
+        ("totals", {"limited": False}), ("rules", None), ("priority_ties", [["72"]]),
+        ("priority_ties", [["72", ""]]), ("not_covered", [])))),
+    ("try.reason_totals", "SetupRulesTry", {**_TRY_REFUSED, "totals": _TOTALS}, False),
+    ("try.reason_action", "SetupRulesTry", {**_TRY_REFUSED, "rules": [_RAN]}, False),
+    ("try.no_selection_tie", "SetupRulesTry", {**_TRY_REFUSED, "rules": None}, False),
+    *((f"try.rule_missing_{name}", "SetupRulesTry",
+       {**_TRY, "rules": [{key: value for key, value in _RAN.items() if key != name}]}, False) for name in _RAN),
+    *((f"try.rule_{index}", "SetupRulesTry", {**_TRY, "rules": [{**rule, **change}]}, False)
+      for index, (rule, change) in enumerate((
+          (_RAN, {"rule_ref": ""}), (_RAN, {"decision": "other"}), (_RAN, {"blocked_by": "73"}), (_RAN, {"name": "n"}),
+          (_OFF, {"decision": "excluded"}), (_OFF, {"decision": "exclusive_group"}), (_OFF, {"blocked_by": "72"}),
+          (_OFF, {"actions": [_TRIED_ACTION]})))),
+    *((f"try.action_missing_{name}", "SetupRulesTry", {**_TRY, "rules": [{**_RAN, "actions": [
+        {key: value for key, value in _TRIED_ACTION.items() if key != name}]}]}, False) for name in _TRIED_ACTION),
+    *((f"try.action_{name}", "SetupRulesTry",
+       {**_TRY, "rules": [{**_RAN, "actions": [{**_TRIED_ACTION, name: value}]}]}, False) for name, value in (
+        ("action_ref", ""), ("unit", "whole_count"), ("requested", 5), ("applied", "9223372036854775808"),
+        ("limited", None), ("fixed", "5"))),
     ("rule.smallest", "SetupRule", _RULE, True),
     ("rule.full", "SetupRule",
      {**_RULE, "enabled": True, "priority": "-9223372036854775808", "exclusive_group_ref": "67",

@@ -831,13 +831,15 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         const setup_time::Routes time_routes{setup_time_index, link_routes.revoke + 1};
         composition.posts.push_back(
             {std::string(setup_time::save_target), false, setup_time::check_body});
+        const setup_rules::Routes rules_routes{setup_rules_index, time_routes.save + 1};
+        composition.posts.push_back({std::string(setup_rules::try_target), false, check_trial});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
 
         session_access::Composition access;
         access.registry = d.edge->registry;
         access.facts = d.edge->facts;
-        access.publish = [&i, logout_index, link_routes, time_routes](session_ingress::Binding &b,
-                                                                      const sp::Facts &f) {
+        access.publish = [&i, logout_index, link_routes, time_routes,
+                          rules_routes](session_ingress::Binding &b, const sp::Facts &f) {
             const sh::BindingIdentities ids{f.foundation, f.native_abi, f.forwarding_grammar};
             const auto pin =
                 sh::publish(*i.policy, &b, f, ids, {{ids.foundation}, {ids.abi}, {ids.grammar}},
@@ -847,7 +849,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             if (pin) {
                 i.timer->policy = i.policy.get();
                 i.timer->pin = pin;
-                i.timer->review_index = time_routes.save + 1;
+                i.timer->review_index = rules_routes.dry_run + 1;
                 i.timer->logout.emplace(logout_index,
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
@@ -879,12 +881,12 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                             program->publish(work, std::move(next));
                         },
                         utc_clock(i.grant_clock), current, owner});
-                i.timer->rules_route.emplace(setup_rules_index,
+                i.timer->rules_route.emplace(rules_routes,
                                              setup_rules::Ports{i.installation,
                                                                 [program = i.timer->program] {
                                                                     return program->configuration();
                                                                 },
-                                                                current, owner});
+                                                                current, owner, trial_body});
             }
             return pin;
         };
