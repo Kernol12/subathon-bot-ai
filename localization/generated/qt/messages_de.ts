@@ -238,9 +238,9 @@
       <translation>Keine Hindernisse gemeldet. Der Server prüft beim Start erneut.</translation>
     </message>
     <message id="guided.console">
-      <source>Set up in the server console</source>
+      <source>At least one service is configured</source>
       <extracomment>Guided setup, console.</extracomment>
-      <translation>In der Serverkonsole einrichten</translation>
+      <translation>Mindestens ein Dienst ist eingerichtet</translation>
     </message>
     <message id="guided.conversion">
       <source>Currency conversion is not available yet.</source>
@@ -333,9 +333,9 @@
       <translation>Zeit durch Höchstzeit begrenzt</translation>
     </message>
     <message id="guided.link">
-      <source>Use the server console to link Twitch and enter the StreamElements token.</source>
+      <source>Check Connections to link Twitch and enter the StreamElements token. Use the server console if the option is missing.</source>
       <extracomment>Guided setup, link.</extracomment>
-      <translation>Verknüpfen Sie Twitch in der Serverkonsole und geben Sie dort das StreamElements-Token ein.</translation>
+      <translation>Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen und das StreamElements-Token einzugeben. Fehlt die jeweilige Option, verwenden Sie die Serverkonsole.</translation>
     </message>
     <message id="guided.local">
       <source>The language selector changes this desktop only.</source>
@@ -1002,6 +1002,11 @@
       <extracomment>Desktop provider panel, console.</extracomment>
       <translation>Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole.</translation>
     </message>
+    <message id="provider.console_elements">
+      <source>Enter the StreamElements token in the server console.</source>
+      <extracomment>Desktop provider panel, console elements.</extracomment>
+      <translation>Geben Sie das StreamElements-Token in der Serverkonsole ein.</translation>
+    </message>
     <message id="provider.console_twitch">
       <source>Linking Twitch is unavailable here. Use the server console.</source>
       <extracomment>Desktop provider panel, console twitch.</extracomment>
@@ -1238,9 +1243,9 @@
       <translation>Befehle mit privater Eingabe warten still. Es gibt weder Aufforderung noch Anzeige, Zähler oder Bestätigung. Fügen Sie jeweils eine Zeile ohne abschließenden Zeilenumbruch ein. Drücken Sie pro Zeile einmal die Eingabetaste. Führen Sie jeden Befehl einzeln aus.</translation>
     </message>
     <message id="provider.guide.shared15.help">
-      <source>If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, the desktop, a message or a log.</source>
+      <source>If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, a message or a log. In the desktop app, use only the dedicated field.</source>
       <extracomment>Server console guide, shared15 help.</extracomment>
-      <translation>Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, die Desktop-App, Nachrichten oder Protokolle ein.</translation>
+      <translation>Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, Nachrichten oder Protokolle ein. Verwenden Sie in der Desktop-App nur das dafür vorgesehene Feld.</translation>
     </message>
     <message id="provider.guide.shared15.instruction">
       <source>15. Learn how to paste private values. Paste with right-click or Ctrl+Shift+V. Ctrl+V does not paste in most terminals. Copy with Ctrl+Shift+C.</source>
@@ -2018,6 +2023,11 @@
       <extracomment>The main countdown is running.</extracomment>
       <translation>Läuft</translation>
     </message>
+    <message id="twitch.account">
+      <source>The account differed from the linked account.</source>
+      <extracomment>Twitch link card, account.</extracomment>
+      <translation>Das Konto wich vom verknüpften Konto ab.</translation>
+    </message>
     <message id="twitch.again">
       <source>For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more.</source>
       <extracomment>Twitch application card, again.</extracomment>
@@ -2027,6 +2037,26 @@
       <source>The Twitch application was changed.</source>
       <extracomment>Twitch application card, application_changed.</extracomment>
       <translation>Die Twitch-Anwendung wurde geändert.</translation>
+    </message>
+    <message id="twitch.attempt">
+      <source>The address did not match an attempt in this session.</source>
+      <extracomment>Twitch link card, attempt.</extracomment>
+      <translation>Die Adresse passte zu keinem Versuch dieser Sitzung.</translation>
+    </message>
+    <message id="twitch.bot">
+      <source>The bot and channel need different accounts.</source>
+      <extracomment>Twitch link card, bot.</extracomment>
+      <translation>Bot und Kanal brauchen verschiedene Konten.</translation>
+    </message>
+    <message id="twitch.browser">
+      <source>Open in browser</source>
+      <extracomment>Twitch link card, browser.</extracomment>
+      <translation>Im Browser öffnen</translation>
+    </message>
+    <message id="twitch.browser_failed">
+      <source>Could not open the browser. You can copy the address.</source>
+      <extracomment>Twitch link card, browser failed.</extracomment>
+      <translation>Der Browser ließ sich nicht öffnen. Sie können die Adresse kopieren.</translation>
     </message>
     <message id="twitch.callback">
       <source>Return address</source>
@@ -2053,15 +2083,40 @@
       <extracomment>Twitch application card, checking.</extracomment>
       <translation>Anwendung wird geprüft…</translation>
     </message>
+    <message id="twitch.confirm">
+      <source>Allow replacement and start again</source>
+      <extracomment>Twitch link card, confirm.</extracomment>
+      <translation>Ersetzen erlauben und erneut beginnen</translation>
+    </message>
     <message id="twitch.conflict">
       <source>This entry was not saved. The server state may have changed. Check it and try again if needed.</source>
       <extracomment>Twitch application card, conflict.</extracomment>
       <translation>Diese Eingabe wurde nicht gespeichert. Der Serverstand kann sich geändert haben. Prüfen Sie ihn und wiederholen Sie die Eingabe bei Bedarf.</translation>
     </message>
+    <message id="twitch.earlier">
+      <source>A new attempt invalidates the previous address.</source>
+      <extracomment>Twitch link card, earlier.</extracomment>
+      <translation>Bei einem neuen Versuch wird die vorige Adresse ungültig.</translation>
+    </message>
     <message id="twitch.enter">
       <source>Enter application</source>
       <extracomment>Twitch application card, enter.</extracomment>
       <translation>Anwendung eingeben</translation>
+    </message>
+    <message id="twitch.expired">
+      <source>The link attempt expired.</source>
+      <extracomment>Twitch link card, expired.</extracomment>
+      <translation>Der Verknüpfungsversuch ist abgelaufen.</translation>
+    </message>
+    <message id="twitch.finish">
+      <source>Finish linking</source>
+      <extracomment>Twitch link card, finish.</extracomment>
+      <translation>Verknüpfung abschließen</translation>
+    </message>
+    <message id="twitch.help">
+      <source>Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private.</source>
+      <extracomment>Twitch link card, help.</extracomment>
+      <translation>Prüfen Sie Kanal und Anwendung bei Twitch. Fügen Sie dann hier die ganze Adresse ein, die der Browser zeigt, auch wenn die Seite nicht lädt. Halten Sie beide Adressen geheim.</translation>
     </message>
     <message id="twitch.hint">
       <source>In the Twitch developer console, register a confidential application with this exact return address. Enter its ID and secret here.</source>
@@ -2078,10 +2133,40 @@
       <extracomment>Twitch application card, invalid.</extracomment>
       <translation>Geben Sie Client-ID und Client-Geheimnis ein, jeweils höchstens 256 Zeichen. Es wurde nichts gesendet.</translation>
     </message>
+    <message id="twitch.invalid_address">
+      <source>Paste the full address including ? (up to 2,048 bytes). Only the server console can finish the link with a longer one. Nothing was sent.</source>
+      <extracomment>Twitch link card, invalid address.</extracomment>
+      <translation>Fügen Sie die ganze Adresse mit ? ein (bis 2.048 Byte). Mit einer längeren lässt sich die Verknüpfung nur in der Serverkonsole abschließen. Es wurde nichts gesendet.</translation>
+    </message>
     <message id="twitch.link_again">
       <source>Link the channel again.</source>
       <extracomment>Twitch application card, link_again.</extracomment>
       <translation>Verknüpfen Sie den Kanal erneut.</translation>
+    </message>
+    <message id="twitch.link_conflict">
+      <source>The request was not accepted. Check the current state.</source>
+      <extracomment>Twitch link card, link conflict.</extracomment>
+      <translation>Die Anfrage wurde nicht angenommen. Prüfen Sie den aktuellen Stand.</translation>
+    </message>
+    <message id="twitch.link_open">
+      <source>The current state does not show how your request ended.</source>
+      <extracomment>Twitch link card, link open.</extracomment>
+      <translation>Der aktuelle Stand zeigt nicht, wie Ihre Anfrage ausging.</translation>
+    </message>
+    <message id="twitch.link_refused">
+      <source>The server refused this request.</source>
+      <extracomment>Twitch link card, link refused.</extracomment>
+      <translation>Der Server hat diese Anfrage abgelehnt.</translation>
+    </message>
+    <message id="twitch.link_store">
+      <source>The result is uncertain. Check the link status.</source>
+      <extracomment>Twitch link card, link store.</extracomment>
+      <translation>Das Ergebnis ist ungewiss. Prüfen Sie den Stand der Verknüpfung.</translation>
+    </message>
+    <message id="twitch.link_unsure">
+      <source>The server did not confirm this request. Its outcome is still unclear.</source>
+      <extracomment>Twitch link card, link unsure.</extracomment>
+      <translation>Der Server hat diese Anfrage nicht bestätigt. Ihr Ergebnis ist noch unklar.</translation>
     </message>
     <message id="twitch.login">
       <source>Stored Twitch login</source>
@@ -2098,15 +2183,35 @@
       <extracomment>Twitch application card, open.</extracomment>
       <translation>Der angezeigte Stand sagt nicht, was aus Ihrer Eingabe wurde. Geben Sie sie im Zweifel erneut ein.</translation>
     </message>
+    <message id="twitch.other">
+      <source>This attempt is unavailable in this session. After signing out, start linking again.</source>
+      <extracomment>Twitch link card, other.</extracomment>
+      <translation>Dieser Versuch ist in dieser Sitzung nicht verfügbar. Beginnen Sie nach der Abmeldung erneut.</translation>
+    </message>
     <message id="twitch.pair">
       <source>Twitch did not confirm the client ID and the client secret. Check both and enter them again.</source>
       <extracomment>Twitch application card, pair.</extracomment>
       <translation>Twitch hat Client-ID und Client-Geheimnis nicht bestätigt. Prüfen Sie beide und geben Sie sie erneut ein.</translation>
     </message>
+    <message id="twitch.paste">
+      <source>Address that the browser shows after you approve</source>
+      <extracomment>Twitch link card, paste.</extracomment>
+      <translation>Adresse, die der Browser nach der Zustimmung zeigt</translation>
+    </message>
+    <message id="twitch.paste_action">
+      <source>Enter the address from the browser</source>
+      <extracomment>Twitch link card, paste action.</extracomment>
+      <translation>Adresse aus dem Browser eingeben</translation>
+    </message>
     <message id="twitch.protocol">
       <source>The server sent an invalid Twitch status.</source>
       <extracomment>Twitch application card, protocol.</extracomment>
       <translation>Der Server hat einen ungültigen Twitch-Stand gesendet.</translation>
+    </message>
+    <message id="twitch.provider">
+      <source>The result from Twitch could not be verified.</source>
+      <extracomment>Twitch link card, provider.</extracomment>
+      <translation>Das Ergebnis von Twitch ließ sich nicht prüfen.</translation>
     </message>
     <message id="twitch.ready">
       <source>A Twitch application is set up.</source>
@@ -2123,10 +2228,30 @@
       <extracomment>Twitch application card, rejected.</extracomment>
       <translation>Twitch hat diese Berechtigung nicht bestätigt.</translation>
     </message>
+    <message id="twitch.replace">
+      <source>Start again and allow the account you approve at Twitch to replace the linked broadcaster account?</source>
+      <extracomment>Twitch link card, replace.</extracomment>
+      <translation>Erneut beginnen und das verknüpfte Kanalkonto durch das Konto ersetzen lassen, dem Sie bei Twitch zustimmen?</translation>
+    </message>
+    <message id="twitch.restart">
+      <source>Start again</source>
+      <extracomment>Twitch link card, restart.</extracomment>
+      <translation>Erneut beginnen</translation>
+    </message>
     <message id="twitch.secret">
       <source>Client secret</source>
       <extracomment>Twitch application card, secret.</extracomment>
       <translation>Client-Geheimnis</translation>
+    </message>
+    <message id="twitch.stale">
+      <source>Check the application before starting again.</source>
+      <extracomment>Twitch link card, stale.</extracomment>
+      <translation>Prüfen Sie die Anwendung, bevor Sie erneut beginnen.</translation>
+    </message>
+    <message id="twitch.start">
+      <source>Link Twitch</source>
+      <extracomment>Twitch link card, start.</extracomment>
+      <translation>Twitch verknüpfen</translation>
     </message>
     <message id="twitch.store">
       <source>It is not certain whether the entry was stored. Check the state. If you are unsure, enter it again.</source>
@@ -2147,6 +2272,11 @@
       <source>The link status is unknown.</source>
       <extracomment>Twitch application card, uncertain.</extracomment>
       <translation>Der Stand der Verknüpfung ist unbekannt.</translation>
+    </message>
+    <message id="twitch.unfinished">
+      <source>Approval at Twitch could not be confirmed.</source>
+      <extracomment>Twitch link card, unfinished.</extracomment>
+      <translation>Die Zustimmung bei Twitch ließ sich nicht bestätigen.</translation>
     </message>
     <message id="twitch.unknown">
       <source>The application status is unknown.</source>
@@ -2172,6 +2302,11 @@
       <source>The link is unverified.</source>
       <extracomment>Twitch application card, unverified.</extracomment>
       <translation>Die Verknüpfung ist nicht bestätigt.</translation>
+    </message>
+    <message id="twitch.waiting">
+      <source>Waiting for completion. If you sign out, start linking again.</source>
+      <extracomment>Twitch link card, waiting.</extracomment>
+      <translation>Die Verknüpfung steht noch aus. Nach einer Abmeldung müssen Sie erneut beginnen.</translation>
     </message>
     <message id="twitch.warning">
       <source>If you change the ID or the secret, the channel and the bot must be linked again.</source>

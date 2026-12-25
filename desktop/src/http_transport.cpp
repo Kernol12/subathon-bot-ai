@@ -314,14 +314,17 @@ class TwitchSetupHttp final : public TwitchSetupTransport {
     }
     ~TwitchSetupHttp() override { cancelTwitch(); }
 
-    void requestTwitch(TwitchRequest, const QByteArray &authorization, const QByteArray &body,
+    void requestTwitch(TwitchRequest kind, const QByteArray &authorization, const QByteArray &body,
                        Completion completion) override {
         if (pending_ || authorization.isEmpty())
             return completion(TransportFailure{});
-        const bool read = body.isEmpty();
-        auto *reply = beginRequest(network_, origin_, timeout_, read ? "GET" : "POST",
-                                   read ? QStringLiteral("/api/v1/providers/twitch/setup")
-                                        : QStringLiteral("/api/v1/providers/twitch/application"),
+        using enum TwitchRequest;
+        const QString path = kind == Read          ? "setup"
+                             : kind == Application ? "application"
+                             : kind == Start       ? "link/start"
+                                                   : "link/complete";
+        auto *reply = beginRequest(network_, origin_, timeout_, kind == Read ? "GET" : "POST",
+                                   "/api/v1/providers/twitch/" + path,
                                    {{"Authorization", authorization}}, body);
         finishProtected(pending_, reply, std::move(completion));
     }

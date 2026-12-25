@@ -336,7 +336,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "In der Serverkonsole einrichten"
+        "text": "Mindestens ein Dienst ist eingerichtet"
       }
     },
     "guided.conversion": {
@@ -469,7 +469,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Verknüpfen Sie Twitch in der Serverkonsole und geben Sie dort das StreamElements-Token ein."
+        "text": "Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen und das StreamElements-Token einzugeben. Fehlt die jeweilige Option, verwenden Sie die Serverkonsole."
       }
     },
     "guided.local": {
@@ -1403,6 +1403,13 @@
         "text": "Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole."
       }
     },
+    "provider.console_elements": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie das StreamElements-Token in der Serverkonsole ein."
+      }
+    },
     "provider.console_twitch": {
       "parameters": {},
       "plural": null,
@@ -1736,7 +1743,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, die Desktop-App, Nachrichten oder Protokolle ein."
+        "text": "Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, Nachrichten oder Protokolle ein. Verwenden Sie in der Desktop-App nur das dafür vorgesehene Feld."
       }
     },
     "provider.guide.shared15.instruction": {
@@ -2827,6 +2834,13 @@
         "text": "Läuft"
       }
     },
+    "twitch.account": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Konto wich vom verknüpften Konto ab."
+      }
+    },
     "twitch.again": {
       "parameters": {},
       "plural": null,
@@ -2839,6 +2853,34 @@
       "plural": null,
       "forms": {
         "text": "Die Twitch-Anwendung wurde geändert."
+      }
+    },
+    "twitch.attempt": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Adresse passte zu keinem Versuch dieser Sitzung."
+      }
+    },
+    "twitch.bot": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bot und Kanal brauchen verschiedene Konten."
+      }
+    },
+    "twitch.browser": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Im Browser öffnen"
+      }
+    },
+    "twitch.browser_failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Browser ließ sich nicht öffnen. Sie können die Adresse kopieren."
       }
     },
     "twitch.callback": {
@@ -2876,6 +2918,13 @@
         "text": "Anwendung wird geprüft…"
       }
     },
+    "twitch.confirm": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ersetzen erlauben und erneut beginnen"
+      }
+    },
     "twitch.conflict": {
       "parameters": {},
       "plural": null,
@@ -2883,11 +2932,39 @@
         "text": "Diese Eingabe wurde nicht gespeichert. Der Serverstand kann sich geändert haben. Prüfen Sie ihn und wiederholen Sie die Eingabe bei Bedarf."
       }
     },
+    "twitch.earlier": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei einem neuen Versuch wird die vorige Adresse ungültig."
+      }
+    },
     "twitch.enter": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Anwendung eingeben"
+      }
+    },
+    "twitch.expired": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Verknüpfungsversuch ist abgelaufen."
+      }
+    },
+    "twitch.finish": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verknüpfung abschließen"
+      }
+    },
+    "twitch.help": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie Kanal und Anwendung bei Twitch. Fügen Sie dann hier die ganze Adresse ein, die der Browser zeigt, auch wenn die Seite nicht lädt. Halten Sie beide Adressen geheim."
       }
     },
     "twitch.hint": {
@@ -2911,11 +2988,53 @@
         "text": "Geben Sie Client-ID und Client-Geheimnis ein, jeweils höchstens 256 Zeichen. Es wurde nichts gesendet."
       }
     },
+    "twitch.invalid_address": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Fügen Sie die ganze Adresse mit ? ein (bis 2.048 Byte). Mit einer längeren lässt sich die Verknüpfung nur in der Serverkonsole abschließen. Es wurde nichts gesendet."
+      }
+    },
     "twitch.link_again": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Verknüpfen Sie den Kanal erneut."
+      }
+    },
+    "twitch.link_conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Anfrage wurde nicht angenommen. Prüfen Sie den aktuellen Stand."
+      }
+    },
+    "twitch.link_open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der aktuelle Stand zeigt nicht, wie Ihre Anfrage ausging."
+      }
+    },
+    "twitch.link_refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat diese Anfrage abgelehnt."
+      }
+    },
+    "twitch.link_store": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Ergebnis ist ungewiss. Prüfen Sie den Stand der Verknüpfung."
+      }
+    },
+    "twitch.link_unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat diese Anfrage nicht bestätigt. Ihr Ergebnis ist noch unklar."
       }
     },
     "twitch.login": {
@@ -2939,6 +3058,13 @@
         "text": "Der angezeigte Stand sagt nicht, was aus Ihrer Eingabe wurde. Geben Sie sie im Zweifel erneut ein."
       }
     },
+    "twitch.other": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dieser Versuch ist in dieser Sitzung nicht verfügbar. Beginnen Sie nach der Abmeldung erneut."
+      }
+    },
     "twitch.pair": {
       "parameters": {},
       "plural": null,
@@ -2946,11 +3072,32 @@
         "text": "Twitch hat Client-ID und Client-Geheimnis nicht bestätigt. Prüfen Sie beide und geben Sie sie erneut ein."
       }
     },
+    "twitch.paste": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Adresse, die der Browser nach der Zustimmung zeigt"
+      }
+    },
+    "twitch.paste_action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Adresse aus dem Browser eingeben"
+      }
+    },
     "twitch.protocol": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Der Server hat einen ungültigen Twitch-Stand gesendet."
+      }
+    },
+    "twitch.provider": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Ergebnis von Twitch ließ sich nicht prüfen."
       }
     },
     "twitch.ready": {
@@ -2974,11 +3121,39 @@
         "text": "Twitch hat diese Berechtigung nicht bestätigt."
       }
     },
+    "twitch.replace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erneut beginnen und das verknüpfte Kanalkonto durch das Konto ersetzen lassen, dem Sie bei Twitch zustimmen?"
+      }
+    },
+    "twitch.restart": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erneut beginnen"
+      }
+    },
     "twitch.secret": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Client-Geheimnis"
+      }
+    },
+    "twitch.stale": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie die Anwendung, bevor Sie erneut beginnen."
+      }
+    },
+    "twitch.start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch verknüpfen"
       }
     },
     "twitch.store": {
@@ -3007,6 +3182,13 @@
       "plural": null,
       "forms": {
         "text": "Der Stand der Verknüpfung ist unbekannt."
+      }
+    },
+    "twitch.unfinished": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Zustimmung bei Twitch ließ sich nicht bestätigen."
       }
     },
     "twitch.unknown": {
@@ -3042,6 +3224,13 @@
       "plural": null,
       "forms": {
         "text": "Die Verknüpfung ist nicht bestätigt."
+      }
+    },
+    "twitch.waiting": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Verknüpfung steht noch aus. Nach einer Abmeldung müssen Sie erneut beginnen."
       }
     },
     "twitch.warning": {

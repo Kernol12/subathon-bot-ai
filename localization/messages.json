@@ -480,8 +480,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Set up in the server console"},
-        "de": {"text": "In der Serverkonsole einrichten"}
+        "en": {"text": "At least one service is configured"},
+        "de": {"text": "Mindestens ein Dienst ist eingerichtet"}
       }
     },
     {
@@ -670,8 +670,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Use the server console to link Twitch and enter the StreamElements token."},
-        "de": {"text": "Verknüpfen Sie Twitch in der Serverkonsole und geben Sie dort das StreamElements-Token ein."}
+        "en": {"text": "Check Connections to link Twitch and enter the StreamElements token. Use the server console if the option is missing."},
+        "de": {"text": "Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen und das StreamElements-Token einzugeben. Fehlt die jeweilige Option, verwenden Sie die Serverkonsole."}
       }
     },
     {
@@ -2005,6 +2005,16 @@
       }
     },
     {
+      "id": "provider.console_elements",
+      "description": "Desktop provider panel, console elements.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter the StreamElements token in the server console."},
+        "de": {"text": "Geben Sie das StreamElements-Token in der Serverkonsole ein."}
+      }
+    },
+    {
       "id": "provider.console_twitch",
       "description": "Desktop provider panel, console twitch.",
       "parameters": {},
@@ -2480,8 +2490,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, the desktop, a message or a log."},
-        "de": {"text": "Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, die Desktop-App, Nachrichten oder Protokolle ein."}
+        "en": {"text": "If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, a message or a log. In the desktop app, use only the dedicated field."},
+        "de": {"text": "Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, Nachrichten oder Protokolle ein. Verwenden Sie in der Desktop-App nur das dafür vorgesehene Feld."}
       }
     },
     {
@@ -4025,6 +4035,16 @@
       }
     },
     {
+      "id": "twitch.account",
+      "description": "Twitch link card, account.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The account differed from the linked account."},
+        "de": {"text": "Das Konto wich vom verknüpften Konto ab."}
+      }
+    },
+    {
       "id": "twitch.again",
       "description": "Twitch application card, again.",
       "parameters": {},
@@ -4042,6 +4062,46 @@
       "translations": {
         "en": {"text": "The Twitch application was changed."},
         "de": {"text": "Die Twitch-Anwendung wurde geändert."}
+      }
+    },
+    {
+      "id": "twitch.attempt",
+      "description": "Twitch link card, attempt.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The address did not match an attempt in this session."},
+        "de": {"text": "Die Adresse passte zu keinem Versuch dieser Sitzung."}
+      }
+    },
+    {
+      "id": "twitch.bot",
+      "description": "Twitch link card, bot.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The bot and channel need different accounts."},
+        "de": {"text": "Bot und Kanal brauchen verschiedene Konten."}
+      }
+    },
+    {
+      "id": "twitch.browser",
+      "description": "Twitch link card, browser.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Open in browser"},
+        "de": {"text": "Im Browser öffnen"}
+      }
+    },
+    {
+      "id": "twitch.browser_failed",
+      "description": "Twitch link card, browser failed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Could not open the browser. You can copy the address."},
+        "de": {"text": "Der Browser ließ sich nicht öffnen. Sie können die Adresse kopieren."}
       }
     },
     {
@@ -4095,6 +4155,16 @@
       }
     },
     {
+      "id": "twitch.confirm",
+      "description": "Twitch link card, confirm.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Allow replacement and start again"},
+        "de": {"text": "Ersetzen erlauben und erneut beginnen"}
+      }
+    },
+    {
       "id": "twitch.conflict",
       "description": "Twitch application card, conflict.",
       "parameters": {},
@@ -4105,6 +4175,16 @@
       }
     },
     {
+      "id": "twitch.earlier",
+      "description": "Twitch link card, earlier.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A new attempt invalidates the previous address."},
+        "de": {"text": "Bei einem neuen Versuch wird die vorige Adresse ungültig."}
+      }
+    },
+    {
       "id": "twitch.enter",
       "description": "Twitch application card, enter.",
       "parameters": {},
@@ -4112,6 +4192,36 @@
       "translations": {
         "en": {"text": "Enter application"},
         "de": {"text": "Anwendung eingeben"}
+      }
+    },
+    {
+      "id": "twitch.expired",
+      "description": "Twitch link card, expired.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The link attempt expired."},
+        "de": {"text": "Der Verknüpfungsversuch ist abgelaufen."}
+      }
+    },
+    {
+      "id": "twitch.finish",
+      "description": "Twitch link card, finish.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Finish linking"},
+        "de": {"text": "Verknüpfung abschließen"}
+      }
+    },
+    {
+      "id": "twitch.help",
+      "description": "Twitch link card, help.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check the channel and application at Twitch. Then paste here the full address that the browser shows, even if the page fails to load. Keep both addresses private."},
+        "de": {"text": "Prüfen Sie Kanal und Anwendung bei Twitch. Fügen Sie dann hier die ganze Adresse ein, die der Browser zeigt, auch wenn die Seite nicht lädt. Halten Sie beide Adressen geheim."}
       }
     },
     {
@@ -4145,6 +4255,16 @@
       }
     },
     {
+      "id": "twitch.invalid_address",
+      "description": "Twitch link card, invalid address.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Paste the full address including ? (up to 2,048 bytes). Only the server console can finish the link with a longer one. Nothing was sent."},
+        "de": {"text": "Fügen Sie die ganze Adresse mit ? ein (bis 2.048 Byte). Mit einer längeren lässt sich die Verknüpfung nur in der Serverkonsole abschließen. Es wurde nichts gesendet."}
+      }
+    },
+    {
       "id": "twitch.link_again",
       "description": "Twitch application card, link_again.",
       "parameters": {},
@@ -4152,6 +4272,56 @@
       "translations": {
         "en": {"text": "Link the channel again."},
         "de": {"text": "Verknüpfen Sie den Kanal erneut."}
+      }
+    },
+    {
+      "id": "twitch.link_conflict",
+      "description": "Twitch link card, link conflict.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The request was not accepted. Check the current state."},
+        "de": {"text": "Die Anfrage wurde nicht angenommen. Prüfen Sie den aktuellen Stand."}
+      }
+    },
+    {
+      "id": "twitch.link_open",
+      "description": "Twitch link card, link open.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The current state does not show how your request ended."},
+        "de": {"text": "Der aktuelle Stand zeigt nicht, wie Ihre Anfrage ausging."}
+      }
+    },
+    {
+      "id": "twitch.link_refused",
+      "description": "Twitch link card, link refused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server refused this request."},
+        "de": {"text": "Der Server hat diese Anfrage abgelehnt."}
+      }
+    },
+    {
+      "id": "twitch.link_store",
+      "description": "Twitch link card, link store.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The result is uncertain. Check the link status."},
+        "de": {"text": "Das Ergebnis ist ungewiss. Prüfen Sie den Stand der Verknüpfung."}
+      }
+    },
+    {
+      "id": "twitch.link_unsure",
+      "description": "Twitch link card, link unsure.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server did not confirm this request. Its outcome is still unclear."},
+        "de": {"text": "Der Server hat diese Anfrage nicht bestätigt. Ihr Ergebnis ist noch unklar."}
       }
     },
     {
@@ -4185,6 +4355,16 @@
       }
     },
     {
+      "id": "twitch.other",
+      "description": "Twitch link card, other.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This attempt is unavailable in this session. After signing out, start linking again."},
+        "de": {"text": "Dieser Versuch ist in dieser Sitzung nicht verfügbar. Beginnen Sie nach der Abmeldung erneut."}
+      }
+    },
+    {
       "id": "twitch.pair",
       "description": "Twitch application card, pair.",
       "parameters": {},
@@ -4195,6 +4375,26 @@
       }
     },
     {
+      "id": "twitch.paste",
+      "description": "Twitch link card, paste.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Address that the browser shows after you approve"},
+        "de": {"text": "Adresse, die der Browser nach der Zustimmung zeigt"}
+      }
+    },
+    {
+      "id": "twitch.paste_action",
+      "description": "Twitch link card, paste action.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter the address from the browser"},
+        "de": {"text": "Adresse aus dem Browser eingeben"}
+      }
+    },
+    {
       "id": "twitch.protocol",
       "description": "Twitch application card, protocol.",
       "parameters": {},
@@ -4202,6 +4402,16 @@
       "translations": {
         "en": {"text": "The server sent an invalid Twitch status."},
         "de": {"text": "Der Server hat einen ungültigen Twitch-Stand gesendet."}
+      }
+    },
+    {
+      "id": "twitch.provider",
+      "description": "Twitch link card, provider.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The result from Twitch could not be verified."},
+        "de": {"text": "Das Ergebnis von Twitch ließ sich nicht prüfen."}
       }
     },
     {
@@ -4235,6 +4445,26 @@
       }
     },
     {
+      "id": "twitch.replace",
+      "description": "Twitch link card, replace.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Start again and allow the account you approve at Twitch to replace the linked broadcaster account?"},
+        "de": {"text": "Erneut beginnen und das verknüpfte Kanalkonto durch das Konto ersetzen lassen, dem Sie bei Twitch zustimmen?"}
+      }
+    },
+    {
+      "id": "twitch.restart",
+      "description": "Twitch link card, restart.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Start again"},
+        "de": {"text": "Erneut beginnen"}
+      }
+    },
+    {
       "id": "twitch.secret",
       "description": "Twitch application card, secret.",
       "parameters": {},
@@ -4242,6 +4472,26 @@
       "translations": {
         "en": {"text": "Client secret"},
         "de": {"text": "Client-Geheimnis"}
+      }
+    },
+    {
+      "id": "twitch.stale",
+      "description": "Twitch link card, stale.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check the application before starting again."},
+        "de": {"text": "Prüfen Sie die Anwendung, bevor Sie erneut beginnen."}
+      }
+    },
+    {
+      "id": "twitch.start",
+      "description": "Twitch link card, start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Link Twitch"},
+        "de": {"text": "Twitch verknüpfen"}
       }
     },
     {
@@ -4282,6 +4532,16 @@
       "translations": {
         "en": {"text": "The link status is unknown."},
         "de": {"text": "Der Stand der Verknüpfung ist unbekannt."}
+      }
+    },
+    {
+      "id": "twitch.unfinished",
+      "description": "Twitch link card, unfinished.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Approval at Twitch could not be confirmed."},
+        "de": {"text": "Die Zustimmung bei Twitch ließ sich nicht bestätigen."}
       }
     },
     {
@@ -4332,6 +4592,16 @@
       "translations": {
         "en": {"text": "The link is unverified."},
         "de": {"text": "Die Verknüpfung ist nicht bestätigt."}
+      }
+    },
+    {
+      "id": "twitch.waiting",
+      "description": "Twitch link card, waiting.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Waiting for completion. If you sign out, start linking again."},
+        "de": {"text": "Die Verknüpfung steht noch aus. Nach einer Abmeldung müssen Sie erneut beginnen."}
       }
     },
     {

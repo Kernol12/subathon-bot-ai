@@ -10,6 +10,7 @@
 #include "sign_out_http.hpp"
 #include "twitch_setup_http.hpp"
 
+#include <QDesktopServices>
 #include <QGuiApplication>
 #include <QLocale>
 #include <QQmlApplicationEngine>
@@ -22,6 +23,10 @@ std::chrono::milliseconds monotonicNow() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch());
 }
+// The only place that opens an address, and only without an injected transport.
+struct SystemBrowser final : TwitchBrowser {
+    bool open(const QUrl &address) override { return QDesktopServices::openUrl(address); }
+};
 } // namespace
 
 struct DesktopApplication::Models {
@@ -44,6 +49,7 @@ struct DesktopApplication::Models {
     QTimerClock overlayWake;
     OverlayLinksModel overlays{overlayWake, monotonicNow};
     std::unique_ptr<TwitchSetupTransport> twitchHttp;
+    SystemBrowser browser;
     QTimerClock twitchWake;
     TwitchSetupModel twitch{twitchWake, monotonicNow};
     std::unique_ptr<ElementsSetupTransport> elementsHttp;
@@ -133,6 +139,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     auto *providers = dynamic_cast<ProviderTransport *>(transport);
     auto *overlays = dynamic_cast<OverlayLinksTransport *>(transport);
     auto *twitch = dynamic_cast<TwitchSetupTransport *>(transport);
+    auto *browser = dynamic_cast<TwitchBrowser *>(transport);
     auto *elements = dynamic_cast<ElementsSetupTransport *>(transport);
     auto *signOut = dynamic_cast<SignOutTransport *>(transport);
     if (!transport) {
@@ -148,6 +155,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
         overlays = models_->overlayHttp.get();
         models_->twitchHttp = makeTwitchSetupHttp(origin);
         twitch = models_->twitchHttp.get();
+        browser = &models_->browser;
         models_->elementsHttp = makeElementsSetupHttp(origin);
         elements = models_->elementsHttp.get();
         models_->signOutHttp = makeSignOutHttp(origin);
@@ -171,7 +179,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     if (overlays)
         models_->overlays.bind(*connection(), *login(), *overlays);
     if (twitch)
-        models_->twitch.bind(*connection(), *login(), *twitch);
+        models_->twitch.bind(*connection(), *login(), *twitch, browser);
     if (elements)
         models_->elements.bind(*connection(), *login(), *elements);
     if (progress)

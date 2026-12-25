@@ -10,9 +10,10 @@ namespace subathon::desktop {
 // The link of the broadcaster in the words of the contract; empty for null.
 struct TwitchLink {
     QString state, reason, login;
+    bool operator==(const TwitchLink &) const = default;
 };
-// What the server reports about the Twitch application, the link and the last command of the setup.
-// An attempt at the link is checked when it is read, but not kept.
+// What the server reports about the Twitch application, the link, an attempt at it and the last
+// command of the setup. Twitch's address of the attempt is not in here: forms hold copies of this.
 struct TwitchState {
     qint64 revision = 0;
     QString application; // none, checking, ready, unreadable or unknown
@@ -21,6 +22,8 @@ struct TwitchState {
     bool running = false;
     QString refusal; // of a command that is done; empty after a success
     TwitchLink link;
+    QString attempt;        // none, waiting or expired
+    bool addressed = false; // it came with Twitch's address, so this session started it
     bool enterable() const {
         return !callback.isEmpty() && (application == u"none" || application == u"ready");
     }
@@ -45,10 +48,10 @@ struct TwitchBrowser {
     virtual bool open(const QUrl &address) = 0;
 };
 
-// The Twitch application (http-api-twitch-setup-v1). It reads the server's state every second and
-// sends an ID and a secret only when the owner saves them, never a second time by itself. The
-// answer only says that the command was accepted; its result comes with a later read. Until then
-// the model keeps the revision of the command, never the ID or the secret.
+// The Twitch application and the link of the channel (http-api-twitch-setup-v1). It reads the
+// server's state every second and sends a command only when the owner asks for it, never a second
+// time by itself. The answer only says that the command was accepted; its result comes with a later
+// read. Until then the model keeps the kind and the revision of the command, never an input.
 class TwitchSetupModel final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool offered READ offered NOTIFY changed)
@@ -101,19 +104,19 @@ class TwitchSetupModel final : public QObject {
     bool copyable() const { return !busy_ && !callback().isEmpty(); }
     bool enterable() const { return known() && state_->enterable(); }
     bool ready() const { return enterable() && !running(); }
-    bool open() const { return form_.has_value(); }
+    bool open() const { return form_ && editor_ == Editor::Application; }
     bool replaces() const;
     QString attemptId() const;
-    bool attemptUsable() const;
-    bool browserFailed() const;
-    bool linkable() const;
-    bool pasting() const;
-    bool asking() const;
+    bool attemptUsable() const { return !busy_ && known() && !address_.isEmpty(); }
+    bool browserFailed() const { return browserFailed_; }
+    bool linkable() const { return known() && state_->application == u"ready" && !form_; }
+    bool pasting() const { return form_ && editor_ == Editor::Paste; }
+    bool asking() const { return form_ && editor_ == Editor::Question; }
 
     // Opens the form, or says that the sign-in is too old for it.
     Q_INVOKABLE void enter();
-    // Cancel, and leaving the page: closes the form and drops what is settled, but not while a
-    // command runs. Its result waits for the next visit.
+    // Cancel, and leaving the page: closes the open editor and drops what is settled, but not while
+    // a command runs. Its result waits for the next visit.
     Q_INVOKABLE void dismiss();
     // Sends the ID and the secret of the open form once, or says that they cannot be used.
     Q_INVOKABLE void save(QString id, QString secret);
@@ -137,15 +140,22 @@ class TwitchSetupModel final : public QObject {
     // by its revision and kind; once another took its place, it never can again.
     struct Command {
         enum class Phase { Unconfirmed, Accepted, Superseded };
+        TwitchRequest kind;
         qint64 revision; // the one sent, or the accepted one
         Phase phase = Phase::Unconfirmed;
     };
 
+    enum class Editor { Application, Paste, Question };
+
     void sessionChanged();
     void cancel();
     void forget();
+    void wipeAddress();
+    void dropFacts();
     void update();
-    void request(const QByteArray &body);
+    void open(Editor editor);
+    void send(TwitchRequest kind, QByteArray body);
+    void request(TwitchRequest kind, const QByteArray &body);
     void complete(bool command, HttpReply *reply);
     void settle(const HttpReply &reply);
     void acceptRead(HttpReply &reply);
@@ -161,6 +171,7 @@ class TwitchSetupModel final : public QObject {
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;
     TwitchSetupTransport *transport_ = nullptr;
+    TwitchBrowser *browser_ = nullptr;
     quint64 operation_ = 0; // a late answer carries an older one
     bool offered_ = false;
     bool active_ = false; // offered, and the server can be asked
@@ -170,8 +181,12 @@ class TwitchSetupModel final : public QObject {
     Time next_{};
     Time expires_{};
     std::optional<TwitchState> state_;
+    // Twitch's address in the last read. It is never shared, since only then can it be wiped.
+    QString address_;
+    bool browserFailed_ = false;
     QString status_;                  // why there is no state
-    std::optional<TwitchState> form_; // what the open form was opened for
+    std::optional<TwitchState> form_; // what the open editor was opened for
+    Editor editor_ = Editor::Application;
     std::optional<Command> command_;
     qint64 checked_ = 0;   // the revision that "checked" speaks of
     QStringList messages_; // what is settled
