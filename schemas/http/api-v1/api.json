@@ -1879,7 +1879,8 @@
         "oneOf": [
           {"properties": {"intent": {"const": "accept"}, "status": {"const": "ready"}, "blockers": {"type": "array", "maxItems": 0}, "award": {"type": "object"}, "expected_revision": {"type": "string"}}},
           {"properties": {"intent": {"const": "reject"}, "status": {"const": "ready"}, "blockers": {"type": "array"}, "expected_revision": {"type": "string"}}},
-          {"properties": {"status": {"enum": ["held", "finished"]}, "blockers": {"type": "array", "minItems": 1}, "award": {"type": "null"}, "expected_revision": {"type": "null"}}},
+          {"properties": {"status": {"const": "held"}, "blockers": {"type": "array", "minItems": 1}, "award": {"type": "null"}, "expected_revision": {"type": "null"}}},
+          {"properties": {"intent": {"const": "accept"}, "status": {"const": "finished"}, "blockers": {"type": "array", "contains": {"const": "finished"}}, "award": {"type": "null"}, "expected_revision": {"type": "null"}}},
           {"properties": {"status": {"enum": ["needs_resume", "unsupported"]}, "blockers": {"type": "null"}, "award": {"type": "null"}, "expected_revision": {"type": "null"}}}
         ]
       },
@@ -1919,7 +1920,8 @@
           "blockers": {"anyOf": [{"$ref": "#/components/schemas/ReviewBlockers"}, {"type": "null"}]}
         },
         "oneOf": [
-          {"properties": {"status": {"enum": ["held", "finished"]}, "blockers": {"type": "array", "minItems": 1}}},
+          {"properties": {"status": {"const": "held"}, "blockers": {"type": "array", "minItems": 1}}},
+          {"properties": {"intent": {"const": "accept"}, "status": {"const": "finished"}, "blockers": {"type": "array", "contains": {"const": "finished"}}}},
           {"properties": {"status": {"enum": ["needs_resume", "unsupported"]}, "blockers": {"type": "null"}}}
         ]
       },

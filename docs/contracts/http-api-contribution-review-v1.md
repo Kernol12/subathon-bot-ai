@@ -84,7 +84,10 @@ credit itself; all are "0" when no rule matched.
 
 A contribution that cannot be decided now answers 200 with `status` `held`, `finished`,
 `needs_resume` or `unsupported` and `blockers` as in §3, without `operation_id` and `actual`.
-Nothing is stored, and the `operation_id` stays free.
+No decision and no credit is stored, and the `operation_id` stays free. `needs_resume` means that an
+Accept was cut off and its unit is still open, §5. If this request itself left the unit open, the
+four routes answer 503 `unavailable` until a restart, as without a rule host (§6), and Resume works
+after it.
 
 The exact repeat of a decided request returns the first result, also after a restart or later
 credits. The same `operation_id` with any other member changed gives 409. When two operations meet,

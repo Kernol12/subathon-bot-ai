@@ -3,6 +3,7 @@
 #include "public_reply.hpp"
 #include "review_routes.hpp"
 #include "review_service.hpp"
+#include <algorithm>
 
 namespace subathon::server::program::review {
 namespace {
@@ -28,11 +29,13 @@ std::string array(const auto &items, auto encode) {
         out += (out.empty() ? "" : ",") + encode(item);
     return '[' + out + ']';
 }
-std::string names(const std::vector<credit::Reason> &blockers) {
+// Sorts its own copy: the consent basis uses the order of the rule host.
+std::string names(std::vector<credit::Reason> blockers) {
     static constexpr const char *all[]{
         "evidence",  "valuation",        "settlement", "recovery",     "ordinary",
         "financial", "repeated_payment", "author_use", "author_grant", "authority_unavailable",
         "capacity",  "numeric",          "finished"};
+    std::ranges::sort(blockers); // the contract has the order of the enum
     return array(blockers, [](auto reason) { return quote(all[std::size_t(reason)]); });
 }
 Fields about(const credit::Selector &subject) {
