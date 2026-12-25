@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // DESKTOP-001. A synthetic HTTP/1.1 peer on the test thread, driven by the transport's
 // nested event loop. Each connection carries one request and one complete reply.
+#include "../../desktop/src/elements_setup_http.hpp"
 #include "../../desktop/src/overlay_links_http.hpp"
 #include "../../desktop/src/sign_out_http.hpp"
 #include "desktop_client_fake_server.hpp"
+#include "desktop_elements_fixture.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include "subathon/desktop/desktop_application.hpp"
@@ -131,6 +133,66 @@ bool connectWithSetup(DesktopApplication &desktop, Peer &peer) {
     return desktop.connectToServer(peer.origin().toString()) && desktop.ownerSetup() &&
            desktop.ownerSetup()->canSetUp();
 }
+
+// #1653: the token's model on the real port, put together as DesktopApplication does it. The peer
+// answers each request by its route, and the token with `answer` or not at all.
+struct ElementsProgram {
+    static constexpr auto kRoute = "POST /api/v1/providers/streamelements/token HTTP/1.1";
+    std::optional<HttpReply> answer;
+    bool closes = false;
+    QString state = "none 4096";
+    Peer peer;
+    bool listens = peer.start();
+    QtHttpTransport wire{peer.origin()};
+    QTimerClock retry, wake;
+    ConnectionModel connection{wire, {}, default_retry_policy(), retry};
+    LoginModel login{connection, wire};
+    std::unique_ptr<ElementsSetupTransport> http;
+    ElementsSetupModel model{wake, [] {
+                                 return std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch());
+                             }};
+
+    // Signs in and waits for the first state.
+    bool start(std::chrono::milliseconds timeout = 5000ms) {
+        peer.beforeAnswer = [this] {
+            const auto &line = peer.requests.last().line;
+            const bool token = line == kRoute;
+            if (token && closes)
+                peer.findChildren<QTcpSocket *>().last()->disconnectFromHost();
+            peer.answers.clear();
+            if (!token || answer)
+                peer.answers << (token ? *answer
+                                 : line.contains("/negotiate")
+                                     ? negotiatedWith({"api.login.v1", kElements})
+                                 : line.contains("/login") ? loginSuccess()
+                                                           : elementsState(state));
+        };
+        http = makeElementsSetupHttp(peer.origin(), timeout);
+        if (!http)
+            return false;
+        model.bind(connection, login, *http);
+        connection.start();
+        login.signIn(QString(8, 'u'), QString(8, 'p'));
+        return QTest::qWaitFor([this] { return model.ready(); }, 2000);
+    }
+    // Sends the token and waits for the messages after it.
+    bool send(const QStringList &messages) {
+        model.enter();
+        model.save(QString(40, 'x'));
+        return QTest::qWaitFor([&] { return model.messageIds() == messages; }, 5000);
+    }
+    int posts() const {
+        return int(std::ranges::count(peer.requests, QByteArray(kRoute), &Request::line));
+    }
+    bool isRead(Request request) const {
+        if (!request.body.isEmpty() || request.fields.contains("content-type"))
+            return false;
+        request.fields.insert("content-type", "application/json"); // the rest as for a POST
+        return protectedEnvelope(request, "GET /api/v1/providers/streamelements/setup HTTP/1.1",
+                                 peer.serverPort());
+    }
+};
 
 } // namespace
 
@@ -296,6 +358,82 @@ class DesktopTransportTests : public QObject {
             QTRY_VERIFY_WITH_TIMEOUT(result.has_value(), 2000);
             QVERIFY(std::holds_alternative<TransportFailure>(*result));
             QCOMPARE(peer.requests.size(), 1);
+        }
+    }
+
+    // #1653 W03: the exact token request, then the state, and no trace of the token afterwards.
+    void W03_elementsToken() {
+        const QByteArray token(40, 'x');
+        ElementsProgram p;
+        p.answer = elementsStored("4097");
+        QVERIFY2(p.start(), "No state of StreamElements is read");
+        p.state = "stored 4097";
+        QVERIFY(p.send({"elements.saved"}));
+        QTRY_COMPARE(p.peer.requests.size(), 6);
+        const auto &sent = p.peer.requests[3];
+        QVERIFY(protectedEnvelope(sent, ElementsProgram::kRoute, p.peer.serverPort()));
+        QVERIFY(sent.body == elementsBody("4096", token));
+        QCOMPARE(sent.fields.values("content-length"),
+                 QByteArrayList{QByteArray::number(sent.body.size())});
+        for (int i : {2, 4, 5})
+            QVERIFY(p.isRead(p.peer.requests[i]));
+        for (const auto &request : p.peer.requests)
+            QCOMPARE((request.fields.values().join(' ') + request.body).count(token),
+                     request.line == ElementsProgram::kRoute ? 1 : 0);
+
+        // The program itself reads the state too.
+        p.model.detach();
+        p.peer.requests.clear();
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(p.peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QTRY_COMPARE(p.peer.requests.size(), 3);
+        QVERIFY(p.isRead(p.peer.requests[2]));
+    }
+
+    // #1653 W04: of a refusal only this header gets through, and only with a 403.
+    void W04_elementsTooOld() {
+        const QByteArrayList header{"X-Subathon-Reauthenticate: 1"};
+        ElementsProgram p;
+        p.answer = elementsFailure(403, "not_authorized", header);
+        QVERIFY2(p.start(), "No state of StreamElements is read");
+        QVERIFY(p.send({"elements.refused", "elements.again"}));
+        QCOMPARE(p.posts(), 1);
+        p.model.detach();
+
+        const auto links = makeOverlayLinksHttp(p.peer.origin());
+        const auto received = [&](bool other, int status, const QByteArrayList &headers) {
+            p.peer.beforeAnswer = {};
+            p.peer.answers = {elementsFailure(status, "not_authorized", headers)};
+            std::optional<HttpReply> got;
+            const auto done = [&got](TransportResult result) { got = std::get<HttpReply>(result); };
+            if (other)
+                links->requestOverlayLinks(OverlayLinkAction::Read, timerAuthorization(), {}, done);
+            else
+                p.http->requestElements(timerAuthorization(), "{}", done);
+            const bool came = QTest::qWaitFor([&] { return got.has_value(); }, 2000);
+            return came ? *got : HttpReply{-1, {}, "nothing"};
+        };
+        for (const bool other : {false, true}) {
+            QCOMPARE(received(other, 403, header).body, "");
+            for (const auto &got : {received(other, 401, header), received(other, 403, {})})
+                QVERIFY(got.status > 0 && got.headers.isEmpty() && got.body.isEmpty());
+        }
+        const auto headers = received(false, 403, header).headers;
+        QCOMPARE(headers.size(), 1);
+        QCOMPARE(headers[0].first.toLower(), "x-subathon-reauthenticate");
+    }
+
+    // #1653 W05: without an answer the token is sent once, and the state tells what is known.
+    void W05_elementsUnanswered() {
+        for (const bool closes : {true, false}) {
+            ElementsProgram p;
+            p.closes = closes;
+            QVERIFY2(p.start(closes ? 5000ms : 500ms), "No state of StreamElements is read");
+            QVERIFY(p.send({"elements.unsure"}));
+            const auto count = p.peer.requests.size();
+            QTRY_VERIFY(p.peer.requests.size() > count); // one more read
+            QCOMPARE(p.posts(), 1);
         }
     }
 

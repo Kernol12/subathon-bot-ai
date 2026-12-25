@@ -3,6 +3,7 @@
 // live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml. A second CTest
 // entry runs desktop_client_qml_main/ instead, see main().
 #include "desktop_client_fake_server.hpp"
+#include "desktop_elements_fixture.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_overlay_links_fixture.hpp"
@@ -169,6 +170,7 @@ class MilestoneScenario : public QObject {
                     test::SetupPeer,
                     test::OverlayPeer,
                     test::SignOutPeer,
+                    test::ElementsPeer,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
@@ -414,7 +416,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1664/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1653/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -425,7 +427,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1664/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1653/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -544,11 +546,11 @@ class OrbitScenario final : public MilestoneScenario {
                             QJsonDocument::fromJson(body)["expected_revision"].toString();
         return sent;
     }
-    // Every text property, name and file of the window that holds the link's 64 characters.
-    Q_INVOKABLE QStringList linkTraces() const {
+    // Every text property, name and file of the window that holds the secret, as a rule the 64
+    // characters of the link.
+    Q_INVOKABLE QStringList linkTraces(const QString &secret = QString(64, '1')) const {
         if (!profile || !QFileInfo::exists(profile->filePath("preferences.ini")))
             return {"no preferences file"};
-        const QString secret(64, '1');
         QStringList found;
         QFile file(profile->filePath("preferences.ini"));
         if (!file.open(QIODevice::ReadOnly) || file.readAll().contains(secret.toLatin1()))
@@ -568,6 +570,36 @@ class OrbitScenario final : public MilestoneScenario {
         };
         search(search, window()->contentItem());
         return found;
+    }
+    // #1653: the StreamElements token. A read is answered with a status or what elementsState
+    // reads.
+    Q_INVOKABLE bool elementsPending() const { return shell->server.elementOpen(false); }
+    Q_INVOKABLE bool elementsRead(const QString &answer) {
+        const int status = answer.toInt();
+        return elementsPending() &&
+               shell->server.elementAnswer(status ? test::reply(status, {})
+                                                  : test::elementsState(answer));
+    }
+    // Answers the token on its way: "200 8" stored as revision 8, "again" sign-in too old.
+    Q_INVOKABLE bool elementsAnswer(const QString &answer) {
+        const auto [status, revision] =
+            std::pair(answer.section(' ', 0, 0).toInt(), answer.section(' ', 1).toLatin1());
+        return shell->server.elementOpen(true) &&
+               shell->server.elementAnswer(answer == u"again" ? test::elementsTooOld()
+                                           : status == 200    ? test::elementsStored(revision)
+                                                              : test::reply(status, {}));
+    }
+    // The revision of every request that sent exactly this token, without printing another.
+    Q_INVOKABLE QStringList elementsSent(const QString &token) const {
+        QStringList sent;
+        for (const auto &body : shell->server.elementCalls) {
+            const auto revision = QJsonDocument::fromJson(body)["expected_revision"].toString();
+            if (!body.isEmpty())
+                sent << (body == test::elementsBody(revision.toLatin1(), token.toLatin1())
+                             ? revision
+                             : "malformed");
+        }
+        return sent;
     }
     // #1664: signing out; the statuses are those of SignOutPeer.
     Q_INVOKABLE int signOuts() const { return shell->server.signOuts; }

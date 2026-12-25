@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/http_transport.hpp"
+#include "elements_setup_http.hpp"
 #include "guided_setup_http.hpp"
 #include "milestone_http.hpp"
 #include "overlay_links_http.hpp"
@@ -289,6 +290,11 @@ std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
 std::unique_ptr<SignOutTransport> makeSignOutHttp(const QUrl &origin,
                                                   std::chrono::milliseconds timeout) {
     return std::make_unique<SignOutHttp>(origin, timeout);
+}
+
+std::unique_ptr<ElementsSetupTransport> makeElementsSetupHttp(const QUrl &,
+                                                              std::chrono::milliseconds) {
+    return nullptr; // inert until the implementation
 }
 
 bool QtHttpTransport::acceptsOrigin(const QUrl &origin) {
