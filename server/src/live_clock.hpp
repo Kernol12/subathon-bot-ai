@@ -57,7 +57,7 @@ struct LiveClockPorts {
 // process restarts (N5): nothing is armed or written after them.
 enum class LiveUnavailable : std::uint8_t {
     not_started,       // no head (before Start's W1), or a Ready head (R836-N3, N10)
-    entering,          // enter(), started() or a resync read is not yet acknowledged
+    entering,          // the read after enter() or started() is not yet acknowledged
     review_pending,    // a pending pair at entry (836.1 D10): the clock does not start
     unqualified,       // the sampler failed, or its monotonic reading decreased
     reanchor_required, // the head moved by an observation this clock did not issue (N4)
@@ -136,7 +136,8 @@ class LiveClock final {
     // armed. Each acknowledged write clears the journal (N13). Writer busy or queue_full:
     // re-arm at now + cadence. stale_head or stale_revision: Resync.
     // Resync: one LiveClockStore::read; the head is the clock's, or its SAS1 observation_ref
-    // is in the journal (adopt); otherwise reanchor_required. Then the due rule above.
+    // is in the journal (adopt); otherwise reanchor_required. Then the due rule above. A running
+    // clock keeps answering project() from its cut until that read, and writes nothing (#1690).
 
   private:
     struct State;
