@@ -64,3 +64,12 @@ governs the sentences it quotes; all other frozen text stays binding.
    matching press or slot waits for pending retry and joins only in flight. History failures need
    fresh demand. Arm takes optional clocks. Absence disarms and an engaged empty sample wakes
    immediately.
+9. **Correction 09 (L:105-106,140-142,154-158,177-194,227-229, C1, X1).** The newest rates are asked
+   for only where the caller supplies the publishing step. That step runs in the writer change of
+   the settlement. If it fails, nothing of that change is kept and the reservation stays open. If it
+   refuses the proposal, the fetch counts as failed. A real edit of the settings while a request for
+   the newest rates is open is refused `busy`, with nothing written; an exact replay and an
+   unchanged choice are answered as before. A due slot that meets equal open work is consumed by the
+   wake. A request for the newest rates that is open at restore counts as one failed fetch,
+   `interrupted`: its slot stays consumed and the next step waits its full time from the first tick
+   after the restore. When the newest rates and a past day both wait, the newest rates go first.

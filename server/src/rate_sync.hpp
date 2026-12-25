@@ -5,10 +5,12 @@
 #include <subathon/server/frankfurter_rates.hpp>
 #include <subathon/server/rate_sync.hpp>
 
-// #1635 (#402 part 1a.ii, first half): the one owner of the exchange-rate requests. It chooses the
-// source, reserves, releases and settles the requests for past days and keeps every provider wait.
-// Every change is one writer turn on the state of sqlite-rate-sync-state-v1.md. The newest rates,
-// the grid and the retry steps follow in #1617, the timer and the real request in part 2.
+// #1635 and #1731 (#402 part 1a.ii): the one owner of the exchange-rate requests. It chooses the
+// source, reserves, releases and settles the requests for past days and for the newest rates, and
+// it keeps every provider wait, the grid and the repeats after a failure. Every change is one
+// writer turn on the state of sqlite-rate-sync-state-v1.md. The manual request for the newest
+// rates follows in #1617, the real publishing step in part 1b, the timer and the real request in
+// part 2.
 namespace subathon::server::rate_sync {
 enum class Action { configure_provider, manual_sync, view_usage_cache, internal_sync };
 // What the transport can prove. A complete reply proves `yes` by itself.
@@ -35,7 +37,7 @@ class Ticket {
 };
 // One permitted request, released once after its reservation is committed. Its request and evidence
 // references are rate-request/G/C/D/N and rate-evidence/G/C/D/N with the generation, the
-// configuration revision, the requested day and the attempt number.
+// configuration revision, the requested day or `latest`, and the attempt number.
 struct Dispatch {
     FrankfurterHttpRequest request;
     Ticket ticket;
@@ -44,6 +46,29 @@ struct Completion {
     Sent sent{Sent::possibly};
     Clock receipt; // Replaces the two clock values of the frame.
     FrankfurterHttpResult result;
+};
+
+// A usable reply with the newest rates, for the step that publishes them.
+struct Proposal {
+    Ref work;     // The identity of the settlement.
+    OpenJob open; // The attempt, with the head that it was reserved on.
+    Clock at;     // The receipt.
+    FrankfurterFetch fetch;
+};
+struct Published { // The fields of `Success` that the step decides.
+    Ref observation, head;
+    std::optional<Ref> decision;
+    bool changed{};
+};
+struct Unfit {}; // The proposal is refused and nothing was written: `invalid_proposal`.
+// Both run in the owner's active session and never commit, like `SettingsLog`. `publish` writes in
+// the change of the settlement. Without an answer the whole change is undone, and the same reply
+// may settle again. `verify` tells whether exactly this answer is stored.
+struct Publisher {
+    std::function<std::optional<std::variant<Published, Unfit>>(const SqliteWorkSession &,
+                                                                const Proposal &)>
+        publish;
+    std::function<bool(const SqliteWorkSession &, const Proposal &, const Published &)> verify;
 };
 
 struct Ports {
@@ -55,6 +80,11 @@ struct Ports {
     std::function<Ref()> work; // A new Work identity, 1-248 bytes.
     std::function<void(Dispatch &&)> send;
     Policy policy{};
+    Publisher publisher{}; // Empty: the newest rates are never asked for.
+    // When to wake next, after a restore and each saved change. Absent: not at all. An empty
+    // clock: at once. Else at the UTC time and at the tick, each on its own and in force until the
+    // next call. A time that is now or past wakes at once.
+    std::function<void(const std::optional<Clock> &)> arm{};
 };
 
 class Service final : public Requests {

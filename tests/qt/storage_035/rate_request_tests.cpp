@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1635, rate-sync-schedules-logic-v1.md with corrections 05-08 and decision 402.50. Every row
-// drives the real owner on a real store. The clock, the rights, the change log and the transport
-// are fakes, and no request leaves the process.
+// #1635 and #1731, rate-sync-schedules-logic-v1.md with corrections 05-09 and decisions 402.50 to
+// 402.52. Every row drives the real owner on a real store. The clock, the rights, the change log,
+// the publishing step, the timer and the transport are fakes, and no request leaves the process.
 #include "../storage_035/v35_entry.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
 #include "frankfurter_ecb.hpp"
@@ -10,6 +10,7 @@
 #include "sqlite_history_day.hpp"
 #include "successor_support.hpp"
 #include "w1_heads.hpp"
+#include <QTimeZone>
 #include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 namespace {
@@ -114,6 +115,11 @@ struct World {
     SqliteWorkResult last;
     enum Fault { none, throws_after, withheld, refused, crash } fault{};
     int works = 0, keys = 0;
+    // #1731. Without a step the newest rates are never asked for, as in the rows of #1635.
+    enum Step { no_step, accepts, refuses, fails, raises } step{};
+    bool changed = true;
+    std::vector<Proposal> proposed;
+    std::vector<std::optional<Clock>> arms;
 
     // Without a state no source is chosen. restore() is only asserted where it is the subject.
     explicit World(const s3::DisposableFile &donor, const std::optional<State> &state = {},
@@ -144,7 +150,38 @@ struct World {
                                   return right(action, actor);
                               },
                               [this] { return now; }, [this] { return work(); },
-                              [this](Dispatch &&d) { sent.push_back(std::move(d)); }, policy});
+                              [this](Dispatch &&d) { sent.push_back(std::move(d)); }, policy,
+                              publisher(),
+                              [this](const std::optional<Clock> &next) { arms.push_back(next); }});
+    }
+    // The step writes one row of its own in the settlement, numbered above every revision.
+    std::optional<std::variant<Published, Unfit>> publish(const SqliteWorkSession &s,
+                                                          const Proposal &p) {
+        proposed.push_back(p);
+        if (step == refuses)
+            return Unfit{};
+        (void)s.execute(
+            {"INSERT INTO subathon_reporting_currency VALUES(?,?,?,?,?,?)",
+             {installation, qlonglong(1000 + p.open.attempt), QByteArray("EUR"), QByteArray("step"),
+              qlonglong(start), QByteArray::fromStdString("rates " + p.work)}});
+        if (step == raises)
+            throw std::runtime_error("The step");
+        if (step == fails)
+            return {};
+        return Published{"observation", "head", "decision", changed};
+    }
+    Publisher publisher() {
+        if (step == no_step)
+            return {};
+        return {[this](const SqliteWorkSession &s, const Proposal &p) { return publish(s, p); },
+                [](const SqliteWorkSession &s, const Proposal &p, const Published &answer) {
+                    return answer.observation == "observation" && answer.head == "head" &&
+                           s.execute({"SELECT 1 FROM subathon_reporting_currency WHERE revision=? "
+                                      "AND operation=?",
+                                      {qlonglong(1000 + p.open.attempt),
+                                       QByteArray::fromStdString("rates " + p.work)}})
+                                   .size() == 1;
+                }};
     }
     // A new process on the same file. `uncertain` leaves the path that the writer has latched.
     void restart(bool uncertain = false) {
@@ -495,6 +532,177 @@ const Dated dates[]{{"Thursday, 31-Dec-26 23:59:59 GMT", last_second - 1000, las
                     {"Thursday, 31-Dec-26 23:59:60 GMT", last_second, new_year},
                     {"Friday, 31-Dec-76 23:59:60 GMT", last_second + 500, 220'924'800'000},
                     {"Friday, 31-Dec-26 23:59:59 GMT", last_second - 1000, {}}};
+
+// #1731, the newest rates with Correction 09. D1 is 1 December 2026, and epoch E started with it.
+constexpr Ms d1 = 1'796'083'200'000;
+constexpr Ms on(Ms day, Ms hours, Ms minutes = 0) {
+    return d1 + ((day - 1) * 24 + hours) * hour + minutes * minute;
+}
+constexpr Day past = 2026y / 11 / 30, past2 = 2026y / 11 / 29, past3 = 2026y / 11 / 28;
+const FrankfurterHttpResult timed_out = FrankfurterTransportFailure::timeout;
+
+// "20:00" or "08:00:30.001", and with its day "D1 20:00".
+QByteArray time_text(Ms ms) {
+    const auto digits = [](Ms n, int width) {
+        return QByteArray::number(qlonglong(n)).rightJustified(width, '0');
+    };
+    auto text = digits(ms / hour, 2) + ':' + digits(ms / minute % 60, 2);
+    if (ms % minute)
+        text += ':' + digits(ms / 1000 % 60, 2);
+    return ms % 1000 ? text + '.' + digits(ms % 1000, 3) : text;
+}
+QByteArray day_text(std::optional<Ms> utc) {
+    if (!utc)
+        return "-";
+    const Ms since = *utc - d1, day = 24 * hour;
+    return 'D' + QByteArray::number(qlonglong(since / day + 1)) + ' ' + time_text(since % day);
+}
+QByteArray tick_text(const std::optional<Tick> &tick) {
+    return tick ? QByteArray::fromStdString(tick->epoch) + '/' + time_text(tick->ms) : "-";
+}
+QByteArray arm_text(const std::optional<Clock> &arm) {
+    if (!arm)
+        return "off";
+    return arm->utc || arm->tick ? day_text(arm->utc) + ' ' + tick_text(arm->tick) : "at once";
+}
+// The first success at D1 08:00 by attempt 1.
+State anchored() {
+    auto s = chosen();
+    s.activation = false, s.anchor = on(1, 8), s.next = on(1, 20);
+    s.issued = s.sent = 1;
+    s.history = History::succeeded, s.status = Status::changed;
+    s.success = {"first", 1, {on(1, 8), Tick{"E", 8 * hour}}, "observation", "head", {}};
+    return s;
+}
+
+// A World with a publishing step. It starts at D1 08:00.
+struct Newest final : World {
+    using Where = std::source_location;
+    explicit Newest(const s3::DisposableFile &donor, const std::optional<State> &state = {},
+                    std::optional<Ms> minimum = {})
+        : World(donor, state, false) {
+        policy.minimum = minimum, step = accepts;
+        at(on(1, 8));
+        begin();
+        (void)service->restore();
+    }
+    void at(Ms utc) { now = {utc, Tick{"E", utc - d1}}; }
+    // A new process that starts with this clock.
+    QByteArray again(Clock then) {
+        restart();
+        now = std::move(then);
+        return say(service->restore());
+    }
+    // The requests for the newest rates among all that were sent.
+    std::vector<std::size_t> newest() const {
+        std::vector<std::size_t> all;
+        for (std::size_t i = 0; i < sent.size(); ++i)
+            if (!sent[i].request.admitted.historical_date)
+                all.push_back(i);
+        return all;
+    }
+    void asks(int wanted, Where line = Where::current()) const {
+        same("asked " + QByteArray::number(newest().size()), "asked " + QByteArray::number(wanted),
+             line);
+    }
+    QByteArray reply(std::size_t index, FrankfurterHttpResult result,
+                     Where line = Where::current()) {
+        check(index < newest().size(), "The newest rates were asked for", line);
+        return settle(newest()[index], std::move(result));
+    }
+    QByteArray good(std::size_t index, Where line = Where::current()) {
+        return reply(index, frame(200, {}, partial_for("2026-12-01")), line);
+    }
+    View shown() {
+        const auto view = service->view("alice");
+        check(std::holds_alternative<View>(view), "A view");
+        return std::get<View>(view);
+    }
+    void next(const QByteArray &wanted, Where line = Where::current()) {
+        same("next " + day_text(shown().next_slot), "next " + wanted, line);
+    }
+    void permitted(const QByteArray &wanted, Where line = Where::current()) {
+        same("permitted " + day_text(shown().permitted_utc), "permitted " + wanted, line);
+    }
+    // What was armed last since `mark` arms, and how many of them are exactly this one.
+    QByteArray arm(std::size_t mark = 0) const {
+        return arms.size() > mark ? arm_text(arms.back()) : "none";
+    }
+    auto armed(std::size_t mark, const Clock &wanted) const {
+        return std::ranges::count(arms.begin() + std::ptrdiff_t(mark), arms.end(), arm_text(wanted),
+                                  arm_text);
+    }
+    // The first choice, its request and the good reply, all at this time.
+    void anchor(Ms then, std::chrono::milliseconds interval = 12h, Where line = Where::current()) {
+        at(then);
+        same(choose(interval), "accepted", line);
+        same(wake(), "accepted 1", line);
+        asks(1, line);
+        same(good(0), "accepted 1", line);
+    }
+    // The same without a valid UTC time, at E/100h.
+    void succeed_without_utc(Where line = Where::current()) {
+        now = {{}, Tick{"E", 100 * hour}};
+        same(choose(), "accepted", line);
+        same(wake(), "accepted 1", line);
+        same(good(0), "accepted 1", line);
+    }
+    // A past day whose reply asks for no request before this time.
+    void refuse_until(Ms utc) {
+        const auto n = ' ' + QByteArray::number(qulonglong(state().issued + 1));
+        same(day(past), "accepted" + n);
+        const auto date = QLocale::c().toString(QDateTime::fromMSecsSinceEpoch(utc, QTimeZone::UTC),
+                                                "ddd, dd MMM yyyy hh:mm:ss 'GMT'");
+        same(settle(sent.size() - 1, frame(429, {date.toStdString()})),
+             "rejected provider_wait" + n);
+    }
+    // Every stored field of the schedule, the repeats and the last results.
+    QByteArray plan() {
+        const auto s = state();
+        const auto delay = [](const std::optional<Delay> &d) {
+            return d ? time_text(d->ms) + '@' + tick_text(d->start) : "-";
+        };
+        const auto number = [](auto n) { return QByteArray::number(qulonglong(n)); };
+        const auto &f = s.last_failure;
+        const auto &ok = s.success;
+        return QByteArrayList{
+            "anchor " + day_text(s.anchor),
+            "next " + day_text(s.next),
+            "activation " + number(s.activation),
+            "unanchored " + delay(s.unanchored),
+            "step " + number(s.retry_step) + ' ' + delay(s.retry),
+            "status " + number(s.status) + '/' + number(s.status_reason),
+            "failure " + (f ? number(f->attempt) + '/' + number(f->kind) + ' ' +
+                                  day_text(f->at.utc) + ' ' + tick_text(f->at.tick)
+                            : "-"),
+            "success " + (ok ? number(ok->attempt) + ' ' + QByteArray::fromStdString(ok->work) +
+                                   ' ' + day_text(ok->at.utc) + ' ' + tick_text(ok->at.tick)
+                             : "-")}
+            .join(", ");
+    }
+};
+
+// The interval sweep of refusal_sweep_tests.cpp: at the edit at 13:00 and as the first choice.
+struct SweepCase {
+    const char *name;
+    std::optional<Ms> limit;
+    Ms interval;
+    const char *first; // The slot after a first success at 08:00. None: rejected.
+    const char *next;  // After the edit.
+};
+const SweepCase sweep[]{
+    {"Frankfurter_NoLimit_4h", {}, 4 * hour, nullptr, "D1 20:00"},
+    {"Frankfurter_NoLimit_12hMinus1ms", {}, 12 * hour - 1, nullptr, "D1 20:00"},
+    {"Frankfurter_NoLimit_Zero", {}, 0, nullptr, "D1 20:00"},
+    {"Frankfurter_NoLimit_Minus1ms", {}, -1, nullptr, "D1 20:00"},
+    {"Frankfurter_Limit6h_4h", 6 * hour, 4 * hour, nullptr, "D1 20:00"},
+    {"Frankfurter_Limit4hPlus1ms_4h", 4 * hour + 1, 4 * hour, nullptr, "D1 20:00"},
+    {"Frankfurter_Limit1h_Zero", hour, 0, nullptr, "D1 20:00"},
+    {"Frankfurter_Limit1h_Minus1h", hour, -hour, nullptr, "D1 20:00"},
+    {"Frankfurter_NoLimit_12hPlus1ms", {}, 12 * hour + 1, "D1 20:00:00.001", "D1 20:00:00.001"},
+    {"Frankfurter_NoLimit_24h", {}, 24 * hour, "D2 08:00", "D2 08:00"},
+    {"Frankfurter_Limit4h_4h", 4 * hour, 4 * hour, "D1 12:00", "D1 16:00"},
+    {"Frankfurter_Limit1h_4h", hour, 4 * hour, "D1 12:00", "D1 16:00"}};
 
 class RateRequestTests final : public QObject {
     Q_OBJECT
@@ -1408,6 +1616,896 @@ class RateRequestTests final : public QObject {
                 same(w.wake(), "rejected corrupt");
             same(w.day(day19, c), "rejected corrupt");
             check(w.counts() == "7/2/0" && w.image() == before && w.sent.empty(), "As before");
+        });
+    }
+
+    // #1731. The 39 old cases of tests/acceptance/rates_005 at ba891a71 that need no manual
+    // request, each under its old name with its own times and counts.
+    void S2_RestoreCatchUpAndBackstepDoesNotReplay() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            const Clock back{on(3, 9), Tick{"N", 0}};
+            const auto mark = w.arms.size();
+            same(w.again(back), "unchanged"); // Four slots passed.
+            check(w.armed(mark, back) == 1, "One immediate wake");
+            same(w.arm(mark), "D3 09:00 N/00:00");
+            (void)w.wake();
+            w.asks(2);
+            w.next("D3 20:00");
+            same(w.good(1), "accepted 2");
+            check(w.armed(mark, back) == 1, "Nothing else is due");
+            w.now = {on(3, 8), Tick{"N", minute}};
+            (void)w.wake();
+            w.asks(2);
+            w.next("D3 20:00");
+        });
+    }
+    void S3_ShorterEditWithoutQualifiedLimitIsRejected() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 13));
+            check(w.choose(4h).startsWith("rejected"), "Rejected");
+            w.next("D1 20:00");
+            w.at(on(1, 20));
+            (void)w.wake();
+            w.asks(2);
+            w.next("D2 08:00");
+        });
+    }
+    void FirstConfigurationBelowTwelveHoursWithoutLimitIsRejected() {
+        row([this] {
+            Newest w(fresh_);
+            check(w.choose(4h).startsWith("rejected"), "Rejected");
+            same(look(w), "not_chosen");
+            (void)w.wake();
+            w.asks(0);
+            w.anchor(on(1, 8));
+            w.next("D1 20:00");
+        });
+    }
+    void LongerEditNeedsNoLimitAndDropsOldSlot() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 13));
+            same(w.choose(24h), "accepted");
+            w.next("D2 08:00");
+            w.at(on(1, 20));
+            (void)w.wake();
+            w.asks(1);
+        });
+    }
+    void SlotIsDueAtEquality() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 20) - 1);
+            (void)w.wake();
+            w.asks(1);
+            w.at(on(1, 20));
+            (void)w.wake();
+            w.asks(2);
+            w.next("D2 08:00");
+        });
+    }
+    void HeldSlotsCollapseIntoOneDispatch() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.refuse_until(on(2, 21));
+            for (const Ms then : {on(1, 20), on(2, 8)}) {
+                w.at(then);
+                (void)w.wake();
+                w.asks(1);
+            }
+            w.at(on(2, 21));
+            (void)w.wake();
+            w.asks(2);
+            w.next("D3 08:00");
+        });
+    }
+    void IntervalEditRetainsPendingRetry() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 20));
+            (void)w.wake();
+            w.asks(2);
+            same(w.reply(1, timed_out), "rejected transient 2");
+            w.at(on(1, 20) + 30'000);
+            same(w.choose(24h), "accepted");
+            w.next("D2 08:00");
+            w.at(on(1, 20, 1));
+            (void)w.wake();
+            w.asks(3);
+        });
+    }
+    void IntervalEditRetainsPendingActivation() {
+        row([this] {
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            w.refuse_until(on(1, 8, 1));
+            const auto generation = w.state().generation;
+            const auto held_edit = [&](std::chrono::milliseconds interval) {
+                same(w.choose(interval), "accepted");
+                w.next("-");
+                same(w.arm(), "D1 08:01 -");
+                check(w.state().generation == generation, "The same generation");
+                (void)w.wake();
+                w.asks(0);
+            };
+            held_edit(48h);
+            w.at(on(1, 8) + 30'000);
+            held_edit(24h);
+            w.at(on(1, 8, 1));
+            (void)w.wake();
+            w.asks(1);
+            same(w.good(0), "accepted 2");
+            w.next("D2 08:01");
+        });
+    }
+    void IntervalEditRetainsPendingActivationRetry() {
+        row([this] {
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            (void)w.wake();
+            w.asks(1);
+            same(w.reply(0, timed_out), "rejected transient 1");
+            w.at(on(1, 8) + 30'000);
+            same(w.choose(24h), "accepted");
+            w.next("-");
+            (void)w.wake();
+            w.asks(1);
+            w.at(on(1, 8, 1));
+            (void)w.wake();
+            w.asks(2);
+            same(w.good(1), "accepted 2");
+            w.next("D2 08:01");
+        });
+    }
+    void S5_UnanchoredSuccessArmsElapsedIntentUntilQualifiedSuccess() {
+        row([this] {
+            Newest w(fresh_);
+            const auto mark = w.arms.size();
+            w.succeed_without_utc();
+            w.asks(1);
+            same(w.arm(mark), "- E/112:00");
+            w.now = {on(2, 15) - 1, Tick{"E", 112 * hour - 1}};
+            (void)w.wake();
+            w.asks(1);
+            check(w.state().success.has_value(), "The first success is kept");
+            check(!w.shown().fetch_age_ms, "Its age is unknown");
+            w.next("-");
+            w.now = {on(2, 15), Tick{"E", 112 * hour}};
+            (void)w.wake();
+            w.asks(2);
+            same(w.good(1), "accepted 2");
+            w.next("D3 03:00");
+        });
+    }
+    void S5_RestartWithoutEpochProofRearmsFullInterval() {
+        row([this] {
+            Newest w(fresh_);
+            w.succeed_without_utc();
+            const auto mark = w.arms.size();
+            (void)w.again({{}, Tick{"N", 20 * hour}});
+            same(w.arm(mark), "- N/32:00");
+            check(w.armed(mark, w.now) == 0, "No immediate wake");
+            w.now.tick->ms = 32 * hour - 1;
+            (void)w.wake();
+            w.asks(1);
+            w.now.tick->ms = 32 * hour;
+            (void)w.wake();
+            w.asks(2);
+        });
+    }
+    void S5_SuccessWithoutTickArmsAtFirstQualifiedTick() {
+        row([this] {
+            Newest w(fresh_);
+            w.now = {{}, Tick{"E", 100 * hour}};
+            same(w.choose(), "accepted");
+            (void)w.wake();
+            w.asks(1);
+            w.now = {};
+            const auto done = w.arms.size();
+            same(w.good(0), "accepted 1");
+            check(w.armed(done, {}) == 0, "No immediate wake");
+            same(w.arm(done), "off");
+            w.now = {{}, Tick{"N", 20 * hour}};
+            const auto first = w.arms.size();
+            (void)w.wake();
+            w.asks(1);
+            same(w.arm(first), "- N/32:00");
+            check(w.armed(first, w.now) == 0, "No immediate wake");
+            w.now.tick->ms = 32 * hour;
+            (void)w.wake();
+            w.asks(2);
+        });
+    }
+    void ConfigureWithoutClocksArmsImmediateWake() {
+        row([this] {
+            Newest w(fresh_);
+            w.now = {};
+            const auto mark = w.arms.size();
+            same(w.choose(), "accepted");
+            w.asks(0);
+            check(w.armed(mark, {}) == 1, "One immediate wake");
+            same(w.arm(mark), "at once");
+            (void)w.wake();
+            w.asks(1);
+            check(w.armed(mark, {}) == 1, "The wake adds none");
+        });
+    }
+    void FurtherUnanchoredSuccessRearms() {
+        row([this] {
+            Newest w(fresh_);
+            w.succeed_without_utc();
+            w.now.tick->ms = 112 * hour;
+            (void)w.wake();
+            w.asks(2);
+            const auto mark = w.arms.size();
+            same(w.good(1), "accepted 2");
+            same(w.arm(mark), "- E/124:00");
+            check(w.armed(mark, w.now) == 0, "No immediate wake");
+            w.now.tick->ms = 124 * hour - 1;
+            (void)w.wake();
+            w.asks(2);
+            w.now.tick->ms = 124 * hour;
+            (void)w.wake();
+            w.asks(3);
+        });
+    }
+    void DueSlotJoinsPendingRetry() {
+        row([this] {
+            Newest w(fresh_, {}, minute);
+            w.anchor(on(1, 8), 2min);
+            w.at(on(1, 8, 2));
+            (void)w.wake();
+            w.asks(2);
+            same(w.reply(1, timed_out), "rejected transient 2");
+            w.at(on(1, 8, 3));
+            (void)w.wake();
+            w.asks(3);
+            same(w.reply(2, timed_out), "rejected transient 3");
+            for (const Ms then : {on(1, 8, 4), on(1, 8, 6)}) {
+                w.at(then);
+                (void)w.wake();
+                w.asks(3);
+            }
+            w.at(on(1, 8, 8));
+            (void)w.wake();
+            w.asks(4);
+            same(w.good(3), "accepted 4");
+            w.next("D1 08:10");
+            (void)w.wake();
+            w.asks(4);
+        });
+    }
+    void Edit_data() { rows(sweep, &SweepCase::name); }
+    void Edit() {
+        QFETCH(int, index);
+        row([this, index] {
+            const auto &c = sweep[index];
+            Newest w(fresh_, {}, c.limit);
+            w.anchor(on(1, 8));
+            w.at(on(1, 13));
+            const auto answer = w.choose(std::chrono::milliseconds{c.interval});
+            check(answer.startsWith(c.first ? "accepted" : "rejected"), "The right answer");
+            w.next(c.next);
+        });
+    }
+    void FirstConfiguration_data() { rows(sweep, &SweepCase::name); }
+    void FirstConfiguration() {
+        QFETCH(int, index);
+        row([this, index] {
+            const auto &c = sweep[index];
+            Newest w(fresh_, {}, c.limit);
+            const auto answer = w.choose(std::chrono::milliseconds{c.interval});
+            check(answer.startsWith(c.first ? "accepted" : "rejected"), "The right answer");
+            same(look(w), c.first ? "view" : "not_chosen");
+            (void)w.wake();
+            w.asks(c.first ? 1 : 0);
+            if (c.first) {
+                same(w.good(0), "accepted 1");
+                return w.next(c.first);
+            }
+            same(w.choose(), "accepted");
+            (void)w.wake();
+            w.asks(1);
+        });
+    }
+
+    // N1. Five failures in a row, the last step twice. A success ends the ladder.
+    void ladder() {
+        row([this] {
+            const struct {
+                Ms minute;
+                FrankfurterHttpResult reply;
+                const char *answer;
+                FailureKind kind;
+                Ms next;
+            } fails[]{{0, timed_out, "rejected transient 1", FailureKind::timeout, 1},
+                      {1, frame(200, {}, "{"), "rejected invalid_reply 2",
+                       FailureKind::invalid_document, 6},
+                      {6, frame(429), "rejected provider_wait 3", FailureKind::limited, 21},
+                      {21, frame(503), "rejected provider_wait 4", FailureKind::unavailable, 81},
+                      {81, frame(500), "rejected transient 5", FailureKind::http_failure, 141}};
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            for (Number n = 1; const auto &fail : fails) {
+                w.at(on(1, 8, fail.minute));
+                same(w.wake(), "accepted " + QByteArray::number(qulonglong(n)));
+                same(w.reply(n - 1, fail.reply), fail.answer);
+                const auto s = w.state();
+                check(s.last_failure && s.last_failure->attempt == n &&
+                          s.last_failure->kind == fail.kind && s.status == Status::failed &&
+                          s.retry_step == std::min<Number>(n, 4),
+                      "One more failure");
+                same(QByteArray::fromStdString(w.counts()),
+                     QByteArray::number(qulonglong(n++)) + "/0/0");
+                w.permitted(day_text(on(1, 8, fail.next)));
+                w.at(on(1, 8, fail.next) - 1);
+                same(w.wake(), "unchanged");
+            }
+            const auto &asked = w.sent[0].request;
+            check(!asked.admitted.historical_date && asked.admitted.quotes == codes &&
+                      asked.url.find("date=") == std::string::npos &&
+                      asked.admitted.request_ref == "rate-request/1/1/latest/1" &&
+                      asked.admitted.evidence_ref == "rate-evidence/1/1/latest/1",
+                  "The whole list without a day");
+            w.at(on(1, 8, 141));
+            same(w.wake(), "accepted 6");
+            same(w.good(5), "accepted 6");
+            w.next("D1 22:21");
+            w.at(on(1, 22, 21));
+            same(w.wake(), "accepted 7");
+            same(w.reply(6, timed_out), "rejected transient 7");
+            w.permitted("D1 22:22");
+        });
+    }
+    // N3. Nothing about a past day and no refused right touches the plan for the newest rates.
+    void daysLeaveThePlan() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 20));
+            same(w.wake(), "accepted 2");
+            same(w.reply(1, timed_out), "rejected transient 2");
+            const auto plan = w.plan();
+            w.at(on(1, 20) + 10'000);
+            same(w.day(past), "accepted 3");
+            same(w.settle(2, frame(200, {}, partial_for("2026-11-30"))), "accepted 3");
+            same(w.plan(), plan);
+            same(w.day(past), "stored");
+            same(w.day(past2), "accepted 4");
+            same(w.settle(3, timed_out), "rejected transient 4");
+            same(w.plan(), plan);
+            w.right = [](Action, const Ref &) { return false; };
+            same(w.day(past3), "rejected denied");
+            w.at(on(1, 20, 1));
+            same(w.wake(), "rejected denied");
+            same(w.plan(), plan);
+            w.right = [](Action, const Ref &) { return true; };
+            same(w.wake(), "accepted 5");
+            w.asks(3);
+        });
+    }
+
+    // N4. The merged table of waits, each set by a past day, holds the newest rates as well.
+    void waitingNewest_data() { rows(waits, &Waiting::name); }
+    void waitingNewest() {
+        QFETCH(int, index);
+        row([this, index] {
+            const auto &[name, status, retry_after, clocks, seeds] = waits[index];
+            const auto wanted = [&](std::size_t i) -> QByteArray {
+                return i + 1 < clocks.size() ? held : status ? "accepted 11" : "accepted 10";
+            };
+            auto seed = counted();
+            if (seeds)
+                seeds(seed.waits);
+            Newest w(fresh_, seed);
+            w.now = {start, Tick{"E", 0}};
+            if (status)
+                w.leave();
+            w.now = clock_of(clocks[0]);
+            if (status)
+                same(w.settle(0, frame(status, retry_after)), "rejected provider_wait 10");
+            same(w.wake(), wanted(0));
+            for (std::size_t i = 1; i < clocks.size(); ++i) {
+                w.asks(0);
+                w.restart();
+                same(restore(w), "unchanged");
+                w.now = clock_of(clocks[i]);
+                same(w.wake(), wanted(i));
+            }
+            w.asks(1);
+        });
+    }
+    // N5. One attempt per full hour over both lanes. A success of either ends only this wait.
+    void hourlyForBoth_data() { rows({"newest-succeeds", "day-succeeds"}); }
+    void hourlyForBoth() {
+        QFETCH(int, index);
+        row([this, index] {
+            if (index) {
+                Newest w(fresh_);
+                w.anchor(on(1, 8));
+                w.at(on(1, 18, 30));
+                same(w.day(past), "accepted 2");
+                same(w.settle(1, frame(429, {"soon"})), "rejected provider_wait 2");
+                same(w.day(past2), held);
+                w.at(on(1, 19, 30));
+                same(w.wake(), "accepted 3");
+                same(w.settle(2, frame(200, {}, partial_for("2026-11-29"))), "accepted 3");
+                w.at(on(1, 20)); // Half an hour after that attempt.
+                same(w.wake(), "accepted 4");
+                return w.asks(2);
+            }
+            Newest w(fresh_, counted());
+            w.now = {start, Tick{"E", 0}};
+            w.leave();
+            same(w.settle(0, frame(429, {"soon"})), "rejected provider_wait 10");
+            same(w.day(day18), held);
+            w.now.tick->ms = hour - 1;
+            same(w.wake(), held);
+            w.now.tick->ms = hour;
+            same(w.wake(), "accepted 11");
+            w.asks(1);
+            same(w.kept(), "hourly=10/3600000@E:3600000 day=18");
+            same(w.reply(0, timed_out), "rejected transient 11");
+            w.now.tick->ms = 2 * hour - 1;
+            same(w.wake(), held);
+            w.now.tick->ms = 2 * hour;
+            same(w.wake(), "accepted 12");
+            w.asks(2);
+            same(w.settle(0, frame(429, {"7200"})), "accepted 10"); // Late, another wait.
+            same(w.good(1), "accepted 12");
+            same(w.kept(), "relative=10/7200000@E:7200000 day=18");
+        });
+    }
+    // N6, R1616-1. What the store may hold or refuse never permits a request for the newest rates.
+    void evidence_data() { rows({"wrong-weekday", "one-millisecond", "malformed-date"}); }
+    void evidence() {
+        QFETCH(int, index);
+        row([this, index] {
+            auto seed = counted();
+            if (index == 1)
+                seed.waits.unreadable = {9, {hour, Tick{"E", 0}}};
+            else
+                seed.waits.unresolved_date = {9, dates[index ? 0 : 5].text};
+            const auto wait = [&](Newest &w) {
+                w.now = {{}, Tick{"E", 0}};
+                same(w.wake(), held);
+                if (index != 1) {
+                    w.now.utc = last_second - 1000;
+                    same(w.wake(), held);
+                }
+                w.now = {last_second - (index == 2 ? 1 : 1000), Tick{"E", hour - 1}};
+                same(w.wake(), held);
+                w.asks(0);
+                w.now = {last_second, Tick{"E", hour}};
+                same(w.wake(), "accepted 10");
+                w.asks(1);
+            };
+            Newest sound(fresh_, seed);
+            wait(sound);
+            if (!index)
+                return;
+            Newest w(fresh_, seed);
+            rewrite(w, [index](QByteArray &bytes) {
+                const auto before = bytes;
+                index == 1 ? bytes.replace(QByteArray::fromHex("000000000036ee80"),
+                                           QByteArray::fromHex("0000000000000001"))
+                           : bytes.replace("Thursday", "Thorsday");
+                check(bytes != before, "Damaged");
+            });
+            same(w.again({last_second + hour, Tick{"E", 2 * hour}}), "rejected corrupt");
+            same(w.wake(), "rejected not_restored");
+            w.asks(0);
+        });
+    }
+
+    // N7, S3 of the schedule contract.
+    void providerLimit() {
+        row([this] {
+            Newest w(fresh_, {}, 4 * hour);
+            w.anchor(on(1, 8));
+            w.at(on(1, 13));
+            same(w.choose(4h), "accepted");
+            w.refuse_until(on(1, 18));
+            w.next("D1 16:00");
+            w.permitted("D1 18:00");
+            w.at(on(1, 16));
+            same(w.wake(), held);
+            w.asks(1);
+            w.next("D1 16:00");
+            w.permitted("D1 18:00");
+            w.at(on(1, 18));
+            same(w.wake(), "accepted 3");
+            w.asks(2);
+            w.next("D1 20:00");
+        });
+    }
+    // N8. An edit that cannot find its next slot changes nothing.
+    void refusedEdit_data() { rows({"no-utc", "overflow"}); }
+    void refusedEdit() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_, anchored());
+            w.at(on(1, 13));
+            const auto before = w.image();
+            if (index) {
+                const std::chrono::milliseconds largest{tick_end - on(1, 8)};
+                same(w.choose(largest + 1ms), "rejected limit");
+                check(w.image() == before && w.logged.empty(), "As before");
+                same(w.choose(largest), "accepted");
+                return check(w.state().next == tick_end, "The last slot that fits");
+            }
+            w.now.utc.reset();
+            same(w.choose(24h), "rejected clock_unknown");
+            check(w.image() == before && w.logged.empty(), "As before");
+            w.at(on(1, 13));
+            same(w.choose(24h), "accepted");
+            w.next("D2 08:00");
+        });
+    }
+    // N11, C2b. One open request holds both lanes. Then the newest rates go first.
+    void newestFirst() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.at(on(1, 20) - 1);
+            same(w.day(past), "accepted 2");
+            same(w.day(past2), "pending busy");
+            same(w.day(past3), "pending busy");
+            w.at(on(1, 20));
+            same(w.wake(), "pending busy");
+            w.asks(1);
+            w.next("D1 20:00");
+            same(w.settle(1, timed_out), "rejected transient 2");
+            same(w.wake(), "accepted 3");
+            w.asks(2);
+            same(w.wake(), "pending busy");
+            same(w.kept(), "day=28 day=29");
+            same(w.good(1), "accepted 3");
+            same(w.wake(), "accepted 4");
+            same(w.settle(3, timed_out), "rejected transient 4");
+            same(w.wake(), "accepted 5");
+            w.asks(2);
+            check(w.sent[3].request.admitted.historical_date == "2026-11-28" &&
+                      w.sent[4].request.admitted.historical_date == "2026-11-29",
+                  "Then both days");
+        });
+    }
+    // N13. Stopped between the commit and the send, while two days wait. Everything that the
+    // request took is given back.
+    void takenBack_data() {
+        rows({"activation-denied", "activation-clock", "slot-denied", "slot-clock", "retry-denied",
+              "retry-clock"});
+    }
+    void takenBack() {
+        QFETCH(int, index);
+        row([this, index] {
+            const int kind = index / 2;
+            const bool denied = index % 2 == 0;
+            auto seed = kind == 1 ? anchored() : chosen();
+            seed.issued = seed.sent = 9;
+            seed.pending = {queued(past3), queued(past2)};
+            if (denied || !kind) // One attempt per hour, permitted again at 20:00.
+                seed.waits.unreadable = {9, {hour, Tick{"E", 19 * hour}}};
+            if (kind == 2) {
+                seed.activation = false;
+                seed.retry_step = 1, seed.retry = {minute, Tick{"E", 20 * hour - minute}};
+                seed.last_failure = {9, {}, FailureKind::timeout};
+                seed.status = Status::failed, seed.status_reason = Reason::transient;
+            }
+            Newest w(fresh_, seed);
+            w.at(on(1, 20));
+            const auto plan = w.plan(), kept = w.kept();
+            const auto right = w.right;
+            bool stopped = false;
+            w.right = [&](Action, const Ref &) {
+                if (!w.last.value || w.state().open.empty())
+                    return true;
+                stopped = true;
+                if (!denied)
+                    w.at(on(1, 20) - 1);
+                return !denied;
+            };
+            same(w.wake(), denied ? "held denied 10"
+                           : kind ? "held clock_unknown 10"
+                                  : "held provider_wait 10");
+            check(stopped && w.sent.empty(), "Reserved and not sent");
+            same(w.plan(), plan);
+            same(w.kept(), kept);
+            same(QByteArray::fromStdString(w.counts()), "9/0/0");
+            w.right = right;
+            w.at(on(1, 20));
+            same(w.wake(), "accepted 11");
+            w.asks(1);
+        });
+    }
+
+    // N14. A publishing step that fails leaves the request open, and the same reply settles later.
+    void stepFaults_data() { rows({"false", "exception", "sql-fault"}); }
+    void stepFaults() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            same(w.wake(), "accepted 1");
+            const auto reserved = w.image();
+            if (index == 2)
+                w.sql("CREATE TRIGGER fault BEFORE INSERT ON subathon_reporting_currency "
+                      "BEGIN SELECT RAISE(ABORT,'x'); END");
+            else
+                w.step = index ? World::raises : World::fails;
+            same(w.good(0), "rejected not_saved");
+            constexpr WorkError errors[]{WorkError::not_committed, WorkError::work_exception,
+                                         WorkError::sql_failure};
+            check(w.last.transaction == Tx::rolled_back && w.last.error == errors[index],
+                  "The writer's own error, rolled back");
+            check(w.proposed.size() == 1 && w.image() == reserved, "As before");
+            same(QByteArray::fromStdString(w.counts()), "0/1/1");
+            w.sql("DROP TRIGGER IF EXISTS fault");
+            w.step = World::accepts;
+            same(w.good(0), "accepted 1");
+            same(w.good(0), "unchanged 1");
+            check(w.proposed.size() == 2, "Published once");
+            same(QByteArray::fromStdString(w.counts()), "1/0/0");
+            w.next("D1 20:00");
+        });
+    }
+    // N15. A refused proposal is a failed fetch.
+    void refusedProposal() {
+        row([this] {
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            same(w.wake(), "accepted 1");
+            w.step = World::refuses;
+            same(w.good(0), "rejected invalid_reply 1");
+            const auto s = w.state();
+            check(s.last_failure && s.last_failure->attempt == 1 &&
+                      s.last_failure->kind == FailureKind::invalid_proposal &&
+                      s.status == Status::failed && s.retry_step == 1,
+                  "One failed fetch");
+            check(!s.anchor && !s.success && s.history == History::never_succeeded, "No success");
+            same(QByteArray::fromStdString(w.counts()), "1/0/0");
+            w.permitted("D1 08:01");
+        });
+    }
+    // N16, X2 and X3. The answer to the commit of a success is lost.
+    void unknownSuccess_data() { rows({"applied", "not-applied", "not-published"}); }
+    void unknownSuccess() {
+        QFETCH(int, index);
+        row([this, index] {
+            using namespace subathon::server::testing;
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            same(w.wake(), "accepted 1");
+            const auto reserved = w.image();
+            if (index == 1) // The rates are published, then the state cannot be saved.
+                w.sql("CREATE TRIGGER fault BEFORE UPDATE ON subathon_rate_sync_state "
+                      "BEGIN SELECT RAISE(ABORT,'x'); END");
+            check(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                      *w.writer, index == 1 ? WorkControlFault::lose_next_rollback_ack
+                                            : WorkControlFault::lose_next_commit_ack) ==
+                      StorageError::none,
+                  "Arm the lost acknowledgement");
+            same(w.good(0), "rejected unresolved");
+            check(w.last.transaction == Tx::outcome_unknown, "No normal result");
+            w.writer.reset(); // The next one opens the store without the trigger.
+            w.sql("DROP TRIGGER IF EXISTS fault");
+            w.reopen(true);
+            check((w.image() == reserved) == (index == 1), "The old or the new state");
+            const auto mark = w.arms.size();
+            same(w.wake(), "rejected unresolved");
+            same(w.day(past), "rejected unresolved");
+            same(w.choose(24h), "rejected unresolved");
+            same(w.good(0), "rejected unresolved");
+            check(w.sent.size() == 1 && w.proposed.size() == 1, "Nothing runs");
+            same(w.arm(mark), "none");
+            if (index == 2)
+                w.sql("DELETE FROM subathon_reporting_currency WHERE revision>1000");
+            const char *const proof[]{"accepted 1", "rejected not_saved", "rejected unresolved"};
+            same(say(w.service->resolve()), proof[index]);
+            if (index == 2)
+                return same(w.wake(), "rejected unresolved");
+            if (index == 1)
+                same(w.good(0), "accepted 1");
+            same(w.arm(mark), "D1 20:00 -");
+            same(w.good(0), "unchanged 1");
+            const auto s = w.state();
+            check(s.success && s.success->attempt == 1, "One success");
+            same(QByteArray::fromStdString(w.counts()), "1/0/0");
+        });
+    }
+    // N17, ruling 402.51. A real edit waits for the open request for the newest rates.
+    void editWhileOpen() {
+        row([this] {
+            Newest w(fresh_);
+            const Command first{"alice", "panel", "one", 0};
+            same(w.choose(wanted_settings(), first), "accepted");
+            same(w.wake(), "accepted 1");
+            const auto open = w.image();
+            same(w.choose(24h), "rejected busy");
+            same(w.choose(wanted_settings(), first), "replayed accepted");
+            same(w.choose(), "unchanged");
+            check(w.image() == open && w.logged.size() == 1, "Nothing written");
+            same(w.good(0), "accepted 1");
+            w.next("D1 20:00");
+            const auto s = w.state();
+            check(s.anchor == on(1, 8) && s.success && s.success->attempt == 1, "One success");
+            same(QByteArray::fromStdString(w.counts()), "1/0/0");
+            same(w.choose(24h), "accepted");
+            w.next("D2 08:00");
+        });
+    }
+    void editWhileDayIsOpen() {
+        row([this] {
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            same(w.day(past), "accepted 1");
+            same(w.choose(24h), "accepted");
+        });
+    }
+
+    // N18, X1 and X4. A request that was open at the restart is one failed fetch.
+    void interrupted_data() { rows({"anchored", "unanchored"}); }
+    void interrupted() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_);
+            if (index)
+                same(w.choose(), "accepted");
+            else {
+                w.anchor(on(1, 8));
+                w.at(on(1, 20));
+            }
+            const Number n = index ? 1 : 2;
+            const auto with = [&n](const char *text) {
+                return text + QByteArray::number(qulonglong(n));
+            };
+            same(w.wake(), with("accepted "));
+            const Ms first = index ? 5 * minute : 0;
+            if (index) { // No tick at the restore, so the first one comes later.
+                same(w.again({w.now.utc, {}}), "accepted");
+                w.now.tick = Tick{"N", first};
+                same(w.wake(), "accepted");
+            } else
+                same(w.again({w.now.utc, Tick{"N", first}}), "accepted");
+            const auto s = w.state();
+            check(s.last_failure && s.last_failure->attempt == n &&
+                      s.last_failure->kind == FailureKind::interrupted &&
+                      s.status == Status::failed && s.retry_step == 1,
+                  "One failed fetch");
+            const auto counts = w.counts();
+            same(QByteArray::fromStdString(counts), index ? "0/1/0" : "1/1/0");
+            w.next(index ? "-" : "D2 08:00");
+            const auto plan = w.plan();
+            same(w.good(n - 1), with("unchanged ")); // Late.
+            same(w.reply(n - 1, timed_out), with("unchanged "));
+            same(w.plan(), plan);
+            check(w.counts() == counts, "Counted once");
+            w.now.tick->ms = first + minute - 1;
+            same(w.wake(), "unchanged");
+            w.asks(int(n));
+            w.now.tick->ms = first + minute;
+            same(w.wake(), "accepted " + QByteArray::number(qulonglong(n + 1)));
+            w.asks(int(n) + 1);
+        });
+    }
+    // N19, R3. A new epoch proves nothing about the step before.
+    void retryAcrossRestart() {
+        row([this] {
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            same(w.wake(), "accepted 1");
+            same(w.reply(0, timed_out), "rejected transient 1");
+            same(w.again({on(1, 8) + 59'999, Tick{"N", 0}}), "accepted");
+            w.now = {on(1, 9), Tick{"N", minute - 1}};
+            same(w.wake(), "unchanged");
+            w.now.tick->ms = minute;
+            same(w.wake(), "accepted 2");
+            w.asks(2);
+        });
+    }
+    // N20. A hold that stays the same causes no work.
+    void unchangedHold() {
+        row([this] {
+            Newest w(fresh_);
+            w.anchor(on(1, 8));
+            w.refuse_until(on(1, 21));
+            same(w.day(past2), held);
+            w.at(on(1, 20));
+            const auto mark = w.arms.size();
+            const auto revision = w.state().revision;
+            same(w.wake(), held);
+            const auto once = w.image();
+            const auto arms = w.arms.size();
+            same(w.wake(), held);
+            same(w.wake(), held);
+            check(w.image() == once && w.state().revision <= revision + 1, "One write at most");
+            check(w.arms.size() == arms && arms <= mark + 1, "Not armed again");
+            w.asks(1);
+        });
+    }
+    // N21. Without a publishing step only the days work, as before.
+    void withoutStep() {
+        row([this] {
+            World w(fresh_);
+            same(w.choose(), "accepted");
+            same(w.wake(), "unchanged");
+            same(w.day(day19), "accepted 1");
+            same(w.settle(0, frame(200, {}, partial)), "accepted 1");
+            same(w.wake(), "unchanged");
+            w.restart();
+            same(restore(w), "unchanged");
+            same(w.wake(), "unchanged");
+            check(w.sent.size() == 1 && w.state().activation, "The first request still waits");
+        });
+    }
+    // N25.
+    void editAtSlot() {
+        row([this] {
+            Newest w(fresh_, anchored(), hour);
+            w.at(on(1, 12)); // 08:00 and one interval of 4 hours.
+            same(w.choose(4h), "accepted");
+            w.next("D1 16:00");
+            same(w.wake(), "unchanged");
+            w.asks(0);
+        });
+    }
+    // N26. Unchanged rates are a success like any other.
+    void unchangedRates() {
+        row([this] {
+            Newest w(fresh_);
+            same(w.choose(), "accepted");
+            same(w.wake(), "accepted 1");
+            same(w.reply(0, timed_out), "rejected transient 1");
+            w.at(on(1, 8, 1));
+            same(w.wake(), "accepted 2");
+            const auto head = w.state().open.at(0).expected_head;
+            w.changed = false;
+            same(w.good(1), "accepted 2");
+            const auto s = w.state();
+            check(s.status == Status::unchanged && s.status_reason == Reason::none &&
+                      s.history == History::succeeded && !s.retry_step && !s.retry,
+                  "The ladder has ended");
+            const auto &ok = s.success;
+            check(ok && ok->attempt == 2 && ok->at.utc == on(1, 8, 1) &&
+                      ok->observation == "observation" && ok->head == "head" &&
+                      ok->decision == "decision" && ok->work == s.last_work.work,
+                  "The answer of the step is kept");
+            const auto &p = w.proposed.at(0);
+            check(p.work == ok->work && p.open.attempt == 2 && p.open.expected_head == head &&
+                      p.at.utc == on(1, 8, 1) && p.fetch.observations.size() == 1,
+                  "The step sees the reply and its reservation");
+            w.next("D1 20:01");
+            w.at(on(1, 9, 31));
+            check(w.shown().fetch_age_ms == 90 * minute, "90 minutes old");
+            w.at(on(1, 8));
+            check(!w.shown().fetch_age_ms, "A success in the future has no age");
+        });
+    }
+    // N27. The slot that passes while its predecessor is on its way is used up.
+    void slotWhileOpen() {
+        row([this] {
+            Newest w(fresh_, {}, hour);
+            w.anchor(on(1, 8), 4h);
+            w.at(on(1, 12));
+            same(w.wake(), "accepted 2");
+            w.at(on(1, 16));
+            same(w.wake(), "accepted");
+            w.asks(2);
+            w.next("D1 20:00");
+            same(w.good(1), "accepted 2");
+            same(w.wake(), "unchanged");
+            w.asks(2);
+            w.next("D1 20:00");
+            check(w.state().anchor == on(1, 8), "The same grid");
+            same(QByteArray::fromStdString(w.counts()), "2/0/0");
         });
     }
 };
