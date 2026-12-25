@@ -16,14 +16,14 @@ TestCase {
     readonly property var served: ["api.login.v1", "api.provider-status.v1", "api.streamelements-setup.v1"]
     // English and German.
     readonly property var words: ({
-        channel: ["The server has no StreamElements channel yet. Enter the channel ID in the server file first. The steps are further down.",
-                  "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein. Die Schritte stehen weiter unten."],
+        channel: ["The server has no StreamElements channel yet. Enter the channel ID in the server file first.",
+                  "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein."],
         403: ["Only the signed-in owner can see and change this.", "Nur der angemeldete Inhaber kann das sehen und ändern."],
         503: ["The StreamElements state is temporarily unavailable.", "Der StreamElements-Stand ist vorübergehend nicht verfügbar."],
         404: ["The server sent an invalid StreamElements state.", "Der Server hat einen ungültigen StreamElements-Stand gesendet."],
         none: ["No token is stored.", "Es ist kein Token gespeichert."],
-        stored: ["A token is stored. The provider status further down shows whether StreamElements accepts it.",
-                 "Ein Token ist gespeichert. Ob StreamElements es annimmt, zeigt der Anbieterstatus weiter unten."],
+        stored: ["A token is stored. That does not say whether StreamElements accepts it.",
+                 "Ein Token ist gespeichert. Ob StreamElements es annimmt, ist damit nicht gesagt."],
         unknown: ["The server cannot tell yet whether a token is stored.", "Der Server kann noch nicht sagen, ob ein Token gespeichert ist."],
         unreadable: ["The server cannot read the stored token, and it cannot be replaced here. Ask the administrator.",
                      "Der Server kann das gespeicherte Token nicht lesen, und hier lässt es sich nicht ersetzen. Fragen Sie den Administrator."],
@@ -35,13 +35,13 @@ TestCase {
         invalid: ["This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent.",
                   "Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Ein längeres lässt sich nur in der Serverkonsole eingeben. Es wurde nichts gesendet."],
         saved: ["The token was saved.", "Das Token wurde gespeichert."],
-        elsewhere: ["This was changed elsewhere in the meantime. Your input was not saved. Check the state and enter the token again if needed.",
-                    "Das wurde inzwischen an anderer Stelle geändert. Ihre Eingabe wurde nicht gespeichert. Prüfen Sie den Stand und geben Sie das Token bei Bedarf erneut ein."],
+        elsewhere: ["This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed.",
+                    "Diese Eingabe wurde nicht gespeichert. Der Stand auf dem Server kann sich inzwischen geändert haben. Prüfen Sie ihn und geben Sie das Token bei Bedarf erneut ein."],
         refused: ["The server refused the input. Nothing was saved.", "Der Server hat die Eingabe abgelehnt. Es wurde nichts gespeichert."],
         again: ["For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more.",
                 "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie das Token bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."],
-        unsure: ["The server did not confirm the input. So far the state is unchanged.",
-                 "Der Server hat die Eingabe nicht bestätigt. Bisher ist der Stand unverändert."],
+        unsure: ["The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again.",
+                 "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein."],
         open: ["The server did not confirm the input. The state shown does not tell whether your token was saved. If you are unsure, enter it again.",
                "Der Server hat die Eingabe nicht bestätigt. Der angezeigte Stand sagt nicht, ob Ihr Token gespeichert wurde. Geben Sie es im Zweifel erneut ein."],
         unread: ["The server did not confirm the input, and its state cannot be read right now. The program keeps asking.",
@@ -270,6 +270,22 @@ TestCase {
         press("menuServer")
         press("menuConnections")
         until(() => say(row.after ?? row.lines))
+        compare(orbit.elementsSent(token), ["7"])
+    }
+
+    // The page is left after a refusal and before the read that follows it.
+    function test_E06_unseen() {
+        enter("stored 7")
+        type()
+        now = ""
+        press("elementsSave")
+        verify(orbit.elementsAnswer("again"))
+        press("menuServer")
+        verify(orbit.elementsRead("stored 7"))
+        now = "stored 7"
+        press("menuConnections")
+        until(() => [en.refused, en.again].every(message => texts().includes(message)))
+        verify(says(en.stored, en.refused, en.again, en.replace))
         compare(orbit.elementsSent(token), ["7"])
     }
 

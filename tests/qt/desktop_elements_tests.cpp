@@ -25,6 +25,12 @@ void table(std::initializer_list<const char *> columns, const QList<QStringList>
     }
 }
 
+// Without a channel only revision 1 and "unknown" are valid.
+const std::pair<const char *, QByteArray> kNoChannel[]{
+    {"no channel, revision 7", R"({"configured":false,"revision":"7","token":"unknown"})"},
+    {"no channel, stored", R"({"configured":false,"revision":"1","token":"stored"})"},
+    {"no channel, both", R"({"configured":false,"revision":"7","token":"stored"})"}};
+
 QStringList messages;
 void capture(QtMsgType, const QMessageLogContext &, const QString &message) {
     messages.append(message);
@@ -88,6 +94,8 @@ class DesktopElementsTests : public QObject {
             {"unknown word", elementsState("linked 7").body},
             {"other type", R"({"configured":"true","revision":"7","token":"none"})"}};
         for (const auto &[name, body] : bodies)
+            QTest::newRow(name) << 200 << body << "protocol";
+        for (const auto &[name, body] : kNoChannel)
             QTest::newRow(name) << 200 << body << "protocol";
     }
     void M02_badReads() {
@@ -192,6 +200,31 @@ class DesktopElementsTests : public QObject {
         QCOMPARE(r.login.canSignIn(), status == 401);
         QVERIFY(then.isEmpty() || r.read(then));
         QTEST(r.at(), "seen");
+        QCOMPARE(r.elementPosts(), 1);
+    }
+
+    // The page is left between the answer and the read after it: the result waits for the next
+    // visit.
+    void M06_unseen_data() {
+        table({"answer", "then", "seen"}, {{"too old", "stored 7", "stored on refused again"},
+                                           {"stored", "stored 8", "stored on saved"},
+                                           {"conflict", "stored 9", "stored on elsewhere"}});
+    }
+    void M06_unseen() {
+        QFETCH(QString, answer);
+        QFETCH(QString, then);
+        ElementsRig r;
+        QVERIFY(r.sent("stored 7"));
+        QVERIFY(r.elementAnswer(answer == u"too old"  ? elementsTooOld()
+                                : answer == u"stored" ? elementsStored("8")
+                                                      : elementsFailure(409, "conflict")));
+        QVERIFY(r.elementOpen(false));
+        r.model.dismiss();
+        QCOMPARE(r.at(), "stored off running");
+        QVERIFY(r.read(then));
+        QTEST(r.at(), "seen");
+        r.model.dismiss();
+        QCOMPARE(r.at(), "stored on");
         QCOMPARE(r.elementPosts(), 1);
     }
 
@@ -460,6 +493,24 @@ class DesktopElementsTests : public QObject {
         QTEST(r.at(), "seen");
         r.model.save(kToken);
         QCOMPARE(r.elementPosts(), then == u"none 7" ? 1 : 0);
+    }
+    // An invalid state says nothing about the one that the form was opened for.
+    void M14_noChannel_data() {
+        QTest::addColumn<QByteArray>("body");
+        for (const auto &[name, body] : kNoChannel)
+            QTest::newRow(name) << body;
+    }
+    void M14_noChannel() {
+        QFETCH(QByteArray, body);
+        ElementsRig r;
+        QVERIFY(r.first("none 7"));
+        r.model.enter();
+        QVERIFY(r.read(reply(200, body)));
+        QCOMPARE(r.at(), "protocol form");
+        r.model.save(kToken);
+        QCOMPARE(r.elementPosts(), 0);
+        QVERIFY(r.read("none 7"));
+        QCOMPARE(r.at(), "none form");
     }
 };
 
