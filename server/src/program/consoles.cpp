@@ -3,6 +3,7 @@
 #include "management_authority.hpp"
 #include "provider_status.hpp"
 #include "review_routes.hpp"
+#include "streamelements_audit.hpp"
 #include "streamelements_console.hpp"
 #include "streamelements_setup.hpp"
 #include "twitch_console.hpp"
@@ -260,6 +261,12 @@ struct ProviderConsoles::State : QObject {
         QDir dir(bound.runtime_directory);
         if (bound.configuration.streamelements_channel_id) {
             sc::Options options{dir.filePath(astroPath), geteuid(), bound.installation, &*key};
+            // Without a synchronized clock there is no sample, and std::get throws.
+            options.audit = [this](const SqliteWorkSession &session, bool replaced) {
+                const auto time = std::get<SessionClockSample>(clock.sample_current());
+                streamelements_audit::record(session, bound.installation, {}, replaced,
+                                             time.now_utc_ms);
+            };
             stream = std::make_unique<sc::Console>(bound.writer, options, [this] { replaced(); });
             if (!stream->listen())
                 return done(report);
@@ -421,7 +428,7 @@ struct ProviderConsoles::State : QObject {
     // Inside the unit of the authorized owner (http-api-streamelements-setup-v1 §2).
     streamelements_setup::Entry stage(const SqliteWorkSession &session,
                                       const streamelements_setup::Request &request,
-                                      const std::string &, std::int64_t) {
+                                      const std::string &account, std::int64_t utc_ms) {
         using streamelements_setup::Entry;
         if (!tokenReady())
             return Entry::unavailable;
@@ -436,6 +443,8 @@ struct ProviderConsoles::State : QObject {
             tokenSetup.token = Token::unreadable;
             return Entry::conflict;
         }
+        streamelements_audit::record(session, bound.installation, account,
+                                     std::get<CredentialStaged>(put).replaced, utc_ms);
         ++tokenSetup.revision;
         return Entry::staged;
     }

@@ -986,7 +986,8 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
     if(TARGET subathon_server_intake AND TARGET subathon_websocket_client
             AND TARGET subathon_twitch_http)
         # Keep native network adapters out of the controlled Qt suites.
-        target_sources(subathon_server_intake PRIVATE src/program/consoles.cpp)
+        target_sources(subathon_server_intake PRIVATE src/program/consoles.cpp
+            src/program/streamelements_audit.cpp)
         target_link_libraries(subathon_server_intake PRIVATE subathon_streamelements_console
             subathon_twitch_console subathon_twitch_grant_store subathon_session_clock)
         target_link_libraries(subathon_server PRIVATE subathon_server_intake

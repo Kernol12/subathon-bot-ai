@@ -6,7 +6,7 @@ http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
-http-api-streamelements-setup-v1 revision 2,
+http-api-streamelements-setup-v1 revision 3,
 http-api-contribution-review-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the

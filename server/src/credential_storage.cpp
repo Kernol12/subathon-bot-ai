@@ -317,7 +317,7 @@ CredentialPutResult CredentialRepository::stage_put(const CredentialScope &scope
     const auto record = blob(std::get<RecordBytes>(sealed));
 
     store_record(session_, scope_blob, prior, record);
-    return CredentialStaged{};
+    return CredentialStaged{prior != nullptr};
 }
 
 std::optional<CredentialValue> finish_credential_load(std::optional<CredentialLoadResult> slot,
