@@ -2,6 +2,7 @@
 // DESKTOP-001, simulated api.v1. D10 pins the advertised capability independently:
 // a gated attempt must leave no token, an admitted one must also classify the reply.
 #include "desktop_client_fake_server.hpp"
+#include "desktop_sign_out_fixture.hpp"
 #include "subathon/desktop/desktop_application.hpp"
 
 #include <QMetaProperty>
@@ -21,6 +22,7 @@ QByteArray token() { return QByteArray(64, '0'); }
 
 struct Session {
     FakeServer server;
+    SignOutPeer peer;
     FakeClock clock;
     ConnectionModel connection{server, {}, {2s, 15}, clock};
     LoginModel login{connection, server};
@@ -32,6 +34,28 @@ struct Session {
     }
 
     void submit() { login.signIn(selection(), secret()); }
+    // #1664: signed in with `value`, and signing out says `text`.
+    bool stays(const QString &text, const QByteArray &value = token()) const {
+        return login.state() == State::SignedIn && login.labelId() == u"login.signed_in" &&
+               login.authorizationValue() == "Bearer " + value && login.signOutId() == text;
+    }
+    bool ended(const QString &label = "login.signed_out") const {
+        return login.state() == State::SignedOut && login.labelId() == label &&
+               login.authorizationValue().isEmpty() && login.signOutId().isEmpty();
+    }
+    void enter() {
+        login.bindSignOut(peer);
+        start(loginSuccess());
+        submit();
+    }
+    // Signed in, and one sign-out is on its way.
+    bool leave() {
+        enter();
+        login.signOut();
+        return peer.signOuts == 1 && stays("overlay.running");
+    }
+    bool answer(TransportResult result) { return peer.answerSignOut(std::move(result)); }
+    bool answer(int status) { return answer(peer.signOutReply(status)); }
     bool advertised() const { return connection.hasCapability("api.login.v1"); }
 
     void checkDenied(State expected, const QString &label) {
@@ -356,6 +380,138 @@ class DesktopLoginTests : public QObject {
             checkProperties(*desktop.login());
         }
         checkProperties(desktop);
+    }
+
+    // #1664. G01-G09 are the rows of the states table of signing out in the pull request.
+    void G01_G02_ended() {
+        for (int status : {200, 401}) {
+            Session s;
+            QVERIFY(s.leave() && s.answer(status) && s.ended());
+            // A server without sign-in goes first. The next attempt replaces the text for good.
+            s.server.replies = {negotiatedEmpty(), negotiatedLogin()};
+            s.connection.transportLost();
+            QCOMPARE(s.login.labelId(), QStringLiteral("login.unavailable"));
+            s.connection.transportLost();
+            QVERIFY(s.ended());
+            s.server.onPost = [&] { QCOMPARE(s.login.labelId(), QString()); };
+            s.submit();
+            QVERIFY(s.stays({}));
+            s.login.invalidateSession();
+            QVERIFY(s.ended({}));
+        }
+    }
+
+    void G03_G06_notConfirmed_data() {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QByteArrayList>("types");
+        const QByteArrayList json{"Content-Type: application/json"};
+        for (int status : {403, 503, 400, 404, 413, 302, 201})
+            QTest::addRow("%d", status) << status << QByteArray("{}") << json;
+        for (const char *body : {"", "[]", "{ }", "{} ", R"({"ended":true})"})
+            QTest::addRow("body '%s'", body) << 200 << QByteArray(body) << json;
+        for (const auto &types : {QByteArrayList{}, {"Content-Type: text/plain"}, json + json})
+            QTest::addRow("type %s", types.join().data()) << 200 << QByteArray("{}") << types;
+    }
+    void G03_G06_notConfirmed() {
+        QFETCH(int, status);
+        QFETCH(QByteArray, body);
+        QFETCH(QByteArrayList, types);
+        Session s;
+        QVERIFY(s.leave() && s.answer(reply(status, body, {}, types)));
+        s.clock.advance(60s);
+        QVERIFY(s.stays("login.sign_out_unsure"));
+        QCOMPARE(s.server.calls.size(), 2); // the connection is not in doubt
+        QCOMPARE(s.peer.signOuts, 1);
+        s.login.signOut();
+        s.login.signOut(); // G06: a second press while the first one runs
+        QCOMPARE(s.peer.signOuts, 2);
+        QVERIFY(s.stays("overlay.running") && s.answer(200) && s.ended());
+        s.login.signOut();
+        QCOMPARE(s.peer.signOuts, 2);
+    }
+
+    void G04_lostAnswer() {
+        for (const auto &lost :
+             {TransportResult(TransportFailure{}), TransportResult(HttpReply{})}) {
+            Session s;
+            QVERIFY(s.leave());
+            QSignalSpy states(&s.connection, &ConnectionModel::stateChanged);
+            QVERIFY(s.answer(lost));
+            s.clock.advance(60s);
+            QCOMPARE(states.size(), 2); // given up once, then back
+            QVERIFY(s.advertised() && s.stays("login.sign_out_unsure"));
+            QCOMPARE(s.peer.signOuts, 1);
+            s.login.invalidateSession(); // a read gets the 401
+            QVERIFY(s.ended());
+        }
+    }
+
+    void G05_offline() {
+        Session s;
+        s.enter();
+        for (const bool unsure : {false, true}) {
+            const QString text = unsure ? "login.sign_out_unsure" : "login.sign_out_offline";
+            s.server.replies = {TransportFailure{}, TransportFailure{}, negotiatedLogin()};
+            s.connection.transportLost();
+            for (auto state : {ConnectionState::Offline, ConnectionState::Reconnecting}) {
+                QCOMPARE(s.connection.state(), state);
+                s.login.signOut();
+                QVERIFY(s.stays(text));
+                s.clock.advance(2s);
+            }
+            QCOMPARE(s.connection.state(), ConnectionState::Connected);
+            QVERIFY(s.stays(unsure ? text : QString()));
+            QCOMPARE(s.peer.signOuts, unsure ? 1 : 0);
+            s.login.signOut();
+            QVERIFY(s.answer(503));
+        }
+    }
+
+    // G07: a read ends the session first. G08: the old answer comes after the next sign-in.
+    void G07_G08_late() {
+        for (int status : {200, 401, 503, 0}) {
+            Session s;
+            QVERIFY(s.leave());
+            s.login.invalidateSession();
+            QVERIFY(s.peer.signOutLate);
+            const auto late = [&, old = s.peer.signOutLate] { old(s.peer.signOutReply(status)); };
+            late();
+            QVERIFY(s.ended());
+            const QByteArray fresh(64, '1');
+            std::get<HttpReply>(s.server.loginReplies[0]).body.replace(token(), fresh);
+            s.submit();
+            late();
+            QVERIFY(s.stays({}, fresh));
+            s.login.signOut();
+            late();
+            QVERIFY(s.stays("overlay.running", fresh));
+            QCOMPARE(s.server.calls.size(), 3);
+        }
+    }
+
+    // The model goes while a sign-out runs: another server is chosen, then the program closes.
+    void G09_destroyed() {
+        struct : FakeServer, SignOutPeer {
+        } server;
+        FakeClock clock;
+        server.loginReplies = {loginSuccess()};
+        auto desktop = std::make_unique<DesktopApplication>(server, clock);
+        for (int round : {1, 2}) {
+            server.replies = {negotiatedLogin(), TransportFailure{}};
+            QVERIFY(desktop->connectToServer("http://127.0.0.1"));
+            desktop->login()->signIn(selection(), secret());
+            desktop->login()->signOut();
+            QCOMPARE(server.signOuts, round);
+            checkProperties(*desktop->login());
+            desktop->connection()->transportLost();
+            if (round == 2)
+                desktop.reset();
+            QVERIFY(!desktop || desktop->connectToServer("http://127.0.0.1"));
+            QVERIFY(server.signOutLate);
+            std::exchange(server.signOutLate, {})(server.signOutReply(200));
+            QVERIFY(!desktop || desktop->login()->labelId().isEmpty());
+        }
     }
 
     void D34_noSecretsInDiagnostics() {

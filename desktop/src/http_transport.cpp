@@ -4,6 +4,7 @@
 #include "milestone_http.hpp"
 #include "overlay_links_http.hpp"
 #include "provider_http.hpp"
+#include "sign_out_http.hpp"
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -258,6 +259,10 @@ std::unique_ptr<OverlayLinksTransport> makeOverlayLinksHttp(const QUrl &origin) 
 
 std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
     return std::make_unique<MilestoneHttp>(origin);
+}
+
+std::unique_ptr<SignOutTransport> makeSignOutHttp(const QUrl &, std::chrono::milliseconds) {
+    return nullptr;
 }
 
 bool QtHttpTransport::acceptsOrigin(const QUrl &origin) {

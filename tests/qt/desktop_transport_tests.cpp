@@ -2,6 +2,7 @@
 // DESKTOP-001. A synthetic HTTP/1.1 peer on the test thread, driven by the transport's
 // nested event loop. Each connection carries one request and one complete reply.
 #include "../../desktop/src/overlay_links_http.hpp"
+#include "../../desktop/src/sign_out_http.hpp"
 #include "desktop_client_fake_server.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
@@ -249,6 +250,53 @@ class DesktopTransportTests : public QObject {
         }
         QVERIFY2(composed, "No read of the links after a successful login");
         QVERIFY(isRead(server.requests.at(2), server.serverPort()));
+    }
+
+    // #1664 W01: the exact sign-out, and nothing afterwards that still carries the old token.
+    void W01_signOut() {
+        Peer peer;
+        QVERIFY(peer.start());
+        const QByteArray old(64, '0'), fresh(64, '1');
+        auto next = loginSuccess();
+        next.body.replace(old, fresh);
+        const auto offer = negotiatedWith({"api.login.v1", "api.provider-status.v1"});
+        const auto facts = reply(200, example("provider-status-known.json"));
+        peer.answers = {offer, loginSuccess(), facts, reply(200, "{}"), next, facts};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        auto &login = *desktop.login();
+        login.signIn(QString(8, 'u'), QString(8, 'p'));
+        QTRY_COMPARE(peer.requests.size(), 3);
+        login.signOut();
+        QVERIFY2(QTest::qWaitFor([&] { return peer.requests.size() == 4; }, 500), "No sign-out");
+        QVERIFY(
+            protectedEnvelope(peer.requests[3], "POST /api/v1/logout HTTP/1.1", peer.serverPort()));
+        QCOMPARE(peer.requests[3].body, QByteArray("{}"));
+        QTRY_COMPARE(login.state(), LoginModel::State::SignedOut);
+        QTest::qWait(1200); // longer than the time between two reads
+        QCOMPARE(peer.requests.size(), 4);
+        login.signIn(QString(8, 'u'), QString(8, 'p'));
+        QTRY_COMPARE(peer.requests.size(), 6);
+        checkPost(peer.requests[4], "/api/v1/login");
+        QVERIFY(peer.requests[5].fields.values("authorization") ==
+                QByteArrayList{"Bearer " + fresh});
+    }
+
+    // #1664 W02: neither silence nor a connection closed without an answer is a refusal.
+    void W02_signOutUnanswered() {
+        for (const bool closes : {false, true}) {
+            Peer peer;
+            QVERIFY(peer.start());
+            if (closes)
+                peer.beforeAnswer = [&] { peer.findChild<QTcpSocket *>()->disconnectFromHost(); };
+            const auto http = makeSignOutHttp(peer.origin(), closes ? 5000ms : 200ms);
+            QVERIFY2(http, "No request for the sign-out is sent");
+            std::optional<TransportResult> result;
+            http->endSession(timerAuthorization(), [&](TransportResult value) { result = value; });
+            QTRY_VERIFY_WITH_TIMEOUT(result.has_value(), 2000);
+            QVERIFY(std::holds_alternative<TransportFailure>(*result));
+            QCOMPARE(peer.requests.size(), 1);
+        }
     }
 
     void G3_protectedMilestoneRead() {

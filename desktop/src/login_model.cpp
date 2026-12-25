@@ -134,6 +134,9 @@ QString LoginModel::labelId() const {
 }
 
 bool LoginModel::twitchUnavailable() const { return twitchUnavailable_; }
+QString LoginModel::signOutId() const { return {}; }
+void LoginModel::bindSignOut(SignOutTransport &) {}
+void LoginModel::signOut() {}
 QByteArray LoginModel::authorizationValue() const { return token_.authorizationValue(); }
 
 void LoginModel::invalidateSession() {

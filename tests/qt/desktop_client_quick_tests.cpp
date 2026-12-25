@@ -7,6 +7,7 @@
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_overlay_links_fixture.hpp"
 #include "desktop_provider_fixture.hpp"
+#include "desktop_sign_out_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include <QAccessible>
 #include <QClipboard>
@@ -167,11 +168,12 @@ class MilestoneScenario : public QObject {
                     test::ProviderPeer,
                     test::SetupPeer,
                     test::OverlayPeer,
+                    test::SignOutPeer,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
         bool timerHeld = false;
-        TimerTransport::Completion timerRead, timerWrite;
+        TimerTransport::Completion timerRead, timerWrite, timerLate;
         QList<std::pair<Kind, QByteArray>> writes;
         void request(Kind kind, const QByteArray &, const QByteArray &body,
                      TimerTransport::Completion completion) override {
@@ -184,7 +186,9 @@ class MilestoneScenario : public QObject {
                 completion(timerReply);
             }
         }
-        void cancel() override { timerRead = timerWrite = {}; }
+        void cancel() override {
+            timerLate = std::exchange(timerWrite ? timerWrite : timerRead, {});
+        }
     };
     struct Shell {
         Server server;
@@ -402,7 +406,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1663/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1664/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -413,7 +417,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1663/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1664/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -553,6 +557,32 @@ class OrbitScenario final : public MilestoneScenario {
                 self(self, child);
         };
         search(search, window()->contentItem());
+        return found;
+    }
+    // #1664: signing out; the statuses are those of SignOutPeer.
+    Q_INVOKABLE int signOuts() const { return shell->server.signOuts; }
+    Q_INVOKABLE bool signOutReply(int status) {
+        return shell->server.answerSignOut(shell->server.signOutReply(status));
+    }
+    Q_INVOKABLE int roleOf(QQuickItem *item) const {
+        return QAccessible::queryAccessibleInterface(item)->role();
+    }
+    Q_INVOKABLE bool timerPending() const { return bool(shell->server.timerRead); }
+    // Answers the last request that each route cancelled, and counts them.
+    Q_INVOKABLE int answerLate() {
+        int found = 0;
+        const auto answer = [&found](const auto &late, const HttpReply &reply) {
+            if (late)
+                late(reply);
+            found += bool(late);
+        };
+        auto &peer = shell->server;
+        answer(peer.timerLate, test::disposition("applied"));
+        answer(peer.get.late, test::setupSample(true));
+        answer(peer.postTrial.late, test::trialSample());
+        answer(peer.late, test::progressExample(2));
+        answer(peer.stale, test::providers());
+        answer(peer.linkLate, test::linkStates("active 1"));
         return found;
     }
     Q_INVOKABLE QString describe(QQuickItem *item) const {

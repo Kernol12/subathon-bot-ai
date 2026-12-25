@@ -19,7 +19,7 @@ TestCase {
         de: {Timer: "Timer", Milestones: "Meilensteine", Connections: "Verbindungen", Links: "Overlay-Links", Server: "Server"}})
     readonly property var pages: Object.keys(titles.en)
     // The Tab stops of every page.
-    readonly property var always: pages.map(page => "menu" + page).concat("appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice")
+    readonly property var always: pages.map(page => "menu" + page).concat("signOut", "appearanceSystem", "appearanceLight", "appearanceDark", "languageChoice")
 
     function cleanup() {
         win = null
@@ -422,5 +422,144 @@ TestCase {
         keyClick(Qt.Key_Space)
         signIn()
         compare([focused, shown("pageTitle").text], [[], "Timer"])
+    }
+
+    // #1664: signing out. Rows U01-U06 are the examples table of its pull request.
+    readonly property var held: ({timer: "hold", setup: undefined, progress: undefined, services: undefined, links: undefined})
+    readonly property var signOutWords: ({
+        en: ["Sign out", "You are signed out.",
+             "The server did not confirm the sign-out. You may still be signed in there. Please try again."],
+        de: ["Abmelden", "Sie sind abgemeldet.",
+             "Der Server hat die Abmeldung nicht bestätigt. Möglicherweise sind Sie dort noch angemeldet. Bitte versuchen Sie es erneut."]})
+    function reading() { return orbit.setupPending() && orbit.pending() && orbit.providersPending() && orbit.linksPending() }
+    function signOut(status) {
+        press("signOut")
+        verify(orbit.signOutReply(status), "one sign-out is on its way")
+        settle()
+    }
+
+    // U01. The button with its longest text at the smallest size, then the sign-in after it.
+    function test_U01_look_data() { return test_P12_usable_data() }
+    function test_U01_look(row) {
+        const dark = row.tag.endsWith("dark"), [name, done, unsure] = signOutWords[row.tag.slice(0, 2)]
+        enter({language: row.tag.slice(0, 2), darkTheme: dark, timer: "awaiting"})
+        go("Milestones")
+        const button = shown("signOut"), mark = () => orbit.framePixels(button, dark ? "#52bfe0" : "#0b6685"), plain = mark()
+        tabTo("signOut")
+        verify(mark() > plain, "focus mark")
+        compare([button.text, orbit.nameOf(button), orbit.roleOf(button)], [name, name, Accessible.Button])
+        signOut(503)
+        const message = shown("signOutMessage")
+        compare([message.text, orbit.nameOf(message), orbit.roleOf(message)], [unsure, unsure, Accessible.StaticText])
+        const parts = ["menuServer", "menuTime", "menuTimeState", "signOut", "signOutMessage", "appearanceSystem", "languageChoice"].map(shown)
+        verify(parts.every((part, i) => orbit.inView(part) && (!i || upper(part) >= upper(parts[i - 1]) + parts[i - 1].height)), "one below the other")
+        compare(parts.slice(1, 5).filter(part => part !== button).map(part => orbit.look(part)), ["", "", ""])
+        compare(orbit.survey(win.contentItem).problems, "")
+        verify(orbit.capture("sign-out-unsure-" + row.tag), "picture")
+        signOut(200)
+        compare([shown("message").text, orbit.look(item("message")), orbit.survey(win.contentItem).problems], [done, "", ""])
+        verify(orbit.capture("signed-out-" + row.tag), "picture")
+    }
+
+    // U02. Then the sign-in is ready to type in; a focus that stands elsewhere stays there.
+    function test_U02_after_data() { return [{tag: "mouse"}, {tag: "keys"}, {tag: "languageChoice"}] }
+    function test_U02_after(row) {
+        enter()
+        row.tag === "keys" ? press("signOut") : mouseClick(shown("signOut"))
+        if (row.tag === "languageChoice")
+            item(row.tag).forceActiveFocus(Qt.TabFocusReason)
+        verify(orbit.signOutReply(200))
+        settle()
+        verify(!entries().length && hidden("signOut", "signOutMessage", "pageTitle") && shown("signIn"))
+        compare([shown("message").text, String(item("message").color)], ["You are signed out.", "#176543"])
+        tryCompare(win.activeFocusItem, "objectName", row.tag === "languageChoice" ? row.tag : "username")
+        keyClick(Qt.Key_Space)
+        settle()
+        compare([orbit.signOuts(), orbit.posts("login")], [1, 1])
+    }
+
+    // U03. Nothing of the old session is left, and its late answers change nothing.
+    function test_U03_wiped() {
+        const all = () => pages.map(page => { go(page); return texts().concat(item("trialBits").text).join("|") })
+        enter(held)
+        const fresh = all()
+        cleanup()
+        enter({timer: "running", setup: 0, links: "active 4"})
+        go("Server")
+        item("trialBits").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_7)
+        verify(all().every((page, i) => page !== fresh[i]), "every page has something to lose")
+        now = {}
+        go("Server")
+        press("runTrial")
+        go("Timer")
+        press("timerPause")
+        tryVerify(reading)
+        orbit.timer("hold")
+        signOut(200)
+        compare(texts().filter(text => /\d/.test(text)), [origin], "the sign-in shows no old value")
+        signIn()
+        compare(shown("pageTitle").text, "Timer")
+        compare(all(), fresh)
+        compare(orbit.answerLate(), 6)
+        settle()
+        compare(all(), fresh)
+    }
+
+    // U04, U05. A new link and an open question outlast a refusal, but not the session.
+    function test_U04_U05_links_data() { return [{tag: "U04 link"}, {tag: "U05 question"}] }
+    function test_U04_U05_links(row) {
+        const link = row.tag === "U04 link", panel = () => ["asked", "action", "revision"].map(name => item("overlayPanel")[name])
+        enter({links: link ? "none" : "active 4"})
+        go("Links")
+        press(link ? "timer-make" : "timer-revoke")
+        if (link) {
+            verify(orbit.linkIssued(1))
+            now.links = "active 1"
+            settle()
+            press("timer-show")
+        }
+        for (const status of [503, 200]) {
+            verify(link ? shown("timer-link").text === orbit.madeLink() : shown("timer-question"), "before " + status)
+            signOut(status)
+        }
+        compare([orbit.linkTraces(), panel()], [[], ["", "replace", ""]])
+        signIn()
+        go("Links")
+        verify(shown("timer-revoke") && hidden("timer-link", "timer-show", "timer-question", "timer-confirm"))
+        compare([orbit.linkTraces(), panel()], [[], ["", "replace", ""]])
+        compare(orbit.linkCommands(), link ? ["issue 0"] : [])
+    }
+
+    // U06. Without a confirmation the page, the focus and every read stay as they are.
+    function test_U06_open_data() { return [{tag: "unsure"}, {tag: "lost"}, {tag: "offline"}] }
+    function test_U06_open(row) {
+        const offline = row.tag === "offline", unsure = signOutWords.de[2]
+        enter({language: "de"})
+        go("Milestones")
+        const says = text => {
+            settle()
+            compare(hidden("signOutMessage") ? "" : item("signOutMessage").text, text)
+            verify(shown("signOut").activeFocus && shown("pageTitle").text === "Meilensteine" && !texts().includes(signOutWords.de[1]))
+        }
+        now = {}
+        orbit.timer("hold")
+        tryVerify(() => orbit.timerPending() && reading())
+        if (offline)
+            orbit.loseServer()
+        press("signOut")
+        says(offline ? "Es besteht keine Verbindung zum Server. Die Abmeldung wurde nicht gesendet." : "Bitte warten…")
+        compare([reading(), orbit.answerLate()], offline ? [false, 5] : [true, 0], "only a loss cancels reads")
+        orbit.script("negotiate", 0)
+        if (!offline) {
+            verify(orbit.signOutReply(row.tag === "lost" ? 0 : 503))
+            says(unsure)
+        }
+        compare([reading(), orbit.answerLate(), !hidden("retry")], row.tag === "unsure" ? [true, 0, false] : [false, 5, true])
+        compare(orbit.answer(2), row.tag === "unsure")
+        orbit.serve(everything)
+        orbit.nextAttempt()
+        says(offline ? "" : unsure)
+        compare(orbit.signOuts(), offline ? 0 : 1)
     }
 }
