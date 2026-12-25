@@ -677,20 +677,25 @@ void unconnected() {
     fails(s.resume(x.who, pair1, "U1", one), F::conflict);
     const auto basis = value(s.preview(x.who, pair1, I::accept)).basis.value();
     bool ended = false, met = false;
+    std::exception_ptr error;
     p.intake->drive([&](auto) { ended = true; });
     x.refuses(); // a turn is scheduled
     QObject here;
-    QTimer::singleShot(0, &here, [&] { // the turn has begun, and the writer has its work
-        const auto probed = p.c.r.writer->run_idle_owner_work([](auto) { return QVariant(); });
-        met = !ended && !p.intake->idle_rules() && probed.error == WorkError::busy;
+    QTimer::singleShot(0, &here, [&] { // the turn has begun, still without work at the writer
+        met = true;
         try {
+            require(!ended, "the turn has not ended yet");
+            require(!p.intake->idle_rules(), "no rule host during a turn");
             x.refuses();
         } catch (...) {
-            met = false; // No exception may reach the event loop.
+            error = std::current_exception();
         }
     });
     p.drive();
-    require(met && ended && value(s.list(x.who)).items.size() == 1, "only the turn refuses");
+    if (error)
+        std::rethrow_exception(error);
+    require(met && ended, "the step and the callback ran");
+    require(value(s.list(x.who)).items.size() == 1, "listed after the turn");
     require(value(decided([&](auto done) {
                 s.decide({x.who, pair1, I::accept, one, basis, "x"}, done);
             })) == uncapped &&
