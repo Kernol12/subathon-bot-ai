@@ -11,8 +11,9 @@
 namespace subathon::server::rate_sync {
 namespace {
 using Tx = TransactionOutcome;
-constexpr Ms hour = 3'600'000, second = 1000;
+constexpr Ms hour = 3'600'000, minute = 60'000, second = 1000;
 constexpr auto last_number = std::numeric_limits<Number>::max();
+constexpr auto last_ms = std::numeric_limits<Ms>::max();
 const std::string provider = "Frankfurter/ECB", base = "EUR";
 
 std::string iso(Day day) {
@@ -171,14 +172,43 @@ std::optional<Ms> known_end(Holds all) {
 }
 
 // An elapsed wait without its proof starts again in full at the first tick.
+bool rearm(Delay &wait, const Clock &now) {
+    if (!now.tick || same_epoch(wait, now))
+        return false;
+    wait.start = now.tick;
+    return true;
+}
 bool rearm(Waits &w, const Clock &now) {
     bool changed = false;
     for (auto *wait : {&w.relative, &w.unreadable})
-        if (*wait && now.tick && !same_epoch((*wait)->value, now)) {
-            (*wait)->value.start = now.tick;
-            changed = true;
-        }
+        changed |= *wait && rearm((*wait)->value, now);
     return changed;
+}
+// With the two waits that belong to the newest rates alone.
+bool rearm(State &s, const Clock &now) {
+    bool changed = rearm(s.waits, now);
+    for (auto *wait : {&s.retry, &s.unanchored})
+        changed |= *wait && rearm(**wait, now);
+    return changed;
+}
+// The elapsed waits that hold a request: the provider's two and one of its own.
+std::array<const Delay *, 3> delays(const Waits &w, const std::optional<Delay> &own) {
+    return {w.relative ? &w.relative->value : nullptr,
+            w.unreadable ? &w.unreadable->value : nullptr, own ? &*own : nullptr};
+}
+// The earliest time that all waits and the repeat after a failure permit, if the clocks prove it.
+std::optional<Ms> permitted(const State &s, const Clock &now) {
+    const auto &w = s.waits;
+    if (!now.utc || w.embargo || w.unresolved_date)
+        return {};
+    auto at = std::max(*now.utc, w.absolute_utc ? w.absolute_utc->value : *now.utc);
+    for (const auto *wait : delays(w, s.retry)) {
+        const auto rest = wait ? left(*wait, now) : 0;
+        if (!rest || *rest > last_ms - std::max<Ms>(*now.utc, 0))
+            return {};
+        at = std::max(at, *now.utc + *rest);
+    }
+    return at;
 }
 // Keeps the later end with the longer duration, so that even a lost proof shortens neither wait.
 bool lengthen(std::optional<Wait<Delay>> &kept, Number attempt, Ms ms, const Clock &at) {
@@ -213,9 +243,10 @@ bool lengthen(std::optional<Wait<Ms>> &kept, Number attempt, Ms until) {
 }
 
 FrankfurterHttpRequest request_for(const Job &job, Number attempt) {
-    const auto day = iso(*job.past_day);
+    const auto day = job.past_day ? std::optional(iso(*job.past_day)) : std::nullopt;
     const auto ref = '/' + std::to_string(job.generation) + '/' +
-                     std::to_string(job.configuration) + '/' + day + '/' + std::to_string(attempt);
+                     std::to_string(job.configuration) + '/' + day.value_or("latest") + '/' +
+                     std::to_string(attempt);
     auto made = make_frankfurter_request(
         {iso(job.list), "rate-request" + ref, "rate-evidence" + ref, base, job.quotes, day});
     auto *request = std::get_if<FrankfurterHttpRequest>(&made);
@@ -291,7 +322,7 @@ bool resolve_date(Waits &w, const Clock &now) {
 auto key(const Job &j) {
     return std::tie(j.generation, j.configuration, j.list, j.past_day, j.quotes);
 }
-Job job_for(const State &s, Day day, Origin origin) {
+Job job_for(const State &s, std::optional<Day> day, Origin origin) {
     return {s.generation, s.configuration, s.list, day, {ecb_quotes.begin(), ecb_quotes.end()},
             origin,       Reason::none};
 }
@@ -299,11 +330,57 @@ void queue(State &s, Job job) {
     s.pending.push_back(std::move(job));
     std::ranges::sort(s.pending, {}, key);
 }
-auto waiting_for(State &s, Day day) {
-    return std::ranges::find(s.pending, std::optional(day), &Job::past_day);
+auto waiting_for(State &s, std::optional<Day> day) {
+    return std::ranges::find(s.pending, day, &Job::past_day);
 }
 auto open_as(State &s, Number attempt) {
     return std::ranges::find(s.open, attempt, &OpenJob::attempt);
+}
+
+// Whether a request for the newest rates is on its way.
+bool asked(const State &s) {
+    return std::ranges::any_of(s.open, [](const OpenJob &o) { return !o.job.past_day; });
+}
+// The first slot of the grid strictly after this time, if it can be represented.
+std::optional<Ms> slot_after(Ms anchor, Ms interval, Ms now) {
+    now = std::max(now, anchor);
+    const auto rest = interval - Ms((Number(now) - Number(anchor)) % Number(interval));
+    return rest > last_ms - std::max<Ms>(now, 0) ? std::nullopt : std::optional(now + rest);
+}
+// Uses up every slot that is due.
+bool use_slots(State &s, const Clock &now) {
+    if (!s.next || !now.utc || *now.utc < *s.next)
+        return false;
+    s.next = slot_after(*s.anchor, s.interval, *now.utc);
+    need(s.next.has_value(), Cause::limit);
+    return true;
+}
+// The first accepted newest rates with a UTC time anchor the grid. Until then one more request
+// follows a full interval after each success.
+void succeed(State &s, Success success, bool changed, const Clock &at) {
+    s.success = std::move(success);
+    s.history = History::succeeded;
+    s.status = changed ? Status::changed : Status::unchanged;
+    s.status_reason = Reason::none;
+    s.retry_step = 0;
+    if (s.anchor)
+        return;
+    if (at.utc)
+        s.next = slot_after(*at.utc, s.interval, *at.utc);
+    if (s.next)
+        s.anchor = at.utc;
+    else
+        s.unanchored = {s.interval, at.tick};
+}
+// One failed fetch of the newest rates. The step counts from the receipt.
+void fail(State &s, Number attempt, FailureKind kind, Cause cause, const Clock &at) {
+    constexpr Ms steps[]{minute, 5 * minute, 15 * minute, hour, hour};
+    s.last_failure = {attempt, at, kind};
+    s.status = Status::failed;
+    s.status_reason = reason_of(cause);
+    s.retry = {steps[s.retry_step], at.tick};
+    if (s.retry_step < 4)
+        ++s.retry_step;
 }
 State record(State s, const Ref &work, const std::string &text, const Reply &reply,
              const Command *by = nullptr) {
@@ -338,6 +415,8 @@ struct Change {
     std::optional<HistoryDayKey> key; // With the day that the reply arrived on and its rates.
     Day arrived;
     HistoryDayBatch batch;
+    std::optional<Proposal> proposal; // With the answer of the publishing step.
+    std::optional<Published> published;
     bool leaves_open{}; // If it stays unknown, an open request may be left that nobody settles.
 };
 } // namespace
@@ -419,30 +498,110 @@ struct Service::Impl {
                                                          : Cause::invalid;
         return std::holds_alternative<HistoryDayBatch>(found);
     }
-    // Why no request may leave now, if so.
-    std::optional<Reply> hold(const State &s, const Clock &now) const {
+    // What the next request for the newest rates waits for besides the provider: the repeat after
+    // a failure, nothing for the first one, its slot, or the interval before the first anchor.
+    struct Newest {
+        Origin origin;
+        std::optional<Ms> slot;
+        std::optional<Delay> wait;
+        bool due(const Clock &now) const {
+            return (!slot || (now.utc && *now.utc >= *slot)) && (!wait || left(*wait, now) == 0);
+        }
+    };
+    std::optional<Newest> newest(const State &s) const {
+        const auto &step = ports.publisher;
+        if (!step.publish || !step.verify || asked(s))
+            return {};
+        if (s.retry)
+            return Newest{Origin::retry, {}, s.retry};
+        if (s.activation)
+            return Newest{Origin::activation, {}, {}};
+        if (s.next || s.unanchored)
+            return Newest{Origin::periodic, s.next, s.unanchored};
+        return {};
+    }
+    // The next time at which a wake can do something. Now, if it can already. What waits for the
+    // open request is left out, because its settlement arms again.
+    std::optional<Clock> next_wake(const State &s, const Clock &now) const {
+        if (auto copy = s; rearm(copy, now) || (s.waits.unresolved_date && now.utc))
+            return now;
+        Clock next;
+        // Adds one request and tells whether it is due. All its waits have to end, so the last one
+        // of each clock counts, and of several requests the first one.
+        const auto add = [&](const std::optional<Ms> &slot, const std::optional<Delay> &own) {
+            if (s.waits.embargo || s.waits.unresolved_date)
+                return false;
+            bool due = true;
+            Clock end;
+            for (const auto &utc :
+                 {slot, s.waits.absolute_utc ? std::optional(s.waits.absolute_utc->value) : slot})
+                if (utc && !(now.utc && *now.utc >= *utc))
+                    due = false, end.utc = std::max(end.utc, utc);
+            for (const auto *wait : delays(s.waits, own)) {
+                if (!wait || left(*wait, now) == 0)
+                    continue;
+                due = false;
+                if (same_epoch(*wait, now) && wait->start->ms <= last_ms - wait->ms) {
+                    const auto tick = wait->start->ms + wait->ms;
+                    if (!end.tick || end.tick->ms < tick)
+                        end.tick = Tick{now.tick->epoch, tick};
+                }
+            }
+            if (end.utc && (!next.utc || *end.utc < *next.utc))
+                next.utc = end.utc;
+            if (end.tick && (!next.tick || end.tick->ms < next.tick->ms))
+                next.tick = end.tick;
+            return due;
+        };
+        if (asked(s) && s.next) {
+            if (now.utc && *now.utc >= *s.next)
+                return now;
+            next.utc = s.next;
+        }
+        if (s.open.size() < ports.policy.open_requests) {
+            if (const auto job = newest(s); job && add(job->slot, job->wait))
+                return now;
+            if (now.utc && std::ranges::any_of(s.pending, &has_day) && add({}, {}))
+                return now;
+        }
+        return next.utc || next.tick ? std::optional(next) : std::nullopt;
+    }
+    static bool has_day(const Job &job) { return job.past_day.has_value(); }
+    // Without a state no source is chosen.
+    void arm(const std::optional<State> &s) const {
+        if (ports.arm)
+            ports.arm(s ? next_wake(*s, clock()) : std::nullopt);
+    }
+    // Why no request may leave now, if so. Only a past day needs a valid UTC time.
+    std::optional<Reply> hold(const State &s, const Clock &now, bool day) const {
         if (s.open.size() >= ports.policy.open_requests)
             return Reply{Outcome::pending, Cause::busy, {}, {}, false};
         const auto all = holds(s.waits, now);
         if (eligible(all) != true)
             return Reply{Outcome::held, Cause::provider_wait, {}, known_end(all), false};
-        if (!now.utc)
+        if (day && !now.utc)
             return Reply{Outcome::held, Cause::clock_unknown, {}, {}, false};
         return {};
     }
     // Takes the next number for this job. It counts as uncertain until it is settled, and it uses
-    // up the one attempt of the hour.
+    // up the one attempt of the hour. The newest rates also use up what made them due.
     OpenJob reserve(const SqliteWorkSession &session, State &s, Job job, const Clock &now) const {
         need(s.issued < last_number, Cause::limit);
-        need(key(job) == key(job_for(s, *job.past_day, {})), Cause::corrupt);
+        need(key(job) == key(job_for(s, job.past_day, {})), Cause::corrupt);
         const auto head = SqliteRateOverrideUnit(session).head();
         if (const auto *refusal = std::get_if<RateStoreRefusal>(&head))
             throw *refusal == RateStoreRefusal::resource_limit        ? Cause::limit
             : *refusal == RateStoreRefusal::unavailable               ? Cause::unavailable
             : *refusal == RateStoreRefusal::unsupported_retained_data ? Cause::unsupported
                                                                       : Cause::corrupt;
-        if (const auto at = waiting_for(s, *job.past_day); at != s.pending.end())
+        if (const auto at = waiting_for(s, job.past_day); at != s.pending.end())
             s.pending.erase(at);
+        if (!job.past_day) {
+            s.activation = false;
+            s.retry.reset(), s.unanchored.reset();
+            (void)use_slots(s, now);
+            s.status = Status::open, s.status_reason = Reason::none;
+        }
         job.reason = Reason::none;
         ++s.issued, ++s.uncertain;
         const OpenJob open{std::move(job), s.issued,
@@ -454,9 +613,15 @@ struct Service::Impl {
             s.waits.unreadable->value = {hour, now.tick};
         return open;
     }
-    // After the commit the right, the waits and the past day are proved once more. Then the one
-    // request leaves, or its day waits again. The hour is the one from before this reservation.
-    Reply release(const Change &c, const OpenJob &open, Action action, const Ref &actor) {
+    // After the commit the right, the waits and the past day, or what made the newest rates due,
+    // are proved once more. Then the one request leaves, or all that it took is given back. The
+    // hour is the one from before this reservation. Without a request only the next wake is armed.
+    Reply release(const Change &c, const std::optional<OpenJob> &open, Action action,
+                  const Ref &actor) {
+        if (!open) {
+            arm(c.next);
+            return c.reply;
+        }
         auto refused = ports.allowed(action, actor, installation) ? Cause::none : Cause::denied;
         const auto now = clock();
         auto waits = c.next->waits;
@@ -464,14 +629,18 @@ struct Service::Impl {
         if (refused == Cause::none && eligible(holds(waits, now)) != true)
             refused = Cause::provider_wait;
         const auto date = today(now);
-        if (refused == Cause::none && (!date || *open.job.past_day >= *date))
+        const auto job = newest(*c.prior);
+        if (refused == Cause::none &&
+            !(open->job.past_day ? date && *open->job.past_day < *date : job && job->due(now)))
             refused = Cause::clock_unknown;
         if (refused != Cause::none)
-            return take_back(open, refused, now);
-        ports.send({request_for(open.job, open.attempt), Ticket(installation, open)});
+            return take_back(*open, *c.prior, refused, now);
+        arm(c.next);
+        ports.send({request_for(open->job, open->attempt), Ticket(installation, *open)});
         return c.reply;
     }
-    Reply take_back(const OpenJob &open, Cause refused, const Clock &now) {
+    // `before` is the state that the reservation started from.
+    Reply take_back(const OpenJob &open, const State &before, Cause refused, const Clock &now) {
         const auto work = ports.work();
         Change c;
         c.leaves_open = true;
@@ -482,9 +651,16 @@ struct Service::Impl {
             need(at != s.open.end(), Cause::corrupt);
             s.open.erase(at);
             --s.uncertain;
+            s.waits.unreadable = before.waits.unreadable;
             rearm(s.waits, now);
             auto reply = rejected(refused, open.attempt);
-            if (s.pending.size() < 2) { // Two other days may have waited already.
+            if (!open.job.past_day) {
+                s.activation = before.activation;
+                s.next = before.next;
+                s.retry = before.retry, s.unanchored = before.unanchored;
+                s.status = before.status, s.status_reason = before.status_reason;
+                reply.outcome = Outcome::held;
+            } else if (s.pending.size() < 2) { // Two other days may have waited already.
                 auto job = open.job;
                 job.reason = reason_of(refused);
                 queue(s, std::move(job));
@@ -496,10 +672,13 @@ struct Service::Impl {
             return reply;
         });
         restored = restored && (done || unknown); // restore() closes what is still open.
+        if (done)
+            arm(c.next);
         return c.reply;
     }
 
     Reply choose(const Command &by, const Settings &wanted, const SettingsLog &log) {
+        const auto now = clock();
         const auto work = ports.work();
         const Ms interval = wanted.interval.count(), fetch = wanted.fetch_threshold.count(),
                  publication = wanted.publication_threshold.count();
@@ -507,7 +686,7 @@ struct Service::Impl {
                           std::to_string(fetch) + ' ' + std::to_string(publication) + ' ' +
                           by.actor;
         Change c;
-        turn(c, [&](const SqliteWorkSession &) -> Reply {
+        const bool done = turn(c, [&](const SqliteWorkSession &) -> Reply {
             if (const auto before = answered(c.prior, by, text))
                 return *before;
             need(std::ranges::find(ecb_versions, wanted.list) != std::end(ecb_versions),
@@ -520,7 +699,15 @@ struct Service::Impl {
                 if (s.list == wanted.list && s.interval == interval && s.fetch_threshold == fetch &&
                     s.publication_threshold == publication)
                     return unchanged();
+                need(!asked(s), Cause::busy); // Its reply has to find its own settings.
                 need(s.configuration < last_number, Cause::limit);
+                if (s.anchor && s.interval != interval) {
+                    need(now.utc.has_value(), Cause::clock_unknown);
+                    s.next = slot_after(*s.anchor, interval, *now.utc);
+                    need(s.next.has_value(), Cause::limit);
+                }
+                if (s.unanchored) // It still counts from its start.
+                    s.unanchored->ms = interval;
             } else {
                 s.generation = 1;
                 s.activation = true;
@@ -541,6 +728,8 @@ struct Service::Impl {
             c.log = log;
             return accepted();
         });
+        if (done)
+            arm(c.next);
         return c.reply;
     }
 
@@ -566,7 +755,7 @@ struct Service::Impl {
             const auto at = waiting_for(s, day);
             const bool queued = at != s.pending.end();
             bool changed = rearm(s.waits, now);
-            const auto held = hold(s, now);
+            const auto held = hold(s, now, true);
             if (!held) {
                 open = reserve(session, s, queued ? *at : job, now);
                 changed = c.leaves_open = true;
@@ -583,7 +772,7 @@ struct Service::Impl {
                 c.next = record(std::move(s), work, text, reply, &by);
             return reply;
         });
-        return done && open ? release(c, *open, Action::manual_sync, by.actor) : c.reply;
+        return done ? release(c, open, Action::manual_sync, by.actor) : c.reply;
     }
 
     Reply wake() {
@@ -597,12 +786,22 @@ struct Service::Impl {
                 return reply;
             auto s = *c.prior;
             bool changed = resolve_date(s.waits, now);
-            changed |= rearm(s.waits, now);
-            const auto next_day = [&s] {
-                return std::ranges::find_if(s.pending, [](const Job &j) { return !!j.past_day; });
+            changed |= rearm(s, now);
+            changed |= asked(s) && use_slots(s, now); // The open request serves them.
+            const auto send = [&](const Job &job) {
+                open = reserve(session, s, job, now);
+                changed = c.leaves_open = true;
+                reply = accepted(open->attempt);
             };
-            const auto held = hold(s, now);
-            if (held && next_day() != s.pending.end()) {
+            if (const auto job = newest(s); job && job->due(now)) {
+                if (const auto held = hold(s, now, false))
+                    reply = *held;
+                else
+                    send(job_for(s, {}, job->origin));
+            }
+            const auto next_day = [&s] { return std::ranges::find_if(s.pending, &has_day); };
+            const auto held = hold(s, now, true);
+            if (!open && held && next_day() != s.pending.end()) {
                 reply = *held;
                 for (auto &job : s.pending)
                     changed |=
@@ -616,11 +815,8 @@ struct Service::Impl {
                 } else if (stored(session, s, *at->past_day)) {
                     reply = accepted();
                     s.pending.erase(at);
-                } else {
-                    open = reserve(session, s, *at, now);
-                    c.leaves_open = true;
-                    reply = accepted(open->attempt);
-                }
+                } else
+                    send(*at);
             }
             if (!changed)
                 return reply;
@@ -629,7 +825,7 @@ struct Service::Impl {
             c.next = record(std::move(s), work, "wake", reply);
             return reply;
         });
-        return done && open ? release(c, *open, Action::internal_sync, {}) : c.reply;
+        return done ? release(c, open, Action::internal_sync, {}) : c.reply;
     }
 
     // The whole reply as the store keeps a past day.
@@ -663,7 +859,7 @@ struct Service::Impl {
                                   : std::nullopt;
 
         Change c;
-        turn(c, [&](const SqliteWorkSession &session) -> Reply {
+        const bool saved = turn(c, [&](const SqliteWorkSession &session) -> Reply {
             need(c.prior.has_value(), Cause::not_chosen);
             auto s = *c.prior;
             const auto open = open_as(s, n);
@@ -690,43 +886,71 @@ struct Service::Impl {
             auto cause = limited                         ? Cause::provider_wait
                          : frame && frame->status == 200 ? Cause::invalid_reply
                                                          : Cause::transient;
+            // Both lists begin alike. A reply without any rate is no failure of the adapter.
+            static_assert(int(FailureKind::invalid_row) ==
+                          int(FrankfurterFailureKind::invalid_row));
+            auto kind = failure ? FailureKind(int(failure->kind)) : FailureKind::missing_rates;
             if (auto *fetch = std::get_if<FrankfurterFetch>(&read);
                 fetch && !fetch->observations.empty()) {
-                if (key(leader.job) != key(job_for(s, *leader.job.past_day, {})))
+                if (key(leader.job) != key(job_for(s, leader.job.past_day, {})))
                     cause = Cause::stale_binding;
-                else if (!at.utc)
+                else if (!leader.job.past_day) {
+                    c.proposal = Proposal{work, leader, at, std::move(*fetch)};
+                    const auto answer = ports.publisher.publish(session, *c.proposal);
+                    need(answer.has_value(), Cause::not_saved);
+                    if (const auto *rates = std::get_if<Published>(&*answer)) {
+                        cause = Cause::none;
+                        c.published = *rates;
+                        succeed(s, {work, n, at, rates->observation, rates->head, rates->decision},
+                                rates->changed, at);
+                    } else
+                        kind = FailureKind::invalid_proposal;
+                } else if (!at.utc)
                     cause = Cause::clock_unknown;
                 else {
                     c.key = key_of(s, *leader.job.past_day);
                     c.arrived = *today(at);
                     c.batch = batch_of(std::move(*fetch));
                     const auto kept = store_history_day(session, *c.key, c.arrived, c.batch);
-                    if (std::holds_alternative<HistoryDayStored>(kept)) {
+                    if (std::holds_alternative<HistoryDayStored>(kept))
                         cause = Cause::none;
-                        s.waits.unreadable.reset(); // A success ends only this wait.
-                    } else
+                    else
                         c.key.reset();
                 }
             }
+            if (cause == Cause::none)
+                s.waits.unreadable.reset(); // A success ends only this wait.
+            else if (!leader.job.past_day)
+                fail(s, n, kind, cause, at);
             const auto reply = cause == Cause::none ? accepted(n) : rejected(cause, n);
             c.next = record(std::move(s), work, text, reply);
             return reply;
         });
+        if (saved)
+            arm(c.next);
         return c.reply;
     }
 
     Reply restore() {
+        const auto now = clock();
         const auto work = ports.work();
         Change c;
         const bool done = turn(c, [&](const SqliteWorkSession &) {
-            if (!c.prior || c.prior->open.empty())
+            if (!c.prior)
                 return unchanged();
             auto s = *c.prior;
+            if (!rearm(s, now) && s.open.empty())
+                return unchanged();
+            for (const auto &open : s.open)
+                if (!open.job.past_day)
+                    fail(s, open.attempt, FailureKind::interrupted, Cause::transient, now);
             s.open.clear(); // Each stays counted as uncertain.
             c.next = record(std::move(s), work, "restore", accepted());
             return accepted();
         });
         restored = done || c.reply.outcome == Outcome::unchanged;
+        if (restored)
+            arm(done ? c.next : c.prior);
         return c.reply;
     }
 
@@ -754,6 +978,10 @@ struct Service::Impl {
         std::tie(v.relative, v.absolute_utc, v.unreadable, v.embargo, v.unresolved_date) =
             std::tuple_cat(all);
         v.eligible = eligible(all);
+        v.next_slot = s.next;
+        v.permitted_utc = permitted(s, now);
+        if (const auto &ok = s.success; ok && ok->at.utc && now.utc && *now.utc >= *ok->at.utc)
+            v.fetch_age_ms = *now.utc - *ok->at.utc;
         for (const auto &job : s.pending)
             if (job.past_day)
                 v.waiting.push_back(*job.past_day);
@@ -782,6 +1010,8 @@ struct Service::Impl {
                     const auto *same = std::get_if<HistoryDayStored>(&day);
                     linked = linked && same && *same == HistoryDayStored::identical;
                 }
+                if (is && c.published)
+                    linked = linked && ports.publisher.verify(session, *c.proposal, *c.published);
                 if (linked)
                     applied = is;
             }
@@ -793,6 +1023,8 @@ struct Service::Impl {
             return rejected(Cause::unresolved);
         unknown.reset();
         restored = restored && !c.leaves_open;
+        if (restored)
+            arm(*applied ? c.next : c.prior);
         return *applied ? c.reply : rejected(Cause::not_saved);
     }
 };

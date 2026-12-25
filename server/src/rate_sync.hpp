@@ -80,7 +80,7 @@ struct Ports {
     std::function<Ref()> work; // A new Work identity, 1-248 bytes.
     std::function<void(Dispatch &&)> send;
     Policy policy{};
-    Publisher publisher{}; // Empty: the newest rates are never asked for.
+    Publisher publisher{}; // Without both: the newest rates are never asked for.
     // When to wake next, after a restore and each saved change. Absent: not at all. An empty
     // clock: at once. Else at the UTC time and at the tick, each on its own and in force until the
     // next call. A time that is now or past wakes at once.
@@ -96,12 +96,18 @@ class Service final : public Requests {
     [[nodiscard]] std::variant<View, Cause> view(const Ref &actor) override;
 
     // First of all, and again after resolve() has found a reservation. Closes an open request as
-    // uncertain and never sends it again.
+    // uncertain and never sends it again. One for the newest rates is a failed fetch,
+    // `interrupted`. Renews lost elapsed proofs.
     [[nodiscard]] Reply restore();
-    // Renews lost elapsed proofs, resolves a date after UTC came back, then sends at most one
-    // waiting day. The caller wakes after a restore, a settlement and a change of the clocks.
+    // Renews lost elapsed proofs, resolves a date after UTC came back, uses up a slot that the open
+    // request serves, then sends at most one request: the newest rates if they are due, else a
+    // waiting day. While only the repeat after a failure waits, the answer is `unchanged`. The
+    // caller wakes when `Ports::arm` says so, after a change of the clocks, and again after
+    // `unavailable` or `not_saved`.
     [[nodiscard]] Reply wake();
-    // Counts the outcome once, keeps the provider's wait and stores the day, all in one change. An
+    // Counts the outcome once, keeps the provider's wait and stores the day or publishes the newest
+    // rates, all in one change. A proposal that the step refuses is `rejected` with
+    // `invalid_reply`. Each failed fetch of the newest rates is repeated after its step. An
     // attempt that is closed already may only lengthen a wait. After `unavailable`, `not_saved` or
     // `unresolved` the transport keeps both values and settles again.
     [[nodiscard]] Reply settle(const Ticket &, const Completion &);
