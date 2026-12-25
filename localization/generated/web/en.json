@@ -2859,7 +2859,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Twitch accepted the client ID and the client secret. They are stored."
+        "text": "Twitch accepted the client ID and the client secret that you entered. At the time of the check they were stored on the server."
       }
     },
     "twitch.checking": {

@@ -2039,9 +2039,9 @@
       <translation>Anwendung ändern</translation>
     </message>
     <message id="twitch.checked">
-      <source>Twitch accepted the client ID and the client secret. They are stored.</source>
+      <source>Twitch accepted the client ID and the client secret that you entered. At the time of the check they were stored on the server.</source>
       <extracomment>Twitch application card, checked.</extracomment>
-      <translation>Twitch hat Client-ID und Client-Geheimnis angenommen. Sie sind gespeichert.</translation>
+      <translation>Twitch hat die eingegebene Client-ID und das eingegebene Client-Geheimnis angenommen. Zum Zeitpunkt der Prüfung waren sie auf dem Server gespeichert.</translation>
     </message>
     <message id="twitch.checking">
       <source>Checking the application…</source>

@@ -2859,7 +2859,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Twitch hat Client-ID und Client-Geheimnis angenommen. Sie sind gespeichert."
+        "text": "Twitch hat die eingegebene Client-ID und das eingegebene Client-Geheimnis angenommen. Zum Zeitpunkt der Prüfung waren sie auf dem Server gespeichert."
       }
     },
     "twitch.checking": {

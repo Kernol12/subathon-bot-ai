@@ -4070,8 +4070,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Twitch accepted the client ID and the client secret. They are stored."},
-        "de": {"text": "Twitch hat Client-ID und Client-Geheimnis angenommen. Sie sind gespeichert."}
+        "en": {"text": "Twitch accepted the client ID and the client secret that you entered. At the time of the check they were stored on the server."},
+        "de": {"text": "Twitch hat die eingegebene Client-ID und das eingegebene Client-Geheimnis angenommen. Zum Zeitpunkt der Prüfung waren sie auf dem Server gespeichert."}
       }
     },
     {

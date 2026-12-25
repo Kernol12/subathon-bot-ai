@@ -189,12 +189,12 @@ void TwitchSetupModel::request(const QByteArray &body) {
                                   auto *reply = std::get_if<HttpReply>(&result);
                                   if (self && self->operation_ == operation && self->pending_)
                                       self->complete(command, reply);
-                                  if (reply) // It can hold the address of an attempt.
+                                  if (reply) // Also one that nobody read.
                                       reply->body.fill('\0');
                               });
 }
 
-void TwitchSetupModel::complete(bool command, const HttpReply *reply) {
+void TwitchSetupModel::complete(bool command, HttpReply *reply) {
     pending_ = false;
     if (!reply || reply->status == 0)
         return connection_->transportLost();
@@ -237,8 +237,9 @@ void TwitchSetupModel::settle(const HttpReply &reply) {
     command_.reset();
 }
 
-void TwitchSetupModel::acceptRead(const HttpReply &reply) {
+void TwitchSetupModel::acceptRead(HttpReply &reply) {
     state_ = twitch_setup::state(reply);
+    reply.body.fill('\0'); // It can hold the address of an attempt; no listener may meet it.
     if (!state_) {
         status_ = reply.status == 403   ? "elements.denied"
                   : reply.status == 503 ? "twitch.unavailable"

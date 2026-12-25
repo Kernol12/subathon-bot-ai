@@ -26,6 +26,9 @@ Column {
             held = false
     }
     spacing: 14
+    // From every control of the card, Copy above the form too.
+    Keys.enabled: open
+    Keys.onEscapePressed: model.dismiss()
 
     function within(item, root) {
         while (item && item !== root)
@@ -88,11 +91,12 @@ Column {
         Line { id: address; text: panel.model?.callback ?? "" }
         OrbitButton {
             objectName: "twitchCopy"
+            enabled: !!panel.model?.copyable
             compact: true
             primary: false
             text: qsTrId("overlay.copy")
             Accessible.description: qsTrId("twitch.callback")
-            onClicked: OrbitClipboard.copy([panel.model.callback])
+            onClicked: if (panel.model.copyable) OrbitClipboard.copy([panel.model.callback])
         }
     }
     Line {
@@ -122,7 +126,6 @@ Column {
         onVisibleChanged: panel.wipe()
         width: panel.width
         spacing: 14
-        Keys.onEscapePressed: panel.model.dismiss()
 
         Line { visible: !!panel.model?.replaces; text: qsTrId("twitch.warning") }
         OrbitField {

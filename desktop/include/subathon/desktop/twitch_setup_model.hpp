@@ -41,8 +41,10 @@ class TwitchSetupModel final : public QObject {
     Q_PROPERTY(QString stateId READ stateId NOTIFY changed)
     // What became of the last action, in the order to show it, without repeating the state.
     Q_PROPERTY(QStringList messageIds READ messageIds NOTIFY changed)
-    // The exact return address, while there is a current state that has one.
+    // The exact return address, while there is a state that has one.
     Q_PROPERTY(QString callback READ callback NOTIFY changed)
+    // It is current, and no own command can be changing it.
+    Q_PROPERTY(bool copyable READ copyable NOTIFY changed)
     // In the present state an application can be entered; `ready`: and no command runs.
     Q_PROPERTY(bool enterable READ enterable NOTIFY changed)
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
@@ -61,6 +63,7 @@ class TwitchSetupModel final : public QObject {
     QString stateId() const;
     QStringList messageIds() const;
     QString callback() const { return known() ? state_->callback : QString(); }
+    bool copyable() const { return !busy_ && !callback().isEmpty(); }
     bool enterable() const { return known() && state_->enterable(); }
     bool ready() const { return enterable() && !running(); }
     bool open() const { return form_.has_value(); }
@@ -91,9 +94,9 @@ class TwitchSetupModel final : public QObject {
     void forget();
     void update();
     void request(const QByteArray &body);
-    void complete(bool command, const HttpReply *reply);
+    void complete(bool command, HttpReply *reply);
     void settle(const HttpReply &reply);
-    void acceptRead(const HttpReply &reply);
+    void acceptRead(HttpReply &reply);
     void checkForm();
     void checkCommand();
     // While the own request is out, the last state stays, marked as running; otherwise for
