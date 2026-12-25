@@ -62,11 +62,15 @@ void ProviderGate::open() {
         connect();
 }
 
-const ServerFileConfiguration *Program::configuration() const { return file_ ? &*file_ : nullptr; }
+const ServerFileConfiguration *Program::configuration() const {
+    return saved_ ? saved_.get() : file_ ? &*file_ : nullptr;
+}
 
-// Inert until the code of #1678: it puts nothing in force.
-void Program::publish(const SqliteWorkResult &,
-                      std::unique_ptr<const ServerFileConfiguration>) noexcept {}
+void Program::publish(const SqliteWorkResult &work,
+                      std::unique_ptr<const ServerFileConfiguration> next) noexcept {
+    if (next && work.transaction == TransactionOutcome::committed)
+        saved_ = std::move(next);
+}
 
 std::optional<detail::LiveUnavailable> Program::unavailable() const {
     if (!clock_)

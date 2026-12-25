@@ -23,6 +23,12 @@ struct SavedTimer {
 [[nodiscard]] std::optional<SavedTimer> read_saved_timer(const SqliteWorkSession &session,
                                                          const std::string &installation);
 
+// The revision of the newest saved timer if it is the one in force in `current`, 0 if the timer was
+// never saved. nullopt: as above, or another timer is in force. Read only.
+[[nodiscard]] std::optional<std::int64_t> revision_in_force(const SqliteWorkSession &session,
+                                                            const std::string &installation,
+                                                            const ServerFileConfiguration &current);
+
 // #1678, http-api-setup-time-v1.md §§3–4: a save by an owner that the caller has checked.
 struct TimerChange {
     ServerFileTimer timer; // its timer_ref is not read, because the server's own is stored
