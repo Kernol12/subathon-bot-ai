@@ -175,6 +175,206 @@
       }
     },
     {
+      "id": "elements.again",
+      "description": "StreamElements token card, again.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more."},
+        "de": {"text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie das Token bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."}
+      }
+    },
+    {
+      "id": "elements.channel",
+      "description": "StreamElements token card, channel.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server has no StreamElements channel yet. Enter the channel ID in the server file first."},
+        "de": {"text": "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein."}
+      }
+    },
+    {
+      "id": "elements.denied",
+      "description": "StreamElements token card, denied.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Only the signed-in owner can see and change this."},
+        "de": {"text": "Nur der angemeldete Inhaber kann das sehen und ändern."}
+      }
+    },
+    {
+      "id": "elements.elsewhere",
+      "description": "StreamElements token card, elsewhere.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This entry was not saved. The state on the server may have changed in the meantime. Check it and enter the token again if needed."},
+        "de": {"text": "Diese Eingabe wurde nicht gespeichert. Der Stand auf dem Server kann sich inzwischen geändert haben. Prüfen Sie ihn und geben Sie das Token bei Bedarf erneut ein."}
+      }
+    },
+    {
+      "id": "elements.enter",
+      "description": "StreamElements token card, enter.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter token"},
+        "de": {"text": "Token eingeben"}
+      }
+    },
+    {
+      "id": "elements.field",
+      "description": "StreamElements token card, field.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements token (JWT)"},
+        "de": {"text": "StreamElements-Token (JWT)"}
+      }
+    },
+    {
+      "id": "elements.hint",
+      "description": "StreamElements token card, hint.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving."},
+        "de": {"text": "Kopieren Sie in StreamElements das JWT Ihres Kanals, nicht das Overlay-Token. Nach dem Speichern wird es nicht mehr angezeigt."}
+      }
+    },
+    {
+      "id": "elements.invalid",
+      "description": "StreamElements token card, invalid.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent."},
+        "de": {"text": "Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Ein längeres lässt sich nur in der Serverkonsole eingeben. Es wurde nichts gesendet."}
+      }
+    },
+    {
+      "id": "elements.none",
+      "description": "StreamElements token card, none.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No token is stored."},
+        "de": {"text": "Es ist kein Token gespeichert."}
+      }
+    },
+    {
+      "id": "elements.open",
+      "description": "StreamElements token card, open.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server did not confirm the input. The state shown does not tell whether your token was saved. If you are unsure, enter it again."},
+        "de": {"text": "Der Server hat die Eingabe nicht bestätigt. Der angezeigte Stand sagt nicht, ob Ihr Token gespeichert wurde. Geben Sie es im Zweifel erneut ein."}
+      }
+    },
+    {
+      "id": "elements.protocol",
+      "description": "StreamElements token card, protocol.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server sent an invalid StreamElements state."},
+        "de": {"text": "Der Server hat einen ungültigen StreamElements-Stand gesendet."}
+      }
+    },
+    {
+      "id": "elements.refused",
+      "description": "StreamElements token card, refused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server refused the input. Nothing was saved."},
+        "de": {"text": "Der Server hat die Eingabe abgelehnt. Es wurde nichts gespeichert."}
+      }
+    },
+    {
+      "id": "elements.replace",
+      "description": "StreamElements token card, replace.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Replace token"},
+        "de": {"text": "Token ersetzen"}
+      }
+    },
+    {
+      "id": "elements.saved",
+      "description": "StreamElements token card, saved.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The token was saved."},
+        "de": {"text": "Das Token wurde gespeichert."}
+      }
+    },
+    {
+      "id": "elements.stored",
+      "description": "StreamElements token card, stored.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A token is stored. That does not say whether StreamElements accepts it."},
+        "de": {"text": "Ein Token ist gespeichert. Ob StreamElements es annimmt, ist damit nicht gesagt."}
+      }
+    },
+    {
+      "id": "elements.unavailable",
+      "description": "StreamElements token card, unavailable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The StreamElements state is temporarily unavailable."},
+        "de": {"text": "Der StreamElements-Stand ist vorübergehend nicht verfügbar."}
+      }
+    },
+    {
+      "id": "elements.unknown",
+      "description": "StreamElements token card, unknown.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server cannot tell yet whether a token is stored."},
+        "de": {"text": "Der Server kann noch nicht sagen, ob ein Token gespeichert ist."}
+      }
+    },
+    {
+      "id": "elements.unread",
+      "description": "StreamElements token card, unread.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server did not confirm the input, and its state cannot be read right now. The program checks again whenever it is connected."},
+        "de": {"text": "Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt erneut nach, sobald es verbunden ist."}
+      }
+    },
+    {
+      "id": "elements.unreadable",
+      "description": "StreamElements token card, unreadable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server cannot read the stored token, and it cannot be replaced here. Ask the administrator."},
+        "de": {"text": "Der Server kann das gespeicherte Token nicht lesen, und hier lässt es sich nicht ersetzen. Fragen Sie den Administrator."}
+      }
+    },
+    {
+      "id": "elements.unsure",
+      "description": "StreamElements token card, unsure.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again."},
+        "de": {"text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein."}
+      }
+    },
+    {
       "id": "guided.absent",
       "description": "Guided setup, absent.",
       "parameters": {},
@@ -1802,6 +2002,16 @@
       "translations": {
         "en": {"text": "Linking Twitch and entering a StreamElements token are unavailable here. Use the server console."},
         "de": {"text": "Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole."}
+      }
+    },
+    {
+      "id": "provider.console_twitch",
+      "description": "Desktop provider panel, console twitch.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Linking Twitch is unavailable here. Use the server console."},
+        "de": {"text": "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie die Serverkonsole."}
       }
     },
     {

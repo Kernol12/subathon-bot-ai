@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/http_transport.hpp"
+#include "elements_setup_http.hpp"
 #include "guided_setup_http.hpp"
 #include "milestone_http.hpp"
 #include "overlay_links_http.hpp"
@@ -114,8 +115,15 @@ void finishProtected(QPointer<QNetworkReply> &pending, QNetworkReply *reply,
         reply->deleteLater();
         // A denial still revokes access if its body was truncated or exceeded the limit.
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status == 401 || status == 403)
-            return completion(HttpReply{status, {}, {}});
+        if (status == 401 || status == 403) {
+            // Only this header of a refusal says more: the sign-in is too old for the request.
+            auto headers = reply->rawHeaderPairs();
+            headers.removeIf([status](const auto &header) {
+                return status == 401 ||
+                       header.first.compare("X-Subathon-Reauthenticate", Qt::CaseInsensitive) != 0;
+            });
+            return completion(HttpReply{status, headers, {}});
+        }
         completion(resultOf(*reply));
     };
     if (reply->isFinished())
@@ -268,6 +276,35 @@ class SignOutHttp final : public SignOutTransport {
     QNetworkAccessManager network_;
 };
 
+class ElementsSetupHttp final : public ElementsSetupTransport {
+  public:
+    ElementsSetupHttp(const QUrl &origin, std::chrono::milliseconds timeout)
+        : origin_(origin), timeout_(timeout) {
+        configureNetwork(origin_, network_);
+    }
+    ~ElementsSetupHttp() override { cancelElements(); }
+
+    void requestElements(const QByteArray &authorization, const QByteArray &body,
+                         Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        const bool read = body.isEmpty();
+        auto *reply = beginRequest(network_, origin_, timeout_, read ? "GET" : "POST",
+                                   read ? QStringLiteral("/api/v1/providers/streamelements/setup")
+                                        : QStringLiteral("/api/v1/providers/streamelements/token"),
+                                   {{"Authorization", authorization}}, body);
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void cancelElements() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    std::chrono::milliseconds timeout_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 } // namespace
 
 std::unique_ptr<GuidedSetupTransport> makeGuidedSetupHttp(const QUrl &origin) {
@@ -289,6 +326,11 @@ std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
 std::unique_ptr<SignOutTransport> makeSignOutHttp(const QUrl &origin,
                                                   std::chrono::milliseconds timeout) {
     return std::make_unique<SignOutHttp>(origin, timeout);
+}
+
+std::unique_ptr<ElementsSetupTransport> makeElementsSetupHttp(const QUrl &origin,
+                                                              std::chrono::milliseconds timeout) {
+    return std::make_unique<ElementsSetupHttp>(origin, timeout);
 }
 
 bool QtHttpTransport::acceptsOrigin(const QUrl &origin) {

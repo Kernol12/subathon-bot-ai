@@ -13,6 +13,7 @@ Window {
     property var guidedSetup: null
     property var providerStatus: null
     property var overlayLinks: null
+    property var elementsSetup: null
     property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
 
@@ -99,8 +100,8 @@ Window {
 
     // Positions everything now; a Column otherwise waits for the next frame.
     function arrange() {
-        for (const part of [access, setup, setupCard, timer, milestones, milestoneCard, services, servicesCard,
-                            providers, providerCard, links, linkCard, panels])
+        for (const part of [access, setup, setupCard, timer, milestones, milestoneCard, elements, elementsCard,
+                            services, servicesCard, providers, providerCard, links, linkCard, panels])
             part.forceLayout()
     }
 
@@ -435,6 +436,20 @@ Window {
                 }
             }
             OrbitCard {
+                id: elementsCard
+                visible: window.page === "connections" && elements.offered
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                side: 24
+                rim: 28
+                ElementsView {
+                    id: elements
+                    width: parent.width
+                    model: window.elementsSetup
+                    onAbandoned: Qt.callLater(window.passFocus)
+                }
+            }
+            OrbitCard {
                 id: servicesCard
                 visible: window.page === "connections" && providers.hasFacts
                 width: window.pageWidth
@@ -495,6 +510,7 @@ Window {
                     width: parent.width
                     id: providers
                     status: window.providerStatus
+                    entersElements: elements.offered
                 }
             }
             OrbitCard {
