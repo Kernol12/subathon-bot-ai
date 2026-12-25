@@ -97,6 +97,28 @@ A's timer, segments [], S(2,2), document lineage E1, u 0, elapsed 0); armed 1,00
 | RT22 | two pauses, hard end next (#1690) | R0 with hard end 1,900; wake at (1,000, 1,000); at (1,800, 1,800) as RT21 with off; wake at (1,900, 1,900) | first `unchanged`, second as RT21; armed 100 (due 2,000, hard end 1,900); HardEndReached, Finished, Main 9,000, segments [{1,000, 1,000, 0}, {900, 1,900, 0}], S(4,3) |
 | RT23 | two pauses, already paused (#1690) | R0 with hard end 4,500, and without; set_manual_pause(on) at (3,000, 3,000); at (4,000, 4,000) as RT21 with on | first `unchanged`, second as RT21; armed 500; without a hard end nothing armed |
 
+RT24-RT38 (#1692): "mark" = inside a work the clock is asked to read again and only notes it. Q =
+empty works fill the writer's queue, so the read is refused as `queue_full`. B = another connection
+holds the write lock, so the read ends `not_started`, `busy`. "Refused" = one `writer_unavailable`.
+
+| ID | Rule | Input | Expected |
+| --- | --- | --- | --- |
+| RT24 | full queue at a pause | R0; mark; Q, pause on at (1,000, 1,000); wake at 2,000, twice | refused; running, project Main 9,000, armed 1,000, no write; the first wake only reads, armed 0; then S(3,2) Main 8,000; no late pause |
+| RT25 | busy at a pause | R0; mark; B, pause on at 1,000; B ends, pause off; wake at 2,000; pause on | refused, as RT24; the second refused at once, no read, the wake unchanged; armed 0; S(3,3) Main 8,000, {Manual} |
+| RT26 | unserved pause, Finished | RT12's head; pause on with Q; with B | refused; the store's `busy`; never armed, no write, cut as in RT12; the next pause `finished` |
+| RT27 | the bound | R0; mark; wakes at 1 s (Q), 2 s (B), 3-60 s (Q); then a pause | 1 + 1 + 58 = 60; running, armed 1,000 after each up to 59; then `stopped`, one `clock.resync.stopped`, nothing armed, refused without a read, no write |
+| RT28 | a success sets the count back | paused at 3,000; twice: mark; Q, pause off at 4 (64) s, wakes at 5-62 (65-122) s; wake at 63 (123) s | 1 + 58 = 59 failures each; refused once; running; after the read paused Main 7,000, nothing armed |
+| RT29 | late Grace expiry | R0; heartbeat at 9,000; mark; wakes at 10,000, 11,000, 12,000 with Q; wake at 13,000, twice | no write, then armed 0; MainExpired, GraceStarted, GraceExpired, Finished, Grace 3,000 - (4,000 - 1,000) = 0; segments [{9,000, 9,000, 0}, {4,000, 13,000, 0}], S(4,3) |
+| RT30 | late hard end | RT29 with hard end 11,500 | HardEndReached, Finished, Main 1,000 Grace 3,000; segments and S as RT29 |
+| RT31 | full queue at a resume | paused at 3,000, with hard end 4,500 and without; mark; Q, pause off at 4,000; wake at 5,000 | refused; project paused Main 7,000; stays paused; without a hard end nothing armed; else armed 0, HardEndReached, Finished, Main 7,000, [{2,000, 5,000, 1}], S(4,4) |
+| RT32 | full queue at Start | RT20 with Q right before started(); wake at 1,000, twice | `entering`, armed 1,000; the read adopts E2, armed 0; heartbeat S(2,1) Main 9,000 |
+| RT33 | busy after the anchor | RT7; B between the anchor and its read; wake at (1,005, 61,000), twice | `entering`, armed 1,000; armed 0, no second anchor; heartbeat S(4,2) Main 8,000 |
+| RT34 | destroyed before the read | R0; mark; pause on; the clock is destroyed | refused once; nothing armed, no write |
+| RT35 | lasting failure | R0; mark; the read of a pause loses its rollback acknowledgement | refused once; `stopped` at once, nothing armed; reopened S(2,2) Main 10,000 |
+| RT36 | destroyed while retrying | RT24's pause; the clock is destroyed with the retry armed, and with its read queued | one answer, nothing armed, no write |
+| RT37 | busy after a stale checkpoint | RT9's stage; wake at 1,000, B between the checkpoint and its read; wake at 2,000, twice | running, armed 1,000, no write; adopts n1, armed 0 (due 1,400); Main 9,737 - 1,600 = 8,137, S(4,3) |
+| RT38 | an earlier pause completes late | R0; pause on at 500 waits; mark; wake at 1,000 with Q; the pause commits; wake at 2,000; pause off | armed 1,000 before and after the commit; S(3,3) Main 9,500; the wake only reads, nothing armed; S(4,4) Main 9,500 |
+
 ## #318 Start checkpoint stage
 
 Integer ms; UTC offsets, `m`/`u`, refs E1, E2, ..., S(g,r), "armed d" and "no write" as in the

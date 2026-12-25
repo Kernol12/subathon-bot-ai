@@ -3,6 +3,7 @@
 // a real writer over the store rows' disposable v22 stores, with a scripted sampler, counting
 // entropy and a manual scheduler; RT19 runs QtLiveScheduler on the event loop. Every expected
 // value (timers, segments, SAS1 documents, slot rows, delays) is derived by hand from the table.
+#include "../support/sqlite_account_sessions_fixture.hpp"
 #include "live_clock.hpp"
 #include "live_fixture.hpp"
 
@@ -425,7 +426,7 @@ inline void stage_w1(Process &p, const QByteArray &lineage, const QByteArray &ob
     require(result.transaction == TransactionOutcome::committed, "W1 commits");
 }
 
-// R988-4 (TL G2, P10): a pause whose prerequisite resync (reread, live_clock.cpp:433) fails
+// R988-4 (TL G2, P10): a pause whose prerequisite resync (`reread` in LiveClock::State) fails
 // completes exactly once and writes no pause. Setup as RT9: head B moved by the clock's
 // observation E3, then project(B) adopts B (reread). `on` switches the configuration port.
 inline QByteArray adopt(Process &p, Entropy &entropy, const std::shared_ptr<bool> &on) {
@@ -490,6 +491,171 @@ inline void two_pauses(Process &p, bool on, sd::LiveRefusal first, std::optional
     require(!p.scheduler.armed(),
             what + QString(": nothing armed, got %1").arg(arms.empty() ? -1 : arms.back()));
 }
+
+// ---- #1692: a failed read is tried again (RT24-RT38) ----
+using account_sessions_fixture::Observer;
+using Answers = std::shared_ptr<std::vector<Live>>;
+
+// A row on R0 (refs E1 and E2), with the closure that a read must leave unchanged.
+struct Rig {
+    explicit Rig(const QString &what, std::optional<qint64> hard_end = {})
+        : p(store.file().path(), entropy, {0, 0}, config(hard_end)), n0(r0(p, what)) {
+        keep();
+    }
+    void keep() {
+        head = current(p);
+        before = closure(p);
+    }
+    s41::Store store{f0()};
+    Entropy entropy;
+    Process p;
+    QByteArray n0;
+    ApplicationStateSnapshot head;
+    SqlRows before;
+};
+// B: another connection holds the write lock, so every BEGIN IMMEDIATE of the process is busy.
+struct Lock {
+    explicit Lock(const QString &path) : other(path) { (void)other.rows("BEGIN IMMEDIATE"); }
+    ~Lock() { (void)other.rows("ROLLBACK"); }
+    Observer other;
+};
+inline QVariant no_work(SqliteWorkContext) { return {}; }
+// Q: empty works until the writer answers queue_full. None of them runs before the row waits.
+class Full {
+  public:
+    explicit Full(Process &p) : p_(p) {
+        auto e = StorageError::none;
+        const auto count = [done = done_](SqliteWorkResult) { ++*done; };
+        while ((e = p.writer.enqueue_work(no_work, count)) == StorageError::none)
+            ++admitted_;
+        require(e == StorageError::queue_full, "The writer's queue is full");
+    }
+    void drain() {
+        require(QTest::qWaitFor([this] { return *done_ == admitted_; }, s41::timeout_ms),
+                "The writer's queue drains");
+        settle(p_);
+    }
+
+  private:
+    Process &p_;
+    int admitted_{0};
+    std::shared_ptr<int> done_{std::make_shared<int>(0)};
+};
+// The clock has to read its head again (the writer is busy inside a work).
+inline void mark_read(Process &p, const QString &what) {
+    bool read = true;
+    in_work(p, [&](const SqliteWorkSession &) { read = p.clock->reread(); });
+    require(!read && !p.clock->unavailable(), what + ": the read is only noted");
+    p.scheduler.mark();
+}
+// Runs after every earlier work; the store is locked for the process.
+inline void expect_busy(Process &p, const QString &what) {
+    const auto begin = [](SqliteWorkContext c) -> QVariant { return (void)c.begin(), QVariant(); };
+    const auto r = qt_test_support::run_work(p.writer, begin, s41::timeout_ms);
+    require(r.transaction == TransactionOutcome::not_started && r.error == WorkError::busy,
+            what + ": the store is locked");
+}
+// The completion of this work takes the lock, ahead of the work queued behind it.
+inline void lock_next(Process &p, const QString &path, std::unique_ptr<Lock> &lock) {
+    (void)p.writer.enqueue_work(no_work, [&lock, path](SqliteWorkResult) {
+        try {
+            lock = std::make_unique<Lock>(path);
+        } catch (const std::exception &) { // the row then misses the lock
+        }
+    });
+}
+inline Answers request(Process &p, bool on) {
+    auto out = std::make_shared<std::vector<Live>>();
+    p.clock->set_manual_pause(on, [out](Live o) { out->push_back(std::move(o)); });
+    return out;
+}
+inline void expect_one_refusal(const Answers &a, const QString &what) {
+    require(a->size() == 1 && a->front().error == WorkError::writer_unavailable &&
+                a->front().transaction != TransactionOutcome::committed &&
+                a->front().refused == sd::LiveRefusal::none && a->front().write == Write::none,
+            what + QString(": one refused pause, %1 answers").arg(a->size()));
+}
+// Not even for a moment since the last mark or fire.
+inline void expect_no_arm(Process &p, const QString &what) {
+    require(p.scheduler.arms().empty() && !p.scheduler.armed(), what + ": nothing was armed");
+}
+// The clock runs on with its cut, and its one wake is set a cadence later.
+inline void expect_retry(Process &p, const QString &what) {
+    require(!p.clock->unavailable(),
+            what + ": the clock runs on, got unavailable " + name(p.clock->unavailable()));
+    expect_armed(p, 1'000, what);
+}
+// The cut from the anchor at `anchor`: E1's lineage, the n-th ref, one segment, Main `main`.
+inline void expect_running(Rig &r, int n, qint64 anchor, qint64 at, qint64 main, bool paused,
+                           const QString &what) {
+    expect_cut(r.p.clock->project(r.head),
+               {r.head.token,
+                e(1),
+                e(n),
+                utc(at),
+                {step(at - anchor, at, paused)},
+                timer(L::Active, Ph::Main, main, 3'000),
+                {},
+                paused},
+               what + " project");
+}
+// The wake at (at, at) reads and writes nothing; then the due rule: `due`, or no wake.
+inline void reads_only(Rig &r, qint64 at, std::optional<qint64> due, const QString &what) {
+    wake(r.p, at, at);
+    require(!r.p.clock->unavailable() && closure(r.p) == r.before, what + ": it only reads");
+    due ? expect_armed(r.p, *due, what) : expect_unarmed(r.p, what);
+}
+// A pause at (at, at) whose read meets the full queue, which then drains.
+inline Answers refused_pause(Process &p, bool on, qint64 at, const QString &what) {
+    mark_read(p, what);
+    p.sampler.at(at, at);
+    Full full(p);
+    const auto answers = request(p, on);
+    expect_one_refusal(answers, what);
+    expect_retry(p, what);
+    full.drain();
+    return answers;
+}
+// RT29 and RT30: a heartbeat at 9,000; the reads at 10,000, 11,000 and 12,000 meet the full
+// queue, the one at 13,000 succeeds.
+inline void late_end(std::optional<qint64> hard_end, const core::TimerState &end,
+                     const QString &what) {
+    Rig r(what, hard_end);
+    auto &p = r.p;
+    wake(p, 9'000, 9'000);
+    expect_slot(p, 3, 2, 1'000, 3'000, slot_doc(E(3), E(1), 9'000, 9'000), what + " heartbeat");
+    r.keep();
+    mark_read(p, what);
+    Full full(p);
+    for (const qint64 at : {10'000, 11'000, 12'000}) {
+        p.sampler.at(at, at);
+        p.scheduler.fire();
+        expect_retry(p, what + QString(" at %1").arg(at));
+    }
+    full.drain();
+    reads_only(r, 13'000, 0, what + " retry");
+    wake(p, 13'000, 13'000);
+    const auto document =
+        sas1(r.n0, E(1), E(4), 13'000, {{9'000, 9'000, false}, {4'000, 13'000, false}}, end);
+    (void)expect_moved(p, r.n0, document, end, what + " end");
+    expect_slot(p, 4, 3, end.main_remaining_ms, end.grace_remaining_ms,
+                slot_doc(E(4), E(1), 13'000, 0), what + " end");
+    expect_unarmed(p, what + " end");
+}
+// Counts the clock's static warning while it lives.
+struct StopWarnings {
+    StopWarnings() {
+        count = 0;
+        previous = qInstallMessageHandler([](auto type, const auto &context, const QString &text) {
+            if (type != QtWarningMsg || text != "clock.resync.stopped")
+                return previous(type, context, text);
+            ++count;
+        });
+    }
+    ~StopWarnings() { qInstallMessageHandler(previous); }
+    static inline int count{0};
+    static inline QtMessageHandler previous{nullptr};
+};
 
 class Storage836RuntimeTests final : public QObject {
     Q_OBJECT
@@ -1029,6 +1195,346 @@ class Storage836RuntimeTests final : public QObject {
             (void)counted_pause(p, true, "R988-4 failed resync");
             require(closure(p) == before && current(p).token == str(b),
                     "R988-4 failed resync: no pause write");
+        });
+    }
+    // ---- #1692: the clock reads again by itself ----
+    void rt24_full_queue_at_pause() {
+        row([] {
+            Rig r("RT24");
+            const auto answers = refused_pause(r.p, true, 1'000, "RT24");
+            expect_running(r, 3, 0, 1'000, 9'000, false, "RT24");
+            reads_only(r, 2'000, 0, "RT24 retry");
+            wake(r.p, 2'000, 2'000);
+            expect_slot(r.p, 3, 2, 8'000, 3'000, slot_doc(E(4), E(1), 2'000, 2'000),
+                        "RT24 checkpoint");
+            require(answers->size() == 1, "RT24: the refused pause does not come back");
+        });
+    }
+    void rt25_busy_at_pause() {
+        row([] {
+            Rig r("RT25");
+            auto &p = r.p;
+            mark_read(p, "RT25");
+            p.sampler.at(1'000, 1'000);
+            Answers first;
+            {
+                Lock lock(r.store.file().path());
+                first = request(p, true);
+                expect_busy(p, "RT25");
+                expect_one_refusal(first, "RT25");
+                expect_retry(p, "RT25");
+                expect_running(r, 3, 0, 1'000, 9'000, false, "RT25");
+            }
+            const auto second = request(p, false);
+            expect_one_refusal(second, "RT25 second pause, at once");
+            require(sd::LiveClockStore::read_now(p.writer).error == WorkError::not_committed,
+                    "RT25: the second pause queues no read");
+            settle(p);
+            expect_retry(p, "RT25 second pause");
+            reads_only(r, 2'000, 0, "RT25 retry");
+            expect_outcome(pause(p, true), Write::semantic, 3, 3, "RT25 fresh pause");
+            expect_slot(p, 3, 3, 8'000, 3'000, slot_doc(E(4), E(1), 2'000, 0, manual_mask),
+                        "RT25 fresh pause");
+            require(first->size() == 1 && second->size() == 1, "RT25: one answer each");
+        });
+    }
+    void rt26_unserved_pause_on_a_finished_timer_data() {
+        QTest::addColumn<bool>("busy");
+        QTest::newRow("queue-full") << false;
+        QTest::newRow("busy") << true;
+    }
+    void rt26_unserved_pause_on_a_finished_timer() {
+        QFETCH(bool, busy);
+        row([busy] {
+            s41::Store store(f0());
+            s11(store);
+            Entropy entropy;
+            Process p(store.file().path(), entropy, {0, 60'000});
+            p.clock->enter();
+            settle(p);
+            const auto n = current(p);
+            const auto before = closure(p);
+            p.scheduler.mark();
+            if (busy) {
+                Lock lock(store.file().path());
+                const auto answers = request(p, true);
+                expect_busy(p, "RT26");
+                require(answers->size() == 1 && answers->front().error == WorkError::busy &&
+                            answers->front().transaction == TransactionOutcome::not_started,
+                        "RT26: one busy answer");
+            } else {
+                Full full(p);
+                expect_one_refusal(request(p, true), "RT26");
+                full.drain();
+            }
+            expect_no_arm(p, "RT26");
+            require(closure(p) == before, "RT26: no write");
+            // The anchor took E1 and E2, the pause E3.
+            p.sampler.at(10, 60'010);
+            expect_cut(p.clock->project(n),
+                       {n.token, e(1), e(4), utc(60'010), {}, n.timer, {}, false}, "RT26 project");
+            require(pause(p, true).refused == sd::LiveRefusal::finished, "RT26: the next pause");
+        });
+    }
+    void rt27_sixty_failures_stop() {
+        row([] {
+            Rig r("RT27");
+            auto &p = r.p;
+            StopWarnings warnings;
+            const auto fire = [&p](qint64 failure) {
+                p.sampler.at(failure * 1'000, failure * 1'000);
+                p.scheduler.fire();
+            };
+            mark_read(p, "RT27");
+            {
+                Full full(p);
+                fire(1);
+                expect_retry(p, "RT27 failure 1, full");
+                full.drain();
+            }
+            {
+                Lock lock(r.store.file().path());
+                fire(2);
+                expect_busy(p, "RT27 failure 2");
+                expect_retry(p, "RT27 failure 2, busy");
+            }
+            Full full(p);
+            for (qint64 failure = 3; failure < 60; ++failure) {
+                fire(failure);
+                expect_retry(p, QString("RT27 failure %1").arg(failure));
+            }
+            require(warnings.count == 0, "RT27: no warning before failure 60");
+            fire(60);
+            expect_unavailable(p, Unavailable::stopped, "RT27 failure 60");
+            expect_no_arm(p, "RT27 failure 60");
+            expect_refused(p.clock->project(r.head), Unavailable::stopped, "RT27 failure 60");
+            full.drain();
+            expect_one_refusal(request(p, true), "RT27 pause after the stop");
+            require(sd::LiveClockStore::read_now(p.writer).error == WorkError::not_committed,
+                    "RT27: no read after the stop");
+            expect_no_arm(p, "RT27 after the stop");
+            require(warnings.count == 1, "RT27: clock.resync.stopped once");
+            require(closure(p) == r.before, "RT27: no write");
+        });
+    }
+    void rt28_success_sets_the_count_back() {
+        row([] {
+            Rig r("RT28");
+            auto &p = r.p;
+            p.sampler.at(3'000, 3'000);
+            expect_outcome(pause(p, true), Write::semantic, 3, 3, "RT28 pause");
+            r.keep();
+            int refs = 3; // R0 took E1 and E2, the pause E3
+            for (const qint64 from : {4, 64}) {
+                const auto what = QString("RT28 from %1 s").arg(from);
+                mark_read(p, what);
+                Full full(p);
+                p.sampler.at(from * 1'000, from * 1'000);
+                const auto answers = request(p, false);
+                expect_one_refusal(answers, what);
+                expect_retry(p, what);
+                for (auto s = from + 1; s <= from + 58; ++s) {
+                    p.sampler.at(s * 1'000, s * 1'000);
+                    p.scheduler.fire();
+                    expect_retry(p, what + QString(", at %1 s").arg(s));
+                }
+                full.drain();
+                const auto at = (from + 59) * 1'000;
+                reads_only(r, at, {}, what + " success");
+                require(answers->size() == 1, what + ": the refused resume does not come back");
+                expect_running(r, ++refs, 3'000, at, 7'000, true, what);
+            }
+        });
+    }
+    void rt29_late_grace_expiry() {
+        row([] { late_end({}, timer(L::Finished, Ph::Grace, 0, 0), "RT29"); });
+    }
+    void rt30_late_hard_end() {
+        row([] { late_end(11'500, timer(L::Finished, Ph::Main, 1'000, 3'000), "RT30"); });
+    }
+    void rt31_full_queue_at_resume() {
+        for (const auto hard_end : {std::optional<qint64>{4'500}, std::optional<qint64>{}})
+            row([&] {
+                const QString what = hard_end ? "RT31 with hard end" : "RT31";
+                Rig r(what, hard_end);
+                auto &p = r.p;
+                p.sampler.at(3'000, 3'000);
+                expect_outcome(pause(p, true), Write::semantic, 3, 3, what + " pause");
+                r.keep();
+                const auto answers = refused_pause(p, false, 4'000, what);
+                expect_running(r, 4, 3'000, 4'000, 7'000, true, what);
+                reads_only(r, 5'000, hard_end ? std::optional<qint64>{0} : std::nullopt,
+                           what + " retry");
+                require(answers->size() == 1, what + ": the refused resume does not come back");
+                if (!hard_end)
+                    return;
+                wake(p, 5'000, 5'000);
+                const auto n1 = QByteArray::fromStdString(r.head.token);
+                const auto end = timer(L::Finished, Ph::Main, 7'000, 3'000);
+                (void)expect_moved(p, n1, sas1(n1, E(1), E(5), 5'000, {{2'000, 5'000, true}}, end),
+                                   end, what + " end");
+                expect_slot(p, 4, 4, 7'000, 3'000, slot_doc(E(5), E(1), 5'000, 0, manual_mask),
+                            what + " end");
+                expect_unarmed(p, what + " end");
+            });
+    }
+    void rt32_full_queue_at_start() {
+        row([] {
+            EmptyStore store;
+            Entropy entropy;
+            Process p(store.path(), entropy, {0, 0});
+            p.clock->enter();
+            settle(p);
+            (void)p.clock->issue_start(); // E1 and E2, as RT20
+            stage_w1(p, E(1), E(2));
+            const auto before = closure(p);
+            Full full(p);
+            p.clock->started();
+            expect_unavailable(p, Unavailable::entering, "RT32");
+            expect_armed(p, 1'000, "RT32");
+            full.drain();
+            expect_refused(p.clock->project(current(p)), Unavailable::entering, "RT32");
+            wake(p, 1'000, 1'000);
+            expect_armed(p, 0, "RT32 retry");
+            require(closure(p) == before, "RT32 retry: it only reads");
+            wake(p, 1'000, 1'000);
+            require(current(p).token == "A", "RT32: the heartbeat keeps head A");
+            expect_slot(p, 2, 1, 9'000, 3'000, slot_doc(E(3), E(1), 1'000, 1'000),
+                        "RT32 heartbeat");
+        });
+    }
+    void rt33_busy_after_the_anchor() {
+        row([] {
+            s41::Store store(f0());
+            s1(store);
+            const auto path = store.file().path();
+            Entropy entropy;
+            Process p(path, entropy, {5, 60'000});
+            const auto a = current(p);
+            std::unique_ptr<Lock> lock;
+            p.clock->enter();
+            // This work runs behind the entry read, so lock_next is queued behind the anchor and
+            // ahead of the read that the anchor's completion queues.
+            (void)p.writer.enqueue_work(no_work,
+                                        [&](SqliteWorkResult) { lock_next(p, path, lock); });
+            require(QTest::qWaitFor([&] { return bool(lock); }, clock_wait_ms), "RT33: the lock");
+            expect_busy(p, "RT33");
+            expect_unavailable(p, Unavailable::entering, "RT33");
+            expect_armed(p, 1'000, "RT33");
+            expect_refused(p.clock->project(a), Unavailable::entering, "RT33");
+            lock.reset();
+            expect_slot(p, 3, 2, 9'000, 3'000, slot_doc(E(2), E(1), 60'000, 0), "RT33 anchor");
+            const auto before = closure(p);
+            wake(p, 1'005, 61'000);
+            expect_armed(p, 0, "RT33 retry");
+            require(closure(p) == before, "RT33 retry: no second anchor");
+            wake(p, 1'005, 61'000);
+            expect_slot(p, 4, 2, 8'000, 3'000, slot_doc(E(3), E(1), 61'000, 1'000),
+                        "RT33 heartbeat");
+        });
+    }
+    void rt34_destroyed_before_the_read() {
+        row([] {
+            Rig r("RT34");
+            mark_read(r.p, "RT34");
+            const auto answers = request(r.p, true);
+            r.p.clock.reset();
+            settle(r.p);
+            expect_one_refusal(answers, "RT34");
+            expect_no_arm(r.p, "RT34");
+            require(closure(r.p) == r.before, "RT34: no write");
+        });
+    }
+    void rt35_lost_rollback_acknowledgement() {
+        row([] {
+            Rig r("RT35");
+            auto &p = r.p;
+            mark_read(p, "RT35");
+            require(subathon::server::testing::SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                        p.writer, Fault::lose_next_rollback_ack) == StorageError::none,
+                    "RT35: the lost-acknowledgement seam is installed");
+            StopWarnings warnings; // counted in RT27
+            const auto answers = request(p, true);
+            require(QTest::qWaitFor([&] { return !answers->empty(); }, clock_wait_ms),
+                    "RT35: the pause completes");
+            expect_unavailable(p, Unavailable::stopped, "RT35");
+            settle(p);
+            expect_one_refusal(answers, "RT35");
+            expect_no_arm(p, "RT35");
+            p.clock.reset();
+            r.store.restart();
+            expect_slot(r.store, 2, 2, 10'000, 3'000, "RT35 reopened");
+            require(r.store.head_token() == r.n0, "RT35: the reopened store keeps head n0");
+        });
+    }
+    void rt36_destroyed_while_retrying() {
+        for (const bool fired : {false, true})
+            row([fired] {
+                const QString what = fired ? "RT36 retry fired" : "RT36 retry armed";
+                Rig r(what);
+                const auto answers = refused_pause(r.p, true, 1'000, what);
+                r.p.sampler.at(2'000, 2'000);
+                fired ? r.p.scheduler.fire() : r.p.scheduler.mark();
+                r.p.clock.reset();
+                settle(r.p);
+                expect_no_arm(r.p, what);
+                require(answers->size() == 1 && closure(r.p) == r.before,
+                        what + ": one answer, no write");
+            });
+    }
+    void rt37_busy_after_a_stale_checkpoint() {
+        row([] {
+            s41::Store store(f0());
+            seed_sources(store);
+            const auto path = store.file().path();
+            Entropy entropy;
+            Process p(path, entropy, {0, 0}, config(), w2::service_writer_limits);
+            const auto n0 = r0(p, "RT37");
+            p.sampler.at(400, 400);
+            (void)p.clock->project(current(p)); // issues E3
+            stage_command(p, n0, E(3), 400, "RT37 stage");
+            const auto before = closure(p);
+            std::unique_ptr<Lock> lock;
+            p.sampler.at(1'000, 1'000);
+            p.scheduler.fire();
+            lock_next(p, path, lock); // behind the checkpoint, ahead of the read it causes
+            require(QTest::qWaitFor([&] { return bool(lock); }, clock_wait_ms), "RT37: the lock");
+            expect_busy(p, "RT37");
+            expect_retry(p, "RT37");
+            lock.reset();
+            require(closure(p) == before, "RT37: no write");
+            wake(p, 2'000, 2'000);
+            expect_armed(p, 0, "RT37 retry (due 1,400)");
+            wake(p, 2'000, 2'000);
+            require(current(p).token == "B", "RT37: the heartbeat keeps head B");
+            // The stale checkpoint took E4.
+            expect_slot(p, 4, 3, 8'137, 3'000, slot_doc(E(5), E(1), 2'000, 1'600),
+                        "RT37 heartbeat");
+        });
+    }
+    void rt38_late_pause_keeps_the_retry() {
+        row([] {
+            Rig r("RT38");
+            auto &p = r.p;
+            p.sampler.at(500, 500);
+            const auto on = request(p, true);
+            require(!p.clock->reread(), "RT38: the read is only noted");
+            Full full(p);
+            p.sampler.at(1'000, 1'000);
+            p.scheduler.fire();
+            expect_retry(p, "RT38");
+            full.drain();
+            require(on->size() == 1, "RT38: the pause is answered once");
+            expect_outcome(on->front(), Write::semantic, 3, 3, "RT38 pause");
+            expect_retry(p, "RT38 after the pause");
+            const auto t = timer(L::Active, Ph::Main, 9'500, 3'000);
+            const auto n1 = expect_moved(
+                p, r.n0, sas1(r.n0, E(1), E(3), 500, {{500, 500, false}}, t), t, "RT38 pause");
+            r.keep();
+            reads_only(r, 2'000, {}, "RT38 retry");
+            expect_outcome(pause(p, false), Write::semantic, 4, 4, "RT38 resume");
+            (void)expect_moved(p, n1, sas1(n1, E(1), E(4), 2'000, {{1'500, 2'000, true}}, t), t,
+                               "RT38 resume");
         });
     }
 };

@@ -1361,8 +1361,8 @@ jobs:
           import xml.etree.ElementTree as ET
 
           # #836, #1328 and #318: each suite exactly once, its rows of EXAMPLES.md (store 42,
-          # runtime 25, start 11) and both Qt hooks.
-          expected = {"storage-836-store.suite": "44", "storage-836-runtime.suite": "27",
+          # runtime 41, start 11) and both Qt hooks.
+          expected = {"storage-836-store.suite": "44", "storage-836-runtime.suite": "43",
                       "storage-836-start.suite": "13"}
           cases = ET.parse("build/sqlite-reference-capture-debug/storage-836-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]

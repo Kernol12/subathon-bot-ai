@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// #1328 STORAGE-003b live clock runtime: the contract is live_clock.hpp and rows RT1-RT20 of
+// #1328 STORAGE-003b live clock runtime: the contract is live_clock.hpp and rows RT1-RT38 of
 // tests/qt/storage_836/EXAMPLES.md. The clock's state lives in one State object on the owner
 // thread; every store completion and every wake holds it weakly, so a destroyed clock ignores
 // late completions.
 #include "live_clock.hpp"
 
 #include "clock_head_move_p.hpp"
+#include "clock_start_checkpoint.hpp"
 
 #include <QTimer>
+#include <QtLogging>
 #include <algorithm>
 #include <chrono>
 #include <deque>
@@ -15,10 +17,12 @@
 #include <stdexcept>
 #include <subathon/core/pause_policy.hpp>
 #include <subathon/core/timer_lifecycle.hpp>
+#include <utility>
 
 namespace subathon::server::detail {
 namespace {
 constexpr std::size_t journal_cap = 1024; // N13
+constexpr int max_failed_reads = 60;      // in a row (#1692)
 
 // The ref of one entropy read: its 32 bytes as 64 lowercase hex characters.
 std::optional<std::string> fresh_ref(ReferenceEntropy &entropy) {
@@ -38,6 +42,11 @@ std::optional<std::string> fresh_ref(ReferenceEntropy &entropy) {
 // The writer's report of a body that rolled back by itself: the read's success.
 bool read_ok(const LiveReadOutcome &o) {
     return o.transaction == TransactionOutcome::rolled_back && o.error == WorkError::not_committed;
+}
+// The store was locked and the outcome is known: a passing failure (#1692).
+bool read_busy(const LiveReadOutcome &o) {
+    return o.error == WorkError::busy && (o.transaction == TransactionOutcome::not_started ||
+                                          o.transaction == TransactionOutcome::rolled_back);
 }
 } // namespace
 
@@ -80,9 +89,11 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     std::optional<LiveUnavailable> unavailable{LiveUnavailable::not_started};
     // The running cut.
     std::string head_token, lineage;
-    qint64 revision{0}, cadence_ms{0};
+    qint64 revision{0}, cadence_ms{default_checkpoint_cadence_ms}; // the default until a read
     bool reread{false};       // read the head again before the next store request (N14, resync)
     bool reading{false};      // a read of resync() waits at the writer
+    bool retry{false};        // the armed wake tries a failed read again (#1692)
+    int failed_reads{0};      // queued reads of resync() that failed in a row
     std::int64_t anchor_m{0}; // the monotonic reading of the head's anchor (elapsed base)
     std::int64_t ack_m{0};    // the monotonic reading of the last acknowledged write (N7)
     std::optional<core::TimerClockStep> step; // the durable heartbeat since the anchor
@@ -99,6 +110,7 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     // Stops the clock visibly: nothing is armed or written afterwards (N5).
     void latch(LiveUnavailable why) {
         unavailable = why;
+        retry = false;
         ports.scheduler.cancel();
     }
     // One sample; a failed sampler or a decreasing monotonic reading latches unqualified.
@@ -137,7 +149,10 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     std::weak_ptr<State> weak() { return weak_from_this(); }
 
     // ---- Cadence (N6, N7) ----
+    // While a retry is set its wake stays; an earlier write that completes late must not move it.
     void arm() {
+        if (retry)
+            return;
         if (unavailable || timer.lifecycle != core::TimerLifecycle::Active) {
             ports.scheduler.cancel();
             return;
@@ -156,18 +171,25 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
             ports.scheduler.cancel();
             return;
         }
-        ports.scheduler.arm(std::max<std::int64_t>(0, *delay), [w = weak()] {
-            if (const auto s = w.lock())
-                s->wake();
-        });
+        arm_wake(std::max<std::int64_t>(0, *delay));
     }
+    // The way back of a write that found the writer busy. A retry reads first, and a timer that
+    // is not Active has no checkpoint.
     void rearm_after_cadence() {
-        ports.scheduler.arm(cadence_ms, [w = weak()] {
+        if (!retry && timer.lifecycle == core::TimerLifecycle::Active)
+            arm_wake(cadence_ms);
+    }
+    void arm_wake(std::int64_t delay) {
+        ports.scheduler.arm(delay, [w = weak()] {
             if (const auto s = w.lock())
                 s->wake();
         });
     }
     void wake() {
+        if (std::exchange(retry, false)) { // also while entering
+            resync();
+            return;
+        }
         if (unavailable)
             return;
         if (reread) {
@@ -256,19 +278,19 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     // ---- Resync: one read, then the clock's own head or a journal hit (N3, N4) ----
     // A running clock keeps its cut until the read, so support that arrives meanwhile is not
     // refused (#1690); `reread` keeps it from writing with that cut. Without a cut it is entering.
-    // A successful read sets the wake by the due rule. A running clock never waits for two reads: a
-    // second caller queues nothing, and only its `failed` runs.
+    // A successful read sets the wake by the due rule. The clock never waits for two reads: while
+    // one waits or a retry is set, a caller queues nothing, and only its `failed` runs.
     // Only the pause path passes callbacks (R988-4). `then` runs once after a successful resync,
-    // `failed` once on every other path: the admission refused, the state gone, a latch or
-    // not_started.
+    // `failed` once on every other path: a failed read, the state gone, a latch or not_started.
     void resync(std::function<void()> then = {}, std::function<void()> failed = {}) {
-        if (unavailable)
-            unavailable = LiveUnavailable::entering;
-        else if (reading) {
+        if (reading || retry) {
             if (failed)
                 failed();
             return;
-        } else
+        }
+        if (unavailable)
+            unavailable = LiveUnavailable::entering;
+        else
             reread = true;
         const auto admitted = LiveClockStore::read(
             writer, [w = weak(), then = std::move(then), failed](LiveReadOutcome o) {
@@ -280,10 +302,20 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
             });
         reading = admitted == StorageError::none;
         if (!reading) {
-            latch(LiveUnavailable::stopped);
+            read_failed(admitted == StorageError::busy || admitted == StorageError::queue_full);
             if (failed)
                 failed();
         }
+    }
+    // A failed read of resync() (#1692): one retry a cadence later, or the stop.
+    void read_failed(bool passing) {
+        if (!passing || ++failed_reads == max_failed_reads) {
+            latch(LiveUnavailable::stopped);
+            qWarning("clock.resync.stopped");
+            return;
+        }
+        retry = true;
+        arm_wake(cadence_ms);
     }
     void resynced(const LiveReadOutcome &o, const std::function<void()> &then,
                   const std::function<void()> &failed) {
@@ -294,9 +326,11 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
         if (latched())
             return fail();
         if (!read_ok(o)) {
-            latch(LiveUnavailable::stopped);
+            read_failed(read_busy(o));
             return fail();
         }
+        retry = false; // an immediate read may come before it
+        failed_reads = 0;
         if (!o.cut || o.cut->head.timer.lifecycle == core::TimerLifecycle::Ready) {
             unavailable = LiveUnavailable::not_started;
             ports.scheduler.cancel();
@@ -436,8 +470,8 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
         if (latched())
             return false;
         const auto o = LiveClockStore::read_now(writer);
-        if (o.transaction == TransactionOutcome::not_started && o.error == WorkError::busy) {
-            reread = true; // for the next wake
+        if (read_busy(o)) {
+            reread = true; // for the next wake; not counted
             return false;
         }
         resynced(o, {}, {});
