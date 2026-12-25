@@ -6,6 +6,7 @@
 #include "overlay_links_http.hpp"
 #include "provider_http.hpp"
 #include "sign_out_http.hpp"
+#include "twitch_setup_http.hpp"
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -331,6 +332,11 @@ std::unique_ptr<SignOutTransport> makeSignOutHttp(const QUrl &origin,
 std::unique_ptr<ElementsSetupTransport> makeElementsSetupHttp(const QUrl &origin,
                                                               std::chrono::milliseconds timeout) {
     return std::make_unique<ElementsSetupHttp>(origin, timeout);
+}
+
+std::unique_ptr<TwitchSetupTransport> makeTwitchSetupHttp(const QUrl &,
+                                                          std::chrono::milliseconds) {
+    return nullptr;
 }
 
 bool QtHttpTransport::acceptsOrigin(const QUrl &origin) {

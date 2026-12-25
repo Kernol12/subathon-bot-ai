@@ -12,6 +12,7 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/owner_setup_model.hpp
     include/subathon/desktop/overlay_links_model.hpp
     include/subathon/desktop/elements_setup_model.hpp
+    include/subathon/desktop/twitch_setup_model.hpp
     include/subathon/desktop/contribution_list_model.hpp
     include/subathon/desktop/contribution_command_preview_model.hpp
     include/subathon/desktop/appearance_model.hpp
@@ -48,6 +49,7 @@ add_library(subathon_desktop_client STATIC
     src/elements_setup_model.cpp
     src/elements_setup_json.hpp
     src/elements_setup_json.cpp
+    src/twitch_setup_model.cpp
     src/contribution_list_model.cpp
     src/contribution_command_preview_model.cpp
     src/appearance_model.cpp
@@ -136,6 +138,7 @@ add_library(subathon_desktop_runtime STATIC
     src/provider_http.hpp
     src/overlay_links_http.hpp
     src/elements_setup_http.hpp
+    src/twitch_setup_http.hpp
     src/sign_out_http.hpp
     src/http_transport.cpp)
 set_target_properties(subathon_desktop_runtime PROPERTIES AUTOMOC ON)

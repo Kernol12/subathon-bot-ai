@@ -18,7 +18,7 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
     target_compile_definitions(desktop_client_models PRIVATE
         SUBATHON_API_V1_EXAMPLES="${sbt_api_v1_examples}")
 
-    foreach(suite login overlay_links elements transport)
+    foreach(suite login overlay_links elements twitch_setup transport)
         subathon_add_qt_suite(desktop_${suite}_tests
             NAME desktop-client.${suite} SOURCES desktop_${suite}_tests.cpp
             LIBRARIES subathon_desktop_runtime

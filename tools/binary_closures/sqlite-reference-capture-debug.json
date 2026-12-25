@@ -535,6 +535,7 @@
     "build/sqlite-reference-capture-debug/tests/qt/desktop_rule_tests": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_timer_tests": "qt-test",
     "build/sqlite-reference-capture-debug/tests/qt/desktop_transport_tests": "observed-c6fb4ea35dcf",
+    "build/sqlite-reference-capture-debug/tests/qt/desktop_twitch_setup_tests": "observed-1fb391eb2004",
     "build/sqlite-reference-capture-debug/tests/qt/management_1573/server_management_1573": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/milestone_006/server_milestone_006_stage1_store": "qt-sql-test",
     "build/sqlite-reference-capture-debug/tests/qt/milestone_006/server_milestone_006_stage1_timing": "qt-test",
