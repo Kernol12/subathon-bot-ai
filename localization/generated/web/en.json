@@ -955,6 +955,17 @@
         "text": "Last target reached"
       }
     },
+    "milestone.progress": {
+      "parameters": {
+        "next": "text",
+        "remaining": "text",
+        "score": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "{score} of {next} points, {remaining} to go"
+      }
+    },
     "milestone.protocol": {
       "parameters": {},
       "plural": null,
@@ -988,6 +999,13 @@
       "plural": null,
       "forms": {
         "text": "Milestone progress unavailable."
+      }
+    },
+    "milestone.upcoming": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Next milestone"
       }
     },
     "overlay.active": {
@@ -2773,7 +2791,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Main countdown"
+        "text": "Time left"
       }
     },
     "timer.reason.designated_client_disconnected": {
