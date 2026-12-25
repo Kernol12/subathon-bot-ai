@@ -6,9 +6,10 @@
 //
 // One owner-edited JSON file holds the rules, the StreamElements settlement setting, the one
 // currency, the milestone targets and the timer settings. It is read once at server start;
-// a changed file needs a restart. Nothing here edits the file, and no client or connector
-// supplies or changes any value. A timer that the owner saved in the store replaces the file's
-// timer value at start (#1682, apply_saved_timer below); the file itself stays as it is.
+// a changed file needs a restart. Nothing here edits the file, and no connector supplies or
+// changes any value. A timer that the owner saves before the first Start replaces the file's
+// timer value, at once (#1678) and at every later start (#1682, apply_saved_timer below); the
+// file itself stays as it is.
 //
 // FILE (revisions 1 and 2): strict RFC 8259 JSON, UTF-8 without BOM, at most 262,144 bytes,
 // nesting depth at most 16 (the top-level object is depth 1). Every key below is required at

@@ -821,7 +821,7 @@
         "tests/qt/api_009a_host/setup_time_tests.cpp"
       ],
       "evidence": [],
-      "scope": "RULES-005 supplies the headless simulation boundary using private state and synthetic adapters. #1716 covers the owner's read of the time settings over HTTP. Guided setup and start readiness remain separate."
+      "scope": "RULES-005 supplies the headless simulation boundary using private state and synthetic adapters. #1716 and #1678 cover the owner's read and save of the time settings over HTTP. Guided setup and start readiness remain separate."
     },
     {
       "id": "BUILD-01",

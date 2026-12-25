@@ -63,7 +63,7 @@ head as [Start](http-api-timer-lifecycle-v1.md). Only without a head, check
 On Qt check the work outcome, policy pin, access and capability before observing
 the program. Running and `not_started` permit the read. Use the validated file
 loaded for this lifetime, with a [saved timer](sqlite-setup-sections-v1.md) in place of its timer value.
-A restart before Start picks up changed settings.
+A restart before Start picks up changed settings; a saved timer applies from its commit on, without a restart.
 With a head, return no blockers. Otherwise report, in order,
 
 1. `hard_end_reached` if a configured hard end is at or before one fresh UTC

@@ -129,6 +129,19 @@ std::optional<auth_body::BodyCause> trial_body(std::span<const std::byte> body,
     return {};
 }
 
+// The UTC time of a stored action, from the SESSION-009 Linux monitor that other program work
+// outside Host stages uses too.
+overlay::Clock utc_clock(std::shared_ptr<CurrentSessionClock> clock) {
+    return [clock = std::move(clock)](SqliteWorkContext &) -> std::optional<std::int64_t> {
+        if (clock) {
+            const auto now = clock->sample_current();
+            if (const auto *sample = std::get_if<SessionClockSample>(&now))
+                return sample->now_utc_ms;
+        }
+        return {};
+    };
+}
+
 std::optional<auth_body::BodyCause> check_trial(std::span<const std::byte> body) noexcept {
     std::uint32_t bits{};
     return trial_body(body, bits);
@@ -808,13 +821,16 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                                 logout_index + 2};
         for (const auto target : {overlay_links::issue_target, overlay_links::revoke_target})
             composition.posts.push_back({std::string(target), false, overlay_links::check_body});
+        const setup_time::Routes time_routes{setup_time_index, link_routes.revoke + 1};
+        composition.posts.push_back(
+            {std::string(setup_time::save_target), false, setup_time::check_body});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
 
         session_access::Composition access;
         access.registry = d.edge->registry;
         access.facts = d.edge->facts;
-        access.publish = [&i, logout_index, link_routes](session_ingress::Binding &b,
-                                                         const sp::Facts &f) {
+        access.publish = [&i, logout_index, link_routes, time_routes](session_ingress::Binding &b,
+                                                                      const sp::Facts &f) {
             const sh::BindingIdentities ids{f.foundation, f.native_abi, f.forwarding_grammar};
             const auto pin =
                 sh::publish(*i.policy, &b, f, ids, {{ids.foundation}, {ids.abi}, {ids.grammar}},
@@ -824,7 +840,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             if (pin) {
                 i.timer->policy = i.policy.get();
                 i.timer->pin = pin;
-                i.timer->review_index = link_routes.revoke + 1;
+                i.timer->review_index = time_routes.save + 1;
                 i.timer->logout.emplace(logout_index,
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
@@ -847,12 +863,15 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                     overlay_links::Ports{i.grants.get(),
                                          f.origin == i.deployment.origin ? f.origin : std::string{},
                                          current, owner});
-                i.timer->time_route.emplace(setup_time_index,
-                                            setup_time::Ports{i.installation,
-                                                              [program = i.timer->program] {
-                                                                  return program->configuration();
-                                                              },
-                                                              current, owner});
+                i.timer->time_route.emplace(
+                    time_routes,
+                    setup_time::Ports{
+                        i.installation,
+                        [program = i.timer->program] { return program->configuration(); },
+                        [program = i.timer->program](const SqliteWorkResult &work, auto next) {
+                            program->publish(work, std::move(next));
+                        },
+                        utc_clock(i.grant_clock), current, owner});
             }
             return pin;
         };
@@ -891,22 +910,12 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     timer->advertised = &i.advertised;
     timer->session_clock = i.grant_clock.get();
     i.timer = timer.get();
-    // The same SESSION-009 Linux monitor as other program work outside Host stages.
-    overlay::Clock utc = [clock =
-                              i.grant_clock](SqliteWorkContext &) -> std::optional<std::int64_t> {
-        if (clock) {
-            const auto now = clock->sample_current();
-            if (const auto *sample = std::get_if<SessionClockSample>(&now))
-                return sample->now_utc_ms;
-        }
-        return {};
-    };
     i.grants = std::make_unique<overlay::Grants>(
         bound.installation,
         [&program = bound.program](auto work, auto complete) {
             return program.enqueue(std::move(work), std::move(complete));
         },
-        overlay::Sources{std::move(utc)});
+        overlay::Sources{utc_clock(i.grant_clock)});
     if (d.edge && d.edge->facts.origin == d.origin &&
         !overlay_transport::install(*std::get<std::unique_ptr<ah::Transport>>(transport),
                                     overlay_ports(bound.program, *i.reader, *i.grants)))

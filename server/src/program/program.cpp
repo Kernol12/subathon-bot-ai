@@ -62,7 +62,15 @@ void ProviderGate::open() {
         connect();
 }
 
-const ServerFileConfiguration *Program::configuration() const { return file_ ? &*file_ : nullptr; }
+const ServerFileConfiguration *Program::configuration() const {
+    return saved_ ? saved_.get() : file_ ? &*file_ : nullptr;
+}
+
+void Program::publish(const SqliteWorkResult &work,
+                      std::unique_ptr<const ServerFileConfiguration> next) noexcept {
+    if (next && work.transaction == TransactionOutcome::committed)
+        saved_ = std::move(next);
+}
 
 std::optional<detail::LiveUnavailable> Program::unavailable() const {
     if (!clock_)

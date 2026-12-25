@@ -37,7 +37,8 @@ credentials, names, references or URLs in a reply or request log.
 ## 2. Disposable state
 
 Use all rules from the validated server file for this process, with a
-[saved timer](sqlite-setup-sections-v1.md) in place of its timer value. In the copy,
+[saved timer](sqlite-setup-sections-v1.md) in place of its timer value from the commit
+of that save on. In the copy,
 map each milliseconds target equal byte for byte to `timer_ref` to `Main`.
 Refuse any other milliseconds target. Keep micro-points on the file's own
 track. Validate the copied rules again. Clear `hard_end_utc_ms` only in the

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// http-api-setup-time-v1 (#1716), examples V01–V09. The label api-1678-host also takes the rows of
-// the save (#1678). Expected bytes come from the contract, never from the program.
+// http-api-setup-time-v1, examples V01–V09 of the read (#1716) and V10–V20 of the save (#1678).
+// Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 
 using namespace assembly;
 namespace {
-constexpr auto timePath = "/api/v1/setup/time"sv;
+constexpr auto timePath = "/api/v1/setup/time"sv, savePath = "/api/v1/setup/time/save"sv;
+constexpr auto largest = "9223372036854775807";
+const std::string conflict = failure("HTTP/1.1 409 Conflict", "conflict");
+const std::string invalid = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
 
 QByteArray readFile(const QString &path) {
     QFile input(path);
@@ -25,6 +28,34 @@ std::string settled(std::string body) {
     const auto at = body.find("true");
     require(at != std::string::npos, "an editable example");
     return body.replace(at, 4, "false");
+}
+
+// The settings of one save. An empty text is null. The defaults are N of the contract's §5.
+struct Values {
+    std::string initial = "1000", maximum = "1500", hard_end = "", mode = "grace",
+                duration = "7000", reuse = "shared";
+};
+std::string members(const Values &v) {
+    const auto text = [](const std::string &s) { return s.empty() ? "null"s : '"' + s + '"'; };
+    return R"("initial_main_ms":)" + text(v.initial) + R"(,"maximum_main_ms":)" + text(v.maximum) +
+           R"(,"hard_end_utc_ms":)" + text(v.hard_end) + R"(,"end_mode":)" + text(v.mode) +
+           R"(,"grace_duration_ms":)" + text(v.duration) + R"(,"grace_reuse":)" + text(v.reuse);
+}
+std::string body(const std::string &seen, const Values &v = {}, const std::string &id = "0a01") {
+    return '{' + members(v) + R"(,"operation_id":")" + id + R"(","expected_revision":")" + seen +
+           "\"}";
+}
+// The replies of the read and of the save.
+std::string shown(const Values &v, const std::string &revision, bool editable = true) {
+    return ok_reply('{' + members(v) + R"(,"revision":")" + revision + R"(","editable":)" +
+                    (editable ? "true}" : "false}"));
+}
+std::string stored(const std::string &revision) {
+    return ok_reply(R"({"revision":")" + revision + R"("})");
+}
+QJsonObject json(const std::string &reply) {
+    const auto text = bytes_of(reply);
+    return QJsonDocument::fromJson(text.sliced(text.indexOf("\r\n\r\n") + 4)).object();
 }
 
 struct TimeRig : AssemblyRig {
@@ -56,7 +87,21 @@ struct TimeRig : AssemblyRig {
     }
     std::string time(std::string_view lines) { return wire(request("GET", timePath, lines)).bytes; }
     std::string time() { return time(auth()); }
-    void row(const char *section, int revision, const QByteArray &document) {
+    std::string save(std::string_view text, std::string_view lines) {
+        return wire(post_json(savePath, text, lines)).bytes;
+    }
+    std::string save(std::string_view text) { return save(text, auth()); }
+    qint64 rows() { return count("subathon_setup_sections"); }
+    // The shipped server, a process of its own, on `file`.
+    bool bootFile() {
+        return boot(true, {}, [&] { return diagnostics.contains("Twitch setup unavailable"); });
+    }
+    void first(const QByteArray &bytes) {
+        config = bytes;
+        writeOnce(file, config);
+        require(bootFile() && libraryOwner() && signIn(), "signed-in owner of the shipped server");
+    }
+    void row(const char *section, qint64 revision, const QByteArray &document) {
         exec(QString("INSERT INTO subathon_setup_sections "
                      "VALUES(X'49','%1',%2,CAST(X'%3' AS TEXT),X'41',500)")
                  .arg(section)
@@ -242,6 +287,260 @@ class SetupTimeTests final : public QObject {
                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
                      R"("api.setup-time.v1"]})"));
+    }
+    void V10() {
+        TimeRig r;
+        r.open();
+        const auto before = QDateTime::currentMSecsSinceEpoch();
+        REPLY(r.save(body("0")), stored("1"));
+        const auto after = QDateTime::currentMSecsSinceEpoch();
+        const auto rows = r.image("subathon_setup_sections");
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows[0].first(3), (QVariantList{QByteArray("I"), QString("timer"), 1}));
+        QCOMPARE(QJsonDocument::fromJson(rows[0][3].toString().toUtf8()).object(),
+                 (QJsonObject{{"timer_ref", "main"},
+                              {"initial_main_ms", 1000},
+                              {"maximum_main_ms", 1500},
+                              {"end_mode", "grace"},
+                              {"grace_duration_ms", 7000},
+                              {"grace_reuse", "shared"},
+                              {"hard_end_utc_ms", QJsonValue::Null}}));
+        QCOMPARE(rows[0][4], r.value("SELECT account_ref FROM subathon_accounts"));
+        QVERIFY(before <= rows[0][5].toLongLong() && rows[0][5].toLongLong() <= after);
+        REPLY(r.time(), shown({}, "1"));
+    }
+    void V11() {
+        TimeRig r;
+        r.open();
+        const Values longer{"3500000", "3510000", "", "grace", "120000", "fresh"};
+        REPLY(r.save(body("0", longer)), stored("1"));
+        auto status =
+            QJsonDocument::fromJson(readFile(SETUP_EXAMPLES "/setup-status-before.json")).object();
+        status["timer_initial_ms"] = "3500000";
+        status["timer_maximum_ms"] = "3510000";
+        QCOMPARE(json(r.wire(request("GET", "/api/v1/setup/status", r.auth())).bytes), status);
+        // The rule of the file adds 60000 for 100 bits. The new maximum leaves 10000.
+        auto trial =
+            QJsonDocument::fromJson(readFile(SETUP_EXAMPLES "/setup-trial-result.json")).object();
+        trial["main_delta_ms"] = "10000";
+        trial["main_after_ms"] = "3510000";
+        trial["limited"] = true;
+        const auto bits = TimeRig::post_json("/api/v1/setup/trial", R"({"bits":"100"})", r.auth());
+        QCOMPARE(json(r.wire(bits).bytes), trial);
+        QVERIFY(r.startTimer());
+        REPLY(r.exchange(TimeRig::get(r.auth())),
+              ok_reply(edit(bytes_of(l02), "3600000", "3500000").toStdString()));
+        REPLY(r.time(), shown(longer, "1", false));
+    }
+    void V12() {
+        TimeRig r;
+        r.first(readFile(API_009A_SAMPLE));
+        const Values longer{"7200000", "7300000", "", "grace", "120000", "fresh"};
+        REPLY(r.save(body("0", longer)), stored("1"));
+        QVERIFY(r.shutdown());
+        r.closeReader();
+        QVERIFY(r.bootFile());
+        REPLY(r.time(), shown(longer, "1"));
+        QVERIFY(r.startTimer());
+        const auto main = r.mainTime(false);
+        QVERIFY2(3600000 < main && main <= 7200000, qPrintable(QString::number(main)));
+        QVERIFY(r.shutdown());
+        r.closeReader();
+        QVERIFY(r.bootFile());
+        REPLY(r.time(), shown(longer, "1", false));
+        QVERIFY(r.shutdown());
+    }
+    void V13() {
+        TimeRig r;
+        r.open();
+        QVERIFY(r.startTimer());
+        const auto refused = [&](std::string_view timer) {
+            for (const auto *seen : {"0", "1"})
+                REPLY(r.save(body(seen)), conflict);
+            QCOMPARE(r.rows(), 0);
+            REPLY(r.time(), ok_reply(settled(unsaved)));
+            REPLY(r.exchange(TimeRig::get(r.auth())), ok_reply(timer));
+        };
+        refused(l02);
+        r.now = {2000, 3000};
+        QVERIFY(r.manual(true, "02"));
+        refused(l04);
+    }
+    void V14() {
+        TimeRig r;
+        r.open();
+        REPLY(r.save(body("0")), stored("1"));
+        REPLY(r.save(body("0", {.initial = "1100"})), conflict);
+        REPLY(r.save(body("0")), conflict);
+        REPLY(r.time(), shown({}, "1"));
+        REPLY(r.save(body("1")), stored("2"));
+        QCOMPARE(r.rows(), 2);
+        REPLY(r.time(), shown({}, "2"));
+    }
+    void V15() {
+        TimeRig r;
+        r.open();
+        const auto good = bytes_of(body("0"));
+        std::vector<std::string> wrong{"{}", "[]"};
+        const auto with = [&](const QByteArray &from, const QByteArray &to) {
+            wrong.push_back(edit(good, from, to).toStdString());
+        };
+        with("{", R"({"timer_ref":"main",)");
+        for (const auto *member : {R"("initial_main_ms":"1000",)", R"("maximum_main_ms":"1500",)",
+                                   R"("hard_end_utc_ms":null,)", R"("end_mode":"grace",)",
+                                   R"("grace_duration_ms":"7000",)", R"("grace_reuse":"shared",)",
+                                   R"("operation_id":"0a01",)", R"(,"expected_revision":"0")"})
+            with(member, "");
+        // Every number: its form and its range. Only the two limits may be null.
+        for (const QByteArray number :
+             {R"("initial_main_ms":"1000")", R"("maximum_main_ms":"1500")",
+              R"("hard_end_utc_ms":null)", R"("grace_duration_ms":"7000")",
+              R"("expected_revision":"0")"}) {
+            const auto name = number.first(number.indexOf(':') + 1);
+            for (const auto *value : {"2000", "true", R"("")", R"("02000")", R"("-1")",
+                                      R"("+2000")", R"("2e3")", R"("9223372036854775808")"})
+                with(number, name + value);
+            if (!name.contains("maximum") && !name.contains("hard"))
+                with(number, name + "null");
+        }
+        with(R"("1000")", R"("0")");
+        with(R"("1500")", R"("999")");
+        for (const auto *value : {R"("confirmation")", R"("Grace")", R"("")", "null"})
+            with(R"("grace",)", value + QByteArray(","));
+        for (const auto *value : {R"("never")", R"("")", "null"})
+            with(R"("shared")", value);
+        for (const auto *value : {R"("")", R"("0")", R"("0A")", R"("0g")", "10", "null"})
+            with(R"("0a01")", value);
+        const auto refused = [&](const std::string &text, const std::string &reply) {
+            for (const auto &lines : {r.auth(), std::string()}) { // before the credentials
+                const auto got = r.save(text, lines);
+                QVERIFY2(got == reply, (text + " -> " + got).c_str());
+            }
+        };
+        for (const auto &text : wrong)
+            refused(text, invalid);
+        refused(good.chopped(1).toStdString(), failure("HTTP/1.1 400 Bad Request", "invalid_json"));
+        refused(edit(good, "0a01", R"(\ud800)").toStdString(),
+                failure("HTTP/1.1 400 Bad Request", "invalid_encoding"));
+        for (const auto &lines : {r.auth(), std::string()}) {
+            const auto reply = r.save(body("0", {}, std::string(514, 'f')), lines);
+            QVERIFY2(reply.starts_with("HTTP/1.1 413 ") &&
+                         reply.ends_with(R"({"code":"resource_limit","correlation_id":null})"),
+                     reply.c_str());
+        }
+        QCOMPARE(r.rows(), 0);
+        REPLY(r.time(), ok_reply(unsaved));
+        REPLY(r.save(body("0", {}, std::string(512, 'f'))), stored("1"));
+    }
+    void V16() {
+        TimeRig r;
+        r.open();
+        const Values ends{largest, largest, "0", "immediate", "0", "fresh"};
+        REPLY(r.save(body("0", ends)), stored("1"));
+        const auto document = r.value("SELECT document FROM subathon_setup_sections").toString();
+        for (const auto *digits : {R"("initial_main_ms":9223372036854775807)",
+                                   R"("maximum_main_ms":9223372036854775807)",
+                                   R"("hard_end_utc_ms":0)", R"("grace_duration_ms":0)"})
+            QVERIFY2(document.contains(digits), qPrintable(document));
+        REPLY(r.time(), shown(ends, "1"));
+        REPLY(r.save(body(largest, ends)), conflict);
+        QCOMPARE(r.rows(), 1);
+    }
+    void V17() {
+        TimeRig r;
+        r.open();
+        const std::string token(64, 'b');
+        r.other(token);
+        const auto refused = [&](const char *right) {
+            for (const std::string seen : {right, "7"}) { // the present revision, then a wrong one
+                REPLY(r.save(body(seen), ""), unauthorized);
+                REPLY(r.save(body(seen), bearer(token)), forbidden);
+                REPLY(r.save(body(seen), r.auth() + origin_line), forbidden);
+            }
+        };
+        refused("0");
+        QCOMPARE(r.rows(), 0);
+        REPLY(r.save(body("0")), stored("1"));
+        QVERIFY(r.startTimer());
+        refused("1");
+        QCOMPARE(r.rows(), 1);
+        REPLY(r.time(), shown({}, "1", false));
+    }
+    void V18() {
+        TimeRig r;
+        r.now = {0, 1000};
+        r.open();
+        REPLY(r.save(body("0", {.hard_end = "1000"})), stored("1"));
+        const auto status = json(r.wire(request("GET", "/api/v1/setup/status", r.auth())).bytes);
+        QCOMPARE(status["start_blockers"].toArray(), QJsonArray{"hard_end_reached"});
+        const auto start = [&] {
+            return r.wire(TimeRig::post_json(start_path, start_body, r.auth())).bytes;
+        };
+        REPLY(start(), ok_reply(R"({"disposition":"deadline_reached"})"));
+        REPLY(r.save(body("1")), stored("2"));
+        REPLY(start(), ok_reply(R"({"disposition":"started"})"));
+    }
+    void V19() {
+        // Every reply is collected first, so that one run shows all three.
+        const auto sample = readFile(API_009A_SAMPLE);
+        const Values old{"9000", "", "", "immediate", "1", "fresh"};
+        std::string replies, reads;
+        {
+            TimeRig r;
+            r.first(sample);
+            QVERIFY(r.shutdown());
+            // Before the start, because a row that is not in force refuses the read as well.
+            r.row("timer", std::numeric_limits<qint64>::max(),
+                  R"({"timer_ref":"main","initial_main_ms":9000,"maximum_main_ms":null,)"
+                  R"("end_mode":"immediate","grace_duration_ms":1,"grace_reuse":"fresh",)"
+                  R"("hard_end_utc_ms":null})");
+            r.closeReader();
+            QVERIFY(r.bootFile());
+            replies += r.save(body(largest));
+            reads += r.time();
+            QCOMPARE(r.rows(), 1);
+        }
+        QSqlDatabase::removeDatabase("api009ahost");
+        {
+            TimeRig r;
+            r.first(sample);
+            r.row("rules", 1, "{}");
+            replies += r.save(body("0"));
+            reads += r.time();
+            QCOMPARE(r.rows(), 1);
+        }
+        QSqlDatabase::removeDatabase("api009ahost");
+        {
+            // The file has the largest size, and the saved timer needs more digits than its own.
+            TimeRig r;
+            const auto file = QJsonDocument::fromJson(sample).toJson(QJsonDocument::Compact);
+            r.first(file + QByteArray(262144 - file.size(), ' '));
+            replies += r.save(body("0", {largest, largest, largest, "grace", largest, "shared"}));
+            reads += r.time();
+            QCOMPARE(r.rows(), 0);
+        }
+        REPLY(replies, unavailable + unavailable + unavailable);
+        REPLY(reads, shown(old, largest) + unavailable + ok_reply(unsaved));
+    }
+    void V20() {
+        TimeRig r;
+        r.open();
+        const auto save = [&] {
+            return r.ending(TimeRig::post_json(savePath, body("0"), r.auth()));
+        };
+        const auto before = r.program->configuration()->file_document;
+        // The writer refuses: its queue is full.
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        QCOMPARE(save(), refused_at_once);
+        QVERIFY(queue.drain());
+        QCOMPARE(r.rows(), 0);
+        // The commit's acknowledgement is lost. The row is there, but the server does not know it.
+        r.lose_next_commit();
+        QCOMPARE(save(), closed_at_once);
+        QCOMPARE(r.rows(), 1);
+        QCOMPARE(r.program->configuration()->file_document, before);
+        REPLY(r.time(), unavailable);
     }
 };
 QTEST_GUILESS_MAIN(SetupTimeTests)

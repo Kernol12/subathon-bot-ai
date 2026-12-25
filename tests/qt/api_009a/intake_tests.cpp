@@ -849,6 +849,34 @@ class ProfileIntakeTests final : public QObject {
         });
     }
 
+    // #1678: the owner edits the file between the provisioning and the first Start.
+    void I3_edited_file() {
+        row([] {
+            Providers p(true, false, Providers::BeforeStart{});
+            p.c.r.bytes = edit(p.c.r.bytes, "80000", "90000");
+            launchAt(p.c, opening);
+            p.c.begin();
+            qualified(p);
+            const auto active = p.drive();
+            const auto name = [](const IntakeResult &r) {
+                return QString(r.state == IntakeState::refused     ? "refused"
+                               : r.state == IntakeState::committed ? "committed"
+                                                                   : "another state") +
+                       (r.reason == IntakeReason::authority ? " authority"
+                        : r.reason == IntakeReason::none    ? " none"
+                                                            : " another reason");
+            };
+            QCOMPARE(name(active), QString("committed none"));
+            QVERIFY(p.activate());
+            auto credit = receive(p, p.intake->status().lanes->twitch->active, cheer());
+            QVERIFY(credit.intake && credit.intake->result &&
+                    credit.intake->result->status == ci::IntakeStatus::committed);
+            p.drive();
+            QCOMPARE(p.c.head().timer.main_remaining_ms, 95000);
+            QCOMPARE(p.c.r.count("subathon_app_effects"), qint64(1));
+        });
+    }
+
     void I3_restart_data() {
         QTest::addColumn<bool>("held");
         QTest::addColumn<bool>("undersized");

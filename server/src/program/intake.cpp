@@ -29,7 +29,9 @@ QByteArray frame(const QByteArray &s) {
 QByteArray digest(const QByteArray &s) {
     return QCryptographicHash::hash(s, QCryptographicHash::Sha256).toHex();
 }
-// Both the writer and the sessionless reader check the same snapshot in one statement.
+// Both the writer and the sessionless reader check the same snapshot in one statement. The settings
+// version of the provisioning is not compared, because a saved section or an edited file changes it
+// before the first Start.
 SqlStatement evidence(const IntakePolicy &policy, const ServerFileConfiguration &file) {
     return {R"(SELECT h.owner_ref,a.revision_ref,h.revision,p.operation_ref
  FROM main.subathon_permission_head h
@@ -42,14 +44,14 @@ SqlStatement evidence(const IntakePolicy &policy, const ServerFileConfiguration 
  AND c.bootstrap=1 AND c.code_digest IS NULL AND c.code_issued_utc_ms IS NULL AND c.code_expires_utc_ms IS NULL
  AND e.category='initial_owner_enrolled' AND e.target_ref=h.owner_ref
  AND p.category='owner_permissions_provisioned' AND p.target_ref=h.owner_ref
- AND p.actor_ref=h.owner_ref AND p.subject_ref=? AND e.ordinal<p.ordinal
+ AND p.actor_ref=h.owner_ref AND e.ordinal<p.ordinal
  AND (SELECT count(*) FROM main.subathon_identity_security_audit x WHERE x.installation_ref=h.installation_ref
       AND x.category IN ('initial_owner_enrolled','owner_permissions_provisioned'))=2
  AND EXISTS(SELECT 1 FROM main.subathon_retained_configurations WHERE reference=? AND document=?)
  AND EXISTS(SELECT 1 FROM main.subathon_retained_configurations WHERE reference=? AND document=?)
  LIMIT 2)",
-            {blob(policy.installation), blob(file.configuration_ref), blob(file.configuration_ref),
-             file.rules_document, blob(file.file_ref), file.file_document}};
+            {blob(policy.installation), blob(file.configuration_ref), file.rules_document,
+             blob(file.file_ref), file.file_document}};
 }
 QList<ci::Scope> selected(const IntakePolicy &p, const ServerFileConfiguration &file) {
     QList<ci::Scope> scopes;
