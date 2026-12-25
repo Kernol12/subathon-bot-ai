@@ -76,4 +76,7 @@ governs the sentences it quotes; all other frozen text stays binding.
    first. An edit that keeps the interval keeps the next slot as well and needs no UTC time. Before
    the first anchor a new interval changes the length of the unanchored wait and not its start. A
    request that is stopped before it leaves gives back all that its reservation took, in both lanes,
-   also the one attempt of the hour of Correction 05.
+   also the one attempt of the hour of Correction 05. Before the first anchor an interval is refused
+   `limit` when the first slot after a valid UTC time could not be stored. If the giving back is not
+   saved, the next restore in the same process repeats it, and only the loss of the process leaves
+   the request uncertain.
