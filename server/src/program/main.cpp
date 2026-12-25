@@ -222,6 +222,19 @@ int main(int argc, char **argv) {
                                 return program::twitch_setup::Refused::unavailable;
                             return consoles->setup().enter(std::move(session), std::move(request));
                         }};
+                if (bound.configuration.streamelements_channel_id)
+                    deployment->streamelements = {
+                        [&consoles] {
+                            return consoles ? consoles->token_setup().read() : std::nullopt;
+                        },
+                        [&consoles](const auto &session, const auto &request) {
+                            return consoles ? consoles->token_setup().stage(session, request)
+                                            : program::streamelements_setup::Entry::unavailable;
+                        },
+                        [&consoles] {
+                            if (consoles)
+                                consoles->token_setup().stored();
+                        }};
 #endif
                 qInfo("writer profile QP (%s)", program::production_profile.provenance.data());
                 serving = std::make_unique<program::Serving>(std::move(*deployment));
