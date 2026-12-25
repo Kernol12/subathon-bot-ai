@@ -474,6 +474,7 @@ class DesktopLoginTests : public QObject {
             Session s;
             QVERIFY(s.leave());
             s.login.invalidateSession();
+            QCOMPARE(s.peer.signOutsCancelled, 1);
             QVERIFY(s.peer.signOutLate);
             const auto late = [&, old = s.peer.signOutLate] { old(s.peer.signOutReply(status)); };
             late();
@@ -508,6 +509,7 @@ class DesktopLoginTests : public QObject {
             if (round == 2)
                 desktop.reset();
             QVERIFY(!desktop || desktop->connectToServer("http://127.0.0.1"));
+            QCOMPARE(server.signOutsCancelled, round);
             QVERIFY(server.signOutLate);
             std::exchange(server.signOutLate, {})(server.signOutReply(200));
             QVERIFY(!desktop || desktop->login()->labelId().isEmpty());
