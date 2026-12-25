@@ -13,6 +13,7 @@ Window {
     property var guidedSetup: null
     property var providerStatus: null
     property var overlayLinks: null
+    property var twitchSetup: null
     property var elementsSetup: null
     property var timerView: desktop ? desktop.timerView : null
     property var ownerSetup: desktop ? desktop.ownerSetup : null
@@ -100,8 +101,8 @@ Window {
 
     // Positions everything now; a Column otherwise waits for the next frame.
     function arrange() {
-        for (const part of [access, setup, setupCard, timer, milestones, milestoneCard, elements, elementsCard,
-                            services, servicesCard, providers, providerCard, links, linkCard, panels])
+        for (const part of [access, setup, setupCard, timer, milestones, milestoneCard, twitch, twitchCard,
+                            elements, elementsCard, services, servicesCard, providers, providerCard, links, linkCard, panels])
             part.forceLayout()
     }
 
@@ -433,6 +434,20 @@ Window {
                     width: parent.width
                     track: tones.track
                     model: window.milestoneView
+                }
+            }
+            OrbitCard {
+                id: twitchCard
+                visible: window.page === "connections" && twitch.offered
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                side: 24
+                rim: 28
+                TwitchSetupView {
+                    id: twitch
+                    width: parent.width
+                    model: window.twitchSetup
+                    onAbandoned: Qt.callLater(window.passFocus)
                 }
             }
             OrbitCard {

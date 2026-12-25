@@ -237,6 +237,14 @@ TestCase {
         compare(orbit.linkTraces(token), [])
     }
 
+    // #1698: so does the end of the program, which takes the window down with the form open.
+    function test_E03_teardown() {
+        enter("none 7")
+        type()
+        win = null
+        compare(orbit.closeFilled(["elementsToken"]), [])
+    }
+
     // E04. A refusal because of an old sign-in: both texts, an empty field and one request.
     function test_E04_tooOld() {
         enter("stored 7")

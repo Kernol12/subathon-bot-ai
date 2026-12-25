@@ -4,10 +4,12 @@
 #include "../../desktop/src/elements_setup_http.hpp"
 #include "../../desktop/src/overlay_links_http.hpp"
 #include "../../desktop/src/sign_out_http.hpp"
+#include "../../desktop/src/twitch_setup_http.hpp"
 #include "desktop_client_fake_server.hpp"
 #include "desktop_elements_fixture.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
+#include "desktop_twitch_setup_fixture.hpp"
 #include "subathon/desktop/desktop_application.hpp"
 #include "subathon/desktop/http_transport.hpp"
 #include "subathon/desktop/owner_setup_model.hpp"
@@ -191,6 +193,70 @@ struct ElementsProgram {
         request.fields.insert("content-type", "application/json"); // the rest as for a POST
         return protectedEnvelope(request, "GET /api/v1/providers/streamelements/setup HTTP/1.1",
                                  peer.serverPort());
+    }
+};
+
+// #1698: the same for the Twitch application, with the peer, the connection and the login of above.
+struct TwitchProgram : ElementsProgram {
+    static constexpr auto kRead = "GET /api/v1/providers/twitch/setup HTTP/1.1";
+    static constexpr auto kEnter = "POST /api/v1/providers/twitch/application HTTP/1.1";
+    std::unique_ptr<TwitchSetupTransport> http;
+    TwitchSetupModel model{wake, [] {
+                               return std::chrono::duration_cast<std::chrono::milliseconds>(
+                                   std::chrono::steady_clock::now().time_since_epoch());
+                           }};
+
+    // Signs in and waits for the first state.
+    bool start(std::chrono::milliseconds timeout = 5000ms) {
+        peer.beforeAnswer = [this] {
+            const auto &line = peer.requests.last().line;
+            const bool enter = line == kEnter;
+            if (enter && closes)
+                peer.findChildren<QTcpSocket *>().last()->disconnectFromHost();
+            peer.answers.clear();
+            if (!enter || answer)
+                peer.answers << (enter ? *answer
+                                 : line.contains("/negotiate")
+                                     ? negotiatedWith({"api.login.v1", kTwitch})
+                                 : line.contains("/login") ? loginSuccess()
+                                                           : reply(200, twitchSetup(state)));
+        };
+        http = makeTwitchSetupHttp(peer.origin(), timeout);
+        if (!http)
+            return false;
+        model.bind(connection, login, *http);
+        connection.start();
+        login.signIn(QString(8, 'u'), QString(8, 'p'));
+        return QTest::qWaitFor([this] { return model.ready(); }, 2000);
+    }
+    // Sends an application and waits for the messages after it.
+    bool send(const QStringList &messages) {
+        model.enter();
+        model.save(QString(30, 'i'), QString(40, 'x'));
+        return QTest::qWaitFor([&] { return model.messageIds() == messages; }, 5000);
+    }
+    // The request at `index` is an exact read.
+    bool isRead(qsizetype index) const {
+        auto request = peer.requests.value(index);
+        if (!request.body.isEmpty() || request.fields.contains("content-type"))
+            return false;
+        request.fields.insert("content-type", "application/json"); // the rest as for a POST
+        return protectedEnvelope(request, kRead, peer.serverPort());
+    }
+    // The one application sent is the exact request, and the read directly after it too.
+    bool sentOnce() const {
+        QList<qsizetype> sent;
+        for (qsizetype i = 0; i < peer.requests.size(); ++i)
+            if (peer.requests[i].line == kEnter)
+                sent << i;
+        if (sent.size() != 1)
+            return false;
+        const auto &request = peer.requests[sent[0]];
+        return protectedEnvelope(request, kEnter, peer.serverPort()) &&
+               request.body == twitchBody("4096", QByteArray(30, 'i'), QByteArray(40, 'x')) &&
+               request.fields.values("content-length") ==
+                   QByteArrayList{QByteArray::number(request.body.size())} &&
+               isRead(sent[0] + 1);
     }
 };
 
@@ -434,6 +500,54 @@ class DesktopTransportTests : public QObject {
             const auto count = p.peer.requests.size();
             QTRY_VERIFY(p.peer.requests.size() > count); // one more read
             QCOMPARE(p.posts(), 1);
+        }
+    }
+
+    // #1698 W1: the exact requests, a read directly after the answer, and no trace afterwards.
+    void W1_twitchApplication() {
+        TwitchProgram p;
+        p.answer = elementsStored("4097");
+        QVERIFY2(p.start(), "No state of the Twitch setup is read");
+        p.state = "ready 4097 application done";
+        QVERIFY(p.send({"twitch.checked"}));
+        QVERIFY(p.sentOnce());
+        const auto count = p.peer.requests.size();
+        QTRY_VERIFY(p.peer.requests.size() > count);
+        QVERIFY(p.isRead(2) && p.isRead(count));
+        for (const auto &text : {QByteArray(30, 'i'), QByteArray(40, 'x')})
+            for (const auto &request : p.peer.requests)
+                QCOMPARE((request.fields.values().join(' ') + request.body).count(text),
+                         request.line == TwitchProgram::kEnter ? 1 : 0);
+
+        // The program itself reads the state too.
+        p.model.detach();
+        p.peer.requests.clear();
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(p.peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QTRY_COMPARE(p.peer.requests.size(), 3);
+        QVERIFY(p.isRead(2));
+    }
+    void W1_twitchTooOld() {
+        TwitchProgram p;
+        p.answer = elementsFailure(403, "not_authorized", {"X-Subathon-Reauthenticate: 1"});
+        QVERIFY2(p.start(), "No state of the Twitch setup is read");
+        QVERIFY(p.send({"elements.refused", "twitch.again"}));
+        QVERIFY(p.sentOnce());
+    }
+
+    // #1698 W2: without an answer the application is sent once, and only the reads go on.
+    void W2_twitchUnanswered() {
+        for (const bool closes : {true, false}) {
+            TwitchProgram p;
+            p.closes = closes;
+            QVERIFY2(p.start(closes ? 5000ms : 500ms), "No state of the Twitch setup is read");
+            QVERIFY(p.send({"twitch.unsure"}));
+            const auto count = p.peer.requests.size();
+            QTRY_VERIFY(p.peer.requests.size() > count);
+            QCOMPARE(std::ranges::count(p.peer.requests, QByteArray(TwitchProgram::kEnter),
+                                        &Request::line),
+                     1);
         }
     }
 

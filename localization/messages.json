@@ -4023,6 +4023,246 @@
         "en": {"text": "Running"},
         "de": {"text": "Läuft"}
       }
+    },
+    {
+      "id": "twitch.again",
+      "description": "Twitch application card, again.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more."},
+        "de": {"text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie ID und Geheimnis bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."}
+      }
+    },
+    {
+      "id": "twitch.callback",
+      "description": "Twitch application card, callback.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Return address"},
+        "de": {"text": "Rücksprungadresse"}
+      }
+    },
+    {
+      "id": "twitch.callback_missing",
+      "description": "Twitch application card, callback_missing.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Set the return address in the server file first."},
+        "de": {"text": "Tragen Sie zuerst die Rücksprungadresse in die Serverdatei ein."}
+      }
+    },
+    {
+      "id": "twitch.change",
+      "description": "Twitch application card, change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change application"},
+        "de": {"text": "Anwendung ändern"}
+      }
+    },
+    {
+      "id": "twitch.checked",
+      "description": "Twitch application card, checked.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch accepted the client ID and the client secret that you entered. At the time of the check they were stored on the server."},
+        "de": {"text": "Twitch hat die eingegebene Client-ID und das eingegebene Client-Geheimnis angenommen. Zum Zeitpunkt der Prüfung waren sie auf dem Server gespeichert."}
+      }
+    },
+    {
+      "id": "twitch.checking",
+      "description": "Twitch application card, checking.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Checking the application…"},
+        "de": {"text": "Anwendung wird geprüft…"}
+      }
+    },
+    {
+      "id": "twitch.conflict",
+      "description": "Twitch application card, conflict.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This entry was not saved. The server state may have changed. Check it and try again if needed."},
+        "de": {"text": "Diese Eingabe wurde nicht gespeichert. Der Serverstand kann sich geändert haben. Prüfen Sie ihn und wiederholen Sie die Eingabe bei Bedarf."}
+      }
+    },
+    {
+      "id": "twitch.enter",
+      "description": "Twitch application card, enter.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter application"},
+        "de": {"text": "Anwendung eingeben"}
+      }
+    },
+    {
+      "id": "twitch.hint",
+      "description": "Twitch application card, hint.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "In the Twitch developer console, register a confidential application with this exact return address. Enter its ID and secret here."},
+        "de": {"text": "Registrieren Sie in der Twitch-Entwicklerkonsole eine vertrauliche Anwendung mit genau dieser Rücksprungadresse. Geben Sie hier ID und Geheimnis ein."}
+      }
+    },
+    {
+      "id": "twitch.id",
+      "description": "Twitch application card, id.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Client ID"},
+        "de": {"text": "Client-ID"}
+      }
+    },
+    {
+      "id": "twitch.invalid",
+      "description": "Twitch application card, invalid.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter the client ID and the client secret, each with at most 256 characters. Nothing was sent."},
+        "de": {"text": "Geben Sie Client-ID und Client-Geheimnis ein, jeweils höchstens 256 Zeichen. Es wurde nichts gesendet."}
+      }
+    },
+    {
+      "id": "twitch.none",
+      "description": "Twitch application card, none.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No Twitch application is set up."},
+        "de": {"text": "Es ist keine Twitch-Anwendung eingerichtet."}
+      }
+    },
+    {
+      "id": "twitch.open",
+      "description": "Twitch application card, open.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The state shown does not tell what became of your input. If you are unsure, enter it again."},
+        "de": {"text": "Der angezeigte Stand sagt nicht, was aus Ihrer Eingabe wurde. Geben Sie sie im Zweifel erneut ein."}
+      }
+    },
+    {
+      "id": "twitch.pair",
+      "description": "Twitch application card, pair.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch did not confirm the client ID and the client secret. Check both and enter them again."},
+        "de": {"text": "Twitch hat Client-ID und Client-Geheimnis nicht bestätigt. Prüfen Sie beide und geben Sie sie erneut ein."}
+      }
+    },
+    {
+      "id": "twitch.protocol",
+      "description": "Twitch application card, protocol.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server sent an invalid Twitch status."},
+        "de": {"text": "Der Server hat einen ungültigen Twitch-Stand gesendet."}
+      }
+    },
+    {
+      "id": "twitch.ready",
+      "description": "Twitch application card, ready.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A Twitch application is set up. Its status alone does not tell you whether the channel is linked."},
+        "de": {"text": "Eine Twitch-Anwendung ist eingerichtet. Ob der Kanal verknüpft ist, ist damit nicht gesagt."}
+      }
+    },
+    {
+      "id": "twitch.secret",
+      "description": "Twitch application card, secret.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Client secret"},
+        "de": {"text": "Client-Geheimnis"}
+      }
+    },
+    {
+      "id": "twitch.store",
+      "description": "Twitch application card, store.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "It is not certain whether the entry was stored. Check the state. If you are unsure, enter it again."},
+        "de": {"text": "Es ist nicht sicher, ob die Eingabe gespeichert wurde. Prüfen Sie den Stand. Geben Sie sie im Zweifel erneut ein."}
+      }
+    },
+    {
+      "id": "twitch.transport",
+      "description": "Twitch application card, transport.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server got no usable connection to Twitch. Try again later."},
+        "de": {"text": "Der Server hat keine brauchbare Verbindung zu Twitch bekommen. Versuchen Sie es später erneut."}
+      }
+    },
+    {
+      "id": "twitch.unavailable",
+      "description": "Twitch application card, unavailable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch setup status is unavailable."},
+        "de": {"text": "Der Stand der Twitch-Einrichtung ist nicht verfügbar."}
+      }
+    },
+    {
+      "id": "twitch.unknown",
+      "description": "Twitch application card, unknown.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The application status is unknown."},
+        "de": {"text": "Der Stand der Anwendung ist unbekannt."}
+      }
+    },
+    {
+      "id": "twitch.unreadable",
+      "description": "Twitch application card, unreadable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server cannot read the stored credentials. Ask the administrator."},
+        "de": {"text": "Der Server kann die gespeicherten Zugangsdaten nicht lesen. Fragen Sie den Administrator."}
+      }
+    },
+    {
+      "id": "twitch.unsure",
+      "description": "Twitch application card, unsure.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again."},
+        "de": {"text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob sie angenommen wurde. Bleibt diese Meldung stehen, geben Sie sie erneut ein."}
+      }
+    },
+    {
+      "id": "twitch.warning",
+      "description": "Twitch application card, warning.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If you change the ID or the secret, the channel and the bot must be linked again."},
+        "de": {"text": "Wenn Sie die ID oder das Geheimnis ändern, müssen Kanal und Bot neu verknüpft werden."}
+      }
     }
   ]
 }

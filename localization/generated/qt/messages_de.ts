@@ -2018,5 +2018,125 @@
       <extracomment>The main countdown is running.</extracomment>
       <translation>Läuft</translation>
     </message>
+    <message id="twitch.again">
+      <source>For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more.</source>
+      <extracomment>Twitch application card, again.</extracomment>
+      <translation>Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie ID und Geheimnis bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut.</translation>
+    </message>
+    <message id="twitch.callback">
+      <source>Return address</source>
+      <extracomment>Twitch application card, callback.</extracomment>
+      <translation>Rücksprungadresse</translation>
+    </message>
+    <message id="twitch.callback_missing">
+      <source>Set the return address in the server file first.</source>
+      <extracomment>Twitch application card, callback_missing.</extracomment>
+      <translation>Tragen Sie zuerst die Rücksprungadresse in die Serverdatei ein.</translation>
+    </message>
+    <message id="twitch.change">
+      <source>Change application</source>
+      <extracomment>Twitch application card, change.</extracomment>
+      <translation>Anwendung ändern</translation>
+    </message>
+    <message id="twitch.checked">
+      <source>Twitch accepted the client ID and the client secret that you entered. At the time of the check they were stored on the server.</source>
+      <extracomment>Twitch application card, checked.</extracomment>
+      <translation>Twitch hat die eingegebene Client-ID und das eingegebene Client-Geheimnis angenommen. Zum Zeitpunkt der Prüfung waren sie auf dem Server gespeichert.</translation>
+    </message>
+    <message id="twitch.checking">
+      <source>Checking the application…</source>
+      <extracomment>Twitch application card, checking.</extracomment>
+      <translation>Anwendung wird geprüft…</translation>
+    </message>
+    <message id="twitch.conflict">
+      <source>This entry was not saved. The server state may have changed. Check it and try again if needed.</source>
+      <extracomment>Twitch application card, conflict.</extracomment>
+      <translation>Diese Eingabe wurde nicht gespeichert. Der Serverstand kann sich geändert haben. Prüfen Sie ihn und wiederholen Sie die Eingabe bei Bedarf.</translation>
+    </message>
+    <message id="twitch.enter">
+      <source>Enter application</source>
+      <extracomment>Twitch application card, enter.</extracomment>
+      <translation>Anwendung eingeben</translation>
+    </message>
+    <message id="twitch.hint">
+      <source>In the Twitch developer console, register a confidential application with this exact return address. Enter its ID and secret here.</source>
+      <extracomment>Twitch application card, hint.</extracomment>
+      <translation>Registrieren Sie in der Twitch-Entwicklerkonsole eine vertrauliche Anwendung mit genau dieser Rücksprungadresse. Geben Sie hier ID und Geheimnis ein.</translation>
+    </message>
+    <message id="twitch.id">
+      <source>Client ID</source>
+      <extracomment>Twitch application card, id.</extracomment>
+      <translation>Client-ID</translation>
+    </message>
+    <message id="twitch.invalid">
+      <source>Enter the client ID and the client secret, each with at most 256 characters. Nothing was sent.</source>
+      <extracomment>Twitch application card, invalid.</extracomment>
+      <translation>Geben Sie Client-ID und Client-Geheimnis ein, jeweils höchstens 256 Zeichen. Es wurde nichts gesendet.</translation>
+    </message>
+    <message id="twitch.none">
+      <source>No Twitch application is set up.</source>
+      <extracomment>Twitch application card, none.</extracomment>
+      <translation>Es ist keine Twitch-Anwendung eingerichtet.</translation>
+    </message>
+    <message id="twitch.open">
+      <source>The state shown does not tell what became of your input. If you are unsure, enter it again.</source>
+      <extracomment>Twitch application card, open.</extracomment>
+      <translation>Der angezeigte Stand sagt nicht, was aus Ihrer Eingabe wurde. Geben Sie sie im Zweifel erneut ein.</translation>
+    </message>
+    <message id="twitch.pair">
+      <source>Twitch did not confirm the client ID and the client secret. Check both and enter them again.</source>
+      <extracomment>Twitch application card, pair.</extracomment>
+      <translation>Twitch hat Client-ID und Client-Geheimnis nicht bestätigt. Prüfen Sie beide und geben Sie sie erneut ein.</translation>
+    </message>
+    <message id="twitch.protocol">
+      <source>The server sent an invalid Twitch status.</source>
+      <extracomment>Twitch application card, protocol.</extracomment>
+      <translation>Der Server hat einen ungültigen Twitch-Stand gesendet.</translation>
+    </message>
+    <message id="twitch.ready">
+      <source>A Twitch application is set up. Its status alone does not tell you whether the channel is linked.</source>
+      <extracomment>Twitch application card, ready.</extracomment>
+      <translation>Eine Twitch-Anwendung ist eingerichtet. Ob der Kanal verknüpft ist, ist damit nicht gesagt.</translation>
+    </message>
+    <message id="twitch.secret">
+      <source>Client secret</source>
+      <extracomment>Twitch application card, secret.</extracomment>
+      <translation>Client-Geheimnis</translation>
+    </message>
+    <message id="twitch.store">
+      <source>It is not certain whether the entry was stored. Check the state. If you are unsure, enter it again.</source>
+      <extracomment>Twitch application card, store.</extracomment>
+      <translation>Es ist nicht sicher, ob die Eingabe gespeichert wurde. Prüfen Sie den Stand. Geben Sie sie im Zweifel erneut ein.</translation>
+    </message>
+    <message id="twitch.transport">
+      <source>The server got no usable connection to Twitch. Try again later.</source>
+      <extracomment>Twitch application card, transport.</extracomment>
+      <translation>Der Server hat keine brauchbare Verbindung zu Twitch bekommen. Versuchen Sie es später erneut.</translation>
+    </message>
+    <message id="twitch.unavailable">
+      <source>Twitch setup status is unavailable.</source>
+      <extracomment>Twitch application card, unavailable.</extracomment>
+      <translation>Der Stand der Twitch-Einrichtung ist nicht verfügbar.</translation>
+    </message>
+    <message id="twitch.unknown">
+      <source>The application status is unknown.</source>
+      <extracomment>Twitch application card, unknown.</extracomment>
+      <translation>Der Stand der Anwendung ist unbekannt.</translation>
+    </message>
+    <message id="twitch.unreadable">
+      <source>The server cannot read the stored credentials. Ask the administrator.</source>
+      <extracomment>Twitch application card, unreadable.</extracomment>
+      <translation>Der Server kann die gespeicherten Zugangsdaten nicht lesen. Fragen Sie den Administrator.</translation>
+    </message>
+    <message id="twitch.unsure">
+      <source>The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again.</source>
+      <extracomment>Twitch application card, unsure.</extracomment>
+      <translation>Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob sie angenommen wurde. Bleibt diese Meldung stehen, geben Sie sie erneut ein.</translation>
+    </message>
+    <message id="twitch.warning">
+      <source>If you change the ID or the secret, the channel and the bot must be linked again.</source>
+      <extracomment>Twitch application card, warning.</extracomment>
+      <translation>Wenn Sie die ID oder das Geheimnis ändern, müssen Kanal und Bot neu verknüpft werden.</translation>
+    </message>
   </context>
 </TS>

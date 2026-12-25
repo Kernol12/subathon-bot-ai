@@ -198,9 +198,9 @@ void ElementsSetupModel::settle(const HttpReply &reply) {
         }
     } else if (reply.status == 409) {
         messages_ = {"elements.elsewhere"};
-    } else if (elements_setup::refused(reply)) {
+    } else if (http_json::requestRefused(reply)) {
         messages_ = {"elements.refused"};
-    } else if (elements_setup::stored(reply, sent)) {
+    } else if (http_json::nextRevision(reply, sent)) {
         messages_ = {"elements.saved"};
         revision_ = sent + 1;
     } else {

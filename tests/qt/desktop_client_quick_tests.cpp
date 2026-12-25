@@ -10,6 +10,7 @@
 #include "desktop_provider_fixture.hpp"
 #include "desktop_sign_out_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
+#include "desktop_twitch_setup_fixture.hpp"
 #include <QAccessible>
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -171,6 +172,7 @@ class MilestoneScenario : public QObject {
                     test::OverlayPeer,
                     test::SignOutPeer,
                     test::ElementsPeer,
+                    test::TwitchPeer,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
@@ -416,7 +418,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1653/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1698/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -427,7 +429,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1653/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1698/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -600,6 +602,51 @@ class OrbitScenario final : public MilestoneScenario {
                              : "malformed");
         }
         return sent;
+    }
+    // #1698: the Twitch application. Reads and commands are answered as twitchReply says.
+    Q_INVOKABLE bool twitchPending() const { return shell->server.twitch.elementOpen(false); }
+    Q_INVOKABLE bool twitchRead(const QString &answer) {
+        return twitchPending() && shell->server.twitch.elementAnswer(test::twitchReply(answer));
+    }
+    // One read that also has a login, an attempt with its address and this return address.
+    Q_INVOKABLE bool twitchReadLinked(const QString &callback) {
+        auto body = QJsonDocument::fromJson(test::example("twitch-setup-waiting.json")).object();
+        const auto linked = test::example("twitch-setup-linked.json");
+        body["link"] = QJsonDocument::fromJson(linked)["link"];
+        body["callback_address"] = callback;
+        return twitchPending() &&
+               shell->server.twitch.elementAnswer(test::reply(200, QJsonDocument(body).toJson()));
+    }
+    Q_INVOKABLE bool twitchAnswer(const QString &answer) {
+        return shell->server.twitch.elementOpen(true) &&
+               shell->server.twitch.elementAnswer(test::twitchReply(answer));
+    }
+    // The revision of every request that sent exactly this pair, without printing another.
+    Q_INVOKABLE QStringList twitchSent(const QString &id, const QString &secret) const {
+        QStringList sent;
+        for (const auto &body : shell->server.twitch.elementCalls) {
+            const auto revision = QJsonDocument::fromJson(body)["expected_revision"].toString();
+            if (!body.isEmpty())
+                sent << (body == test::twitchBody(revision.toLatin1(), id.toLatin1(),
+                                                  secret.toLatin1())
+                             ? revision
+                             : "malformed");
+        }
+        return sent;
+    }
+    // Takes the window down, as the end of the program does, and names every one of these filled
+    // inputs that kept its text.
+    Q_INVOKABLE QStringList closeFilled(const QStringList &inputs) {
+        kept_.clear();
+        for (const auto &name : inputs) {
+            auto *input = window()->findChild<QQuickItem *>(name);
+            if (!input || input->property("text").toString().isEmpty())
+                return {"not filled: " + name};
+            kept_ << name;
+            connect(input, SIGNAL(textChanged()), this, SLOT(noteText()));
+        }
+        close();
+        return kept_;
     }
     // #1664: signing out; the statuses are those of SignOutPeer.
     Q_INVOKABLE int signOuts() const { return shell->server.signOuts; }
@@ -809,6 +856,13 @@ class OrbitScenario final : public MilestoneScenario {
             inspect(child, image, found, drawn);
     }
 
+    Q_SLOT void noteText() {
+        kept_.removeAll(sender()->objectName());
+        if (!sender()->property("text").toString().isEmpty())
+            kept_ << sender()->objectName();
+    }
+
+    QStringList kept_;
     QString postName_;
     QString postStatus_;
     QString postProblems_;

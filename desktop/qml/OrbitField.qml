@@ -29,6 +29,8 @@ Column {
     FontMetrics { id: inputFont; font: input.font }
     FontMetrics { id: buttonFont; font: toggle.font }
 
+    // The end of the program destroys the window without closing a form in it.
+    Component.onDestruction: wipe()
     // Two assignments: the second always drops the undo history, even of an emptied field.
     function wipe() {
         revealed = false

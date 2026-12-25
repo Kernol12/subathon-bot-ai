@@ -2826,6 +2826,174 @@
       "forms": {
         "text": "Läuft"
       }
+    },
+    "twitch.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie ID und Geheimnis bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."
+      }
+    },
+    "twitch.callback": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Rücksprungadresse"
+      }
+    },
+    "twitch.callback_missing": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Tragen Sie zuerst die Rücksprungadresse in die Serverdatei ein."
+      }
+    },
+    "twitch.change": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anwendung ändern"
+      }
+    },
+    "twitch.checked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch hat die eingegebene Client-ID und das eingegebene Client-Geheimnis angenommen. Zum Zeitpunkt der Prüfung waren sie auf dem Server gespeichert."
+      }
+    },
+    "twitch.checking": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anwendung wird geprüft…"
+      }
+    },
+    "twitch.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Eingabe wurde nicht gespeichert. Der Serverstand kann sich geändert haben. Prüfen Sie ihn und wiederholen Sie die Eingabe bei Bedarf."
+      }
+    },
+    "twitch.enter": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anwendung eingeben"
+      }
+    },
+    "twitch.hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Registrieren Sie in der Twitch-Entwicklerkonsole eine vertrauliche Anwendung mit genau dieser Rücksprungadresse. Geben Sie hier ID und Geheimnis ein."
+      }
+    },
+    "twitch.id": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Client-ID"
+      }
+    },
+    "twitch.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie Client-ID und Client-Geheimnis ein, jeweils höchstens 256 Zeichen. Es wurde nichts gesendet."
+      }
+    },
+    "twitch.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es ist keine Twitch-Anwendung eingerichtet."
+      }
+    },
+    "twitch.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der angezeigte Stand sagt nicht, was aus Ihrer Eingabe wurde. Geben Sie sie im Zweifel erneut ein."
+      }
+    },
+    "twitch.pair": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch hat Client-ID und Client-Geheimnis nicht bestätigt. Prüfen Sie beide und geben Sie sie erneut ein."
+      }
+    },
+    "twitch.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat einen ungültigen Twitch-Stand gesendet."
+      }
+    },
+    "twitch.ready": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eine Twitch-Anwendung ist eingerichtet. Ob der Kanal verknüpft ist, ist damit nicht gesagt."
+      }
+    },
+    "twitch.secret": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Client-Geheimnis"
+      }
+    },
+    "twitch.store": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es ist nicht sicher, ob die Eingabe gespeichert wurde. Prüfen Sie den Stand. Geben Sie sie im Zweifel erneut ein."
+      }
+    },
+    "twitch.transport": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat keine brauchbare Verbindung zu Twitch bekommen. Versuchen Sie es später erneut."
+      }
+    },
+    "twitch.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Stand der Twitch-Einrichtung ist nicht verfügbar."
+      }
+    },
+    "twitch.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Stand der Anwendung ist unbekannt."
+      }
+    },
+    "twitch.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server kann die gespeicherten Zugangsdaten nicht lesen. Fragen Sie den Administrator."
+      }
+    },
+    "twitch.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob sie angenommen wurde. Bleibt diese Meldung stehen, geben Sie sie erneut ein."
+      }
+    },
+    "twitch.warning": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wenn Sie die ID oder das Geheimnis ändern, müssen Kanal und Bot neu verknüpft werden."
+      }
     }
   }
 }
