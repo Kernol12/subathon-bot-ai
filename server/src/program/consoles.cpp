@@ -657,6 +657,10 @@ provider::Snapshot ProviderConsoles::providers() const {
     if (s.stopping || s.report.state != IntakeState::admitted)
         return {};
     auto current = s.snapshot;
+    // A refused write found the record unreadable. The connection with the old token goes on, so
+    // only the link is unknown and publishDrivers still follows it.
+    if (s.tokenSetup.token == streamelements_setup::Token::unreadable)
+        current.token.reset();
     if (s.published != s.generation.load()) {
         current.grant = {};
         current.twitch = {};

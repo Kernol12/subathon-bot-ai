@@ -54,8 +54,9 @@ that fails decides, and nothing is stored.
 
 The 200 body is `{"revision":"<new>"}`. It comes only after the acknowledged commit and means
 that the token is **stored**. It does not say that StreamElements accepts it. The server then
-ends the connection with the old token and connects with the new one. The same token with the
-current revision is stored again and does the same.
+ends the connection with the old token. It connects with the new one only when the new record
+has loaded and intake is running. The same token with the current revision is stored again and
+does the same.
 
 A stored record that cannot be opened is not written over and not removed
 ([credential storage](server-credential-storage-v1.md)). A record of another key also counts
@@ -76,8 +77,13 @@ This family is an exception to [HTTP API v1](http-api-v1.md) §5: a request carr
 `expected_revision` but no `operation_id`, and no receipt is kept. A 503 carries only
 `unavailable` and does not prove that nothing was stored, because the pin can change after
 the commit. After a 503 or no answer the client reads the state. It shows what is true now,
-not whose command it was. Repeating a command that was staged gives 409, so it never writes a
-second time or over a newer token. If the command never ran, the repeat runs.
+not whose command it was. This read can answer 503 too, for example after an unknown commit.
+Then the outcome stays open, and the client reads again when the server is available. It never
+sends the token again by itself with a newly read revision.
+
+While the server is available and the caller is still permitted, repeating a command that was
+staged gives 409, so it never writes a second time or over a newer token. If the command never
+ran, the repeat runs.
 
 ## 4. State read
 

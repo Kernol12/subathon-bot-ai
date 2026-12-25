@@ -397,8 +397,14 @@ void TimerDispatcher::enter_token(ah::CommandHandle handle, protected_route::Com
 void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     if (view.route != ah::RouteId::protected_route || !program || !file || !clock || !session_clock)
         return;
-    // First the routes with a secret: each `handles` below copies the body and does not wipe it.
+    // One decoding chooses the route. A POST that it cannot read (allocation) ends here, because
+    // each `handles` below would decode it again and does not wipe its copy of the body.
     auto input = protected_post::decode_input(view.bytes);
+    auto get = input ? std::nullopt : protected_route::decode_command(view.bytes);
+    if (!input && !get)
+        return (void)handle.finish(ah::OwnedReply{
+            protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
+    // First the routes with a secret, for the same reason.
     const bool token = input && input->command.route == token_enter_index;
     if (token || (input && twitch_command(input->command.route))) {
         const auto wipe =
@@ -445,7 +451,7 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
                                                                          : tl::Route::manual_pause);
             body = std::move(input->body);
         }
-    } else if (auto get = protected_route::decode_command(view.bytes)) {
+    } else {
         if (get->route == progress_index || get->route == setup_index ||
             get->route == provider_index || get->route == twitch_state_index ||
             get->route == token_state_index)
