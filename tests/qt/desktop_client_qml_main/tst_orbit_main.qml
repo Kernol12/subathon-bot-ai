@@ -283,7 +283,8 @@ TestCase {
         fuzzyCompare(panel.x + panel.right, own.x + own.right, 1, win.width + ": the dial in the middle of its card")
         for (const part of [beside].concat(labels(beside)))
             verify(at(part).x >= own.right, win.width + ": beside the dial's card")
-        layPage("Milestones", "milestonePanel")
+        layPage("Milestones", "milestonePage")
+        twoCards()
         layPage("Connections", "connectionSummary", "providerPanel")
         layPage("Server", "message", "guidedSetup")
         const address = labels(win.contentItem).find(label => label.text === origin)
@@ -293,7 +294,7 @@ TestCase {
     function layPage(page, ...names) {
         go(page)
         const parts = names.map(shown)
-        for (const box of parts.map(part => at(page === "Timer" ? part : card(part)))) {
+        for (const box of parts.map(part => at(part.objectName.endsWith("Page") || page === "Timer" ? part : card(part)))) {
             verify(box.right - box.x <= 942, win.width + ": at most 941")
             fuzzyCompare(box.x + box.right, 224 + win.width, 3, win.width + ": centred")
         }
@@ -1423,5 +1424,191 @@ TestCase {
             picture("fit-long-" + name)
         }
         compare(words.filter(text => !whole.has(text)), [], "every text drawn whole")
+    }
+
+    // S. #1667: beside the milestone card stands every target of the read. The marks come only from the
+    // server's count. The expected words are written by hand from the examples table.
+    function listed() { return texts(shown("milestoneList")) }
+    function noList() { return hidden("milestoneList") && !texts(shown("milestonePage")).some(text => /\d/.test(text)) }
+    // What the list says of the targets 1000 to 64000 when the first `reached` are reached.
+    function sixtyFour(reached) {
+        const all = ["Targets"]
+        for (let i = 0; i < 64; ++i)
+            all.push(i < reached ? "Reached" : i > reached ? "Later" : "Next", (i + 1) + "000")
+        return all
+    }
+    // From the choice of the language, the last stop of the menu, into the list.
+    function tabIn(expected) {
+        shown(expected)
+        item("languageChoice").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Tab)
+        settle()
+        compare(win.activeFocusItem.objectName, expected)
+    }
+    // The list at the left edge of the page, today's card at the right one, and 12 between them.
+    function twoCards() {
+        const page = at(shown("milestonePage")), left = at(card(shown("milestoneList"))), right = at(card(shown("milestonePanel")))
+        compare([left.x, left.right - left.x, right.x - left.right, right.right, right.y], [page.x, 280, 12, page.right, left.y],
+                win.width + ": two cards, tops level")
+        return page
+    }
+
+    function test_S1_states_data() {
+        const next = {en: ["Targets", "Reached", "1000", "Next", "2000"], de: ["Ziele", "Erreicht", "1000", "Als Nächstes", "2000"]}
+        return [
+            {tag: "before-first", progress: 1, en: ["Targets", "Next", "1000", "Later", "2000"], de: ["Ziele", "Als Nächstes", "1000", "Später", "2000"]},
+            {tag: "between", progress: 2, en: next.en, de: next.de},
+            {tag: "all-reached", progress: 3, en: ["Targets", "Reached", "1000", "Reached", "2000"], de: ["Ziele", "Erreicht", "1000", "Erreicht", "2000"]},
+            {tag: "deficit", progress: 4, en: next.en, de: next.de},
+            {tag: "none", progress: 5}, {tag: "open", progress: null}, {tag: "denied", progress: 403},
+            {tag: "invalid", progress: 400}, {tag: "unavailable", progress: 503}
+        ]
+    }
+
+    function test_S1_states(row) {
+        enter({page: "Milestones", progress: row.progress})
+        const page = at(shown("milestonePage")), own = at(card(shown("milestonePanel")))
+        for (const language of ["en", "de"]) {
+            choose(language, false)
+            if (row.en)
+                compare(listed(), row[language])
+            else
+                verify(hidden("milestoneList"), "no list")
+        }
+        if (!row.en)
+            compare([own.x, own.right - own.x], [page.x, 676], "the whole width")
+        frame("list-" + row.tag, null)
+        go("Timer")
+        verify(hidden("milestoneList"), "only on Milestones")
+    }
+
+    function test_S2_all_data() { return [0, 1, 40, 64].map(reached => ({tag: reached + " reached", reached})) }
+
+    function test_S2_all(row) {
+        enter({page: "Milestones", progress: 100 + row.reached})
+        compare(listed(), sixtyFour(row.reached))
+    }
+
+    function test_S3_names_data() {
+        return [{tag: "en", list: "Targets", lines: ["Reached: 1000", "Next: 2000"]},
+                {tag: "de", list: "Ziele", lines: ["Erreicht: 1000", "Als Nächstes: 2000"]}]
+    }
+
+    function test_S3_names(row) {
+        enter({page: "Milestones", language: row.tag})
+        const list = shown("milestoneList"), lines = [0, 1].map(i => shown("milestoneTarget" + i))
+        compare([orbit.roleOf(list), orbit.nameOf(list)], [Accessible.List, row.list])
+        compare(lines.map(line => orbit.roleOf(line)), [Accessible.ListItem, Accessible.ListItem])
+        compare(lines.map(line => orbit.nameOf(line)), row.lines)
+        for (const line of lines)
+            compare(labels(line).map(label => label.Accessible.ignored), [true, true], "not read twice")
+    }
+
+    function test_S4_keys() {
+        enter({page: "Milestones", progress: 140})
+        tabIn("milestoneTarget40")
+        for (const [key, name] of [[0, "milestoneTarget40"], [Qt.Key_Down, "milestoneTarget41"], [Qt.Key_End, "milestoneTarget63"],
+                [Qt.Key_Down, "milestoneTarget63"], [Qt.Key_Home, "milestoneTarget0"], [Qt.Key_Up, "milestoneTarget0"],
+                [Qt.Key_Tab, "menuTimer"], [Qt.Key_Backtab, "milestoneTarget0"]]) {
+            if (key)
+                keyClick(key, key === Qt.Key_Backtab ? Qt.ShiftModifier : Qt.NoModifier)
+            settle()
+            compare(win.activeFocusItem.objectName, name)
+            inWindow(win.activeFocusItem, "after the key")
+            verify(marked(win.activeFocusItem), "focus mark: " + name)
+            if (key === Qt.Key_Down && name === "milestoneTarget41")
+                frame("list-focus", null)
+        }
+    }
+
+    // S5. A new read of as many targets changes words only: the line, its focus and the place stay.
+    function test_S5_read_data() {
+        return [{tag: "one more", from: 140, to: 141, line: 50, first: 40, before: ["Next", "Later"], after: ["Reached", "Next"]},
+                {tag: "one less", from: 141, to: 140, line: 50, first: 40, before: ["Reached", "Next"], after: ["Next", "Later"]},
+                {tag: "deficit", from: 2, to: 4, line: 0, first: 0, before: ["Reached", "Next"], after: ["Reached", "Next"]}]
+    }
+
+    function test_S5_read(row) {
+        enter({page: "Milestones", progress: row.from})
+        const line = shown("milestoneTarget" + row.line), deficit = () => texts(item("milestonePanel")).includes("Deficit")
+        const marks = () => [0, 1].map(i => texts(item("milestoneTarget" + (row.first + i)))[0])
+        tabIn("milestoneTarget" + (row.from === 2 ? 1 : row.from - 100))
+        keyClick(Qt.Key_Home)
+        for (let i = 0; i < row.line; ++i)
+            keyClick(Qt.Key_Down)
+        settle()
+        const place = view().contentY
+        verify(win.activeFocusItem === line && (place > 0) === (row.line > 0))
+        compare([marks(), deficit()], [row.before, false])
+        tell({progress: row.to})
+        compare([marks(), deficit()], [row.after, row.to === 4])
+        verify(win.activeFocusItem === line, "the same line has the focus")
+        compare(view().contentY, place)
+    }
+
+    // S6. The lines go with the values, at once or after three seconds, and hand on the focus.
+    function test_S6_gone_data() {
+        return [{tag: "denied", progress: 403, to: "menuMilestones"}, {tag: "unavailable", progress: 503, to: "menuMilestones"},
+                {tag: "lost", to: "menuMilestones"}, {tag: "session over", over: true, to: "username"}]
+    }
+
+    function test_S6_gone(row) {
+        enter({page: "Milestones", progress: 140})
+        tabIn("milestoneTarget40")
+        if (row.progress) {
+            tell({progress: row.progress})
+            verify(noList(), "at once")
+        } else if (row.over) {
+            orbit.expireSession()
+            settle()
+            verify(hidden("milestoneList", "milestonePage"))
+        } else {
+            orbit.loseServer()
+            settle()
+            compare(listed(), sixtyFour(40), "the last values")
+            verify(!texts(item("milestonePage")).includes("Disconnected") && texts().includes("Disconnected"), "said at the top")
+            tryVerify(noList, 5000, "no old value")
+            frame("list-lost", null)
+        }
+        tryVerify(() => shown(row.to).activeFocus, 5000, "focus on " + row.to)
+        if (row.tag !== "lost")
+            return
+        now = {setup: null, progress: null, services: null}
+        orbit.serve(everything)
+        orbit.nextAttempt()
+        settle()
+        verify(noList(), "nothing before the first answer")
+        tell({progress: 141})
+        compare(listed(), sixtyFour(41), "only the new values")
+    }
+
+    // S7. The page at its smallest and at its full width, first with two targets and then with the longest list.
+    function test_S7_fit_data() { return test_O7_fit_data() }
+
+    function test_S7_fit(row) {
+        const picture = name => frame(name, null, row.language, row.darkTheme)
+        enter({width: row.width, height: row.height, language: row.language, darkTheme: row.darkTheme, page: "Milestones"})
+        const fitting = () => {
+            const page = twoCards()
+            compare(page.right - page.x, row.page)
+            fuzzyCompare(page.x + page.right, 224 + win.width, 1, "centred")
+            for (const label of labels(item("milestonePage"))) {
+                const text = at(label), edge = at(card(label))
+                verify(text.x > edge.x && text.right < edge.right, "sideways: " + label.text)
+            }
+        }
+        fitting()
+        compare(view().contentY, 0, "nothing scrolled")
+        for (const name of ["milestoneList", "milestonePanel"])
+            inWindow(card(item(name)), "first view")
+        picture("list-short")
+        tell({progress: 165})
+        fitting()
+        verify(listed().some(text => /^-9223372036854\D775808$/.test(text)), "the longest number")
+        readAll("Milestones")
+        view().contentY = 0
+        picture("list-long-top")
+        scrollTo(item("milestoneTarget32"), 100)
+        picture("list-long-next")
     }
 }
