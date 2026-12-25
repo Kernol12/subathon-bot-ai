@@ -667,6 +667,21 @@
       <extracomment>Waiting for the first milestone progress observation.</extracomment>
       <translation>Loading progress…</translation>
     </message>
+    <message id="milestone.mark.later">
+      <source>Later</source>
+      <extracomment>Word beside a target in the list of all milestones: after the next one.</extracomment>
+      <translation>Later</translation>
+    </message>
+    <message id="milestone.mark.next">
+      <source>Next</source>
+      <extracomment>Word beside a target in the list of all milestones: the next one.</extracomment>
+      <translation>Next</translation>
+    </message>
+    <message id="milestone.mark.reached">
+      <source>Reached</source>
+      <extracomment>Word beside a target in the list of all milestones: the server counts it as reached.</extracomment>
+      <translation>Reached</translation>
+    </message>
     <message id="milestone.next">
       <source>Next target</source>
       <extracomment>Threshold of the next milestone.</extracomment>

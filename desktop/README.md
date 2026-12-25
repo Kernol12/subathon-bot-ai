@@ -42,7 +42,8 @@ interval. A nonpositive first target, an empty track or a completed track has no
 A slow or interrupted read leaves the last good sample visible for up to three
 seconds from receipt. Denial or an invalid response clears it immediately. A 401
 ends the shared session if the request belongs to the present one. Editing and
-actions remain unavailable.
+actions remain unavailable. At the left stands every target of the read (#1667), marked as reached,
+next or later by the server's count alone; the list goes with the other values.
 
 The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
 Milestones, Connections, Overlay links and Server; the first, second and fourth only if the server

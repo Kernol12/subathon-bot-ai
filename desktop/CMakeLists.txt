@@ -105,7 +105,7 @@ qt_add_resources(subathon_desktop_client subathon_desktop_catalogs
 # files are aliased to the module root so they see the module's C++ types (Connection).
 foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView ProviderView ProviderSteps
         OverlayLinksView TwitchSetupView ElementsView PasswordQuestion SideMenu
-        NextMilestone MilestoneBar ServiceLines OrbitButton OrbitCard OrbitDial OrbitField OrbitGlow OrbitTones)
+        NextMilestone MilestoneBar MilestoneList ServiceLines OrbitButton OrbitCard OrbitDial OrbitField OrbitGlow OrbitTones)
     set_source_files_properties(qml/${sbt_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${sbt_qml}.qml)
 endforeach()
 set_source_files_properties(qml/GuidedSetup.qml PROPERTIES QT_RESOURCE_ALIAS GuidedSetup.qml)
@@ -123,7 +123,7 @@ qt_add_qml_module(subathon_desktop_shell
               qml/MilestoneView.qml qml/ProviderView.qml qml/ProviderSteps.qml
               qml/OverlayLinksView.qml qml/TwitchSetupView.qml qml/ElementsView.qml qml/SideMenu.qml
               qml/PasswordQuestion.qml
-              qml/NextMilestone.qml qml/MilestoneBar.qml qml/ServiceLines.qml
+              qml/NextMilestone.qml qml/MilestoneBar.qml qml/MilestoneList.qml qml/ServiceLines.qml
               qml/OrbitButton.qml qml/OrbitCard.qml qml/OrbitDial.qml qml/OrbitField.qml
               qml/OrbitGlow.qml qml/OrbitTones.qml
     SOURCES src/qml_registration.hpp src/retranslation.hpp src/retranslation.cpp

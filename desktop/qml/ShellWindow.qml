@@ -102,7 +102,7 @@ Window {
     // Positions everything now; a Column otherwise waits for the next frame.
     function arrange() {
         for (const part of [access, setup, setupCard, timer, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
-                            timerBeside, timerPage, milestones, milestoneCard, twitch, twitchCard, elements, elementsCard,
+                            timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
                             serviceLines, services, servicesCard, providers, providerCard, links, linkCard, panels])
             part.forceLayout()
     }
@@ -487,18 +487,41 @@ Window {
                     }
                 }
             }
-            OrbitCard {
-                id: milestoneCard
+            // All targets, and at their right what is known of the way to the next one.
+            Row {
+                id: milestonePage
+                objectName: "milestonePage"
                 visible: window.page === "milestones"
                 width: window.pageWidth
                 anchors.horizontalCenter: parent.horizontalCenter
-                side: 24
-                rim: 28
-                MilestoneView {
-                    id: milestones
-                    width: parent.width
-                    track: tones.track
-                    model: window.milestoneView
+                spacing: 12
+                OrbitCard {
+                    id: targetCard
+                    // Not from `visible`, as beside the dial.
+                    readonly property bool wanted: targets.count > 0
+                    visible: wanted
+                    width: 280
+                    side: 16
+                    rim: 16
+                    MilestoneList {
+                        id: targets
+                        width: parent.width
+                        sample: milestones.sample
+                        // A line's `focus` counts only while the scroll view has the focus.
+                        onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+                    }
+                }
+                OrbitCard {
+                    id: milestoneCard
+                    width: parent.width - (targetCard.wanted ? targetCard.width + parent.spacing : 0)
+                    side: 24
+                    rim: 28
+                    MilestoneView {
+                        id: milestones
+                        width: parent.width
+                        track: tones.track
+                        model: window.milestoneView
+                    }
                 }
             }
             OrbitCard {

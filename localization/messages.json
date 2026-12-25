@@ -1335,6 +1335,36 @@
       }
     },
     {
+      "id": "milestone.mark.later",
+      "description": "Word beside a target in the list of all milestones: after the next one.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Later"},
+        "de": {"text": "Später"}
+      }
+    },
+    {
+      "id": "milestone.mark.next",
+      "description": "Word beside a target in the list of all milestones: the next one.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Next"},
+        "de": {"text": "Als Nächstes"}
+      }
+    },
+    {
+      "id": "milestone.mark.reached",
+      "description": "Word beside a target in the list of all milestones: the server counts it as reached.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Reached"},
+        "de": {"text": "Erreicht"}
+      }
+    },
+    {
       "id": "milestone.next",
       "description": "Threshold of the next milestone.",
       "parameters": {},

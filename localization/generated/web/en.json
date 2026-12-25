@@ -934,6 +934,27 @@
         "text": "Loading progress…"
       }
     },
+    "milestone.mark.later": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Later"
+      }
+    },
+    "milestone.mark.next": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Next"
+      }
+    },
+    "milestone.mark.reached": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Reached"
+      }
+    },
     "milestone.next": {
       "parameters": {},
       "plural": null,
