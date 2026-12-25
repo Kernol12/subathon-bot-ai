@@ -284,9 +284,9 @@ TestCase {
     }
 
     // E08. Where no token can be entered there is no button for it.
-    function test_E08_noButton_data() { return [{tag: "channel"}, {tag: "unreadable"}] }
+    function test_E08_noButton_data() { return [{tag: "channel", state: "channel"}, {tag: "unreadable", state: "unreadable 7"}] }
     function test_E08_noButton(row) {
-        enter(row.tag + " 7")
+        enter(row.state)
         verify(says(en[row.tag]) && hidden("elementsEnter", "elementsToken", "elementsSave"))
     }
 }
