@@ -540,12 +540,15 @@ class DesktopElementsTests : public QObject {
                 r.elementCalls.last() == elementsBody("7", kToken.toLatin1()));
     }
 
-    // K2: the question stays with a message. "empty" and "long" are never sent.
+    // K2: the question stays with a message. "empty" and "long" are never sent, and "empty" changes
+    // nothing.
     void K2_outcomes_data() {
         table({"answer", "seen"}, {{"403", "refused"},
                                    {"503", "unavailable"},
                                    {"lost", "lost"},
-                                   {"empty", "refused"},
+                                   {"empty", ""},
+                                   {"503, empty", "unavailable, unavailable"},
+                                   {"lost, empty", "lost, lost"},
                                    {"long, unusable", "refused, lost"}});
     }
     void K2_outcomes() {
@@ -555,7 +558,7 @@ class DesktopElementsTests : public QObject {
         for (int i = 0; i < answers.size(); ++i) {
             const int size = answers[i] == u"empty" ? 0 : answers[i] == u"long" ? 1025 : 8;
             QCOMPARE(r.password(size == 8 ? answers[i] : "400", QString(size, 'p')), size == 8);
-            QCOMPARE(r.at(), "none question on confirm." + seen[i]);
+            QCOMPARE(r.at(), "none question on" + (seen[i].isEmpty() ? "" : " confirm." + seen[i]));
         }
         QCOMPARE(r.login.authorizationValue(), timerAuthorization());
         QVERIFY(r.password());
@@ -655,6 +658,26 @@ class DesktopElementsTests : public QObject {
         QVERIFY(r.password());
         QCOMPARE(r.at(), "none form");
         QCOMPARE(r.elementPosts(), 1);
+    }
+
+    // K8: a 401 for a read of the earlier session does not end the present one.
+    void K8_lateDenial() {
+        SignOutPeer peer;
+        ElementsRig r;
+        r.login.bindSignOut(peer);
+        QVERIFY(r.first("none 7"));
+        r.poll.advance(1s);
+        QVERIFY(r.elementOpen(false));
+        QVERIFY2(r.renew(), "No second sign-in");
+        QVERIFY(r.elementAnswer(reply(401, {})));
+        QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+        QVERIFY(r.login.authorizationValue() == bearerAgain());
+        QCOMPARE(r.at(), "protocol");
+        QCOMPARE(peer.signOuts, 0);
+        QVERIFY(r.read("none 7")); // with the second token
+        QCOMPARE(r.at(), "none on");
+        QVERIFY(r.read(reply(401, {})));
+        QCOMPARE(r.login.state(), LoginModel::State::SignedOut);
     }
 };
 

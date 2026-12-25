@@ -912,7 +912,8 @@ class DesktopTwitchSetupTests : public QObject {
     void V1_V5_way_data() {
         table(R"(
             ASKED, save, password, = , reading, none 7, = none form, save | none off running | 1
-            none 7, send, > 403 not_authorized 1, none 7, = none question on refused, save, password, = , reading, none 7, = none form, none 7, save | none off running | 2)");
+            none 7, send, > 403 not_authorized 1, none 7, = none question on refused, save, password, = , reading, none 7, = none form, none 7, save | none off running | 2
+            ASKED, password, = , reading, checking 8 application running, = checking running, ready 8 application done, = ready form, save | ready off running | 1)");
     }
     void V1_V5_way() { play(); }
     void V2_outcomes_data() {
@@ -920,7 +921,9 @@ class DesktopTwitchSetupTests : public QObject {
             password 403 | none question on confirm.refused | 0
             password 503 | none question on confirm.unavailable | 0
             password lost | none question on confirm.lost | 0
-            password empty | none question on confirm.refused | 0
+            password empty | none question on | 0
+            password 503, password empty | none question on confirm.unavailable | 0
+            password lost, password empty | none question on confirm.lost | 0
             password long, = none question on confirm.refused, password unusable | none question on confirm.lost | 0)");
     }
     void V2_outcomes() {
@@ -938,12 +941,14 @@ class DesktopTwitchSetupTests : public QObject {
     void V4_stays_data() {
         table(R"(
             ASKED | ready question on | 1
-            ASKED, +3001, = unavailable question off, no password | ready question on | 1)");
+            ASKED, +3001, = unavailable question off, no password | ready question on | 1
+            ASKED, checking 8 application running, = checking question off running, no password | ready question on | 1)");
     }
     void V4_stays() {
         TwitchRig r;
         r.signIn();
-        QVERIFY(!r.play(asked(cell("steps"))).startsWith("failed"));
+        const auto between = r.play(asked(cell("steps")));
+        QVERIFY2(!between.startsWith("failed"), qPrintable(between));
         QVERIFY(r.read(edited("ready 8", "timer.", "other.")));
         QCOMPARE(r.at(), cell("seen"));
         QCOMPARE(r.play("ready 9, = ready question on, password, ready 9, save"),
@@ -951,13 +956,14 @@ class DesktopTwitchSetupTests : public QObject {
         QCOMPARE(r.twitch.elementPosts(), cell("sent").toInt());
     }
     // V6: with the session its attempt has ended. V7: one editor at a time. V8: a start that is on
-    // its way stays.
+    // its way stays, and so does the present session after a 401 for it.
     void V6_V8_data() {
         table(R"(
             OWN, USABLE, +1000, reading, renew, GONE, = , reading, late ready 7 try own, GONE, ready 7 try other, # other linkable | ready on | 0
             OWN, paste, renew, GONE, = paste off, reading, ready 7 try other | ready on conflict | 0
             OWN, +120000, OWN, +120000, OWN, paste, enter, = ready paste on, leave, enter, = ready question on, paste, no start, no replace, no finish | ready question on | 0
-            ready 7, start, renew, = ready off running, > accepted 8, reading, ready 8 start done try own, USABLE | ready on | 1)");
+            OWN, USABLE, start, HELD, renew, # other linkable, no open, = ready off running, > accepted 8, reading, ready 8 start done try other, # other linkable | ready on | 1
+            ready 7, start, renew, > 401, reading, = ready off running, ready 7 | ready on link_unsure | 1)");
     }
     void V6_V8() { playLink(); }
 };
