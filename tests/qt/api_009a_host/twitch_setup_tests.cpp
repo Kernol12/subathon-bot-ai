@@ -1712,6 +1712,7 @@ class TwitchSetup final : public QObject {
         const std::vector<std::string> commands{
             get("/api/v1/milestones/progress"),
             get("/api/v1/setup/status"),
+            get("/api/v1/setup/time"),
             get("/api/v1/providers/status"),
             get(state_path),
             get(se_state_path),
@@ -1748,7 +1749,7 @@ class TwitchSetup final : public QObject {
         }
         QVERIFY(queue.drain());
         QCOMPARE(endings, expected);
-        QCOMPARE(endings.size(), 17);
+        QCOMPARE(endings.size(), 18);
         QVERIFY(store() == before);
         QVERIFY(r.wire(get(state_path)).bytes.starts_with("HTTP/1.1 200 "));
     }

@@ -18,7 +18,7 @@ constexpr auto four =
     R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
     R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
     R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
-    R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1"]})"sv;
+    R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1"]})"sv;
 const std::string invalid_primitive = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
 const std::string not_acceptable = failure("HTTP/1.1 406 Not Acceptable", "invalid_primitive");
 
@@ -43,12 +43,12 @@ class Api009a3TimerTests : public QObject {
         QCOMPARE(r.startup->status, Status::ready);
         QCOMPARE(bytes_of(r.exchange(negotiate(""))), bytes_of(ok_reply(four)));
         const std::vector<std::string> expected{
-            "api.milestone-progress.v1", "api.timer-lifecycle.v1",
-            "api.owner-setup.v1",        "api.login.v1",
-            "api.setup-status.v1",       "api.setup-trial.v1",
-            "api.provider-status.v1",    "api.overlay-links.v1",
-            "api.twitch-setup.v1",       "api.streamelements-setup.v1",
-            "api.contribution-review.v1"};
+            "api.milestone-progress.v1",  "api.timer-lifecycle.v1",
+            "api.owner-setup.v1",         "api.login.v1",
+            "api.setup-status.v1",        "api.setup-trial.v1",
+            "api.provider-status.v1",     "api.overlay-links.v1",
+            "api.twitch-setup.v1",        "api.streamelements-setup.v1",
+            "api.contribution-review.v1", "api.setup-time.v1"};
         QCOMPARE(r.serving->advertised(), expected);
     }
     // D06f (H §3): requiring the timer family with edge facts selects api.v1 (200, not 422).
@@ -274,12 +274,12 @@ class Api009a3TimerTests : public QObject {
         QCOMPARE(r.startup->status, Status::ready);
         QVERIFY(r.owner());
         const std::vector<std::string> expected{
-            "api.milestone-progress.v1", "api.timer-lifecycle.v1",
-            "api.owner-setup.v1",        "api.login.v1",
-            "api.setup-status.v1",       "api.setup-trial.v1",
-            "api.provider-status.v1",    "api.overlay-links.v1",
-            "api.twitch-setup.v1",       "api.streamelements-setup.v1",
-            "api.contribution-review.v1"};
+            "api.milestone-progress.v1",  "api.timer-lifecycle.v1",
+            "api.owner-setup.v1",         "api.login.v1",
+            "api.setup-status.v1",        "api.setup-trial.v1",
+            "api.provider-status.v1",     "api.overlay-links.v1",
+            "api.twitch-setup.v1",        "api.streamelements-setup.v1",
+            "api.contribution-review.v1", "api.setup-time.v1"};
         QCOMPARE(r.serving->advertised(), expected);
         const auto before = r.snapshot();
         for (const auto &text : TimerStack::family(r.auth()))

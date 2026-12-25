@@ -226,7 +226,6 @@ struct Intake::State : QObject {
     Program &program;
     ProviderIO io;
     IntakePolicy policy;
-    const ServerFileConfiguration &file;
     IntakeResult result;
     LaneSet lanes;
     LaneRegistry registry;
@@ -238,7 +237,7 @@ struct Intake::State : QObject {
     std::unique_ptr<ci::StartupOwner> startup;
     std::unique_ptr<RulePorts> rules;
 #ifdef SUBATHON_STREAMELEMENTS_OBSERVER
-    StreamElementsObserver observer{file.currency};
+    StreamElementsObserver observer{file().currency};
 #elif defined(SUBATHON_TWITCH_OBSERVER)
     TwitchObserver observer;
 #endif
@@ -253,9 +252,11 @@ struct Intake::State : QObject {
     std::vector<Drained> drains;
 
     State(Program &p, ProviderIO i, IntakePolicy a)
-        : program(p), io(std::move(i)), policy(std::move(a)), file(*p.configuration()) {
+        : program(p), io(std::move(i)), policy(std::move(a)) {
         result.state = IntakeState::waiting;
     }
+    // The settings in force now. Every use asks again (#1716).
+    const ServerFileConfiguration &file() const { return *program.configuration(); }
     IntakeResult snapshot() const {
         auto out = result;
         if (astro)
@@ -313,7 +314,7 @@ struct Intake::State : QObject {
         }
         if (program.unavailable() || policy.installation != program.installation_)
             return finish(IntakeState::refused, IntakeReason::authority);
-        auto scopes = selected(policy, file);
+        auto scopes = selected(policy, file());
         if (scopes.empty())
             return finish(IntakeState::waiting, IntakeReason::missing_identity);
         busy = true;
@@ -331,7 +332,7 @@ struct Intake::State : QObject {
         auto error = program.enqueue(
             [this, owner](auto context) -> QVariant {
                 auto s = context.begin();
-                auto rows = s.execute(evidence(policy, file));
+                auto rows = s.execute(evidence(policy, file()));
                 if (rows.size() == 1)
                     *owner = rows.front()[0].toByteArray();
                 s.commit();
@@ -351,7 +352,7 @@ struct Intake::State : QObject {
                     registry.bind(lane, policy.enrollment ? policy.enrollment->registry_revision
                                                           : QByteArray("providers.v1"));
                 authority =
-                    std::make_unique<IntakeAuthority>(program.database_, policy, file, lanes);
+                    std::make_unique<IntakeAuthority>(program.database_, policy, file(), lanes);
                 startup = std::make_unique<ci::StartupOwner>(
                     program.writer_, cfg, registry, *authority,
                     ci::StartupExecutionAccount{cfg.installation, *owner});
@@ -438,18 +439,18 @@ struct Intake::State : QObject {
                     return status == RetainDisposition::inserted ||
                            status == RetainDisposition::already_present;
                 };
-                auto modifiers = "empty-" + digest(blob(file.configuration_ref)).toStdString();
+                auto modifiers = "empty-" + digest(blob(file().configuration_ref)).toStdString();
                 if (!retain({{RetainedKind::arrival_context, modifiers},
                              "empty.v1",
-                             ConfigurationReference{file.configuration_ref}}))
+                             ConfigurationReference{file().configuration_ref}}))
                     return false;
                 for (auto &source : lanes.activation.sources) {
                     auto &scope = source.scope;
                     auto profile = registry.route(scope)->snapshot;
                     ci::Selection selection{scope, source.fence, profile->profile_revision};
-                    auto document = "provider.v1" + frame(blob(file.currency)) +
+                    auto document = "provider.v1" + frame(blob(file().currency)) +
                                     frame("identity-rate:1") + frame(scope.installation) +
-                                    frame(blob(file.configuration_ref)) + frame(scope.provider) +
+                                    frame(blob(file().configuration_ref)) + frame(scope.provider) +
                                     frame(scope.account) + frame(scope.stream) +
                                     frame(selection.profile) + frame("primary") +
                                     frame("require_evidence_review");
@@ -459,17 +460,17 @@ struct Intake::State : QObject {
                     if (scope.provider == "twitch") {
                         twitchPolicy = ref;
                         lanes.twitch =
-                            TwitchBinding{selection, resumed, file.configuration_ref, modifiers};
+                            TwitchBinding{selection, resumed, file().configuration_ref, modifiers};
                     } else {
                         namespace a = streamelements_astro;
                         auto value = resolve_source_settlement(
-                            s, file, {scope.provider.toStdString(), scope.account.toStdString()});
+                            s, file(), {scope.provider.toStdString(), scope.account.toStdString()});
                         std::optional<a::SettlementSetting> setting;
                         if (auto v = std::get_if<SourceSettlementSetting>(&value))
                             setting = a::SettlementSetting{v->policy, v->policy_ref};
                         lanes.astro =
                             se::DeliveryContext{selection,
-                                                {0, {}, file.configuration_ref, modifiers},
+                                                {0, {}, file().configuration_ref, modifiers},
                                                 core::EvidencePolicy::require_evidence_review,
                                                 ref,
                                                 a::SourceAuthority::authoritative,
@@ -577,7 +578,7 @@ struct Intake::State : QObject {
     ci::CapturedSupport valuation(const ci::Item &item) const {
         ci::CapturedSupport support{};
         auto &money = item.facts.money;
-        if (!money || money->currency != file.currency) {
+        if (!money || money->currency != file().currency) {
             support.conditions.valuation.missing_rate = true;
             return support;
         }
@@ -586,7 +587,7 @@ struct Intake::State : QObject {
         support.conditions.valuation.resolution_ref = ref;
         support.valuation = {
             core::PlanValuationState::resolved,
-            core::HistoricalValuation{ref, *money, file.currency, "1", {}, ref, {}, {}, {}, {}},
+            core::HistoricalValuation{ref, *money, file().currency, "1", {}, ref, {}, {}, {}, {}},
             {}};
         return support;
     }
@@ -598,7 +599,7 @@ struct Intake::State : QObject {
 #endif
         if (stopping || !started || program.unavailable() || !lanes.twitch ||
             source.scope != lanes.twitch->active.scope ||
-            arrival.configuration_ref != file.configuration_ref ||
+            arrival.configuration_ref != file().configuration_ref ||
             arrival.modifier_context_ref != lanes.twitch->modifier_context || !allowed()) {
             result.state = IntakeState::refused;
             result.reason = IntakeReason::authority;
@@ -630,7 +631,7 @@ struct Intake::State : QObject {
             if (!std::holds_alternative<ci::StartupPermit>(check))
                 return {};
             auto head = SqliteApplicationBundleStore(s).read_state();
-            if (!head || head->configuration_ref != file.configuration_ref)
+            if (!head || head->configuration_ref != file().configuration_ref)
                 return {};
             auto value = program.project(*head);
             if (auto live = std::get_if<detail::LiveCut>(&value))
