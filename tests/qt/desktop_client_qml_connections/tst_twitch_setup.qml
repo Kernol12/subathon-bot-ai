@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1698: the card for the Twitch application in the shipped window. Cases Q1-Q4 are the examples of
-// the pull request. Every server answer is scripted, every ID and secret made up.
+// the pull request, Q5 is the link (#1707). Every server answer is scripted, every ID and secret made up.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -21,12 +21,21 @@ TestCase {
         missing: ["Set the return address in the server file first.", "Tragen Sie zuerst die Rücksprungadresse in die Serverdatei ein."],
         none: ["No Twitch application is set up.", "Es ist keine Twitch-Anwendung eingerichtet."],
         checking: ["Checking the application…", "Anwendung wird geprüft…"],
-        ready: ["A Twitch application is set up. Its status alone does not tell you whether the channel is linked.", "Eine Twitch-Anwendung ist eingerichtet. Ob der Kanal verknüpft ist, ist damit nicht gesagt."],
+        ready: ["A Twitch application is set up.", "Eine Twitch-Anwendung ist eingerichtet."],
         unreadable: ["The server cannot read the stored credentials. Ask the administrator.", "Der Server kann die gespeicherten Zugangsdaten nicht lesen. Fragen Sie den Administrator."],
         unknown: ["The application status is unknown.", "Der Stand der Anwendung ist unbekannt."],
         403: ["Only the signed-in owner can see and change this.", "Nur der angemeldete Inhaber kann das sehen und ändern."],
         404: ["The server sent an invalid Twitch status.", "Der Server hat einen ungültigen Twitch-Stand gesendet."],
         503: ["Twitch setup status is unavailable.", "Der Stand der Twitch-Einrichtung ist nicht verfügbar."],
+        unlinked: ["No channel linked.", "Kein Kanal verknüpft."],
+        linked: ["Broadcaster linked", "Kanal verknüpft"],
+        link_again: ["Link the channel again.", "Verknüpfen Sie den Kanal erneut."],
+        unverified: ["The link is unverified.", "Die Verknüpfung ist nicht bestätigt."],
+        uncertain: ["The link status is unknown.", "Der Stand der Verknüpfung ist unbekannt."],
+        login: ["Stored Twitch login", "Gespeicherter Twitch-Anmeldename"],
+        rejected: ["Twitch did not confirm this authorization.", "Twitch hat diese Berechtigung nicht bestätigt."],
+        application_changed: ["The Twitch application was changed.", "Die Twitch-Anwendung wurde geändert."],
+        refresh_uncertain: ["The renewal of the access could not be confirmed.", "Die Erneuerung des Zugriffs konnte nicht bestätigt werden."],
         callback: ["Return address", "Rücksprungadresse"],
         copy: ["Copy", "Kopieren"],
         hint: ["In the Twitch developer console, register a confidential application with this exact return address. Enter its ID and secret here.", "Registrieren Sie in der Twitch-Entwicklerkonsole eine vertrauliche Anwendung mit genau dieser Rücksprungadresse. Geben Sie hier ID und Geheimnis ein."],
@@ -55,11 +64,12 @@ TestCase {
             said[id] = words[id][language]
         return said
     }
-    // The card below its heading: the state, the messages, then what can be done with it.
-    function card(say, state, messages = [], form = false) {
-        const lines = [say[state]].concat(messages.map(id => say[id]))
+    // The card below its heading: the state, the link, the messages, then what can be done with it.
+    function card(say, state, messages = [], form = false, link = [say.unlinked]) {
+        const said = messages.map(id => say[id])
         if (["missing", "403", "404", "503"].includes(state))
-            return lines
+            return [say[state]].concat(said)
+        const lines = [say[state]].concat(link, said)
         lines.push(say.callback, address, say.copy)
         if (state === "none" || form)
             lines.push(say.hint)
@@ -195,7 +205,8 @@ TestCase {
         press("twitchSave")
         look("invalid", card(say, "none", ["invalid"], true))
     }
-    // The whole return address stands there however long it is, and nothing about the link.
+    // The whole return address stands there however long it is. The login stands
+    // in its own line alone, and an attempt's address nowhere.
     function test_Q1_longAddress() {
         const long = "https://timer.example/" + "a".repeat(300)
         enter("ready 7")
@@ -203,12 +214,16 @@ TestCase {
         tryVerify(() => orbit.twitchPending())
         verify(orbit.twitchReadLinked(long))
         settle()
-        verify(says([en.ready, en.callback, long, en.copy, en.change]))
+        verify(says([en.ready, en.link_again, en.application_changed, en.login, "example_login", en.callback, long, en.copy, en.change]))
         const seen = orbit.survey(shown("twitchPanel"))
         compare([seen.problems, texts().filter(text => !seen.drawn.includes(text))], ["", []])
-        compare([orbit.linkTraces("example_login"), orbit.linkTraces("id.twitch.tv")], [[], []])
+        compare(shown("twitchLoginValue").text, "example_login")
+        compare([orbit.linkTraces("example_login"), orbit.linkTraces("id.twitch.tv")], [["twitchLoginValue"], []])
         press("twitchCopy")
         verify(orbit.copiedLine() === long)
+        orbit.expireSession()
+        settle()
+        compare([orbit.linkTraces("example_login"), orbit.linkTraces("id.twitch.tv")], [[], []])
     }
 
     // Q2. By keyboard alone. The address is copied only by its button, and the focus comes back but
@@ -410,5 +425,49 @@ TestCase {
         verify(says(card(en, "503", ["unread"])))
         verify(hidden("twitchCopy", "twitchEnter", "twitchId"))
         compare(orbit.twitchSent(clientId, secret), ["7"])
+    }
+
+    // Q5 (#1707). Answers one read with this link; then the whole card is exactly this.
+    function linked(say, link, lines) {
+        now = ""
+        tryVerify(() => orbit.twitchPending())
+        now = "ready 7 with " + link
+        settle()
+        compare(texts().join("|"), ["Twitch"].concat(card(say, "ready", [], false, lines)).join("|"))
+    }
+    // A login is shown as it is, never as markup, and wraps.
+    function test_Q5_states_data() { return [{tag: "en-light"}, {tag: "de-dark"}] }
+    function test_Q5_states(row) {
+        const say = wordsIn(row.tag === "de-dark" ? 1 : 0), markup = "<b>example</b>&amp;<br>".repeat(8)
+        enter("ready 7")
+        choose(row.tag.slice(0, 2), row.tag === "de-dark")
+        for (const [name, link, ...lines] of [["unlinked", "none - -", say.unlinked],
+                                              ["linked", "linked - " + markup, say.linked, say.login, markup],
+                                              ["again", "link_again application_changed example_login", say.link_again, say.application_changed, say.login, "example_login"],
+                                              ["unverified", "unverified rejected -", say.unverified, say.rejected],
+                                              ["uncertain", "uncertain refresh_uncertain example_login", say.uncertain, say.refresh_uncertain, say.login, "example_login"]]) {
+            linked(say, link, lines)
+            win.reveal(shown("twitchPanel"))
+            settle()
+            const seen = orbit.survey(shown("twitchPanel"))
+            compare([seen.problems, texts().filter(text => !seen.drawn.includes(text))], ["", []], name)
+            verify(orbit.capture(["twitch-link", name, "940x600", row.tag].join("-")), "picture")
+            if (link.endsWith(markup))
+                verify(shown("twitchLoginValue").lineCount > 1, "wraps")
+        }
+    }
+    function test_Q5_update() {
+        const old = () => linked(en, "link_again application_changed example_login", [en.link_again, en.application_changed, en.login, "example_login"])
+        enter("ready 7")
+        old()
+        compare(orbit.linkTraces("example_login"), ["twitchLoginValue"])
+        linked(en, "linked - -", [en.linked])
+        compare(orbit.linkTraces("example_login"), [])
+        old()
+        now = ""
+        orbit.loseServer()
+        settle()
+        verify(says(card(en, "503")))
+        compare(orbit.linkTraces("example_login"), [])
     }
 }

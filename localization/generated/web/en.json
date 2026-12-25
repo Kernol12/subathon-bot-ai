@@ -2834,6 +2834,13 @@
         "text": "For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more."
       }
     },
+    "twitch.application_changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The Twitch application was changed."
+      }
+    },
     "twitch.callback": {
       "parameters": {},
       "plural": null,
@@ -2904,6 +2911,20 @@
         "text": "Enter the client ID and the client secret, each with at most 256 characters. Nothing was sent."
       }
     },
+    "twitch.link_again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Link the channel again."
+      }
+    },
+    "twitch.login": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Stored Twitch login"
+      }
+    },
     "twitch.none": {
       "parameters": {},
       "plural": null,
@@ -2936,7 +2957,21 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "A Twitch application is set up. Its status alone does not tell you whether the channel is linked."
+        "text": "A Twitch application is set up."
+      }
+    },
+    "twitch.refresh_uncertain": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The renewal of the access could not be confirmed."
+      }
+    },
+    "twitch.rejected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Twitch did not confirm this authorization."
       }
     },
     "twitch.secret": {
@@ -2967,11 +3002,25 @@
         "text": "Twitch setup status is unavailable."
       }
     },
+    "twitch.uncertain": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The link status is unknown."
+      }
+    },
     "twitch.unknown": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "The application status is unknown."
+      }
+    },
+    "twitch.unlinked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No channel linked."
       }
     },
     "twitch.unreadable": {
@@ -2986,6 +3035,13 @@
       "plural": null,
       "forms": {
         "text": "The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again."
+      }
+    },
+    "twitch.unverified": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The link is unverified."
       }
     },
     "twitch.warning": {

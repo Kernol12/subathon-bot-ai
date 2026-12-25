@@ -4035,6 +4035,16 @@
       }
     },
     {
+      "id": "twitch.application_changed",
+      "description": "Twitch application card, application_changed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The Twitch application was changed."},
+        "de": {"text": "Die Twitch-Anwendung wurde geändert."}
+      }
+    },
+    {
       "id": "twitch.callback",
       "description": "Twitch application card, callback.",
       "parameters": {},
@@ -4135,6 +4145,26 @@
       }
     },
     {
+      "id": "twitch.link_again",
+      "description": "Twitch application card, link_again.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Link the channel again."},
+        "de": {"text": "Verknüpfen Sie den Kanal erneut."}
+      }
+    },
+    {
+      "id": "twitch.login",
+      "description": "Twitch application card, login.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Stored Twitch login"},
+        "de": {"text": "Gespeicherter Twitch-Anmeldename"}
+      }
+    },
+    {
       "id": "twitch.none",
       "description": "Twitch application card, none.",
       "parameters": {},
@@ -4180,8 +4210,28 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "A Twitch application is set up. Its status alone does not tell you whether the channel is linked."},
-        "de": {"text": "Eine Twitch-Anwendung ist eingerichtet. Ob der Kanal verknüpft ist, ist damit nicht gesagt."}
+        "en": {"text": "A Twitch application is set up."},
+        "de": {"text": "Eine Twitch-Anwendung ist eingerichtet."}
+      }
+    },
+    {
+      "id": "twitch.refresh_uncertain",
+      "description": "Twitch application card, refresh_uncertain.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The renewal of the access could not be confirmed."},
+        "de": {"text": "Die Erneuerung des Zugriffs konnte nicht bestätigt werden."}
+      }
+    },
+    {
+      "id": "twitch.rejected",
+      "description": "Twitch application card, rejected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Twitch did not confirm this authorization."},
+        "de": {"text": "Twitch hat diese Berechtigung nicht bestätigt."}
       }
     },
     {
@@ -4225,6 +4275,16 @@
       }
     },
     {
+      "id": "twitch.uncertain",
+      "description": "Twitch application card, uncertain.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The link status is unknown."},
+        "de": {"text": "Der Stand der Verknüpfung ist unbekannt."}
+      }
+    },
+    {
       "id": "twitch.unknown",
       "description": "Twitch application card, unknown.",
       "parameters": {},
@@ -4232,6 +4292,16 @@
       "translations": {
         "en": {"text": "The application status is unknown."},
         "de": {"text": "Der Stand der Anwendung ist unbekannt."}
+      }
+    },
+    {
+      "id": "twitch.unlinked",
+      "description": "Twitch application card, unlinked.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No channel linked."},
+        "de": {"text": "Kein Kanal verknüpft."}
       }
     },
     {
@@ -4252,6 +4322,16 @@
       "translations": {
         "en": {"text": "The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again."},
         "de": {"text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob sie angenommen wurde. Bleibt diese Meldung stehen, geben Sie sie erneut ein."}
+      }
+    },
+    {
+      "id": "twitch.unverified",
+      "description": "Twitch application card, unverified.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The link is unverified."},
+        "de": {"text": "Die Verknüpfung ist nicht bestätigt."}
       }
     },
     {

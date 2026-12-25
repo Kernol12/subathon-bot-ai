@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1698: the Twitch application in the desktop program, http-api-twitch-setup-v1. Cases M1-M7 are
-// the examples of the pull request, told in the steps of TwitchRig. Every ID and secret is made up
-// and never printed.
+// the examples of the pull request, told in the steps of TwitchRig; M8 is the link (#1707). Every
+// ID and secret is made up and never printed.
 #include "desktop_twitch_setup_fixture.hpp"
 
 #include <QScopeGuard>
@@ -83,6 +83,12 @@ QList<HttpReply> editions(const char *text) {
             all << edited(line.section('|', 2, 2).trimmed(), line.section('|', 0, 0).trimmed(),
                           to.trimmed());
     return all;
+}
+
+QString withLink(QString steps) {
+    const QString parts = "link_again application_changed example_login";
+    return steps.replace("LINK", "ready 7 with " + parts)
+        .replace("SHOWN", "@ twitch." + QString(parts).replace(" app", " twitch.app"));
 }
 
 QStringList messages;
@@ -463,6 +469,64 @@ class DesktopTwitchSetupTests : public QObject {
         const auto body = twitchBody("7", r.id.toLatin1(), r.secret.toLatin1());
         QCOMPARE(r.twitch.elementCalls.count(body), 4);
         QCOMPARE(r.twitch.elementPosts(), 4);
+    }
+
+    // M8 (#1707): the link exactly as the last good read has it. Every combination is legal.
+    void M8_combinations() {
+        const std::pair<QString, QString> states[]{{"none", "twitch.unlinked"},
+                                                   {"linked", "provider.linked"},
+                                                   {"link_again", "twitch.link_again"},
+                                                   {"unverified", "twitch.unverified"},
+                                                   {"uncertain", "twitch.uncertain"}},
+            reasons[]{{"-", ""},
+                      {"rejected", "twitch.rejected"},
+                      {"application_changed", "twitch.application_changed"},
+                      {"refresh_uncertain", "twitch.refresh_uncertain"}},
+            logins[]{{"-", ""}, {"example_login", "example_login"}};
+        for (const auto &[state, stateId] : states)
+            for (const auto &[reason, reasonId] : reasons)
+                for (const auto &[login, shown] : logins) {
+                    TwitchRig r;
+                    r.signIn();
+                    const auto spec = QStringList{"ready 7 with", state, reason, login}.join(' ');
+                    QCOMPARE(r.play(spec), "ready on");
+                    QCOMPARE(r.model.property("linkId").toString(), stateId);
+                    QCOMPARE(r.model.property("reasonId").toString(), reasonId);
+                    QCOMPARE(r.model.property("linkLogin").toString(), shown);
+                    QCOMPARE(r.twitch.elementPosts(), 0);
+                }
+    }
+    // It goes with the facts it came with. LINK is a read with all three parts, SHOWN these parts.
+    void M8_lifetime_data() {
+        table(R"(
+            LINK, SHOWN, enter, ready 7 with linked - -, @ provider.linked, = ready form, ready 7 with unverified rejected other_login, @ twitch.unverified twitch.rejected other_login | ready form | 0
+            LINK, +1000, reading, +2000, = ready on, SHOWN, +1, @ | unavailable | 0
+            ready 7 start running with link_again application_changed example_login, +1000, reading, +2000, = ready off running, SHOWN, +1, @ | unavailable | 0
+            LINK, send, SHOWN, +5000, = ready off running, SHOWN, > accepted 8, reading, +5000, = ready off running, SHOWN, ready 8 application done, @ twitch.unlinked | ready on checked | 1
+            LINK, send, SHOWN, > 403, reading, @, = denied refused, ready 7 with linked - -, @ provider.linked | ready on refused | 1
+            LINK, send, > 403 not_authorized 1, reading, = ready off running, SHOWN, ready 7 with linked - -, @ provider.linked | ready on refused again | 1
+            LINK, SHOWN, missing, @ | callback_missing | 0
+            LINK, SHOWN, 403, @ | denied | 0
+            LINK, SHOWN, 503, @ | unavailable | 0
+            LINK, SHOWN, +1000, reading, offline, @, = unavailable, online, @, late example linked, @, = unavailable, ready 7, @ twitch.unlinked | ready on | 0
+            LINK, SHOWN, 401, @, = absent, ended, sign-in, @, = , ready 7, @ twitch.unlinked | ready on | 0
+            LINK, SHOWN, +1000, reading, sign-out, @, = absent, sign-in, late example linked, @, = , ready 7, @ twitch.unlinked | ready on | 0
+            LINK, SHOWN, +1000, reading, detach, @, = absent, bind, late example linked, @, = , ready 7, @ twitch.unlinked | ready on | 0)");
+    }
+    void M8_lifetime() {
+        TwitchRig r;
+        r.signIn();
+        QCOMPARE(r.play(withLink(cell("steps"))), cell("seen"));
+        QCOMPARE(r.twitch.elementPosts(), cell("sent").toInt());
+    }
+    void M8_invalid() {
+        for (const auto &answer : editions(kInvalid)) {
+            TwitchRig r;
+            r.signIn();
+            QCOMPARE(r.play(withLink("LINK, SHOWN")), "ready on");
+            QVERIFY(r.read(answer));
+            QVERIFY2(r.at() == "protocol" && r.link().isEmpty(), answer.body);
+        }
     }
 };
 

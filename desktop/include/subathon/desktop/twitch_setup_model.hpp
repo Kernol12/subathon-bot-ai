@@ -5,8 +5,12 @@
 
 namespace subathon::desktop {
 
-// What the server reports about the Twitch application and the last command of its setup. The link
-// and an attempt at it are checked when they are read, but not kept.
+// The link of the broadcaster in the words of the contract; empty for null.
+struct TwitchLink {
+    QString state, reason, login;
+};
+// What the server reports about the Twitch application, the link and the last command of the setup.
+// An attempt at the link is checked when it is read, but not kept.
 struct TwitchState {
     qint64 revision = 0;
     QString application; // none, checking, ready, unreadable or unknown
@@ -14,6 +18,7 @@ struct TwitchState {
     QString command;     // application, start or complete; empty before the first one
     bool running = false;
     QString refusal; // of a command that is done; empty after a success
+    TwitchLink link;
     bool enterable() const {
         return !callback.isEmpty() && (application == u"none" || application == u"ready");
     }
@@ -39,6 +44,10 @@ class TwitchSetupModel final : public QObject {
     Q_PROPERTY(bool offered READ offered NOTIFY changed)
     // The state in words, or why there is none; empty until the first answer.
     Q_PROPERTY(QString stateId READ stateId NOTIFY changed)
+    // The link in words, the reason if there is one and the stored login; empty with `callback`.
+    Q_PROPERTY(QString linkId READ linkId NOTIFY changed)
+    Q_PROPERTY(QString reasonId READ reasonId NOTIFY changed)
+    Q_PROPERTY(QString linkLogin READ linkLogin NOTIFY changed)
     // What became of the last action, in the order to show it, without repeating the state.
     Q_PROPERTY(QStringList messageIds READ messageIds NOTIFY changed)
     // The exact return address, while there is a state that has one.
@@ -61,6 +70,9 @@ class TwitchSetupModel final : public QObject {
     void detach();
     bool offered() const { return offered_; }
     QString stateId() const;
+    QString linkId() const;
+    QString reasonId() const;
+    QString linkLogin() const { return callback().isEmpty() ? QString() : state_->link.login; }
     QStringList messageIds() const;
     QString callback() const { return known() ? state_->callback : QString(); }
     bool copyable() const { return !busy_ && !callback().isEmpty(); }

@@ -2,8 +2,8 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// The Twitch application: what the server says about it, the return address to register at Twitch,
-// what became of the last action, and one button that opens the form in its own place. Both fields
+// The Twitch application: what the server says about it and about the link of the channel, the
+// return address to register at Twitch, what became of the last action, and one button that opens the form in its own place. Both fields
 // are wiped before the pair is sent and whenever the form closes, and leaving the page closes it.
 Column {
     id: panel
@@ -70,10 +70,22 @@ Column {
         font.pixelSize: 16
     }
 
+    component Fact: Line {
+        property string textId
+        visible: textId.length > 0
+        text: textId ? qsTrId(textId) : ""
+    }
+
     Line { text: qsTrId("provider.twitch"); font.pixelSize: 20; font.bold: true }
-    Line {
-        visible: text.length > 0
-        text: panel.model?.stateId ? qsTrId(panel.model.stateId) : ""
+    Fact { textId: panel.model?.stateId ?? "" }
+    Fact { textId: panel.model?.linkId ?? "" }
+    Fact { textId: panel.model?.reasonId ?? "" }
+    Column {
+        visible: login.text.length > 0
+        width: panel.width
+        spacing: 7
+        Line { text: qsTrId("twitch.login"); font.pixelSize: 14; font.weight: Font.DemiBold }
+        Line { id: login; objectName: "twitchLoginValue"; text: panel.model?.linkLogin ?? "" }
     }
     Repeater {
         model: panel.messages

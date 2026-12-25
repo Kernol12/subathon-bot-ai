@@ -12,9 +12,11 @@ inline const QString kTwitch = QStringLiteral("api.twitch-setup.v1");
 
 // The committed example before the setup, changed by `spec`: the application and the revision, then
 // the last command and "running", "done" or its refusal, as in "ready 8 application done". Or
-// "missing": the server file has no return address.
+// "missing": the server file has no return address. After " with " comes another link: its state,
+// its reason and its login, "-" for null, as in "ready 7 with linked - example_login".
 inline QByteArray twitchSetup(const QString &spec) {
-    const auto words = spec.split(' ');
+    const auto words = spec.section(" with ", 0, 0).split(' '),
+               link = spec.section(" with ", 1).split(' ');
     const QJsonValue null;
     auto body = QJsonDocument::fromJson(example("twitch-setup-empty.json")).object();
     if (spec == u"missing") {
@@ -28,6 +30,14 @@ inline QByteArray twitchSetup(const QString &spec) {
         body["last_command"] = QJsonObject{{"kind", words[2]},
                                            {"state", refused ? "done" : words[3]},
                                            {"refusal", refused ? QJsonValue(words[3]) : null}};
+    }
+    if (link.size() > 2) {
+        const auto part = [&](const QString &text) {
+            return text == u"-" ? null : QJsonValue(text);
+        };
+        body["link"] = QJsonObject{{"state", link[0]},
+                                   {"reason", part(link[1])},
+                                   {"login", part(link.sliced(2).join(' '))}};
     }
     return QJsonDocument(body).toJson(QJsonDocument::Compact);
 }
@@ -94,6 +104,14 @@ struct TwitchRig : TimerRig, TwitchPeer {
         parts.removeAll("");
         return parts.join(' ').remove("twitch.").remove("elements.").remove("overlay.");
     }
+    // What the card says about the link: the state, the reason and the login, without empty ones.
+    QString link() const {
+        QStringList parts;
+        for (const char *name : {"linkId", "reasonId", "linkLogin"})
+            parts << model.property(name).toString();
+        parts.removeAll("");
+        return parts.join(' ');
+    }
     // Answers the next read, which starts at the latest one second later.
     bool read(TransportResult result) {
         if (!twitch.elementPending)
@@ -112,9 +130,9 @@ struct TwitchRig : TimerRig, TwitchPeer {
         model.save(id, secret);
         return twitch.elementPosts() == due && (!sends || twitch.elementCalls.last() == body);
     }
-    // One step: "+999" milliseconds, "= " what the card says, "> " the answer to the command,
-    // "late " the answer to the last request that was cancelled, one of the words below, or else
-    // the answer to the next read.
+    // One step: "+999" milliseconds, "= " what the card says, "@ " what it says about the link and
+    // "@" for nothing, "> " the answer to the command, "late " the answer to the last request that
+    // was cancelled, one of the words below, or else the answer to the next read.
     bool step(const QString &text) {
         const auto rest = text.section(' ', 1);
         const auto act = [](auto &&action) { return action(), true; };
@@ -122,6 +140,8 @@ struct TwitchRig : TimerRig, TwitchPeer {
             return act([&] { poll.advance(std::chrono::milliseconds(text.toInt())); });
         if (text.startsWith('='))
             return at() == rest;
+        if (text.startsWith('@'))
+            return link() == rest;
         if (text.startsWith('>'))
             return twitch.elementOpen(true) && twitch.elementAnswer(twitchReply(rest));
         if (text.startsWith("late"))
@@ -157,7 +177,7 @@ struct TwitchRig : TimerRig, TwitchPeer {
     QString play(const QString &steps) {
         for (const auto &text : steps.split(", "))
             if (!step(text))
-                return "failed: " + text + ", at " + at();
+                return "failed: " + text + ", at " + at() + " @ " + link();
         return at();
     }
 };

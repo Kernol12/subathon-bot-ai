@@ -82,6 +82,8 @@ never sends them twice by itself, and it names a result only for the revision it
 The four-minute rule is the one above. Both fields are wiped before the call into the model and
 whenever the form closes, and at the end of the program as above. The model overwrites its
 arguments as soon as the body is built, the body after the call and the server's raw answer after
-reading, since that can hold an attempt address; no link data is kept. Copy takes only the return
-address, and not while an own entry runs. Not wiped are the copies named for the token above and
+reading, since that can hold an attempt address, which is not kept. The state of the link, its
+reason and the stored login (#1707) stand on the card only as long as the return address does: they
+go with the facts, the connection and the session. Copy takes only the return address, and not
+while an own entry runs. Not wiped are the copies named for the token above and
 Qt's own JSON storage.

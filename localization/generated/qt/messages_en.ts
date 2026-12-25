@@ -2023,6 +2023,11 @@
       <extracomment>Twitch application card, again.</extracomment>
       <translation>For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more.</translation>
     </message>
+    <message id="twitch.application_changed">
+      <source>The Twitch application was changed.</source>
+      <extracomment>Twitch application card, application_changed.</extracomment>
+      <translation>The Twitch application was changed.</translation>
+    </message>
     <message id="twitch.callback">
       <source>Return address</source>
       <extracomment>Twitch application card, callback.</extracomment>
@@ -2073,6 +2078,16 @@
       <extracomment>Twitch application card, invalid.</extracomment>
       <translation>Enter the client ID and the client secret, each with at most 256 characters. Nothing was sent.</translation>
     </message>
+    <message id="twitch.link_again">
+      <source>Link the channel again.</source>
+      <extracomment>Twitch application card, link_again.</extracomment>
+      <translation>Link the channel again.</translation>
+    </message>
+    <message id="twitch.login">
+      <source>Stored Twitch login</source>
+      <extracomment>Twitch application card, login.</extracomment>
+      <translation>Stored Twitch login</translation>
+    </message>
     <message id="twitch.none">
       <source>No Twitch application is set up.</source>
       <extracomment>Twitch application card, none.</extracomment>
@@ -2094,9 +2109,19 @@
       <translation>The server sent an invalid Twitch status.</translation>
     </message>
     <message id="twitch.ready">
-      <source>A Twitch application is set up. Its status alone does not tell you whether the channel is linked.</source>
+      <source>A Twitch application is set up.</source>
       <extracomment>Twitch application card, ready.</extracomment>
-      <translation>A Twitch application is set up. Its status alone does not tell you whether the channel is linked.</translation>
+      <translation>A Twitch application is set up.</translation>
+    </message>
+    <message id="twitch.refresh_uncertain">
+      <source>The renewal of the access could not be confirmed.</source>
+      <extracomment>Twitch application card, refresh_uncertain.</extracomment>
+      <translation>The renewal of the access could not be confirmed.</translation>
+    </message>
+    <message id="twitch.rejected">
+      <source>Twitch did not confirm this authorization.</source>
+      <extracomment>Twitch application card, rejected.</extracomment>
+      <translation>Twitch did not confirm this authorization.</translation>
     </message>
     <message id="twitch.secret">
       <source>Client secret</source>
@@ -2118,10 +2143,20 @@
       <extracomment>Twitch application card, unavailable.</extracomment>
       <translation>Twitch setup status is unavailable.</translation>
     </message>
+    <message id="twitch.uncertain">
+      <source>The link status is unknown.</source>
+      <extracomment>Twitch application card, uncertain.</extracomment>
+      <translation>The link status is unknown.</translation>
+    </message>
     <message id="twitch.unknown">
       <source>The application status is unknown.</source>
       <extracomment>Twitch application card, unknown.</extracomment>
       <translation>The application status is unknown.</translation>
+    </message>
+    <message id="twitch.unlinked">
+      <source>No channel linked.</source>
+      <extracomment>Twitch application card, unlinked.</extracomment>
+      <translation>No channel linked.</translation>
     </message>
     <message id="twitch.unreadable">
       <source>The server cannot read the stored credentials. Ask the administrator.</source>
@@ -2132,6 +2167,11 @@
       <source>The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again.</source>
       <extracomment>Twitch application card, unsure.</extracomment>
       <translation>The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again.</translation>
+    </message>
+    <message id="twitch.unverified">
+      <source>The link is unverified.</source>
+      <extracomment>Twitch application card, unverified.</extracomment>
+      <translation>The link is unverified.</translation>
     </message>
     <message id="twitch.warning">
       <source>If you change the ID or the secret, the channel and the bot must be linked again.</source>
