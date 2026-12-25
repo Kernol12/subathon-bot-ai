@@ -233,7 +233,8 @@ class Api013RegPureTests final : public QObject {
                                                      "api.twitch-setup.v1",
                                                      "api.streamelements-setup.v1",
                                                      "api.contribution-review.v1",
-                                                     "api.setup-time.v1"};
+                                                     "api.setup-time.v1",
+                                                     "api.setup-rules.v1"};
         const std::vector<std::string_view> actual(api_negotiation::registry.begin(),
                                                    api_negotiation::registry.end());
         QCOMPARE(actual.size(), expected.size());

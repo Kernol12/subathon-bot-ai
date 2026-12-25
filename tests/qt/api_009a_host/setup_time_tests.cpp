@@ -286,7 +286,7 @@ class SetupTimeTests final : public QObject {
                      R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
-                     R"("api.setup-time.v1"]})"));
+                     R"("api.setup-time.v1","api.setup-rules.v1"]})"));
     }
     void V10() {
         TimeRig r;

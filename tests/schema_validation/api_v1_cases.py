@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 21,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 22,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 2, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
 http-api-setup-time-v1 revision 2,
+http-api-setup-rules-v1 revision 1,
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 3,
@@ -30,6 +31,25 @@ _TIME = {"initial_main_ms": "1", "maximum_main_ms": None, "hard_end_utc_ms": Non
 _SAVE = {**{key: value for key, value in _TIME.items() if key not in ("revision", "editable")},
          "operation_id": "01", "expected_revision": "0"}
 _MAXIMUM = "9223372036854775807"
+_DELTA = {"unit": "micro_points", "target_ref": "74", "fixed": "-0.40e+1"}
+_ACTION = {"action_ref": "61", "version_ref": "31", "delta": _DELTA}
+_TRIGGER = {"kind": "cheer", "condition": []}
+_RULE = {"rule_ref": "72", "version_ref": "31", "name": "n", "description": "", "enabled": False,
+         "priority": "0", "exclusive_group_ref": None, "excluded_rule_refs": [],
+         "common_condition": [], "triggers": [_TRIGGER], "actions": []}
+_RULES = {"configuration_ref": "52", "maximum_chain_depth": "1", "maximum_generated_events": "4294967295",
+          "definitions": []}
+_ACTOR = {"provider": "p", "source_account": "s", "actor_id": "a", "op": "equal"}
+_COMPARED = {"text": {"field": "connection_ref", "op": "equal", "value": ""},
+             "count": {"field": "bits", "op": "at_most", "value": "18446744073709551615"},
+             "integer": {"field": "adjustment_ms", "op": "less", "value": "-9223372036854775808"},
+             "flag": {"field": "paused", "op": "not_equal", "value": False},
+             "money": {"field": "source_amount", "op": "greater", "amount": "1.50", "currency": "EUR"},
+             "actor": _ACTOR,
+             "payment_evidence": {"value": "not_applicable", "op": "equal"},
+             "timer_lifecycle": {"value": "ready", "op": "equal"},
+             "countdown_phase": {"value": "grace", "op": "not_equal"},
+             "timer_transition": {"value": "confirmation_required", "op": "equal"}}
 _TRIAL = {"simulated": True, "bits": "1", "matched_rules": "0", "main_delta_ms": "0",
           "main_after_ms": "1", "score_delta_micro_points": "0", "limited": False,
           "not_covered": ["other_events", "live_state", "permissions", "milestones", "providers"]}
@@ -381,6 +401,61 @@ API_V1_CASES = (
     ("time_saved.first", "SetupTimeSaved", {"revision": "1"}, True),
     ("time_saved.zero", "SetupTimeSaved", {"revision": "0"}, False),
     ("time_saved.extra", "SetupTimeSaved", {"revision": "1", "editable": True}, False),
+    ("rules.none", "SetupRules", _RULES, True),
+    ("rules.two", "SetupRules", {**_RULES, "definitions": [_RULE, _RULE]}, True),
+    *((f"rules.{name}_{value}", "SetupRules", {**_RULES, name: value}, False) for name, value in (
+        ("configuration_ref", ""), ("configuration_ref", "5"), ("configuration_ref", "server-file"),
+        ("maximum_chain_depth", "0"), ("maximum_chain_depth", 1), ("maximum_chain_depth", "01"),
+        ("maximum_generated_events", "4294967296"), ("definitions", None))),
+    *((f"rules.missing_{name}", "SetupRules",
+       {key: value for key, value in _RULES.items() if key != name}, False) for name in _RULES),
+    ("rules.extra", "SetupRules", {**_RULES, "revision": "0"}, False),
+    ("rule.smallest", "SetupRule", _RULE, True),
+    ("rule.full", "SetupRule",
+     {**_RULE, "enabled": True, "priority": "-9223372036854775808", "exclusive_group_ref": "67",
+      "excluded_rule_refs": ["72", "00ff"], "common_condition": [{"flag": _COMPARED["flag"]}],
+      "triggers": [_TRIGGER, {"kind": "named_event", "condition": [{"actor": _ACTOR}]}],
+      "actions": [_ACTION, {**_ACTION, "delta": {**_DELTA, "unit": "milliseconds"}}]}, True),
+    *((f"rule.{name}_{index}", "SetupRule", {**_RULE, name: value}, False) for index, (name, value) in enumerate((
+        ("rule_ref", ""), ("rule_ref", "sub"), ("version_ref", None), ("name", ""), ("description", None),
+        ("enabled", "true"), ("priority", 0), ("priority", "9223372036854775808"),
+        ("exclusive_group_ref", ""), ("excluded_rule_refs", ["other"]), ("common_condition", None),
+        ("triggers", []), ("triggers", [{"kind": "cheer"}]), ("triggers", [{**_TRIGGER, "kind": "other"}]),
+        ("triggers", [{**_TRIGGER, "name": "n"}]), ("actions", [{**_ACTION, "chat": {}}]),
+        ("actions", [{"action_ref": "61", "version_ref": "31"}]),
+        ("actions", [{**_ACTION, "delta": {**_DELTA, "unit": "whole_count"}}]),
+        ("actions", [{**_ACTION, "delta": {**_DELTA, "target_ref": "main"}}]),
+        ("actions", [{**_ACTION, "delta": {**_DELTA, "fixed": 60000}}])))),
+    *((f"rule.missing_{name}", "SetupRule",
+       {key: value for key, value in _RULE.items() if key != name}, False) for name in _RULE),
+    ("rule.extra", "SetupRule", {**_RULE, "rule": ""}, False),
+    *((f"node.{name}", "SetupRuleNode", {name: value}, True) for name, value in (
+        ("all", ["1", "4095"]), ("any", ["2"]), ("not", "1"), *_COMPARED.items())),
+    *((f"node.{name}_{index}", "SetupRuleNode", {name: value}, False) for index, (name, value) in enumerate((
+        ("all", []), ("any", [1]), ("not", "0"), ("not", "4096"), ("not", ["1"]), ("other", "1"),
+        ("text", {**_COMPARED["text"], "op": "less"}), ("text", {**_COMPARED["text"], "field": "bits"}),
+        ("count", {**_COMPARED["count"], "value": "-1"}), ("count", {**_COMPARED["count"], "value": 1}),
+        ("integer", {**_COMPARED["integer"], "value": "9223372036854775808"}),
+        ("flag", {**_COMPARED["flag"], "value": "false"}), ("money", {**_COMPARED["money"], "amount": "1,5"}),
+        ("money", {**_COMPARED["money"], "currency": ""}), ("actor", {**_ACTOR, "actor_id": ""}),
+        ("payment_evidence", {"value": "unknown", "op": "equal"}),
+        ("timer_lifecycle", {"value": "Ready", "op": "equal"}),
+        ("countdown_phase", {"value": "main", "op": "less"}),
+        ("timer_transition", {"value": "main_expired"})))),
+    *((f"node.{name}_extra", "SetupRuleNode", {name: {**value, "extra": ""}}, False)
+      for name, value in _COMPARED.items()),
+    ("node.empty", "SetupRuleNode", {}, False),
+    ("node.two", "SetupRuleNode", {"not": "1", "all": ["1"]}, False),
+    ("rule_reference.byte", "SetupRuleReference", "00", True),
+    ("rule_reference.longest", "SetupRuleReference", "ff" * 4096, True),
+    ("rule_reference.over", "SetupRuleReference", "ff" * 4097, False),
+    ("rule_reference.odd", "SetupRuleReference", "0", False),
+    ("rule_reference.uppercase", "SetupRuleReference", "FF", False),
+    ("rule_reference.empty", "SetupRuleReference", "", False),
+    *((f"rule_decimal.{value}", "SetupRuleDecimal", value, True)
+      for value in ("0", "-0", "-0.4", "1.50", "9007199254740993", "1.2e+00")),
+    *((f"rule_decimal.not_{value}", "SetupRuleDecimal", value, False)
+      for value in ("", "+1", "01", ".5", "1.", "1e", " 1", "1\n", 1)),
     ("identifier.api_v1", "ProtocolIdentifier", "api.v1", True),
     ("identifier.maximum_length", "ProtocolIdentifier", "a" * 64, True),
     ("identifier.too_long", "ProtocolIdentifier", "a" * 65, False),

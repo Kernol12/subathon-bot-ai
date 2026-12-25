@@ -204,7 +204,8 @@ class DeploymentTests : public QObject {
                 "api.setup-status.v1",        "api.setup-trial.v1",
                 "api.provider-status.v1",     "api.overlay-links.v1",
                 "api.twitch-setup.v1",        "api.streamelements-setup.v1",
-                "api.contribution-review.v1", "api.setup-time.v1"};
+                "api.contribution-review.v1", "api.setup-time.v1",
+                "api.setup-rules.v1"};
             QCOMPARE(body.value("capabilities").toArray(), capabilities);
         } else {
             QCOMPARE(body.value("code").toString(), QString("not_authorized"));
