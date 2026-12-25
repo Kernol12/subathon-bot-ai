@@ -226,6 +226,11 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
         message(FATAL_ERROR "Time settings require the native API-009a host suite")
     endif()
+    option(SUBATHON_BUILD_API_1729_HOST_TESTS "Build the owner setup rules rows" OFF)
+    if(SUBATHON_BUILD_API_1729_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "Setup rules require the native API-009a host suite")
+    endif()
     option(SUBATHON_BUILD_API_1331_HOST_TESTS "Build the milestone progress read rows" OFF)
     if(SUBATHON_BUILD_API_1331_HOST_TESTS AND
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))

@@ -212,14 +212,15 @@ class Api009aWireTests : public QObject {
             "api.setup-status.v1",        "api.setup-trial.v1",
             "api.provider-status.v1",     "api.overlay-links.v1",
             "api.twitch-setup.v1",        "api.streamelements-setup.v1",
-            "api.contribution-review.v1", "api.setup-time.v1"};
+            "api.contribution-review.v1", "api.setup-time.v1",
+            "api.setup-rules.v1"};
         QCOMPARE(
             bytes_of(r.send(negotiate("/api/v1/negotiate", "api.v1", ""))),
             QByteArray::fromStdString(ok_json(
                 R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
                 R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
                 R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
-                R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1"]})")));
+                R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1"]})")));
         QCOMPARE(r.serving->advertised(), four);
         // http-api-login-v1 §1 (1573.5): not served until #1445, so an unknown path.
         QCOMPARE(bytes_of(r.send(post("/api/v1/reauthenticate", "{}"))),
