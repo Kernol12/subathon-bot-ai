@@ -35,12 +35,13 @@ inline HttpReply challenge() {
 struct ProgressPeer : MilestoneTransport {
     int calls = 0;
     bool valid = true;
+    QByteArray bearer = timerAuthorization();
     Completion pending;
     Completion late;
 
     void readProgress(const QByteArray &authorization, Completion completion) override {
         ++calls;
-        valid = valid && !pending && authorization == timerAuthorization();
+        valid = valid && !pending && authorization == bearer;
         pending = std::move(completion);
     }
     void cancelProgress() override {

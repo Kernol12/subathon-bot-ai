@@ -540,8 +540,8 @@ class DesktopElementsTests : public QObject {
                 r.elementCalls.last() == elementsBody("7", kToken.toLatin1()));
     }
 
-    // K2: the question stays with a message. "empty" and "long" are never sent, and "empty" changes
-    // nothing.
+    // K2: the question stays with a message, except after an empty password alone. "empty" and
+    // "long" are never sent, and "empty" changes nothing.
     void K2_outcomes_data() {
         table({"answer", "seen"}, {{"403", "refused"},
                                    {"503", "unavailable"},
@@ -672,7 +672,7 @@ class DesktopElementsTests : public QObject {
         QVERIFY(r.elementAnswer(reply(401, {})));
         QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
         QVERIFY(r.login.authorizationValue() == bearerAgain());
-        QCOMPARE(r.at(), "protocol");
+        QCOMPARE(r.at(), "none on");
         QCOMPARE(peer.signOuts, 0);
         QVERIFY(r.read("none 7")); // with the second token
         QCOMPARE(r.at(), "none on");

@@ -94,12 +94,13 @@ class TimerPeer final : public TimerTransport {
     Completion pending;
     Completion late;
     bool overlap = false;
+    QByteArray bearer = timerAuthorization();
 
     void request(Kind kind, const QByteArray &authorization, const QByteArray &body,
                  Completion completion) override {
         if (pending)
             overlap = true;
-        calls.append({kind, authorization == timerAuthorization(), body});
+        calls.append({kind, authorization == bearer, body});
         pending = std::move(completion);
     }
     void cancel() override {

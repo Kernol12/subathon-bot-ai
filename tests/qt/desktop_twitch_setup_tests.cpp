@@ -922,8 +922,8 @@ class DesktopTwitchSetupTests : public QObject {
             password 503 | none question on confirm.unavailable | 0
             password lost | none question on confirm.lost | 0
             password empty | none question on | 0
-            password 503, password empty | none question on confirm.unavailable | 0
-            password lost, password empty | none question on confirm.lost | 0
+            password 503, = none question on confirm.unavailable, password empty | none question on confirm.unavailable | 0
+            password lost, = none question on confirm.lost, password empty | none question on confirm.lost | 0
             password long, = none question on confirm.refused, password unusable | none question on confirm.lost | 0)");
     }
     void V2_outcomes() {
