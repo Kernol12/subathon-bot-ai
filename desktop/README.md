@@ -64,3 +64,13 @@ Close, at the end of the session, on a lost connection and when it is no longer 
 wiped are Qt's network and TLS buffers, the copies made by Show and Copy (QML, JavaScript, text
 field, accessibility), a marked text's selection, the clipboard and its history, swap and crash
 files.
+
+The StreamElements token (#1653): when the server advertises `api.streamelements-setup.v1`, the
+owner enters or replaces it on Connections. "Saved" means that the server stored it, not that
+StreamElements accepts it. The program never sends a token twice by itself; after a lost or
+unusable answer it reads the state and says what that proves. The server wants a sign-in younger
+than five minutes, so from four minutes on the page asks for a new one instead of opening the form.
+The field is wiped before the token is sent and whenever the form closes, and the program's own
+copies of it are overwritten after the call. Not wiped are short-lived copies in QML and `QString`,
+Qt's copy of the request until the reply is released, Qt's network and TLS buffers, the clipboard
+and its history, swap and crash files.
