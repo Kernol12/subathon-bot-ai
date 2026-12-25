@@ -33,6 +33,7 @@
 #include "auth_budget.hpp"
 #include "program.hpp"
 #include "provider_status.hpp"
+#include "review_routes.hpp"
 #include "session_policy.hpp"
 #include "streamelements_setup.hpp"
 #include "twitch_setup.hpp"
@@ -68,6 +69,7 @@ struct Deployment {
     provider::Reader providers{};
     twitch_setup::Ports twitch{};
     streamelements_setup::Ports streamelements{};
+    review::Port review{};
 };
 // Named reasons (no secret): "" (serving with edge), "auth.unavailable" (no edge),
 // "auth.budget_unavailable" (budget registration refused), "host.invalid_options",

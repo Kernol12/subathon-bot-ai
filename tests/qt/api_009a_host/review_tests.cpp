@@ -1,0 +1,647 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// #1330 (http-api-contribution-review-v1): the owner's four routes for held Twitch contributions
+// over the real Host, writer, SQLite and rule host, with the scripted Twitch of #978. That suite's
+// rig is shared by include. Its hooks are defined here, and its main() starts the HR rows below.
+#include "provider_status_tests.cpp"
+
+#include "program/review_routes.hpp"
+#include "program/review_service.hpp"
+#include "program/writer_profile.hpp"
+#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
+
+QByteArray read978(QString path) {
+    QFile input(path);
+    require(input.open(QIODevice::ReadOnly), "fixture");
+    return input.readAll();
+}
+QJsonObject example978(QString name) {
+    return QJsonDocument::fromJson(read978(SETUP_EXAMPLES "/" + name + ".json")).object();
+}
+// Start 80,000 ms, cap 82,000 ms. From 100 bits: 5,000 ms and 2.5 points on the track `goals`,
+// with the targets m1, m2 and m3 at 1, 2 and 4 points.
+void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
+    auto config = read978(API_009A_SAMPLE);
+    const auto set = [&config](const char *from, const char *to) {
+        require(config.count(from) == 1, "one place in the sample");
+        config.replace(from, to);
+    };
+    set("3600000", "80000");
+    set(R"("maximum_main_ms": null)", R"("maximum_main_ms": 82000)");
+    set(R"("settlement_policy")", R"("channel_id":"room-1","settlement_policy")");
+    if (twitch)
+        set(R"("providers": {)",
+            R"("providers": {"twitch":{"installation_callback_url":"https://example.test/privatecb"},)");
+    set(R"("track_ref": "track")", R"("track_ref": "goals")");
+    set(R"("target_points": "100")", R"("target_points": "1")");
+    set(R"("250.5" })", R"("2" },{"milestone_ref":"m3","target_points":"4"})");
+    set(R"("fixed": "60000" })", R"("fixed": "5000" }},{"action_ref":"points","version_ref":"1",
+        "delta":{"unit":"micro_points","target_ref":"goals","fixed":"2500000"})");
+    r.writeOnce(r.file, config);
+    auto d = r.deployment(true);
+    d.providers = std::move(reader);
+    // The consoles are made after the program and are replaced by a restart.
+    auto &made = static_cast<Consoles &>(r).consoles;
+    if (twitch)
+        d.review = [&made](const pg::review::Call &call) { return made->review(call); };
+    r.program = std::make_unique<pg::Program>(static_cast<ReferenceClockSampler &>(r), r.entropy,
+                                              static_cast<sd::LiveScheduler &>(r));
+    r.serving = std::make_unique<pg::Serving>(std::move(d));
+    r.program->start(
+        r.launchArgs(), pg::production_profile.writer,
+        [&r](const pg::Program::Bound &bound, auto proceed) {
+            r.writer = &bound.writer;
+            r.serving->start(bound, [&r, proceed](Serve s, std::string reason) {
+                r.served.emplace(s, std::move(reason));
+                proceed(s == Serve::serving);
+            });
+        },
+        [&r](auto s) { r.startup = std::move(s); });
+    require(QTest::qWaitFor([&] { return r.startup.has_value(); }, 60000) && r.ready() && r.owner(),
+            "owner with the review configuration");
+}
+
+#define SAME(actual, expected) QCOMPARE(bytes_of(actual), bytes_of(expected))
+namespace {
+namespace rv = pg::review;
+namespace rc = reviewed_credit;
+using Fields = QJsonObject;
+constexpr auto list_path = "/api/v1/review/list"sv, preview_path = "/api/v1/review/preview"sv,
+               decision_path = "/api/v1/review/decision"sv, resume_path = "/api/v1/review/resume"sv;
+const auto conflict = failure("HTTP/1.1 409 Conflict", "conflict");
+const auto invalid = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
+const auto broken_json = failure("HTTP/1.1 400 Bad Request", "invalid_json");
+
+// The bytes of an example, without the line feed at the end of its file.
+std::string example(const char *name) {
+    return read978(QString(SETUP_EXAMPLES "/%1.json").arg(name)).trimmed().toStdString();
+}
+std::string body_of(const Fields &fields) {
+    return QJsonDocument(fields).toJson(QJsonDocument::Compact).toStdString();
+}
+Fields with(Fields fields, const Fields &more) {
+    for (auto i = more.begin(); i != more.end(); ++i)
+        fields[i.key()] = i.value();
+    return fields;
+}
+Fields pair(int contribution = 0, int receipt = 1) {
+    return {{"contribution_id", QString::number(contribution)},
+            {"receipt_id", QString::number(receipt)}};
+}
+// JSON written with single quotes, because moc does not know raw strings.
+std::string json(std::string text) {
+    std::ranges::replace(text, '\'', '"');
+    return text;
+}
+// A reply's object about one held contribution.
+std::string about(int contribution, const std::string &rest) {
+    return json("{'contribution_id':'" + std::to_string(contribution) + "','receipt_id':'" +
+                std::to_string(contribution + 1) + "'" + rest + "}");
+}
+std::string about(const char *intent, const std::string &rest, int contribution = 0) {
+    return about(contribution, ",'intent':'" + std::string(intent) + "'" + rest);
+}
+std::string rejected(const std::string &operation = "01", int contribution = 0) {
+    const auto rest = ",'operation_id':'" + operation + "','status':'rejected','actual':null";
+    return ok_reply(about("reject", rest, contribution));
+}
+std::string item(int contribution, const std::string &kind, const std::string &amount,
+                 const std::string &name, const std::string &unit = "null") {
+    return about(contribution, ",'kind':'" + kind + "','amount':" + amount +
+                                   ",'arrival_utc_ms':'1000','supporter_name':" + name +
+                                   ",'needs_resume':" + (unit == "null" ? "false" : "true") +
+                                   ",'resume_unit':" + unit);
+}
+std::string page(const std::string &items, const std::string &next = "null") {
+    return ok_reply(json("{'items':[" + items + "],'next_after_receipt_id':" + next + "}"));
+}
+
+struct ReviewRig : Consoles {
+    int sent = 0;
+    using Consoles::Consoles;
+
+    std::string post(std::string_view path, const std::string &body, std::string_view who = {}) {
+        return wire(post_json(path, body, bearer(who.empty() ? token : who))).bytes;
+    }
+    // §6: a request that meets other work gets 503. The client repeats, here a read.
+    void settle() {
+        (void)QTest::qWaitFor(
+            [&] { return post(list_path, json("{'after_receipt_id':null}")) != unavailable; },
+            10000);
+    }
+    std::string ask(std::string_view path, const Fields &fields, std::string_view who = {}) {
+        settle();
+        return post(path, body_of(fields), who);
+    }
+    std::string list(QJsonValue after = {}) {
+        return ask(list_path, {{"after_receipt_id", after}});
+    }
+    std::string preview(const char *intent = "accept", const Fields &p = pair()) {
+        return ask(preview_path, with(p, {{"intent", intent}}));
+    }
+    // Empty unless the preview is ready.
+    QString revision(const char *intent = "accept", const Fields &p = pair()) {
+        return QJsonDocument::fromJson(bytes_of(payload({preview(intent, p)})))
+            .object()["expected_revision"]
+            .toString();
+    }
+    static Fields decision(const char *intent, const char *operation, const QString &consent,
+                           const Fields &p = pair(), const QString &reason = "checked") {
+        return with(p, {{"intent", intent},
+                        {"operation_id", operation},
+                        {"expected_revision", consent},
+                        {"reason", reason}});
+    }
+    std::string decide(auto... fields) { return ask(decision_path, decision(fields...)); }
+    std::string resume(const char *unit, const char *operation, const Fields &p = pair()) {
+        return ask(resume_path, with(p, {{"unit", unit}, {"operation_id", operation}}));
+    }
+    // One well-formed request for each route.
+    static std::vector<std::pair<std::string_view, Fields>> family(const QString &consent,
+                                                                   const Fields &p = pair()) {
+        return {{list_path, {{"after_receipt_id", QJsonValue()}}},
+                {preview_path, with(p, {{"intent", "accept"}})},
+                {decision_path, decision("accept", "01", consent, p)},
+                {resume_path, with(p, {{"unit", "U1"}, {"operation_id", "01"}})}};
+    }
+
+    bool connect() {
+        return QTest::qWaitFor([&] { return statusOf(0)["health"] == "connected"; }, 10000);
+    }
+    // The rule host runs and the timer is paused, so that every contribution is held.
+    bool open() {
+        return listen() && linkUser() && startTimer() && connect() && manual(true, "02");
+    }
+    // The new consoles validate the stored tokens again.
+    bool restart() {
+        auto &known = script.http.validate_by_token;
+        known["app-1"] = {200,
+                          {},
+                          json("{'client_id':'cid-A','login':null,'scopes':[],"
+                               "'user_id':null,'expires_in':5011271}")};
+        known["at-1"] = {200,
+                         {},
+                         json("{'client_id':'cid-A','login':'" + loginMarker +
+                              "','scopes':['bits:read','channel:read:subscriptions'],'user_id':'" +
+                              user + "','expires_in':5011271}")};
+        resetConsole();
+        return listen() && connect();
+    }
+    bool hold(const std::string &type, const std::string &name, const std::string &facts) {
+        const auto text = json("{'metadata':{'message_id':'n-" + std::to_string(++sent) +
+                               "','message_type':'notification','subscription_type':'" + type +
+                               "','subscription_version':'1'},'payload':{'subscription':{'type':'" +
+                               type + "','version':'1','condition':{'broadcaster_user_id':'" +
+                               user + "'}},'event':{'broadcaster_user_id':'" + user +
+                               "','user_id':'2001','user_name':" + name + "," + facts + "}}}");
+        tw.invoke([&] { tw.receive(ws978::Text{tw.id, text}); });
+        return QTest::qWaitFor([&] { return count("subathon_rule_intake WHERE phase=3") == sent; },
+                               10000);
+    }
+    bool cheer(int bits = 250) {
+        return hold("channel.cheer", "'Ada'",
+                    "'is_anonymous':false,'bits':" + std::to_string(bits));
+    }
+
+    void sql_unit(const QString &text, const SqlRow &values = {}) {
+        account_sessions_fixture::run(*writer, [&](SqliteWorkContext c) -> QVariant {
+            auto s = c.begin();
+            (void)s.execute({text, values});
+            s.commit();
+            return 1;
+        });
+    }
+    // A session of `account` that signed in at `at`, for one hour.
+    void session(const std::string &bearer_token, const QByteArray &account, qint64 at) {
+        const auto digest = std::get<AccountSessionDigest>(prepare_account_session(bearer_token));
+        sql_unit(
+            "INSERT INTO main.subathon_account_sessions SELECT a.installation_ref,"
+            "a.account_ref,?,i.session_epoch_ref,a.session_epoch_ref,X'72',1,?,0,0,?,?,? "
+            "FROM main.subathon_accounts a JOIN main.subathon_account_installation i "
+            "ON i.installation_ref=a.installation_ref WHERE a.account_ref=?",
+            {bytes_of(bearer_token.substr(0, 8)),
+             QByteArray(reinterpret_cast<const char *>(digest.data()), qsizetype(digest.size())),
+             at, at, at + 3600000, account});
+    }
+    // A signed-in account that is not the owner.
+    std::string stranger() {
+        const std::string other(64, 'b');
+        sql_unit("INSERT INTO main.subathon_accounts VALUES(X'49',X'42',1,X'43',X'4b')");
+        session(other, "B", QDateTime::currentMSecsSinceEpoch());
+        return other;
+    }
+    // Everything that a decision, a Resume or a credit writes.
+    QList<QList<QVariantList>> written() {
+        QList<QList<QVariantList>> all;
+        for (const char *table : {"review_work", "review_entries", "app_claims",
+                                  "rule_chain_attempts", "rule_chain_closures", "app_head"})
+            all.append(image(QString("subathon_") + table));
+        return all;
+    }
+    qint64 claims() { return count("subathon_app_claims"); }
+    qint64 decisions() { return count("subathon_review_entries WHERE decision_kind IS NOT NULL"); }
+};
+
+// Each session gets `expected` on all four routes and nothing is written, before the owner's Accept
+// and again after it with the used operation.
+void refuses(ReviewRig &r, const std::vector<std::string> &sessions,
+             const std::vector<Fields> &pairs, const std::string &expected) {
+    const auto consent = r.revision();
+    for (bool decided : {false, true}) {
+        const auto before = r.written();
+        for (const auto &who : sessions)
+            for (const auto &p : pairs)
+                for (const auto &[path, fields] : ReviewRig::family(consent, p))
+                    SAME(r.ask(path, fields, who), expected);
+        QVERIFY(r.written() == before);
+        if (!decided)
+            SAME(r.decide("accept", "01", consent), ok_reply(example("review-decision-applied")));
+    }
+}
+
+class Review1330 final : public QObject {
+    Q_OBJECT
+  private slots:
+    void HR01() {
+        ReviewRig r;
+        QVERIFY(r.open());
+        SAME(r.list(), page(""));
+        r.tick = 234;
+        QVERIFY(r.cheer(500));
+        SAME(r.list(), ok_reply(example("review-list")));
+    }
+    void HR02() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const auto before = r.written();
+        QStringList revisions;
+        for (const char *intent : {"accept", "reject"}) {
+            const auto reply = r.preview(intent);
+            revisions << r.revision(intent);
+            auto expected = QString::fromStdString(example("review-preview"));
+            expected.replace("accept", intent).replace(QString(64, '0'), revisions.last());
+            SAME(reply, ok_reply(expected.toStdString()));
+        }
+        QVERIFY(revisions[0].size() == 64 && revisions[0] != revisions[1]);
+        QVERIFY(r.written() == before);
+    }
+    void HR03() {
+        ReviewRig r;
+        // The rule host runs again after a restart of the consoles: it holds the contribution.
+        QVERIFY(r.open() && r.restart() && r.cheer());
+        const auto claims = r.claims();
+        const auto consent = r.revision();
+        const auto applied = ok_reply(example("review-decision-applied"));
+        SAME(r.decide("accept", "01", consent), applied);
+        SAME(r.decide("accept", "01", consent), applied); // the first answer was lost
+        QVERIFY(r.restart());
+        SAME(r.decide("accept", "01", consent), applied);
+        QCOMPARE(r.claims(), claims + 1);
+        QCOMPARE(r.decisions(), 1);
+        QCOMPARE(r.mainTime(true), 82000);
+        const auto progress = r.wire(request("GET", "/api/v1/milestones/progress", r.auth()));
+        QCOMPARE(QJsonDocument::fromJson(bytes_of(payload(progress)))["score_micro_points"],
+                 QJsonValue("2500000"));
+        SAME(r.list(), page(""));
+    }
+    void HR04() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const auto claims = r.claims();
+        const auto consent = r.revision("reject");
+        SAME(r.decide("reject", "01", consent), rejected());
+        SAME(r.decide("reject", "01", consent), rejected());
+        SAME(r.decide("reject", "01", consent, pair(), "other"), conflict);
+        QCOMPARE(r.claims(), claims);
+        QCOMPARE(r.decisions(), 1);
+        QCOMPARE(r.mainTime(true), 80000);
+        SAME(r.list(), page(""));
+    }
+    void HR05() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const auto owner = r.image("subathon_account_sessions").at(0).at(1).toByteArray();
+        const std::string unknown(64, 'c'), expired(64, 'd'), revoked(64, 'e');
+        r.session(expired, owner, now - 3600001);
+        r.session(revoked, owner, now);
+        r.sql_unit("UPDATE main.subathon_account_sessions SET state=1 WHERE session_ref=?",
+                   {bytes_of(revoked.substr(0, 8))});
+        refuses(r, {unknown, expired, revoked}, {pair()}, unauthorized);
+    }
+    void HR06() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        refuses(r, {r.stranger()}, {pair(), pair(8, 9)}, forbidden);
+    }
+    void HR07() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const auto consent = r.revision();
+        const auto before = r.written();
+        for (const auto &p : {pair(8, 9), pair(0, 2), pair(1, 1)}) {
+            SAME(r.preview("accept", p), unavailable);
+            SAME(r.decide("accept", "01", consent, p), unavailable);
+            SAME(r.resume("U1", "01", p), unavailable);
+        }
+        QVERIFY(r.written() == before);
+        QCOMPARE(consent.size(), 64);
+    }
+    void HR08() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer() && r.cheer());
+        const auto claims = r.claims();
+        auto accept = r.revision("accept"), reject = r.revision("reject");
+        SAME(r.decide("accept", "01", accept), ok_reply(example("review-decision-applied")));
+        SAME(r.decide("reject", "02", reject), conflict);
+        QCOMPARE(r.decisions(), 1);
+        const auto second = pair(1, 2);
+        accept = r.revision("accept", second), reject = r.revision("reject", second);
+        SAME(r.decide("reject", "03", reject, second), rejected("03", 1));
+        SAME(r.decide("accept", "04", accept, second), conflict);
+        QCOMPARE(r.decisions(), 2);
+        QCOMPARE(r.claims(), claims + 1);
+    }
+    void HR09() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const auto old = r.revision();
+        QVERIFY(r.manual(false, "03"));
+        const auto before = r.written();
+        SAME(r.decide("accept", "01", old), conflict);
+        QVERIFY(r.written() == before);
+        const auto consent = r.revision();
+        QVERIFY(consent != old);
+        SAME(r.decide("accept", "01", consent), ok_reply(example("review-decision-applied")));
+        QCOMPARE(r.mainTime(false), 82000);
+    }
+    void HR10() {
+        ReviewRig r;
+        QVERIFY(r.open());
+        std::string first;
+        const auto row = [](int i) { return item(i, "cheer", "'250'", "'Ada'"); };
+        for (int i = 0; i < 16; ++i) {
+            QVERIFY(r.cheer());
+            first += (i ? "," : "") + row(i);
+        }
+        SAME(r.list(), page(first));
+        QVERIFY(r.cheer());
+        SAME(r.list(), page(first, "'16'"));
+        SAME(r.list("16"), page(row(16)));
+        SAME(r.list("17"), page(""));
+    }
+    void HR11() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer() && r.cheer() && r.cheer() && r.cheer());
+        const auto before = r.written();
+        const auto family = ReviewRig::family(r.revision());
+        const auto hex = [](int n) { return QString("ab").repeated(n); };
+        // Each wrong value alone in an otherwise valid request.
+        const std::vector<std::pair<const char *, QJsonArray>> wrong{
+            {"contribution_id", {"", "01", "-1", 0, QJsonValue(), "18446744073709551616"}},
+            {"receipt_id", {"", "0", "01", 1, QJsonValue(), "18446744073709551616"}},
+            {"after_receipt_id", {"", "0", "01", 1, "18446744073709551616"}},
+            {"intent", {"", "Accept", "hold", 1, QJsonValue()}},
+            {"operation_id", {"", hex(114), hex(256), "abc", "AB", "0g", 1}},
+            {"expected_revision",
+             {"", QString(63, '0'), QString(65, '0'), QString(64, 'A'), QJsonValue()}},
+            {"reason", {"", QString(257, 'a'), QString(129, QChar(0xeb)), 1}},
+            {"unit", {"", "U", "U0", "U01", "1", "u1", "U4294967296", QJsonValue()}}};
+        int tried = 0;
+        for (const auto &[path, valid] : family) {
+            SAME(r.ask(path, with(valid, {{"other", "1"}})), invalid);
+            auto cut = body_of(valid);
+            cut.pop_back();
+            SAME(r.post(path, cut), broken_json);
+            for (const auto &name : valid.keys()) {
+                auto fields = valid;
+                fields.remove(name);
+                SAME(r.post(path, body_of(fields)), invalid);
+                for (const auto &[member, values] : wrong)
+                    for (const auto &value : values)
+                        if (name == member) {
+                            SAME(r.post(path, body_of(with(valid, {{name, value}}))), invalid);
+                            ++tried;
+                        }
+            }
+        }
+        QCOMPARE(tried, 3 * 6 + 3 * 6 + 5 + 2 * 5 + 2 * 7 + 5 + 4 + 8);
+        for (const auto &[index, more] : {std::pair{2, Fields{{"operation_id", hex(257)}}},
+                                          {3, Fields{{"operation_id", hex(257)}}},
+                                          {2, Fields{{"reason", QString(513, 'a')}}}}) {
+            const auto over =
+                r.post(family[index].first, body_of(with(family[index].second, more)));
+            QVERIFY(over.starts_with("HTTP/1.1 413 ") &&
+                    over.ends_with(json("{'code':'resource_limit','correlation_id':null}")));
+        }
+        SAME(r.resume("U4294967295", "01"), conflict);
+        QVERIFY(r.written() == before);
+
+        const auto longest = hex(113).toLatin1();
+        const std::tuple<const char *, QString, std::string> accepted[]{
+            {"01", "a", ""},
+            {longest.constData(), QString(256, 'b'), ""},
+            {"03", QString(128, QChar(0xeb)), ""},
+            {"04", "?", QString("\\u0061").repeated(256).toStdString()}}; // as the client wrote it
+        for (int i = 0; i < 4; ++i) {
+            const auto &[operation, reason, escaped] = accepted[i];
+            const auto p = pair(i, i + 1);
+            auto body = body_of(
+                ReviewRig::decision("reject", operation, r.revision("reject", p), p, reason));
+            if (!escaped.empty())
+                body.replace(body.find('?'), 1, escaped);
+            SAME(r.post(decision_path, body), rejected(operation, i));
+        }
+    }
+    void HR12() {
+        ReviewRig r;
+        QVERIFY(r.open());
+        QVERIFY(r.hold("channel.subscription.gift", "null",
+                       "'tier':'1000','total':3,'is_anonymous':true"));
+        QVERIFY(r.hold("channel.subscribe", "'Ada'", "'tier':'1000','is_gift':false"));
+        QVERIFY(
+            r.hold("channel.subscription.message", "'Lin'", "'tier':'2000','cumulative_months':7"));
+        SAME(r.list(), page(item(0, "gift_bundle", "'3'", "null") + ',' +
+                            item(1, "new_subscription", "null", "'Ada'") + ',' +
+                            item(2, "reported_resub", "null", "'Lin'")));
+    }
+    void HR13() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const auto claims = r.claims();
+        // What an Accept leaves that was cut off after its first commit.
+        const QByteArray root("rule-intake:1");
+        r.sql_unit("INSERT INTO main.subathon_rule_chain_attempts(installation_ref,root_ref,"
+                   "unit_ref,purpose,anchor_ref,receipt_id,normalized_occurrence_ref) "
+                   "VALUES(X'49',?,X'5531',0,?,?,?)",
+                   {root, root, be(1), root});
+        SAME(r.list(), page(item(0, "cheer", "'250'", "'Ada'", "'U1'")));
+        SAME(r.preview(), ok_reply(about("accept", ",'status':'needs_resume','blockers':null,"
+                                                   "'award':null,'expected_revision':null")));
+        const auto resumed = ok_reply(example("review-resumed"));
+        SAME(r.resume("U1", "01"), resumed);
+        SAME(r.resume("U1", "01"), resumed);
+        SAME(r.resume("U1", "02"), conflict);
+        SAME(r.resume("U2", "01"), conflict);
+        QCOMPARE(r.claims(), claims);
+        QCOMPARE(r.mainTime(true), 80000);
+        SAME(r.list(), page(item(0, "cheer", "'250'", "'Ada'")));
+        QCOMPARE(r.revision().size(), 64);
+    }
+    void HR14() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const auto old = r.revision();
+        r.sql_unit("UPDATE main.subathon_contributions SET settlement=0");
+        const auto before = r.written();
+        SAME(r.preview(), ok_reply(about("accept", ",'status':'held','blockers':['settlement'],"
+                                                   "'award':null,'expected_revision':null")));
+        SAME(r.decide("accept", "01", old), ok_reply(example("review-decision-held")));
+        QVERIFY(r.written() == before);
+        SAME(r.decide("reject", "01", r.revision("reject")), rejected());
+    }
+    void HR15() {
+        ReviewRig r;
+        const auto other = r.stranger();
+        // Neither an answer about a contribution nor a new request to a provider.
+        const auto refused = [&r] {
+            const auto before = r.written();
+            const int requests = r.calls + r.sends;
+            for (const auto &[path, fields] : ReviewRig::family(QString(64, '0')))
+                SAME(r.post(path, body_of(fields)), unavailable);
+            QVERIFY(r.written() == before);
+            QCOMPARE(r.calls + r.sends, requests);
+        };
+        refused(); // before the consoles listen
+        if (QTest::currentTestFailed())
+            return;
+        const auto list = body_of({{"after_receipt_id", QJsonValue()}});
+        SAME(r.post(list_path, list, std::string(64, 'c')), unauthorized);
+        SAME(r.post(list_path, list, other), unavailable); // before the owner check
+        QVERIFY(r.listen() && r.linkUser());
+        refused(); // linked, but the timer has not started
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(r.startTimer() && r.connect());
+        SAME(r.list(), page(""));
+        bool stopped = false;
+        r.consoles->stop([&] { stopped = true; });
+        refused(); // stopping
+        QTRY_VERIFY(stopped);
+        refused();
+        if (QTest::currentTestFailed())
+            return;
+        // The Host runs once in a process, so the file without Twitch gets its own.
+        QProcess child;
+        child.setProcessChannelMode(QProcess::ForwardedChannels);
+        child.start(qApp->applicationFilePath(), {"HR15_without_twitch"});
+        QVERIFY(QTest::qWaitFor([&] { return child.state() == QProcess::NotRunning; }, 60000));
+        QVERIFY(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0);
+    }
+    void HR15_without_twitch() {
+        ReviewRig r(false);
+        QVERIFY(r.listen() && r.startTimer());
+        for (const auto &[path, fields] : ReviewRig::family(QString(64, '0')))
+            SAME(r.post(path, body_of(fields)), unavailable);
+    }
+    void HR16() {
+        ReviewRig r;
+        QVERIFY(r.open() && r.cheer());
+        const auto body = body_of(ReviewRig::decision("reject", "01", r.revision("reject")));
+        using namespace subathon::server::testing;
+        QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                     *r.writer, WorkControlFault::lose_next_commit_ack),
+                 StorageError::none);
+        SAME(r.post(decision_path, body),
+             failure("HTTP/1.1 503 Service Unavailable", "outcome_unknown"));
+        for (const auto &[path, fields] : ReviewRig::family(QString(64, '0')))
+            QVERIFY(!r.post(path, body_of(fields)).starts_with("HTTP/1.1 200"));
+        QVERIFY(!r.post(decision_path, body).starts_with("HTTP/1.1 200"));
+    }
+    // §§3 to 6: every name and code that a row above cannot reach.
+    void HR17() {
+        const auto is = [](const api_negotiation::Reply &reply, int status,
+                           const std::string &body) {
+            QCOMPARE(int(reply.status), status);
+            SAME(reply.body, json(body));
+        };
+        using F = rv::Failure;
+        for (const auto &[why, status, code] : {std::tuple{F::invalid, 400, "invalid_primitive"},
+                                                {F::unauthorized, 401, "not_authorized"},
+                                                {F::denied, 403, "not_authorized"},
+                                                {F::conflict, 409, "conflict"},
+                                                {F::unavailable, 503, "unavailable"},
+                                                {F::outcome_unknown, 503, "outcome_unknown"}}) {
+            const auto reply = rv::reply(why);
+            is(reply, status, "{'code':'" + std::string(code) + "','correlation_id':null}");
+            const api_negotiation::Header challenge{"WWW-Authenticate",
+                                                    "Bearer realm=\"subathon\""};
+            QCOMPARE(std::ranges::count(reply.headers, challenge), status == 401 ? 1 : 0);
+        }
+        is(rv::reply(rv::Page{}), 200, "{'items':[],'next_after_receipt_id':null}");
+
+        const rc::Selector subject{{0}, {1}};
+        using enum rc::Intent;
+        using S = rc::Status;
+        using D = rc::DecisionStatus;
+        const rv::PreviewRequest shown{subject, accept};
+        rv::DecisionRequest asked{subject, accept, std::string("\0\xff", 2), {}, "x"};
+        const std::string operation = ",'operation_id':'00ff','status':";
+        // The smallest and the largest value, all blockers and 64 crossings.
+        constexpr auto low = std::numeric_limits<std::int64_t>::min(),
+                       high = std::numeric_limits<std::int64_t>::max();
+        const std::string totals =
+            "'main_added_ms':'-9223372036854775808','debt_repaid_ms':'9223372036854775807',"
+            "'cap_loss_ms':'9223372036854775807','micro_points':'-9223372036854775808'";
+        rc::Award award{{}, {}, low, high, high, "goals", low, {}};
+        std::string crossings;
+        const auto hexed = [](char c) { return QByteArray(1, c).toHex().toStdString(); };
+        for (char c = '0'; c < '0' + 64; ++c) {
+            award.crossings.push_back({{c}, high - c});
+            crossings += (c == '0' ? "" : ",") + ("{'milestone_ref':'" + hexed(c)) +
+                         "','target_micro_points':'" + std::to_string(high - c) + "'}";
+        }
+        rc::Basis basis{};
+        basis.front() = 0x0f;
+        basis.back() = 0xa0;
+        is(rv::reply(shown, {S::ready, rc::Details{subject, accept, {}, {}, award}, basis}), 200,
+           about("accept", ",'status':'ready','blockers':[],'award':{" + totals +
+                               ",'track_ref':'676f616c73','crossings':[" + crossings +
+                               "]},'expected_revision':'0f" + std::string(60, '0') + "a0'"));
+        is(rv::reply(asked, {D::applied, rv::Totals{low, high, high, low}, {}}), 200,
+           about("accept", operation + "'applied','actual':{" + totals + "}"));
+        std::vector<rc::Reason> all;
+        for (int i = 0; i < 13; ++i)
+            all.push_back(rc::Reason(i));
+        for (const auto &[status, decision, name, blocked] :
+             {std::tuple{S::held, D::held, "held", true},
+              {S::finished, D::finished, "finished", true},
+              {S::needs_resume, D::needs_resume, "needs_resume", false},
+              {S::unsupported, D::unsupported, "unsupported", false}}) {
+            const auto rest =
+                ",'status':'" + std::string(name) + "','blockers':" +
+                (blocked ? "['evidence','valuation','settlement','recovery','ordinary',"
+                           "'financial','repeated_payment','author_use','author_grant',"
+                           "'authority_unavailable','capacity','numeric','finished']"
+                         : "null");
+            rc::Preview preview{status};
+            if (blocked)
+                preview.details = rc::Details{subject, accept, all, {}, {}};
+            is(rv::reply(shown, preview), 200,
+               about("accept", rest + ",'award':null,'expected_revision':null"));
+            is(rv::reply(asked, {decision, {}, blocked ? std::optional(all) : std::nullopt}), 200,
+               about("accept", rest));
+        }
+        asked.intent = reject;
+        is(rv::reply(asked, {D::rejected, {}, {}}), 200,
+           about("reject", operation + "'rejected','actual':null"));
+        is(rv::reply(rv::ResumeRequest{subject, "U4294967295", "\x01"}), 200,
+           about(0, ",'unit':'U4294967295','operation_id':'01','status':'resumed'"));
+    }
+};
+} // namespace
+
+int runHost978(int argc, char **argv) {
+    Review1330 tests;
+    return QTest::qExec(&tests, argc, argv);
+}
+#include "review_tests.moc"
