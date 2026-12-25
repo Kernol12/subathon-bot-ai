@@ -522,6 +522,69 @@ class Storage035FreshStoreTests final : public QObject {
         });
     }
 
+    // #1682. One column of a sound row changes. An empty reason is an accepted row.
+    void setupSectionConstraints_data() {
+        QTest::addColumn<QString>("values");
+        QTest::addColumn<QString>("reason");
+        const auto times = [](int count, const char *text) {
+            return QString("replace(hex(zeroblob(%1)),'00',%2)").arg(count).arg(text);
+        };
+        const QStringList sound{"X'49'", "'a'", "1", "'a'", "X'41'", "0"};
+        const auto add = [&](const char *name, int column, const QString &value, auto reason) {
+            auto values = sound;
+            values[column] = value;
+            QTest::newRow(name) << values.join(',') << QString(reason);
+        };
+        // char(252) has two bytes. 32 of them fill a section name, and 33 exceed only the bytes.
+        const QString greatest = "9223372036854775807", longest = "zeroblob(4096)";
+        add("smallest", 0, sound[0], "");
+        QTest::newRow("largest") << QStringList{longest,  times(32, "char(252)"),
+                                                greatest, times(262144, "'a'"),
+                                                longest,  greatest}
+                                        .join(',')
+                                 << QString();
+        const char *const columns[]{"installation", "section", "revision",
+                                    "document",     "account", "time"};
+        const QStringList wrong_types{"'I'", "X'61'", "'1x'", "X'61'", "'A'", "0.5"};
+        for (int i = 0; i < 6; ++i) {
+            add(qPrintable(QString("%1-null").arg(columns[i])), i, "NULL", "NOT NULL");
+            add(qPrintable(QString("%1-type").arg(columns[i])), i, wrong_types[i], "CHECK");
+        }
+        for (int i : {0, 1, 3, 4})
+            add(qPrintable(QString("%1-empty").arg(columns[i])), i, i % 4 ? "''" : "X''", "CHECK");
+        add("installation-long", 0, "zeroblob(4097)", "CHECK");
+        add("section-long", 1, times(65, "'a'"), "CHECK");
+        add("section-bytes", 1, times(33, "char(252)"), "CHECK");
+        add("document-long", 3, times(262145, "'a'"), "CHECK");
+        add("document-bytes", 3, times(131073, "char(252)"), "CHECK");
+        add("account-long", 4, "zeroblob(4097)", "CHECK");
+        add("revision-zero", 2, "0", "CHECK");
+        add("time-negative", 5, "-1", "CHECK");
+        add("key-twice", 5, "0),(" + sound.join(','), "UNIQUE");
+        add("installation-unknown", 0, "X'58'", "FOREIGN KEY");
+    }
+    void setupSectionConstraints() {
+        QFETCH(QString, values);
+        QFETCH(QString, reason);
+        row([&] {
+            Store s;
+            s.open();
+            s3::expect_current(fresh(s.writer), head_n, head_n);
+            Raw db(s.path());
+            db.run("PRAGMA foreign_keys=ON");
+            const QString parent = values.startsWith("zeroblob(4096)") ? "zeroblob(4096)" : "X'49'";
+            db.run("INSERT INTO subathon_account_installation VALUES(1," + parent +
+                   ",X'45',X'52')");
+            const auto sql = "INSERT INTO subathon_setup_sections VALUES(" + values + ")";
+            if (reason.isEmpty())
+                db.run(sql);
+            else
+                db.refused(sql, reason);
+            require(db.run("SELECT * FROM subathon_setup_sections").size() == reason.isEmpty(),
+                    "Only the accepted row is stored");
+        });
+    }
+
     void x01_new_path() {
         row([this] {
             Store s;
