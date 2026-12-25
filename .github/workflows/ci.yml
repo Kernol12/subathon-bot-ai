@@ -3105,41 +3105,48 @@ jobs:
                   raise SystemExit("Host baseline results must not be rewritten")
           print(json.dumps(selected, indent=2))
 
-          # A Host step loads only the folder of its tests (#1751): every test that its selection
-          # finds in the whole list must be registered there and set its own TIMEOUT.
-          root = Path("build/api-host-native-debug").resolve()
+          # A Host step loads only the folder of its tests (#1751). The folders of a step must list
+          # exactly the tests that its selection finds in the whole list, each with a TIMEOUT.
           option = "--test-" + "dir"  # In parts, so that this line does not find itself.
-          start = re.compile(option + " build/" + root.name + r"/(\S+)(?: -N)? (-[LR]) '([^']+)'")
+          host = re.compile(option + r" (build/api-host-native-debug/[\w/-]+)(?: -N)? (-[LR]) '([^']+)'")
+          bounded = re.compile(option + r'(?: |", ")build/bounded-http-foundation-debug(?=[ "])')
+          narrower = re.compile(r"(?<![\w-])(?:-(?!N\b)[A-Z]|--(?:tests|label|exclude|rerun|union|fixture))")
+          job = Path(".github/workflows/ci.yml").read_text().split("\n  native:\n")[1]
           selections = {}
-          for line in Path(".github/workflows/ci.yml").read_text().splitlines():
-              if option in line and root.name in line:
-                  found = start.findall(line)
-                  if len(found) != line.count(option):
-                      raise SystemExit("Cannot read the folder and selection of: " + line.strip())
-                  for folder, kind, pattern in found:
-                      selections.setdefault((kind, pattern), {})[root / folder] = 0
+          for step in re.split(r"(?m)^      - ", re.split(r"(?m)^  \w", job)[0]):
+              # The comment lines go first: a comment that ends in a backslash continues nothing.
+              step = re.sub(r"\s*\\\n\s*", " ", re.sub(r"(?m)^[ \t]*#.*\n", "", step))
+              title = step.splitlines()[0]
+              for line in step.splitlines():
+                  starts = host.findall(line)
+                  if (len(starts) + len(bounded.findall(line)) != line.count(option)
+                          or re.search("#.*" + option, line)):
+                      raise SystemExit(f"{title}: cannot read the folder and selection of: {line.strip()}")
+                  for folder, kind, pattern in starts:
+                      selections.setdefault((step, kind, pattern), {})[folder] = None
+              if host.search(step) and narrower.search(host.sub("", step)):
+                  raise SystemExit(f"{title}: a second filter beside the selection")
           if not selections:
               raise SystemExit("No Host step names the folder of its tests")
           tests = [(test["name"], {item["name"]: item["value"] for item in test["properties"]})
                    for test in data["tests"]]
-          for (kind, pattern), folders in selections.items():
-              for name, props in tests:
-                  if not any(re.search(pattern, text)
-                             for text in (props.get("LABELS", []) if kind == "-L" else [name])):
-                      continue
-                  place = Path(props.get("WORKING_DIRECTORY", ""))
-                  # The root loads tests/qt beside tests, so a start in tests does not see it.
-                  home = [folder for folder in folders if place.is_relative_to(folder) and not (
-                      folder == root / "tests" and place.is_relative_to(root / "tests/qt"))]
-                  if not home:
-                      raise SystemExit(f"{name} is outside the folder of its step {pattern}: {place}")
+          for (step, kind, pattern), folders in selections.items():
+              title = step.splitlines()[0]
+              whole = [(name, props) for name, props in tests if any(
+                  re.search(pattern, text) for text in (props.get("LABELS", []) if kind == "-L" else [name]))]
+              listed = []
+              for folder in folders:
+                  part = json.loads(subprocess.check_output(
+                      ["ctest", option, folder, kind, pattern, "--show-only=json-v1"], text=True))["tests"]
+                  listed += [test["name"] for test in part]
+                  print(folder, kind, pattern, len(part))
+              names = [name for name, _ in whole]
+              if not names or sorted(names) != sorted(listed):
+                  raise SystemExit(f"{title}: {pattern} finds {len(names)} tests in the whole list and "
+                                   f"{len(listed)} in {list(folders)}: {sorted(set(names) ^ set(listed))[:5]}")
+              for name, props in whole:
                   if "TIMEOUT" not in props:
                       raise SystemExit(f"{name} needs its own TIMEOUT")
-                  folders[home[0]] += 1
-              for folder, number in folders.items():
-                  if not number:
-                      raise SystemExit(f"{folder} has no test for {pattern}")
-                  print(folder.relative_to(root), kind, pattern, number)
           PYTHON
       - name: Verify and run all 28 startup custody cases
         run: |
