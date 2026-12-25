@@ -4,11 +4,11 @@ http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1
 http-api-timer-lifecycle-v1 revision 2, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
+http-api-setup-time-v1 revision 1,
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 2,
-http-api-contribution-review-v1 revision 1,
-http-api-setup-time-v1 revision 1).
+http-api-contribution-review-v1 revision 1).
 
 Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
