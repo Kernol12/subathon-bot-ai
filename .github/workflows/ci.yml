@@ -3108,8 +3108,11 @@ jobs:
           # A Host step loads only the folder of its tests (#1751). The folders of a step must list
           # exactly the tests that its selection finds in the whole list, each with a TIMEOUT.
           option = "--test-" + "dir"  # In parts, so that this line does not find itself.
-          host = re.compile(option + r" (build/api-host-native-debug/[\w/-]+)(?: -N)? (-[LR]) '([^']+)'")
-          bounded = re.compile(option + r'(?: |", ")build/bounded-http-foundation-debug(?=[ "])')
+          # Folder and selection are whole arguments: nothing may touch their end, in the shell or in Python.
+          host = re.compile(r'(shlex\.split\("ctest )?' + option + r" (build/api-host-native-debug/[\w/-]+)"
+                            r"(?: -N)? (-[LR]) '([^']+)'" + r'(?(1)"\)$|(?!\S))', re.MULTILINE)
+          foundation = "build/bounded-http-foundation-debug"
+          bounded = re.compile(option + rf'(?: {foundation}(?!\S)|", "{foundation}",)')
           narrower = re.compile(r"(?<![\w-])(?:-(?!N\b)[A-Z]|--(?:tests|label|exclude|rerun|union|fixture))")
           job = Path(".github/workflows/ci.yml").read_text().split("\n  native:\n")[1]
           selections = {}
@@ -3122,7 +3125,7 @@ jobs:
                   if (len(starts) + len(bounded.findall(line)) != line.count(option)
                           or re.search("#.*" + option, line)):
                       raise SystemExit(f"{title}: cannot read the folder and selection of: {line.strip()}")
-                  for folder, kind, pattern in starts:
+                  for _, folder, kind, pattern in starts:
                       selections.setdefault((step, kind, pattern), {})[folder] = None
               if host.search(step) and narrower.search(host.sub("", step)):
                   raise SystemExit(f"{title}: a second filter beside the selection")
@@ -3138,10 +3141,14 @@ jobs:
               for folder in folders:
                   part = json.loads(subprocess.check_output(
                       ["ctest", option, folder, kind, pattern, "--show-only=json-v1"], text=True))["tests"]
+                  if not part:
+                      raise SystemExit(f"{title}: {folder} lists no test for {pattern}")
                   listed += [test["name"] for test in part]
                   print(folder, kind, pattern, len(part))
               names = [name for name, _ in whole]
-              if not names or sorted(names) != sorted(listed):
+              if len(set(names)) != len(names):
+                  raise SystemExit(f"{title}: {pattern} finds {max(names, key=names.count)} twice in the whole list")
+              if sorted(names) != sorted(listed):
                   raise SystemExit(f"{title}: {pattern} finds {len(names)} tests in the whole list and "
                                    f"{len(listed)} in {list(folders)}: {sorted(set(names) ^ set(listed))[:5]}")
               for name, props in whole:
