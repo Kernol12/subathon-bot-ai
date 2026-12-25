@@ -1,8 +1,8 @@
-# HTTP API — v1, revision 17
+# HTTP API — v1, revision 18
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
-Revision 16 (#1657) adds the Twitch link in §§4 and 8. Revision 17 (#1652) adds StreamElements
-setup in §§4, 6 and 8. See git history for earlier revisions.
+Revision 17 (#1652) adds StreamElements setup in §§4, 6 and 8. Revision 18 (#1330) adds
+contribution review in §§6 and 8. See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -215,6 +215,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.overlay-links.v1` | Overlay links, [http-api-overlay-links-v1](http-api-overlay-links-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.twitch-setup.v1` | Twitch setup, [http-api-twitch-setup-v1](http-api-twitch-setup-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.streamelements-setup.v1` | StreamElements setup, [http-api-streamelements-setup-v1](http-api-streamelements-setup-v1.md) | Registered, advertised only with the verified edge when enabled |
+| `api.contribution-review.v1` | Contribution review, [http-api-contribution-review-v1](http-api-contribution-review-v1.md) | Registered, advertised only with the verified edge when enabled |
 
 Supported combinations:
 
@@ -284,7 +285,7 @@ and imports §§1–6 unchanged.
 | Twitch and StreamElements status | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), [http-api-provider-status-v1](http-api-provider-status-v1.md) | [Setup access](http-api-setup-status-v1.md). Twitch credential entry and linking are in [Twitch setup](http-api-twitch-setup-v1.md). Token entry is in [StreamElements setup](http-api-streamelements-setup-v1.md) ([#1652](https://github.com/Kernol12/subathon-bot-ai/issues/1652)). Removal and recovery reset over HTTP remain open | mvp |
 | Other five integrations' setup, credentials, health | §10, §14 | [#979](https://github.com/Kernol12/subathon-bot-ai/issues/979) | None merged | after-mvp |
 | Milestone progress read | §8, §10 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980), [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | [milestone-progression-api](milestone-progression-api-v1.md); the server file (#1305) | mvp |
-| Review, reversals, rules, modifiers, milestone editing | §3, §5–§8 | [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly: the integrated path depends on open #294 | after-mvp |
+| Review, reversals, rules, modifiers, milestone editing | §3, §5–§8 | [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), [http-api-contribution-review-v1](http-api-contribution-review-v1.md) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly: list, preview, Accept, Reject and Resume of one held Twitch contribution are done, the rest is [#1598](https://github.com/Kernol12/subathon-bot-ai/issues/1598) and several at once [#1677](https://github.com/Kernol12/subathon-bot-ai/issues/1677); the integrated path depends on open #294 | after-mvp |
 | Timer lifecycle and configuration | §4 | [#988](https://github.com/Kernol12/subathon-bot-ai/issues/988), [http-api-timer-lifecycle-v1](http-api-timer-lifecycle-v1.md) | [timer-lifecycle](timer-lifecycle-v1.md), [pause-policy](pause-policy-v1.md), [time-debt](time-debt-v1.md); partly: the recovery-review decision route is not part of the MVP (cut under decision 988.1 D2, to #988's follow-up) | mvp |
 | Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989) | None merged | after-mvp |
 | Setup status | §16 | [#290](https://github.com/Kernol12/subathon-bot-ai/issues/290), [http-api-setup-status-v1](http-api-setup-status-v1.md) | [Timer lifecycle](http-api-timer-lifecycle-v1.md), [permission graph](sqlite-permission-graph-v1.md), server file (#1305) | mvp |

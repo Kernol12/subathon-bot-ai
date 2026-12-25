@@ -14,6 +14,7 @@
 
 #ifdef SUBATHON_SERVER_PROVIDERS
 #include "intake.hpp"
+#include "public_reply.hpp"
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <algorithm>
@@ -210,6 +211,11 @@ int main(int argc, char **argv) {
                     bound.configuration.streamelements_channel_id)
                     deployment->providers = [&consoles] {
                         return consoles ? consoles->providers() : program::provider::Snapshot{};
+                    };
+                if (bound.configuration.twitch_installation_callback_url)
+                    deployment->review = [&consoles](const program::review::Call &call) {
+                        return consoles ? consoles->review(call)
+                                        : public_reply::failure(503, "unavailable");
                     };
                 if (bound.configuration.twitch_installation_callback_url)
                     deployment->twitch = {

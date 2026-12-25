@@ -133,7 +133,7 @@ std::optional<auth_body::BodyCause> check_trial(std::span<const std::byte> body)
     return trial_body(body, bits);
 }
 
-// Timer, milestones, setup, providers, trials, provider setups and self-logout. Other commands,
+// Timer, milestones, setup, providers, trials, provider setups, review and self-logout. Others,
 // including internal POST paths and /api-host/ws (Q5 = A, 1467.3), still end without a reply. One
 // timer command: a forwarded unit resolves the session again and checks the route's permission in
 // its own work (session-transport-v1 l.447-452; TL §1, §5); a grant hands the request to
@@ -152,6 +152,9 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     provider::Reader providers;
     twitch_setup::Ports twitch;
     streamelements_setup::Ports streamelements;
+    review::Port review;
+    SqliteWriter *writer = nullptr;
+    std::uint32_t review_index = 0; // the first of the four; set with `pin`
     const std::vector<std::string> *advertised = nullptr;
     sp::Policy *policy = nullptr;
     sp::Pin pin;
@@ -433,6 +436,18 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
     }
     if (link_routes && link_routes->handles(view))
         return link_routes->execute(std::move(handle), view);
+    if (input && review_index && input->command.route >= review_index) {
+        review::Request request;
+        if (review::decode(review::Route(input->command.route - review_index), input->body,
+                           request))
+            return (void)handle.finish();
+        // No unit is forwarded: the service runs its own work, which a queued unit would refuse.
+        return (void)handle.finish(ah::OwnedReply{protected_route::encode_reply(
+            review && reader ? review({*writer, *session_clock, *reader,
+                                       [this] { return policy && policy->is_current(pin); },
+                                       input->command.lookup, std::move(request)})
+                             : public_reply::failure(503, "unavailable"))});
+    }
     std::optional<protected_route::Command> command;
     std::vector<std::byte> body;
     if (input) {
@@ -739,7 +754,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                    owner_setup_capability, login_capability,
                    setup_capability,       trial_capability,
                    provider_capability,    overlay_links::capability,
-                   twitch_capability,      streamelements_setup::capability};
+                   twitch_capability,      streamelements_setup::capability,
+                   review::capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -785,6 +801,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                                 logout_index + 2};
         for (const auto target : {overlay_links::issue_target, overlay_links::revoke_target})
             composition.posts.push_back({std::string(target), false, overlay_links::check_body});
+        std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
 
         session_access::Composition access;
         access.registry = d.edge->registry;
@@ -800,6 +817,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             if (pin) {
                 i.timer->policy = i.policy.get();
                 i.timer->pin = pin;
+                i.timer->review_index = link_routes.revoke + 1;
                 i.timer->logout.emplace(logout_index,
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
@@ -855,6 +873,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     timer->providers = d.providers;
     timer->twitch = d.twitch;
     timer->streamelements = d.streamelements;
+    timer->review = d.review;
+    timer->writer = &bound.writer;
     timer->advertised = &i.advertised;
     timer->file = &bound.configuration;
     timer->session_clock = i.grant_clock.get();

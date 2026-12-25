@@ -202,6 +202,11 @@ if(SUBATHON_BUILD_API_HOST_TESTS)
             NOT (SUBATHON_BUILD_API_009A_4_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
         message(FATAL_ERROR "Twitch setup requires the native provider console rows")
     endif()
+    option(SUBATHON_BUILD_API_1330_HOST_TESTS "Build the owner contribution review rows" OFF)
+    if(SUBATHON_BUILD_API_1330_HOST_TESTS AND
+            NOT (SUBATHON_BUILD_API_009A_4_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))
+        message(FATAL_ERROR "Contribution review requires the native provider console rows")
+    endif()
     option(SUBATHON_BUILD_API_290_HOST_TESTS "Build the owner setup status rows" OFF)
     if(SUBATHON_BUILD_API_290_HOST_TESTS AND
             NOT (SUBATHON_BUILD_API_009A_HOST_TESTS AND SUBATHON_BUILD_API_HOST_NATIVE_TESTS))

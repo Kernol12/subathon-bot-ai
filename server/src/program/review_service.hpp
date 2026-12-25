@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #1681, contract revision 1: the owner's list, preview, decision and Resume of held Twitch
-// contributions, over reviewed_credit.hpp. Typed results only. #1330 maps them to HTTP. Until
-// then nothing in the server calls this service.
+// contributions, over reviewed_credit.hpp. Typed results only. review_reply.cpp maps
+// them to HTTP (#1330).
 //
 // Every call runs on the Qt owner, in this order. The first refusal ends it.
 // 1. Input. operation_id is 1 to 113 bytes, a reason 1 to 256 bytes of complete UTF-8, a unit "U"

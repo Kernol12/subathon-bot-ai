@@ -38,6 +38,51 @@
       "schema_pointer": "/components/schemas/StreamElementsSetup"
     },
     {
+      "path": "examples/review-list-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ReviewListRequest"
+    },
+    {
+      "path": "examples/review-list.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ReviewList"
+    },
+    {
+      "path": "examples/review-preview-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ReviewPreviewRequest"
+    },
+    {
+      "path": "examples/review-preview.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ReviewPreview"
+    },
+    {
+      "path": "examples/review-decision-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ReviewDecisionRequest"
+    },
+    {
+      "path": "examples/review-decision-applied.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ReviewDecision"
+    },
+    {
+      "path": "examples/review-decision-held.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ReviewDecision"
+    },
+    {
+      "path": "examples/review-resume-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ReviewResumeRequest"
+    },
+    {
+      "path": "examples/review-resumed.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ReviewResumed"
+    },
+    {
       "path": "examples/twitch-application-request.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/TwitchApplicationRequest"
