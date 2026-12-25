@@ -2,7 +2,6 @@
 // http-api-overlay-links-v1 (#1649), examples X01–X12, X16, X17 and the origin rule of §3. X18 is
 // F11 in assembly_credit_tests.cpp. Expected bytes come from the contract, never from the program.
 #include "overlay_read_fixture.hpp"
-#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 using namespace overlay_tests;
 namespace {
@@ -238,45 +237,26 @@ class OverlayLinksTests final : public QObject {
     void X10() {
         Links r;
         r.open();
-        const auto linkless = [&](const std::string &reply) {
-            return reply.find("ov1.") == std::string::npos &&
-                   reply.find("credential") == std::string::npos &&
-                   !reply.starts_with("HTTP/1.1 200");
+        const auto issue = [&](std::string_view seen) {
+            return r.ending(Links::post_json(issuePath, body("timer", seen), r.auth()), &r.replies);
         };
         QVERIFY(!r.make("progress", "0", "1").empty());
-        // The writer refuses: every completion admits the next filler, so its queue stays full.
+        // The writer refuses: its queue is full.
         const auto before = r.store();
-        bool full = true;
-        qsizetype pending = 0;
-        std::function<void()> fill = [&] {
-            while (full && r.program->enqueue(
-                               [](SqliteWorkContext context) {
-                                   context.begin().rollback();
-                                   return QVariant{};
-                               },
-                               [&](SqliteWorkResult) {
-                                   --pending;
-                                   fill();
-                               }) == StorageError::none)
-                ++pending;
-        };
-        fill();
-        QVERIFY(pending > 0);
-        QVERIFY(linkless(r.act(issuePath, body("timer", "0"))));
-        full = false;
-        QVERIFY(QTest::qWaitFor([&] { return pending == 0; }, 10000));
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        QCOMPARE(issue("0"), refused_at_once);
+        QVERIFY(queue.drain());
         QVERIFY(r.store() == before);
         // The commit's acknowledgement is lost. One attempt, and no link.
-        using Fault = subathon::server::testing::WorkControlFault;
-        QCOMPARE(subathon::server::testing::SqliteWriterWorkAccess::inject_next_control_ack_loss(
-                     *r.writer, Fault::lose_next_commit_ack),
-                 StorageError::none);
-        QVERIFY(linkless(r.act(issuePath, body("timer", "0"))));
+        r.lose_next_commit();
+        QCOMPARE(issue("0"), closed_at_once);
         QCOMPARE(r.actions().size(), 2);
         QCOMPARE(r.count("subathon_overlay_grants WHERE projection=1 AND generation=1"), 1);
         // The unknown outcome stopped the writer.
-        QVERIFY(linkless(r.act(issuePath, body("timer", "1"))));
-        QVERIFY(r.actions().size() == 2);
+        QCOMPARE(issue("1"), refused_at_once);
+        QCOMPARE(r.actions().size(), 2);
+        QCOMPARE(r.count("subathon_overlay_grants WHERE projection=1 AND generation=1"), 1);
     }
     void X11() {
         Links r;

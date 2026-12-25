@@ -30,9 +30,9 @@ Apply §4 refusal priority. Invalid request members give 400 `invalid_primitive`
 Absent, invalid or revoked sessions give 401 `not_authorized` with the Bearer
 challenge. Origin or CSRF refusal and a different account give 403
 `not_authorized`. A changed pin, unreadable graph, session source failure,
-uncertain work outcome, disabled capability or unavailable output gives 503
-`unavailable`. Never disclose credentials, names, references or URLs in a
-reply or request log.
+disabled capability or unavailable output gives 503 `unavailable`. An uncertain
+outcome sends no reply and closes the connection at once. Never disclose
+credentials, names, references or URLs in a reply or request log.
 
 ## 2. Disposable state
 

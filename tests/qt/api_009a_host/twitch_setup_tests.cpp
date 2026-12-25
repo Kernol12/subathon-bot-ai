@@ -3,12 +3,12 @@
 // real Host, writer and authorization thread with the scripted Twitch of #978. That suite's rig is
 // shared by include. Its four hooks are defined here, and its main() starts the H rows below.
 // H20 to H24 and H32 to H40 are the start and the completion of the link (#1657). H41 to H54 are
-// the StreamElements token (#1652, http-api-streamelements-setup-v1).
+// the StreamElements token (#1652, http-api-streamelements-setup-v1). H55 to H62 are commands
+// whose write is refused or whose outcome is unknown (#1694, http-api-v1 §5).
 #include "provider_status_tests.cpp"
 
 #include "program/writer_profile.hpp"
 #include <QSemaphore>
-#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 QByteArray read978(QString path) {
     QFile input(path);
@@ -104,6 +104,51 @@ struct FixedClock final : CurrentSessionClock {
 struct Gate {
     std::atomic<bool> armed{};
     QSemaphore entered, leave;
+};
+
+// One loopback connection of a row that acts while a request is open.
+struct Socket {
+    const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    Exchange got;
+    qint64 ms = 0; // from the last write to the end of pump
+    explicit Socket(std::uint16_t port) {
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_port = htons(port);
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        require(fd >= 0 && !::connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)),
+                "FIXTURE: connect");
+    }
+    ~Socket() { ::close(fd); }
+    Socket(const Socket &) = delete;
+    Socket &operator=(const Socket &) = delete;
+    void write(std::string_view text) {
+        got = {};
+        since.start();
+        require(::send(fd, text.data(), text.size(), MSG_NOSIGNAL) == ssize_t(text.size()),
+                "FIXTURE: send");
+    }
+    // Reads until the server closes or `size` bytes are here, at most 5 s after the write.
+    // It passes one batch of events at a time and never sleeps.
+    void pump(std::size_t size = std::size_t(-1)) {
+        while (!got.closed && got.bytes.size() < size && since.elapsed() < 5000) {
+            QCoreApplication::processEvents();
+            std::array<char, 4096> buffer{};
+            const auto n = ::recv(fd, buffer.data(), buffer.size(), MSG_DONTWAIT);
+            if (n > 0)
+                got.bytes.append(buffer.data(), std::size_t(n));
+            else
+                got.closed = n == 0 || errno == ECONNRESET;
+        }
+        ms = since.elapsed();
+    }
+    QString ending() {
+        pump();
+        return assembly::ending(got, ms);
+    }
+
+  private:
+    QElapsedTimer since;
 };
 
 struct SetupRig : Consoles {
@@ -333,6 +378,14 @@ struct SetupRig : Consoles {
     QString seRevision() { return seState()["revision"].toString(); }
     static QJsonObject seExpected(const QString &revision, const char *token) {
         return {{"configured", true}, {"revision", revision}, {"token", token}};
+    }
+    // The request that enters a token, with further field lines.
+    std::string seText(const QString &revision, const std::string &value,
+                       std::string_view lines = {}) {
+        return post_json(
+            se_enter_path,
+            body_of({{"expected_revision", revision}, {"token", QString::fromStdString(value)}}),
+            auth() + std::string(lines));
     }
     std::string sePost(const std::string &body, std::string_view who = {}) {
         return ask(post_json(se_enter_path, body, bearer(who.empty() ? token : who)));
@@ -1394,48 +1447,24 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.seClean());
     }
     void H50() {
-        // The queued callbacks use these until the rig has drained the writer.
-        bool full = true;
-        qsizetype pending = 0;
-        std::function<void()> fill;
         SetupRig r(false);
         QVERIFY(r.listen());
         const auto before = r.seRevision();
         QVERIFY(!before.isEmpty());
-        // §1: a 503 or no byte, and nothing else. Without a reply the connection can stay open.
-        const auto refused = [&] {
-            const auto reply = r.seEnter(before, r.seA);
-            return reply.empty() || reply == unavailable;
-        };
-        // The writer refuses: every completion admits the next filler, so its queue stays full.
-        fill = [&] {
-            while (full && r.program->enqueue(
-                               [](SqliteWorkContext context) {
-                                   context.begin().rollback();
-                                   return QVariant{};
-                               },
-                               [&](SqliteWorkResult) {
-                                   --pending;
-                                   fill();
-                               }) == StorageError::none)
-                ++pending;
-        };
-        fill();
-        const bool filled = pending > 0, held = refused();
-        full = false;
-        QVERIFY(filled && held);
-        QVERIFY(QTest::qWaitFor([&] { return pending == 0; }, 10000));
+        const auto enter = [&] { return r.ending(r.seText(before, r.seA), &r.replies); };
+        // The writer refuses: its queue is full.
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        QCOMPARE(enter(), refused_at_once);
+        QVERIFY(queue.drain());
         QVERIFY(r.stored().isEmpty());
         QCOMPARE(r.seState(), SetupRig::seExpected(before, "none"));
         // The acknowledgement of the commit is lost, which also stops the writer.
-        using namespace subathon::server::testing;
-        QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
-                     *r.writer, WorkControlFault::lose_next_commit_ack),
-                 StorageError::none);
-        QVERIFY(r.seEnter(before, r.seA).empty());
+        r.lose_next_commit();
+        QCOMPARE(enter(), closed_at_once);
         const auto stored = r.stored();
         QCOMPARE(stored.size(), 1);
-        QVERIFY(refused());
+        QCOMPARE(enter(), refused_at_once);
         QVERIFY(r.stored() == stored);
         QVERIFY(r.seClean());
     }
@@ -1558,6 +1587,184 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.shutdown());
         r.diagnostics += r.server.process.readAllStandardError();
         QVERIFY(!r.diagnostics.contains(bytes_of(value)));
+    }
+    // http-api-v1 §5 (#1694): every command of the Host's writer path, each with a valid body.
+    void H55() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto revision = r.revision();
+        QVERIFY(!revision.isEmpty());
+        const auto lines = r.auth();
+        const auto get = [&](std::string_view path) { return request("GET", path, lines); };
+        const auto send = [&](std::string_view path, std::string_view body) {
+            return SetupRig::post_json(path, body, lines);
+        };
+        constexpr auto link =
+            R"({"overlay":"timer","operation_id":"0a01","expected_revision":"0"})"sv;
+        const std::vector<std::string> commands{
+            get("/api/v1/milestones/progress"),
+            get("/api/v1/setup/status"),
+            get("/api/v1/providers/status"),
+            get(state_path),
+            get(se_state_path),
+            send("/api/v1/setup/trial", R"({"bits":"100"})"),
+            send(enter_path, body_of({{"expected_revision", revision},
+                                      {"client_id", "cid-A"},
+                                      {"client_secret", QString::fromStdString(r.first)}})),
+            send(begin_path,
+                 body_of({{"expected_revision", revision}, {"replace_account", false}})),
+            send(complete_path, body_of({{"expected_revision", revision},
+                                         {"address", QString::fromStdString(callback + "?a")}})),
+            r.seText(r.seRevision(), r.seA),
+            get(timer_path),
+            send(start_path, start_body),
+            send(pause_path, pause_body),
+            get("/api/v1/overlay-links"),
+            send("/api/v1/overlay-links/issue", link),
+            send("/api/v1/overlay-links/revoke", link),
+            send(logoutPath, "{}")};
+        // The row counts of every table, the timer head among them, and the rows of the others.
+        const auto store = [&] {
+            return std::tuple(r.snapshot(), r.image("subathon_account_sessions"),
+                              r.image("subathon_overlay_grants"), r.stored(), r.history(),
+                              r.audited());
+        };
+        const auto before = store();
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        QStringList endings, expected;
+        for (const auto &text : commands) {
+            const auto name = QString::fromStdString(text.substr(0, text.find(" HTTP"))) + ": ";
+            endings.append(name + r.ending(text));
+            expected.append(name + refused_at_once);
+        }
+        QVERIFY(queue.drain());
+        QCOMPARE(endings, expected);
+        QCOMPARE(endings.size(), 17);
+        QVERIFY(store() == before);
+        QVERIFY(r.wire(get(state_path)).bytes.starts_with("HTTP/1.1 200 "));
+    }
+    // The first unit takes the last place in the queue and the Start takes it over, so the
+    // unit that follows is refused while the Start still waits.
+    void H56() {
+        SetupRig r(false);
+        const auto start = SetupRig::post_json(start_path, start_body, r.auth());
+        Filler queue(*r.program);
+        const auto capacity = queue.fill();
+        QVERIFY(capacity > 1 && queue.drain());
+        QCOMPARE(queue.fill(capacity - 1), capacity - 1);
+        Socket client(r.port());
+        client.write(start);
+        QCOMPARE(client.ending(), closed_at_once);
+        QVERIFY(queue.drain());
+        QTRY_COMPARE(r.count("subathon_app_head"), 1);
+        QVERIFY(r.wire(start).bytes == ok_reply(R"({"disposition":"already_started"})"));
+        QCOMPARE(r.count("subathon_app_head"), 1);
+    }
+    // The timer contract promises outcome_unknown (S11), so no close replaces it.
+    void H57() {
+        SetupRig r(false);
+        QVERIFY(r.listen() && !r.seRevision().isEmpty());
+        r.lose_next_commit();
+        QVERIFY(r.wire(SetupRig::post_json(start_path, start_body, r.auth())).bytes ==
+                failure("HTTP/1.1 503 Service Unavailable", "outcome_unknown"));
+        QCOMPARE(r.count("subathon_app_head"), 1);
+        // The Host has not seen that the writer stopped.
+        QCOMPARE(r.ending(request("GET", se_state_path, r.auth())), refused_at_once);
+    }
+    void H58() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto revision = r.revision();
+        QVERIFY(!revision.isEmpty());
+        const int calls = r.calls;
+        r.lose_next_commit();
+        QCOMPARE(r.ending(SetupRig::post_json(
+                     enter_path,
+                     body_of({{"expected_revision", revision},
+                              {"client_id", "cid-A"},
+                              {"client_secret", QString::fromStdString(r.first)}}),
+                     r.auth())),
+                 closed_at_once);
+        r.drain(); // a command that was handed over ends here
+        QVERIFY(r.calls == calls && r.exchanges() == 0);
+    }
+    void H59() {
+        SetupRig r(false);
+        r.lose_next_commit();
+        QCOMPARE(r.ending(request("GET", "/api/v1/providers/status", r.auth())), closed_at_once);
+    }
+    // The second command still waits in the Host when the first one stops the writer.
+    void H60() {
+        SetupRig r(false);
+        QVERIFY(r.listen());
+        const auto first = r.seText(r.seRevision(), r.seA);
+        const auto open = [&] { return r.serving->host()->inspect().associations; };
+        const auto pump = [&](std::uint64_t count) {
+            QDeadlineTimer limit(5000);
+            while (open() != count && !limit.hasExpired())
+                QCoreApplication::processEvents();
+            return open() == count;
+        };
+        QVERIFY(pump(0));
+        r.lose_next_commit();
+        Filler queue(*r.program); // these works do not commit
+        QCOMPARE(queue.fill(100), 100);
+        Socket a(r.port()), b(r.port());
+        a.write(first);
+        QVERIFY(pump(1));
+        b.write(request("GET", se_state_path, r.auth()));
+        QVERIFY(pump(2)); // both are in the Host, so the first has not ended
+        queue.stop();
+        QCOMPARE(a.ending(), closed_at_once);
+        QCOMPARE(b.ending(), refused_at_once);
+        QCOMPARE(r.stored().size(), 1);
+    }
+    // The refusal carries the correlation and leaves the connection to the client.
+    void H61() {
+        SetupRig r(false);
+        QVERIFY(r.listen());
+        auto text = r.seText(r.seRevision(), r.seA, "X-Subathon-Correlation-Id: 0a1b\r\n");
+        constexpr auto close = "Connection: close\r\n"sv;
+        text.erase(text.find(close), close.size());
+        constexpr auto body = R"({"code":"unavailable","correlation_id":"0a1b"})"sv;
+        const auto refusal =
+            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: " + std::to_string(body.size()) +
+            "\r\nConnection: keep-alive\r\nCache-Control: no-store\r\n"
+            "Content-Type: application/json\r\n"
+            "X-Content-Type-Options: nosniff\r\n\r\n" +
+            std::string(body);
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        Socket client(r.port());
+        client.write(text);
+        client.pump(refusal.size());
+        QCOMPARE(bytes_of(client.got.bytes), bytes_of(refusal));
+        QVERIFY(client.ms < 2500 && !client.got.closed);
+        QVERIFY(queue.drain());
+        client.write(request("GET", se_state_path, r.auth()));
+        client.pump();
+        QVERIFY(client.got.closed && client.got.bytes.starts_with("HTTP/1.1 200 "));
+        QVERIFY(r.stored().isEmpty());
+    }
+    void H62() {
+        SetupRig r(false);
+        QVERIFY(r.listen());
+        const auto before = r.seRevision();
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        {
+            Socket gone(r.port());
+            gone.write(r.seText(before, r.seA));
+        }
+        // The review routes use no Host unit. This answer comes after the end of that command.
+        QCOMPARE(r.ending(SetupRig::post_json("/api/v1/review/list", R"({"after_receipt_id":null})",
+                                              r.auth())),
+                 refused_at_once);
+        QTRY_COMPARE(r.serving->host()->inspect().associations, 0);
+        QVERIFY(queue.drain());
+        QCOMPARE(r.seState(), SetupRig::seExpected(before, "none"));
+        QVERIFY(r.stored().isEmpty());
     }
 };
 } // namespace

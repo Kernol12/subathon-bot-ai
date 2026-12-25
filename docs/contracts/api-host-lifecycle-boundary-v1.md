@@ -147,6 +147,11 @@ never hand off inside that callback.
 | (i) | No other command, including diagnostic, enters between active command units. Ingress/disconnect/stop may progress between callbacks; no event pumping within them or second writer. |
 | (j) | Actual unit-entered is host-emitted before body, actual writer_completed after ticket revocation and before supplied completion. A disconnect there precedes reply. Distinguish admission/entry/unit/end/cancel/forward-refused/finish-refused; non-writer events carry no invented result. Second finish refuses invalid_completion without changing a chosen finish/reply. W3 admission < stop < cancellation; all accepted completions precede writer acknowledgment. |
 
+"Ends without reply" is the rule for the command, not for its HTTP request. For an
+unordered protected route the composed transport then answers 503 `unavailable`, if
+nothing of the command ran, or closes the connection at once ([HTTP API v1](http-api-v1.md)
+§5, #1694). Shutdown stays as it is: the transport closes everything.
+
 ### Shipped transport, signal and elapsed composition
 
 N links shipped Host/Drogon/signal/elapsed sources and matching public headers; Q injects fake transport

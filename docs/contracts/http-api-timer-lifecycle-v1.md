@@ -1,4 +1,4 @@
-# HTTP API — timer lifecycle v1, revision 1
+# HTTP API — timer lifecycle v1, revision 2
 
 CONTRACT-006n ([#988](https://github.com/Kernol12/subathon-bot-ai/issues/988)), class
 normal, narrowed under #1303 (S5) and advisor decision board.143; design decisions
@@ -135,6 +135,9 @@ Operation key: scope `api.timer-lifecycle.v1.start`, ref = the decoded
 - Retry: a retry keeps its `operation_id`, is authorized again and is evaluated
   against current state. After an actual commit it answers `already_started`. No
   stored-result replay is defined.
+- If the server cannot take a later step of a command that it already started, it closes
+  the connection at once without a reply. The client reads GET before any retry (S11).
+  This holds for §4 too.
 
 ## 4. POST `/api/v1/timer/manual-pause`
 

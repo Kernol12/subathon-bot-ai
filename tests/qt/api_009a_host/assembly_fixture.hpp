@@ -8,6 +8,7 @@
 #include <QSqlRecord>
 #include <QTcpServer>
 #include <functional>
+#include <subathon/server/testing/sqlite_writer_work_faults.hpp>
 
 namespace assembly {
 using namespace api009a3host;
@@ -24,6 +25,52 @@ struct Child {
     }
     bool exited(int ms) {
         return process.waitForFinished(ms) && process.exitStatus() == QProcess::NormalExit;
+    }
+};
+
+// How the server ended one exchange (#1694): the fixed 503, no byte or another reply, and
+// whether it closed within half of the transport's request limit of 5 s.
+const QString refused_at_once = "503, closed at once", closed_at_once = "no byte, closed at once";
+inline QString ending(const Exchange &e, qint64 ms) {
+    return (e.bytes.empty()          ? QString("no byte")
+            : e.bytes == unavailable ? QString("503")
+                                     : QString::fromStdString(status_line(e))) +
+           (e.closed && ms < 2500 ? ", closed at once" : ", not closed at once");
+}
+
+// Keeps the writer's queue full, or at `most` works, because every completion refills it. The
+// queued callbacks share its state, so it may end before the rig has drained the writer.
+class Filler {
+    struct State {
+        pg::Program &program;
+        qsizetype pending = 0, most = 0;
+    };
+    std::shared_ptr<State> state;
+    static void refill(const std::shared_ptr<State> &s) {
+        while (s->pending < s->most && s->program.enqueue(
+                                           [](SqliteWorkContext context) {
+                                               context.begin().rollback();
+                                               return QVariant{};
+                                           },
+                                           [s](SqliteWorkResult) {
+                                               --s->pending;
+                                               refill(s);
+                                           }) == StorageError::none)
+            ++s->pending;
+    }
+
+  public:
+    explicit Filler(pg::Program &program) : state(new State{program}) {}
+    ~Filler() { stop(); }
+    qsizetype fill(qsizetype most = 1000) {
+        state->most = most;
+        refill(state);
+        return state->pending;
+    }
+    void stop() { state->most = 0; }
+    bool drain() {
+        stop();
+        return QTest::qWaitFor([&] { return state->pending == 0; }, 10000);
     }
 };
 
@@ -161,6 +208,21 @@ struct AssemblyRig : TimerStack {
         return {p.exitCode(), p.readAllStandardOutput().toStdString(), error.isEmpty()};
     }
     Exchange wire(std::string_view text) { return round_trip(endpoint ? endpoint : port(), text); }
+    // One timed exchange; its reply also goes to `replies`.
+    QString ending(std::string_view text, std::vector<std::string> *replies = nullptr) {
+        QElapsedTimer clock;
+        clock.start();
+        const auto e = wire(text);
+        if (replies)
+            replies->push_back(e.bytes);
+        return assembly::ending(e, clock.elapsed());
+    }
+    void lose_next_commit() {
+        using namespace subathon::server::testing;
+        require(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                    *writer, WorkControlFault::lose_next_commit_ack) == StorageError::none,
+                "FIXTURE: lost acknowledgement");
+    }
     std::string loginRequest() const {
         return post(login_path,
                     QJsonDocument(credentials).toJson(QJsonDocument::Compact).toStdString());

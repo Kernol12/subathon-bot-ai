@@ -14,8 +14,9 @@ Require the current enrolled owner, without fresh authentication. After access
 and the policy pin, resolve the session again and check the combined graph owner
 in one forwarded writer unit. No writes, application head read or `timer.start`
 check. On Qt require committed success, recheck policy, access and capability,
-then take one snapshot in running or `not_started`. Other states, an uncertain
-outcome or unavailable output give 503 without status. Missing or invalid
+then take one snapshot in running or `not_started`. Other states or unavailable
+output give 503 without status. An uncertain outcome sends no reply and closes the
+connection at once. Missing or invalid
 sessions get 401 with the Bearer challenge. Another account gets 403.
 
 A read never waits for the worker, loads, decrypts or leases credentials, calls

@@ -1,4 +1,4 @@
-# HTTP API — overlay links v1, revision 1
+# HTTP API — overlay links v1, revision 2
 
 [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), specification
 v0.45 §§10, 11 and 13, VIEW-04, owner decision HG = A, decisions board.303, 1649.1
@@ -67,7 +67,9 @@ and appends one account row (overlay grants §5). The other overlay stays
 untouched.
 
 The client can rely on that only for 400, 401, 403, 409 and 413. A known failure
-of the transaction gives 503 `unavailable` when a reply is possible. A 503 does not
+of the transaction gives 503 `unavailable` when a reply is possible. If the server
+cannot take the action, for example because its queue is full, it answers 503
+`unavailable` at once and nothing is stored. A 503 does not
 prove that nothing was written ([HTTP API v1](http-api-v1.md) §5), because the pin can
 change after the commit. After every 503 to a command, and when no answer comes,
 the client reads the state before it does anything else. A link lost in this way
@@ -101,7 +103,7 @@ when the first command was committed and changed something. If it was never
 committed, the repeat runs. A revoke that had nothing to end gives `unchanged`
 again. The client therefore reads the state (§3), and the owner can make a new
 link. An unknown commit never releases a link: this server then sends no reply and
-the connection closes. The schema also allows 503 `outcome_unknown`; a client
+closes the connection at once. The schema also allows 503 `outcome_unknown`; a client
 treats it like no answer. The server makes no second attempt.
 
 ## 5. State

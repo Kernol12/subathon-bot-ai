@@ -151,7 +151,8 @@ class WireTests final : public QObject {
         QCOMPARE(live.state('S'), 1);
     }
     // LC05b (LG l.120, l.145; AH l.279–280): a lost COMMIT acknowledgement is an unknown
-    // outcome: no reply bytes after the command ended (bounded wait). The control on U runs
+    // outcome: no reply bytes after the command ended (bounded wait), and the connection closes
+    // within half of the transport's 5 s request limit (http-api-v1 §5). The control on U runs
     // first: the writer fails closed after an unknown outcome (sqlite_writer_work_tests WT09).
     void lc05b_unknown_write_outcome_has_no_reply() {
         LogoutHost live;
@@ -168,6 +169,10 @@ class WireTests final : public QObject {
         const bool ended = QTest::qWaitFor([&] { return live.ended() > before; }, wait_ms);
         QCOMPARE(bytes_of(socket.read_unpumped(500)), QByteArray());
         QVERIFY(ended);
+        std::string late;
+        const bool closed = QTest::qWaitFor([&] { return socket.drain(late); }, 2000);
+        QCOMPARE(bytes_of(late), QByteArray());
+        QVERIFY2(closed, "no byte, not closed at once");
     }
     // LC06 (LG l.118–119): only the requesting session changes; U and every other table are
     // unchanged, read from state, not from the reply.

@@ -118,6 +118,7 @@ the orphan from its session list (LC l.429–436, 579–585, 598–606,
 current session before the 200. Other sessions and the running subathon are
 unchanged. Discard the desktop token after acknowledgement. An unknown or
 failing write gives no acknowledgement and the client keeps the token.
+HTTP API v1 §5 says when that is a 503 and when the connection closes.
 A retry after committed logout fails as a non-current session and the client
 may discard that token (LC l.456–464, 470–472, 593–596).
 
