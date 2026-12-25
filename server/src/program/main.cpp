@@ -166,7 +166,7 @@ int main(int argc, char **argv) {
                 qCritical("installation.missing");
                 break;
             case Status::invalid_file:
-                qCritical("configuration.invalid");
+                qCritical("configuration.invalid (%s)", result.file_fault.c_str());
                 break;
             case Status::store_refused:
                 qCritical("store.refused");

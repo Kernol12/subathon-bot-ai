@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fixture.hpp"
+#include "start_program.hpp"
 #include <QCryptographicHash>
+#include <QDir>
 #include <QSqlDatabase>
 
 using namespace api_009a;
@@ -308,6 +310,67 @@ class ProgramTests final : public QObject {
     }
     void A14_refuseAfterStop() {
         row([] { Entry{}.late(false, Status::unavailable); });
+    }
+    // #1700: the start names the kind of fault and the key, never a value of the file. Every
+    // "not-for-the-log" stands where the operator could have pasted a secret.
+    void A15_refusalNamesTheKey_data() {
+        QTest::addColumn<QByteArray>("bytes"); // empty: the file does not exist
+        QTest::addColumn<QByteArray>("fault");
+        const auto file = Rig{}.bytes;
+        const auto add = [](const char *name, const QByteArray &bytes, const QByteArray &fault) {
+            QTest::newRow(name) << bytes << fault;
+        };
+        const QByteArray euro = R"("currency": "EUR")", marked = R"("currency": "not-for-the-log")";
+        const QByteArray name = R"("name": "Subscription")", targets = R"("targets": [)";
+        add("missing-file", {}, "file_unavailable, no key");
+        add("too-large", file + QByteArray(262145 - file.size(), ' '), "resource_limit, no key");
+        add("key-twice", edit(file, euro, marked + "," + euro), "invalid_syntax, no key");
+        add("no-object", R"(["not-for-the-log"])", "invalid_value, no key");
+        add("unknown-in-object",
+            edit(file, R"("settlement_policy")", R"("not-for-the-log": 1, "settlement_policy")"),
+            "unknown_key in providers.streamelements");
+        add("unknown-at-top", edit(file, euro, R"("jwt": "not-for-the-log",)" + euro),
+            "unknown_key at the top level");
+        add("unknown-with-dots",
+            edit(file, R"("milestone_ref": "m2")",
+                 R"("not.for.the.log": 1, "milestone_ref": "m2")"),
+            "unknown_key in milestones.targets[1]");
+        add("missing-key", edit(file, R"("grace_reuse": "fresh",)", ""),
+            "missing_key at timer.grace_reuse");
+        add("currency", edit(file, euro, marked), "invalid_value at currency");
+        add("main-time", edit(file, "3600000", "0"), "invalid_value at timer.initial_main_ms");
+        add("callback",
+            edit(file, R"("providers": {)",
+                 "\"providers\": {\"twitch\":{\"installation_callback_url\":"
+                 "\"http://example.invalid/not-for-the-log\"},"),
+            "invalid_value at providers.twitch.installation_callback_url");
+        add("too-many-targets", edit(file, targets, targets + QByteArray("0,").repeated(4097)),
+            "resource_limit at milestones.targets");
+        add("rule",
+            edit(edit(file, R"([ { "kind": "subscription", "condition": [] } ])", "[]"), name,
+                 R"("name": "not-for-the-log")"),
+            "invalid_value at rules.definitions[0]");
+        add("end-mode", edit(file, R"("end_mode": "grace")", R"("end_mode": "confirmation")"),
+            "unsupported_value at timer.end_mode");
+        add("chat", edit(file, R"("delta")", R"("chat": "not-for-the-log", "delta")"),
+            "unsupported_value at rules.definitions[0].actions[0].chat");
+    }
+    void A15_refusalNamesTheKey() {
+        QFETCH(QByteArray, bytes);
+        QFETCH(QByteArray, fault);
+        row([&] {
+            Rig r;
+            if (bytes.isEmpty())
+                r.file += ".absent";
+            else
+                r.write(r.file, bytes);
+            refused_start(r.file, r.db, r.dir.path(), "configuration.invalid (" + fault + ")",
+                          {"not-for-the-log", "not.for.the.log"});
+            QCOMPARE(QDir(r.dir.path())
+                         .entryList(QDir::AllEntries | QDir::Hidden | QDir::System |
+                                    QDir::NoDotAndDotDot),
+                     QStringList{"server.json"});
+        });
     }
     void B10_lostRollbackAck() {
         row([] {

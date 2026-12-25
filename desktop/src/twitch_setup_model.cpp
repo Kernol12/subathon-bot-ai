@@ -9,7 +9,7 @@ namespace subathon::desktop {
 using namespace std::chrono_literals;
 
 namespace {
-// What a command that is done tells the owner. Only a failed store leaves open what is stored.
+// What an own entry that is done tells the owner. Only a failed store leaves open what is stored.
 QStringList resultIds(const QString &refusal) {
     if (refusal.isEmpty())
         return {"twitch.checked"};
@@ -28,19 +28,47 @@ QStringList resultIds(const QString &refusal) {
         ids << "twitch.callback_missing";
     return ids;
 }
+// The same for a start or a completion of the link. The card itself shows a success.
+QStringList linkResultIds(const QString &refusal) {
+    if (refusal.isEmpty())
+        return {};
+    if (refusal == u"store_failed")
+        return {"twitch.link_store"};
+    static const QHash<QString, QString> more{{"unknown_state", "twitch.attempt"},
+                                              {"attempt_expired", "twitch.expired"},
+                                              {"authorization_not_completed", "twitch.unfinished"},
+                                              {"stale_application", "twitch.stale"},
+                                              {"transport", "twitch.transport"},
+                                              {"provider_unclassified", "twitch.provider"},
+                                              {"client_mismatch", "twitch.provider"},
+                                              {"scope_mismatch", "twitch.provider"},
+                                              {"account_changed", "twitch.account"},
+                                              {"bot_is_broadcaster", "twitch.bot"},
+                                              {"callback_unconfigured", "twitch.callback_missing"},
+                                              {"application_missing", "twitch.none"},
+                                              {"credential_unreadable", "twitch.unreadable"}};
+    QStringList ids{"twitch.link_refused"};
+    if (more.contains(refusal))
+        ids << more[refusal];
+    return ids;
+}
 } // namespace
 
 TwitchSetupModel::TwitchSetupModel(Clock &wake, std::function<Time()> now)
     : wake_(wake), now_(std::move(now)) {}
 
-TwitchSetupModel::~TwitchSetupModel() { cancel(); }
+TwitchSetupModel::~TwitchSetupModel() {
+    cancel();
+    wipeAddress();
+}
 
 void TwitchSetupModel::bind(ConnectionModel &connection, LoginModel &login,
-                            TwitchSetupTransport &transport) {
+                            TwitchSetupTransport &transport, TwitchBrowser *browser) {
     detach();
     connection_ = &connection;
     login_ = &login;
     transport_ = &transport;
+    browser_ = browser;
     // Login also forwards every connection state change.
     connect(login_, &LoginModel::changed, this, &TwitchSetupModel::sessionChanged);
     sessionChanged();
@@ -56,6 +84,7 @@ void TwitchSetupModel::detach() {
     login_ = nullptr;
     connection_ = nullptr;
     transport_ = nullptr;
+    browser_ = nullptr;
     emit changed();
 }
 
@@ -66,9 +95,20 @@ void TwitchSetupModel::cancel() {
         transport_->cancelTwitch();
 }
 
+void TwitchSetupModel::wipeAddress() {
+    address_.fill(QChar::Null);
+    address_.clear();
+    browserFailed_ = false;
+}
+
+void TwitchSetupModel::dropFacts() {
+    state_.reset();
+    wipeAddress();
+}
+
 void TwitchSetupModel::forget() {
     offered_ = active_ = busy_ = false;
-    state_.reset();
+    dropFacts();
     form_.reset();
     command_.reset();
     status_.clear();
@@ -94,7 +134,7 @@ void TwitchSetupModel::sessionChanged() {
         (state == ConnectionState::Reconnecting || state == ConnectionState::Offline)) {
         // The same session can come back. A command that was out is judged by the next read.
         active_ = busy_ = false;
-        state_.reset();
+        dropFacts();
         form_.reset();
         status_ = "twitch.unavailable";
     } else {
@@ -106,7 +146,7 @@ void TwitchSetupModel::sessionChanged() {
 void TwitchSetupModel::update() {
     const auto now = now_();
     if (state_ && !known()) {
-        state_.reset();
+        dropFacts();
         status_ = "twitch.unavailable";
     }
     const bool read = active_ && !pending_ && now >= next_;
@@ -128,7 +168,7 @@ void TwitchSetupModel::update() {
         });
     }
     if (read)
-        request({});
+        request(TwitchRequest::Read, {});
     else
         emit changed();
 }
@@ -138,12 +178,23 @@ void TwitchSetupModel::enter() {
         return;
     messages_.clear();
     // The server wants a sign-in younger than five minutes. Later than four nobody starts typing.
-    if (now_() - *signedIn_ < 4min) {
-        form_ = state_;
-        form_->link = {}; // The form does not depend on it.
-    } else {
+    if (now_() - *signedIn_ < 4min)
+        open(Editor::Application);
+    else
         messages_ = {"twitch.again"};
-    }
+    emit changed();
+}
+
+void TwitchSetupModel::open(Editor editor) {
+    editor_ = editor;
+    form_ = state_;
+}
+
+void TwitchSetupModel::paste() {
+    if (!ready() || !linkable() || !attemptUsable())
+        return;
+    messages_.clear();
+    open(Editor::Paste);
     emit changed();
 }
 
@@ -155,7 +206,7 @@ void TwitchSetupModel::dismiss() {
 }
 
 void TwitchSetupModel::save(QString id, QString secret) {
-    const bool wanted = form_ && ready();
+    const bool wanted = open() && ready();
     auto body = wanted ? twitch_setup::command(form_->revision, id, secret) : QByteArray();
     id.fill(QChar::Null); // At once: every signal and the request come after it.
     secret.fill(QChar::Null);
@@ -166,18 +217,60 @@ void TwitchSetupModel::save(QString id, QString secret) {
         emit changed();
         return;
     }
+    send(TwitchRequest::Application, std::move(body));
+}
+
+void TwitchSetupModel::start() {
+    if (ready() && linkable())
+        send(TwitchRequest::Start, twitch_setup::startCommand(state_->revision, false));
+}
+
+void TwitchSetupModel::replaceAccount() {
+    if (ready() && asking())
+        send(TwitchRequest::Start, twitch_setup::startCommand(state_->revision, true));
+}
+
+void TwitchSetupModel::finish(QString address) {
+    const bool wanted = pasting() && ready();
+    auto body = wanted ? twitch_setup::finishCommand(state_->revision, address) : QByteArray();
+    address.fill(QChar::Null); // As in save().
+    if (!wanted)
+        return;
+    if (body.isEmpty()) {
+        messages_ = {"twitch.invalid_address"};
+        emit changed();
+        return;
+    }
+    send(TwitchRequest::Complete, std::move(body));
+}
+
+// Whether it opened stands on the card for as long as the address does.
+void TwitchSetupModel::openAttempt() {
+    if (!attemptUsable())
+        return;
+    browserFailed_ = !browser_ || !browser_->open(QUrl(address_));
+    emit changed();
+}
+
+QString TwitchSetupModel::attemptAddress() const {
+    return attemptUsable() ? QString(address_.constData(), address_.size()) : QString();
+}
+
+// Every editor is bound to the present revision here, see checkForm(). Takes the body and wipes it.
+void TwitchSetupModel::send(TwitchRequest kind, QByteArray body) {
     cancel(); // The command overtakes a read that is out.
-    command_ = Command{form_->revision};
+    command_ = Command{kind, state_->revision};
     form_.reset();
+    wipeAddress(); // The command can use the attempt up.
     busy_ = true;
     messages_.clear();
-    request(body);
+    request(kind, body);
     body.fill('\0');
 }
 
-void TwitchSetupModel::request(const QByteArray &body) {
+void TwitchSetupModel::request(TwitchRequest kind, const QByteArray &body) {
     pending_ = true;
-    const bool command = !body.isEmpty();
+    const bool command = kind != TwitchRequest::Read;
     const auto operation = operation_;
     const QPointer self(this);
     emit changed();
@@ -186,7 +279,7 @@ void TwitchSetupModel::request(const QByteArray &body) {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
-    transport_->requestTwitch(authorization, body,
+    transport_->requestTwitch(kind, authorization, body,
                               [self, operation, command](TransportResult result) {
                                   auto *reply = std::get_if<HttpReply>(&result);
                                   if (self && self->operation_ == operation && self->pending_)
@@ -218,21 +311,26 @@ void TwitchSetupModel::complete(bool command, HttpReply *reply) {
 // Takes what the answer proves about the command. If it proves nothing, the next reads judge it.
 void TwitchSetupModel::settle(const HttpReply &reply) {
     if (http_json::nextRevision(reply, command_->revision)) {
-        command_ = Command{command_->revision + 1, Command::Phase::Accepted};
+        ++command_->revision;
+        command_->phase = Command::Phase::Accepted;
         return;
     }
+    // Only the application needs a recent sign-in.
+    const bool entry = command_->kind == TwitchRequest::Application;
+    const QString refused = entry ? "elements.refused" : "twitch.link_refused";
     if (reply.status == 403) {
-        messages_ = {"elements.refused"};
-        if (http_json::hasExactlyOne(reply, "x-subathon-reauthenticate", "1", Qt::CaseSensitive)) {
+        messages_ = {refused};
+        if (entry &&
+            http_json::hasExactlyOne(reply, "x-subathon-reauthenticate", "1", Qt::CaseSensitive)) {
             messages_ << "twitch.again";
         } else {
-            state_.reset();
+            dropFacts();
             status_ = "elements.denied";
         }
     } else if (reply.status == 409) {
-        messages_ = {"twitch.conflict"};
+        messages_ = {entry ? "twitch.conflict" : "twitch.link_conflict"};
     } else if (http_json::requestRefused(reply)) {
-        messages_ = {"elements.refused"};
+        messages_ = {refused};
     } else {
         return;
     }
@@ -240,8 +338,11 @@ void TwitchSetupModel::settle(const HttpReply &reply) {
 }
 
 void TwitchSetupModel::acceptRead(HttpReply &reply) {
-    state_ = twitch_setup::state(reply);
+    const bool failed = browserFailed_;
+    dropFacts();
+    state_ = twitch_setup::state(reply, address_);
     reply.body.fill('\0'); // It can hold the address of an attempt; no listener may meet it.
+    browserFailed_ = failed && !address_.isEmpty();
     if (!state_) {
         status_ = reply.status == 403   ? "elements.denied"
                   : reply.status == 503 ? "twitch.unavailable"
@@ -260,10 +361,16 @@ void TwitchSetupModel::acceptRead(HttpReply &reply) {
 void TwitchSetupModel::checkForm() {
     if (!form_ ||
         (!state_->running && state_->revision == form_->revision &&
-         state_->application == form_->application && state_->callback == form_->callback))
+         state_->application == form_->application && state_->callback == form_->callback &&
+         (!pasting() || state_->addressed) && (!asking() || state_->link == form_->link)))
         return;
-    // An own command that was sent at the form's revision can be what moved it.
-    const bool own = command_ && command_->phase == Command::Phase::Unconfirmed &&
+    if (asking())
+        return form_.reset(); // What it asked about has settled itself.
+    // An own entry that was sent at the revision of the application form can be what moved it.
+    // Every other form that closes here says so, beside what an unconfirmed command says for
+    // itself.
+    const bool own = open() && command_ && command_->kind == TwitchRequest::Application &&
+                     command_->phase == Command::Phase::Unconfirmed &&
                      command_->revision == form_->revision && state_->revision != form_->revision;
     form_.reset();
     messages_ = own ? QStringList() : QStringList{"twitch.conflict"};
@@ -272,12 +379,19 @@ void TwitchSetupModel::checkForm() {
 void TwitchSetupModel::checkCommand() {
     if (!command_ || command_->phase != Command::Phase::Accepted)
         return;
-    if (state_->revision != command_->revision || state_->command != u"application") {
+    const auto kind = command_->kind;
+    if (state_->revision != command_->revision ||
+        state_->command != (kind == TwitchRequest::Application ? u"application"
+                            : kind == TwitchRequest::Start     ? u"start"
+                                                               : u"complete")) {
         command_->phase = Command::Phase::Superseded;
     } else if (!state_->running) {
-        messages_ = resultIds(state_->refusal);
+        messages_ = kind == TwitchRequest::Application ? resultIds(state_->refusal)
+                                                       : linkResultIds(state_->refusal);
         checked_ = state_->revision;
         command_.reset();
+        if (kind == TwitchRequest::Complete && state_->refusal == u"account_changed" && linkable())
+            open(Editor::Question);
     }
 }
 
@@ -308,19 +422,30 @@ QStringList TwitchSetupModel::messageIds() const {
     QStringList ids;
     if (known() && state_->running)
         ids << "overlay.running";
+    const bool entry = command_ && command_->kind == TwitchRequest::Application;
+    const QString moved = entry ? "twitch.open" : "twitch.link_open";
     if (command_ && command_->phase == Command::Phase::Unconfirmed)
         ids << (!known()                                 ? "elements.unread"
-                : state_->revision == command_->revision ? "twitch.unsure"
-                                                         : "twitch.open");
+                : state_->revision != command_->revision ? moved
+                : entry                                  ? "twitch.unsure"
+                                                         : "twitch.link_unsure");
     else if (command_ && command_->phase == Command::Phase::Superseded && known())
-        ids << "twitch.open";
+        ids << moved;
     ids += messages_;
     ids.removeAll(stateId());
+    ids.removeAll(attemptId());
     return ids;
 }
 
 bool TwitchSetupModel::replaces() const {
-    return form_ ? form_->application == u"ready" : known() && state_->application == u"ready";
+    return open() ? form_->application == u"ready" : known() && state_->application == u"ready";
+}
+
+QString TwitchSetupModel::attemptId() const {
+    const auto attempt = callback().isEmpty() ? QString("none") : state_->attempt;
+    return attempt == u"none"                            ? QString()
+           : attempt == u"waiting" && !state_->addressed ? QStringLiteral("twitch.other")
+                                                         : "twitch." + attempt;
 }
 
 } // namespace subathon::desktop

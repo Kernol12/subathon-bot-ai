@@ -174,8 +174,15 @@ enum class ServerFileRefusal : std::uint8_t {
 // element, e.g. "milestones.targets[1]".
 struct ServerFileUnresolved {
     ServerFileRefusal refusal;
-    std::string key_path; // empty for file-level refusals
+    // Empty for file-level refusals. For unknown_key it ends with a name from the file, which may
+    // be a pasted secret: never show or log it, use server_file_fault.
+    std::string key_path;
+    std::string object_path{}; // unknown_key only: the object with that key, empty at the top level
 };
+// #1700: the refusal as the start shows it, without any text from the file:
+// "invalid_value at timer.initial_main_ms", "invalid_syntax, no key", "unknown_key in timer" or
+// "unknown_key at the top level".
+[[nodiscard]] std::string server_file_fault(const ServerFileUnresolved &unresolved);
 using ServerFileResolution = std::variant<ServerFileConfiguration, ServerFileUnresolved>;
 
 // Pure: decode and validate the bytes (no file, no SQL). Never file_unavailable or

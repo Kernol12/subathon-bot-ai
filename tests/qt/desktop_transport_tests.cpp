@@ -196,7 +196,8 @@ struct ElementsProgram {
     }
 };
 
-// #1698: the same for the Twitch application, with the peer, the connection and the login of above.
+// #1698: the same for the Twitch setup, with the peer, the connection and the login of above. Its
+// three commands (#1702) get the same `answer`.
 struct TwitchProgram : ElementsProgram {
     static constexpr auto kRead = "GET /api/v1/providers/twitch/setup HTTP/1.1";
     static constexpr auto kEnter = "POST /api/v1/providers/twitch/application HTTP/1.1";
@@ -210,7 +211,7 @@ struct TwitchProgram : ElementsProgram {
     bool start(std::chrono::milliseconds timeout = 5000ms) {
         peer.beforeAnswer = [this] {
             const auto &line = peer.requests.last().line;
-            const bool enter = line == kEnter;
+            const bool enter = line.startsWith("POST /api/v1/providers/twitch/");
             if (enter && closes)
                 peer.findChildren<QTcpSocket *>().last()->disconnectFromHost();
             peer.answers.clear();
@@ -257,6 +258,22 @@ struct TwitchProgram : ElementsProgram {
                request.fields.values("content-length") ==
                    QByteArrayList{QByteArray::number(request.body.size())} &&
                isRead(sent[0] + 1);
+    }
+    // Presses "start", "replace" or "finish" and waits for the messages.
+    bool link(const QString &press, const QStringList &messages) {
+        if (press == u"finish")
+            model.paste(), model.finish(kPasted);
+        else
+            press == u"start" ? model.start() : model.replaceAccount();
+        return QTest::qWaitFor([&] { return model.messageIds() == messages; }, 5000);
+    }
+    // Where the requests with this line are.
+    QList<qsizetype> sent(const QByteArray &line) const {
+        QList<qsizetype> found;
+        for (qsizetype i = 0; i < peer.requests.size(); ++i)
+            if (peer.requests[i].line == line)
+                found << i;
+        return found;
     }
 };
 
@@ -549,6 +566,73 @@ class DesktopTransportTests : public QObject {
                                         &Request::line),
                      1);
         }
+    }
+
+    // #1702 W3: the exact start and finish, a read directly after each, and neither address
+    // anywhere else. A 403 that asks for a new sign-in asks for none here.
+    void W3_twitchLink_data() {
+        QTest::addColumn<bool>("refused");
+        for (const char *press : {"start", "replace", "finish"}) {
+            QTest::addRow("%s", press) << false;
+            QTest::addRow("%s refused", press) << true;
+        }
+    }
+    void W3_twitchLink() {
+        QFETCH(const bool, refused);
+        const auto press = QString(QTest::currentDataTag()).section(' ', 0, 0);
+        const bool finish = press == u"finish", replace = press == u"replace";
+        const QByteArray now = replace ? "4097" : "4096", next = replace ? "4098" : "4097";
+        TwitchProgram p;
+        p.state = "ready 4096 try own";
+        QVERIFY2(p.start(), "No state of the Twitch setup is read");
+        if (replace) {
+            p.answer = elementsStored(now);
+            p.state = "ready 4097 complete account_changed";
+            QVERIFY2(p.link("finish", {"twitch.link_refused", "twitch.account"}), "No question");
+        }
+        p.answer = refused
+                       ? elementsFailure(403, "not_authorized", {"X-Subathon-Reauthenticate: 1"})
+                       : elementsStored(next);
+        if (!refused)
+            p.state = "ready " + next + (finish ? " complete done" : " start done");
+        const QByteArray line = QByteArray("POST /api/v1/providers/twitch/link/") +
+                                (finish ? "complete" : "start") + " HTTP/1.1";
+        const bool told =
+            p.link(press, refused ? QStringList{"twitch.link_refused"} : QStringList{});
+        const auto at = p.sent(line);
+        QVERIFY2(told && at.size() == 1, "The command is not sent once");
+        QTRY_VERIFY(p.isRead(at[0] + 1));
+        const auto &sent = p.peer.requests[at[0]];
+        QVERIFY(protectedEnvelope(sent, line, p.peer.serverPort()));
+        QVERIFY(sent.body ==
+                (finish ? finishBody(now, kPasted.toLatin1()) : startBody(now, replace)));
+        QCOMPARE(sent.fields.values("content-length"),
+                 QByteArrayList{QByteArray::number(sent.body.size())});
+        QByteArray all;
+        for (const auto &request : p.peer.requests)
+            all += request.line + request.fields.values().join(' ') + request.body;
+        QCOMPARE(all.count("id.twitch.tv"), 0);
+        QCOMPARE(all.count(kPasted.toLatin1()), press == u"start" ? 0 : 1);
+        QVERIFY(p.login.state() == LoginModel::State::SignedIn);
+    }
+
+    // #1702 W4: without an answer each is sent once, and only the reads go on.
+    void W4_twitchLinkUnanswered() {
+        for (const QString press : {"start", "finish"})
+            for (const bool closes : {true, false}) {
+                TwitchProgram p;
+                p.closes = closes;
+                p.state = "ready 4096 try own";
+                QVERIFY2(p.start(closes ? 5000ms : 500ms), "No state of the Twitch setup is read");
+                QVERIFY2(p.link(press, {"twitch.link_unsure"}), "No doubt about the command");
+                const auto count = p.peer.requests.size();
+                QTRY_VERIFY(p.peer.requests.size() > count);
+                QCOMPARE(std::ranges::count_if(p.peer.requests,
+                                               [](const Request &request) {
+                                                   return request.line.contains("/link/");
+                                               }),
+                         1);
+            }
     }
 
     void G3_protectedMilestoneRead() {
