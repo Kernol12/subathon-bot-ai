@@ -366,8 +366,11 @@ void TwitchSetupModel::checkForm() {
         return;
     if (asking())
         return form_.reset(); // What it asked about has settled itself.
-    // An own command that was sent at the form's revision can be what moved it.
-    const bool own = command_ && command_->phase == Command::Phase::Unconfirmed &&
+    // An own entry that was sent at the revision of the application form can be what moved it.
+    // Every other form that closes here says so, beside what an unconfirmed command says for
+    // itself.
+    const bool own = open() && command_ && command_->kind == TwitchRequest::Application &&
+                     command_->phase == Command::Phase::Unconfirmed &&
                      command_->revision == form_->revision && state_->revision != form_->revision;
     form_.reset();
     messages_ = own ? QStringList() : QStringList{"twitch.conflict"};
