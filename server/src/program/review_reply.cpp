@@ -1,17 +1,161 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "contribution_review_wire.hpp"
 #include "public_reply.hpp"
 #include "review_routes.hpp"
 #include "review_service.hpp"
 
 namespace subathon::server::program::review {
 namespace {
-// Stub of the tests commit: every answer is 503.
-api_negotiation::Reply stub() { return public_reply::failure(503, "unavailable"); }
+using api_negotiation::Reply;
+// The members of an object in the order of the contract, with encoded values.
+using Fields = std::vector<std::pair<const char *, std::string>>;
+
+std::string object(const Fields &fields) {
+    std::string out;
+    for (const auto &[name, value] : fields)
+        out += (out.empty() ? "{\"" : ",\"") + std::string(name) + "\":" + value;
+    return out + '}';
+}
+// Only for text without a character that JSON escapes.
+std::string quote(std::string_view text) { return '"' + std::string(text) + '"'; }
+std::string number(auto value) { return quote(std::to_string(value)); }
+std::string hex(std::string_view text) {
+    return quote(review_detail::bytes(text).toHex().toStdString());
+}
+std::string array(const auto &items, auto encode) {
+    std::string out;
+    for (const auto &item : items)
+        out += (out.empty() ? "" : ",") + encode(item);
+    return '[' + out + ']';
+}
+std::string names(const std::vector<credit::Reason> &blockers) {
+    static constexpr const char *all[]{
+        "evidence",  "valuation",        "settlement", "recovery",     "ordinary",
+        "financial", "repeated_payment", "author_use", "author_grant", "authority_unavailable",
+        "capacity",  "numeric",          "finished"};
+    return array(blockers, [](auto reason) { return quote(all[std::size_t(reason)]); });
+}
+Fields about(const credit::Selector &subject) {
+    return {{"contribution_id", number(subject.cid.value)},
+            {"receipt_id", number(subject.receipt.value)}};
+}
+Fields about(const auto &request) {
+    auto out = about(request.subject);
+    out.emplace_back("intent",
+                     request.intent == credit::Intent::accept ? "\"accept\"" : "\"reject\"");
+    return out;
+}
+Fields totals(const auto &from) {
+    return {{"main_added_ms", number(from.main_added_ms)},
+            {"debt_repaid_ms", number(from.debt_repaid_ms)},
+            {"cap_loss_ms", number(from.cap_loss_ms)},
+            {"micro_points", number(from.micro_points)}};
+}
+std::string encode(const credit::Award &award) {
+    auto out = totals(award);
+    out.emplace_back("track_ref", hex(award.track_ref));
+    out.emplace_back("crossings", array(award.crossings, [](const auto &crossing) {
+                         return object(
+                             {{"milestone_ref", hex(crossing.milestone_ref)},
+                              {"target_micro_points", number(crossing.target_micro_points)}});
+                     }));
+    return object(out);
+}
+// A preview and a decision name these four alike.
+template <class Status> const char *undecided(Status status) {
+    return status == Status::held           ? "held"
+           : status == Status::finished     ? "finished"
+           : status == Status::needs_resume ? "needs_resume"
+           : status == Status::unsupported  ? "unsupported"
+                                            : nullptr;
+}
+Reply ok(std::string body) {
+    return {
+        200, {public_reply::no_store, public_reply::json, public_reply::nosniff}, std::move(body)};
+}
+template <class T> Reply either(const Result<T> &result, auto encode) {
+    const auto *why = std::get_if<Failure>(&result);
+    return why ? reply(*why) : encode(std::get<T>(result));
+}
 } // namespace
-api_negotiation::Reply answer(const Call &, std::function<RulePorts *()>) { return stub(); }
-api_negotiation::Reply reply(Failure) { return stub(); }
-api_negotiation::Reply reply(const Page &) { return stub(); }
-api_negotiation::Reply reply(const PreviewRequest &, const credit::Preview &) { return stub(); }
-api_negotiation::Reply reply(const DecisionRequest &, const Decided &) { return stub(); }
-api_negotiation::Reply reply(const ResumeRequest &) { return stub(); }
+
+Reply answer(const Call &call, std::function<RulePorts *()> rules) {
+    Service service({call.writer, call.clock, call.reader, call.current, std::move(rules)});
+    if (const auto *r = std::get_if<ListRequest>(&call.request))
+        return either(service.list(call.session, r->after),
+                      [](const Page &page) { return reply(page); });
+    if (const auto *r = std::get_if<PreviewRequest>(&call.request))
+        return either(service.preview(call.session, r->subject, r->intent),
+                      [&](const credit::Preview &view) { return reply(*r, view); });
+    if (const auto *r = std::get_if<ResumeRequest>(&call.request))
+        return either(service.resume(call.session, r->subject, r->unit, r->operation_id),
+                      [&](Resumed) { return reply(*r); });
+    const auto &r = std::get<DecisionRequest>(call.request);
+    auto out = reply(Failure::unavailable);
+    service.decide(
+        {call.session, r.subject, r.intent, r.operation_id, r.expected_revision, r.reason},
+        [&](const Result<Decided> &result) { // before decide returns
+            out = either(result, [&](const Decided &decided) { return reply(r, decided); });
+        });
+    return out;
+}
+
+Reply reply(Failure why) {
+    switch (why) {
+    case Failure::invalid:
+        return public_reply::failure(400, "invalid_primitive");
+    case Failure::unauthorized: {
+        auto out = public_reply::failure(401, "not_authorized");
+        out.headers.push_back({"WWW-Authenticate", "Bearer realm=\"subathon\""});
+        return out;
+    }
+    case Failure::denied:
+        return public_reply::failure(403, "not_authorized");
+    case Failure::conflict:
+        return public_reply::failure(409, "conflict");
+    case Failure::outcome_unknown:
+        return public_reply::failure(503, "outcome_unknown");
+    default:
+        return public_reply::failure(503, "unavailable");
+    }
+}
+Reply reply(const Page &page) { return ok(body(page)); }
+Reply reply(const PreviewRequest &request, const credit::Preview &view) {
+    const auto *status = view.status == credit::Status::ready ? "ready" : undecided(view.status);
+    if (!status)
+        return reply(Failure::unavailable);
+    const auto &details = view.details;
+    auto out = about(request);
+    out.emplace_back("status", quote(status));
+    out.emplace_back("blockers", details ? names(details->blockers) : "null");
+    out.emplace_back("award", details && details->award ? encode(*details->award) : "null");
+    out.emplace_back(
+        "expected_revision",
+        view.basis ? hex({reinterpret_cast<const char *>(view.basis->data()), view.basis->size()})
+                   : "null");
+    return ok(object(out));
+}
+Reply reply(const DecisionRequest &request, const Decided &decided) {
+    using enum credit::DecisionStatus;
+    auto out = about(request);
+    if (decided.status == applied || decided.status == rejected) {
+        out.emplace_back("operation_id", hex(request.operation_id));
+        out.emplace_back("status", decided.status == applied ? "\"applied\"" : "\"rejected\"");
+        out.emplace_back("actual", decided.actual ? object(totals(*decided.actual)) : "null");
+        return ok(object(out));
+    }
+    const auto *status = undecided(decided.status);
+    if (!status)
+        return reply(Failure::unavailable);
+    out.emplace_back("status", quote(status));
+    out.emplace_back("blockers", decided.blockers ? names(*decided.blockers) : "null");
+    return ok(object(out));
+}
+Reply reply(const ResumeRequest &request) {
+    auto out = about(request.subject);
+    out.emplace_back("unit", quote(request.unit));
+    out.emplace_back("operation_id", hex(request.operation_id));
+    out.emplace_back("status", "\"resumed\"");
+    return ok(object(out));
+}
 } // namespace subathon::server::program::review

@@ -684,7 +684,9 @@ streamelements_setup::Ports ProviderConsoles::token_setup() {
             [s = state_.get()] { s->replaced(); }};
 }
 api_negotiation::Reply ProviderConsoles::review(const review::Call &call) {
-    return review::answer(call, {}); // Stub of the tests commit: no rule host yet.
+    return review::answer(call, [s = state_.get()] {
+        return s->intake && !s->stopping && !s->changing ? s->intake->idle_rules() : nullptr;
+    });
 }
 void ProviderConsoles::stop(Intake::Drained done) { state_->stop(std::move(done)); }
 

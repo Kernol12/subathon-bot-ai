@@ -4,6 +4,8 @@
 // (docs/contracts/http-api-contribution-review-v1.md) over the service in review_service.hpp.
 // Most programs that link the Host do not link the service. So the Host decodes a request and
 // hands it to a port, and only review_reply.cpp, beside the service, makes the answer.
+#include "protected_post.hpp"
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -18,6 +20,7 @@ class RulePorts;
 }
 namespace subathon::server::program::review {
 namespace credit = reviewed_credit;
+inline constexpr std::string_view capability = "api.contribution-review.v1";
 // Of review_service.hpp.
 enum class Failure;
 struct Page;
@@ -42,6 +45,12 @@ struct ResumeRequest {
     std::string unit, operation_id; // the operation in decoded bytes
 };
 using Request = std::variant<ListRequest, PreviewRequest, DecisionRequest, ResumeRequest>;
+
+// The four POSTs in this order, each with the check of its closed body for the IO owner.
+enum class Route { list, preview, decision, resume };
+const std::array<protected_post::PostRoute, 4> &routes();
+// The same check, which also gives the request. `out` is a new Request.
+std::optional<auth_body::BodyCause> decode(Route, std::span<const std::byte> body, Request &out);
 
 // One request on the Qt owner. The references are borrowed for the call only.
 struct Call {
