@@ -452,6 +452,11 @@
       <extracomment>Submit the local sign-in form.</extracomment>
       <translation>Anmelden</translation>
     </message>
+    <message id="login.action.sign_out">
+      <source>Sign out</source>
+      <extracomment>End the session, here and on the server.</extracomment>
+      <translation>Abmelden</translation>
+    </message>
     <message id="login.action.twitch">
       <source>Sign in with Twitch</source>
       <extracomment>Select the Twitch sign-in option.</extracomment>
@@ -477,10 +482,25 @@
       <extracomment>Use the same message for every local sign-in refusal.</extracomment>
       <translation>Anmeldung abgelehnt. Bitte Benutzernamen und Passwort prüfen.</translation>
     </message>
+    <message id="login.sign_out_offline">
+      <source>There is no connection to the server. The sign-out was not sent.</source>
+      <extracomment>Signing out was asked for without a connection; nothing was sent.</extracomment>
+      <translation>Es besteht keine Verbindung zum Server. Die Abmeldung wurde nicht gesendet.</translation>
+    </message>
+    <message id="login.sign_out_unsure">
+      <source>The server did not confirm the sign-out. You may still be signed in there. Please try again.</source>
+      <extracomment>The server refused the sign-out or its answer was lost; the session may still exist.</extracomment>
+      <translation>Der Server hat die Abmeldung nicht bestätigt. Möglicherweise sind Sie dort noch angemeldet. Bitte versuchen Sie es erneut.</translation>
+    </message>
     <message id="login.signed_in">
       <source>Signed in</source>
       <extracomment>The server confirmed local sign-in.</extracomment>
       <translation>Angemeldet</translation>
+    </message>
+    <message id="login.signed_out">
+      <source>You are signed out.</source>
+      <extracomment>The session has ended after the owner signed out.</extracomment>
+      <translation>Sie sind abgemeldet.</translation>
     </message>
     <message id="login.title">
       <source>Local sign-in</source>

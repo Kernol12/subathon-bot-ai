@@ -131,6 +131,7 @@ add_library(subathon_desktop_runtime STATIC
     src/milestone_http.hpp
     src/provider_http.hpp
     src/overlay_links_http.hpp
+    src/sign_out_http.hpp
     src/http_transport.cpp)
 set_target_properties(subathon_desktop_runtime PROPERTIES AUTOMOC ON)
 target_link_libraries(subathon_desktop_runtime PUBLIC subathon_desktop_shell Qt6::Network)

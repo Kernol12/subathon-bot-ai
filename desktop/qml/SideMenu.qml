@@ -11,14 +11,17 @@ Rectangle {
     // The ids of the pages that have an entry now.
     required property var offered
     required property var timer
+    required property var login
     required property color warn
     // A service needs the owner: marks Connections.
     required property bool attention
     readonly property alias foot: foot
     readonly property real room: width - 25
     signal chosen(string page)
-    // An entry went away and had the focus.
+    // An entry went away and had the focus, or "Sign out" did because the server no longer offers it.
     signal abandoned()
+    // "Sign out" went away and had the focus: the session is over.
+    signal signedOut()
 
     readonly property var titles: ({timer: qsTrId("page.timer"), milestones: qsTrId("milestone.title"),
                                     connections: qsTrId("page.connections"), links: qsTrId("page.links"),
@@ -171,6 +174,33 @@ Rectangle {
             }
         }
         Rectangle { width: parent.width; height: 1; color: palette.midlight }
+        OrbitButton {
+            objectName: "signOut"
+            compact: true
+            primary: false
+            width: parent.width
+            text: qsTrId("login.action.sign_out")
+            visible: menu.login?.offered ?? false
+            // As for an entry. A press while one runs or without a connection only shows the text.
+            enabled: visible
+            onVisibleChanged: {
+                if (!visible && focus) {
+                    focus = false
+                    menu.visible ? menu.abandoned() : menu.signedOut()
+                }
+            }
+            onClicked: menu.login.signOut()
+        }
+        Label {
+            readonly property string messageId: menu.login?.signOutId ?? ""
+            objectName: "signOutMessage"
+            visible: messageId.length > 0 && menu.login.offered
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: messageId ? qsTrId(messageId) : ""
+            font.pixelSize: 13
+            color: messageId === "overlay.running" ? palette.windowText : palette.linkVisited
+        }
         Item { id: foot; width: parent.width; height: childrenRect.height }
     }
 }

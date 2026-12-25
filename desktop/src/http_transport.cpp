@@ -4,6 +4,7 @@
 #include "milestone_http.hpp"
 #include "overlay_links_http.hpp"
 #include "provider_http.hpp"
+#include "sign_out_http.hpp"
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -242,6 +243,31 @@ class OverlayLinksHttp final : public OverlayLinksTransport {
     QNetworkAccessManager network_;
 };
 
+class SignOutHttp final : public SignOutTransport {
+  public:
+    SignOutHttp(const QUrl &origin, std::chrono::milliseconds timeout)
+        : origin_(origin), timeout_(timeout) {
+        configureNetwork(origin_, network_);
+    }
+    ~SignOutHttp() override { cancelEndSession(); }
+
+    void endSession(const QByteArray &authorization, Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply = beginRequest(network_, origin_, timeout_, "POST", "/api/v1/logout",
+                                   {{"Authorization", authorization}}, "{}");
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void cancelEndSession() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    std::chrono::milliseconds timeout_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 } // namespace
 
 std::unique_ptr<GuidedSetupTransport> makeGuidedSetupHttp(const QUrl &origin) {
@@ -258,6 +284,11 @@ std::unique_ptr<OverlayLinksTransport> makeOverlayLinksHttp(const QUrl &origin) 
 
 std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
     return std::make_unique<MilestoneHttp>(origin);
+}
+
+std::unique_ptr<SignOutTransport> makeSignOutHttp(const QUrl &origin,
+                                                  std::chrono::milliseconds timeout) {
+    return std::make_unique<SignOutHttp>(origin, timeout);
 }
 
 bool QtHttpTransport::acceptsOrigin(const QUrl &origin) {
