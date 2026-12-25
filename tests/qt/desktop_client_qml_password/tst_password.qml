@@ -151,6 +151,11 @@ TestCase {
                 look(card, "answer-" + status, say(status))
             }
             press(card + "PasswordCancel")
+            // The button asks again. An accepted password, so that the next card is refused as this one was.
+            press(card + "Enter")
+            send(card, 200)
+            until(() => hidden(card + "Password") && !hidden(card + "Cancel"), "No form on the card " + card)
+            press(card + "Cancel")
         }
     }
 
@@ -210,10 +215,11 @@ TestCase {
     // Y4. So does the end of the program, which takes the window down with both questions open.
     function test_Y4_teardown() {
         open()
-        for (const card of ["elements", "twitch"]) {
-            ask(card)
-            fill(card)
-        }
+        ask("elements")
+        fill("elements")
+        press("twitchEnter") // The refusal counts for both cards, so this one asks at once.
+        compare(focused(), "twitchPassword")
+        fill("twitch")
         win = null
         compare(orbit.closeFilled(["elementsPassword", "twitchPassword"]), [])
     }
