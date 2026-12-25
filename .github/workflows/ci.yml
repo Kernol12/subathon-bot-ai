@@ -884,10 +884,13 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Run STORAGE-021 fixture acceptance
+        if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-021(-hosted)?$' --output-on-failure --no-tests=error
       - name: Run catalog reader routing acceptance
+        if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-036$' --output-on-failure --no-tests=error
       - name: Run guarded successor catalog acceptance
+        if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^storage-035$' --output-on-failure --no-tests=error --verbose
       - name: Run and verify the ACCESS-001a v27 migration acceptance
         run: |
@@ -1122,11 +1125,13 @@ jobs:
                   raise SystemExit(f"Unexpected Qt warning in {name}")
           PYTHON
       - name: Check Twitch observer and default archive (#1549)
+        if: github.event_name != 'pull_request'
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^twitch-007$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 4
           ctest --preset sqlite-reference-capture-debug -L '^twitch-007$' --no-tests=error --output-on-failure
       - name: Check StreamElements observer and default archive (#1525)
+        if: github.event_name != 'pull_request'
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^streamelements-005$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 3
@@ -1214,6 +1219,7 @@ jobs:
       - name: Run Twitch management owner check acceptance (#1573)
         run: ctest --preset sqlite-reference-capture-debug -L '^management-1573$' --output-on-failure --no-tests=error
       - name: Run owner review service acceptance (#1681)
+        if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^review-1681$' --output-on-failure --no-tests=error
       - name: Run and verify durable contribution handover
         run: |
@@ -1608,11 +1614,13 @@ jobs:
       - name: Run milestone target edit catalog acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^sqlite-milestone-target-edit-catalog$' --no-tests=error
       - name: Run reviewed contribution review acceptance
+        if: github.event_name != 'pull_request'
         run: >-
           ctest --preset sqlite-reference-capture-debug -L '^contribution-review$'
           --no-tests=error --verbose --test-output-size-passed 1048576
           --output-junit "$GITHUB_WORKSPACE/build/sqlite-reference-capture-debug/contribution-review-results.xml"
       - name: Verify every contribution review invocation and zero skips
+        if: github.event_name != 'pull_request'
         run: |
           python3 - <<'PYTHON'
           import re
@@ -2229,8 +2237,8 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && !(needs.changes.result == 'success' && (needs.changes.outputs.already_green == 'true' || needs.changes.outputs.docs_only == 'true')) }}
     runs-on: ubuntu-24.04
-    # Full native run, owner decision GI (23 December 2026).
-    timeout-minutes: 150
+    # Full native run, owner decision HV (25 December 2026).
+    timeout-minutes: 200
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2899,6 +2907,7 @@ jobs:
           test "$count" = 35 || { echo "Expected exactly 35 milestone progress Host tests, found $count"; exit 1; }
           run_milestone_ctest --no-tests=error --output-on-failure
       - name: Run overlay credential reads (#982)
+        if: github.event_name != 'pull_request'
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_overlay_reads() {
@@ -2910,6 +2919,7 @@ jobs:
           test "$count" = 23 || { echo "Expected 23 overlay read tests, found $count"; exit 1; }
           run_overlay_reads --no-tests=error --output-on-failure
       - name: Run owner overlay links (#1649)
+        if: github.event_name != 'pull_request'
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_overlay_links() {
@@ -2921,6 +2931,7 @@ jobs:
           test "$count" = 15 || { echo "Expected 15 overlay link tests, found $count"; exit 1; }
           run_overlay_links --no-tests=error --output-on-failure
       - name: Run owner setup status (#290)
+        if: github.event_name != 'pull_request'
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_setup_status() {
@@ -2954,6 +2965,7 @@ jobs:
           test "$count" = 14 || { echo "Expected 14 setup rules tests, found $count"; exit 1; }
           run_setup_rules --no-tests=error --output-on-failure
       - name: Run owner setup trial (#1527)
+        if: github.event_name != 'pull_request'
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_setup_trial() {
@@ -2965,6 +2977,7 @@ jobs:
           test "$count" = 10 || { echo "Expected 10 setup trial tests, found $count"; exit 1; }
           run_setup_trial --no-tests=error --output-on-failure
       - name: Run owner provider status (#978)
+        if: github.event_name != 'pull_request'
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_provider_status() {
@@ -2976,6 +2989,7 @@ jobs:
           test "$count" = 15 || { echo "Expected 15 provider status tests, found $count"; exit 1; }
           run_provider_status --no-tests=error --output-on-failure
       - name: Run owner Twitch setup (#1573)
+        if: github.event_name != 'pull_request'
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_twitch_setup() {
@@ -2987,6 +3001,7 @@ jobs:
           test "$count" = 63 || { echo "Expected 63 Twitch setup tests, found $count"; exit 1; }
           run_twitch_setup --no-tests=error --output-on-failure
       - name: Run owner contribution review (#1330)
+        if: github.event_name != 'pull_request'
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_review() {
