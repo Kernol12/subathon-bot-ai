@@ -59,7 +59,8 @@ if(SUBATHON_BUILD_DESKTOP_CLIENT_TESTS)
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml"
         TIMEOUT 240)
     set_tests_properties(desktop-client.quick-main.suite PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_main")
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_main"
+        TIMEOUT 240)
     set_tests_properties(desktop-client.quick-connections.suite PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;SUBATHON_QUICK_TEST_FOLDER=desktop_client_qml_connections"
         TIMEOUT 240)
