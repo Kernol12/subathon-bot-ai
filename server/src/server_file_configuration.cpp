@@ -46,13 +46,13 @@ enum class Step { unknown_key, missing_key, value, unsupported };
 
 class Findings {
   public:
-    void note(Step step, Refusal refusal, std::string path) {
+    void note(Step step, Refusal refusal, std::string path, std::string object = {}) {
         auto &slot = steps_[static_cast<std::size_t>(step)];
         if (!slot)
-            slot = ServerFileUnresolved{refusal, std::move(path)};
+            slot = ServerFileUnresolved{refusal, std::move(path), std::move(object)};
     }
-    void unknown(std::string path) {
-        note(Step::unknown_key, Refusal::unknown_key, std::move(path));
+    void unknown(std::string path, std::string object) {
+        note(Step::unknown_key, Refusal::unknown_key, std::move(path), std::move(object));
     }
     void missing(std::string path) {
         note(Step::missing_key, Refusal::missing_key, std::move(path));
@@ -98,7 +98,7 @@ class Object {
         };
         for (const auto &member : value->members)
             if (!named(member.key))
-                findings.unknown(join(path_, member.key));
+                findings.unknown(join(path_, member.key), path_);
         for (const auto key : required)
             if (!get(key))
                 findings.missing(join(path_, key));
@@ -878,6 +878,17 @@ validate_rules(const std::string &reference, const Decoder::Rules &rules) {
 }
 
 } // namespace
+
+std::string server_file_fault(const ServerFileUnresolved &unresolved) {
+    static constexpr std::array<std::string_view, 8> kinds{
+        "file_unavailable", "resource_limit", "invalid_syntax",    "unknown_key",
+        "missing_key",      "invalid_value",  "unsupported_value", "retention_conflict"};
+    const std::string kind(kinds.at(static_cast<std::size_t>(unresolved.refusal)));
+    if (unresolved.refusal == Refusal::unknown_key)
+        return kind + (unresolved.object_path.empty() ? " at the top level"
+                                                      : " in " + unresolved.object_path);
+    return kind + (unresolved.key_path.empty() ? ", no key" : " at " + unresolved.key_path);
+}
 
 ServerFileResolution decode_server_file(QByteArrayView bytes) {
     if (bytes.size() > maximum_file_bytes)

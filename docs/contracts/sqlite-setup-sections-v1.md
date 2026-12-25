@@ -61,6 +61,6 @@ read, and nothing is repaired, retried or replaced by an older row. A `SqliteWor
 | Never saved | The file alone, unchanged |
 | Sound timer that fits the file | The effective configuration, published after the commit |
 | Damaged newest row, invalid stored JSON or timer, or an unknown section | `store_refused` |
-| Sound timer with another `timer_ref` than the file, or both together over 262,144 bytes | `invalid_file`: the owner can repair it in the file |
+| Sound timer with another `timer_ref` than the file, or both together over 262,144 bytes | `invalid_file`: the owner can repair it in the file. The start prints `configuration.invalid (saved timer: invalid_value at timer.timer_ref)` or `configuration.invalid (saved timer: resource_limit, no key)` |
 
 A refusal activates nothing, writes nothing and contacts no provider.
