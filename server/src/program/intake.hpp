@@ -101,9 +101,9 @@ class RulePorts final {
     [[nodiscard]] Held held_original(const SqliteWorkSession &, std::string_view installation,
                                      reviewed_credit::Selector) const;
     [[nodiscard]] bool stopped() const;
-    // After a committed credit: the live clock, then the milestone progress from the reader. `done`
-    // runs once with whether both reads worked. It does not need this object.
-    void reread(SqliteReader &, std::function<void(bool)> done) const;
+    // After a committed credit: the live clock, then the milestone progress from the reader, both
+    // within this call. Whether both reads worked.
+    [[nodiscard]] bool reread(SqliteReader &) const;
 
   private:
     // Synthetic owner facts for otherwise unreachable holds and publication proposals.
@@ -348,9 +348,10 @@ class Intake final {
     void drive(Completion);
     void stop(Drained);
     IntakeResult status() const;
-    // The started rule host between turns (#1681). Null before its start and while a turn, a
-    // delivery, a stop or an unavailable clock is in the way. Connects nothing and starts nothing.
-    // Valid only within the caller's own turn.
+    // The started rule host between turns (#1681). Null before its start, without a Twitch setup
+    // and while a turn, a delivery, a stop or an unavailable clock is in the way. The connection
+    // does not matter. Connects nothing and starts nothing. Valid only within the caller's own
+    // turn.
     [[nodiscard]] RulePorts *idle_rules() const;
     // The callback destination for owned EventSub deliveries on Qt.
     void receive(connector_intake::Selection, connector_intake::Item, core::ReceiptArrival,

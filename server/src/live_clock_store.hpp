@@ -167,6 +167,9 @@ class LiveClockStore final {
     // schema changes. Absent on an empty store; a head without a slot, or any stored data that
     // the checked cut refuses, fails the unit as sql_failure.
     static StorageError read(SqliteWriter &, std::function<void(LiveReadOutcome)>);
+    // The same read at once, in the caller's turn (#1681). not_started and busy when the writer is
+    // not idle.
+    static LiveReadOutcome read_now(SqliteWriter &);
 
     // Writer refusals (wrong_thread, busy, ...) are returned unchanged. An unknown outcome
     // (lost COMMIT acknowledgement) is fail-closed by the writer; the caller reopens and

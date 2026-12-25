@@ -329,11 +329,9 @@ void Service::decide(const Decide &asked, std::function<void(Result<Decided>)> d
         {owner.who, asked.subject, asked.intent, asked.expected_revision, id, id, asked.reason},
         asked.session, &owner, &credited);
     auto result = answer(reply, owner.refused);
-    if (!credited)
-        return done(std::move(result));
-    rules->reread(ports_.reader, [done = std::move(done), result = std::move(result)](bool read) {
-        done(read ? result : Result<Decided>(Failure::unavailable));
-    });
+    if (credited && !rules->reread(ports_.reader))
+        result = Failure::unavailable;
+    done(std::move(result));
 }
 
 Result<Resumed> Service::resume(const SessionLookupRequest &session, credit::Selector subject,

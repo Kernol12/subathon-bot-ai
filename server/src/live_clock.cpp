@@ -253,9 +253,9 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     }
 
     // ---- Resync: one read, then the clock's own head or a journal hit (N3, N4) ----
-    // `then` runs once after a successful resync. `failed` (only the pause path, R988-4, and the
-    // reread, #1681, pass one) runs once on every other path: the admission refused, the state
-    // gone, a latch or not_started. Without `failed` those paths call nothing, as before.
+    // `then` runs once after a successful resync. `failed` (only the pause path passes one,
+    // R988-4) runs once on every other path: the admission refused, the state gone, a latch or
+    // not_started. Without `failed` those paths call nothing, as before.
     void resync(std::function<void()> then, std::function<void()> failed = {}) {
         unavailable = LiveUnavailable::entering;
         const auto admitted = LiveClockStore::read(
@@ -416,15 +416,16 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
             return;
         resync([this] { arm(); });
     }
-    void read_again(const std::function<void(bool)> &done) {
+    bool read_again() {
         if (latched())
-            return done(false);
-        resync(
-            [this, done] {
-                arm();
-                done(!unavailable);
-            },
-            [done] { done(false); });
+            return false;
+        const auto o = LiveClockStore::read_now(writer);
+        if (o.transaction == TransactionOutcome::not_started && o.error == WorkError::busy) {
+            reread = true; // for the next wake
+            return false;
+        }
+        resynced(o, [this] { arm(); }, {});
+        return !unavailable;
     }
 
     // ---- Projection (D11, N14) ----
@@ -559,7 +560,7 @@ std::variant<LiveStartObservation, LiveUnavailable> LiveClock::issue_start() {
     return state_->issue_start();
 }
 void LiveClock::started() { state_->started(); }
-void LiveClock::reread(std::function<void(bool)> done) { state_->read_again(done); }
+bool LiveClock::reread() { return state_->read_again(); }
 std::variant<LiveCut, LiveUnavailable> LiveClock::project(const ApplicationStateSnapshot &head) {
     return state_->project(head);
 }

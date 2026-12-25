@@ -8,19 +8,21 @@
 // 1. Input. operation_id is 1 to 113 bytes, a reason 1 to 256 bytes of complete UTF-8, a unit "U"
 //    and a canonical decimal from 1 to 4294967295, a receipt at least 1. Contribution 0 is an
 //    ordinary one. Else invalid: nothing is read or written.
-// 2. The pinned policy and the running rule host. Without either: unavailable. The service starts
-//    no host and never waits for one. No provider has to be connected.
+// 2. The pinned policy and the running rule host with a Twitch setup. Without either: unavailable.
+//    The service starts no host and never waits for one. No provider has to be connected.
 // 3. The session of the request, not a name from the client, gives the account. Missing, expired or
 //    revoked: unauthorized. Not the enrolled owner: denied, for every pair, stored or not. An
 //    unreadable session, clock or permission graph: unavailable. No grant is asked (board.315 A1).
 //    Each check runs again in the transaction of each read and write, on the same borrowed session.
 //    A transaction that only reads ends with its rollback.
-// 4. The operation. A denial or a failure carries no fact and nothing is credited.
+// 4. The operation. A denial or a failure carries no fact. A denial credits nothing. A failure can
+//    follow a credit that stays: see decide.
 //
 // list: the held originals of this installation, by receipt after the exclusive cursor: Twitch,
 // paused on arrival, still pending, without a final decision. One read, ended by its rollback. At
 // most 16 rows, and only whole ones within 65,536 bytes of body(). `next` is the last receipt when
-// more follow. A first row over that size, damaged or contradicting history: unavailable, no rows.
+// more follow. A first row over that size: unavailable, no rows. The same for damaged or
+// contradicting history of an original that this page inspected. It says nothing about later ones.
 // The statement that selects them leaves an original out in two cases only. Rejected: the
 // contribution is rejected and not applied, and its only decision is a Reject, status 2, of the
 // same installation, contribution and receipt, without a link to an operation. Another provider:
@@ -34,13 +36,12 @@
 // stale, the operation belongs to another request, or another operation decided this exact pair and
 // its stored record is verified and may be disclosed. Any doubt about that record: unavailable.
 // After every committed credit, also when the answer got lost, the live clock reads the committed
-// head and arms its wake from it, and then the milestone progress is read from that head. `done`
-// runs once, after both, and may be empty. It may run before decide returns, and it does not need
-// this object. One failed read: unavailable. The credit stays, and the same request later returns
-// the stored result.
+// head and arms its wake from it, and then the milestone progress is read from that head, all in
+// the same turn. `done` runs once, after both and before decide returns, and may be empty. One
+// failed read: unavailable. The credit stays, and the same request later returns the stored result.
 // resume: closes only the named open unit of a pair, without any credit. It needs a new preview.
-// Repeating it answers the same. Another operation on a closed unit, or a unit that is not the
-// open one: conflict.
+// While the pair is still held, repeating it answers the same, and another operation on a closed
+// unit, or a unit that is not the open one, is conflict. After a decision: unavailable.
 // A known rollback or an abnormal end after a COMMIT is unavailable, an unknown COMMIT or ROLLBACK
 // of a command outcome_unknown. After an unknown or abnormal end the rule host stays stopped until
 // a restart. A list, a preview and the first check of a command only read: an unknown ROLLBACK
@@ -114,7 +115,7 @@ struct Ports {
     std::function<bool()> current;
     std::function<RulePorts *()> rules; // Intake::idle_rules, asked again for every call
 };
-// Keeps no session and no proof between calls. The ports outlive every open completion.
+// Keeps no session and no proof between calls. The ports outlive it.
 class Service final {
   public:
     explicit Service(Ports ports) : ports_(std::move(ports)) {}

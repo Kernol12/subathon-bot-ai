@@ -923,13 +923,9 @@ RulePorts::Held RulePorts::held_original(const SqliteWorkSession &s, std::string
     return {std::move(source), std::move(*attempts)};
 }
 bool RulePorts::stopped() const { return state_->stopped; }
-void RulePorts::reread(SqliteReader &reader, std::function<void(bool)> done) const {
-    // The program may be gone before the clock has read.
-    const auto file = std::make_shared<const ServerFileConfiguration>(state_->file);
-    Intake::clock(state_->program).reread([&reader, file, done = std::move(done)](bool clock) {
-        const auto progress = milestone::observe(reader, file.get(), milestone::Derive{});
-        done(clock && progress.status == 200);
-    });
+bool RulePorts::reread(SqliteReader &reader) const {
+    const bool clock = Intake::clock(state_->program).reread();
+    return milestone::observe(reader, &state_->file, milestone::Derive{}).status == 200 && clock;
 }
 
 rc::ResumeReply RulePorts::review_attempt(const ApplicationPrincipalBinding &who,
