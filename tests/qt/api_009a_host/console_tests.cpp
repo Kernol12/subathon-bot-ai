@@ -12,6 +12,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QSqlError>
 #include <QUrlQuery>
 #include <iostream>
 #include <sys/stat.h>
@@ -449,19 +450,23 @@ class ConsoleTests final : public QObject {
             10000);
         QCOMPARE(changed.transaction, TransactionOutcome::committed);
         // The credential record, then the eight columns of each audit row. Each value is a text of
-        // its own, and quote() tells NULL from an empty value.
+        // its own, and quote() tells NULL from an empty value. The category is read as a BLOB,
+        // because quote() ends a text at its first NUL.
         const auto stored = [&] {
             QStringList cells{
                 r.value("SELECT quote(record) FROM subathon_provider_credentials").toString()};
             QSqlQuery rows(r.sql());
-            require(rows.exec("SELECT quote(installation_ref),quote(ordinal),quote(category),"
+            require(rows.exec("SELECT quote(installation_ref),quote(ordinal),"
+                              "quote(CAST(category AS BLOB)),"
                               "quote(operation_ref),quote(actor_ref),quote(target_ref),"
                               "quote(subject_ref),quote(utc_ms) "
-                              "FROM subathon_identity_security_audit ORDER BY ordinal"),
+                              "FROM subathon_identity_security_audit "
+                              "ORDER BY installation_ref,ordinal"),
                     "FIXTURE: audit rows");
             while (rows.next())
                 for (int i = 0; i < 8; ++i)
                     cells.append(rows.value(i).toString());
+            require(rows.lastError().type() == QSqlError::NoError, "FIXTURE: audit rows end");
             return cells;
         };
         const auto before = stored();
