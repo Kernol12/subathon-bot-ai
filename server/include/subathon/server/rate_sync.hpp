@@ -10,7 +10,7 @@
 #include <vector>
 
 // #1635 (#402 part 1a.ii, first half): what a caller may ask of the exchange-rate requests. The
-// rules are rate-sync-schedules-logic-v1.md with its corrections 01-08, the stored state is
+// rules are rate-sync-schedules-logic-v1.md with its corrections 01-09, the stored state is
 // sqlite-rate-sync-state-v1.md. The trusted side is server/src/rate_sync.hpp. No settings route may
 // use this before a general change log exists (#981).
 namespace subathon::server::rate_sync {
@@ -104,6 +104,12 @@ struct View {
     std::optional<bool> eligible; // All waits met. Unknown without the clock that proves it.
     std::vector<std::chrono::year_month_day> waiting;
     std::optional<std::chrono::year_month_day> open;
+    // The newest rates, in UTC: the next planned request, unknown before the first success with a
+    // valid UTC time, and the earliest time that the waits and the repeat after a failure permit,
+    // never before now. That one is unknown while the clocks do not prove it.
+    std::optional<std::int64_t> next_slot, permitted_utc;
+    // Since the last success. Unknown without a valid UTC time at either end.
+    std::optional<std::int64_t> fetch_age_ms;
     // This server's usage: requests sent or possibly sent, and the possibly sent ones among them.
     std::uint64_t requests{}, uncertain{};
 };
@@ -112,7 +118,8 @@ struct View {
 class Requests {
   public:
     virtual ~Requests() = default;
-    // The first choice and each later edit. Queues the first request, sends nothing.
+    // The first choice and each later edit. Queues the first request, sends nothing. While a
+    // request for the newest rates is open, a real edit is `rejected` with `busy`.
     [[nodiscard]] virtual Reply choose(const Command &, const Settings &, const SettingsLog &) = 0;
     // The rates of one past day, for the whole currency list.
     [[nodiscard]] virtual Reply request_day(const Command &, std::chrono::year_month_day) = 0;
