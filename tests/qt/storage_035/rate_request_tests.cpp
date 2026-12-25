@@ -649,6 +649,7 @@ struct Newest final : World {
         now = {{}, Tick{"E", 100 * hour}};
         same(choose(), "accepted", line);
         same(wake(), "accepted 1", line);
+        asks(1, 0, line);
         same(good(0), "accepted 1", line);
     }
     // A past day whose reply asks for no request before this time.
