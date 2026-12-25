@@ -788,6 +788,10 @@ class DesktopTwitchSetupTests : public QObject {
             OWN, paste, none 7 try own, no finish | none on conflict | 0
             OWN, paste, missing, no finish | callback_missing conflict | 0
             OWN, paste, ready 7 start running try own, no finish | ready off running conflict | 0
+            OWN, start, > 503, OWN, paste, ready 8 start done try other, no finish | ready on link_open conflict | 1
+            OWN, start, > 503, OWN, paste, ready 8 start done try own2, no finish | ready on link_open conflict | 1
+            OWN, start, > 503, OWN, enter, ready 8 start done try other, save | ready on link_open conflict | 1
+            OWN, send, > 503, OWN, paste, ready 8 application done try other, no finish | ready on open conflict | 1
             OWN, paste, +3001, = unavailable paste off, no finish, OWN, = ready paste on, finish | ready off running | 1
             OWN, paste, 503, = unavailable paste off, no finish, OWN, = ready paste on, finish | ready off running | 1
             OWN, paste, 403, = denied paste off, no finish, OWN, = ready paste on, finish | ready off running | 1
