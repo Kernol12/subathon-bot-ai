@@ -500,6 +500,54 @@ class IntakeTests final : public QObject {
             w.p.detach();
         });
     }
+    // While the read of a pause waits, the writer's queue fills up and the clock is asked again.
+    void fullQueueAtPause_data() {
+        QTest::addColumn<bool>("on");     // the timer runs, so a request for "off" writes nothing
+        QTest::addColumn<bool>("second"); // a second request, otherwise the old wake
+        QTest::newRow("wake") << true << false;
+        QTest::newRow("wake-nothing-to-write") << false << false;
+        QTest::newRow("second-pause") << true << true;
+    }
+    void fullQueueAtPause() {
+        QFETCH(bool, on);
+        QFETCH(bool, second);
+        row([&] {
+            Waiting w;
+            w.credited();
+            auto &r = w.p.c.r;
+            auto admitted = StorageError::none;
+            std::string answer;
+            bool woken = false;
+            auto again = [&] {
+                while (admitted == StorageError::none)
+                    admitted = r.writer->enqueue_work(
+                        [](SqliteWorkContext) -> QVariant { return {}; }, [](SqliteWorkResult) {});
+                if (second)
+                    answer = r.call(Route::manual_pause, api009a3::pause(true, "04"));
+                else
+                    woken = w.wake();
+            };
+            QMetaObject::invokeMethod(&w.here, again, Qt::QueuedConnection);
+            const auto first = r.call(Route::manual_pause, api009a3::pause(on));
+            QCOMPARE(first, disposition(on ? "applied" : "unchanged"));
+            QVERIFY(!r.program->unavailable());
+            QVERIFY(admitted == StorageError::queue_full && woken != second);
+            QCOMPARE(answer, second ? unavailable : std::string());
+            if (on) {
+                r.now = {1000, 2000};
+                w.p.c.manual(false);
+            }
+            // 85,000 less the time since the first credit without the pause; the Cheer adds 5,000.
+            r.now = {3000, 4000};
+            w.post(true);
+            w.once(true, on ? 88000 : 87000);
+            // One wake reads the head again, the next one writes the checkpoint.
+            QVERIFY(r.fire({5000, 6000}) && r.fire({5000, 6000}));
+            auto beat = w.heartbeat();
+            QVERIFY(beat && beat->elapsed_ms == 2000);
+            w.p.detach();
+        });
+    }
     // The clock's checkpoint still carries the head before the credit, so it is refused.
     void waitingAtStaleCheckpoint_data() { lanes(); }
     void waitingAtStaleCheckpoint() {
@@ -562,7 +610,14 @@ class IntakeTests final : public QObject {
             w.p.c.r.qualified = false;
             QVERIFY(w.p.c.r.fire({0, 1000}));
             QVERIFY(w.p.c.r.program->unavailable() == sd::LiveUnavailable::unqualified);
+            // The refusal of the one Cheer, before a drive reports the latch itself.
+            auto refused = [&] {
+                auto now = w.p.intake->status();
+                return now.state == IntakeState::refused && now.reason == IntakeReason::authority;
+            };
+            QVERIFY(!refused());
             w.post(true);
+            QVERIFY(QTest::qWaitFor(refused, 5000));
             w.post(false);
             w.kept({{"m1", 1000}});
             auto result = w.p.intake->status();
