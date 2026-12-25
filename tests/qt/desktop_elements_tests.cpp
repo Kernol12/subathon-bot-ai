@@ -81,8 +81,8 @@ class DesktopElementsTests : public QObject {
             {"missing", R"({"configured":true,"revision":"7"})"},
             {"additional", R"({"configured":true,"revision":"7","token":"none","note":""})"},
             {"twice", R"({"configured":true,"revision":"7","revision":"7","token":"none"})"},
-            {"0", elementsState("none 0").body},
-            {"01", elementsState("none 01").body},
+            {"revision 0", elementsState("none 0").body},
+            {"revision 01", elementsState("none 01").body},
             {"too large", elementsState("none 9223372036854775808").body},
             {"number", R"({"configured":true,"revision":7,"token":"none"})"},
             {"unknown word", elementsState("linked 7").body},
@@ -121,9 +121,12 @@ class DesktopElementsTests : public QObject {
     }
 
     void M04_unusable_data() {
-        table(
-            {"typed"},
-            {{""}, {"xx xx"}, {QStringLiteral("xx\u00fcxx")}, {"xx\x7Fxx"}, {QString(2049, 'x')}});
+        QTest::addColumn<QString>("typed");
+        QTest::newRow("empty") << "";
+        QTest::newRow("space") << "xx xx";
+        QTest::newRow("umlaut") << QStringLiteral("xx\u00fcxx");
+        QTest::newRow("control character") << "xx\x7Fxx";
+        QTest::newRow("too long") << QString(2049, 'x');
     }
     void M04_unusable() {
         QFETCH(QString, typed);
