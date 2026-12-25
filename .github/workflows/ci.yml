@@ -1085,7 +1085,7 @@ jobs:
       - name: Run API-009a server startup acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-009a$' --output-on-failure --no-tests=error
       - name: Run API-009a-3 first Start, timer port and provider gate acceptance (#1468)
-        # One suite of 56 rows (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
+        # One suite of 60 rows (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-3$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
@@ -2879,14 +2879,14 @@ jobs:
           count="$(run_deployment_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 deployment input tests, found $count"; exit 1; }
           run_deployment_ctest --no-tests=error --output-on-failure
-          # API-009a final assembly (#1306), F01–F11.
+          # API-009a final assembly (#1306), F01–F12.
           run_assembly_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
               "$ctest_command" --preset api-host-native-debug -L '^api-009a-final-host$' "$@"
           }
           count="$(run_assembly_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 11 || { echo "Expected exactly 11 API-009a final Host tests, found $count"; exit 1; }
+          test "$count" = 12 || { echo "Expected exactly 12 API-009a final Host tests, found $count"; exit 1; }
           run_assembly_ctest --no-tests=error --output-on-failure
           # Milestone progress (#1331).
           run_milestone_ctest() {
@@ -2930,7 +2930,7 @@ jobs:
           count="$(run_setup_status -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 13 || { echo "Expected 13 setup status tests, found $count"; exit 1; }
           run_setup_status --no-tests=error --output-on-failure
-      - name: Run owner time settings (#1716)
+      - name: Run owner time settings (#1716, #1678)
         run: |
           ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
           run_setup_time() {
@@ -2939,7 +2939,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-1678-host$' "$@"
           }
           count="$(run_setup_time -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 9 || { echo "Expected 9 time settings tests, found $count"; exit 1; }
+          test "$count" = 20 || { echo "Expected 20 time settings tests, found $count"; exit 1; }
           run_setup_time --no-tests=error --output-on-failure
       - name: Run owner setup trial (#1527)
         run: |

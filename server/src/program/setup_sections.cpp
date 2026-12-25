@@ -42,4 +42,11 @@ std::optional<SavedTimer> read_saved_timer(const SqliteWorkSession &session,
     return SavedTimer{revision, rows.front().front().toByteArray()};
 }
 
+// Inert until the code of #1678: it refuses every save and writes nothing.
+TimerSave save_timer(const SqliteWorkSession &, const std::string &,
+                     const ServerFileConfiguration &, const TimerChange &,
+                     std::unique_ptr<const ServerFileConfiguration> &) {
+    return TimerSave::unavailable;
+}
+
 } // namespace subathon::server::program

@@ -4,6 +4,7 @@
 // method per row of the PR case table (plan §4 with errata E1, amended by 1468.2). Samples are
 // (monotonic since the head's anchor, UTC) as TL §7 gives them. Server file: config_1305 F
 // (timer "main", Main 3600000, Grace 120000 fresh, no hard end) unless a row edits it.
+#include "program/setup_sections.hpp"
 #include "start_fixture.hpp"
 #include "start_program.hpp"
 
@@ -65,6 +66,50 @@ void runs_on(StartRig &r, const QByteArray &bytes) {
     require(file->configuration_ref == version_of(bytes) &&
                 file->file_ref == version_of(bytes) + "/file",
             "R and R2 of the effective bytes");
+}
+// #1678: one save by the owner, queued now and completed as its route completes it. The text is
+// set by the completion: the result of the unit, or `unknown`.
+std::shared_ptr<QString> queue_save(StartRig &r, const QByteArray &timer, std::int64_t expected) {
+    struct Unit {
+        TimerChange change;
+        TimerSave result = TimerSave::unavailable;
+        std::unique_ptr<const ServerFileConfiguration> next;
+    };
+    auto unit = std::make_shared<Unit>();
+    unit->change = {resolved(decode_server_file(effective(f(), timer))).timer, expected, "A", 500};
+    auto out = std::make_shared<QString>();
+    auto *program = r.program.get();
+    const auto admitted = program->enqueue(
+        [unit, program](SqliteWorkContext context) -> QVariant {
+            auto session = context.begin();
+            unit->result =
+                save_timer(session, "I", *program->configuration(), unit->change, unit->next);
+            session.commit();
+            return 1;
+        },
+        [unit, program, out](SqliteWorkResult work) {
+            program->publish(work, std::move(unit->next));
+            *out = work.transaction != Tx::committed     ? "unknown"
+                   : unit->result == TimerSave::staged   ? "staged"
+                   : unit->result == TimerSave::conflict ? "conflict"
+                                                         : "unavailable";
+        });
+    require(admitted == StorageError::none, "FIXTURE: the save is queued");
+    return out;
+}
+bool done(const std::shared_ptr<QString> &save) {
+    return QTest::qWaitFor([&] { return !save->isEmpty(); }, 10000);
+}
+// The stored bytes of one revision, which must hold exactly the values of `timer`.
+QByteArray document_of(StartRig &r, int revision, const QByteArray &timer) {
+    const auto rows = r.inspect("SELECT CAST(document AS BLOB) FROM subathon_setup_sections WHERE "
+                                "revision=" +
+                                QString::number(revision));
+    require(rows.size() == 1, "One row of this revision");
+    const auto document = rows[0][0].toByteArray();
+    require(QJsonDocument::fromJson(document) == QJsonDocument::fromJson(timer),
+            "Exactly the saved values");
+    return document;
 }
 // Nothing of a refused start is left behind.
 void untouched(StartRig &r, const std::vector<SqlRows> &before) {
@@ -690,6 +735,91 @@ class StartTests final : public QObject {
                 QCOMPARE(got.configuration_ref, version_of(wanted));
                 QCOMPARE(got.timer.initial_main_ms, document.isEmpty() ? 3600000 : 1000);
             }
+        });
+    }
+    // #1678: save and Start in one turn of the loop. The Start behind the save uses the new values.
+    void S10_save_before_start() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto first = queue_save(r, saved, 0);
+            QCOMPARE(r.call(Route::start, start_01), disposition("started"));
+            QCOMPARE(*first, QString("staged"));
+            QCOMPARE(r.call(Route::state), state("active", "main", 1000, 7000, "[]", 1000));
+            const auto wanted = effective(f(), document_of(r, 1, saved));
+            runs_on(r, wanted);
+            r.stop();
+            const auto file = resolved(decode_server_file(wanted));
+            QCOMPARE(r.cut().cut->head.configuration_ref, version_of(wanted));
+            QVERIFY(r.retained(file.configuration_ref, file.rules_document) &&
+                    r.retained(file.file_ref, wanted));
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted);
+        });
+    }
+    // The Start is first: it uses the old values, and the save behind it is a conflict.
+    void S11_start_before_save() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            TimerPorts ports(*r.program, StartRig::lookup('A'), r.session_clock);
+            std::optional<tl::StartResult> started;
+            ports.start(seed::start_key("\x01"), [&](auto result) { started = std::move(result); });
+            const auto late = queue_save(r, saved, 0);
+            QVERIFY(done(late) && started);
+            QCOMPARE(*late, QString("conflict"));
+            QVERIFY(std::holds_alternative<tl::StartCommitted>(*started));
+            QCOMPARE(r.count("subathon_setup_sections"), qint64(0));
+            runs_on(r, f());
+            QCOMPARE(r.call(Route::state), l02);
+        });
+    }
+    // Two saves in one turn see the same revision, and only the first is stored.
+    void S12_two_saves() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto first = queue_save(r, saved, 0), second = queue_save(r, older, 0);
+            QVERIFY(done(first) && done(second));
+            QCOMPARE(*first + ' ' + *second, QString("staged conflict"));
+            QCOMPARE(r.count("subathon_setup_sections"), qint64(1));
+            runs_on(r, effective(f(), document_of(r, 1, saved)));
+            const auto third = queue_save(r, older, 1);
+            QVERIFY(done(third));
+            QCOMPARE(*third, QString("staged"));
+            QCOMPARE(r.count("subathon_setup_sections"), qint64(2));
+            runs_on(r, effective(f(), document_of(r, 2, older)));
+        });
+    }
+    // The acknowledgement of a save's commit is lost: nothing is published, and the next server
+    // start reads the truth. It runs on a copy, because this process keeps the path locked.
+    void S13_lost_commit_ack() {
+        row([] {
+            using namespace subathon::server::testing;
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                         *r.writer, WorkControlFault::lose_next_commit_ack),
+                     StorageError::none);
+            const auto lost = queue_save(r, saved, 0);
+            QVERIFY(done(lost));
+            QCOMPARE(*lost, QString("unknown"));
+            runs_on(r, f());
+            r.stop();
+            runs_on(r, f());
+            const auto wanted = effective(f(), document_of(r, 1, saved));
+            const auto copy = r.dir.filePath("copy");
+            QVERIFY(QFile::copy(r.db, copy));
+            for (const auto *side : {"-wal", "-shm"})
+                if (QFile::exists(r.db + side))
+                    QVERIFY(QFile::copy(r.db + side, copy + side));
+            r.db = copy;
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted);
         });
     }
 };

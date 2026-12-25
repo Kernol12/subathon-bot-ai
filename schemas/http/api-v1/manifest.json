@@ -278,6 +278,16 @@
       "schema_pointer": "/components/schemas/SetupTime"
     },
     {
+      "path": "examples/setup-time-save.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupTimeSave"
+    },
+    {
+      "path": "examples/setup-time-saved.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupTimeSaved"
+    },
+    {
       "path": "examples/setup-status-before.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SetupStatus"

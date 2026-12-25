@@ -1,9 +1,8 @@
-# HTTP API — v1, revision 20
+# HTTP API — v1, revision 21
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
-Revision 19 (#1694) says in §5 how a command ends whose write is refused or whose outcome
-is unknown. Revision 20 (#1716) adds the time settings in §§6 and 8. See git history for
-earlier revisions.
+Revision 20 (#1716) adds the time settings in §§6 and 8. Revision 21 (#1678) adds their save
+in §8; it follows §5 and promises no outcome_unknown. See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -299,7 +298,7 @@ and imports §§1–6 unchanged.
 | Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989) | None merged | after-mvp |
 | Setup status | §16 | [#290](https://github.com/Kernol12/subathon-bot-ai/issues/290), [http-api-setup-status-v1](http-api-setup-status-v1.md) | [Timer lifecycle](http-api-timer-lifecycle-v1.md), [permission graph](sqlite-permission-graph-v1.md), server file (#1305) | mvp |
 | Setup trial | §16 | [#1527](https://github.com/Kernol12/subathon-bot-ai/issues/1527), [http-api-setup-trial-v1](http-api-setup-trial-v1.md) | [Setup access](http-api-setup-status-v1.md), server file (#1305), rule simulator | mvp |
-| Setup time | §4, §16 | [#1716](https://github.com/Kernol12/subathon-bot-ai/issues/1716), [http-api-setup-time-v1](http-api-setup-time-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305); partly: the read only, saving is [#1678](https://github.com/Kernol12/subathon-bot-ai/issues/1678) | after-mvp |
+| Setup time | §4, §16 | [#1716](https://github.com/Kernol12/subathon-bot-ai/issues/1716), [#1678](https://github.com/Kernol12/subathon-bot-ai/issues/1678), [http-api-setup-time-v1](http-api-setup-time-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305) | after-mvp |
 | Stored setup draft and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | after-mvp |
 | Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | after-mvp |
 | Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md), [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), [overlay links](http-api-overlay-links-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer and progress. Published scenes and assets remain open under the scene schemas below and [scene-document](scene-document-v1.md) | mvp |

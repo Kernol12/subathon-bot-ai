@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 20,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 21,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 2, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
-http-api-setup-time-v1 revision 1,
+http-api-setup-time-v1 revision 2,
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 3,
@@ -27,6 +27,8 @@ _STATUS = {"steps": _STEPS, "start_blockers": [], "reporting_currency": "EUR",
            "milestone_count": "0", "providers": [_TWITCH, _SE]}
 _TIME = {"initial_main_ms": "1", "maximum_main_ms": None, "hard_end_utc_ms": None, "end_mode": "grace",
          "grace_duration_ms": "0", "grace_reuse": "fresh", "revision": "0", "editable": True}
+_SAVE = {**{key: value for key, value in _TIME.items() if key not in ("revision", "editable")},
+         "operation_id": "01", "expected_revision": "0"}
 _MAXIMUM = "9223372036854775807"
 _TRIAL = {"simulated": True, "bits": "1", "matched_rules": "0", "main_delta_ms": "0",
           "main_after_ms": "1", "score_delta_micro_points": "0", "limited": False,
@@ -361,6 +363,24 @@ API_V1_CASES = (
     *((f"time.missing_{name}", "SetupTime",
        {key: value for key, value in _TIME.items() if key != name}, False) for name in _TIME),
     ("time.extra", "SetupTime", {**_TIME, "timer_ref": "main"}, False),
+    ("time_save.smallest", "SetupTimeSave", _SAVE, True),
+    ("time_save.largest", "SetupTimeSave",
+     {"initial_main_ms": _MAXIMUM, "maximum_main_ms": _MAXIMUM, "hard_end_utc_ms": _MAXIMUM,
+      "end_mode": "immediate", "grace_duration_ms": _MAXIMUM, "grace_reuse": "shared",
+      "operation_id": "f" * 512, "expected_revision": _MAXIMUM}, True),
+    *((f"time_save.{name}_{value}", "SetupTimeSave", {**_SAVE, name: value}, False) for name, value in (
+        ("initial_main_ms", "0"), ("initial_main_ms", None), ("maximum_main_ms", "0"),
+        ("maximum_main_ms", 1), ("hard_end_utc_ms", "-1"), ("hard_end_utc_ms", "01"),
+        ("end_mode", "confirmation"), ("grace_duration_ms", None), ("grace_reuse", "never"),
+        ("operation_id", ""), ("operation_id", "0"), ("operation_id", "0A"),
+        ("expected_revision", "9223372036854775808"), ("expected_revision", 0))),
+    *((f"time_save.missing_{name}", "SetupTimeSave",
+       {key: value for key, value in _SAVE.items() if key != name}, False) for name in _SAVE),
+    ("time_save.timer_ref", "SetupTimeSave", {**_SAVE, "timer_ref": "main"}, False),
+    ("time_save.editable", "SetupTimeSave", {**_SAVE, "editable": True}, False),
+    ("time_saved.first", "SetupTimeSaved", {"revision": "1"}, True),
+    ("time_saved.zero", "SetupTimeSaved", {"revision": "0"}, False),
+    ("time_saved.extra", "SetupTimeSaved", {"revision": "1", "editable": True}, False),
     ("identifier.api_v1", "ProtocolIdentifier", "api.v1", True),
     ("identifier.maximum_length", "ProtocolIdentifier", "a" * 64, True),
     ("identifier.too_long", "ProtocolIdentifier", "a" * 65, False),

@@ -64,6 +64,10 @@ void ProviderGate::open() {
 
 const ServerFileConfiguration *Program::configuration() const { return file_ ? &*file_ : nullptr; }
 
+// Inert until the code of #1678: it puts nothing in force.
+void Program::publish(const SqliteWorkResult &,
+                      std::unique_ptr<const ServerFileConfiguration>) noexcept {}
+
 std::optional<detail::LiveUnavailable> Program::unavailable() const {
     if (!clock_)
         return detail::LiveUnavailable::stopped;

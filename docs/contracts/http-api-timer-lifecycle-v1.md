@@ -106,7 +106,8 @@ lowercase hex, 1..256 decoded bytes (the K4 TimerReference profile). There is no
 `expected_revision`: before the first Start the timer has no head. The client
 cannot supply Main, configuration, deadline, observation, actor or lineage; they
 come from the server file (#1305), with a saved timer in place of its timer value
-([setup sections §3](sqlite-setup-sections-v1.md#3-effective-configuration)), and the live clock.
+([setup sections §3](sqlite-setup-sections-v1.md#3-effective-configuration)), also one that was saved
+while this server runs ([setup time](http-api-setup-time-v1.md)), and the live clock.
 
 Order: http-api-v1 §4.1 with `timer.start`; closed schema validation; then one
 Start work (`clock_start_checkpoint.hpp:10-11`; 318.1):

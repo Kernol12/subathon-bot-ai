@@ -1731,6 +1731,10 @@ class TwitchSetup final : public QObject {
             get("/api/v1/overlay-links"),
             send("/api/v1/overlay-links/issue", link),
             send("/api/v1/overlay-links/revoke", link),
+            send("/api/v1/setup/time/save",
+                 R"({"initial_main_ms":"1000","maximum_main_ms":null,"hard_end_utc_ms":null,)"
+                 R"("end_mode":"grace","grace_duration_ms":"0","grace_reuse":"fresh",)"
+                 R"("operation_id":"0a01","expected_revision":"0"})"),
             send(logoutPath, "{}")};
         // The row counts of every table, the timer head among them, and the rows of the others.
         const auto store = [&] {
@@ -1749,7 +1753,7 @@ class TwitchSetup final : public QObject {
         }
         QVERIFY(queue.drain());
         QCOMPARE(endings, expected);
-        QCOMPARE(endings.size(), 18);
+        QCOMPARE(endings.size(), 19);
         QVERIFY(store() == before);
         QVERIFY(r.wire(get(state_path)).bytes.starts_with("HTTP/1.1 200 "));
     }
