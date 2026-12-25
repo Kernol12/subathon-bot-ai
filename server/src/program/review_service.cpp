@@ -2,6 +2,7 @@
 #include "review_service.hpp"
 
 #include "contribution_review_wire.hpp"
+#include "json_text.hpp"
 #include "review_bounds.hpp"
 #include "setup_status.hpp"
 #include <sodium.h>
@@ -109,19 +110,6 @@ RulePorts *host(const Ports &ports) {
     return rules && !rules->stopped() ? rules : nullptr;
 }
 
-std::string quote(std::string_view text) {
-    std::string out = "\"";
-    for (const char c : text) {
-        if (static_cast<unsigned char>(c) < 0x20) {
-            out += "\\u00" + hex({&c, 1});
-            continue;
-        }
-        if (c == '"' || c == '\\')
-            out += '\\';
-        out += c;
-    }
-    return out + '"';
-}
 std::string number(auto value) { return quote(std::to_string(value)); }
 
 Row shown(const RulePorts::Held &held) {

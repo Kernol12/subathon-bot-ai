@@ -345,7 +345,7 @@ class OverlayReadTests final : public QObject {
                 R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
                 R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
                 R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
-                R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1"]})"));
+                R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1"]})"));
     }
 
     void E23() {
