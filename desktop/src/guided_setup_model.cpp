@@ -221,13 +221,13 @@ void GuidedSetupModel::complete(bool trial, const TransportResult &result) {
             trialId_ = trial_->reason;
         else if (guided::failure(*reply, 400, "invalid_primitive"))
             trialId_ = "guided.refused";
-        else if (guided::failure(*reply, 503, "unavailable"))
+        else if (reply->status == 401 || guided::failure(*reply, 503, "unavailable"))
             trialId_ = "guided.trial_unavailable";
         else
             trialId_ = "guided.trial_invalid";
         emit changed();
         return;
-    } else {
+    } else if (reply->status != 401) { // that one is for an earlier session
         const auto received = now_();
         status_ = guided::status(*reply);
         if (status_) {

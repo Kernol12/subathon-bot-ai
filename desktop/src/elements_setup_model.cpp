@@ -213,6 +213,8 @@ void ElementsSetupModel::complete(bool command, const HttpReply *reply) {
     } else {
         if (received >= next_)
             next_ = received + 1s;
+        if (reply->status == 401) // for an earlier session: it tells nothing about the state
+            return update();
         busy_ = false;
         acceptRead(*reply);
     }

@@ -206,8 +206,8 @@ void OverlayLinksModel::complete(OverlayLinkAction action, HttpReply *reply) {
             link.wipe();
         states_.clear();
         status_ = "overlay.denied";
-    } else if (action == OverlayLinkAction::Read) {
-        acceptRead(*reply);
+    } else if (action == OverlayLinkAction::Read && reply->status != 401) {
+        acceptRead(*reply); // a 401 is for an earlier session
     }
     update();
 }

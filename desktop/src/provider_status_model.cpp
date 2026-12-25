@@ -129,6 +129,8 @@ void ProviderStatusModel::complete(const TransportResult &result) {
     const auto received = now_();
     if (received >= next_)
         next_ = received + 1s;
+    if (reply->status == 401) // for an earlier session: it tells nothing about the state
+        return update();
     rows_ = providerRows(*reply);
     if (!rows_.isEmpty()) {
         expires_ = received + 3001ms;

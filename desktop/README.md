@@ -26,7 +26,8 @@ DESKTOP-002 (#414) shows the timer after sign-in when the server advertises
 phase from the first receipt of each observation. Only a server read can change
 the phase, end the timer or update its pause reasons. A connection loss disables
 commands and leaves the countdown visible for up to three seconds from the last
-valid read. A denied or invalid read clears it immediately. A 401 ends the session.
+valid read. A denied or invalid read clears it immediately. A 401 ends the session
+if the request belongs to the present one.
 
 Start, Pause and Resume each trigger a fresh read. Resume clears only the manual
 pause. If a command's outcome is uncertain, Retry becomes available only after a
@@ -40,7 +41,8 @@ positive first target the bar starts at zero. Between targets it uses the server
 interval. A nonpositive first target, an empty track or a completed track has no bar.
 A slow or interrupted read leaves the last good sample visible for up to three
 seconds from receipt. Denial or an invalid response clears it immediately. A 401
-ends the shared session. Editing and actions remain unavailable.
+ends the shared session if the request belongs to the present one. Editing and
+actions remain unavailable.
 
 The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
 Milestones, Connections, Overlay links and Server; the first, second and fourth only if the server

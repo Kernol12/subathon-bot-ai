@@ -126,6 +126,8 @@ void MilestoneViewModel::complete(const TransportResult &result) {
     const auto received = now_();
     if (received >= nextPoll_)
         nextPoll_ = received + 1s;
+    if (reply->status == 401) // for an earlier session: it tells nothing about the state
+        return update();
     sample_ = milestone_json::decode(*reply, QLocale());
     if (sample_) {
         expires_ = received + 3001ms;

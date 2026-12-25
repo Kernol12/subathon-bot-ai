@@ -146,7 +146,8 @@ void TimerViewModel::complete(Kind kind, const TransportResult &result) {
         // A disposition never supplies state. Reconcile even after a refusal or lost reply.
         nextPoll_ = now_();
     } else if (reply) {
-        acceptRead(*reply);
+        if (reply->status != 401) // that one is for an earlier session
+            acceptRead(*reply);
         if (now_() >= nextPoll_)
             nextPoll_ = now_() + kPoll;
     }
