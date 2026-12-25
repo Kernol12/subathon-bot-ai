@@ -707,11 +707,8 @@ separate owner authorization.
   the result and duration of each build and test group, and the time of the
   whole join. For a failed attempt, record the failure and the reason for the
   second CI run, and mark a commit, tree, build or test that does not exist as
-  not applicable or not run. The trial starts when this rule is on `main`.
-  After 24 hours the advisor reports to the owner on all PRs for which `main`
-  had moved: completed joins, failed joins and second CI runs, their durations,
-  the time from approval to merge, and each red full run with its cause. The
-  rule stays in force until the owner decides.
+  not applicable or not run. The local join is the normal rule (owner decision
+  HQ, 25 December 2026).
 - Before each merge and each new task pick, the coordinator reads the last
   completed [full run on `main`](CI.md). Apply the setup exceptions above and
   the [snapshot re-run rule](CI.md#ubuntu-package-preparation) first.

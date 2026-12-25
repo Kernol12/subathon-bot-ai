@@ -5,6 +5,7 @@
 #include "timer_fixture.hpp"
 #include <QNetworkProxy>
 #include <QProcess>
+#include <QSqlError>
 #include <QSqlRecord>
 #include <QTcpServer>
 #include <functional>
@@ -296,6 +297,7 @@ struct AssemblyRig : TimerStack {
                 row.append(query.value(i));
             rows.append(row);
         }
+        require(query.lastError().type() == QSqlError::NoError, "read durable image to its end");
         return rows;
     }
     auto control() {
