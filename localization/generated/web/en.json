@@ -122,6 +122,146 @@
         "text": "Connect to your server"
       }
     },
+    "elements.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more."
+      }
+    },
+    "elements.channel": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server has no StreamElements channel yet. Enter the channel ID in the server file first. The steps are further down."
+      }
+    },
+    "elements.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Only the signed-in owner can see and change this."
+      }
+    },
+    "elements.elsewhere": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This was changed elsewhere in the meantime. Your input was not saved. Check the state and enter the token again if needed."
+      }
+    },
+    "elements.enter": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter token"
+      }
+    },
+    "elements.field": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements token (JWT)"
+      }
+    },
+    "elements.hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving."
+      }
+    },
+    "elements.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent."
+      }
+    },
+    "elements.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No token is stored."
+      }
+    },
+    "elements.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not confirm the input. The state shown does not tell whether your token was saved. If you are unsure, enter it again."
+      }
+    },
+    "elements.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server sent an invalid StreamElements state."
+      }
+    },
+    "elements.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server refused the input. Nothing was saved."
+      }
+    },
+    "elements.replace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Replace token"
+      }
+    },
+    "elements.saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The token was saved."
+      }
+    },
+    "elements.stored": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "A token is stored. The provider status further down shows whether StreamElements accepts it."
+      }
+    },
+    "elements.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The StreamElements state is temporarily unavailable."
+      }
+    },
+    "elements.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server cannot tell yet whether a token is stored."
+      }
+    },
+    "elements.unread": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not confirm the input, and its state cannot be read right now. The program keeps asking."
+      }
+    },
+    "elements.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server cannot read the stored token, and it cannot be replaced here. Ask the administrator."
+      }
+    },
+    "elements.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not confirm the input. So far the state is unchanged."
+      }
+    },
     "guided.absent": {
       "parameters": {},
       "plural": null,
@@ -1261,6 +1401,13 @@
       "plural": null,
       "forms": {
         "text": "Linking Twitch and entering a StreamElements token are unavailable here. Use the server console."
+      }
+    },
+    "provider.console_twitch": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Linking Twitch is unavailable here. Use the server console."
       }
     },
     "provider.coverage": {

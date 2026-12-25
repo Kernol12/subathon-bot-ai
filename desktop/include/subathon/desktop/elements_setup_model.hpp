@@ -5,6 +5,14 @@
 
 namespace subathon::desktop {
 
+// The server's state of the StreamElements token, as it reports it.
+struct ElementsState {
+    bool configured = false; // the server file has a channel ID
+    qint64 revision = 0;
+    QString token; // none, stored, unreadable or unknown
+    bool enterable() const { return configured && token != u"unreadable"; }
+};
+
 // One operation at a time, completed on the owning event loop. The names are this port's own,
 // so that one object can serve it beside the other ports.
 struct ElementsSetupTransport {
@@ -27,9 +35,8 @@ class ElementsSetupModel final : public QObject {
     Q_PROPERTY(QString stateId READ stateId NOTIFY changed)
     // What became of the last action, in the order to show it.
     Q_PROPERTY(QStringList messageIds READ messageIds NOTIFY changed)
-    // In the present state a token can be entered.
+    // In the present state a token can be entered; `ready`: and no command runs.
     Q_PROPERTY(bool enterable READ enterable NOTIFY changed)
-    // The same, and nothing is on its way.
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     // The form is open. It closes by itself when the state it was opened for is gone.
     Q_PROPERTY(bool open READ open NOTIFY changed)
@@ -43,7 +50,7 @@ class ElementsSetupModel final : public QObject {
     bool offered() const { return offered_; }
     QString stateId() const;
     QStringList messageIds() const;
-    bool enterable() const;
+    bool enterable() const { return known() && state_->enterable(); }
     bool ready() const { return enterable() && !busy_; }
     bool open() const { return open_; }
 
@@ -58,9 +65,35 @@ class ElementsSetupModel final : public QObject {
     void changed();
 
   private:
+    void sessionChanged();
+    void cancel();
+    void forget();
+    void update();
+    void request(const QByteArray &body);
+    void complete(bool command, const HttpReply *reply);
+    void settle(const HttpReply &reply);
+    void acceptRead(const HttpReply &reply);
+    bool known() const { return state_ && (busy_ || now_() < expires_); }
+
+    Clock &wake_;
+    std::function<Time()> now_;
+    ConnectionModel *connection_ = nullptr;
+    LoginModel *login_ = nullptr;
+    ElementsSetupTransport *transport_ = nullptr;
+    quint64 operation_ = 0; // a late answer carries an older one
     bool offered_ = false;
-    bool busy_ = false;
+    bool active_ = false; // offered, and the server can be asked
+    bool pending_ = false;
+    bool busy_ = false; // from a command to the outcome of the read after it
     bool open_ = false;
+    std::optional<Time> signedIn_; // when this session was first seen
+    Time next_{};
+    Time expires_{};
+    std::optional<ElementsState> state_;
+    QString status_;               // why there is no state
+    std::optional<qint64> unsure_; // the revision sent, while no answer has settled the command
+    qint64 revision_ = 0;          // of the open form, or of the stored token
+    QStringList messages_;         // what is settled
 };
 
 } // namespace subathon::desktop

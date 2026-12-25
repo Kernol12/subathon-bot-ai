@@ -87,6 +87,106 @@
       <extracomment>Heading of the card with the server address.</extracomment>
       <translation>Mit dem Server verbinden</translation>
     </message>
+    <message id="elements.again">
+      <source>For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more.</source>
+      <extracomment>StreamElements token card, again.</extracomment>
+      <translation>Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie das Token bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut.</translation>
+    </message>
+    <message id="elements.channel">
+      <source>The server has no StreamElements channel yet. Enter the channel ID in the server file first. The steps are further down.</source>
+      <extracomment>StreamElements token card, channel.</extracomment>
+      <translation>Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein. Die Schritte stehen weiter unten.</translation>
+    </message>
+    <message id="elements.denied">
+      <source>Only the signed-in owner can see and change this.</source>
+      <extracomment>StreamElements token card, denied.</extracomment>
+      <translation>Nur der angemeldete Inhaber kann das sehen und ändern.</translation>
+    </message>
+    <message id="elements.elsewhere">
+      <source>This was changed elsewhere in the meantime. Your input was not saved. Check the state and enter the token again if needed.</source>
+      <extracomment>StreamElements token card, elsewhere.</extracomment>
+      <translation>Das wurde inzwischen an anderer Stelle geändert. Ihre Eingabe wurde nicht gespeichert. Prüfen Sie den Stand und geben Sie das Token bei Bedarf erneut ein.</translation>
+    </message>
+    <message id="elements.enter">
+      <source>Enter token</source>
+      <extracomment>StreamElements token card, enter.</extracomment>
+      <translation>Token eingeben</translation>
+    </message>
+    <message id="elements.field">
+      <source>StreamElements token (JWT)</source>
+      <extracomment>StreamElements token card, field.</extracomment>
+      <translation>StreamElements-Token (JWT)</translation>
+    </message>
+    <message id="elements.hint">
+      <source>Copy the JWT of your channel in StreamElements, not the overlay token. It is not shown again after saving.</source>
+      <extracomment>StreamElements token card, hint.</extracomment>
+      <translation>Kopieren Sie in StreamElements das JWT Ihres Kanals, nicht das Overlay-Token. Nach dem Speichern wird es nicht mehr angezeigt.</translation>
+    </message>
+    <message id="elements.invalid">
+      <source>This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent.</source>
+      <extracomment>StreamElements token card, invalid.</extracomment>
+      <translation>Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Ein längeres lässt sich nur in der Serverkonsole eingeben. Es wurde nichts gesendet.</translation>
+    </message>
+    <message id="elements.none">
+      <source>No token is stored.</source>
+      <extracomment>StreamElements token card, none.</extracomment>
+      <translation>Es ist kein Token gespeichert.</translation>
+    </message>
+    <message id="elements.open">
+      <source>The server did not confirm the input. The state shown does not tell whether your token was saved. If you are unsure, enter it again.</source>
+      <extracomment>StreamElements token card, open.</extracomment>
+      <translation>Der Server hat die Eingabe nicht bestätigt. Der angezeigte Stand sagt nicht, ob Ihr Token gespeichert wurde. Geben Sie es im Zweifel erneut ein.</translation>
+    </message>
+    <message id="elements.protocol">
+      <source>The server sent an invalid StreamElements state.</source>
+      <extracomment>StreamElements token card, protocol.</extracomment>
+      <translation>Der Server hat einen ungültigen StreamElements-Stand gesendet.</translation>
+    </message>
+    <message id="elements.refused">
+      <source>The server refused the input. Nothing was saved.</source>
+      <extracomment>StreamElements token card, refused.</extracomment>
+      <translation>Der Server hat die Eingabe abgelehnt. Es wurde nichts gespeichert.</translation>
+    </message>
+    <message id="elements.replace">
+      <source>Replace token</source>
+      <extracomment>StreamElements token card, replace.</extracomment>
+      <translation>Token ersetzen</translation>
+    </message>
+    <message id="elements.saved">
+      <source>The token was saved.</source>
+      <extracomment>StreamElements token card, saved.</extracomment>
+      <translation>Das Token wurde gespeichert.</translation>
+    </message>
+    <message id="elements.stored">
+      <source>A token is stored. The provider status further down shows whether StreamElements accepts it.</source>
+      <extracomment>StreamElements token card, stored.</extracomment>
+      <translation>Ein Token ist gespeichert. Ob StreamElements es annimmt, zeigt der Anbieterstatus weiter unten.</translation>
+    </message>
+    <message id="elements.unavailable">
+      <source>The StreamElements state is temporarily unavailable.</source>
+      <extracomment>StreamElements token card, unavailable.</extracomment>
+      <translation>Der StreamElements-Stand ist vorübergehend nicht verfügbar.</translation>
+    </message>
+    <message id="elements.unknown">
+      <source>The server cannot tell yet whether a token is stored.</source>
+      <extracomment>StreamElements token card, unknown.</extracomment>
+      <translation>Der Server kann noch nicht sagen, ob ein Token gespeichert ist.</translation>
+    </message>
+    <message id="elements.unread">
+      <source>The server did not confirm the input, and its state cannot be read right now. The program keeps asking.</source>
+      <extracomment>StreamElements token card, unread.</extracomment>
+      <translation>Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt weiter nach.</translation>
+    </message>
+    <message id="elements.unreadable">
+      <source>The server cannot read the stored token, and it cannot be replaced here. Ask the administrator.</source>
+      <extracomment>StreamElements token card, unreadable.</extracomment>
+      <translation>Der Server kann das gespeicherte Token nicht lesen, und hier lässt es sich nicht ersetzen. Fragen Sie den Administrator.</translation>
+    </message>
+    <message id="elements.unsure">
+      <source>The server did not confirm the input. So far the state is unchanged.</source>
+      <extracomment>StreamElements token card, unsure.</extracomment>
+      <translation>Der Server hat die Eingabe nicht bestätigt. Bisher ist der Stand unverändert.</translation>
+    </message>
     <message id="guided.absent">
       <source>This server does not offer setup status.</source>
       <extracomment>Guided setup, absent.</extracomment>
@@ -901,6 +1001,11 @@
       <source>Linking Twitch and entering a StreamElements token are unavailable here. Use the server console.</source>
       <extracomment>Desktop provider panel, console.</extracomment>
       <translation>Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole.</translation>
+    </message>
+    <message id="provider.console_twitch">
+      <source>Linking Twitch is unavailable here. Use the server console.</source>
+      <extracomment>Desktop provider panel, console twitch.</extracomment>
+      <translation>Hier können Sie Twitch nicht verknüpfen. Verwenden Sie die Serverkonsole.</translation>
     </message>
     <message id="provider.coverage">
       <source>Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries.</source>

@@ -122,6 +122,146 @@
         "text": "Mit dem Server verbinden"
       }
     },
+    "elements.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie das Token bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."
+      }
+    },
+    "elements.channel": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein. Die Schritte stehen weiter unten."
+      }
+    },
+    "elements.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur der angemeldete Inhaber kann das sehen und ändern."
+      }
+    },
+    "elements.elsewhere": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das wurde inzwischen an anderer Stelle geändert. Ihre Eingabe wurde nicht gespeichert. Prüfen Sie den Stand und geben Sie das Token bei Bedarf erneut ein."
+      }
+    },
+    "elements.enter": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Token eingeben"
+      }
+    },
+    "elements.field": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements-Token (JWT)"
+      }
+    },
+    "elements.hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kopieren Sie in StreamElements das JWT Ihres Kanals, nicht das Overlay-Token. Nach dem Speichern wird es nicht mehr angezeigt."
+      }
+    },
+    "elements.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Ein längeres lässt sich nur in der Serverkonsole eingeben. Es wurde nichts gesendet."
+      }
+    },
+    "elements.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es ist kein Token gespeichert."
+      }
+    },
+    "elements.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe nicht bestätigt. Der angezeigte Stand sagt nicht, ob Ihr Token gespeichert wurde. Geben Sie es im Zweifel erneut ein."
+      }
+    },
+    "elements.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat einen ungültigen StreamElements-Stand gesendet."
+      }
+    },
+    "elements.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe abgelehnt. Es wurde nichts gespeichert."
+      }
+    },
+    "elements.replace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Token ersetzen"
+      }
+    },
+    "elements.saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das Token wurde gespeichert."
+      }
+    },
+    "elements.stored": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein Token ist gespeichert. Ob StreamElements es annimmt, zeigt der Anbieterstatus weiter unten."
+      }
+    },
+    "elements.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der StreamElements-Stand ist vorübergehend nicht verfügbar."
+      }
+    },
+    "elements.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server kann noch nicht sagen, ob ein Token gespeichert ist."
+      }
+    },
+    "elements.unread": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe nicht bestätigt, und sein Stand ist gerade nicht lesbar. Das Programm fragt weiter nach."
+      }
+    },
+    "elements.unreadable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server kann das gespeicherte Token nicht lesen, und hier lässt es sich nicht ersetzen. Fragen Sie den Administrator."
+      }
+    },
+    "elements.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Eingabe nicht bestätigt. Bisher ist der Stand unverändert."
+      }
+    },
     "guided.absent": {
       "parameters": {},
       "plural": null,
@@ -1261,6 +1401,13 @@
       "plural": null,
       "forms": {
         "text": "Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole."
+      }
+    },
+    "provider.console_twitch": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie die Serverkonsole."
       }
     },
     "provider.coverage": {
