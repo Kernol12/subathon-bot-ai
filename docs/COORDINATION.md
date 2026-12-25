@@ -714,8 +714,8 @@ separate owner authorization.
   since the last green full run, then on the middle of the half that holds the
   cause, until one merge is left. If the test does not fail every time, one
   pass proves nothing; ask the advisor how to search. The correction is its own
-  task. It takes the next free place before other new work; the slot, module
-  and migration limits stay, and work already started continues.
+  task. Select it under the standing eligibility, priority and capacity rules
+  in [AGENTS.md](../AGENTS.md). Work already started continues.
 - Full runs on `main` are scheduled only at the four times in [CI.md](CI.md)
   (owner decision, 25 December 2026). The one exception is a run that the
   advisor starts in place of a scheduled one that is missing (step 6 of the
