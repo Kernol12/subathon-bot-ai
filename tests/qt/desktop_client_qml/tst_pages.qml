@@ -424,7 +424,7 @@ TestCase {
         compare([focused, shown("pageTitle").text], [[], "Timer"])
     }
 
-    // #1664: signing out. Rows U01-U07 are the examples table of its pull request.
+    // #1664: signing out. Rows U01-U08 are the examples table of its pull request.
     readonly property var held: ({timer: "hold", setup: undefined, progress: undefined, services: undefined, links: undefined})
     readonly property var signOutWords: ({
         en: ["Sign out", "You are signed out.",
@@ -566,8 +566,9 @@ TestCase {
     }
 
     // U07. While a connected server does not offer the sign-in, the button and its text are away and
-    // the focus goes to the entry of the open page. The doubt comes back with the button.
-    function test_U07_withdrawn_data() { return [{tag: "idle"}, {tag: "unsure"}, {tag: "running"}] }
+    // the focus goes to the entry of the open page. The doubt comes back with the button. If the 200
+    // comes only then ("regained"), the sign-in is ready to type in.
+    function test_U07_withdrawn_data() { return [{tag: "idle"}, {tag: "unsure"}, {tag: "running"}, {tag: "regained"}] }
     function test_U07_withdrawn(row) {
         const sent = row.tag === "idle" ? 0 : 1
         const again = capabilities => {
@@ -594,8 +595,22 @@ TestCase {
             compare(away(), [true, "menuMilestones", "Milestones", sent])
         }
         again(everything)
+        if (row.tag === "regained") {
+            verify(orbit.signOutReply(200), "still on its way")
+            settle()
+            return compare(win.activeFocusItem?.objectName, "username")
+        }
         compare(hidden("signOutMessage") ? "" : item("signOutMessage").text, sent ? signOutWords.en[2] : "")
         press("signOut")
         compare(orbit.signOuts(), sent + 1)
+    }
+
+    // U08. The same when the session ends by itself while a menu entry has the focus.
+    function test_U08_expired() {
+        enter()
+        go("Milestones")
+        orbit.expireSession()
+        settle()
+        compare(win.activeFocusItem?.objectName, "username")
     }
 }
