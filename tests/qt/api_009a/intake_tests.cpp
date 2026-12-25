@@ -137,6 +137,81 @@ bool admittedBoth(Providers &p) {
            p.final(tip(), 1, Verdict::recorded) && p.c.r.count("subathon_receipts") == 2 &&
            p.c.r.count("subathon_contributions") == 1 && p.c.follows(85000);
 }
+
+// #1690: the first Cheer is credited, so the clock reads its head again at its next step. Then one
+// support event waits in the Qt event loop, as a delivery of either provider does.
+struct Waiting {
+    using Originals = std::vector<std::pair<std::string, std::int64_t>>;
+    QObject here;
+    Providers p{true, true};
+    explicit Waiting(std::function<void()> turn = {}) {
+        if (turn) { // called on the Qt thread whenever a lane asks for its permission
+            p.policy.broadcaster = [this, turn] {
+                turn();
+                return p.broadcaster;
+            };
+            p.detach();
+            p.attach();
+        }
+        require(p.welcome() && p.ack(), "both lanes connected");
+        cheer("m1");
+        p.now = 500;
+    }
+    void credited() {
+        p.drive();
+        require(p.c.follows(85000) && p.c.r.wake, "the first Cheer is credited");
+    }
+    void cheer(std::string id) {
+        p.event(ws::Text{
+            1, notification("channel.cheer", R"("is_anonymous":false,"bits":250)", std::move(id))});
+    }
+    void post(bool twitch) {
+        if (twitch)
+            return cheer("m2");
+        QMetaObject::invokeMethod(
+            &here, [this] { p.astroSink(ws::Text{p.connection, tip()}); }, Qt::QueuedConnection);
+    }
+    bool wake() {
+        auto armed = std::exchange(p.c.r.wake, {});
+        if (armed)
+            armed();
+        return bool(armed);
+    }
+    // Each expected receipt in its order, as (id of the source, first arrival), with one entry.
+    void kept(const Originals &expected) {
+        p.drive();
+        Originals found;
+        p.c.work([&](auto &s) {
+            for (std::uint64_t id = 1; auto r = read_receipt(s, {id}); ++id)
+                found.emplace_back(r->identity.opaque_id,
+                                   r->original_arrival.server_timestamp_utc_ms);
+        });
+        require(found == expected, "every event is kept once, as it arrived");
+        require(p.c.r.count("subathon_intake_entries") == std::ssize(expected), "one entry each");
+    }
+    void once(bool twitch, std::int64_t main) {
+        kept({{"m1", 1000}, {twitch ? "m2" : "one", 1500}});
+        require(p.c.follows(main), "the timer after the event");
+        if (twitch)
+            return;
+        auto lane = p.intake->status().astro.value();
+        require(lane.completions == 1 && lane.terminal &&
+                    lane.terminal->verdict == Verdict::recorded &&
+                    p.c.r.count("subathon_contributions") == 1,
+                "the tip is recorded only");
+    }
+    std::optional<core::TimerClockStep> heartbeat() {
+        auto slot = awaitResult<sd::LiveReadOutcome>([&](auto done) {
+            require(sd::LiveClockStore::read(*p.c.r.writer, done) == StorageError::none, "slot");
+        });
+        return slot.cut.value().heartbeat;
+    }
+};
+void lanes() {
+    QTest::addColumn<bool>("twitch");
+    QTest::newRow("twitch") << true;
+    QTest::newRow("astro") << false;
+}
 } // namespace
 
 class IntakeTests final : public QObject {
@@ -373,6 +448,129 @@ class IntakeTests final : public QObject {
                         1 &&
                     !p.c.r.count("subathon_contributions") && !p.c.r.count("subathon_receipts") &&
                     p.c.follows(80000));
+        });
+    }
+    // #1690: an event that waits while the clock reads its head again is handled once.
+    void waitingAtWake_data() { lanes(); }
+    void waitingAtWake() {
+        QFETCH(bool, twitch);
+        row([&] {
+            Waiting w;
+            w.credited();
+            w.post(twitch);
+            QVERIFY(w.p.c.r.fire({0, 1000}));
+            w.once(twitch, twitch ? 90000 : 85000);
+            w.p.detach();
+        });
+    }
+    void twoWaitingAtWake() {
+        row([] {
+            Waiting w;
+            w.credited();
+            w.cheer("m2");
+            w.p.now = 600;
+            w.cheer("m3");
+            QVERIFY(w.p.c.r.fire({0, 1000}));
+            w.kept({{"m1", 1000}, {"m2", 1500}, {"m3", 1600}});
+            QVERIFY(w.p.c.follows(95000));
+            w.p.detach();
+        });
+    }
+    void waitingAtPause_data() { lanes(); }
+    void waitingAtPause() {
+        QFETCH(bool, twitch);
+        row([&] {
+            bool woken = false;
+            Waiting w;
+            w.credited();
+            w.post(twitch);
+            // The old wake comes while the read of the pause still waits.
+            QMetaObject::invokeMethod(&w.here, [&] { woken = w.wake(); }, Qt::QueuedConnection);
+            w.p.c.manual(true);
+            w.once(twitch, 85000);
+            if (twitch)
+                QVERIFY(w.p.c.r.count("subathon_rule_intake WHERE phase=3 AND receipt_id="
+                                      "X'0000000000000002'") == 1);
+            QVERIFY(woken);
+            // The clock runs again after the pause and writes its next checkpoint.
+            w.p.c.manual(false);
+            QVERIFY(w.p.c.r.fire({2000, 3000}));
+            auto beat = w.heartbeat();
+            QVERIFY(beat && beat->elapsed_ms == 2000);
+            w.p.detach();
+        });
+    }
+    // The clock's checkpoint still carries the head before the credit, so it is refused.
+    void waitingAtStaleCheckpoint_data() { lanes(); }
+    void waitingAtStaleCheckpoint() {
+        QFETCH(bool, twitch);
+        row([&] {
+            Waiting *rig = nullptr;
+            bool met = false;
+            Waiting w([&] {
+                if (met || !rig || !rig->p.c.r.count("subathon_app_effects"))
+                    return;
+                rig->p.c.r.now = {6000, 7000};
+                met = rig->wake();
+                rig->post(twitch);
+            });
+            rig = &w;
+            w.p.drive();
+            QVERIFY(met);
+            // 85,000 less the 6,000 since the first credit; the second Cheer adds 5,000.
+            w.once(twitch, twitch ? 84000 : 85000);
+            // Nothing was written by the checkpoint, and the clock is armed again.
+            QVERIFY(!w.heartbeat() && w.p.c.r.wake);
+            auto last = sd::clock_head::decode_sas1(w.p.c.head().envelope.document).value();
+            QCOMPARE(last.clock.segments.size(), 1u);
+            QCOMPARE(last.clock.segments.front().elapsed_ms, twitch ? 6000 : 0);
+            w.p.detach();
+        });
+    }
+    // The wake comes after 1, 2, ... works of the writer, until the Cheer is stored before it.
+    void acceptedBeforeWake() {
+        row([] {
+            bool stored = false;
+            for (int turns = 1; !stored && turns <= 20; ++turns) {
+                Waiting w;
+                w.credited();
+                w.cheer("m2");
+                int left = turns;
+                std::function<void()> next = [&] {
+                    require(w.p.c.r.writer->enqueue_work(
+                                [](SqliteWorkContext) -> QVariant { return {}; },
+                                [&](SqliteWorkResult) {
+                                    if (--left)
+                                        return next();
+                                    stored = w.p.c.r.count("subathon_receipts") == 2;
+                                    w.wake();
+                                }) == StorageError::none,
+                            "writer turn");
+                };
+                next();
+                QVERIFY(QTest::qWaitFor([&] { return !left; }, 5000));
+                w.once(true, 90000);
+                w.p.detach();
+            }
+            QVERIFY(stored);
+        });
+    }
+    void latchedClockRefuses() {
+        row([] {
+            Waiting w;
+            w.credited();
+            w.p.c.r.qualified = false;
+            QVERIFY(w.p.c.r.fire({0, 1000}));
+            QVERIFY(w.p.c.r.program->unavailable() == sd::LiveUnavailable::unqualified);
+            w.post(true);
+            w.post(false);
+            w.kept({{"m1", 1000}});
+            auto result = w.p.intake->status();
+            QVERIFY(result.state == IntakeState::refused &&
+                    result.reason == IntakeReason::authority && result.astro &&
+                    result.astro->admission == se::DeliveryAdmission{StorageError::invalid_work} &&
+                    !result.astro->completions);
+            w.p.detach();
         });
     }
 };
