@@ -7,8 +7,11 @@ Column {
     objectName: "providerPanel"
     readonly property Item guide: steps.active ? steps.item : null
     required property var status
-    // This window can store the StreamElements token, so only Twitch is left for the console.
+    // What this window offers itself; the rest is left for the console.
     property bool entersElements: false
+    property bool linksTwitch: false
+    readonly property string consoleNote: entersElements ? linksTwitch ? "" : "provider.console_twitch"
+                                                         : linksTwitch ? "provider.console_elements" : "provider.console"
     readonly property bool hasFacts: (status?.rows.length ?? 0) > 0
     readonly property bool offered: hasFacts || !!status?.statusId || !!status?.showSteps
     visible: offered
@@ -49,8 +52,8 @@ Column {
         }
     }
     Repeater {
-        model: panel.hasFacts ? ["provider.coverage", panel.entersElements ? "provider.console_twitch" : "provider.console",
-                                 "provider.removal", "provider.policies", "provider.evidence"] : []
+        model: panel.hasFacts ? ["provider.coverage", panel.consoleNote, "provider.removal",
+                                 "provider.policies", "provider.evidence"].filter(id => id) : []
         delegate: Caption {
             required property string modelData
             width: panel.width

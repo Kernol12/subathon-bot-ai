@@ -526,6 +526,7 @@ Window {
                     id: providers
                     status: window.providerStatus
                     entersElements: elements.offered
+                    linksTwitch: twitch.offered
                 }
             }
             OrbitCard {

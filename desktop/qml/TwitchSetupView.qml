@@ -2,19 +2,25 @@
 import QtQuick
 import QtQuick.Controls.Basic
 
-// The Twitch application: what the server says about it and about the link of the channel, the
-// return address to register at Twitch, what became of the last action, and one button that opens the form in its own place. Both fields
-// are wiped before the pair is sent and whenever the form closes, and leaving the page closes it.
+// The Twitch application and the link of the channel: what the server says about them, the return
+// address to register at Twitch, what became of the last action, a button that opens the form for
+// the application in its own place, and last the way to link. Only one form or question is open at
+// a time. Its fields are wiped before their text is sent and whenever it closes, and leaving the
+// page closes it. Twitch's address of an attempt is in none of the texts here.
 Column {
     id: panel
     objectName: "twitchPanel"
     required property var model
     readonly property bool offered: !!model?.offered
     readonly property bool open: !!model?.open
+    readonly property bool pasting: !!model?.pasting
+    readonly property bool asking: !!model?.asking
     readonly property var messages: model?.messageIds ?? []
     readonly property Item active: Window.activeFocusItem
     // The last control with the focus is in this card, although it may be gone by now.
     property bool held: false
+    // The button that was pressed last, for the focus once its form or command is through.
+    property Item opener: null
     // The focus was on a control that is gone, and the card has no other one for it.
     signal abandoned()
     visible: offered
@@ -27,7 +33,7 @@ Column {
     }
     spacing: 14
     // From every control of the card, Copy above the form too.
-    Keys.enabled: open
+    Keys.enabled: open || pasting || asking
     Keys.onEscapePressed: model.dismiss()
 
     function within(item, root) {
@@ -46,16 +52,25 @@ Column {
         wipe()
         model.save(id, secret)
     }
-    // Gives a focus whose control is gone to the button, once a command is through.
+    function finish() {
+        if (!model.ready)
+            return
+        const text = addressField.text
+        addressField.wipe()
+        model.finish(text)
+    }
+    // Gives a focus whose control is gone to the button that was pressed, once a command is through.
+    // A question gets it on Cancel, so that a key that is still held agrees to nothing.
     function resume() {
-        if (!held || open || messages.includes("overlay.running")
+        if (!held || open || pasting || messages.includes("overlay.running")
                 || within(active, panel) && active.visible && active.enabled)
             return
-        if (!button.visible) {
+        const next = asking ? refuse : [opener, startButton, button].find(item => item?.visible)
+        if (!next) {
             held = false
             abandoned()
-        } else if (button.enabled) {
-            button.forceActiveFocus(Qt.TabFocusReason)
+        } else if (next.enabled) {
+            next.forceActiveFocus(Qt.TabFocusReason)
         }
     }
     Connections {
@@ -74,6 +89,10 @@ Column {
         property string textId
         visible: textId.length > 0
         text: textId ? qsTrId(textId) : ""
+    }
+    component Choices: Flow {
+        width: panel.width
+        spacing: 10
     }
 
     Line { text: qsTrId("provider.twitch"); font.pixelSize: 20; font.bold: true }
@@ -118,11 +137,12 @@ Column {
     OrbitButton {
         id: button
         objectName: "twitchEnter"
-        visible: !!panel.model?.enterable && !panel.open
+        visible: !!panel.model?.enterable && !panel.open && !panel.pasting && !panel.asking
         enabled: !!panel.model?.ready
         compact: true
         text: panel.model?.replaces ? qsTrId("twitch.change") : qsTrId("twitch.enter")
         onClicked: {
+            panel.opener = button
             panel.model.enter()
             if (panel.open) {
                 form.forceLayout()
@@ -155,9 +175,7 @@ Column {
             secret: true
             onAccepted: panel.submit()
         }
-        Flow {
-            width: form.width
-            spacing: 10
+        Choices {
             OrbitButton {
                 objectName: "twitchSave"
                 enabled: !!panel.model?.ready
@@ -171,6 +189,140 @@ Column {
                 primary: false
                 text: qsTrId("common.action.cancel")
                 onClicked: panel.model.dismiss()
+            }
+        }
+    }
+
+    // How the link stands and what can be done for it.
+    Column {
+        id: linking
+        visible: panel.pasting || panel.asking || !!panel.model?.linkable || !panel.open && !!panel.model?.attemptId
+        enabled: visible
+        width: panel.width
+        spacing: 14
+
+        readonly property bool waiting: panel.model?.attemptId === "twitch.waiting"
+
+        Fact { textId: panel.model?.attemptId ?? "" }
+        Line { visible: linking.waiting; text: qsTrId("twitch.help") }
+        Line { visible: linking.waiting; text: qsTrId("overlay.copy_note") }
+        Line {
+            visible: linking.waiting && !!panel.model?.browserFailed
+            text: qsTrId("twitch.browser_failed")
+            color: palette.linkVisited
+        }
+        Choices {
+            visible: linking.waiting
+            OrbitButton {
+                objectName: "twitchAttemptOpen"
+                enabled: !!panel.model?.attemptUsable
+                compact: true
+                text: qsTrId("twitch.browser")
+                onClicked: panel.model.openAttempt()
+            }
+            OrbitButton {
+                objectName: "twitchAttemptCopy"
+                enabled: !!panel.model?.attemptUsable
+                compact: true
+                primary: false
+                text: qsTrId("overlay.copy")
+                Accessible.description: qsTrId("overlay.copy_note")
+                onClicked: if (panel.model.attemptUsable) OrbitClipboard.copy([panel.model.attemptAddress()])
+            }
+        }
+        OrbitButton {
+            id: pasteButton
+            objectName: "twitchPaste"
+            visible: linking.waiting && !!panel.model?.linkable
+            enabled: !!panel.model?.ready
+            compact: true
+            text: qsTrId("twitch.paste_action")
+            onClicked: {
+                panel.opener = pasteButton
+                panel.model.paste()
+                if (panel.pasting) {
+                    pasteForm.forceLayout()
+                    linking.forceLayout()
+                    addressField.focusInput()
+                }
+            }
+        }
+        Line { visible: startButton.again && !!panel.model?.linkable; text: qsTrId("twitch.earlier") }
+        OrbitButton {
+            id: startButton
+            objectName: "twitchStart"
+            readonly property bool again: ["twitch.waiting", "twitch.other"].includes(panel.model?.attemptId)
+            visible: !!panel.model?.linkable
+            enabled: !!panel.model?.ready
+            compact: true
+            primary: !linking.waiting
+            text: again ? qsTrId("twitch.restart") : qsTrId("twitch.start")
+            onClicked: {
+                panel.opener = startButton
+                panel.model.start()
+            }
+        }
+        Column {
+            id: pasteForm
+            visible: panel.pasting
+            enabled: visible
+            onVisibleChanged: addressField.wipe()
+            width: panel.width
+            spacing: 14
+            OrbitField {
+                id: addressField
+                width: panel.width
+                name: "twitchAddress"
+                label: qsTrId("twitch.paste")
+                secret: true
+                onAccepted: panel.finish()
+            }
+            Choices {
+                OrbitButton {
+                    objectName: "twitchFinish"
+                    enabled: !!panel.model?.ready
+                    compact: true
+                    text: qsTrId("twitch.finish")
+                    onClicked: panel.finish()
+                }
+                OrbitButton {
+                    objectName: "twitchAddressCancel"
+                    compact: true
+                    primary: false
+                    text: qsTrId("common.action.cancel")
+                    onClicked: panel.model.dismiss()
+                }
+            }
+        }
+        Column {
+            visible: panel.asking
+            enabled: visible
+            width: panel.width
+            spacing: 14
+            Line { text: qsTrId("twitch.replace") }
+            Column {
+                visible: stored.text.length > 0
+                width: panel.width
+                spacing: 7
+                Line { text: qsTrId("twitch.login"); font.pixelSize: 14; font.weight: Font.DemiBold }
+                Line { id: stored; objectName: "twitchReplaceLogin"; text: panel.asking ? panel.model.linkLogin : "" }
+            }
+            Choices {
+                OrbitButton {
+                    objectName: "twitchReplace"
+                    enabled: !!panel.model?.ready
+                    compact: true
+                    text: qsTrId("twitch.confirm")
+                    onClicked: panel.model.replaceAccount()
+                }
+                OrbitButton {
+                    id: refuse
+                    objectName: "twitchReplaceCancel"
+                    compact: true
+                    primary: false
+                    text: qsTrId("common.action.cancel")
+                    onClicked: panel.model.dismiss()
+                }
             }
         }
     }

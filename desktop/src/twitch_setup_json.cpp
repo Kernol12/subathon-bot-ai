@@ -2,11 +2,13 @@
 #include "twitch_setup_json.hpp"
 #include "http_json.hpp"
 
+#include <algorithm>
+
 namespace subathon::desktop::twitch_setup {
 namespace {
 using namespace http_json;
 
-constexpr qsizetype kMaxText = 256;
+constexpr qsizetype kMaxText = 256, kMaxAddress = 2048;
 
 bool oneOf(const QJsonValue &value, const QStringList &words) {
     return value.isString() && words.contains(value.toString());
@@ -17,6 +19,14 @@ bool textOrNull(const QJsonValue &value) {
     const bool valid = value.isNull() || !text.isEmpty();
     text.fill(QChar::Null);
     return valid;
+}
+// The page at Twitch where the owner approves: exactly this beginning, then printable ASCII that
+// cannot lead anywhere else.
+bool isTwitchPage(QStringView address) {
+    constexpr QStringView start = u"https://id.twitch.tv/oauth2/authorize?";
+    return address.size() > start.size() && address.startsWith(start) &&
+           std::ranges::all_of(
+               address, [](QChar c) { return c > u' ' && c <= u'~' && c != u'#' && c != u'\\'; });
 }
 
 void append(QByteArray &body, const QByteArray &text) {
@@ -33,21 +43,22 @@ void append(QByteArray &body, const QByteArray &text) {
 
 } // namespace
 
-std::optional<TwitchState> state(const HttpReply &reply) {
+std::optional<TwitchState> state(const HttpReply &reply, QString &address) {
     const auto object = successObject(
         reply, {"revision", "application", "link", "attempt", "callback_address", "last_command"});
     const auto link = object["link"].toObject(), attempt = object["attempt"].toObject();
     const auto last = object["last_command"], callback = object["callback_address"];
     const auto command = last.toObject();
     const auto number = object["revision"].toString();
-    const TwitchState found{
+    TwitchState found{
         number.toLongLong(),
         object["application"].toString(),
         callback.toString(),
         command["kind"].toString(),
         command["state"] == "running",
         command["refusal"].toString(),
-        {link["state"].toString(), link["reason"].toString(), link["login"].toString()}};
+        {link["state"].toString(), link["reason"].toString(), link["login"].toString()},
+        attempt["state"].toString()};
     // A decimal string from 1 on in its only spelling.
     if (found.revision < 1 || QString::number(found.revision) != number ||
         !oneOf(object["application"], {"none", "checking", "ready", "unreadable", "unknown"}) ||
@@ -61,8 +72,8 @@ std::optional<TwitchState> state(const HttpReply &reply) {
         return {};
     if (!hasExactMembers(attempt, {"state", "address"}) ||
         !oneOf(attempt["state"], {"none", "waiting", "expired"}) ||
-        !textOrNull(attempt["address"]) ||
-        !(attempt["address"].isNull() || attempt["state"] == "waiting"))
+        !(attempt["address"].isNull() ||
+          (attempt["address"].isString() && attempt["state"] == "waiting")))
         return {};
     static const auto refusals =
         QStringLiteral("denied resource_limit invalid_input callback_unconfigured "
@@ -85,7 +96,13 @@ std::optional<TwitchState> state(const HttpReply &reply) {
          !link["reason"].isNull() || !link["login"].isNull() || attempt["state"] != "none" ||
          !last.isNull()))
         return {};
-    return found;
+    auto page = attempt["address"].toString();
+    found.addressed = isTwitchPage(page);
+    if (found.addressed)
+        address.swap(page);
+    const bool valid = found.addressed || attempt["address"].isNull();
+    page.fill(QChar::Null);
+    return valid ? std::optional(found) : std::nullopt;
 }
 
 QByteArray command(qint64 revision, QStringView id, QStringView secret) {
@@ -106,6 +123,25 @@ QByteArray command(qint64 revision, QStringView id, QStringView secret) {
     }
     name.fill('\0');
     key.fill('\0');
+    return body;
+}
+
+QByteArray startCommand(qint64 revision, bool replace) {
+    return R"({"expected_revision":")" + QByteArray::number(revision) + R"(","replace_account":)" +
+           (replace ? "true}" : "false}");
+}
+
+QByteArray finishCommand(qint64 revision, QStringView address) {
+    auto text = address.trimmed().toUtf8();
+    QByteArray body;
+    if (text.size() <= kMaxAddress && text.contains('?')) {
+        body.reserve(6 * text.size() + 64);
+        body.append(R"({"expected_revision":")").append(QByteArray::number(revision));
+        body.append(R"(","address":")");
+        append(body, text);
+        body.append(R"("})");
+    }
+    text.fill('\0');
     return body;
 }
 

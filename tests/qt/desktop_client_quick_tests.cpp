@@ -234,6 +234,14 @@ class MilestoneScenario : public QObject {
             return read.deliver(test::setupSample(code == 1));
         if (code == 2)
             return read.deliver(test::blockedSetup());
+        if (code == 3) // The timer has started, and Twitch is configured.
+            return read.deliver(
+                test::reply(200, test::setupSample(true)
+                                     .body
+                                     .replace("\"services\", \"state\": \"open\"",
+                                              "\"services\", \"state\": \"not_available\"")
+                                     .replace("\"twitch\", \"configured\": false",
+                                              "\"twitch\", \"configured\": true")));
         return read.deliver(code == 503 ? test::unavailable() : test::reply(code, {}));
     }
     Q_INVOKABLE bool trialReply(bool numeric) {
@@ -418,7 +426,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1707/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1702/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -429,7 +437,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1707/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1702/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -603,7 +611,7 @@ class OrbitScenario final : public MilestoneScenario {
         }
         return sent;
     }
-    // #1698: the Twitch application. Reads and commands are answered as twitchReply says.
+    // #1698: the Twitch setup. Reads and commands are answered as twitchReply says.
     Q_INVOKABLE bool twitchPending() const { return shell->server.twitch.elementOpen(false); }
     Q_INVOKABLE bool twitchRead(const QString &answer) {
         return twitchPending() && shell->server.twitch.elementAnswer(test::twitchReply(answer));
@@ -634,6 +642,32 @@ class OrbitScenario final : public MilestoneScenario {
         }
         return sent;
     }
+    // #1702: every start and finish that was sent, as "start 7", "replace 8" or "finish 9". A
+    // finish counts only with exactly this address, which is never printed.
+    Q_INVOKABLE QStringList twitchLinks(const QString &pasted = test::kPasted) const {
+        QStringList sent;
+        const auto &peer = shell->server;
+        for (qsizetype i = 0; i < peer.twitchKinds.size(); ++i) {
+            const auto &body = peer.twitch.elementCalls[i];
+            const auto revision =
+                QJsonDocument::fromJson(body)["expected_revision"].toString().toLatin1();
+            const QString word = body == test::startBody(revision, false)  ? "start "
+                                 : body == test::startBody(revision, true) ? "replace "
+                                 : body == test::finishBody(revision, pasted.toLatin1())
+                                     ? "finish "
+                                     : "malformed ";
+            if (peer.twitchKinds[i] == TwitchRequest::Start ||
+                peer.twitchKinds[i] == TwitchRequest::Complete)
+                sent << word + revision;
+        }
+        return sent;
+    }
+    // How often the browser was to open exactly Twitch's address of the example; -1 with another.
+    Q_INVOKABLE int twitchOpened() const {
+        const auto &opened = shell->server.opened;
+        return opened.count(test::kAttempt) == opened.size() ? int(opened.size()) : -1;
+    }
+    Q_INVOKABLE void breakBrowser() { shell->server.browserWorks = false; }
     // Takes the window down, as the end of the program does, and names every one of these filled
     // inputs that kept its text.
     Q_INVOKABLE QStringList closeFilled(const QStringList &inputs) {

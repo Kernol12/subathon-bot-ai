@@ -82,8 +82,19 @@ never sends them twice by itself, and it names a result only for the revision it
 The four-minute rule is the one above. Both fields are wiped before the call into the model and
 whenever the form closes, and at the end of the program as above. The model overwrites its
 arguments as soon as the body is built, the body after the call and the server's raw answer after
-reading, since that can hold an attempt address, which is not kept. The state of the link, its
+reading, since that can hold Twitch's address of an attempt. The state of the link, its
 reason and the stored login (#1707) stand on the card only as long as the return address does: they
-go with the facts, the connection and the session. Copy takes only the return address, and not
-while an own entry runs. Not wiped are the copies named for the token above and
+go with the facts, the connection and the session. Copy beside the return address takes only that
+address, and not while an own command runs. Not wiped are the copies named for the token above and
 Qt's own JSON storage.
+
+Linking the channel (#1702): the same card starts an attempt, opens or copies Twitch's address of
+it, and takes the address that the browser shows after the approval. Each command is sent once and
+only on a press, and needs no recent sign-in. Another account replaces the linked one only after
+the owner agrees to it on the card. Both addresses are private. The model keeps Twitch's address in
+one member, outside of its properties, and overwrites it with every read, when the facts are too
+old, before every own command, on a loss, at the end of the session, on a change of the server and
+at its own end. Nothing opens or copies it by itself, and only a page of `id.twitch.tv` is accepted.
+The pasted address is masked and wiped as the two fields above. Not wiped are the copies named
+above, the short-lived ones in QML and JavaScript that Copy makes, the one handed to the browser,
+the browser with its history, and the clipboard. The server console stays the other way.
