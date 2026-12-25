@@ -166,14 +166,19 @@ class SetupTimeTests final : public QObject {
         r.row("rules", 1, "{}");
         REPLY(r.time(), unavailable);
         // A newest timer that is damaged, and a sound one that is not in force. Both replies are
-        // collected first, so that one run shows both.
+        // collected first, so that one run shows both. Each native listener needs its own process.
+        r.closeReader();
         std::string lines, replies;
         for (const auto *timer :
              {"{}", R"({"timer_ref":"main","initial_main_ms":9000,"maximum_main_ms":null,)"
                     R"("end_mode":"immediate","grace_duration_ms":1,"grace_reuse":"fresh",)"
                     R"("hard_end_utc_ms":null})"}) {
             TimeRig fresh;
-            fresh.open();
+            fresh.config = readFile(API_009A_SAMPLE);
+            TimeRig::writeOnce(fresh.file, fresh.config);
+            QVERIFY(fresh.boot(
+                true, {}, [&] { return fresh.diagnostics.contains("Twitch setup unavailable"); }));
+            QVERIFY(fresh.libraryOwner() && fresh.signIn());
             REPLY(fresh.time(), ok_reply(unsaved));
             fresh.row("timer", 1, timer);
             const auto reply = fresh.time();
