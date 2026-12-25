@@ -167,7 +167,7 @@ step below in every run.
    `gh workflow run ci.yml --ref main`. No start is needed when a full run on the
    current commit of `main` is already running or, except at 05:17, when the
    newest full run on that commit is green. If the scheduled run still appears later, let both
-   finish, because a cancelled full run counts like a red one.
+   finish.
 
 Verify before deciding. Read the logs and status files, run short probes in a
 scratch folder and quote the specification. A reported FAIL counts only when its
@@ -697,11 +697,6 @@ separate owner authorization.
   CI run, then the procedure starts again. After a merge with a local join, the
   tree of the merge commit must equal the joined tree; if it does not, stop
   merging and ask the advisor.
-- If the PR and `main` both changed `ci.yml`, with or without a local join,
-  start a manual full run directly after the merge, unless one on that commit
-  is already running. This adds no wait of its own. The rules below for red,
-  cancelled and timed-out full runs, for corrections and for ten merges still
-  apply.
 - For each local join, completed or failed, post a PR comment with H and its
   green run, M, the joined commit and tree, the files changed on both sides,
   the result and duration of each build and test group, and the time of the
@@ -709,26 +704,21 @@ separate owner authorization.
   second CI run, and mark a commit, tree, build or test that does not exist as
   not applicable or not run. The local join is the normal rule (owner decision
   HQ, 25 December 2026).
-- Before each merge and each new task pick, the coordinator reads the last
-  completed [full run on `main`](CI.md). Apply the setup exceptions above and
-  the [snapshot re-run rule](CI.md#ubuntu-package-preparation) first.
-  A red or cancelled full run stops new picks and all merges except the
-  correction and, if needed, its test. Work already started continues.
-  A timeout alone has the same effect and goes to the advisor. Find the cause
-  by halves: run the failed test on the middle merge since the last green full
-  run, then on the middle of the half that holds the cause, until one merge is
-  left. If the test does not fail every time, one pass proves nothing; ask the
-  advisor how to search. After
-  merging the correction, start a manual full run and require green before
-  the next merge.
-- Allow at most ten merges without a green full run (owner decision,
-  2026-12-23, "GW: A"). Count the merges that the commit of the last green full
-  run does not contain. After the tenth, the coordinator starts a manual run at
-  once, unless a full run on that commit is already running, and the next
-  merge, except the correction of a red full run and its test, waits until it
-  is green. The coordinator may start a manual run at any time.
-  The advisor starts a run in place of a scheduled one that is missing (step 6
-  of the [advisor loop](#advisor-loop)).
+- No merge and no new task pick waits for a [full run on `main`](CI.md), and a
+  red, cancelled or timed-out full run stops neither (owner decision,
+  25 December 2026). The coordinator reads each full run after it has ended. It
+  applies the setup exceptions above and the
+  [snapshot re-run rule](CI.md#ubuntu-package-preparation) first, then reports
+  a failure or timeout to the advisor with the job, the step and the error
+  lines. The correction starts at once as its own task and goes before other
+  new work. If the cause is not clear, find it by halves: run the failed test
+  on the middle merge since the last green full run, then on the middle of the
+  half that holds the cause, until one merge is left. If the test does not fail
+  every time, one pass proves nothing; ask the advisor how to search.
+- Full runs on `main` start only at the fixed times in [CI.md](CI.md) (owner
+  decision, 25 December 2026). The one exception is a run that the advisor
+  starts in place of a scheduled one that is missing (step 6 of the
+  [advisor loop](#advisor-loop)).
 - If the latest PR run prints `moved_tests_local_run=yes` or the line is
   missing, run [all ten groups](CI.md#rules) locally on the joined state, or on
   the head that will merge if `main` did not move or was taken in. Run one
