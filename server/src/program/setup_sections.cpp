@@ -37,7 +37,7 @@ std::optional<SavedTimer> read_saved_timer(const SqliteWorkSession &session,
     const auto revision = checked.front()[0].toLongLong();
     if (revision == 0)
         return {};
-    session.preflight_result(1, checked.front()[1].toLongLong());
+    session.preflight_result(1, 8 + checked.front()[1].toLongLong());
     const auto rows = session.execute({"SELECT CAST(document AS BLOB)" + newest, {id}});
     return SavedTimer{revision, rows.front().front().toByteArray()};
 }
