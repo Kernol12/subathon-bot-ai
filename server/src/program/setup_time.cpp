@@ -55,6 +55,12 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
                 const auto *file = ports_.configuration();
                 if (!saved || !file)
                     return milestone::Access::unavailable;
+                // The newest saved timer must be the one in force. Applied again it then gives the
+                // same bytes, and without a saved timer the settings themselves come back.
+                const auto applied = apply_saved_timer(*file, saved->document);
+                const auto *same = std::get_if<ServerFileConfiguration>(&applied);
+                if (!same || same->file_document != file->file_document)
+                    return milestone::Access::unavailable;
                 const bool started = SqliteApplicationBundleStore(session).read_state().has_value();
                 op->body = encode(file->timer, saved->revision, !started);
                 return milestone::Access::permit;
