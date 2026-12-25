@@ -128,6 +128,8 @@ void ElementsSetupModel::dismiss() {
     emit changed();
 }
 
+void ElementsSetupModel::confirm(QString) {}
+
 void ElementsSetupModel::save(QString token) {
     const bool wanted = open_ && ready();
     auto body = wanted ? elements_setup::command(revision_, token) : QByteArray();

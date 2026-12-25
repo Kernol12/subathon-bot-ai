@@ -40,6 +40,9 @@ class ElementsSetupModel final : public QObject {
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     // The form is open. It closes by itself when the state it was opened for is gone.
     Q_PROPERTY(bool open READ open NOTIFY changed)
+    // The question for the password is open, and what became of the last one.
+    Q_PROPERTY(bool confirming READ confirming NOTIFY changed)
+    Q_PROPERTY(QString confirmId READ confirmId NOTIFY changed)
 
   public:
     using Time = std::chrono::milliseconds;
@@ -53,12 +56,15 @@ class ElementsSetupModel final : public QObject {
     bool enterable() const { return known() && state_->enterable(); }
     bool ready() const { return enterable() && !busy_; }
     bool open() const { return open_; }
+    bool confirming() const { return false; }
+    QString confirmId() const { return {}; }
 
     // Opens the form, or says that the sign-in is too old for it.
     Q_INVOKABLE void enter();
     // Cancel, and leaving the page: closes the form and drops what is settled, but not while a
     // command runs. Its result waits for the next visit.
     Q_INVOKABLE void dismiss();
+    Q_INVOKABLE void confirm(QString password);
     // Sends the token of the open form once, or says that it cannot be used.
     Q_INVOKABLE void save(QString token);
 

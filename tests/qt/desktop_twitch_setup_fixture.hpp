@@ -2,6 +2,7 @@
 #pragma once
 
 #include "desktop_elements_fixture.hpp"
+#include "desktop_sign_out_fixture.hpp"
 #include "subathon/desktop/twitch_setup_model.hpp"
 
 #include <algorithm>
@@ -120,24 +121,29 @@ struct TwitchRig : TimerRig, TwitchPeer {
     QString own;         // Twitch's address in it
     QString pasted = kPasted;
     QList<TransportResult> offer;
+    SignOutPeer leaving;
 
     TwitchRig() : TimerRig(negotiatedWith({"api.login.v1", kTwitch})) {
+        sessionTime = [this] { return poll.now(); };
         model.bind(connection, login, *this, this);
     }
 
     // The card in short: the state, the button ("on", or "off" while it waits) or "form", then
-    // the messages. "paste" and "ask" are the other two editors, with their button.
+    // the messages. "paste" and "ask" are the other two editors, with their button, and
+    // "question" is the one for the password, which also has a message of its own.
     QString at() const {
         if (!model.offered())
             return "absent";
         QStringList parts{model.stateId()};
         if (model.open())
             parts << "form";
+        else if (model.confirming())
+            parts << "question" << (model.ready() ? "on" : "off");
         else if (model.pasting() || model.asking())
             parts << (model.pasting() ? "paste" : "ask") << (model.ready() ? "on" : "off");
         else if (model.enterable())
             parts << (model.ready() ? "on" : "off");
-        parts << model.messageIds();
+        parts << model.messageIds() << model.confirmId();
         parts.removeAll("");
         return parts.join(' ').remove("twitch.").remove("elements.").remove("overlay.");
     }
@@ -176,6 +182,23 @@ struct TwitchRig : TimerRig, TwitchPeer {
         model.save(id, secret);
         return twitch.elementPosts() == due && (!sends || twitch.elementCalls.last() == body);
     }
+    // Answers the question for the password, as in loginAnswer, or with one that cannot be sent
+    // ("empty" or "long"). True when it was sent once, or not at all with those and with `idle`.
+    bool password(const QString &answer, bool idle) {
+        const bool empty = answer == u"empty", tooLong = answer == u"long";
+        const int due = logins(server) + !(empty || tooLong || idle);
+        server.loginReplies = {loginAnswer(answer)};
+        if (answer == u"accepted" && !idle)
+            twitch.elementBearer = bearerAgain();
+        model.confirm(QString(empty ? 0 : tooLong ? 1025 : 8, 'p'));
+        return logins(server) == due;
+    }
+    // The same password was entered on another card.
+    bool renew() {
+        server.loginReplies = {loginAgain()};
+        twitch.elementBearer = bearerAgain();
+        return login.renew(QString(8, 'p')) == LoginModel::Renewal::Renewed;
+    }
     // Presses one action at the link. True when it did exactly this once, or with `idle` nothing.
     bool press(const QString &action, bool idle) {
         const int sent = twitch.elementPosts() + (action != u"open" && !idle);
@@ -197,7 +220,9 @@ struct TwitchRig : TimerRig, TwitchPeer {
     // One step: "+999" milliseconds, "= " what the card says, "@ " what it says about the link and
     // "@" for nothing, "# " and "#" the same for the attempt, "> " the answer to the command,
     // "late " the answer to the last request that was cancelled, one of the words below, or else
-    // the answer to the next read. "no " before start, finish, replace or open: it does nothing.
+    // the answer to the next read. "password" alone is accepted, "password 403" is not; "no
+    // password" sends nothing. "log-out" is the owner's, "sign-out" a 401. "no " before start,
+    // finish, replace or open: it does nothing.
     bool step(const QString &text) {
         const auto rest = text.section(' ', 1);
         const auto act = [](auto &&action) { return action(), true; };
@@ -220,6 +245,8 @@ struct TwitchRig : TimerRig, TwitchPeer {
         if (const auto action = idle ? rest : text;
             QStringList{"start", "finish", "replace", "open"}.contains(action))
             return press(action, idle);
+        if ((idle ? rest : text).startsWith("password"))
+            return password(idle || rest.isEmpty() ? "accepted" : rest, idle);
         const std::pair<const char *, std::function<bool()>> words[]{
             {"idle", [&] { return !twitch.elementPending; }},
             {"reading", [&] { return twitch.elementOpen(false); }},
@@ -238,6 +265,13 @@ struct TwitchRig : TimerRig, TwitchPeer {
              }},
             {"withdrawn",
              [&] { return server.replies = {negotiatedWith({"api.login.v1"})}, step("loss"); }},
+            {"renew", [&] { return renew(); }},
+            {"log-out",
+             [&] {
+                 login.bindSignOut(leaving);
+                 login.signOut();
+                 return leaving.answerSignOut(leaving.signOutReply(200));
+             }},
             {"sign-out", [&] { return act([&] { login.invalidateSession(); }); }},
             {"sign-in", [&] { return act([&] { signIn(); }); }},
             {"detach", [&] { return act([&] { model.detach(); }); }},

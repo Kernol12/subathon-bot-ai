@@ -205,6 +205,8 @@ void TwitchSetupModel::dismiss() {
     emit changed();
 }
 
+void TwitchSetupModel::confirm(QString) {}
+
 void TwitchSetupModel::save(QString id, QString secret) {
     const bool wanted = open() && ready();
     auto body = wanted ? twitch_setup::command(form_->revision, id, secret) : QByteArray();

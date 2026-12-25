@@ -6,6 +6,8 @@
 
 #include <QRegularExpression>
 
+#include <algorithm>
+
 namespace subathon::desktop::test {
 
 inline HttpReply timerCapabilities(const QString &id = QStringLiteral("api.timer-lifecycle.v1")) {
@@ -15,6 +17,27 @@ inline HttpReply timerCapabilities(const QString &id = QStringLiteral("api.timer
 inline QByteArray timerAuthorization() {
     const auto login = QJsonDocument::fromJson(loginSuccess().body).object();
     return "Bearer " + login.value("session_token").toString().toLatin1();
+}
+
+// #1723: the answer to a second sign-in, whose token has other digits, and the bearer after it.
+inline HttpReply loginAgain(char digit = '1') {
+    auto answer = loginSuccess();
+    answer.body.replace(QByteArray(64, '0'), QByteArray(64, digit));
+    return answer;
+}
+inline QByteArray bearerAgain(char digit = '1') { return "Bearer " + QByteArray(64, digit); }
+// "403", "503", "400", "unusable", "lost" or "accepted".
+inline TransportResult loginAnswer(const QString &text) {
+    if (text == u"lost")
+        return TransportFailure{};
+    return text == u"403"        ? loginRefused()
+           : text == u"503"      ? reply(503, compactExample("failure-unavailable.json"))
+           : text == u"400"      ? reply(400, compactExample("failure-invalid-json.json"))
+           : text == u"unusable" ? reply(200, "{}")
+                                 : loginAgain();
+}
+inline int logins(const FakeServer &server) {
+    return int(std::ranges::count(server.calls, "/api/v1/login", &FakeServer::Call::path));
 }
 
 inline HttpReply ready() { return reply(200, example("timer-lifecycle-state-ready.json")); }
@@ -111,7 +134,9 @@ struct TimerRig {
     FakeClock wake;
     TimerPeer wire;
     ConnectionModel connection{server, {}, default_retry_policy(), reconnect};
-    LoginModel login{connection, server};
+    FakeClock session; // wakes the login; its time can be the one of a card
+    std::function<std::chrono::milliseconds()> sessionTime = [this] { return session.now(); };
+    LoginModel login{connection, server, session, [this] { return sessionTime(); }};
     TimerViewModel timer{connection, login, wire, wake, [this] { return wake.now(); }};
 
     explicit TimerRig(HttpReply capabilities = timerCapabilities()) {

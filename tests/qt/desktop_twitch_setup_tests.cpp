@@ -108,6 +108,11 @@ QString atLink(QString steps, bool finish = false) {
         steps.replace(word, meaning);
     return steps;
 }
+// ASKED: the button was pressed four minutes after the sign-in.
+QString asked(QString steps) {
+    return steps.replace("ASKED", "none 7, +120000, none 7, +120000, none 7, enter, = none "
+                                  "question on");
+}
 HttpReply attempted(const QString &address) {
     auto body = QJsonDocument::fromJson(twitchSetup("ready 7")).object();
     body["attempt"] = QJsonObject{{"state", "waiting"}, {"address", address}};
@@ -124,11 +129,12 @@ void capture(QtMsgType, const QMessageLogContext &, const QString &message) {
 class DesktopTwitchSetupTests : public QObject {
     Q_OBJECT
 
-    // Plays this row after `before`.
-    void play(const QString &before = {}) {
+    // Plays this row after `before`, and then what comes `after`.
+    void play(const QString &before = {}, const QString &after = {}) {
         TwitchRig r;
         r.signIn();
-        QCOMPARE(r.play(before + cell("steps")), cell("seen"));
+        QCOMPARE(r.play(asked(before + cell("steps"))), cell("seen"));
+        QVERIFY(after.isEmpty() || !r.play(after.sliced(2)).startsWith("failed"));
         QCOMPARE(r.twitch.elementPosts(), cell("sent").toInt());
     }
     // The same about linking; a row with SEND or KIND is played with both commands.
@@ -276,12 +282,13 @@ class DesktopTwitchSetupTests : public QObject {
         QVERIFY(QJsonDocument::fromJson(text) ==
                 QJsonDocument::fromJson(example("twitch-application-request.json")));
     }
-    // From four minutes after the sign-in on no form opens. One that is open can still be sent.
+    // From four minutes after the sign-in on the button asks for the password first. A form that is
+    // open can still be sent.
     void M3_fourMinutes_data() {
         table(R"(
             none 7, +120000, none 7, +119999, none 7, enter, = none form, none 7, save | none off running | 1
-            none 7, +120000, none 7, +120000, none 7, enter, save | none on again | 0
-            none 7, +120000, loss, none 7, +120000, none 7, enter, save | none on again | 0
+            none 7, +120000, none 7, +120000, none 7, enter, save | none question on | 0
+            none 7, +120000, loss, none 7, +120000, none 7, enter, save | none question on | 0
             none 7, +120000, sign-out, sign-in, none 7, +120000, none 7, enter, = none form, none 7, save | none off running | 1)");
     }
     void M3_fourMinutes() { play(); }
@@ -350,7 +357,7 @@ class DesktopTwitchSetupTests : public QObject {
             403 not_authorized, reading | denied refused | 1
             403 not_authorized, reading, ready 7; 403 not_authorized 1+1, reading, ready 7 | ready on refused | 1
             403 not_authorized 1,1, reading, ready 7; 403 not_authorized 0, reading, ready 7 | ready on refused | 1
-            403 not_authorized 1, reading, = ready off running, ready 7 | ready on refused again | 1
+            403 not_authorized 1, reading, = ready off running, ready 7 | ready question on refused | 1
             409 conflict 1, reading, ready 7; 409 conflict, reading, ready 9 application done | ready on conflict | 1
             409 conflict, reading, checking 8 application running | checking running conflict | 1)");
     }
@@ -360,7 +367,7 @@ class DesktopTwitchSetupTests : public QObject {
     void M5_unseen_data() {
         table(R"(
             accepted 8, reading, leave, = ready off running, checking 8 application running, leave, ready 8 application done, = ready on checked, leave | ready on | 1
-            403 not_authorized 1, reading, leave, = ready off running, checking 8 application running, leave, ready 9, = ready on refused again, leave | ready on | 1
+            403 not_authorized 1, reading, leave, = ready off running, checking 8 application running, leave, ready 9, = ready question on refused, leave | ready on | 1
             409 conflict, reading, leave, = ready off running, checking 8 application running, leave, ready 9, = ready on conflict, leave | ready on | 1)");
     }
     void M5_unseen() { play("ready 7, send, > "); }
@@ -486,7 +493,8 @@ class DesktopTwitchSetupTests : public QObject {
             for (int i = 0; i < meta->propertyCount(); ++i)
                 text += QJsonDocument::fromVariant(QVariantList{meta->property(i).read(&r.model)})
                             .toJson();
-            for (const auto &trace : {r.id, r.secret, QStringLiteral("id.twitch.tv")})
+            for (const auto &trace :
+                 {r.id, r.secret, QStringLiteral("id.twitch.tv"), QString(8, 'p')})
                 traces += text.contains(trace);
             ++looks;
         });
@@ -498,6 +506,8 @@ class DesktopTwitchSetupTests : public QObject {
             r.model.save(r.id, r.secret.repeated(7));
             QVERIFY(r.model.open());
             QVERIFY(!r.play("save, > " + answer + ", none 7").startsWith("failed"));
+            QCOMPARE(r.model.confirming(), answer.startsWith("403"));
+            QVERIFY(!r.model.confirming() || r.play("password, none 7") == u"none form");
         }
         QVERIFY(looks > 20 && traces == 0);
         const auto body = twitchBody("7", r.id.toLatin1(), r.secret.toLatin1());
@@ -538,7 +548,7 @@ class DesktopTwitchSetupTests : public QObject {
             ready 7 start running with link_again application_changed example_login, +1000, reading, +2000, = ready off running, SHOWN, +1, @ | unavailable | 0
             LINK, send, SHOWN, +5000, = ready off running, SHOWN, > accepted 8, reading, +5000, = ready off running, SHOWN, ready 8 application done, @ twitch.unlinked | ready on checked | 1
             LINK, send, SHOWN, > 403, reading, @, = denied refused, ready 7 with linked - -, @ provider.linked | ready on refused | 1
-            LINK, send, > 403 not_authorized 1, reading, = ready off running, SHOWN, ready 7 with linked - -, @ provider.linked | ready on refused again | 1
+            LINK, send, > 403 not_authorized 1, reading, = ready off running, SHOWN, ready 7 with linked - -, @ provider.linked | ready question on refused | 1
             LINK, SHOWN, missing, @ | callback_missing | 0
             LINK, SHOWN, 403, @ | denied | 0
             LINK, SHOWN, 503, @ | unavailable | 0
@@ -896,6 +906,60 @@ class DesktopTwitchSetupTests : public QObject {
         QCOMPARE(r.twitch.elementCalls.join().count("id.twitch.tv"), 0);
         QCOMPARE(r.twitch.elementCalls.join().count(address), 4);
     }
+
+    // #1723. V1 to V5 are K1 to K5 of the StreamElements token for this card, whose form opens with
+    // the read after the password.
+    void V1_V5_way_data() {
+        table(R"(
+            ASKED, save, password, = , reading, none 7, = none form, save | none off running | 1
+            none 7, send, > 403 not_authorized 1, none 7, = none question on refused, save, password, = , reading, none 7, = none form, none 7, save | none off running | 2)");
+    }
+    void V1_V5_way() { play(); }
+    void V2_outcomes_data() {
+        table(R"(
+            password 403 | none question on confirm.refused | 0
+            password 503 | none question on confirm.unavailable | 0
+            password lost | none question on confirm.lost | 0
+            password empty | none question on confirm.refused | 0
+            password long, = none question on confirm.refused, password unusable | none question on confirm.lost | 0)");
+    }
+    void V2_outcomes() {
+        play("ASKED, ", ", password, none 7, = none form, leave, enter, = none form");
+    }
+    void V3_closes_data() {
+        table(R"(
+            leave | none on | 0
+            loss | unavailable | 0
+            log-out; 401; detach | absent | 0
+            unreadable 7 | unreadable | 0
+            renew, = , reading, none 7 | none on | 0)");
+    }
+    void V3_closes() { play("ASKED, ", ", no password"); }
+    void V4_stays_data() {
+        table(R"(
+            ASKED | ready question on | 1
+            ASKED, +3001, = unavailable question off, no password | ready question on | 1)");
+    }
+    void V4_stays() {
+        TwitchRig r;
+        r.signIn();
+        QVERIFY(!r.play(asked(cell("steps"))).startsWith("failed"));
+        QVERIFY(r.read(edited("ready 8", "timer.", "other.")));
+        QCOMPARE(r.at(), cell("seen"));
+        QCOMPARE(r.play("ready 9, = ready question on, password, ready 9, save"),
+                 "ready off running");
+        QCOMPARE(r.twitch.elementPosts(), cell("sent").toInt());
+    }
+    // V6: with the session its attempt has ended. V7: one editor at a time. V8: a start that is on
+    // its way stays.
+    void V6_V8_data() {
+        table(R"(
+            OWN, USABLE, +1000, reading, renew, GONE, = , reading, late ready 7 try own, GONE, ready 7 try other, # other linkable | ready on | 0
+            OWN, paste, renew, GONE, = paste off, reading, ready 7 try other | ready on conflict | 0
+            OWN, +120000, OWN, +120000, OWN, paste, enter, = ready paste on, leave, enter, = ready question on, paste, no start, no replace, no finish | ready question on | 0
+            ready 7, start, renew, = ready off running, > accepted 8, reading, ready 8 start done try own, USABLE | ready on | 1)");
+    }
+    void V6_V8() { playLink(); }
 };
 
 QTEST_GUILESS_MAIN(DesktopTwitchSetupTests)

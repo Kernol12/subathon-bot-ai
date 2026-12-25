@@ -101,7 +101,8 @@ class LoginFixture : public QObject {
         desktop_ = std::make_unique<DesktopApplication>(server_, clock_);
         connection_ =
             std::make_unique<ConnectionModel>(server_, QStringList{}, RetryPolicy{2s, 2}, clock_);
-        login_ = std::make_unique<LoginModel>(*connection_, server_);
+        login_ = std::make_unique<LoginModel>(*connection_, server_, session_,
+                                              [this] { return session_.now(); });
         setup_ = std::make_unique<OwnerSetupModel>(*connection_, server_);
         if (scenario != u"connecting")
             connection_->start();
@@ -117,7 +118,7 @@ class LoginFixture : public QObject {
 
   private:
     test::FakeServer server_;
-    test::FakeClock clock_;
+    test::FakeClock clock_, session_;
     std::unique_ptr<DesktopApplication> desktop_;
     std::unique_ptr<ConnectionModel> connection_;
     std::unique_ptr<LoginModel> login_;
@@ -426,7 +427,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1702/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1723/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -437,7 +438,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1702/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1723/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");

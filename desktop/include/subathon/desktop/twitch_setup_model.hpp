@@ -85,6 +85,9 @@ class TwitchSetupModel final : public QObject {
     // The other two editors: the form for the pasted address, and the question about the account.
     Q_PROPERTY(bool pasting READ pasting NOTIFY changed)
     Q_PROPERTY(bool asking READ asking NOTIFY changed)
+    // The question for the password is open, and what became of the last one.
+    Q_PROPERTY(bool confirming READ confirming NOTIFY changed)
+    Q_PROPERTY(QString confirmId READ confirmId NOTIFY changed)
 
   public:
     using Time = std::chrono::milliseconds;
@@ -112,12 +115,15 @@ class TwitchSetupModel final : public QObject {
     bool linkable() const { return known() && state_->application == u"ready" && !form_; }
     bool pasting() const { return form_ && editor_ == Editor::Paste; }
     bool asking() const { return form_ && editor_ == Editor::Question; }
+    bool confirming() const { return false; }
+    QString confirmId() const { return {}; }
 
     // Opens the form, or says that the sign-in is too old for it.
     Q_INVOKABLE void enter();
     // Cancel, and leaving the page: closes the open editor and drops what is settled, but not while
     // a command runs. Its result waits for the next visit.
     Q_INVOKABLE void dismiss();
+    Q_INVOKABLE void confirm(QString password);
     // Sends the ID and the secret of the open form once, or says that they cannot be used.
     Q_INVOKABLE void save(QString id, QString secret);
     // Starts an attempt at the link. An account that is linked already stays.

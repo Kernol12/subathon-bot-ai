@@ -38,6 +38,7 @@ struct DesktopApplication::Models {
     std::unique_ptr<QtHttpTransport> http;
     std::unique_ptr<ConnectionModel> connection;
     std::unique_ptr<SignOutTransport> signOutHttp; // outlives login
+    QTimerClock loginWake;
     std::unique_ptr<LoginModel> login;
     std::unique_ptr<GuidedSetupTransport> guidedHttp;
     QTimerClock guidedWake;
@@ -163,7 +164,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
     }
     models_->connection = std::make_unique<ConnectionModel>(*transport, QStringList{},
                                                             retryPolicy(), *models_->clock);
-    models_->login = std::make_unique<LoginModel>(*connection(), *transport);
+    models_->login =
+        std::make_unique<LoginModel>(*connection(), *transport, models_->loginWake, monotonicNow);
     if (signOut)
         login()->bindSignOut(*signOut);
     models_->setup = std::make_unique<OwnerSetupModel>(*connection(), *transport);

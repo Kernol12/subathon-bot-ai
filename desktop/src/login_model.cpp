@@ -102,8 +102,10 @@ QByteArray SessionToken::authorizationValue() const {
     return token_.isEmpty() ? QByteArray{} : "Bearer " + token_;
 }
 
-LoginModel::LoginModel(ConnectionModel &connection, NegotiateTransport &transport, QObject *parent)
-    : QObject(parent), connection_(connection), transport_(transport) {
+LoginModel::LoginModel(ConnectionModel &connection, NegotiateTransport &transport, Clock &wake,
+                       std::function<Time()> now, QObject *parent)
+    : QObject(parent), connection_(connection), transport_(transport), wake_(wake),
+      now_(std::move(now)) {
     connect(&connection_, &ConnectionModel::stateChanged, this, [this](ConnectionState state) {
         if (state == ConnectionState::Connected && signOut_ == SignOut::Offline)
             signOut_ = SignOut::None;
@@ -243,6 +245,10 @@ void LoginModel::signIn(const QString &username, QString password) {
         emit changed();
     }
 }
+
+bool LoginModel::fresh() const { return true; }
+
+LoginModel::Renewal LoginModel::renew(QString) { return Renewal::NotSent; }
 
 void LoginModel::signInWithTwitch() {
     twitchUnavailable_ = true;

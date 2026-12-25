@@ -45,8 +45,13 @@ class LoginModel final : public QObject {
     enum class State { SignedOut, SignedIn, Refused, Unavailable, Failed };
     Q_ENUM(State)
 
-    LoginModel(ConnectionModel &connection, NegotiateTransport &transport,
-               QObject *parent = nullptr);
+    // What became of a password that was entered while signed in.
+    enum class Renewal { Renewed, Refused, Unavailable, Failed, NotSent };
+    Q_ENUM(Renewal)
+    using Time = std::chrono::milliseconds;
+
+    LoginModel(ConnectionModel &connection, NegotiateTransport &transport, Clock &wake,
+               std::function<Time()> now, QObject *parent = nullptr);
     ~LoginModel() override;
 
     State state() const;
@@ -63,6 +68,9 @@ class LoginModel final : public QObject {
     // Native protected requests only, on a 401 for the current session.
     void invalidateSession();
 
+    bool fresh() const;
+    Renewal renew(QString password);
+
     Q_INVOKABLE void signIn(const QString &username, QString password);
     Q_INVOKABLE void signInWithTwitch();
     // The session ends here once the server has ended it. Until then the token stays, and a
@@ -71,6 +79,7 @@ class LoginModel final : public QObject {
 
   signals:
     void changed();
+    void renewed();
 
   private:
     // Done outlasts the session until the next attempt to sign in.
@@ -80,6 +89,8 @@ class LoginModel final : public QObject {
 
     ConnectionModel &connection_;
     NegotiateTransport &transport_;
+    Clock &wake_;
+    std::function<Time()> now_;
     SessionToken token_;
     State state_ = State::SignedOut;
     SignOutTransport *signOutTransport_ = nullptr;

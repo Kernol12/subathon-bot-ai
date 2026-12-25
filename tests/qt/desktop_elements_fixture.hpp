@@ -35,10 +35,11 @@ struct ElementsPeer : ElementsSetupTransport {
     QList<QByteArray> elementCalls; // the bodies; a read has none
     Completion elementPending, elementLate;
     bool elementValid = true;
+    QByteArray elementBearer = timerAuthorization(); // of the next request
 
     void requestElements(const QByteArray &authorization, const QByteArray &body,
                          Completion completion) override {
-        elementValid &= !elementPending && authorization == timerAuthorization();
+        elementValid &= !elementPending && authorization == elementBearer;
         // A copy of its own, so that the model cannot wipe what the test looks at.
         elementCalls.append(QByteArray(body.constData(), body.size()));
         elementPending = std::move(completion);
@@ -66,20 +67,23 @@ struct ElementsRig : TimerRig, ElementsPeer {
 
     explicit ElementsRig(const QString &capability = kElements)
         : TimerRig(negotiatedWith({"api.login.v1", capability})) {
+        sessionTime = [this] { return poll.now(); };
         model.bind(connection, login, *this);
     }
 
     // The card in short: the state, the button ("on", or "off" while it waits) or "form", then
-    // the messages.
+    // the messages. "question" is the one for the password, with its button and its own message.
     QString at() const {
         if (!model.offered())
             return "absent";
         QStringList parts{model.stateId()};
         if (model.open())
             parts << "form";
+        else if (model.confirming())
+            parts << "question" << (model.ready() ? "on" : "off");
         else if (model.enterable())
             parts << (model.ready() ? "on" : "off");
-        parts << model.messageIds();
+        parts << model.messageIds() << model.confirmId();
         parts.removeAll("");
         return parts.join(' ').remove("elements.").remove("overlay.");
     }
@@ -93,6 +97,31 @@ struct ElementsRig : TimerRig, ElementsPeer {
     bool first(const QString &spec) {
         signIn();
         return read(spec);
+    }
+    // Presses the button four minutes after the sign-in, and says where the card is then.
+    QString ask(const QString &spec = "none 7") {
+        bool current = first(spec);
+        for (int i = 0; i < 2; ++i) {
+            poll.advance(std::chrono::minutes(2));
+            current = current && read(spec);
+        }
+        model.enter();
+        return current ? at() : "failed";
+    }
+    // Answers the question with `typed`, and the server says `answer`. True when it was asked once.
+    bool password(const QString &answer = "accepted", const QString &typed = QString(8, 'p')) {
+        const int before = logins(server);
+        server.loginReplies = {loginAnswer(answer)};
+        if (answer == u"accepted")
+            elementBearer = bearerAgain();
+        model.confirm(typed);
+        return logins(server) == before + 1;
+    }
+    // The same password was entered on another card.
+    bool renew() {
+        server.loginReplies = {loginAgain()};
+        elementBearer = bearerAgain();
+        return login.renew(QString(8, 'p')) == LoginModel::Renewal::Renewed;
     }
     // Signed in with this state, and one token on its way.
     bool sent(const QString &spec = "none 7", const QString &token = QString(40, 'x')) {

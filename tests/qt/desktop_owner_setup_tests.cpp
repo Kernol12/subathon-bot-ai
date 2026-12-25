@@ -36,9 +36,9 @@ QStringList shownCodes() {
 
 struct Session {
     FakeServer server;
-    FakeClock clock;
+    FakeClock clock, wake;
     ConnectionModel connection{server, {}, {2s, 15}, clock};
-    LoginModel login{connection, server};
+    LoginModel login{connection, server, wake, [this] { return wake.now(); }};
     OwnerSetupModel setup{connection, server};
 
     void start(TransportResult result,
