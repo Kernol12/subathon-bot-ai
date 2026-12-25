@@ -542,7 +542,7 @@ if(TARGET subathon_timer_command_authority AND TARGET subathon_contribution_revi
     target_link_libraries(subathon_server_file_configuration PUBLIC
         subathon_timer_command_authority subathon_contribution_review
         subathon_sqlite_retained_context subathon_rule_definition subathon_exact_numeric
-        PRIVATE subathon_server_file_json)
+        PRIVATE subathon_server_file_json subathon_rule_selection)
     subathon_target_options(subathon_server_file_configuration)
 endif()
 
