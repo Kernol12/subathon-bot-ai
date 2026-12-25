@@ -41,9 +41,10 @@ void Program::await_entry() {
 }
 
 std::optional<detail::LiveConfig> Program::live_config(const std::string &ref) const {
-    if (!bound_ || !file_ || ref != file_->configuration_ref)
+    const auto *file = configuration();
+    if (!bound_ || !file || ref != file->configuration_ref)
         return {};
-    return detail::LiveConfig{ref, file_->timer.config};
+    return detail::LiveConfig{ref, file->timer.config};
 }
 
 // #1468 (EQ A): the provider gate (timer_ports.hpp). Defined with the program, which opens it.

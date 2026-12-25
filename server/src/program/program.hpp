@@ -78,6 +78,8 @@ class Program final {
     using Activate = std::function<void(const Bound &, std::function<void(bool)> proceed)>;
     void start(QStringList arguments, StorageLimits writer_limits, Activate activate,
                std::function<void(Startup)> done);
+    // The settings in force now, on Qt. Ask at the moment of use and keep no reference beyond that
+    // turn of the loop (#1716).
     const ServerFileConfiguration *configuration() const;
     std::optional<detail::LiveUnavailable> unavailable() const;
     // Setup status only, on Qt. A fresh sample without a live clock journal entry.
@@ -95,7 +97,7 @@ class Program final {
 
   private:
     friend class TimerPorts; // #1468: the timer family's ports run on this program
-    friend class Intake; // #1469: borrows this program's writer and live clock on Qt
+    friend class Intake;     // #1469: borrows this program's writer and live clock on Qt
     void open_store(bool verifying);
     void migrated(MigrationResult result, bool verifying);
     void bind(bool fresh);

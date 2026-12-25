@@ -114,15 +114,14 @@ void TimerPorts::read_overlay(Program &program, std::function<void(tl::StateRead
 void TimerPorts::start(ApplicationOperationKey operation,
                        std::function<void(tl::StartResult)> done) {
     Program *p = &program_;
-    const ServerFileConfiguration *file = p->configuration();
-    if (!p->clock_ || !file)
+    if (!p->clock_ || !p->configuration())
         return done(LiveUnavailable::stopped);
     auto issued = p->clock_->issue_start();
     if (const auto *off = std::get_if<LiveUnavailable>(&issued))
         return done(*off);
     auto outcome = std::make_shared<std::optional<tl::StartResult>>();
     const auto admitted = p->enqueue(
-        [file, observation = std::get<detail::LiveStartObservation>(std::move(issued)),
+        [p, observation = std::get<detail::LiveStartObservation>(std::move(issued)),
          command = TimerStartCommand{std::move(operation), session_}, clock = &session_clock_,
          outcome](SqliteWorkContext context) -> QVariant {
             auto session = context.begin();
@@ -131,6 +130,7 @@ void TimerPorts::start(ApplicationOperationKey operation,
                 *outcome = std::move(result);
                 return {};
             };
+            const auto *file = p->configuration(); // the settings of this turn (#1716)
             MemoryStartSource source(*file, observation);
             ProgramTimerPermission permission(session, command.session, *clock);
             TimerCommandPorts ports{*clock, permission, source};

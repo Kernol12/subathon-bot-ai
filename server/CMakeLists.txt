@@ -966,7 +966,8 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         src/program/overlay_links.cpp)
     target_sources(subathon_server_host PRIVATE src/program/setup_status.cpp src/program/setup_trial.cpp
         src/program/provider_status.cpp src/program/twitch_setup.cpp
-        src/program/streamelements_setup.cpp src/program/review_routes.cpp)
+        src/program/streamelements_setup.cpp src/program/review_routes.cpp
+        src/program/setup_time.cpp)
     target_include_directories(subathon_server_host PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/account-capture-producer-private")
     target_link_libraries(subathon_server_host PUBLIC subathon_server_program
