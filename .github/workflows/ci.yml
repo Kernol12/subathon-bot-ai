@@ -2595,6 +2595,7 @@ jobs:
             -DSUBATHON_BUILD_API_1330_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_290_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_1678_HOST_TESTS=ON \
+            -DSUBATHON_BUILD_API_1729_HOST_TESTS=ON \
             -DSUBATHON_BUILD_API_013_LOGOUT_HOST_TESTS=ON \
             -DSUBATHON_BUILD_STORAGE_021_STAGE1=ON \
             -DSUBATHON_BUILD_STORAGE_047_STAGE1=ON \
@@ -2952,6 +2953,17 @@ jobs:
           count="$(run_setup_time -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 20 || { echo "Expected 20 time settings tests, found $count"; exit 1; }
           run_setup_time --no-tests=error --output-on-failure
+      - name: Run owner setup rules (#1729)
+        run: |
+          ctest_command="$(cat "$RUNNER_TEMP/bounded-http-foundation/receipts/native/ctest-command.txt")"
+          run_setup_rules() {
+            env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
+              LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
+              "$ctest_command" --preset api-host-native-debug -L '^api-1729-host$' "$@"
+          }
+          count="$(run_setup_rules -N | sed -n 's/^Total Tests: //p')"
+          test "$count" = 14 || { echo "Expected 14 setup rules tests, found $count"; exit 1; }
+          run_setup_rules --no-tests=error --output-on-failure
       - name: Run owner setup trial (#1527)
         if: github.event_name != 'pull_request'
         run: |

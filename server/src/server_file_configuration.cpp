@@ -3,6 +3,7 @@
 // the production TimerStartSource. Contract: server_file_configuration.hpp.
 #include <subathon/server/server_file_configuration.hpp>
 
+#include "json_text.hpp"
 #include "server_file_json.hpp"
 
 #include <QCryptographicHash>
@@ -877,7 +878,128 @@ validate_rules(const std::string &reference, const Decoder::Rules &rules) {
     }
 }
 
+// The rules reply (http-api-setup-rules-v1.md §2). It writes the values of a validated file, so
+// every enum value is in its table and every action is a fixed delta.
+template <class Enum, std::size_t N>
+std::string spelled(Enum value, const std::array<Spelling<Enum>, N> &table) {
+    return quote(std::ranges::find(table, value, &Spelling<Enum>::value)->text);
+}
+std::string number(auto value) { return quote(std::to_string(value)); }
+std::string opaque(const std::string &ref) {
+    return quote(QByteArray::fromStdString(ref).toHex().toStdString());
+}
+std::string list(const auto &items, auto encode) {
+    std::string out;
+    for (const auto &item : items)
+        out += (out.empty() ? "" : ",") + encode(item);
+    return '[' + out + ']';
+}
+
+template <class Fact, class Op, std::size_t F, std::size_t O>
+std::string fact(const char *key, const RuleComparison<Fact, Op> &node,
+                 const std::array<Spelling<decltype(Fact::field)>, F> &fields,
+                 const std::array<Spelling<Op>, O> &ops, const std::string &value) {
+    return std::string(R"({")") + key + R"(":{"field":)" + spelled(node.operand.field, fields) +
+           R"(,"op":)" + spelled(node.op, ops) + R"(,"value":)" + value + "}}";
+}
+template <class Enum, std::size_t N>
+std::string fact(const char *key, const RuleEnumComparison<Enum> &node,
+                 const std::array<Spelling<Enum>, N> &table) {
+    return std::string(R"({")") + key + R"(":{"value":)" + spelled(node.value, table) +
+           R"(,"op":)" + spelled(node.op, equalities) + "}}";
+}
+
+struct NodeEncoder {
+    std::string operator()(const RuleConditionNode &node) const { return std::visit(*this, node); }
+    std::string operator()(const RulePredicate &node) const { return std::visit(*this, node); }
+    std::string operator()(const RuleAll &node) const {
+        return R"({"all":)" + indices(node.children) + '}';
+    }
+    std::string operator()(const RuleAny &node) const {
+        return R"({"any":)" + indices(node.children) + '}';
+    }
+    std::string operator()(const RuleNot &node) const {
+        return R"({"not":)" + number(node.child) + '}';
+    }
+    std::string operator()(const RuleComparison<RuleText, RuleEquality> &node) const {
+        return fact("text", node, text_fields, equalities, quote(node.operand.value));
+    }
+    std::string operator()(const RuleComparison<RuleCount, RuleOrder> &node) const {
+        return fact("count", node, count_fields, orders, number(node.operand.value));
+    }
+    std::string operator()(const RuleComparison<RuleInteger, RuleOrder> &node) const {
+        return fact("integer", node, integer_fields, orders, number(node.operand.value));
+    }
+    std::string operator()(const RuleComparison<RuleFlag, RuleEquality> &node) const {
+        return fact("flag", node, flag_fields, equalities, node.operand.value ? "true" : "false");
+    }
+    std::string operator()(const RuleComparison<RuleMoney, RuleOrder> &node) const {
+        const auto &money = node.operand.value;
+        return R"({"money":{"field":)" + spelled(node.operand.field, money_fields) + R"(,"op":)" +
+               spelled(node.op, orders) + R"(,"amount":)" + quote(money.original_decimal) +
+               R"(,"currency":)" + quote(money.currency) + "}}";
+    }
+    std::string operator()(const RuleActorComparison &node) const {
+        const auto &[scope, actor_id] = node.operand;
+        return R"({"actor":{"provider":)" + quote(scope.provider) + R"(,"source_account":)" +
+               quote(scope.source_account) + R"(,"actor_id":)" + quote(actor_id) + R"(,"op":)" +
+               spelled(node.op, equalities) + "}}";
+    }
+    std::string operator()(const RuleEnumComparison<PaymentEvidence> &node) const {
+        return fact("payment_evidence", node, evidences);
+    }
+    std::string operator()(const RuleEnumComparison<TimerLifecycle> &node) const {
+        return fact("timer_lifecycle", node, lifecycles);
+    }
+    std::string operator()(const RuleEnumComparison<CountdownPhase> &node) const {
+        return fact("countdown_phase", node, phases);
+    }
+    std::string operator()(const RuleEnumComparison<TimerTransition> &node) const {
+        return fact("timer_transition", node, transitions);
+    }
+
+  private:
+    static std::string indices(const std::vector<std::size_t> &children) {
+        return list(children, [](std::size_t child) { return number(child); });
+    }
+};
+
+std::string encode(const RuleTrigger &trigger) {
+    return R"({"kind":)" + spelled(trigger.kind, trigger_kinds) + R"(,"condition":)" +
+           list(trigger.condition, NodeEncoder{}) + '}';
+}
+std::string encode(const RuleActionDefinition &action) {
+    const auto &delta = std::get<RuleDeltaAction>(action.payload);
+    const bool time = delta.unit == RuleDeltaUnit::milliseconds;
+    return R"({"action_ref":)" + opaque(action.action_ref) + R"(,"version_ref":)" +
+           opaque(action.version_ref) + R"(,"delta":{"unit":)" +
+           (time ? R"("milliseconds")" : R"("micro_points")") + R"(,"target_ref":)" +
+           opaque(delta.target_ref) + R"(,"fixed":)" +
+           quote(std::get<RuleFixedDelta>(delta.delta).original_decimal) + "}}";
+}
+std::string encode(const RuleDefinition &rule) {
+    const auto each = [](const auto &item) { return encode(item); };
+    return R"({"rule_ref":)" + opaque(rule.rule_ref) + R"(,"version_ref":)" +
+           opaque(rule.version_ref) + R"(,"name":)" + quote(rule.name) + R"(,"description":)" +
+           quote(rule.description) + R"(,"enabled":)" + (rule.enabled ? "true" : "false") +
+           R"(,"priority":)" + number(rule.priority) + R"(,"exclusive_group_ref":)" +
+           (rule.exclusive_group_ref ? opaque(*rule.exclusive_group_ref) : "null") +
+           R"(,"excluded_rule_refs":)" + list(rule.excluded_rule_refs, opaque) +
+           R"(,"common_condition":)" + list(rule.common_condition, NodeEncoder{}) +
+           R"(,"triggers":)" + list(rule.triggers, each) + R"(,"actions":)" +
+           list(rule.actions, each) + '}';
+}
+
 } // namespace
+
+std::string encode_rules(const ServerFileConfiguration &file) {
+    const auto &rules = file.rules.data();
+    return R"({"configuration_ref":)" + opaque(file.configuration_ref) +
+           R"(,"maximum_chain_depth":)" + number(rules.generation.maximum_depth) +
+           R"(,"maximum_generated_events":)" + number(rules.generation.maximum_generated_events) +
+           R"(,"definitions":)" +
+           list(rules.rules, [](const RuleDefinition &rule) { return encode(rule); }) + '}';
+}
 
 std::string server_file_fault(const ServerFileUnresolved &unresolved) {
     static constexpr std::array<std::string_view, 8> kinds{

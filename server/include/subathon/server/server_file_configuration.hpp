@@ -202,6 +202,8 @@ using SavedTimerResolution =
                                                      QByteArrayView timer);
 // Reads at most 262,145 bytes of the regular file at `path`, then decode_server_file.
 [[nodiscard]] ServerFileResolution read_server_file(const QString &path);
+// #1729, http-api-setup-rules-v1.md §2: the body of the rules reply, as large as the rules need.
+[[nodiscard]] std::string encode_rules(const ServerFileConfiguration &file);
 
 // Inside the caller's writer work: retain R (RCF1) then R2 (file bytes), both without a
 // link. nullopt: both are inserted or already_present. retention_conflict: one differs; the
