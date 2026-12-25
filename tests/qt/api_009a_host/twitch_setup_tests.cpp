@@ -155,6 +155,21 @@ QString seAudit(AssemblyRig &r, const std::vector<Entered> &expected) {
     }
     return {};
 }
+// Compares the rows with those of an earlier read: every column of every row, in order; empty if
+// all are the same. It names the first wrong column and never shows its value.
+QString seKept(AssemblyRig &r, const QList<QVariantList> &before) {
+    const auto rows = seRows(r);
+    if (rows.size() != before.size())
+        return QString("%1 rows, before %2").arg(rows.size()).arg(before.size());
+    for (qsizetype i = 0; i < rows.size(); ++i)
+        for (qsizetype c = 0; c < rows[i].size(); ++c) {
+            const auto &now = rows[i][c], &old = before[i][c];
+            // An empty value is not NULL, although their variants can compare equal.
+            if (now.metaType() != old.metaType() || now.isNull() != old.isNull() || now != old)
+                return QString("row %1, column %2 changed").arg(i + 1).arg(c);
+        }
+    return {};
+}
 qint64 utc_now() { return QDateTime::currentMSecsSinceEpoch(); }
 
 // Holds one Twitch request until it is opened. Shared with the authorization thread.
@@ -1890,9 +1905,11 @@ class TwitchSetup final : public QObject {
         r.rows = {{entered, r.owner, 1299999, 1299999}};
         QCOMPARE(r.audit(), "");
         const auto before = r.seRevision();
+        const auto kept = seRows(r);
         OnceClock once{1299999};
         QVERIFY(r.unit(once, r.seB) == se1652::Entry::unavailable);
         QCOMPARE(r.audit(), "");
+        QCOMPARE(seKept(r, kept), "");
         QVERIFY(r.opens(r.seA));
         QCOMPARE(r.seRevision(), before);
     }
@@ -1970,9 +1987,11 @@ class TwitchSetup final : public QObject {
         const auto stored = r.stored();
         QCOMPARE(stored.size(), 1);
         QCOMPARE(r.audit(), "");
+        const auto kept = seRows(r);
         QCOMPARE(r.ending(r.seText(SetupRig::next(before), r.seB), &r.replies), refused_at_once);
         QVERIFY(r.stored() == stored);
         QCOMPARE(r.audit(), "");
+        QCOMPARE(seKept(r, kept), "");
         QVERIFY(r.seClean());
     }
     // The console has no revision, so its repeated command counts again.
@@ -1980,8 +1999,10 @@ class TwitchSetup final : public QObject {
         AuditRig r;
         const auto before = r.seRevision();
         QVERIFY(r.put(r.seA));
+        const auto kept = seRows(r);
         QVERIFY(r.seEnter(before, r.seA) == conflict);
         QCOMPARE(r.audit(), "");
+        QCOMPARE(seKept(r, kept), "");
         QVERIFY(r.console() && r.console());
         QCOMPARE(r.audit(), "");
         QVERIFY(r.seClean());
@@ -1990,10 +2011,11 @@ class TwitchSetup final : public QObject {
         AuditRig r;
         QVERIFY(r.put(r.seA));
         r.damage();
-        const auto damaged = r.stored();
+        const auto damaged = r.stored(), kept = seRows(r);
         QVERIFY(r.seEnter(r.seRevision(), r.seB) == conflict);
         QVERIFY(r.stored() == damaged);
         QCOMPARE(r.audit(), "");
+        QCOMPARE(seKept(r, kept), "");
         QVERIFY(r.seClean());
     }
     // A token from before this record existed: no row is invented for it.
@@ -2018,8 +2040,10 @@ class TwitchSetup final : public QObject {
         QCOMPARE(r.audit(), "");
         QVERIFY(r.put(r.seB));
         QCOMPARE(r.audit(), "");
+        const auto kept = seRows(r);
         QVERIFY(r.restart());
         QCOMPARE(r.audit(), "");
+        QCOMPARE(seKept(r, kept), "");
         QVERIFY(r.opens(r.seB) && r.seClean());
     }
     // The shipped server.
@@ -2059,9 +2083,11 @@ class TwitchSetup final : public QObject {
                 SetupRig::accepted(SetupRig::next(revision)));
         const std::vector<Entered> rows{{entered, owner, from, utc_now()}};
         QCOMPARE(seAudit(r, rows), "");
+        const auto kept = seRows(r);
         QVERIFY(reboot());
         QTRY_COMPARE(shown()["token"].toString(), "stored");
         QCOMPARE(seAudit(r, rows), "");
+        QCOMPARE(seKept(r, kept), "");
         QVERIFY(stop());
         QVERIFY(log.contains("listening 127.0.0.1:") && !log.contains(bytes_of(value)));
     }
