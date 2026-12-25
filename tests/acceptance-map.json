@@ -342,9 +342,11 @@
         "tests/qt/storage_035/rate_request_tests.cpp"
       ],
       "evidence": [
-        "https://github.com/Kernol12/subathon-bot-ai/issues/1635"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1731",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1617"
       ],
-      "scope": "The stored choice of the exchange-rate source (version of the currency list, interval, warning thresholds) and its change-log entry are saved in one change or not at all, with a synthetic log and synthetic rights. No sync on configuration or 12-hour schedule yet; they follow in #1617. A server route is not part of #1617."
+      "scope": "The stored choice of the exchange-rate source (version of the currency list, interval, warning thresholds) and its change-log entry are saved in one change or not at all, with a synthetic log and synthetic rights. The server asks for the newest rates at once after the first choice and then on the stored interval, counted from the first success (#1731), and a request by hand leaves the plan alone (#1617), with fake transport, clocks and publishing step. No caller in the product, no real request, no published rate and no server route yet."
     },
     {
       "id": "FX-02",
@@ -383,9 +385,11 @@
       "evidence": [
         "https://github.com/Kernol12/subathon-bot-ai/pull/756#issuecomment-7055764242",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
-        "https://github.com/Kernol12/subathon-bot-ai/issues/400"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/400",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1731",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1617"
       ],
-      "scope": "Frankfurter proposals verify fetch and conservative rate-date warnings independently. Publication age stays unknown when the provider supplies only a date. Published cache and display remain separate. RATES-004 preserves source/publication and fetch facts independently in the synthetic adapter owner view. The default thresholds of 24 h and 72 h are stored with the choice of the source; no warning uses them yet (#1635)."
+      "scope": "Frankfurter proposals verify fetch and conservative rate-date warnings independently. Publication age stays unknown when the provider supplies only a date. Published cache and display remain separate. RATES-004 preserves source/publication and fetch facts independently in the synthetic adapter owner view. The default thresholds of 24 h and 72 h are stored with the choice of the source; the status warns when the last success is as old as the stored fetch threshold or was never reached (#1617), with fake clocks. The warning about the date of the rates is not shown yet."
     },
     {
       "id": "FX-05",
@@ -403,9 +407,11 @@
         "https://github.com/Kernol12/subathon-bot-ai/issues/398",
         "https://github.com/Kernol12/subathon-bot-ai/issues/400",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
-        "https://github.com/Kernol12/subathon-bot-ai/issues/1616"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1616",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1731",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1617"
       ],
-      "scope": "Frankfurter classifies provider wait evidence with fake HTTP and receipt clocks. RATES-005 owns retry scheduling, clock reconciliation, dispatch gating and request accounting. RATES-003 verifies ExchangeRate-API quota, retry and hold behavior through synthetic transport, scope and clocks. The stored state of the rate requests (catalog version 34) is checked, saved on condition and read back; the schedule itself follows in #1617. Live qualification and shared scheduling remain outside this slice. RATES-004 verifies route waits, holds and requalification over synthetic selection, clock and reply evidence. RATES-012 covers a guarded synthetic attempt that refuses an oversized target with zero dispatch and preserves adapter backoff. The stored waiting times (relative, UTC, short-year date, unreadable) hold across restart and edits, one request to Frankfurter is open at a time and each is counted once, with fake transport and clocks (#1635); retry steps are not shown."
+      "scope": "Frankfurter classifies provider wait evidence with fake HTTP and receipt clocks. RATES-005 owns retry scheduling, clock reconciliation, dispatch gating and request accounting. RATES-003 verifies ExchangeRate-API quota, retry and hold behavior through synthetic transport, scope and clocks. The stored state of the rate requests (catalog version 34) is checked, saved on condition and read back; the schedule uses it (#1731, #1617). Live qualification and shared scheduling remain outside this slice. RATES-004 verifies route waits, holds and requalification over synthetic selection, clock and reply evidence. RATES-012 covers a guarded synthetic attempt that refuses an oversized target with zero dispatch and preserves adapter backoff. The stored waiting times (relative, UTC, short-year date, unreadable) hold across restart and edits, one request to Frankfurter is open at a time and each is counted once, with fake transport and clocks (#1635). A failed request for the newest rates, planned or by hand, is repeated after 1, 5, 15 and 60 minutes without moving the plan, and the status shows the step and the next repeat (#1731, #1617)."
     },
     {
       "id": "FX-06",
