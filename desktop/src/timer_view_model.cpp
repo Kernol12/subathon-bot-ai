@@ -111,6 +111,7 @@ void TimerViewModel::dispatch(Kind kind) {
     const auto authorization = login_.authorizationValue();
     if (authorization.isEmpty())
         return login_.invalidateSession();
+    session_ = login_.session();
     pending_ = kind;
     if (kind == Kind::Read)
         nextPoll_ = now_() + kPoll;
@@ -133,8 +134,8 @@ void TimerViewModel::dispatch(Kind kind) {
 
 void TimerViewModel::complete(Kind kind, const TransportResult &result) {
     const auto *reply = std::get_if<HttpReply>(&result);
-    if (reply && reply->status == 401)
-        return login_.invalidateSession();
+    if (reply && reply->status == 401 && login_.denied(session_))
+        return;
 
     if (kind != Kind::Read) {
         commandMessage_ = reply ? timer_json::commandMessage(kind, *reply) : QString{};
@@ -145,7 +146,8 @@ void TimerViewModel::complete(Kind kind, const TransportResult &result) {
         // A disposition never supplies state. Reconcile even after a refusal or lost reply.
         nextPoll_ = now_();
     } else if (reply) {
-        acceptRead(*reply);
+        if (reply->status != 401) // that one is for an earlier session
+            acceptRead(*reply);
         if (now_() >= nextPoll_)
             nextPoll_ = now_() + kPoll;
     }

@@ -90,9 +90,9 @@ class Peer : public QTcpServer {
 
 // Peer stores lowercased field names and retains every occurrence. Never print
 // the recorded request or a credential in an assertion diagnostic.
-bool protectedEnvelope(const Request &r, const QByteArray &line, quint16 port) {
-    if (r.line != line ||
-        r.fields.values("authorization") != QByteArrayList{timerAuthorization()} ||
+bool protectedEnvelope(const Request &r, const QByteArray &line, quint16 port,
+                       const QByteArray &bearer = timerAuthorization()) {
+    if (r.line != line || r.fields.values("authorization") != QByteArrayList{bearer} ||
         r.fields.values("host") != QByteArrayList{"127.0.0.1:" + QByteArray::number(port)})
         return false;
     const QRegularExpression conditional(QRegularExpression::anchoredPattern("if-.*"));
@@ -147,8 +147,10 @@ struct ElementsProgram {
     bool listens = peer.start();
     QtHttpTransport wire{peer.origin()};
     QTimerClock retry, wake;
+    FakeClock session;
+    std::unique_ptr<SignOutTransport> leaving = makeSignOutHttp(peer.origin(), 5000ms);
     ConnectionModel connection{wire, {}, default_retry_policy(), retry};
-    LoginModel login{connection, wire};
+    LoginModel login{connection, wire, session, [this] { return session.now(); }};
     std::unique_ptr<ElementsSetupTransport> http;
     ElementsSetupModel model{wake, [] {
                                  return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -187,12 +189,12 @@ struct ElementsProgram {
     int posts() const {
         return int(std::ranges::count(peer.requests, QByteArray(kRoute), &Request::line));
     }
-    bool isRead(Request request) const {
+    bool isRead(Request request, const QByteArray &bearer = timerAuthorization()) const {
         if (!request.body.isEmpty() || request.fields.contains("content-type"))
             return false;
         request.fields.insert("content-type", "application/json"); // the rest as for a POST
         return protectedEnvelope(request, "GET /api/v1/providers/streamelements/setup HTTP/1.1",
-                                 peer.serverPort());
+                                 peer.serverPort(), bearer);
     }
 };
 
@@ -480,7 +482,7 @@ class DesktopTransportTests : public QObject {
         ElementsProgram p;
         p.answer = elementsFailure(403, "not_authorized", header);
         QVERIFY2(p.start(), "No state of StreamElements is read");
-        QVERIFY(p.send({"elements.refused", "elements.again"}));
+        QVERIFY(p.send({"elements.refused"}) && p.model.confirming());
         QCOMPARE(p.posts(), 1);
         p.model.detach();
 
@@ -549,7 +551,7 @@ class DesktopTransportTests : public QObject {
         TwitchProgram p;
         p.answer = elementsFailure(403, "not_authorized", {"X-Subathon-Reauthenticate: 1"});
         QVERIFY2(p.start(), "No state of the Twitch setup is read");
-        QVERIFY(p.send({"elements.refused", "twitch.again"}));
+        QVERIFY(p.send({"elements.refused"}) && p.model.confirming());
         QVERIFY(p.sentOnce());
     }
 
@@ -566,6 +568,76 @@ class DesktopTransportTests : public QObject {
                                         &Request::line),
                      1);
         }
+    }
+
+    // #1723 N1: the second sign-in, then only the new bearer, and after a minute the end of the
+    // earlier session. The password is in one request.
+    void N1_renewed() {
+        ElementsProgram p;
+        QVERIFY2(p.start(), "No state of StreamElements is read");
+        p.login.bindSignOut(*p.leaving);
+        const auto answers = p.peer.beforeAnswer;
+        p.peer.beforeAnswer = [&] {
+            answers();
+            const auto &line = p.peer.requests.last().line;
+            if (line.contains("/login") || line.contains("/logout"))
+                p.peer.answers = {line.contains("/login") ? loginAgain() : reply(200, "{}")};
+        };
+        const auto &sent = p.peer.requests;
+        const auto before = sent.size();
+        const QByteArray password(9, 'b');
+        QCOMPARE(p.login.renew(password), LoginModel::Renewal::Renewed);
+        QTRY_COMPARE(sent.size(), before + 3);
+        checkPost(sent[before], "/api/v1/login");
+        QVERIFY(p.isRead(sent[before + 1], bearerAgain()));
+        QVERIFY(p.isRead(sent[before + 2], bearerAgain()));
+        p.model.detach();
+        p.session.advance(59'999ms);
+        QTest::qWait(50);
+        QCOMPARE(sent.size(), before + 3);
+        p.session.advance(1ms);
+        QTRY_COMPARE(sent.size(), before + 4);
+        QVERIFY(
+            protectedEnvelope(sent.last(), "POST /api/v1/logout HTTP/1.1", p.peer.serverPort()));
+        QCOMPARE(sent.last().body, "{}");
+        for (const auto &request : sent)
+            QCOMPARE((request.fields.values().join(' ') + request.body).count(password),
+                     &request == &sent[before] ? 1 : 0);
+        QVERIFY(p.login.authorizationValue() == bearerAgain());
+    }
+    // N2: a password that gets no token is sent once, and the session stays.
+    void N2_notRenewed_data() {
+        QTest::addColumn<QString>("row");
+        for (const char *row : {"403", "silence", "closed"})
+            QTest::newRow(row) << row;
+    }
+    void N2_notRenewed() {
+        QFETCH(QString, row);
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedLogin(), loginSuccess()};
+        QtHttpTransport wire(peer.origin(), 500ms);
+        FakeClock retry, session;
+        ConnectionModel connection(wire, {}, default_retry_policy(), retry);
+        LoginModel login(connection, wire, session, [&session] { return session.now(); });
+        connection.start();
+        login.signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(login.state(), LoginModel::State::SignedIn);
+        if (row == u"403")
+            peer.answers = {loginRefused()};
+        if (row == u"closed")
+            peer.beforeAnswer = [&] {
+                peer.findChildren<QTcpSocket *>().last()->disconnectFromHost();
+            };
+        QCOMPARE(login.renew(QString(8, 'p')),
+                 row == u"403" ? LoginModel::Renewal::Refused : LoginModel::Renewal::Failed);
+        session.advance(60s);
+        QTest::qWait(50);
+        QCOMPARE(peer.requests.size(), 3);
+        checkPost(peer.requests[2], "/api/v1/login");
+        QVERIFY(login.state() == LoginModel::State::SignedIn &&
+                login.authorizationValue() == timerAuthorization());
+        QCOMPARE(connection.state(), ConnectionState::Connected);
     }
 
     // #1702 W3: the exact start and finish, a read directly after each, and neither address
@@ -735,7 +807,9 @@ class DesktopTransportTests : public QObject {
             QVERIFY2(peer.start(), qPrintable(peer.errorString()));
         peer.answers = {loginSuccess()};
         QtHttpTransport transport(advertised ? peer.origin() : QUrl{});
-        auto model = std::make_unique<LoginModel>(connection, transport);
+        FakeClock wake;
+        auto model = std::make_unique<LoginModel>(connection, transport, wake,
+                                                  [&wake] { return wake.now(); });
         QPointer<LoginModel> guard(model.get());
         peer.beforeAnswer = [&] { model.reset(); };
         model->signIn(QString(8, 'u'), QString(8, 'a'));

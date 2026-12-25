@@ -54,7 +54,8 @@ TestCase {
         pair: ["Twitch did not confirm the client ID and the client secret. Check both and enter them again.", "Twitch hat Client-ID und Client-Geheimnis nicht bestätigt. Prüfen Sie beide und geben Sie sie erneut ein."],
         transport: ["The server got no usable connection to Twitch. Try again later.", "Der Server hat keine brauchbare Verbindung zu Twitch bekommen. Versuchen Sie es später erneut."],
         store: ["It is not certain whether the entry was stored. Check the state. If you are unsure, enter it again.", "Es ist nicht sicher, ob die Eingabe gespeichert wurde. Prüfen Sie den Stand. Geben Sie sie im Zweifel erneut ein."],
-        again: ["For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more.", "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie ID und Geheimnis bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."],
+        question: [["For this your last sign-in must be less than five minutes old. Enter your password. You stay signed in.", "Password", "Continue", "Cancel"],
+                   ["Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Geben Sie Ihr Passwort ein. Sie bleiben angemeldet.", "Passwort", "Weiter", "Abbrechen"]],
         conflict: ["This entry was not saved. The server state may have changed. Check it and try again if needed.", "Diese Eingabe wurde nicht gespeichert. Der Serverstand kann sich geändert haben. Prüfen Sie ihn und wiederholen Sie die Eingabe bei Bedarf."],
         unsure: ["The server did not confirm the input. It is not certain yet whether it was accepted. If this message stays, enter it again.", "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob sie angenommen wurde. Bleibt diese Meldung stehen, geben Sie sie erneut ein."],
         open: ["The state shown does not tell what became of your input. If you are unsure, enter it again.", "Der angezeigte Stand sagt nicht, was aus Ihrer Eingabe wurde. Geben Sie sie im Zweifel erneut ein."],
@@ -62,7 +63,7 @@ TestCase {
         cancel: ["Cancel", "Abbrechen"],
         waiting: ["Waiting for completion. If you sign out, start linking again.", "Die Verknüpfung steht noch aus. Nach einer Abmeldung müssen Sie erneut beginnen."],
         expired: ["The link attempt expired.", "Der Verknüpfungsversuch ist abgelaufen."],
-        other: ["This attempt is unavailable in this session. After signing out, start linking again.", "Dieser Versuch ist in dieser Sitzung nicht verfügbar. Beginnen Sie nach der Abmeldung erneut."],
+        other: ["This attempt is unavailable in this session. Start linking again.", "Dieser Versuch ist in dieser Sitzung nicht verfügbar. Beginnen Sie die Verknüpfung erneut."],
         start: ["Link Twitch", "Twitch verknüpfen"],
         restart: ["Start again", "Erneut beginnen"],
         earlier: ["A new attempt invalidates the previous address.", "Bei einem neuen Versuch wird die vorige Adresse ungültig."],
@@ -103,6 +104,8 @@ TestCase {
             return lines.concat(state === "ready" ? say.warning : [], say.form)
         return lines.concat(state === "none" ? say.enter : state === "ready" && !editor ? say.change : [], state === "ready" ? block : [])
     }
+    // #1723: the question for the password stands in the place of the form and of linking.
+    function asks(say, messages) { return card(say, "ready", messages, false, undefined, say.question, true) }
     // An own waiting attempt: its lines, then the way on from it.
     function waits(say, rest = [say.paste_action, say.earlier, say.restart], failed = []) {
         return [say.waiting, say.help, say.copy_note].concat(failed, say.browser, say.copy, rest)
@@ -222,7 +225,7 @@ TestCase {
         compare(parts.map(part => orbit.roleOf(part)), [Accessible.EditableText, Accessible.EditableText, Accessible.Button, Accessible.Button])
         compare(orbit.nameOf(shown("twitchCopy")), say.copy)
         press("twitchCancel")
-        for (const [name, answer, then, ...messages] of [["again", "403 not_authorized 1", "ready 7", "refused", "again"],
+        for (const [name, answer, then, ...messages] of [["again", "403 not_authorized 1", "ready 7", "refused"],
                                                          ["open", "503", "ready 8", "open"],
                                                          ["unsure", "503", "ready 8", "unsure"],
                                                          ["conflict", "409", "ready 8", "conflict"],
@@ -231,7 +234,15 @@ TestCase {
                                                          ["transport", "accepted 11", "ready 11 application transport", "refused", "transport"],
                                                          ["store", "accepted 12", "ready 12 application store_failed", "store"]].slice(0, row.whole ? 8 : 2)) {
             send(answer, then)
-            look(name, card(say, "ready", messages))
+            if (name !== "again") {
+                look(name, card(say, "ready", messages))
+                continue
+            }
+            look(name, asks(say, messages))
+            shown("twitchPassword").text = "q".repeat(24)
+            press("twitchPasswordContinue")
+            until(() => focused() === "twitchId")
+            press("twitchCancel")
         }
         if (!row.whole)
             return
@@ -446,7 +457,7 @@ TestCase {
     // The page is left before the read after the answer; the next visit shows the outcome, and the
     // one after it no longer.
     function test_Q4_outcome_data() {
-        return [{tag: "again", answer: "403 not_authorized 1", then: "ready 7", messages: ["refused", "again"]},
+        return [{tag: "again", answer: "403 not_authorized 1", then: "ready 7", messages: ["refused"], asks: true},
                 {tag: "refused", answer: "403", then: "ready 7", messages: ["refused"]},
                 {tag: "conflict", answer: "409", then: "ready 9", messages: ["conflict"]},
                 {tag: "checked", answer: "accepted 8", then: "ready 8 application done", messages: ["checked"]},
@@ -464,7 +475,7 @@ TestCase {
         now = row.then
         until(() => !orbit.twitchPending())
         press("menuConnections")
-        until(() => says(card(en, "ready", row.messages)))
+        until(() => says(row.asks ? asks(en, row.messages) : card(en, "ready", row.messages)))
         press("menuServer")
         press("menuConnections")
         verify(says(card(en, "ready", row.stays ? row.messages : [])))

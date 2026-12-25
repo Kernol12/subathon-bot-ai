@@ -37,6 +37,36 @@
       <extracomment>Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names both entries that must be in the file before the first Start.</extracomment>
       <translation>The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start.</translation>
     </message>
+    <message id="confirm.attempt">
+      <source>The Twitch link you have started ends with this. Start it again afterwards.</source>
+      <extracomment>Question for the password on a card, attempt.</extracomment>
+      <translation>The Twitch link you have started ends with this. Start it again afterwards.</translation>
+    </message>
+    <message id="confirm.continue">
+      <source>Continue</source>
+      <extracomment>Question for the password on a card, continue.</extracomment>
+      <translation>Continue</translation>
+    </message>
+    <message id="confirm.lost">
+      <source>The server gave no usable answer. You are still signed in. Enter the password again.</source>
+      <extracomment>Question for the password on a card, lost.</extracomment>
+      <translation>The server gave no usable answer. You are still signed in. Enter the password again.</translation>
+    </message>
+    <message id="confirm.refused">
+      <source>The server did not accept this password. You are still signed in.</source>
+      <extracomment>Question for the password on a card, refused.</extracomment>
+      <translation>The server did not accept this password. You are still signed in.</translation>
+    </message>
+    <message id="confirm.text">
+      <source>For this your last sign-in must be less than five minutes old. Enter your password. You stay signed in.</source>
+      <extracomment>Question for the password on a card, text.</extracomment>
+      <translation>For this your last sign-in must be less than five minutes old. Enter your password. You stay signed in.</translation>
+    </message>
+    <message id="confirm.unavailable">
+      <source>The server cannot check the password right now. You are still signed in. Please try again.</source>
+      <extracomment>Question for the password on a card, unavailable.</extracomment>
+      <translation>The server cannot check the password right now. You are still signed in. Please try again.</translation>
+    </message>
     <message id="connection.action.connect">
       <source>Connect</source>
       <extracomment>Connect to the entered server address.</extracomment>
@@ -86,11 +116,6 @@
       <source>Connect to your server</source>
       <extracomment>Heading of the card with the server address.</extracomment>
       <translation>Connect to your server</translation>
-    </message>
-    <message id="elements.again">
-      <source>For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more.</source>
-      <extracomment>StreamElements token card, again.</extracomment>
-      <translation>For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more.</translation>
     </message>
     <message id="elements.channel">
       <source>The server has no StreamElements channel yet. Enter the channel ID in the server file first.</source>
@@ -2028,11 +2053,6 @@
       <extracomment>Twitch link card, account.</extracomment>
       <translation>The account differed from the linked account.</translation>
     </message>
-    <message id="twitch.again">
-      <source>For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more.</source>
-      <extracomment>Twitch application card, again.</extracomment>
-      <translation>For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more.</translation>
-    </message>
     <message id="twitch.application_changed">
       <source>The Twitch application was changed.</source>
       <extracomment>Twitch application card, application_changed.</extracomment>
@@ -2184,9 +2204,9 @@
       <translation>The state shown does not tell what became of your input. If you are unsure, enter it again.</translation>
     </message>
     <message id="twitch.other">
-      <source>This attempt is unavailable in this session. After signing out, start linking again.</source>
+      <source>This attempt is unavailable in this session. Start linking again.</source>
       <extracomment>Twitch link card, other.</extracomment>
-      <translation>This attempt is unavailable in this session. After signing out, start linking again.</translation>
+      <translation>This attempt is unavailable in this session. Start linking again.</translation>
     </message>
     <message id="twitch.pair">
       <source>Twitch did not confirm the client ID and the client secret. Check both and enter them again.</source>

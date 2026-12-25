@@ -18,12 +18,13 @@ inline HttpReply providers(bool known = true) {
 struct ProviderPeer : ProviderTransport {
     int reads = 0;
     bool valid = true;
+    QByteArray bearer = timerAuthorization();
     Completion current;
     Completion stale;
 
     void readProviders(const QByteArray &authorization, Completion completion) override {
         ++reads;
-        valid = valid && !current && authorization == timerAuthorization();
+        valid = valid && !current && authorization == bearer;
         current = std::move(completion);
     }
     void cancelProviders() override { stale = std::exchange(current, {}); }

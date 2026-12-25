@@ -93,6 +93,7 @@ class TimerViewModel final : public QObject {
     bool connected_ = false;
     bool needsRead_ = false;
     quint64 generation_ = 0;
+    quint64 session_ = 0; // the one the last request was sent with
     std::optional<Kind> pending_;
     std::optional<Attempt> attempt_;
     QString readError_;

@@ -75,6 +75,7 @@ class GuidedSetupModel final : public QObject {
     QMetaObject::Connection languageConnection_;
     QLocale locale_{"en"};
     quint64 readGeneration_ = 0, trialGeneration_ = 0;
+    quint64 readSession_ = 0, trialSession_ = 0; // those the last requests were sent with
     bool active_ = false, offered_ = false, reading_ = false, running_ = false;
     bool answered_ = false, expanded_ = false, chosen_ = false;
     Time next_{}, expires_{};

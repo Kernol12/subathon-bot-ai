@@ -52,6 +52,48 @@
         "text": "The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start."
       }
     },
+    "confirm.attempt": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The Twitch link you have started ends with this. Start it again afterwards."
+      }
+    },
+    "confirm.continue": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Continue"
+      }
+    },
+    "confirm.lost": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server gave no usable answer. You are still signed in. Enter the password again."
+      }
+    },
+    "confirm.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server did not accept this password. You are still signed in."
+      }
+    },
+    "confirm.text": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "For this your last sign-in must be less than five minutes old. Enter your password. You stay signed in."
+      }
+    },
+    "confirm.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server cannot check the password right now. You are still signed in. Please try again."
+      }
+    },
     "connection.action.connect": {
       "parameters": {},
       "plural": null,
@@ -120,13 +162,6 @@
       "plural": null,
       "forms": {
         "text": "Connect to your server"
-      }
-    },
-    "elements.again": {
-      "parameters": {},
-      "plural": null,
-      "forms": {
-        "text": "For this you must have signed in less than five minutes ago. Have the token ready, sign out in the menu, sign in again and open this page once more."
       }
     },
     "elements.channel": {
@@ -2841,13 +2876,6 @@
         "text": "The account differed from the linked account."
       }
     },
-    "twitch.again": {
-      "parameters": {},
-      "plural": null,
-      "forms": {
-        "text": "For this you must have signed in less than five minutes ago. Have the ID and the secret ready, sign out in the menu, sign in again and open this page once more."
-      }
-    },
     "twitch.application_changed": {
       "parameters": {},
       "plural": null,
@@ -3062,7 +3090,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "This attempt is unavailable in this session. After signing out, start linking again."
+        "text": "This attempt is unavailable in this session. Start linking again."
       }
     },
     "twitch.pair": {

@@ -2,6 +2,7 @@
 // #1653: the StreamElements token in the desktop program, http-api-streamelements-setup-v1. Rows
 // M01-M14 are the examples table of the pull request. Every token is made up and never printed.
 #include "desktop_elements_fixture.hpp"
+#include "desktop_sign_out_fixture.hpp"
 
 #include <QScopeGuard>
 #include <QTest>
@@ -23,6 +24,11 @@ void table(std::initializer_list<const char *> columns, const QList<QStringList>
         for (const auto &text : row)
             data << text;
     }
+}
+
+// The text of this row in one column.
+QString cell(const char *column) {
+    return *static_cast<const QString *>(QTest::qData(column, qMetaTypeId<QString>()));
 }
 
 // Without a channel only revision 1 and "unknown" are valid.
@@ -206,7 +212,7 @@ class DesktopElementsTests : public QObject {
     // The page is left between the answer and the read after it: the result waits for the next
     // visit.
     void M06_unseen_data() {
-        table({"answer", "then", "seen"}, {{"too old", "stored 7", "stored on refused again"},
+        table({"answer", "then", "seen"}, {{"too old", "stored 7", "stored question on refused"},
                                            {"denied", "stored 7", "stored on refused"},
                                            {"stored", "stored 8", "stored on saved"},
                                            {"conflict", "stored 9", "stored on elsewhere"}});
@@ -230,9 +236,9 @@ class DesktopElementsTests : public QObject {
         QCOMPARE(r.elementPosts(), 1);
     }
 
-    // A5: only a 403 with exactly one header of the value 1 asks for a new sign-in.
+    // A5: only a 403 with exactly one header of the value 1 asks for the password.
     void M07_tooOld_data() {
-        table({"status", "values", "seen"}, {{"403", "1", "none on refused again"},
+        table({"status", "values", "seen"}, {{"403", "1", "none question on refused"},
                                              {"403", "1|1", "none on refused"},
                                              {"403", "1, 1", "none on refused"},
                                              {"403", "0", "none on refused"},
@@ -249,7 +255,10 @@ class DesktopElementsTests : public QObject {
         QVERIFY(r.elementAnswer(elementsFailure(status.toInt(), "not_authorized", headers)));
         QVERIFY(r.read("none 7"));
         QTEST(r.at(), "seen");
+        const bool asks = r.model.confirming();
         r.model.enter();
+        QCOMPARE(r.at(), asks ? "none question on refused" : "none form");
+        QVERIFY(!asks || r.password());
         QCOMPARE(r.at(), "none form");
         QCOMPARE(r.elementPosts(), 1);
     }
@@ -408,11 +417,11 @@ class DesktopElementsTests : public QObject {
         }
     }
 
-    // From four minutes after the sign-in on there is no form, only the reason.
+    // From four minutes after the sign-in on the button asks for the password first.
     void M12_fourMinutes_data() {
         table({"age", "between", "seen"}, {{"239999", "", "none form"},
-                                           {"240000", "", "none on again"},
-                                           {"240000", "loss", "none on again"},
+                                           {"240000", "", "none question on"},
+                                           {"240000", "loss", "none question on"},
                                            {"240000", "sign-in", "none form"}});
     }
     void M12_fourMinutes() {
@@ -464,6 +473,8 @@ class DesktopElementsTests : public QObject {
             r.model.save(kToken);
             QVERIFY(r.elementOpen(true) && r.elementCalls.last() == elementsBody("7", token));
             QVERIFY(r.elementAnswer(answer) && r.read("none 7"));
+            QCOMPARE(r.model.confirming(), &answer == &answers[1]);
+            QVERIFY(!r.model.confirming() || r.password());
         }
         QVERIFY(looks > 20 && traces == 0);
         QCOMPARE(r.elementCalls.count(elementsBody("7", token)), 4);
@@ -513,6 +524,160 @@ class DesktopElementsTests : public QObject {
         QCOMPARE(r.elementPosts(), 0);
         QVERIFY(r.read("none 7"));
         QCOMPARE(r.at(), "none form");
+    }
+
+    // #1723. K1: the button asks for the password in place of the form, which then opens empty.
+    void K1_button() {
+        ElementsRig r;
+        QCOMPARE(r.ask(), "none question on");
+        r.model.save(kToken);
+        QCOMPARE(r.elementPosts(), 0);
+        QVERIFY(r.password());
+        QCOMPARE(r.at(), "none form");
+        r.model.save(kToken);
+        QCOMPARE(r.elementPosts(), 1);
+        QVERIFY(r.elementOpen(true) &&
+                r.elementCalls.last() == elementsBody("7", kToken.toLatin1()));
+    }
+
+    // K2: the question stays with a message, except after an empty password alone. "empty" and
+    // "long" are never sent, and "empty" changes nothing.
+    void K2_outcomes_data() {
+        table({"answer", "seen"}, {{"403", "refused"},
+                                   {"503", "unavailable"},
+                                   {"lost", "lost"},
+                                   {"empty", ""},
+                                   {"503, empty", "unavailable, unavailable"},
+                                   {"lost, empty", "lost, lost"},
+                                   {"long, unusable", "refused, lost"}});
+    }
+    void K2_outcomes() {
+        const auto answers = cell("answer").split(", "), seen = cell("seen").split(", ");
+        ElementsRig r;
+        QCOMPARE(r.ask(), "none question on");
+        for (int i = 0; i < answers.size(); ++i) {
+            const int size = answers[i] == u"empty" ? 0 : answers[i] == u"long" ? 1025 : 8;
+            QCOMPARE(r.password(size == 8 ? answers[i] : "400", QString(size, 'p')), size == 8);
+            QCOMPARE(r.at(), "none question on" + (seen[i].isEmpty() ? "" : " confirm." + seen[i]));
+        }
+        QCOMPARE(r.login.authorizationValue(), timerAuthorization());
+        QVERIFY(r.password());
+        QCOMPARE(r.at(), "none form");
+        QCOMPARE(r.elementPosts(), 0);
+    }
+
+    // K3: closed without a message of its own and without a request.
+    void K3_closes_data() {
+        table({"event", "seen"}, {{"cancel", "none on"},
+                                  {"loss", "unavailable"},
+                                  {"sign-out", "absent"},
+                                  {"401", "absent"},
+                                  {"detach", "absent"},
+                                  {"unreadable", "unreadable"},
+                                  {"other card", "none on"}});
+    }
+    void K3_closes() {
+        const auto event = cell("event");
+        SignOutPeer peer;
+        ElementsRig r;
+        QCOMPARE(r.ask(), "none question on");
+        if (event == u"cancel")
+            r.model.dismiss();
+        if (event == u"loss")
+            r.connection.transportLost();
+        if (event == u"sign-out") {
+            r.login.bindSignOut(peer);
+            r.login.signOut();
+            QVERIFY(peer.answerSignOut(peer.signOutReply(200)));
+        }
+        if (event == u"401")
+            QVERIFY(r.read(reply(401, {})));
+        if (event == u"detach")
+            r.model.detach();
+        if (event == u"unreadable")
+            QVERIFY(r.read("unreadable 7"));
+        if (event == u"other card")
+            QVERIFY(r.renew());
+        QCOMPARE(r.at(), cell("seen"));
+        QVERIFY(!r.password());
+        QCOMPARE(r.at(), cell("seen"));
+        r.model.enter();
+        QCOMPARE(r.model.open(), event == u"other card");
+    }
+
+    // K4: it is not bound to a state. The form takes the present one.
+    void K4_stays_data() { table({"between"}, {{"another revision"}, {"no read for 3,001 ms"}}); }
+    void K4_stays() {
+        ElementsRig r;
+        QCOMPARE(r.ask(), "none question on");
+        if (cell("between").startsWith("no")) {
+            r.poll.advance(3001ms);
+            QCOMPARE(r.at(), "unavailable question off");
+            QVERIFY(!r.password("403"));
+            QCOMPARE(r.at(), "unavailable question off");
+        }
+        QVERIFY(r.read("stored 8"));
+        QCOMPARE(r.at(), "stored question on");
+        QVERIFY(r.password());
+        QCOMPARE(r.at(), "stored form");
+        r.model.save(kToken);
+        QVERIFY(r.elementCalls.last() == elementsBody("8", kToken.toLatin1()));
+    }
+
+    // K5: the same question after a refused save. The program never repeats the save.
+    void K5_refusedSave() {
+        ElementsRig r;
+        QVERIFY(r.sent() && r.elementAnswer(elementsTooOld()) && r.read("none 7"));
+        QCOMPARE(r.at(), "none question on refused");
+        QVERIFY(r.password());
+        QCOMPARE(r.at(), "none form");
+        QVERIFY(r.read("none 7"));
+        QCOMPARE(r.elementPosts(), 1);
+        r.model.save(kToken);
+        QVERIFY(r.elementOpen(true) && r.elementPosts() == 2);
+    }
+
+    void K6_signingOut() {
+        SignOutPeer peer;
+        ElementsRig r;
+        QCOMPARE(r.ask(), "none question on");
+        r.login.bindSignOut(peer);
+        r.login.signOut();
+        QVERIFY(!r.password("403"));
+        QCOMPARE(r.at(), "none question on confirm.unavailable");
+        QVERIFY(peer.answerSignOut(peer.signOutReply(200)));
+    }
+
+    // K7: the refusal of a save that was sent before the password asks once more.
+    void K7_lateRefusal() {
+        ElementsRig r;
+        QVERIFY(r.sent());
+        QVERIFY2(r.renew(), "No second sign-in");
+        QVERIFY(r.elementAnswer(elementsTooOld()) && r.read("none 7"));
+        QCOMPARE(r.at(), "none question on refused");
+        QVERIFY(r.password());
+        QCOMPARE(r.at(), "none form");
+        QCOMPARE(r.elementPosts(), 1);
+    }
+
+    // K8: a 401 for a read of the earlier session does not end the present one.
+    void K8_lateDenial() {
+        SignOutPeer peer;
+        ElementsRig r;
+        r.login.bindSignOut(peer);
+        QVERIFY(r.first("none 7"));
+        r.poll.advance(1s);
+        QVERIFY(r.elementOpen(false));
+        QVERIFY2(r.renew(), "No second sign-in");
+        QVERIFY(r.elementAnswer(reply(401, {})));
+        QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+        QVERIFY(r.login.authorizationValue() == bearerAgain());
+        QCOMPARE(r.at(), "none on");
+        QCOMPARE(peer.signOuts, 0);
+        QVERIFY(r.read("none 7")); // with the second token
+        QCOMPARE(r.at(), "none on");
+        QVERIFY(r.read(reply(401, {})));
+        QCOMPARE(r.login.state(), LoginModel::State::SignedOut);
     }
 };
 

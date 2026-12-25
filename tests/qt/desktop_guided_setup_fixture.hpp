@@ -49,13 +49,14 @@ struct SetupPeer : GuidedSetupTransport {
     } get, postTrial;
     QStringList submitted;
     bool validSetup = true;
+    QByteArray setupBearer = timerAuthorization();
     void readSetup(const QByteArray &auth, Completion done) override {
-        validSetup &= auth == timerAuthorization() && !get.pending;
+        validSetup &= auth == setupBearer && !get.pending;
         ++get.sent;
         get.pending = std::move(done);
     }
     void runTrial(const QByteArray &auth, const QString &bits, Completion done) override {
-        validSetup &= auth == timerAuthorization() && !postTrial.pending;
+        validSetup &= auth == setupBearer && !postTrial.pending;
         submitted << bits;
         ++postTrial.sent;
         postTrial.pending = std::move(done);
