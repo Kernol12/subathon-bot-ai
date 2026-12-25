@@ -2,7 +2,7 @@
 #pragma once
 // #1328 STORAGE-003b: the live clock runtime. It samples time, drives LiveClockStore on the W5
 // cadence, wakes at the hard end, anchors at normal entry and answers projections. Contract =
-// this header + rows RT1-RT20 of tests/qt/storage_836/EXAMPLES.md. Design: #836 report part 2
+// this header + rows RT1-RT38 of tests/qt/storage_836/EXAMPLES.md. Design: #836 report part 2
 // as accepted by advisor 836.1 (D7 without its reload route, D9-D13) and the #1328 report as
 // accepted by advisor 1328.1 (N1-N17). N-n names a decision of the #1328 report. Everything runs
 // on the writer's owner thread (sqlite_writer.hpp:174-175). The clock opens no SQL of its own:
@@ -57,7 +57,7 @@ struct LiveClockPorts {
 // process restarts (N5): nothing is armed or written after them.
 enum class LiveUnavailable : std::uint8_t {
     not_started,       // no head (before Start's W1), or a Ready head (R836-N3, N10)
-    entering,          // the read after enter() or started() is not yet acknowledged
+    entering,          // the read after enter() or started() is not yet successful
     review_pending,    // a pending pair at entry (836.1 D10): the clock does not start
     unqualified,       // the sampler failed, or its monotonic reading decreased
     reanchor_required, // the head moved by an observation this clock did not issue (N4)
@@ -134,12 +134,29 @@ class LiveClock final {
     // Outcome -> heartbeat: keep the step {elapsed, utc}; semantic: the head and revision of
     // the outcome, anchor = this sample, no step; none (paused): unchanged; finished: nothing
     // armed. Each acknowledged write clears the journal (N13). Writer busy or queue_full:
-    // re-arm at now + cadence. stale_head or stale_revision: Resync.
+    // re-arm at now + cadence, for an Active timer only. stale_head or stale_revision: Resync.
     // Resync: one LiveClockStore::read; the head is the clock's, or its SAS1 observation_ref
     // is in the journal (adopt); otherwise reanchor_required. Then the due rule above. A running
     // clock keeps answering project() from its cut until that read, and writes nothing (#1690).
     // Asked again meanwhile, it queues no second read: the waiting read sets the wake, and a pause
     // is refused as writer_unavailable.
+    // Failed read (#1692): it read nothing and changed nothing. Passing are busy and queue_full at
+    // admission, and WorkError::busy with not_started or rolled_back. A passing failure replaces
+    // the wake by one retry a cadence later (default_checkpoint_cadence_ms before the first
+    // successful read), also while paused, Finished or entering; that wake reads before anything
+    // else. The 60th failure in a row, or any other failure at once, latches `stopped` and logs
+    // clock.resync.stopped. Each queued read counts once; only a successful read sets the count
+    // back. reread()'s own busy read is only noted.
+    // Until a read succeeds the clock is as during the read: with a cut it answers project(), so
+    // support is credited or recorded once, at its own time, and it starts no write; without a cut
+    // it stays `entering`. The cut stays right because in this program the pause changes only with
+    // the head; keyed recovery (keyed_recovery_store.cpp) is the exception and is not part of it.
+    // A write admitted earlier still counts, and its completion leaves the retry. A pause is
+    // refused once as writer_unavailable and never replayed: the one whose read failed, and every
+    // one while a retry is set, at once and without a read.
+    // After the successful read the due rule applies at once. The time comes from the anchor and
+    // the stored heartbeat, never from the time of the retry. If the server ends before that read,
+    // the time since the last stored value is lost, as after any end.
 
   private:
     struct State;

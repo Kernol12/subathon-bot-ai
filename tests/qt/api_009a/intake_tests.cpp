@@ -207,6 +207,58 @@ struct Waiting {
         return slot.cut.value().heartbeat;
     }
 };
+// #1692: the first Cheer (85,000 at 0) is credited and the clock has adopted its head. The wake at
+// 1,000 finds the writer's queue full, so the clock's read is refused and tried again.
+struct Retrying : Waiting {
+    Retrying() {
+        credited();
+        auto &program = *p.c.r.program;
+        require(std::holds_alternative<sd::LiveCut>(program.project(p.c.head())), "head adopted");
+        refuse(1000);
+    }
+    void at(std::int64_t ms) {
+        p.now = ms;
+        p.c.r.now = {ms, 1000 + ms};
+    }
+    void refuse(std::int64_t ms) {
+        at(ms);
+        auto &r = p.c.r;
+        int admitted = 0, done = 0;
+        auto last = StorageError::none;
+        while ((last = r.writer->enqueue_work([](SqliteWorkContext) -> QVariant { return {}; },
+                                              [&](SqliteWorkResult) { ++done; })) ==
+               StorageError::none)
+            ++admitted;
+        const bool woken = wake(), available = !r.program->unavailable(), armed = bool(r.wake);
+        require(QTest::qWaitFor([&] { return done == admitted; }, 10000), "the queue drains");
+        require(last == StorageError::queue_full && woken, "the wake meets a full queue");
+        require(available, "the clock runs on");
+        require(armed, "the clock tries again");
+    }
+    bool fire(std::int64_t ms) {
+        p.now = ms;
+        return p.c.r.fire({ms, 1000 + ms});
+    }
+    // The successful read writes nothing; the due wake after it stores `main`.
+    void recovers(std::int64_t ms, std::int64_t elapsed, std::int64_t main) {
+        require(fire(ms) && !heartbeat() && !p.c.r.program->unavailable(), "the read only");
+        require(fire(ms), "the due wake");
+        auto beat = heartbeat();
+        require(beat && beat->elapsed_ms == elapsed, "one checkpoint at its actual time");
+        require(p.c.r.inspect("SELECT main_ms FROM subathon_clock_checkpoint") ==
+                    SqlRows{{qlonglong(main)}},
+                "the time that is left");
+    }
+    // `credits` Cheers of 5,000 each, and nothing twice.
+    void credited(const Originals &receipts, int credits, std::int64_t head) {
+        kept(receipts);
+        require(p.c.r.count("subathon_contributions") == credits &&
+                    p.c.r.count("subathon_app_effects") == credits &&
+                    p.c.head().timer.main_remaining_ms == head,
+                "every Cheer is credited once");
+    }
+    using Waiting::credited;
+};
 void lanes() {
     QTest::addColumn<bool>("twitch");
     QTest::newRow("twitch") << true;
@@ -625,6 +677,67 @@ class IntakeTests final : public QObject {
                     result.reason == IntakeReason::authority && result.astro &&
                     result.astro->admission == se::DeliveryAdmission{StorageError::invalid_work} &&
                     !result.astro->completions);
+            w.p.detach();
+        });
+    }
+    // #1692: while the clock tries its read again, it serves as it did during the read.
+    void retryingReplies() { // I1
+        row([] {
+            Retrying w;
+            auto &r = w.p.c.r;
+            QCOMPARE(r.call(Route::state),
+                     api009a3::state("active", "main", 85000, 120000, "[]", 1000));
+            const auto before = r.image();
+            QCOMPARE(r.call(Route::manual_pause, api009a3::pause(true, "04")), unavailable);
+            QCOMPARE(r.call(Route::manual_pause, api009a3::pause(false, "05")), unavailable);
+            QVERIFY(r.image() == before);
+            w.recovers(2000, 2000, 83000);
+            QCOMPARE(r.call(Route::state),
+                     api009a3::state("active", "main", 83000, 120000, "[]", 3000));
+            w.p.detach();
+        });
+    }
+    void retryingCheer() { // I2: 85,000 - 1,500 + 5,000, then - 750 + 5,000
+        row([] {
+            Retrying w;
+            w.at(1500);
+            w.cheer("m2");
+            w.credited({{"m1", 1000}, {"m2", 2500}}, 2, 88500);
+            QVERIFY(w.fire(2000));
+            QVERIFY(!w.p.c.r.program->unavailable() && w.p.c.r.wake && !w.heartbeat());
+            w.credited({{"m1", 1000}, {"m2", 2500}}, 2, 88500);
+            w.at(2250);
+            w.cheer("m3");
+            w.credited({{"m1", 1000}, {"m2", 2500}, {"m3", 3250}}, 3, 92750);
+            w.p.detach();
+        });
+    }
+    void retryingTip() { // I3
+        row([] {
+            Retrying w;
+            w.at(1500);
+            w.post(false);
+            auto recorded = [&] {
+                w.credited({{"m1", 1000}, {"one", 2500}}, 1, 85000);
+                auto lane = w.p.intake->status().astro.value();
+                QVERIFY(lane.completions == 1 && lane.terminal &&
+                        lane.terminal->verdict == Verdict::recorded);
+            };
+            recorded();
+            w.recovers(2000, 2000, 83000);
+            recorded();
+            w.p.detach();
+        });
+    }
+    void retryingCheerThenDue() { // I5: the read fails again, then 88,500 - 1,500
+        row([] {
+            Retrying w;
+            w.at(1500);
+            w.cheer("m2");
+            w.credited({{"m1", 1000}, {"m2", 2500}}, 2, 88500);
+            w.refuse(2000);
+            w.recovers(3000, 1500, 87000);
+            w.credited({{"m1", 1000}, {"m2", 2500}}, 2, 88500);
             w.p.detach();
         });
     }
