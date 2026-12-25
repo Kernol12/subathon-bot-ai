@@ -1389,15 +1389,11 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.listen());
         const auto before = r.seRevision();
         QVERIFY(!before.isEmpty());
-        const auto silent = [&] {
-            const auto body =
-                body_of({{"expected_revision", before}, {"token", QString::fromStdString(r.seA)}});
-            const auto reply = r.wire(SetupRig::post_json(se_enter_path, body, bearer(r.token)));
-            r.replies.push_back(reply.bytes);
-            return reply.closed && reply.bytes.empty();
+        // §1: a 503 or no byte, and nothing else. Without a reply the connection can stay open.
+        const auto refused = [&] {
+            const auto reply = r.seEnter(before, r.seA);
+            return reply.empty() || reply == unavailable;
         };
-        // §3 allows a 503 or no reply, and nothing else.
-        const auto refused = [&] { return silent() || r.replies.back() == unavailable; };
         // The writer refuses: every completion admits the next filler, so its queue stays full.
         bool full = true;
         qsizetype pending = 0;
@@ -1425,7 +1421,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
                      *r.writer, WorkControlFault::lose_next_commit_ack),
                  StorageError::none);
-        QVERIFY(silent());
+        QVERIFY(r.seEnter(before, r.seA).empty());
         const auto stored = r.stored();
         QCOMPARE(stored.size(), 1);
         QVERIFY(refused());

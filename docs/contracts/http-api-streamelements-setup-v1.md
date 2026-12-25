@@ -34,10 +34,12 @@ read-only unit with the same session and owner check. It never loads or decrypts
 | POST without a configured channel ID | 503 `unavailable` |
 | With a channel ID: server stopping, or without credential key or ready provider setup | 503 `unavailable` |
 | The write or its commit failed | 503 `unavailable` |
-| The outcome of the commit is unknown | No reply, the connection closes |
+| The server could not take the write, for example because its queue is full | No reply, and the connection can stay open |
+| The outcome of the commit is unknown | No reply, and the connection can stay open |
 
-A client treats the closed connection like no answer (§3), as for
-[overlay links](http-api-overlay-links-v1.md) §4. This family has no 503 `outcome_unknown`.
+In a local run both connections closed after about five seconds. A client need not wait for
+that: it treats both cases like no answer and reads the state (§3). This family has no 503
+`outcome_unknown`.
 
 ## 2. Enter or replace the token
 
