@@ -3,14 +3,17 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // The StreamElements token: what the server says about it, what became of the last action, and one
-// button that opens the form in its own place. The field is wiped before the token is sent and
-// whenever the form closes, and leaving the page closes the form.
+// button that opens the form in its own place, or first the question for the password. The field is
+// wiped before the token is sent and whenever the form closes, and leaving the page closes both.
 Column {
     id: panel
     objectName: "elementsPanel"
     required property var model
     readonly property bool offered: !!model?.offered
     readonly property bool open: !!model?.open
+    readonly property bool confirming: !!model?.confirming
+    // This session has started a Twitch link, which ends with a new password.
+    property alias attempt: question.attempt
     readonly property Item active: Window.activeFocusItem
     // The last control with the focus is in this card, although it may be gone by now.
     property bool held: false
@@ -24,6 +27,9 @@ Column {
         else if (active && !within(panel, active))
             held = false
     }
+    // Neither opens on a press alone, and then only a focus that was in this card follows.
+    onConfirmingChanged: if (held) Qt.callLater(focusEditor)
+    onOpenChanged: if (held) Qt.callLater(focusEditor)
     spacing: 14
 
     function within(item, root) {
@@ -38,9 +44,18 @@ Column {
         field.wipe()
         model.save(token)
     }
+    // Puts the focus into the question or the form that is open.
+    function focusEditor() {
+        if (confirming) {
+            question.focusInput()
+        } else if (open) {
+            form.forceLayout()
+            field.focusInput()
+        }
+    }
     // Gives a focus whose control is gone to the button, once a command is through.
     function resume() {
-        if (!held || open || within(active, panel) && active.visible && active.enabled)
+        if (!held || open || confirming || within(active, panel) && active.visible && active.enabled)
             return
         if (!button.visible) {
             held = false
@@ -77,17 +92,20 @@ Column {
     OrbitButton {
         id: button
         objectName: "elementsEnter"
-        visible: !!panel.model?.enterable && !panel.open
+        visible: !!panel.model?.enterable && !panel.open && !panel.confirming
         enabled: !!panel.model?.ready
         compact: true
         text: panel.model?.stateId === "elements.stored" ? qsTrId("elements.replace") : qsTrId("elements.enter")
         onClicked: {
             panel.model.enter()
-            if (panel.open) {
-                form.forceLayout()
-                field.focusInput()
-            }
+            panel.focusEditor()
         }
+    }
+    PasswordQuestion {
+        id: question
+        width: panel.width
+        model: panel.model
+        card: "elements"
     }
     Column {
         id: form

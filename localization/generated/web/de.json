@@ -52,6 +52,48 @@
         "text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Kanal-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein."
       }
     },
+    "confirm.attempt": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die begonnene Twitch-Verknüpfung endet damit. Beginnen Sie sie danach erneut."
+      }
+    },
+    "confirm.continue": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Weiter"
+      }
+    },
+    "confirm.lost": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat nicht verwertbar geantwortet. Sie sind weiterhin angemeldet. Geben Sie das Passwort erneut ein."
+      }
+    },
+    "confirm.refused": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat dieses Passwort nicht angenommen. Sie sind weiterhin angemeldet."
+      }
+    },
+    "confirm.text": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Geben Sie Ihr Passwort ein. Sie bleiben angemeldet."
+      }
+    },
+    "confirm.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server kann das Passwort gerade nicht prüfen. Sie sind weiterhin angemeldet. Bitte versuchen Sie es erneut."
+      }
+    },
     "connection.action.connect": {
       "parameters": {},
       "plural": null,
@@ -120,13 +162,6 @@
       "plural": null,
       "forms": {
         "text": "Mit dem Server verbinden"
-      }
-    },
-    "elements.again": {
-      "parameters": {},
-      "plural": null,
-      "forms": {
-        "text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie das Token bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."
       }
     },
     "elements.channel": {
@@ -2841,13 +2876,6 @@
         "text": "Das Konto wich vom verknüpften Konto ab."
       }
     },
-    "twitch.again": {
-      "parameters": {},
-      "plural": null,
-      "forms": {
-        "text": "Dafür muss Ihre Anmeldung weniger als fünf Minuten zurückliegen. Halten Sie ID und Geheimnis bereit, melden Sie sich im Menü ab und wieder an und öffnen Sie diese Seite erneut."
-      }
-    },
     "twitch.application_changed": {
       "parameters": {},
       "plural": null,
@@ -3062,7 +3090,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Dieser Versuch ist in dieser Sitzung nicht verfügbar. Beginnen Sie nach der Abmeldung erneut."
+        "text": "Dieser Versuch ist in dieser Sitzung nicht verfügbar. Beginnen Sie die Verknüpfung erneut."
       }
     },
     "twitch.pair": {

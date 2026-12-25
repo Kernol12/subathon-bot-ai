@@ -41,10 +41,11 @@ struct OverlayPeer : OverlayLinksTransport {
     QList<std::pair<OverlayLinkAction, QByteArray>> linkCalls;
     Completion linkPending, linkLate;
     bool linkValid = true;
+    QByteArray linkBearer = timerAuthorization();
 
     void requestOverlayLinks(OverlayLinkAction action, const QByteArray &authorization,
                              const QByteArray &body, Completion completion) override {
-        linkValid &= !linkPending && authorization == timerAuthorization() &&
+        linkValid &= !linkPending && authorization == linkBearer &&
                      body.isEmpty() == (action == OverlayLinkAction::Read);
         linkCalls.append({action, body});
         linkPending = std::move(completion);

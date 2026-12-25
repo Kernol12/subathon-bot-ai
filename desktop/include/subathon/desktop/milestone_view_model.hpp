@@ -68,6 +68,7 @@ class MilestoneViewModel final : public QObject {
     LoginModel *login_ = nullptr;
     MilestoneTransport *transport_ = nullptr;
     quint64 generation_ = 0;
+    quint64 session_ = 0; // the one the last request was sent with
     bool visible_ = false;
     bool connected_ = false;
     bool pending_ = false;

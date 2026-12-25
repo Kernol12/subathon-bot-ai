@@ -26,7 +26,8 @@ DESKTOP-002 (#414) shows the timer after sign-in when the server advertises
 phase from the first receipt of each observation. Only a server read can change
 the phase, end the timer or update its pause reasons. A connection loss disables
 commands and leaves the countdown visible for up to three seconds from the last
-valid read. A denied or invalid read clears it immediately. A 401 ends the session.
+valid read. A denied or invalid read clears it immediately. A 401 ends the session
+if the request belongs to the present one.
 
 Start, Pause and Resume each trigger a fresh read. Resume clears only the manual
 pause. If a command's outcome is uncertain, Retry becomes available only after a
@@ -40,7 +41,8 @@ positive first target the bar starts at zero. Between targets it uses the server
 interval. A nonpositive first target, an empty track or a completed track has no bar.
 A slow or interrupted read leaves the last good sample visible for up to three
 seconds from receipt. Denial or an invalid response clears it immediately. A 401
-ends the shared session. Editing and actions remain unavailable.
+ends the shared session if the request belongs to the present one. Editing and
+actions remain unavailable.
 
 The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
 Milestones, Connections, Overlay links and Server; the first, second and fourth only if the server
@@ -56,6 +58,19 @@ a held link and all data of the session. Otherwise the program stays signed in, 
 confirmed or sent and never repeats the request. Not wiped are copies in request headers, Qt's
 network and TLS buffers, the clipboard and its history, swap and crash files.
 
+The password in place (#1723): the server wants a sign-in younger than five minutes for the
+StreamElements token and the Twitch application. From four minutes on, and after a refusal for that
+reason, the card asks for the password instead of opening its form. An accepted password makes a new
+session and the owner goes on there; what was typed before a refusal is typed again. The program
+sends each password once and stays signed in whatever the answer is. It ends the earlier session on
+the server about a minute later, once and without a message. If that fails or the program ends
+before, that session ends by itself, after 24 hours by default. So does one that nobody knows after
+a lost answer; the server does not offer a list of sessions yet. The user name is kept in memory for
+this until the session ends. The field is wiped before the call into the model and whenever the
+question closes, the model's argument as soon as the request is built, the body after the call and
+the answer after reading. Not wiped are the copies named for the token below. A Twitch link that is
+under way belongs to the earlier session and has to be started again; the question says so.
+
 DESKTOP links for OBS (#1654): when the server advertises `api.overlay-links.v1`, the owner
 makes, replaces and revokes the timer and progress bar links. The program never repeats a
 command; after a lost or unusable answer it reads the state and says what that proves. A new
@@ -68,9 +83,7 @@ files.
 The StreamElements token (#1653): when the server advertises `api.streamelements-setup.v1`, the
 owner enters or replaces it on Connections. "Saved" means that the server stored it, not that
 StreamElements accepts it. The program never sends a token twice by itself; after a lost or
-unusable answer it reads the state and says what that proves. The server wants a sign-in younger
-than five minutes, so from four minutes on the page asks for a new one instead of opening the form.
-The field is wiped before the token is sent, whenever the form closes and at a normal end of the
+unusable answer it reads the state and says what that proves. The field is wiped before the token is sent, whenever the form closes and at a normal end of the
 program, not after a crash or a kill. The model overwrites its argument as soon as the request is
 built, and the request body after the call. Not wiped are short-lived copies in QML and `QString`,
 Qt's copy of the request until the reply is released, Qt's network and TLS buffers, the clipboard
@@ -79,7 +92,7 @@ and its history, swap and crash files.
 The Twitch application (#1698): when the server advertises `api.twitch-setup.v1`, Connections shows
 the return address and the owner enters or replaces client ID and client secret there. The program
 never sends them twice by itself, and it names a result only for the revision its own entry got.
-The four-minute rule is the one above. Both fields are wiped before the call into the model and
+Both fields are wiped before the call into the model and
 whenever the form closes, and at the end of the program as above. The model overwrites its
 arguments as soon as the body is built, the body after the call and the server's raw answer after
 reading, since that can hold Twitch's address of an attempt. The state of the link, its

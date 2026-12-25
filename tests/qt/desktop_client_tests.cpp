@@ -71,6 +71,9 @@
 // clang-format on
 #include "desktop_client_fake_server.hpp"
 #include "desktop_guided_setup_fixture.hpp"
+#include "desktop_milestone_view_fixture.hpp"
+#include "desktop_overlay_links_fixture.hpp"
+#include "desktop_sign_out_fixture.hpp"
 
 #include "subathon/desktop/appearance_model.hpp"
 #include "subathon/desktop/connection_model.hpp"
@@ -155,6 +158,18 @@ QByteArray savedValue(const QByteArray &bytes, const QByteArray &key) {
             return parts.last().trimmed();
     }
     return {};
+}
+
+// #1723 K8: while a request is out, a second sign-in is accepted; then the request gets a 401.
+void denyLate(TimerRig &r, SignOutPeer &peer, TimerTransport::Completion &out, QByteArray &bearer) {
+    r.login.bindSignOut(peer);
+    r.server.loginReplies = {loginAgain()};
+    QVERIFY(out);
+    QCOMPARE(r.login.renew(QString(8, 'p')), LoginModel::Renewal::Renewed);
+    bearer = bearerAgain();
+    std::exchange(out, {})(reply(401, {}));
+    QCOMPARE(r.login.state(), LoginModel::State::SignedIn);
+    QCOMPARE(peer.signOuts, 0);
 }
 
 } // namespace
@@ -1248,6 +1263,69 @@ class DesktopClientTests : public QObject {
         QVERIFY(!model.setLanguage("DE"));
         QCOMPARE(model.language(), QStringLiteral("en"));
         QCOMPARE(qtTrId("connection.status.connected"), QStringLiteral("Connected"));
+    }
+
+    // K8: a late 401 to a read changes nothing that is shown; the next read has the second token.
+    void K8_timer() {
+        SignOutPeer peer;
+        TimerRig r;
+        QVERIFY(r.observe(active()));
+        r.wake.advance(ms(1000));
+        denyLate(r, peer, r.wire.pending, r.wire.bearer);
+        QCOMPARE(r.timer.readErrorId(), "");
+        QCOMPARE(r.timer.statusId(), "timer.status.running");
+        r.wake.advance(ms(1000));
+        QVERIFY(r.wire.reading());
+    }
+    void K8_milestones() {
+        SignOutPeer peer;
+        ProgressRig r;
+        QVERIFY(r.begin() && r.deliver(2));
+        r.poll.advance(ms(1000));
+        denyLate(r, peer, r.progress.pending, r.progress.bearer);
+        QCOMPARE(r.model.statusId(), "");
+        QVERIFY(r.model.view());
+        QVERIFY(r.next(progressExample(2)));
+    }
+    void K8_providers() {
+        SignOutPeer peer;
+        ProviderRig r;
+        QVERIFY(r.first());
+        r.poll.advance(ms(1000));
+        denyLate(r, peer, r.peer.current, r.peer.bearer);
+        QCOMPARE(r.model.statusId(), "");
+        QVERIFY(!r.model.rows().isEmpty());
+        QVERIFY(r.next(providers()));
+    }
+    void K8_overlayLinks() {
+        SignOutPeer peer;
+        OverlayRig r;
+        QVERIFY(r.first("active 4"));
+        r.poll.advance(ms(1000));
+        denyLate(r, peer, r.linkPending, r.linkBearer);
+        QCOMPARE(r.at(), "active replace revoke on");
+        QVERIFY(r.read(linkStates("active 4")));
+    }
+    void K8_guidedSetup() {
+        SignOutPeer peer;
+        SetupRig r;
+        QVERIFY(r.first());
+        r.poll.advance(ms(1000));
+        denyLate(r, peer, r.get.pending, r.setupBearer);
+        QCOMPARE(r.guide.statusId(), "");
+        QVERIFY(!r.guide.status().isEmpty());
+        QVERIFY(r.next(setupSample()) && r.validSetup);
+    }
+    // The trial has no answer then, and it is not sent again.
+    void K8_guidedTrial() {
+        SignOutPeer peer;
+        SetupRig r;
+        QVERIFY(r.first());
+        r.guide.submit();
+        denyLate(r, peer, r.postTrial.pending, r.setupBearer);
+        QCOMPARE(r.guide.trialId(), "guided.trial_unavailable");
+        QVERIFY(r.next(setupSample()) && r.validSetup);
+        QCOMPARE(r.postTrial.sent, 1);
     }
 };
 

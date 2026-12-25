@@ -174,6 +174,7 @@ void OverlayLinksModel::request(OverlayLinkAction action, const QByteArray &body
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
+    session_ = login_->session();
     transport_->requestOverlayLinks(action, authorization, body,
                                     [self, operation, action](TransportResult result) {
                                         auto *reply = std::get_if<HttpReply>(&result);
@@ -189,8 +190,8 @@ void OverlayLinksModel::complete(OverlayLinkAction action, HttpReply *reply) {
     pending_ = false;
     if (!reply)
         return connection_->transportLost();
-    if (reply->status == 401)
-        return login_->invalidateSession();
+    if (reply->status == 401 && login_->denied(session_))
+        return;
     const auto received = now_();
     if (action != OverlayLinkAction::Read)
         next_ = received; // Only a read tells what the state is now.
@@ -205,8 +206,8 @@ void OverlayLinksModel::complete(OverlayLinkAction action, HttpReply *reply) {
             link.wipe();
         states_.clear();
         status_ = "overlay.denied";
-    } else if (action == OverlayLinkAction::Read) {
-        acceptRead(*reply);
+    } else if (action == OverlayLinkAction::Read && reply->status != 401) {
+        acceptRead(*reply); // a 401 is for an earlier session
     }
     update();
 }
