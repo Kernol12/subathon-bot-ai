@@ -4,6 +4,8 @@
 #include "desktop_elements_fixture.hpp"
 #include "subathon/desktop/twitch_setup_model.hpp"
 
+#include <algorithm>
+
 namespace subathon::desktop::test {
 
 inline const QString kTwitch = QStringLiteral("api.twitch-setup.v1");
@@ -29,14 +31,27 @@ inline QByteArray twitchSetup(const QString &spec) {
     }
     return QJsonDocument(body).toJson(QJsonDocument::Compact);
 }
-// The answer to a read: "lost", a bare status or a state.
-inline TransportResult twitchReply(const QString &spec) {
-    if (spec == u"lost")
+// The answer to a request: "lost", "accepted 8", "example empty", a status with the code of its
+// failure and the values of X-Subathon-Reauthenticate, as in "403 not_authorized 1+1", or a state.
+// A bare status has the body of a good state, which must not count.
+inline TransportResult twitchReply(const QString &text) {
+    const auto words = text.toLatin1().split(' ');
+    bool failure = false;
+    const int status = words[0].toInt(&failure);
+    if (text == u"lost")
         return TransportFailure{};
-    const int status = spec.toInt();
-    return status ? reply(status, {}) : reply(200, twitchSetup(spec));
+    if (words[0] == "accepted")
+        return elementsStored(words[1]);
+    if (words[0] == "example")
+        return reply(200, example("twitch-setup-" + words[1] + ".json"));
+    if (!failure || words.size() == 1)
+        return reply(failure ? status : 200, twitchSetup(failure ? "ready 8" : text));
+    QByteArrayList headers;
+    if (words.size() > 2)
+        for (const auto &value : words[2].split('+'))
+            headers << "X-Subathon-Reauthenticate: " + value;
+    return elementsFailure(status, words[1], headers);
 }
-inline HttpReply twitchAccepted(const QByteArray &revision) { return elementsStored(revision); }
 // `id` and `secret` as they stand in JSON.
 inline QByteArray twitchBody(const QByteArray &revision, const QByteArray &id,
                              const QByteArray &secret) {
@@ -55,8 +70,11 @@ struct TwitchPeer : TwitchSetupTransport {
 };
 
 struct TwitchRig : TimerRig, TwitchPeer {
+    const QString id = QString(30, 'i'), secret = QString(40, 'x');
     FakeClock poll;
     TwitchSetupModel model{poll, [this] { return poll.now(); }};
+    QByteArray revision; // of the last state
+    QList<TransportResult> offer;
 
     TwitchRig() : TimerRig(negotiatedWith({"api.login.v1", kTwitch})) {
         model.bind(connection, login, *this);
@@ -82,19 +100,65 @@ struct TwitchRig : TimerRig, TwitchPeer {
             poll.advance(std::chrono::seconds(1));
         return twitch.elementOpen(false) && twitch.elementAnswer(std::move(result));
     }
-    bool read(const QString &spec) { return read(twitchReply(spec)); }
-    bool first(const QString &spec) {
-        signIn();
-        return read(spec);
+    bool read(const QString &spec) {
+        revision = spec.section(' ', 1, 1).toLatin1();
+        return read(twitchReply(spec));
     }
-    bool send(const QString &id = QString(30, 'i'), const QString &secret = QString(40, 'x')) {
-        const int before = twitch.elementPosts();
-        model.enter();
+    // Only an open form that is ready sends, once and exactly this.
+    bool save() {
+        const int due = twitch.elementPosts() + (model.open() && model.ready());
+        const auto body = twitchBody(revision, id.toLatin1(), secret.toLatin1());
+        const bool sends = due > twitch.elementPosts();
         model.save(id, secret);
-        return twitch.elementOpen(true) && twitch.elementPosts() == before + 1;
+        return twitch.elementPosts() == due && (!sends || twitch.elementCalls.last() == body);
     }
-    // Signed in with this state, and one application on its way.
-    bool sent(const QString &spec = "none 7") { return first(spec) && send(); }
+    // One step: "+999" milliseconds, "= " what the card says, "> " the answer to the command,
+    // "late " the answer to the last request that was cancelled, one of the words below, or else
+    // the answer to the next read.
+    bool step(const QString &text) {
+        const auto rest = text.section(' ', 1);
+        const auto act = [](auto &&action) { return action(), true; };
+        if (text.startsWith('+'))
+            return act([&] { poll.advance(std::chrono::milliseconds(text.toInt())); });
+        if (text.startsWith('='))
+            return at() == rest;
+        if (text.startsWith('>'))
+            return twitch.elementOpen(true) && twitch.elementAnswer(twitchReply(rest));
+        if (text.startsWith("late"))
+            return twitch.elementLate && act([&] { twitch.elementLate(twitchReply(rest)); });
+        if (text.startsWith("dialled"))
+            return rest.toInt() ==
+                   std::ranges::count(server.calls, "/api/v1/negotiate", &FakeServer::Call::path);
+        const std::pair<const char *, std::function<bool()>> words[]{
+            {"idle", [&] { return !twitch.elementPending; }},
+            {"reading", [&] { return twitch.elementOpen(false); }},
+            {"enter", [&] { return act([&] { model.enter(); }); }},
+            {"leave", [&] { return act([&] { model.dismiss(); }); }},
+            {"save", [&] { return save(); }},
+            {"send", [&] { return model.enter(), model.open() && save(); }},
+            {"loss", [&] { return act([&] { connection.transportLost(); }); }},
+            {"offline", [&] { return offer = std::exchange(server.replies, {}), step("loss"); }},
+            {"online",
+             [&] {
+                 return server.replies = offer,
+                        act([&] { reconnect.advance(std::chrono::seconds(2)); });
+             }},
+            {"sign-out", [&] { return act([&] { login.invalidateSession(); }); }},
+            {"sign-in", [&] { return act([&] { signIn(); }); }},
+            {"detach", [&] { return act([&] { model.detach(); }); }},
+            {"bind", [&] { return act([&] { model.bind(connection, login, *this); }); }}};
+        for (const auto &[word, action] : words)
+            if (text == QLatin1String(word))
+                return action();
+        return read(text);
+    }
+    // Plays the steps, with ", " between them, and says where the card is then or what went wrong.
+    QString play(const QString &steps) {
+        for (const auto &text : steps.split(", "))
+            if (!step(text))
+                return "failed: " + text + ", at " + at();
+        return at();
+    }
 };
 
 } // namespace subathon::desktop::test

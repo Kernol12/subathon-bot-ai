@@ -506,7 +506,7 @@ class DesktopTransportTests : public QObject {
     // #1698 W1: the exact requests, a read directly after the answer, and no trace afterwards.
     void W1_twitchApplication() {
         TwitchProgram p;
-        p.answer = twitchAccepted("4097");
+        p.answer = elementsStored("4097");
         QVERIFY2(p.start(), "No state of the Twitch setup is read");
         p.state = "ready 4097 application done";
         QVERIFY(p.send({"twitch.checked"}));

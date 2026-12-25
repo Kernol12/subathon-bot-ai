@@ -167,14 +167,14 @@ TestCase {
         compare(parts.map(part => orbit.roleOf(part)), [Accessible.EditableText, Accessible.EditableText, Accessible.Button, Accessible.Button])
         compare(orbit.nameOf(shown("twitchCopy")), say.copy)
         press("twitchCancel")
-        for (const [name, answer, then, ...messages] of [["again", "again", "ready 7", "refused", "again"],
+        for (const [name, answer, then, ...messages] of [["again", "403 not_authorized 1", "ready 7", "refused", "again"],
                                                          ["open", "503", "ready 8", "open"],
                                                          ["unsure", "503", "ready 8", "unsure"],
                                                          ["conflict", "409", "ready 8", "conflict"],
-                                                         ["checked", "200 9", "ready 9 application done", "checked"],
-                                                         ["pair", "200 10", "ready 10 application client_mismatch", "refused", "pair"],
-                                                         ["transport", "200 11", "ready 11 application transport", "refused", "transport"],
-                                                         ["store", "200 12", "ready 12 application store_failed", "store"]].slice(0, row.whole ? 8 : 2)) {
+                                                         ["checked", "accepted 9", "ready 9 application done", "checked"],
+                                                         ["pair", "accepted 10", "ready 10 application client_mismatch", "refused", "pair"],
+                                                         ["transport", "accepted 11", "ready 11 application transport", "refused", "transport"],
+                                                         ["store", "accepted 12", "ready 12 application store_failed", "store"]].slice(0, row.whole ? 8 : 2)) {
             send(answer, then)
             look(name, card(say, "ready", messages))
         }
@@ -257,7 +257,7 @@ TestCase {
         for (const key of [Qt.Key_Return, Qt.Key_Space])
             keyClick(key)
         mouseClick(shown("twitchEnter"))
-        verify(orbit.twitchAnswer("200 8"))
+        verify(orbit.twitchAnswer("accepted 8"))
         now = "checking 8 application running"
         until(() => says(card(en, "checking", ["running"])))
         now = "ready 8 application done"
@@ -267,7 +267,7 @@ TestCase {
         now = ""
         press("twitchSave")
         shown("languageChoice").forceActiveFocus(Qt.TabFocusReason)
-        verify(orbit.twitchAnswer("200 9"))
+        verify(orbit.twitchAnswer("accepted 9"))
         now = "ready 9 application done"
         settle()
         verify(says(card(en, "ready", ["checked"])))
@@ -316,11 +316,11 @@ TestCase {
     // The page is left before the read after the answer; the next visit shows the outcome, and the
     // one after it no longer.
     function test_Q4_outcome_data() {
-        return [{tag: "again", answer: "again", then: "ready 7", messages: ["refused", "again"]},
+        return [{tag: "again", answer: "403 not_authorized 1", then: "ready 7", messages: ["refused", "again"]},
                 {tag: "refused", answer: "403", then: "ready 7", messages: ["refused"]},
                 {tag: "conflict", answer: "409", then: "ready 9", messages: ["conflict"]},
-                {tag: "checked", answer: "200 8", then: "ready 8 application done", messages: ["checked"]},
-                {tag: "pair", answer: "200 8", then: "ready 8 application provider_unclassified", messages: ["refused", "pair"]},
+                {tag: "checked", answer: "accepted 8", then: "ready 8 application done", messages: ["checked"]},
+                {tag: "pair", answer: "accepted 8", then: "ready 8 application provider_unclassified", messages: ["refused", "pair"]},
                 {tag: "unsure", answer: "503", then: "ready 7", messages: ["unsure"], stays: true},
                 {tag: "open", answer: "lost", then: "ready 8 application done", messages: ["open"], stays: true}]
     }

@@ -603,7 +603,7 @@ class OrbitScenario final : public MilestoneScenario {
         }
         return sent;
     }
-    // #1698: the Twitch application. A read is answered as twitchReply says.
+    // #1698: the Twitch application. Reads and commands are answered as twitchReply says.
     Q_INVOKABLE bool twitchPending() const { return shell->server.twitch.elementOpen(false); }
     Q_INVOKABLE bool twitchRead(const QString &answer) {
         return twitchPending() && shell->server.twitch.elementAnswer(test::twitchReply(answer));
@@ -617,15 +617,9 @@ class OrbitScenario final : public MilestoneScenario {
         return twitchPending() &&
                shell->server.twitch.elementAnswer(test::reply(200, QJsonDocument(body).toJson()));
     }
-    // Answers the application on its way: "200 8" accepted as revision 8, "again" sign-in too old,
-    // "lost" or a status.
     Q_INVOKABLE bool twitchAnswer(const QString &answer) {
-        const auto revision = answer.section(' ', 1).toLatin1();
         return shell->server.twitch.elementOpen(true) &&
-               shell->server.twitch.elementAnswer(answer == u"again" ? test::elementsTooOld()
-                                                  : !revision.isEmpty()
-                                                      ? test::twitchAccepted(revision)
-                                                      : test::twitchReply(answer));
+               shell->server.twitch.elementAnswer(test::twitchReply(answer));
     }
     // The revision of every request that sent exactly this pair, without printing another.
     Q_INVOKABLE QStringList twitchSent(const QString &id, const QString &secret) const {
