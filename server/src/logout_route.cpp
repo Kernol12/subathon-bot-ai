@@ -206,7 +206,7 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
         auto [work, completion] = operation->take(operation->service().make_work(
             command, nullptr,
             [operation](SessionLifecycleCompletion c) { finish(operation->handle(), reply(c)); }));
-        // A refused forward ends the command without a reply (api_host.hpp CommandHandle).
+        // A refused forward ends the command; the Host then replies or closes (api_host.hpp).
         (void)operation->handle().forward(std::move(work), std::move(completion));
     } catch (...) {
         // The work could not be prepared (limits, thread or allocation): 503.

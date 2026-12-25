@@ -1530,6 +1530,24 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             }
         }
     }
+    // The reply takes the way of `answer`: ready() adds the POST correlation and frees the
+    // route's in-flight place. Closes if the reply cannot be built.
+    void refuse_peer(const void *id) override {
+        std::lock_guard lock(mutex_);
+        for (std::size_t i = 0; i < peer_count_; ++i) {
+            auto &p = peers_[i];
+            if (!p.live || p.identity != id || !p.wake)
+                continue;
+            auto intent = bh::Intent::owner_ready;
+            try {
+                p.access_reply.emplace(public_reply::failure(503, "unavailable"));
+            } catch (...) {
+                intent = bh::Intent::close;
+            }
+            (void)foundation_->post(*p.wake, intent);
+            return;
+        }
+    }
     // Gap 2 (api-host-lifecycle-v1-corrections-2.md §1.18): unreachable today, because the
     // mailbox has `per_peer` slots, every lease holds its record's association until it is
     // destroyed, and ordered replies go through the peer's FIFO, never here. Should it be

@@ -1,8 +1,9 @@
-# HTTP API — v1, revision 18
+# HTTP API — v1, revision 19
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
-Revision 17 (#1652) adds StreamElements setup in §§4, 6 and 8. Revision 18 (#1330) adds
-contribution review in §§6 and 8. See git history for earlier revisions.
+Revision 18 (#1330) adds contribution review in §§6 and 8. Revision 19 (#1694) says in §5 how
+a command ends whose write is refused or whose outcome is unknown. See git history for
+earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
 [OpenAPI 3.1.1 document](../../schemas/http/api-v1/api.json) and synthetic examples.
@@ -191,6 +192,13 @@ host. This schema implies no idempotency, durability or authority.
 - 503/unavailable and 503/outcome_unknown on a command never prove rollback or
   success. The client keeps the operation's `operation_id` and does not report a
   confirmed failure; whether a retry returns the stored result is the family's rule.
+- If the writer refuses the first write step of a command, nothing of it ran or is
+  stored, and the server answers 503/unavailable at once. If the outcome of a commit is
+  unknown, the server answers the 503/outcome_unknown that the family promises for it;
+  if the family promises none, it sends no reply and closes the connection at once. If a
+  later step is refused after a part may be stored, it sends no reply and closes the
+  connection at once. The server never repeats a command. The client cannot tell the
+  causes of a 503 apart, so the rule above stays.
 - Current execution-time authorization applies to every command and every retry,
   including stored-operation retries (wire §4, WP25; specification §10). A command
   never accepts a client preview, another resource's revision or a negotiation
@@ -253,7 +261,7 @@ schema test file holds the valid and invalid cases for every component.
 | A13 | Present `X-Subathon-CSRF: 2` on public POST | 403/not_authorized |
 | A14 | Reference callers: POST `/api/reference/v1/negotiate`, GET `/api/reference/v1/timer` | Unchanged reference behaviour and package |
 | A15 | Command with a stale `expected_revision` that the owning family answers with the closed CommonFailure | 409/conflict; that body discloses no current state. A stored-result retry or reviewed typed conflict detail follows the family contract (§5) |
-| A16 | Command whose commit outcome is unknown | 503/outcome_unknown; the client reports no confirmed failure, and any retry keeps the same `operation_id` |
+| A16 | Command whose commit outcome is unknown | 503/outcome_unknown; the client reports no confirmed failure, and any retry keeps the same `operation_id`; a family that does not promise this code closes without a reply (§5) |
 | A17 | Valid correlation `0a1b` on a failing request | Failure body `correlation_id` is `"0a1b"` |
 | A18 | Protected route, no credential (`example-token` below stands for a well-formed token) | 401/not_authorized with `WWW-Authenticate: Bearer realm="subathon"` |
 | A19 | `Authorization: Bearer example-token` plus an account cookie | 401; no fallback to either form |

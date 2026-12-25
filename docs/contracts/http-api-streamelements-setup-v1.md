@@ -1,4 +1,4 @@
-# HTTP API — StreamElements setup v1, revision 1
+# HTTP API — StreamElements setup v1, revision 2
 
 [#1652](https://github.com/Kernol12/subathon-bot-ai/issues/1652), specification v0.45
 §§10 and 14, AUTH-15 and INTEGRATION-01, decisions 961.1 and 1652.1. Identity
@@ -34,12 +34,10 @@ read-only unit with the same session and owner check. It never loads or decrypts
 | POST without a configured channel ID | 503 `unavailable` |
 | With a channel ID: server stopping, or without credential key or ready provider setup | 503 `unavailable` |
 | The write or its commit failed | 503 `unavailable` |
-| The server could not take the write, for example because its queue is full | No reply, and the connection can stay open |
-| The outcome of the commit is unknown | No reply, and the connection can stay open |
+| The server could not take the write, for example because its queue is full | 503 `unavailable` at once; nothing is stored |
+| The outcome of the commit is unknown | No reply; the connection closes at once |
 
-In a local run both connections closed after about five seconds. A client need not wait for
-that: it treats both cases like no answer and reads the state (§3). This family has no 503
-`outcome_unknown`.
+After no answer the client reads the state (§3). This family has no 503 `outcome_unknown`.
 
 ## 2. Enter or replace the token
 

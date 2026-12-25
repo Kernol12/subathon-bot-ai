@@ -298,6 +298,9 @@ class CommandHandle final {
     // Finish(reply) after disconnect/elapsed failure refuses with that response
     // failure and ends without reply. A refused writer admission ends without
     // reply; no body/completion runs for it or fabricated result is emitted.
+    // "Ends without reply" holds for the command. On an unordered protected route
+    // the composed transport then answers 503 unavailable if nothing of the command
+    // ran, else it closes the connection at once (http-api-v1 §5, #1694).
     // Returning from execute/completion unfinished with no accepted unit pending
     // ends without reply that turn. Retained inert handles cannot pin payloads.
     // Foreign-thread destruction only records bounded lifetime-safe abandonment;

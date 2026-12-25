@@ -85,7 +85,8 @@ saves progress or contacts providers.
 | Capability disabled, other program state, required sample absent or output unavailable | 503 `unavailable` |
 | Complete observation | 200 SetupStatus |
 
-An unknown commit outcome withholds publication. No partial status is served.
+An unknown commit outcome withholds publication; the connection closes at once. No
+partial status is served.
 
 ## 5. Examples
 

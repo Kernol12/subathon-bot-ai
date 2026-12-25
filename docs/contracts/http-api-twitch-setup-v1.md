@@ -1,4 +1,4 @@
-# HTTP API — Twitch setup v1, revision 2
+# HTTP API — Twitch setup v1, revision 3
 
 [#1573](https://github.com/Kernol12/subathon-bot-ai/issues/1573) and
 [#1657](https://github.com/Kernol12/subathon-bot-ai/issues/1657),
@@ -43,7 +43,9 @@ sign-in of five minutes or older before that unit. Refusals before acceptance:
 
 A stopped timer clock blocks none of the routes.
 
-If the outcome of the unit is unknown, the command is not handed over.
+If the outcome of the unit is unknown, the command is not handed over. No reply is sent and
+the connection closes at once. If the server cannot take the unit, it answers 503
+`unavailable` at once.
 
 ## 2. Accepted commands
 

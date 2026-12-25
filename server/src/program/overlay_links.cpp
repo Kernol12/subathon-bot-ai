@@ -165,7 +165,7 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
     } else {
         return (void)handle.finish();
     }
-    // A refused forward ends the command without a reply (api_host.hpp CommandHandle).
+    // A refused forward ends the command; the Host then replies or closes (api_host.hpp).
     (void)op->handle.forward(
         [this, op](SqliteWorkContext context) -> QVariant {
             auto session = context.begin();

@@ -2960,7 +2960,7 @@ jobs:
               "$ctest_command" --preset api-host-native-debug -L '^api-1573-host$' "$@"
           }
           count="$(run_twitch_setup -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 42 || { echo "Expected 42 Twitch setup tests, found $count"; exit 1; }
+          test "$count" = 50 || { echo "Expected 50 Twitch setup tests, found $count"; exit 1; }
           run_twitch_setup --no-tests=error --output-on-failure
       - name: Run owner contribution review (#1330)
         run: |
