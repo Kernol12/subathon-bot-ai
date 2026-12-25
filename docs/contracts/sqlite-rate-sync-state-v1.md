@@ -8,7 +8,7 @@ requests, waits and counts are #402 part 1a.ii, publication is 1b, the timer and
 page binds the storage of [the schedule contract](rate-sync-schedules-logic-v1.md) and its corrections file, and
 changes neither.
 
-**The format stays correctable until 1a.ii is merged.** No product code writes the document before that, so no store holds one. If 1a.ii needs another field, it changes the codec and the contract openly in its own PR. The table and the migration do not change.
+**The format was correctable until #1617 merged.** No product code wrote the document before that, so no store holds an older form.
 
 ## 2. Catalog entry and row
 

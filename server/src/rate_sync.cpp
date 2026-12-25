@@ -52,6 +52,7 @@ constexpr std::pair<Cause, Reason> reasons[]{{Cause::none, Reason::none},
                                              {Cause::invalid, Reason::invalid_selector},
                                              {Cause::busy, Reason::busy},
                                              {Cause::provider_wait, Reason::provider_wait},
+                                             {Cause::retry, Reason::retry},
                                              {Cause::clock_unknown, Reason::clock_unknown},
                                              {Cause::invalid_reply, Reason::invalid_reply},
                                              {Cause::transient, Reason::transient}};
@@ -72,15 +73,20 @@ void need(bool ok, Cause cause) {
     if (!ok)
         throw cause;
 }
-// The store accepts more answers than this owner gives. One without a public name is damage.
+// The store accepts more reasons and answers than this owner gives. One without a public name is
+// damage.
+Cause named(Reason reason) {
+    const auto found = std::ranges::find(reasons, reason, &std::pair<Cause, Reason>::second);
+    need(found != std::end(reasons), Cause::corrupt);
+    return found->first;
+}
 Reply replayed(const Decision &d) {
     const auto *result = std::get_if<Disposition>(&d.result);
     need(result, Cause::corrupt);
     const auto outcome =
         std::ranges::find(outcomes, *result, &std::pair<Outcome, Disposition>::second);
-    const auto cause = std::ranges::find(reasons, d.reason, &std::pair<Cause, Reason>::second);
-    need(outcome != std::end(outcomes) && cause != std::end(reasons), Cause::corrupt);
-    return {outcome->first, cause->first, d.attempt, d.eligible_utc, true};
+    need(outcome != std::end(outcomes), Cause::corrupt);
+    return {outcome->first, named(d.reason), d.attempt, d.eligible_utc, true};
 }
 Reply rejected(Cause cause, std::optional<Number> attempt = {}) {
     return {Outcome::rejected, cause, attempt, {}, false};
@@ -137,23 +143,23 @@ std::optional<Ms> end_of(const Delay &wait) {
                ? std::optional(wait.start->ms + wait.ms)
                : std::nullopt;
 }
+Hold elapsed(Number attempt, const Delay &wait, const Clock &now) {
+    const auto rest = left(wait, now);
+    return {attempt, rest, {}, rest ? std::optional(*rest == 0) : std::nullopt};
+}
 // Every wait on its own: relative, UTC, one per hour, without an end, unresolved date.
 using Holds = std::array<std::optional<Hold>, 5>;
 Holds holds(const Waits &w, const Clock &now) {
     Holds all;
-    const auto elapsed = [&now](const std::optional<Wait<Delay>> &wait) -> std::optional<Hold> {
-        if (!wait)
-            return {};
-        const auto rest = left(wait->value, now);
-        return Hold{wait->attempt, rest, {}, rest ? std::optional(*rest == 0) : std::nullopt};
-    };
-    all[0] = elapsed(w.relative);
+    if (w.relative)
+        all[0] = elapsed(w.relative->attempt, w.relative->value, now);
     if (const auto &utc = w.absolute_utc)
         all[1] = Hold{utc->attempt,
                       {},
                       utc->value,
                       now.utc ? std::optional(*now.utc >= utc->value) : std::nullopt};
-    all[2] = elapsed(w.unreadable);
+    if (w.unreadable)
+        all[2] = elapsed(w.unreadable->attempt, w.unreadable->value, now);
     if (w.embargo)
         all[3] = Hold{w.embargo->attempt, {}, {}, false};
     if (w.unresolved_date)
@@ -336,17 +342,26 @@ void queue(State &s, Job job) {
     s.pending.push_back(std::move(job));
     std::ranges::sort(s.pending, {}, key);
 }
-auto waiting_for(State &s, std::optional<Day> day) {
-    return std::ranges::find(s.pending, day, &Job::past_day);
+// The job that waits for the same day, or the equal one for the newest rates.
+auto waiting_for(auto &s, const Job &job) {
+    return std::ranges::find_if(s.pending, [&job](const Job &j) {
+        return job.past_day ? j.past_day == job.past_day : key(j) == key(job);
+    });
 }
 auto open_as(State &s, Number attempt) {
     return std::ranges::find(s.open, attempt, &OpenJob::attempt);
 }
 
-// Whether a request for the newest rates is on its way.
-bool asked(const State &s) {
-    return std::ranges::any_of(s.open, [](const OpenJob &o) { return !o.job.past_day; });
+// The equal request that is on its way.
+const OpenJob *open_like(const State &s, const Job &job) {
+    const auto at =
+        std::ranges::find_if(s.open, [&job](const OpenJob &o) { return key(o.job) == key(job); });
+    return at == s.open.end() ? nullptr : &*at;
 }
+// Whether the server's own request for the newest rates, or an equal one, is on its way.
+bool asked(const State &s) { return open_like(s, job_for(s, {}, {})); }
+// Whether the step of the repeat after a failure is proved over.
+bool step_over(const State &s, const Clock &now) { return !s.retry || left(*s.retry, now) == 0; }
 // The first slot of the grid strictly after this time, if it can be represented.
 std::optional<Ms> slot_after(Ms anchor, Ms interval, Ms now) {
     now = std::max(now, anchor);
@@ -520,6 +535,7 @@ struct Service::Impl {
                                                          : Cause::invalid;
         return std::holds_alternative<HistoryDayBatch>(found);
     }
+    bool publishes() const { return ports.publisher.publish && ports.publisher.verify; }
     // What the next request for the newest rates waits for besides the provider: the repeat after
     // a failure, nothing for the first one, its slot, or the interval before the first anchor.
     struct Newest {
@@ -531,8 +547,7 @@ struct Service::Impl {
         }
     };
     std::optional<Newest> newest(const State &s) const {
-        const auto &step = ports.publisher;
-        if (!step.publish || !step.verify || asked(s))
+        if (!publishes() || asked(s))
             return {};
         if (s.retry)
             return Newest{Origin::retry, {}, s.retry};
@@ -541,6 +556,21 @@ struct Service::Impl {
         if (s.next || s.unanchored)
             return Newest{Origin::periodic, s.next, s.unanchored};
         return {};
+    }
+    // A press is the manual request for the newest rates.
+    Job press_of(const State &s) const {
+        auto job = job_for(s, {}, Origin::manual);
+        job.quotes = ports.policy.press;
+        return job;
+    }
+    auto waiting_press(auto &s) const {
+        return publishes() ? std::ranges::find_if_not(s.pending, &has_day) : s.pending.end();
+    }
+    // Whether the server sends this press by itself: a repeat, the first request or a due slot.
+    bool comes_anyway(const State &s, const Job &press, const Clock &now) const {
+        const auto job = newest(s);
+        return job && key(press) == key(job_for(s, {}, {})) &&
+               (job->origin != Origin::periodic || job->due(now));
     }
     // The next time at which a wake can do something. Now, if it can already. What waits for the
     // open request is left out, because its settlement arms again.
@@ -581,6 +611,8 @@ struct Service::Impl {
         if (s.open.size() < ports.policy.open_requests) {
             if (const auto job = newest(s); job && add(job->slot, job->wait))
                 return now;
+            if (waiting_press(s) != s.pending.end() && add({}, s.retry))
+                return now;
             if (now.utc && std::ranges::any_of(s.pending, &has_day) && add({}, {}))
                 return now;
         }
@@ -607,20 +639,32 @@ struct Service::Impl {
             return Reply{Outcome::held, Cause::clock_unknown, {}, {}, false};
         return {};
     }
+    // A press waits for the repeat after a failure as well. That one has no end in UTC.
+    std::optional<Reply> hold_press(const State &s, const Clock &now) const {
+        auto held = hold(s, now, false);
+        if (step_over(s, now))
+            return held;
+        if (!held)
+            return Reply{Outcome::held, Cause::retry, {}, {}, false};
+        held->eligible_utc.reset();
+        return held;
+    }
     // Takes the next number for this job. It counts as uncertain until it is settled, and it uses
-    // up the one attempt of the hour. The newest rates also use up what made them due.
+    // up the one attempt of the hour. The newest rates also use up what made them due, unless a
+    // press asks for another list.
     OpenJob reserve(const SqliteWorkSession &session, State &s, Job job, const Clock &now) const {
         need(s.issued < last_number, Cause::limit);
-        need(key(job) == key(job_for(s, job.past_day, {})), Cause::corrupt);
+        const bool whole = key(job) == key(job_for(s, job.past_day, {}));
+        need(whole || (!job.past_day && key(job) == key(press_of(s))), Cause::corrupt);
         const auto head = SqliteRateOverrideUnit(session).head();
         if (const auto *refusal = std::get_if<RateStoreRefusal>(&head))
             throw *refusal == RateStoreRefusal::resource_limit        ? Cause::limit
             : *refusal == RateStoreRefusal::unavailable               ? Cause::unavailable
             : *refusal == RateStoreRefusal::unsupported_retained_data ? Cause::unsupported
                                                                       : Cause::corrupt;
-        if (const auto at = waiting_for(s, job.past_day); at != s.pending.end())
+        if (const auto at = waiting_for(s, job); at != s.pending.end())
             s.pending.erase(at);
-        if (!job.past_day) {
+        if (whole && !job.past_day) {
             s.activation = false;
             s.retry.reset(), s.unanchored.reset();
             (void)use_slots(s, now);
@@ -638,9 +682,9 @@ struct Service::Impl {
         return open;
     }
     // After the commit the right, the waits and the past day, or what made the newest rates due,
-    // are proved once more. Then the one request leaves, or all that it took is given back. The
-    // hour is the one from before this reservation. The sample of this proof is the last one before
-    // the request leaves.
+    // are proved once more. A press needs only the step of the repeat to be over. Then the one
+    // request leaves, or all that it took is given back. The hour is the one from before this
+    // reservation. The sample of this proof is the last one before the request leaves.
     Reply release(const Change &c, const OpenJob &open, Action action, const Ref &actor) {
         auto refused = ports.allowed(action, actor, installation) ? Cause::none : Cause::denied;
         const auto now = clock();
@@ -650,9 +694,12 @@ struct Service::Impl {
             refused = Cause::provider_wait;
         const auto date = today(now);
         const auto job = newest(*c.prior);
-        if (refused == Cause::none &&
-            !(open.job.past_day ? date && *open.job.past_day < *date : job && job->due(now)))
-            refused = Cause::clock_unknown;
+        const bool press = !open.job.past_day && open.job.origin == Origin::manual;
+        const bool due = open.job.past_day ? date && *open.job.past_day < *date
+                         : press           ? step_over(*c.prior, now)
+                                           : job && job->due(now);
+        if (refused == Cause::none && !due)
+            refused = press ? Cause::retry : Cause::clock_unknown;
         if (refused != Cause::none) {
             stopped = {open, *c.prior, refused};
             return take_back(now);
@@ -661,7 +708,8 @@ struct Service::Impl {
         ports.send({request_for(open.job, open.attempt), Ticket(installation, open)});
         return c.reply;
     }
-    // Gives back all that the stopped reservation took.
+    // Gives back all that the stopped reservation took. A day and a press wait again, but a press
+    // that was not queued before does not if the server sends the same by itself.
     Reply undo(State &s, const Clock &now) const {
         const auto &[open, before, refused] = *stopped;
         const auto at = open_as(s, open.attempt);
@@ -671,14 +719,22 @@ struct Service::Impl {
         s.waits.unreadable = before.waits.unreadable;
         rearm(s.waits, now);
         auto reply = rejected(refused, open.attempt);
+        bool waits = true;
         if (!open.job.past_day) {
             s.activation = before.activation;
             s.next = before.next;
             s.retry = before.retry, s.unanchored = before.unanchored;
             s.status = before.status, s.status_reason = before.status_reason;
             reply.outcome = Outcome::held;
-        } else if (s.pending.size() < 2) { // Two other days may have waited already.
+            waits = waiting_for(before, open.job) != before.pending.end() ||
+                    (open.job.origin == Origin::manual && !comes_anyway(s, open.job, now));
+        }
+        if (waits && s.pending.size() == 2) // Two others wait already.
+            reply.outcome = Outcome::rejected;
+        else if (waits) {
             auto job = open.job;
+            if (!job.past_day)
+                job.origin = Origin::manual;
             job.reason = reason_of(refused);
             queue(s, std::move(job));
             reply.outcome = Outcome::held;
@@ -729,7 +785,8 @@ struct Service::Impl {
                 if (s.list == wanted.list && s.interval == interval && s.fetch_threshold == fetch &&
                     s.publication_threshold == publication)
                     return unchanged();
-                need(!asked(s), Cause::busy); // Its reply has to find its own settings.
+                // The reply with the newest rates has to find its own settings.
+                need(std::ranges::all_of(s.open, &has_day, &OpenJob::job), Cause::busy);
                 need(s.configuration < last_number, Cause::limit);
                 if (s.anchor && s.interval != interval) {
                     need(now.utc.has_value(), Cause::clock_unknown);
@@ -750,7 +807,7 @@ struct Service::Impl {
             s.interval = interval;
             s.fetch_threshold = fetch;
             s.publication_threshold = publication;
-            for (auto &job : s.pending) { // The days wait on, for the new settings.
+            for (auto &job : s.pending) { // They wait on, for the new settings.
                 job.configuration = s.configuration;
                 job.list = s.list;
             }
@@ -781,10 +838,9 @@ struct Service::Impl {
             if (stored(session, s, day))
                 return {Outcome::stored, Cause::none, {}, {}, false};
             auto job = job_for(s, day, Origin::manual);
-            for (const auto &running : s.open)
-                if (key(running.job) == key(job))
-                    return {Outcome::joined, Cause::none, running.attempt, {}, false};
-            const auto at = waiting_for(s, day);
+            if (const auto *running = open_like(s, job))
+                return {Outcome::joined, Cause::none, running->attempt, {}, false};
+            const auto at = waiting_for(s, job);
             const bool queued = at != s.pending.end();
             bool changed = rearm(s.waits, now);
             const auto held = hold(s, now, true);
@@ -811,7 +867,54 @@ struct Service::Impl {
         return c.reply;
     }
 
+    Reply request_newest(const Command &by) {
+        const auto now = clock();
+        const auto work = ports.work();
+        const auto text = "newest " + by.actor;
+        std::optional<OpenJob> open;
+        Change c;
+        const bool done = turn(c, [&](const SqliteWorkSession &session) -> Reply {
+            need(c.prior.has_value(), Cause::not_chosen);
+            if (const auto before = answered(c.prior, by, text))
+                return *before;
+            if (!publishes())
+                return {};
+            auto s = *c.prior;
+            auto job = press_of(s);
+            if (const auto *running = open_like(s, job))
+                return {Outcome::joined, Cause::none, running->attempt, {}, false};
+            rearm(s, now);
+            const auto held = hold_press(s, now);
+            if (!held) {
+                open = reserve(session, s, std::move(job), now);
+                c.leaves_open = true;
+            } else if (comes_anyway(s, job, now) || waiting_for(s, job) != s.pending.end()) {
+                return *held; // Correction 10. Nothing is saved.
+            } else {
+                need(s.pending.size() < 2, Cause::full);
+                job.reason = reason_of(held->cause);
+                queue(s, std::move(job));
+            }
+            const auto reply = held ? *held : accepted(open->attempt);
+            c.next = record(std::move(s), work, text, reply, &by);
+            return reply;
+        });
+        if (done && open)
+            return release(c, *open, Action::manual_sync, by.actor);
+        if (done)
+            arm(c.next, now);
+        return c.reply;
+    }
+
+    // Counts the requests, because one may be settled before the next turn.
     Reply wake() {
+        auto [first, more] = wake_once();
+        for (std::size_t sent = 1; more && sent < ports.policy.open_requests; ++sent)
+            more = wake_once().second;
+        return first;
+    }
+    // One change with at most one request, and whether another one may follow it.
+    std::pair<Reply, bool> wake_once() {
         const auto now = clock();
         const auto work = ports.work();
         std::optional<OpenJob> open;
@@ -835,14 +938,24 @@ struct Service::Impl {
                 else
                     send(job_for(s, {}, job->origin));
             }
+            const auto wait = [&](Job &job, const Reply &held) {
+                const auto reason = reason_of(held.cause);
+                changed |= std::exchange(job.reason, reason) != reason;
+                if (reply.outcome == Outcome::unchanged) // The first one that waits.
+                    reply = held;
+            };
+            if (const auto at = waiting_press(s); !open && at != s.pending.end()) {
+                if (const auto held = hold_press(s, now))
+                    wait(*at, *held);
+                else
+                    send(*at);
+            }
             const auto next_day = [&s] { return std::ranges::find_if(s.pending, &has_day); };
             const auto held = hold(s, now, true);
-            if (!open && held && next_day() != s.pending.end()) {
-                reply = *held;
+            if (!open && held)
                 for (auto &job : s.pending)
-                    changed |=
-                        std::exchange(job.reason, reason_of(held->cause)) != reason_of(held->cause);
-            }
+                    if (has_day(job))
+                        wait(job, *held);
             for (auto at = next_day(); !held && !open && at != s.pending.end(); at = next_day()) {
                 changed = true;
                 if (*at->past_day >= *today(now)) {
@@ -861,13 +974,16 @@ struct Service::Impl {
             c.next = record(std::move(s), work, "wake", reply);
             return reply;
         });
-        if (done && open)
-            return release(c, *open, Action::internal_sync, {});
+        if (done && open) {
+            const auto reply = release(c, *open, Action::internal_sync, {});
+            return {reply, reply.outcome == Outcome::accepted &&
+                               barred(Action::internal_sync, {}) == Cause::none};
+        }
         if (done)
             arm(c.next, now);
         else if (c.reply.outcome != Outcome::rejected)
             arm(c.prior, now, true); // A clock may have come back.
-        return c.reply;
+        return {c.reply, false};
     }
 
     // The whole reply as the store keeps a past day.
@@ -1006,6 +1122,17 @@ struct Service::Impl {
         Change c;
         turn(c, [&](const SqliteWorkSession &) {
             need(c.prior.has_value(), Cause::not_chosen);
+            need(c.prior->last_failure || !c.prior->retry, Cause::corrupt);
+            const auto latest = named(c.prior->status_reason);
+            v.result = c.prior->status == Status::failed ? latest : Cause::none;
+            for (const auto &job : c.prior->pending)
+                if (job.past_day)
+                    v.waiting.push_back(*job.past_day);
+                else {
+                    v.press = named(job.reason);
+                    if (const auto held = hold_press(*c.prior, now))
+                        v.press = held->cause; // What a new press would be told now.
+                }
             return unchanged();
         });
         if (c.reply.outcome != Outcome::unchanged)
@@ -1026,15 +1153,23 @@ struct Service::Impl {
         v.eligible = eligible(all);
         v.next_slot = s.next;
         v.permitted_utc = permitted(s, now);
-        if (const auto then = s.success ? checked(s.success->at).utc : std::nullopt;
-            then && now.utc && *now.utc >= *then)
-            v.fetch_age_ms = *now.utc - *then;
-        for (const auto &job : s.pending)
-            if (job.past_day)
-                v.waiting.push_back(*job.past_day);
+        v.success_utc = s.success ? checked(s.success->at).utc : std::nullopt;
+        if (v.success_utc && now.utc && *now.utc >= *v.success_utc)
+            v.fetch_age_ms = *now.utc - *v.success_utc;
+        if (s.history == History::never_succeeded)
+            v.fetch_warning = Warning::no_fetch;
+        else if (v.fetch_age_ms)
+            v.fetch_warning = *v.fetch_age_ms >= s.fetch_threshold ? Warning::due : Warning::clear;
         for (const auto &open : s.open)
             if (open.job.past_day)
                 v.open = open.job.past_day;
+            else
+                v.newest = open.attempt;
+        if (const auto &f = s.last_failure)
+            v.failed = {f->attempt, checked(f->at).utc};
+        v.retry_step = s.retry_step;
+        if (s.retry)
+            v.retry = elapsed(v.failed->attempt, *s.retry, now);
         v.requests = s.sent + s.uncertain;
         v.uncertain = s.uncertain;
         return v;
@@ -1102,6 +1237,13 @@ Reply Service::request_day(const Command &by, Day day) {
     if (!day.ok() || int(day.year()) < 1 || int(day.year()) > 9999)
         return rejected(Cause::invalid);
     return impl_->request_day(by, day);
+}
+Reply Service::request_newest(const Command &by) {
+    if (const auto cause = impl_->barred(Action::manual_sync, by.actor); cause != Cause::none)
+        return rejected(cause);
+    if (const auto cause = fault(by); cause != Cause::none)
+        return rejected(cause);
+    return impl_->request_newest(by);
 }
 std::variant<View, Cause> Service::view(const Ref &actor) {
     if (const auto cause = impl_->barred(Action::view_usage_cache, actor); cause != Cause::none)

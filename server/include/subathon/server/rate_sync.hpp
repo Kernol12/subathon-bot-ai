@@ -9,8 +9,8 @@
 #include <variant>
 #include <vector>
 
-// #1635 (#402 part 1a.ii, first half): what a caller may ask of the exchange-rate requests. The
-// rules are rate-sync-schedules-logic-v1.md with its corrections 01-09, the stored state is
+// #1635, #1731 and #1617 (#402 part 1a.ii): what a caller may ask of the exchange-rate requests.
+// The rules are rate-sync-schedules-logic-v1.md with its corrections 01-10, the stored state is
 // sqlite-rate-sync-state-v1.md. The trusted side is server/src/rate_sync.hpp. No settings route may
 // use this before a general change log exists (#981).
 namespace subathon::server::rate_sync {
@@ -49,7 +49,7 @@ struct SettingsLog {
 enum class Outcome {
     accepted,  // Saved. With an attempt, it is reserved. After a replay it may not have left.
     unchanged, // Nothing to do. Nothing was written.
-    joined,    // The same day is on its way as this attempt.
+    joined,    // The same request is on its way as this attempt.
     stored,    // The day is stored already, see sqlite_history_day.hpp.
     pending,   // Queued behind the open request.
     held,      // Queued until the named cause ends.
@@ -67,9 +67,10 @@ enum class Cause {
     invalid,
     limit,
     cadence, // Faster than 12 hours without a proved provider limit.
-    full,    // Two days wait already.
+    full,    // Two requests wait already.
     busy,
     provider_wait,
+    retry, // Only the repeat after a failed fetch is left to wait for. Never for a past day.
     clock_unknown,
     invalid_reply,
     transient,
@@ -93,6 +94,12 @@ struct Hold {
     std::optional<std::int64_t> left_ms, until_utc;
     std::optional<bool> met;
 };
+// The age of the last success against its threshold, due at equality. `no_fetch`: none so far.
+enum class Warning { unknown, no_fetch, clear, due };
+struct FailedFetch {
+    std::uint64_t attempt{};
+    std::optional<std::int64_t> utc;
+};
 struct View {
     Settings settings;
     std::uint64_t revision{};
@@ -110,6 +117,17 @@ struct View {
     std::optional<std::int64_t> next_slot, permitted_utc;
     // Since the last success. Unknown without a valid UTC time at either end.
     std::optional<std::int64_t> fetch_age_ms;
+    std::optional<std::int64_t> success_utc;
+    Warning fetch_warning{};
+    // The attempt that asks for the newest rates now. Until it is settled an edit is `busy`.
+    std::optional<std::uint64_t> newest;
+    std::optional<Cause> press; // Why a manual request for the newest rates is still queued.
+    // The last failed fetch of the newest rates, and why the latest one failed: `none` while one
+    // is open and after a success.
+    std::optional<FailedFetch> failed;
+    Cause result{};
+    unsigned retry_step{};     // 0-4 failures in a row, 4 also for more.
+    std::optional<Hold> retry; // The repeat after them, named by the failed attempt.
     // This server's usage: requests sent or possibly sent, and the possibly sent ones among them.
     std::uint64_t requests{}, uncertain{};
 };
@@ -123,6 +141,11 @@ class Requests {
     [[nodiscard]] virtual Reply choose(const Command &, const Settings &, const SettingsLog &) = 0;
     // The rates of one past day, for the whole currency list.
     [[nodiscard]] virtual Reply request_day(const Command &, std::chrono::year_month_day) = 0;
+    // The newest rates by hand. Sent at once if nothing holds them, together with what was due.
+    // `held` or `pending` changes nothing if the same request waits already, else it is queued and
+    // leaves later with the server's own right. `feature_not_implemented` while nothing here can
+    // publish them.
+    [[nodiscard]] virtual Reply request_newest(const Command &) = 0;
     [[nodiscard]] virtual std::variant<View, Cause> view(const std::string &actor) = 0;
 };
 } // namespace subathon::server::rate_sync

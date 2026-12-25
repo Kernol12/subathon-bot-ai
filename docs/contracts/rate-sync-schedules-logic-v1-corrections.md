@@ -80,3 +80,6 @@ governs the sentences it quotes; all other frozen text stays binding.
    `limit` when the first slot after a valid UTC time could not be stored. If the giving back is not
    saved, the next restore in the same process repeats it, and only the loss of the process leaves
    the request uncertain.
+10. **Correction 10 (L:105-106,177-182, R1, C1).** A joined press saves nothing. A press while an
+    activation, a due slot or a retry waits adds no second request. A press that is held because
+    equal work waits already saves nothing either.

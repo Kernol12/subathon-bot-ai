@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "frankfurter_ecb.hpp"
 #include "sqlite_rate_sync.hpp"
 #include <memory>
 #include <subathon/server/frankfurter_rates.hpp>
 #include <subathon/server/rate_sync.hpp>
 
-// #1635 and #1731 (#402 part 1a.ii): the one owner of the exchange-rate requests. It chooses the
-// source, reserves, releases and settles the requests for past days and for the newest rates, and
-// it keeps every provider wait, the grid and the repeats after a failure. Every change is one
-// writer turn on the state of sqlite-rate-sync-state-v1.md. The manual request for the newest
-// rates follows in #1617, the real publishing step in part 1b, the timer and the real request in
-// part 2.
+// #1635, #1731 and #1617 (#402 part 1a.ii): the one owner of the exchange-rate requests. It chooses
+// the source, reserves, releases and settles the requests for past days and for the newest rates,
+// and it keeps every provider wait, the grid and the repeats after a failure. Every change is one
+// writer turn on the state of sqlite-rate-sync-state-v1.md. #1617 adds the manual request for the
+// newest rates and the full status. The real publishing step follows in part 1b, the timer and the
+// real request in part 2.
 namespace subathon::server::rate_sync {
 enum class Action { configure_provider, manual_sync, view_usage_cache, internal_sync };
 // What the transport can prove. A complete reply proves `yes` by itself.
@@ -20,6 +21,8 @@ enum class Sent { no, yes, possibly };
 struct Policy {
     std::optional<Ms> minimum;    // A proved interval below 12 hours. Production has none.
     std::size_t open_requests{1}; // To this provider at one time, for both lanes together.
+    // The currencies that a manual request for the newest rates asks for. Production: all.
+    std::vector<std::string> press{ecb_quotes.begin(), ecb_quotes.end()};
 };
 
 // Names the one reserved attempt. Only the service makes it, and the transport hands it back.
@@ -94,6 +97,7 @@ class Service final : public Requests {
     ~Service() override;
     [[nodiscard]] Reply choose(const Command &, const Settings &, const SettingsLog &) override;
     [[nodiscard]] Reply request_day(const Command &, Day) override;
+    [[nodiscard]] Reply request_newest(const Command &) override;
     [[nodiscard]] std::variant<View, Cause> view(const Ref &actor) override;
 
     // First of all, and again after resolve() has found a reservation. Closes an open request as
@@ -102,10 +106,12 @@ class Service final : public Requests {
     // left is given back instead, if that could not be saved before.
     [[nodiscard]] Reply restore();
     // Renews lost elapsed proofs, resolves a date after UTC came back, uses up a slot that the open
-    // request serves, then sends at most one request: the newest rates if they are due, else a
-    // waiting day. While only the repeat after a failure waits, the answer is `unchanged`. The
-    // caller wakes when `Ports::arm` says so, after a change of the clocks, and again after
-    // `unavailable` or `not_saved`.
+    // request serves, then sends what may leave until `Policy::open_requests` are open: the newest
+    // rates if they are due, a waiting manual request for them, the waiting days. Each request is
+    // its own change, and the answer is that of the first one. While only the repeat after a
+    // failure waits, the answer is `unchanged`, or `held` with `retry` if a manual request waits
+    // for it. The caller wakes when `Ports::arm` says so, after a change of the clocks, and again
+    // after `unavailable` or `not_saved`.
     [[nodiscard]] Reply wake();
     // Counts the outcome once, keeps the provider's wait and stores the day or publishes the newest
     // rates, all in one change. A proposal that the step refuses is `rejected` with
