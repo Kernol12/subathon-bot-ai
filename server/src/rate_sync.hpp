@@ -105,6 +105,29 @@ struct NewestRates {
 [[nodiscard]] std::variant<Published, RateStoreRefusal>
 store_newest_rates(const SqliteWorkSession &, const NewestRates &);
 
+// #1803, the durable change log of the settings: a fresh SettingsLog per choice. The caller
+// supplies server UTC milliseconds as a plain signed value. Without a time it refuses before
+// calling (part 2 of #402). Schedule clocks remain independent. Both callbacks receive
+// SettingsEntry and the owner's active SqliteWorkSession for the respective turn. `append` writes
+// one durable entry last, in the transaction of the settings and receipt. Never commit, retry or
+// send.
+//
+// The eight columns of `subathon_identity_security_audit` (T5 of identity-storage-v1.md):
+// installation BLOB from singleton 1, ordinal INTEGER, category TEXT
+// `rate_configure_provider_accepted` for `configure_provider` and `accepted`, operation BLOB of the
+// fresh Work, actor account BLOB, target BLOB `Frankfurter/ECB EUR`, subject BLOB of the positive
+// resulting state revision as unsigned ASCII decimal without leading zeros, UTC INTEGER. No NULLs,
+// before or after values, producer, key, token, secret, digest, command or free text.
+//
+// The ordinal is the highest of the installation across all categories + 1. The table refuses
+// exhaustion, and SQL failures propagate. Copies of this log keep the expected row, including the
+// allocated ordinal and stamp, and never the session.
+//
+// `verify` issues one query for all eight columns where the installation and the category match and
+// the operation equals Work or the subject equals the revision. Zero rows: `missing`. One whole row
+// equal in all eight columns: `exact`. Otherwise: `inconsistent`. Read errors propagate.
+[[nodiscard]] SettingsLog make_settings_log(Ms audit_utc);
+
 struct Ports {
     // Runs the work at once: SqliteWriter::run_idle_owner_work.
     std::function<SqliteWorkResult(const SqliteWriter::Work &)> run;

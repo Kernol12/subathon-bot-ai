@@ -4,6 +4,7 @@
 // SQLite store are real. The clock, the rights, the change log, the timer and the transport are
 // fakes, and no request leaves the process. The publishing step is absent (World), a fake (Newest)
 // or the real one of #1791 (World::store and fixtureBytes).
+// The rows of #1803 use the real change log instead of the fake one.
 #include "../rates_016/fixture.hpp"
 #include "../storage_035/v35_entry.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
@@ -966,6 +967,123 @@ const SweepCase sweep[]{
     {"Frankfurter_NoLimit_24h", {}, 24 * hour, "D2 08:00", "D2 08:00"},
     {"Frankfurter_Limit4h_4h", 4 * hour, 4 * hour, "D1 12:00", "D1 16:00"},
     {"Frankfurter_Limit1h_4h", hour, 4 * hour, "D1 12:00", "D1 16:00"}};
+
+// #1803. The real change log in `subathon_identity_security_audit`. One entry is written here as
+// the SQL literals of its eight columns, by hand from the contract in server/src/rate_sync.hpp.
+QString x(const QByteArray &bytes) { return "X'" + bytes.toHex().toUpper() + "'"; }
+struct LogRow {
+    int ordinal = 1;
+    QByteArray work = "W", subject = "1", actor = "alice";
+    Ms utc = start;
+};
+QString entry(const LogRow &r) {
+    return "X'49'," + QString::number(r.ordinal) + ",'rate_configure_provider_accepted'," +
+           x(r.work) + ',' + x(r.actor) + ',' + x("Frankfurter/ECB EUR") + ',' + x(r.subject) +
+           ',' + QString::number(r.utc);
+}
+// The entry of another module, http-api-streamelements-setup-v1.md §5.
+QString other_entry(int ordinal) {
+    return "X'49'," + QString::number(ordinal) + ",'streamelements_token_entered'," +
+           x(QByteArray(64, 'a')) + ",NULL," + x("streamelements") + ",NULL,1797854400001";
+}
+QString add(const QString &values) {
+    return "INSERT INTO subathon_identity_security_audit VALUES(" + values + ")";
+}
+// Every entry, with the types of its values, in the order of the log.
+const QString all_entries =
+    "SELECT quote(installation_ref)||','||quote(ordinal)||','||quote(category)||','||"
+    "quote(operation_ref)||','||quote(actor_ref)||','||quote(target_ref)||','||"
+    "quote(subject_ref)||','||quote(utc_ms) FROM subathon_identity_security_audit ORDER BY ordinal";
+QByteArray lines(const SqlRows &rows) {
+    QStringList all;
+    for (const auto &r : rows)
+        all << r[0].toString();
+    return all.join('\n').toUtf8();
+}
+void log_is(World &w, const QStringList &wanted,
+            std::source_location at = std::source_location::current()) {
+    same(lines(w.sql(all_entries)), wanted.join('\n').toUtf8(), at);
+}
+// A fresh Work for each change, named by the next letter.
+void works(World &w, const char *names) {
+    w.work = [names]() mutable { return Ref(1, *names++); };
+}
+const Command first_choice{"alice", "panel", "one", 0};
+QByteArray choose_logged(World &w, const Command &c, const Settings &s = wanted_settings(),
+                         Ms utc = start) {
+    return say(w.service->choose(c, s, make_settings_log(utc)));
+}
+
+// What an unknown commit left in the log, and how the log and the owner judge it.
+struct LogProof {
+    const char *name;
+    bool lost, undone; // The acknowledgement is lost. The change was rolled back.
+    QString change;    // Made after the writer is open again.
+    QStringList left;  // The log during the proof.
+    EntryProof proof;
+    const char *answer;
+    const char *again{}; // The same command afterwards, and the log then.
+    QStringList after{};
+};
+using enum EntryProof;
+const QString saved_entry = entry({}), bob = entry({.actor = "bob"});
+const LogProof log_proofs[]{
+    {"log-14-saved",
+     true,
+     false,
+     add(other_entry(2)),
+     {saved_entry, other_entry(2)},
+     exact,
+     "accepted",
+     "replayed accepted",
+     {saved_entry, other_entry(2)}},
+    {"log-15-undone",
+     true,
+     true,
+     {},
+     {},
+     missing,
+     "rejected not_saved",
+     "accepted",
+     {entry({.work = "X"})}},
+    {"log-16-deleted",
+     false,
+     false,
+     "DELETE FROM subathon_identity_security_audit",
+     {},
+     missing,
+     "rejected unresolved"},
+    {"log-17-other-actor",
+     false,
+     false,
+     "UPDATE subathon_identity_security_audit SET actor_ref=X'626F62'",
+     {bob},
+     inconsistent,
+     "rejected unresolved"},
+    {"log-24-twice",
+     false,
+     false,
+     add(entry({.ordinal = 2})),
+     {saved_entry, entry({.ordinal = 2})},
+     inconsistent,
+     "rejected unresolved"},
+    {"log-25-undone-other-actor", true, true, add(bob), {bob}, inconsistent, "rejected unresolved"},
+    {"log-26-undone-ordinal-used",
+     true,
+     true,
+     add(other_entry(1)),
+     {other_entry(1)},
+     missing,
+     "rejected not_saved",
+     "accepted",
+     {other_entry(1), entry({.ordinal = 2, .work = "X"})}},
+    {"log-27-undone-other-work",
+     true,
+     true,
+     add(entry({.work = "other"})),
+     {entry({.work = "other"})},
+     inconsistent,
+     "rejected unresolved"}};
 
 class RateRequestTests final : public QObject {
     Q_OBJECT
@@ -4031,6 +4149,173 @@ class RateRequestTests final : public QObject {
             check(s.pending[0].reason == Reason::provider_wait, "Its reason stays");
             check(after.size() == 1 && w.image() == after[0] && s.revision == 7,
                   "The state of the send is the last one");
+        });
+    }
+
+    // #1803 rows 01-10. The command reaches the state, and the log holds its hand-written entry
+    // only.
+    void logExact() {
+        row([this] {
+            World w(fresh_);
+            works(w, "W");
+            const auto mark = [] { return QUuid::createUuid().toByteArray().toStdString(); };
+            const Command c{"alice", mark(), mark(), 0};
+            same(choose_logged(w, c), "accepted");
+            const auto s = w.state();
+            check(s.revision == 1 && s.activation && s.last_intent &&
+                      s.last_intent->producer == c.producer && s.last_intent->key == c.key,
+                  "Revision 1 of this command");
+            log_is(w, {entry({})});
+            check(w.sent.empty(), "Nothing is sent");
+        });
+    }
+    void logOrder() {
+        row([this] {
+            World w(v34_);
+            w.sql(add(other_entry(7)));
+            works(w, "W");
+            same(choose_logged(w, first_choice), "accepted");
+            w.restart();
+            (void)w.service->restore();
+            works(w, "X");
+            same(choose_logged(w, {"alice", "panel", "two", 1}, wanted_settings(24h), start - 1),
+                 "accepted");
+            log_is(w, {other_entry(7), entry({.ordinal = 8}),
+                       entry({.ordinal = 9, .work = "X", .subject = "2", .utc = start - 1})});
+            check(w.sent.empty(), "Nothing is sent");
+        });
+    }
+    void logBounds() {
+        row([this] {
+            World w(fresh_, chosen());
+            rewrite(w, [](QByteArray &b) {
+                const QByteArray end(7, '\xff');
+                b.replace(59, 8, end + '\xfe').replace(b.indexOf("seed") + 4, 8, end + '\xfd');
+            });
+            const Ref actor = Ref(255, 'a') + '\0', work = Ref(247, 'w') + '\0';
+            w.work = [work] { return work; };
+            same(choose_logged(w, {actor, "panel", "one", most - 1}, wanted_settings(24h)),
+                 "accepted");
+            log_is(w, {entry({.work = QByteArray::fromStdString(work),
+                              .subject = "18446744073709551615",
+                              .actor = QByteArray::fromStdString(actor)})});
+            check(w.state().configuration == 2 && w.sent.empty(), "The second configuration");
+        });
+    }
+    void logOnce() {
+        row([this] {
+            World w(fresh_);
+            works(w, "W");
+            same(choose_logged(w, first_choice), "accepted");
+            const auto before = w.image();
+            w.restart();
+            (void)w.service->restore();
+            works(w, "XYZV");
+            same(choose_logged(w, first_choice), "replayed accepted");
+            same(choose_logged(w, first_choice, wanted_settings(24h)), "conflict");
+            same(choose_logged(w, {"alice", "panel", "two", 1}), "unchanged");
+            same(choose_logged(w, {"alice", "panel", "three", 0}, wanted_settings(24h)),
+                 "rejected stale");
+            log_is(w, {entry({})});
+            check(w.image() == before && w.sent.empty(), "The first change only");
+        });
+    }
+    // The schedule has no UTC time, and the entry has its own.
+    void logWithoutScheduleTime() {
+        row([this] {
+            Newest w(fresh_, anchored());
+            w.now.utc.reset();
+            works(w, "W");
+            auto settings = wanted_settings();
+            settings.fetch_threshold = 25h;
+            same(choose_logged(w, {"alice", "panel", "one", 1}, settings), "accepted");
+            check(w.state().fetch_threshold == 25 * hour && w.sent.empty(), "Only the threshold");
+            w.next("D1 20:00");
+            log_is(w, {entry({.subject = "2"})});
+        });
+    }
+    void logRefusedBySql() {
+        row([this] {
+            World w(fresh_);
+            works(w, "WX");
+            w.sql("CREATE TRIGGER fault BEFORE INSERT ON subathon_identity_security_audit "
+                  "BEGIN SELECT RAISE(ABORT,'x'); END");
+            same(choose_logged(w, first_choice), "rejected not_saved");
+            check(w.last.transaction == Tx::rolled_back && w.last.error == WorkError::sql_failure,
+                  "The error of the table reaches the writer");
+            check(w.image().empty(), "No settings without their entry");
+            log_is(w, {});
+            w.sql("DROP TRIGGER fault");
+            same(choose_logged(w, first_choice), "accepted");
+            log_is(w, {entry({.work = "X"})});
+            check(w.sent.empty(), "Nothing is sent");
+        });
+    }
+    // #1803 rows 14-27. The proof reads the real log through resolve() only.
+    void logProof_data() { rows(log_proofs, &LogProof::name); }
+    void logProof() {
+        QFETCH(int, index);
+        row([this, index] {
+            using subathon::server::testing::WorkControlFault;
+            const auto &r = log_proofs[index];
+            World w(fresh_);
+            works(w, "WX");
+            bool undo = r.undone;
+            QByteArray staged;
+            std::vector<EntryProof> proofs;
+            const auto ask = [&] {
+                const auto real = make_settings_log(start);
+                const SettingsLog log{
+                    [&, real](const SqliteWorkSession &s, const SettingsEntry &e) {
+                        const bool written = real.append(s, e);
+                        staged = lines(s.execute({all_entries, {}}));
+                        return written && !undo;
+                    },
+                    [&, real](const SqliteWorkSession &s, const SettingsEntry &e) {
+                        proofs.push_back(real.verify(s, e));
+                        return proofs.back();
+                    }};
+                return say(w.service->choose(first_choice, wanted_settings(), log));
+            };
+            if (r.lost)
+                lose_next(w, r.undone ? WorkControlFault::lose_next_rollback_ack
+                                      : WorkControlFault::lose_next_commit_ack);
+            else
+                w.fault = World::withheld;
+            same(ask(), "rejected unresolved");
+            same(staged, saved_entry.toUtf8());
+            check(w.last.transaction == (r.lost ? Tx::outcome_unknown : Tx::committed),
+                  "The commit is unknown to the owner");
+            if (r.lost)
+                w.reopen(true);
+            const auto state = w.image();
+            log_is(w, r.undone ? QStringList() : QStringList{saved_entry});
+            check(state.empty() == r.undone, "Settings and entry stand or fall together");
+            same(w.wake(), "rejected unresolved");
+            if (!r.change.isEmpty())
+                w.sql(r.change);
+            if (index == 0) {
+                w.now = {start + hour, Tick{"E", hour}};
+                w.right = [](Action action, const Ref &) {
+                    return action != Action::internal_sync;
+                };
+                same(say(w.service->resolve()), "rejected denied");
+                check(proofs.empty(), "Without the right nothing is read");
+                w.right = [](Action, const Ref &) { return true; };
+            }
+            same(say(w.service->resolve()), r.answer);
+            check(proofs == std::vector{r.proof}, "The judgement of the log");
+            log_is(w, r.left);
+            check(w.image() == state && (r.undone || w.state().revision == 1),
+                  "The proof writes nothing");
+            if (r.again) {
+                undo = false;
+                same(ask(), r.again);
+                log_is(w, r.after);
+                check(w.state().revision == 1, "One change");
+            } else
+                same(w.wake(), "rejected unresolved");
+            check(w.sent.empty(), "Nothing is sent");
         });
     }
 };

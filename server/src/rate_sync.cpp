@@ -1218,6 +1218,39 @@ struct Service::Impl {
     }
 };
 
+SettingsLog make_settings_log(Ms audit_utc) {
+    // The row that `append` has written. Every copy of this log shares it.
+    const auto expected = std::make_shared<SqlRow>();
+    const auto blob = [](const std::string &text) { return QByteArray::fromStdString(text); };
+    const auto category = [](const SettingsEntry &e) {
+        return QString::fromStdString("rate_" + e.action + '_' + e.disposition);
+    };
+    return {[=](const SqliteWorkSession &session, const SettingsEntry &e) {
+                const auto rows = session.execute(
+                    {"INSERT INTO subathon_identity_security_audit SELECT i.installation_ref,"
+                     "(SELECT COALESCE(MAX(a.ordinal),0)+1 FROM subathon_identity_security_audit a "
+                     "WHERE a.installation_ref=i.installation_ref),?,?,?,?,?,? "
+                     "FROM subathon_account_installation i WHERE i.singleton=1 RETURNING *",
+                     {category(e), blob(e.work), blob(e.actor), blob(e.target),
+                      blob(std::to_string(e.revision)), qlonglong(audit_utc)}});
+                if (rows.size() != 1)
+                    return false;
+                *expected = rows[0];
+                return true;
+            },
+            [=](const SqliteWorkSession &session, const SettingsEntry &e) {
+                const auto rows = session.execute(
+                    {"SELECT * FROM subathon_identity_security_audit WHERE installation_ref="
+                     "(SELECT installation_ref FROM subathon_account_installation WHERE "
+                     "singleton=1) AND category=? AND (operation_ref=? OR subject_ref=?) LIMIT 2",
+                     {category(e), blob(e.work), blob(std::to_string(e.revision))}});
+                if (rows.empty())
+                    return EntryProof::missing;
+                return rows.size() == 1 && rows[0] == *expected ? EntryProof::exact
+                                                                : EntryProof::inconsistent;
+            }};
+}
+
 Service::Service(QByteArray installation, Ports ports)
     : impl_(std::make_unique<Impl>(std::move(installation), std::move(ports))) {}
 Service::~Service() = default;
