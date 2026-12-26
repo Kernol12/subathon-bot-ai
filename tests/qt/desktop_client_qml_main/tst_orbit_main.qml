@@ -285,6 +285,8 @@ TestCase {
             verify(at(part).x >= own.right, win.width + ": beside the dial's card")
         layPage("Milestones", "milestonePage")
         twoCards()
+        const inner = at(shown("milestonePanel"))
+        verify(inner.x >= 224 && inner.right <= win.width + 1, win.width + ": milestonePanel")
         layPage("Connections", "connectionSummary", "providerPanel")
         layPage("Server", "message", "guidedSetup")
         const address = labels(win.contentItem).find(label => label.text === origin)
@@ -1498,6 +1500,8 @@ TestCase {
         enter({page: "Milestones", language: row.tag})
         const list = shown("milestoneList"), lines = [0, 1].map(i => shown("milestoneTarget" + i))
         compare([orbit.roleOf(list), orbit.nameOf(list)], [Accessible.List, row.list])
+        const heading = labels(list)[0]
+        compare([heading.text, heading.Accessible.ignored], [row.list, true], "the heading is not read twice")
         compare(lines.map(line => orbit.roleOf(line)), [Accessible.ListItem, Accessible.ListItem])
         compare(lines.map(line => orbit.nameOf(line)), row.lines)
         for (const line of lines)
@@ -1605,6 +1609,15 @@ TestCase {
         tell({progress: 165})
         fitting()
         verify(listed().some(text => /^-9223372036854\D775808$/.test(text)), "the longest number")
+        // The survey sees a line that is cut off sideways, but not the second line of a number.
+        let wrapped = 0
+        for (let i = 0; i < 64; ++i) {
+            const line = item("milestoneTarget" + i), number = labels(line)[1], place = number.mapToItem(line, 0, 0).y
+            verify(number.contentHeight <= number.height, "whole number: " + number.text)
+            verify(place >= 0 && place + number.height <= line.height, "inside its line: " + number.text)
+            wrapped += number.lineCount > 1
+        }
+        verify(wrapped > 0, "a number wraps")
         readAll("Milestones")
         view().contentY = 0
         picture("list-long-top")
