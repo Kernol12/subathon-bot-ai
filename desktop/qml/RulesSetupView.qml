@@ -21,6 +21,32 @@ Row {
 
     function titleOf(index) { return (index + 1) + ". " + (rules[index]?.name ?? "") }
     function stateOf(rule) { return rule?.enabled ? qsTrId("rules.on") : qsTrId("rules.off") }
+    function quoted(text) { return text ? qsTrId("rules.text").replace("{text}", () => text) : qsTrId("rules.no_text") }
+    // The lines of a condition, moved in under their group by two steps at most.
+    function linesOf(condition) {
+        return condition.map(line => {
+            const said = line.parts.map(part => part.id ? qsTrId(part.id) : part.text === undefined ? part.value : quoted(part.text))
+            const text = !line.person ? said.join(" ") : said[0] + " (" + [1, 3, 5].map(i => said[i] + " " + said[i + 1]).join(", ") + ")"
+            return {text: (line.path ? line.path + " " : "") + text, step: Math.min(2, line.path.split(".").length - 1)}
+        })
+    }
+    // When the selected rule applies, line by line: what holds for every event, then the events.
+    readonly property var applies: {
+        if (!rule?.triggers)
+            return []
+        const small = id => ({text: qsTrId(id), small: true})
+        const lines = [small("rules.when")]
+        if (rule.common.length)
+            lines.push(small("rules.common"), ...linesOf(rule.common), small("rules.events"))
+        rule.triggers.forEach((trigger, i) => {
+            if (i)
+                lines.push(small("rules.or"))
+            lines.push({text: qsTrId(trigger.nameId), bold: true})
+            if (trigger.condition.length)
+                lines.push(small("rules.if"), ...linesOf(trigger.condition))
+        })
+        return lines
+    }
     function choose(index) {
         model.select(index)
         announced(heading)
@@ -116,6 +142,23 @@ Row {
             TimeSetupView.Fact {
                 name: qsTrId("rules.excludes")
                 value: panel.rule?.excludes.map(panel.titleOf).join("\n") || qsTrId("provider.none")
+            }
+            Column {
+                width: parent.width
+                spacing: 4
+                Repeater {
+                    // By number, so that another language keeps the lines.
+                    model: panel.applies.length
+                    TimeSetupView.Line {
+                        required property int index
+                        readonly property var line: panel.applies[index] ?? null
+                        text: line?.text ?? ""
+                        leftPadding: 16 * (line?.step ?? 0)
+                        font.pixelSize: line?.small ? 14 : 16
+                        font.weight: line?.bold ? Font.DemiBold : Font.Normal
+                        color: line?.small ? palette.placeholderText : palette.windowText
+                    }
+                }
             }
             TimeSetupView.Fact {
                 name: qsTrId("rules.actions")

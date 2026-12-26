@@ -2485,11 +2485,200 @@
         "text": "Was diese Regel ändert"
       }
     },
+    "rules.actor_display_name": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anzeigename"
+      }
+    },
+    "rules.actor_equal": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gleich"
+      }
+    },
+    "rules.actor_id": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Personenkennung"
+      }
+    },
+    "rules.actor_not_equal": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ungleich"
+      }
+    },
+    "rules.adjustment_ms": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Korrektur"
+      }
+    },
+    "rules.aggregate_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gesamtbetrag"
+      }
+    },
+    "rules.all": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Alle"
+      }
+    },
+    "rules.any": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Mindestens eine"
+      }
+    },
+    "rules.arrival_utc_ms": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eingangszeit"
+      }
+    },
+    "rules.arrival_utc_ms_number": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eingangszeit (UTC ms)"
+      }
+    },
+    "rules.at_least": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "mindestens"
+      }
+    },
+    "rules.at_most": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "höchstens"
+      }
+    },
+    "rules.chat_broadcaster": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kanalinhaber"
+      }
+    },
+    "rules.chat_command": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Chatbefehl"
+      }
+    },
+    "rules.chat_moderator": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Moderator"
+      }
+    },
+    "rules.chat_subscriber": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Abonnent"
+      }
+    },
+    "rules.chat_unsubscribed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ohne Abo"
+      }
+    },
+    "rules.chat_vip": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "VIP"
+      }
+    },
+    "rules.cheer": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Cheer"
+      }
+    },
+    "rules.command_ref": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Befehl"
+      }
+    },
+    "rules.common": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Für jedes Ereignis erforderlich"
+      }
+    },
+    "rules.confirmation_required": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bestätigung erforderlich"
+      }
+    },
+    "rules.confirmed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bestätigt"
+      }
+    },
+    "rules.countdown_phase": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Phase"
+      }
+    },
     "rules.empty": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Es sind keine Regeln eingerichtet."
+      }
+    },
+    "rules.equal": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "gleich"
+      }
+    },
+    "rules.event_name": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ereignisname"
+      }
+    },
+    "rules.events": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Und mindestens eines dieser Ereignisse"
       }
     },
     "rules.excludes": {
@@ -2499,11 +2688,109 @@
         "text": "Schließt aus"
       }
     },
+    "rules.gift_bundle": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geschenkpaket"
+      }
+    },
+    "rules.gift_count": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geschenke"
+      }
+    },
+    "rules.grace_expired": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nachfrist abgelaufen"
+      }
+    },
+    "rules.grace_remaining_ms": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Restliche Nachfrist"
+      }
+    },
+    "rules.grace_started": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nachfrist begonnen"
+      }
+    },
+    "rules.greater": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "größer als"
+      }
+    },
     "rules.group": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Gruppe"
+      }
+    },
+    "rules.hard_end_reached": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Festes Ende erreicht"
+      }
+    },
+    "rules.if": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Falls"
+      }
+    },
+    "rules.less": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "kleiner als"
+      }
+    },
+    "rules.main_expired": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Hauptzeit abgelaufen"
+      }
+    },
+    "rules.main_remaining_ms": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Restzeit"
+      }
+    },
+    "rules.manual_adjustment": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Manuelle Korrektur"
+      }
+    },
+    "rules.milestone_completion": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Meilenstein erreicht"
+      }
+    },
+    "rules.milestone_ref": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Meilenstein"
       }
     },
     "rules.millionths": {
@@ -2513,6 +2800,27 @@
         "text": "Millionstel eines Punkts"
       }
     },
+    "rules.modifier_activation": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Modifikator aktiviert"
+      }
+    },
+    "rules.modifier_expiry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Modifikator abgelaufen"
+      }
+    },
+    "rules.modifier_ref": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Modifikator"
+      }
+    },
     "rules.ms": {
       "parameters": {},
       "plural": null,
@@ -2520,11 +2828,46 @@
         "text": "ms"
       }
     },
+    "rules.named_event": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Benanntes Ereignis"
+      }
+    },
     "rules.next": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Weitere Regeln"
+      }
+    },
+    "rules.no_text": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Leerer Text"
+      }
+    },
+    "rules.not": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nicht"
+      }
+    },
+    "rules.not_applicable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nicht zutreffend"
+      }
+    },
+    "rules.not_equal": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "ungleich"
       }
     },
     "rules.off": {
@@ -2541,11 +2884,46 @@
         "text": "Ein"
       }
     },
+    "rules.or": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Oder"
+      }
+    },
     "rules.order": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Je Gruppe kann nur eine zulässige Regel gelten. Die höhere Priorität entscheidet, dann die Reihenfolge."
+      }
+    },
+    "rules.payment_confirmed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zahlung bestätigt"
+      }
+    },
+    "rules.payment_evidence": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zahlungsstatus"
+      }
+    },
+    "rules.payment_kind": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zahlungsart"
+      }
+    },
+    "rules.payment_received": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zahlung eingegangen"
       }
     },
     "rules.points": {
@@ -2569,11 +2947,132 @@
         "text": "Priorität"
       }
     },
+    "rules.provider": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anbieter"
+      }
+    },
+    "rules.refund": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erstattung"
+      }
+    },
+    "rules.schedule": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeitplan"
+      }
+    },
+    "rules.source_account": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Quellkonto"
+      }
+    },
+    "rules.source_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ursprungsbetrag"
+      }
+    },
+    "rules.source_utc_ms": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Quellzeit"
+      }
+    },
+    "rules.source_utc_ms_number": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Quellzeit (UTC ms)"
+      }
+    },
+    "rules.subscription_classification": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Aboart"
+      }
+    },
+    "rules.subscription_tier": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Abostufe"
+      }
+    },
+    "rules.subscription_valuation": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Abowert"
+      }
+    },
+    "rules.support_aggregate_change": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gesamtsumme geändert"
+      }
+    },
+    "rules.text": {
+      "parameters": {
+        "text": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "„{text}“"
+      }
+    },
+    "rules.timer_expiry": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timer abgelaufen"
+      }
+    },
+    "rules.timer_lifecycle": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timerstatus"
+      }
+    },
+    "rules.timer_transition": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Timerwechsel"
+      }
+    },
+    "rules.unconfirmed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unbestätigt"
+      }
+    },
     "rules.unknown": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Diese App kann diese Regeln nicht anzeigen."
+      }
+    },
+    "rules.when": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wann"
       }
     },
     "scene.modifier.active.false": {
