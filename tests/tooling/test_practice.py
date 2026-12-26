@@ -419,6 +419,9 @@ class Copy(unittest.TestCase):
                 "missing program": (lambda: (self.copy / "bin/subathon-server").unlink()),
                 "foreign data": lambda: (self.state / "BEGUN").write_text("TEST other\n"),
                 "linked store": lambda: os.link(self.state / "server/store.sqlite", self.work / "linked"),
+                "linked run folder": lambda: (
+                    (self.state / "run").rename(self.work / "run"), (self.work / "run/start.pid").write_text("TEST outside"),
+                    (self.state / "run").symlink_to(self.work / "run")),
                 "missing key": lambda: (self.state / "keys/credential.key").unlink()}.items():
             with self.subTest(name):
                 self.make()
