@@ -759,6 +759,13 @@ class ProgressTests final : public QObject {
     void J10_long_state() { damaged("document=zeroblob(43009)"); }
     void J11_other_format() { damaged("format_ref=CAST('other' AS BLOB)"); }
     void J12_other_timer() { damaged("main_remaining_ms=main_remaining_ms+1"); }
+    // The document holds 1100 first as the observation and then as the end of the last clock step.
+    // Only the observation becomes 1101.
+    void J15_other_observation() {
+        const QString at = "instr(document,X'000000000000044C')";
+        damaged("document=CAST(substr(document,1," + at + "-1)||X'000000000000044D'||" +
+                "substr(document," + at + "+8) AS BLOB)");
+    }
     void J13_sixty_four_times() { oneByOne(preview::goals(64), {}); }
     void J14_longest_names() {
         const QString name(160, '"');
