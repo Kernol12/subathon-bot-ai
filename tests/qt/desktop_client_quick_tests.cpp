@@ -8,6 +8,7 @@
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_overlay_links_fixture.hpp"
 #include "desktop_provider_fixture.hpp"
+#include "desktop_rules_setup_fixture.hpp"
 #include "desktop_sign_out_fixture.hpp"
 #include "desktop_time_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
@@ -177,6 +178,7 @@ class MilestoneScenario : public QObject {
                     test::ElementsPeer,
                     test::TwitchPeer,
                     test::TimePeer,
+                    test::RulesPeer,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
@@ -468,7 +470,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1679/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1784/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -479,7 +481,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1679/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1784/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -581,6 +583,27 @@ class OrbitScenario final : public MilestoneScenario {
             ids << test::timeSaveId(bodies[i], saves[i]);
         return bodies.size() == saves.size() && ids.size() == saves.size() &&
                !ids.contains(QString());
+    }
+    // #1784: the rules, named as rulesReply reads them, in the same way.
+    Q_INVOKABLE void rules(const QString &name) {
+        auto &peer = shell->server;
+        peer.rulesAlways.reset();
+        if (name == u"hold")
+            return;
+        peer.rulesAlways = test::rulesReply(name);
+        if (peer.rulesPending)
+            peer.rulesAnswer(*peer.rulesAlways);
+    }
+    Q_INVOKABLE bool rulesPending() const { return bool(shell->server.rulesPending); }
+    // -1 once a read did not come alone or not from the session.
+    Q_INVOKABLE int rulesReads() const {
+        return shell->server.rulesValid ? shell->server.rulesReads : -1;
+    }
+    Q_INVOKABLE int rulesLate(const QString &name) {
+        const auto late = std::exchange(shell->server.rulesLate, {});
+        for (const auto &completion : late)
+            completion(test::rulesReply(name));
+        return int(late.size());
     }
     Q_INVOKABLE void timeZone(bool berlin) {
         shell->zone = berlin ? test::berlin() : test::quarterToSix();

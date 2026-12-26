@@ -2478,6 +2478,104 @@
         "text": "Yes"
       }
     },
+    "rules.actions": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "What this rule changes"
+      }
+    },
+    "rules.empty": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No rules are in use."
+      }
+    },
+    "rules.excludes": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Excludes"
+      }
+    },
+    "rules.group": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Group"
+      }
+    },
+    "rules.millionths": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "millionths of a point"
+      }
+    },
+    "rules.ms": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "ms"
+      }
+    },
+    "rules.next": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Next rules"
+      }
+    },
+    "rules.off": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Off"
+      }
+    },
+    "rules.on": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "On"
+      }
+    },
+    "rules.order": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Only one eligible rule per group can run. Higher priority wins, then list order."
+      }
+    },
+    "rules.points": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Points"
+      }
+    },
+    "rules.previous": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Previous rules"
+      }
+    },
+    "rules.priority": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Priority"
+      }
+    },
+    "rules.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This app cannot display these rules."
+      }
+    },
     "scene.modifier.active.false": {
       "parameters": {},
       "plural": null,

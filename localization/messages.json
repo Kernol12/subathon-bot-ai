@@ -3535,6 +3535,146 @@
       }
     },
     {
+      "id": "rules.actions",
+      "description": "Heading above what the selected rule adds or takes away.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "What this rule changes"},
+        "de": {"text": "Was diese Regel ändert"}
+      }
+    },
+    {
+      "id": "rules.empty",
+      "description": "The page of the rules when the server has none.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No rules are in use."},
+        "de": {"text": "Es sind keine Regeln eingerichtet."}
+      }
+    },
+    {
+      "id": "rules.excludes",
+      "description": "Heading above the rules that the selected rule excludes.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Excludes"},
+        "de": {"text": "Schließt aus"}
+      }
+    },
+    {
+      "id": "rules.group",
+      "description": "Name of the number of a rule's group.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Group"},
+        "de": {"text": "Gruppe"}
+      }
+    },
+    {
+      "id": "rules.millionths",
+      "description": "Unit after an amount of points that is shown exactly as in the server file.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "millionths of a point"},
+        "de": {"text": "Millionstel eines Punkts"}
+      }
+    },
+    {
+      "id": "rules.ms",
+      "description": "Unit after a duration that is shown exactly as in the server file.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "ms"},
+        "de": {"text": "ms"}
+      }
+    },
+    {
+      "id": "rules.next",
+      "description": "Button: shows the next five rules.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Next rules"},
+        "de": {"text": "Weitere Regeln"}
+      }
+    },
+    {
+      "id": "rules.off",
+      "description": "State of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Off"},
+        "de": {"text": "Aus"}
+      }
+    },
+    {
+      "id": "rules.on",
+      "description": "State of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "On"},
+        "de": {"text": "Ein"}
+      }
+    },
+    {
+      "id": "rules.order",
+      "description": "Below the group of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Only one eligible rule per group can run. Higher priority wins, then list order."},
+        "de": {"text": "Je Gruppe kann nur eine zulässige Regel gelten. Die höhere Priorität entscheidet, dann die Reihenfolge."}
+      }
+    },
+    {
+      "id": "rules.points",
+      "description": "Name of the points that a rule adds or takes away.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Points"},
+        "de": {"text": "Punkte"}
+      }
+    },
+    {
+      "id": "rules.previous",
+      "description": "Button: shows the previous five rules.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Previous rules"},
+        "de": {"text": "Vorherige Regeln"}
+      }
+    },
+    {
+      "id": "rules.priority",
+      "description": "Name of a rule's priority.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Priority"},
+        "de": {"text": "Priorität"}
+      }
+    },
+    {
+      "id": "rules.unknown",
+      "description": "A rule of the server uses something that this version of the app does not know.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This app cannot display these rules."},
+        "de": {"text": "Diese App kann diese Regeln nicht anzeigen."}
+      }
+    },
+    {
       "id": "scene.modifier.active.false",
       "description": "Known inactive state of the selected modifier instance.",
       "parameters": {},

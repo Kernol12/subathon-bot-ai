@@ -26,6 +26,8 @@ struct Trial {
     QVariantMap display(const QLocale &locale) const;
 };
 
+// H:MM:SS, with milliseconds where there are some; a change has its sign.
+QString duration(qint64 value, const QLocale &locale, bool delta = false);
 bool validBits(const QString &bits);
 std::unique_ptr<Status> status(const HttpReply &reply);
 std::unique_ptr<Trial> trial(const HttpReply &reply, const QString &bits);

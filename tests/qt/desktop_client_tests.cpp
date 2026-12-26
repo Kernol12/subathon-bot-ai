@@ -69,10 +69,12 @@
 // 5. QTimerClock rows wait with QTRY_* up to kGenerousMs and check "did not fire" only after
 //    kQuietMs (10 intervals); no row depends on scheduler jitter (1154.6).
 // clang-format on
+#include "../../desktop/src/rules_setup_json.hpp"
 #include "desktop_client_fake_server.hpp"
 #include "desktop_guided_setup_fixture.hpp"
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_overlay_links_fixture.hpp"
+#include "desktop_rules_setup_fixture.hpp"
 #include "desktop_sign_out_fixture.hpp"
 #include "desktop_time_setup_fixture.hpp"
 
@@ -171,6 +173,36 @@ const QString kTimeD = "offered | 0:00:01 | 0:00:01.500 | true | 0:02 | false | 
 const QString kTimeLocked = "offered | 1:00 | true | 0:02 | false | false";
 const QString kTyped = "[0:00:01][0:00:01.500]";
 const QString kSaveD = "1000 1500 null grace 120000 fresh 0";
+
+// #1784: all that a reply of the rules says, one line for each rule, or why it says nothing.
+QStringList rulesIn(const HttpReply &reply) {
+    const auto read = rules_json::decode(reply);
+    if (!read.rules)
+        return {"none: " + read.problem};
+    QStringList said{read.rules->configuration + read.problem};
+    for (const auto &rule : read.rules->definitions) {
+        QStringList excludes,
+            parts{rule.ref + '@' + rule.version, rule.name,     rule.description,
+                  rule.enabled ? "on" : "off",   rule.priority, QString::number(rule.group)};
+        for (const int index : rule.excludes)
+            excludes << '#' + QString::number(index + 1);
+        parts << excludes.join(' ');
+        for (const auto &c : rule.changes)
+            parts << QStringList{c.ref + '@' + c.version, c.unit, c.target, c.fixed}.join(' ');
+        said << parts.join(" | ");
+    }
+    return said;
+}
+const QString kConfiguration =
+    "7365727665722d66696c652f322f32616665323333393838316633653830303031323337383066333232313738646"
+    "566316433393063356165363765363537306637643832346530616462633135";
+const QStringList kRulesG{
+    kConfiguration, "737562@31 | Subscription or cheer | One minute per qualifying event | on | 0 "
+                    "| 0 |  | 616464@31 milliseconds 6d61696e 60000"};
+// Signed in with the offer and no read, then one read as soon as the page is entered.
+const QString kRulesOpen = "in, 0, offered / 1, offered | time.loading";
+const QString kShownG = "offered | [Subscription or cheer]";
+const QString kShownPair = "offered | [Alpha] | Beta";
 
 // #1723 K8: while a request is out, a second sign-in is accepted; then the request gets a 401.
 void denyLate(TimerRig &r, SignOutPeer &peer, TimerTransport::Completion &out, QByteArray &bearer) {
@@ -2184,6 +2216,214 @@ class DesktopClientTests : public QObject {
         r.model.discard();
         QCOMPARE(r.at() + " / " + r.draft(), facts + " / none");
         QCOMPARE(r.timeSaves.size(), 0);
+    }
+
+    // #1784: the rules in force. D rows read and spell one reply, M rows use a scripted peer. They
+    // are the brief's table.
+    void RulesD_read_data() {
+        QTest::addColumn<QByteArray>("body");
+        QTest::addColumn<QStringList>("expected");
+        const auto example = rulesReply("G").body;
+        const QStringList protocol{"none: time.protocol"}, unknown{"none: rules.unknown"};
+        const auto row = [](const char *name, const QByteArray &body, const QStringList &expected) {
+            QTest::newRow(name) << body << expected;
+        };
+        row("D1 G", example, kRulesG);
+        row("D1 E0", rulesReply("E0").body, {"6530"});
+        row("D2 Pair", rulesPair("9223372036854775807", "-9223372036854775808").body,
+            {"7061",
+             QString("61@31 | Alpha | <b>A</b>\ne") + QChar(0x301) +
+                 " | on | 9223372036854775807 | 1 | #2 | 616464@31 milliseconds 6d61696e -0.40 | "
+                 "63@31 micro_points 70 1.20e+03",
+             "62@31 | Beta |  | off | -9223372036854775808 | 1 | "});
+        row("D3 name twice", rulesWith(R"("name":)", R"("name":"A","name":)"), protocol);
+        row("D3 extra member", rulesWith(R"("definitions")", R"("a":"1","definitions")"), protocol);
+        row("D3 no group key", rulesWith(R"("exclusive_group_ref":null,)", ""), protocol);
+        row("D3 enabled as text", rulesWith("true", R"("true")"), protocol);
+        row("D3 priority as a number", rulesWith(R"("0")", "0"), protocol);
+        row("D3 priority 01", rulesWith(R"("0")", R"("01")"), protocol);
+        const auto alpha = ruleLike("61", "Alpha");
+        row("D3 reference twice", rulesOf("7061", {alpha, ruleLike("61", "Beta")}).body, protocol);
+        row("D3 exclusion", rulesWith(R"(rule_refs":[])", R"(rule_refs":["62"])"), protocol);
+        auto wrong = alpha;
+        wrong["triggers"] = QJsonObject();
+        row("D3 triggers as an object", rulesOf("7061", {wrong}).body, protocol);
+        row("D3 no condition", rulesWith(R"(common_condition":[])", R"(common_condition":null)"),
+            protocol);
+        row("D4 kind of change", rulesWith("delta", "future"), unknown);
+        row("D4 unit", rulesWith("milliseconds", "future"), unknown);
+        row("D5 largest", example.leftJustified(65536, ' '), kRulesG);
+        row("D5 one more", example.leftJustified(65537, ' '), protocol);
+    }
+    void RulesD_read() {
+        QFETCH(QByteArray, body);
+        QTEST(rulesIn(reply(200, body)), "expected");
+    }
+
+    // One change in the words of both languages: row, unit and amount, then what is said.
+    void RulesD_amount_data() {
+        QTest::addColumn<QString>("said");
+        for (const auto *row :
+             {"D6 milliseconds 60000 | Time +0:01:00 | Zeit +0:01:00",
+              "D6 milliseconds -60000 | Time -0:01:00 | Zeit -0:01:00",
+              "D6 milliseconds 0 | Time 0:00:00 | Zeit 0:00:00",
+              "D6 milliseconds -0 | Time 0:00:00 | Zeit 0:00:00",
+              "D6 milliseconds 9223372036854775807 | Time +2562047788015:12:55.807 | "
+              "Zeit +2562047788015:12:55,807",
+              "D6 milliseconds 9223372036854775808 | Time 9223372036854775808 ms | "
+              "Zeit 9223372036854775808 ms",
+              "D7 micro_points 1000000 | Points +1 | Punkte +1",
+              "D7 micro_points -1000000 | Points -1 | Punkte -1",
+              "D7 micro_points 0 | Points 0 | Punkte 0", "D7 micro_points -0 | Points 0 | Punkte 0",
+              "D7 micro_points 9223372036854775807 | Points +9223372036854.775807 | "
+              "Punkte +9223372036854,775807",
+              "D7 micro_points 9223372036854775808 | Points 9223372036854775808 millionths of a "
+              "point | Punkte 9223372036854775808 Millionstel eines Punkts",
+              "D8 milliseconds -0.40 | Time -0.40 ms | Zeit -0.40 ms",
+              "D8 milliseconds -0e0 | Time -0e0 ms | Zeit -0e0 ms",
+              "D8 micro_points 1.20e+03 | Points 1.20e+03 millionths of a point | "
+              "Punkte 1.20e+03 Millionstel eines Punkts"})
+            QTest::newRow(row) << QString(row);
+    }
+    void RulesD_amount() {
+        QFETCH(QString, said);
+        const auto given = said.section(" | ", 0, 0).split(' ');
+        LanguageModel language("en_US", std::nullopt);
+        QStringList words{given.join(' ')};
+        for (const auto &locale : {"en", "de"}) {
+            QVERIFY(language.setLanguage(locale));
+            const auto change =
+                rules_json::display({"61", "31", given[1], "70", given[2]}, QLocale(locale));
+            const auto word = [&change](const char *key) {
+                const auto id = change[key].toString().toLatin1();
+                return id.isEmpty() ? QString() : qtTrId(id.constData());
+            };
+            words << QStringList{word("nameId"), change["amount"].toString(), word("unitId")}
+                         .join(' ')
+                         .trimmed();
+        }
+        QCOMPARE(words.join(" | "), said);
+    }
+
+    void RulesM0_notOffered() {
+        RulesRig r("api.setup-rules.v10");
+        QCOMPARE(r.begin(), "in, 0, absent / 0, absent");
+    }
+
+    void RulesM1_expiry() {
+        RulesRig r;
+        QCOMPARE(r.begin(), kRulesOpen);
+        QCOMPARE(r.next(rulesReply("G")), kShownG);
+        r.poll.advance(ms(1000));
+        QCOMPARE(r.rulesReads, 2);
+        r.poll.advance(ms(2000));
+        QCOMPARE(r.at(), kShownG);
+        r.poll.advance(ms(1));
+        QCOMPARE(r.at(), "offered | time.unavailable");
+        QCOMPARE(r.rulesReads, 2);
+        QCOMPARE(r.next(rulesReply("Pair")), kShownPair);
+    }
+
+    void RulesM2_refused_data() {
+        QTest::addColumn<QString>("expected"); // after the status and the code of the refusal
+        for (auto name :
+             {"400 invalid_encoding time.encoding", "400 invalid_json time.encoding",
+              "400 invalid_primitive time.invalid", "405 invalid_primitive time.unsupported",
+              "406 invalid_primitive time.unsupported", "431 resource_limit time.large",
+              "503 unavailable time.unavailable", "503 {} time.protocol", "403  time.denied"})
+            QTest::newRow(name) << QString(name);
+    }
+    void RulesM2_refused() {
+        QFETCH(QString, expected);
+        const auto parts = expected.split(' ');
+        const int status = parts[0].toInt();
+        const auto code = parts[1].toLatin1();
+        RulesRig r;
+        QCOMPARE(r.begin(), kRulesOpen);
+        QCOMPARE(r.next(rulesReply("G")), kShownG);
+        QCOMPARE(r.next(code.size() < 3 ? reply(status, code) : timeRefused(status, code)),
+                 "offered | " + parts[2]);
+        QCOMPARE(r.next(rulesReply("G")), kShownG);
+        QCOMPARE(r.rulesReads, 3);
+    }
+
+    void RulesM3_denied_data() {
+        QTest::addColumn<bool>("renewed");
+        QTest::newRow("present session") << false;
+        QTest::newRow("earlier session") << true;
+    }
+    void RulesM3_denied() {
+        QFETCH(bool, renewed);
+        SignOutPeer peer;
+        RulesRig r;
+        QCOMPARE(r.begin(), kRulesOpen);
+        if (renewed) {
+            denyLate(r, peer, r.rulesPending, r.rulesBearer);
+            QCOMPARE(r.rulesReads, 2);
+            QCOMPARE(r.next(rulesReply("G")), kShownG);
+        } else {
+            QCOMPARE(r.next(reply(401, {})), "absent");
+            QCOMPARE(r.login.state(), LoginModel::State::SignedOut);
+        }
+    }
+
+    void RulesM4_lost_data() {
+        QTest::addColumn<bool>("answered");
+        QTest::newRow("no reply") << false;
+        QTest::newRow("status 0") << true;
+    }
+    void RulesM4_lost() {
+        QFETCH(bool, answered);
+        TimerRig other(negotiatedWith({"api.login.v1", kRules}));
+        RulesPeer peer;
+        other.signIn();
+        QCOMPARE(other.login.state(), LoginModel::State::SignedIn);
+        RulesRig r;
+        QCOMPARE(r.begin(), kRulesOpen);
+        QCOMPARE(r.next(rulesReply("G")), kShownG);
+        const auto offer = std::exchange(r.server.replies, {});
+        QCOMPARE(r.next(answered ? TransportResult(HttpReply{}) : TransportFailure{}),
+                 "offered | time.unavailable");
+        r.server.replies = offer;
+        r.reconnect.advance(ms(2000));
+        QCOMPARE(r.at(), "offered | time.loading");
+        r.model.detach();
+        QCOMPARE(r.rulesLate.size(), 1);
+        r.model.bind(other.connection, other.login, peer);
+        r.model.enter();
+        QCOMPARE(peer.rulesReads, 1);
+        QSignalSpy changes(&r.model, &RulesSetupModel::changed);
+        r.rulesLate.first()(rulesReply("G"));
+        QCOMPARE(changes.size(), 0);
+        QCOMPARE(r.at(), "offered | time.loading");
+        QVERIFY(peer.rulesAnswer(rulesReply("E0")));
+        QCOMPARE(r.at(), "offered | rules.empty");
+        QCOMPARE(r.rulesReads, 3);
+        r.model.detach(); // before the other rig and its peer go
+    }
+
+    void RulesM5_onlyOpen() {
+        RulesRig r;
+        r.signIn();
+        r.poll.advance(ms(4000));
+        QCOMPARE(r.at(), "offered");
+        QCOMPARE(r.rulesReads, 0);
+        QCOMPARE(r.begin(), kRulesOpen);
+        QCOMPARE(r.next(rulesReply("G")), kShownG);
+        r.poll.advance(ms(1000));
+        QCOMPARE(r.rulesReads, 2);
+        r.model.leave();
+        QCOMPARE(r.rulesLate.size(), 1);
+        QCOMPARE(r.at(), "offered");
+        QVERIFY(!r.poll.scheduled());
+        r.rulesLate.first()(rulesReply("Pair"));
+        r.poll.advance(ms(4000));
+        QCOMPARE(r.at(), "offered");
+        QCOMPARE(r.rulesReads, 2);
+        r.model.enter();
+        QCOMPARE(r.at(), "offered | time.loading");
+        QCOMPARE(r.rulesReads, 3);
+        QVERIFY(r.rulesValid);
     }
 };
 

@@ -7,6 +7,7 @@
 #include "milestone_http.hpp"
 #include "overlay_links_http.hpp"
 #include "provider_http.hpp"
+#include "rules_setup_http.hpp"
 #include "sign_out_http.hpp"
 #include "time_setup_http.hpp"
 #include "twitch_setup_http.hpp"
@@ -64,6 +65,9 @@ struct DesktopApplication::Models {
     std::unique_ptr<TimeSetupTransport> timeHttp;
     QTimerClock timeWake;
     TimeSetupModel time{timeWake, monotonicNow, [this] { return zone(); }};
+    std::unique_ptr<RulesSetupTransport> rulesHttp;
+    QTimerClock rulesWake;
+    RulesSetupModel rules{rulesWake, monotonicNow};
     std::unique_ptr<QTimerClock> wake;
     std::unique_ptr<TimerViewModel> timerView;
     std::unique_ptr<OwnerSetupModel> setup; // destroyed before login and connection
@@ -97,6 +101,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
     models_->guided.setLanguageModel(*models_->language);
     models_->overlays.setLanguageModel(*models_->language);
     models_->time.setLanguageModel(*models_->language);
+    models_->rules.setLanguageModel(*models_->language);
     engine.setInitialProperties({{"desktop", QVariant::fromValue(this)},
                                  {"appearance", QVariant::fromValue(appearance)},
                                  {"guidedSetup", QVariant::fromValue(guidedSetup())},
@@ -106,6 +111,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
                                  {"elementsSetup", QVariant::fromValue(&models_->elements)},
                                  {"milestoneView", QVariant::fromValue(&models_->milestones)},
                                  {"timeSetup", QVariant::fromValue(&models_->time)},
+                                 {"rulesSetup", QVariant::fromValue(rulesSetup())},
                                  {"language", QVariant::fromValue(models_->language.get())},
                                  {"visible", true}});
     engine.loadFromModule("Subathon.Desktop", "ShellWindow");
@@ -138,6 +144,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->progressHttp.reset();
         models_->time.detach();
         models_->timeHttp.reset();
+        models_->rules.detach();
+        models_->rulesHttp.reset();
         models_->timerView.reset();
         models_->setup.reset();
         models_->login.reset();
@@ -149,6 +157,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     auto *guided = dynamic_cast<GuidedSetupTransport *>(transport);
     auto *progress = dynamic_cast<MilestoneTransport *>(transport);
     auto *time = dynamic_cast<TimeSetupTransport *>(transport);
+    auto *rules = dynamic_cast<RulesSetupTransport *>(transport);
     auto *providers = dynamic_cast<ProviderTransport *>(transport);
     auto *overlays = dynamic_cast<OverlayLinksTransport *>(transport);
     auto *twitch = dynamic_cast<TwitchSetupTransport *>(transport);
@@ -164,6 +173,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         progress = models_->progressHttp.get();
         models_->timeHttp = makeTimeSetupHttp(origin);
         time = models_->timeHttp.get();
+        models_->rulesHttp = makeRulesSetupHttp(origin);
+        rules = models_->rulesHttp.get();
         models_->providerHttp = makeProviderHttp(origin);
         providers = models_->providerHttp.get();
         models_->overlayHttp = makeOverlayLinksHttp(origin);
@@ -202,6 +213,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->milestones.bind(*connection(), *login(), *progress);
     if (time)
         models_->time.bind(*connection(), *login(), *time);
+    if (rules)
+        models_->rules.bind(*connection(), *login(), *rules);
     emit modelsChanged();
     connection()->start();
     return true;
@@ -210,6 +223,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
 ConnectionModel *DesktopApplication::connection() const { return models_->connection.get(); }
 TimerViewModel *DesktopApplication::timerView() const { return models_->timerView.get(); }
 GuidedSetupModel *DesktopApplication::guidedSetup() const { return &models_->guided; }
+RulesSetupModel *DesktopApplication::rulesSetup() const { return &models_->rules; }
 LoginModel *DesktopApplication::login() const { return models_->login.get(); }
 OwnerSetupModel *DesktopApplication::ownerSetup() const { return models_->setup.get(); }
 const Clock *DesktopApplication::clock() const { return models_->clock; }

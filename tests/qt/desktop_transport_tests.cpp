@@ -9,6 +9,7 @@
 #include "desktop_client_fake_server.hpp"
 #include "desktop_elements_fixture.hpp"
 #include "desktop_guided_setup_fixture.hpp"
+#include "desktop_rules_setup_fixture.hpp"
 #include "desktop_time_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include "desktop_twitch_setup_fixture.hpp"
@@ -342,6 +343,31 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
         r.fields.insert("content-type", "application/json"); // the rest as for a POST
         QVERIFY(protectedEnvelope(r, "GET /api/v1/setup/time HTTP/1.1", peer.serverPort()));
+    }
+
+    // #1784: the rules are read by the program itself, but not before their page is entered.
+    void RulesX1_read() {
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", kRules}), loginSuccess(), rulesReply("G")};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        QCOMPARE(desktop.connection()->capabilities(), (QStringList{"api.login.v1", kRules}));
+        QCoreApplication::processEvents();
+        QCOMPARE(peer.requests.size(), 2);
+        auto *rules = desktop.rulesSetup();
+        rules->enter();
+        QVERIFY(QTest::qWaitFor([&] { return !rules->rules().isEmpty(); }, 2000));
+        QCOMPARE(peer.requests.size(), 3);
+        auto r = peer.requests.at(2);
+        QVERIFY(r.body.isEmpty() && !r.fields.contains("content-type"));
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+        r.fields.insert("content-type", "application/json"); // the rest as for a POST
+        QVERIFY(protectedEnvelope(r, "GET /api/v1/setup/rules HTTP/1.1", peer.serverPort()));
     }
 
     // #1763 W1: the read of the program, then the save on its own port.
