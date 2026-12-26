@@ -1744,6 +1744,7 @@ TestCase {
             const expected = alphaOf(ruleWords[language], when[language])
             choose(language, language === "de")
             compare(rulesTexts(), expected)
+            flick.contentY = 0 // from where the last walk ended
             press("rule1")
             compare(flick.contentY, 0)
             keyClick(Qt.Key_PageDown)
