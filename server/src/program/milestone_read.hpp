@@ -10,12 +10,22 @@ namespace subathon::server::program::milestone {
 using Reply = api_negotiation::Reply;
 struct Derive {};
 struct Unavailable {};
+struct Stored {}; // For observe() only: the store's own history, or Derive without any (#1771).
 // Only the closed, non-lowering composition may derive. A supplied empty prefix is history.
-using Source = std::variant<Unavailable, Derive, std::vector<core::MilestoneCompletion>>;
+using Source = std::variant<Unavailable, Derive, std::vector<core::MilestoneCompletion>, Stored>;
+
+// The committed prefix with all its facts checked, Derive for an event that an older version
+// started without any history, or Unavailable for a damaged one.
+Source stored(const SqliteWorkSession &, const ServerFileConfiguration &);
+// SQL condition: the group `alias` is a reached milestone without actions, under the exact name
+// of its own operation. NULL for damaged cells, so negate it with IS NOT TRUE.
+QString achieved(const QString &alias);
 
 // Both adapters verify the retained R and R2 before applying the same Start and score checks.
-std::optional<core::MilestoneProgressionData>
-progression(const ServerFileConfiguration &, const ApplicationStateSnapshot &, const Source &);
+// Only a preview may propose milestones that a supplied prefix does not have yet.
+std::optional<core::MilestoneProgressionData> progression(const ServerFileConfiguration &,
+                                                          const ApplicationStateSnapshot &,
+                                                          const Source &, bool preview = false);
 Reply project(const ServerFileConfiguration *, const ApplicationStateSnapshot &, const Source &);
 Reply observe(SqliteReader &, const ServerFileConfiguration *, const Source &);
 
