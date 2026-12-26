@@ -171,6 +171,7 @@ std::variant<Inert, AstroReport> AstroDriver::report() const {
     report.gaps = s.gaps();
     report.dropped = s.dropped_gaps();
     report.retired = s.item_gaps(Gap::retired_delivery);
+    report.refusal = s.refusal();
     for (auto reason : {Gap::missing_tip_identity, Gap::missing_transaction, Gap::invalid_amount,
                         Gap::invalid_currency, Gap::retired_delivery, Gap::reconnect_interruption,
                         Gap::unclassifiable_text})

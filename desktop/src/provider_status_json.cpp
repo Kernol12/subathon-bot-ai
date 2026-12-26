@@ -17,6 +17,8 @@ const QStringList twitchReasons{"closed",  "keepalive_expired", "welcome_expired
                                 "revoked", "token_ended",       "create_failed",   "restart"};
 const QStringList elementReasons{"closed", "deadline", "reconnect_rejected", "handoff_lost",
                                  "restart"};
+const QStringList refusals{"unauthorized", "bad_request", "message_type", "internal",
+                           "deadline",     "rate_limit",  "other"};
 
 QVariantMap metric(const QString &label, const QString &value) {
     return {{"label", "provider." + label}, {"value", "provider." + value}};
@@ -111,7 +113,11 @@ bool appendProvider(QVariantList &rows, const QJsonObject &provider, bool twitch
     const auto configured = provider.value("configured");
     const auto linked = provider.value("linked");
     const auto health = provider.value("health").toString();
-    if (!hasExactMembers(provider, {"provider", "configured", "linked", "health", "missing_grants",
+    // The one optional member.
+    auto required = provider;
+    const auto refusal = required.take("refusal");
+    const bool refused = !refusal.isUndefined();
+    if (!hasExactMembers(required, {"provider", "configured", "linked", "health", "missing_grants",
                                     "capabilities", "gap", "gap_count", "recent_gaps"}) ||
         provider.value("provider").toString() != name || !configured.isBool() ||
         (!linked.isBool() && !linked.isNull()))
@@ -120,6 +126,9 @@ bool appendProvider(QVariantList &rows, const QJsonObject &provider, bool twitch
         (!linked.isNull() || health != "unknown" || provider.value("gap").toString() != "unknown"))
         return false;
     if (!twitch && linked.isBool() && !linked.toBool() && health != "setup_required")
+        return false;
+    if (refused && (twitch || !linked.toBool() || health != "disconnected" ||
+                    !refusals.contains(refusal.toString())))
         return false;
     rows.append(QVariantMap{{"value", "provider." + name}});
     rows.append(metric("configured", flag(configured)));
@@ -131,6 +140,11 @@ bool appendProvider(QVariantList &rows, const QJsonObject &provider, bool twitch
                                 {"value", "connection.status." + health}});
     else
         return false;
+    if (refused) {
+        auto connection = rows.last().toMap();
+        connection["refusalId"] = "provider.refusal." + refusal.toString();
+        rows.last() = connection;
+    }
     if (!grants(rows, provider.value("missing_grants"), linked, twitch))
         return false;
 

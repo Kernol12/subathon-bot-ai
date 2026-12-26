@@ -2737,6 +2737,8 @@
                 "configured": {"type": "boolean"},
                 "linked": {"type": ["boolean", "null"]},
                 "health": {"enum": ["unknown", "setup_required", "disconnected", "connecting", "connected"]},
+                "refusal": {"type": "string", "enum": ["unauthorized", "bad_request", "message_type", "internal",
+                                                       "deadline", "rate_limit", "other"]},
                 "missing_grants": {"enum": [null, [], ["bits:read"], ["channel:read:subscriptions"],
                                             ["bits:read", "channel:read:subscriptions"]]},
                 "capabilities": {
@@ -2776,7 +2778,10 @@
                 {"properties": {"gap": {"const": "none"}, "gap_count": {"const": "0"}, "recent_gaps": {"maxItems": 0}}},
                 {"properties": {"gap": {"enum": ["open", "unrecoverable", "recovered"]},
                                 "gap_count": {"type": "string", "not": {"const": "0"}}}}
-              ]
+              ],
+              "if": {"required": ["refusal"]},
+              "then": {"properties": {"provider": {"const": "streamelements"}, "configured": {"const": true},
+                                      "linked": {"const": true}, "health": {"const": "disconnected"}}}
             },
             "allOf": [{"prefixItems": [
               {"properties": {

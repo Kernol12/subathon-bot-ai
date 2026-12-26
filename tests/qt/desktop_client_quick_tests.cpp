@@ -623,8 +623,10 @@ class OrbitScenario final : public MilestoneScenario {
             : status != 0       ? test::reply(status, {})
                                 : test::refusedTrial(answer));
     }
-    // The known example with these two connection states; alone "unknown" or a status.
-    Q_INVOKABLE bool serviceReply(const QString &twitch, const QString &elements = {}) {
+    // The known example with these two connection states, and why StreamElements refused; alone
+    // "unknown" or a status.
+    Q_INVOKABLE bool serviceReply(const QString &twitch, const QString &elements = {},
+                                  const QString &refusal = {}) {
         if (elements.isEmpty())
             return shell->server.deliver(twitch == u"unknown" ? test::providers(false)
                                          : twitch == u"503"   ? test::unavailable()
@@ -634,6 +636,8 @@ class OrbitScenario final : public MilestoneScenario {
         first["health"] = twitch;
         second["health"] = elements;
         second["linked"] = elements != u"setup_required";
+        if (!refusal.isEmpty())
+            second["refusal"] = refusal;
         const QJsonObject body{{"providers", QJsonArray{first, second}}};
         return shell->server.deliver(test::reply(200, QJsonDocument(body).toJson()));
     }

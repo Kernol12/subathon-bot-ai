@@ -31,8 +31,8 @@ read-only unit with the same session and owner check. It never loads or decrypts
 | POST with a sign-in of the owner that is too old, at the transport or in the unit | 403 `not_authorized` with `X-Subathon-Reauthenticate: 1` |
 | Another revision, or a stored record that this key cannot open | 409 `conflict` |
 | Changed pin, unreadable session or graph, disabled capability | 503 `unavailable` |
-| POST without a configured channel ID | 503 `unavailable` |
-| With a channel ID: server stopping, no current time, or without credential key or ready provider setup | 503 `unavailable` |
+| POST without a configured Account ID | 503 `unavailable` |
+| With an Account ID: server stopping, no current time, or without credential key or ready provider setup | 503 `unavailable` |
 | The write, its audit row or its commit failed | 503 `unavailable` |
 | The server could not take the write, for example because its queue is full | 503 `unavailable` at once; nothing is stored |
 | The outcome of the commit is unknown | No reply; the connection closes at once |
@@ -90,7 +90,7 @@ are required.
 
 | Member | Value |
 | --- | --- |
-| `configured` | Whether the server file has a channel ID |
+| `configured` | Whether the server file has an Account ID |
 | `revision` | Current revision |
 | `token` | `none`, `stored`, `unreadable` or `unknown` |
 
@@ -99,7 +99,7 @@ are required.
 loaded yet or that the load failed. From the acknowledged commit of a client on, the state is
 `stored`, also before the next load. After a console entry it may be `unknown` until then.
 
-Without a channel ID the answer comes from the server file alone: `configured` false,
+Without an Account ID the answer comes from the server file alone: `configured` false,
 revision "1" and token `unknown`.
 [Before the first entry](../../schemas/http/api-v1/examples/streamelements-setup-none.json)
 the token is `none`.

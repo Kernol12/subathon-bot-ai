@@ -100,7 +100,7 @@ void append(std::string &body, const Driver<Reason> &driver, Report &report,
         body += boolean(record.open);
         body += '}';
     }
-    body += "]}";
+    body += ']';
 }
 } // namespace
 
@@ -131,7 +131,7 @@ api_negotiation::Reply project(const ServerFileConfiguration &file, const Snapsh
     broadcaster.facts.capabilities.features = grant.features;
     append(body, twitch, broadcaster, linked.twitch, missing(grant),
            count(twitch.dropped, twitch.records.size()));
-    body += R"(,{"provider":"streamelements","configured":)";
+    body += R"(},{"provider":"streamelements","configured":)";
     body += boolean(se);
     Report token;
     if (linked.astro == false)
@@ -140,7 +140,14 @@ api_negotiation::Reply project(const ServerFileConfiguration &file, const Snapsh
     // Only the initial restart is additional, even after it falls out of the list.
     append(body, se ? s.astro : unknown.astro, token, linked.astro, "null",
            count(s.item_gaps, s.astro_restart));
-    body += "]}";
+    // Only beside a known link: an unreadable token masks it while the old driver goes on.
+    if (s.refusal && linked.astro == true &&
+        s.astro.connection == ConnectorConnection::disconnected) {
+        body += R"(,"refusal":")";
+        body += streamelements_astro_session::refusal_words.at(static_cast<size_t>(*s.refusal));
+        body += '"';
+    }
+    body += "}]}";
     if (body.size() > 65536)
         return public_reply::failure(503, "unavailable");
     return {

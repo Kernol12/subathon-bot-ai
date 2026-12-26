@@ -308,6 +308,7 @@ struct AstroReport {
     std::optional<streamelements_intake::DeliveryAdmission> admission;
     std::optional<streamelements_intake::DeliveryOutcome> terminal;
     std::uint64_t completions;
+    std::optional<streamelements_astro_session::Refusal> refusal;
 };
 class AstroDriver final {
   public:

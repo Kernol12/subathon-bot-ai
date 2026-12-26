@@ -1,4 +1,4 @@
-# HTTP API — provider status v1, revision 1
+# HTTP API — provider status v1, revision 2
 
 [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), specification
 v0.45 §§10 and 14, AUTH-15. Identity `subathon.http-api.provider-status.v1`.
@@ -27,14 +27,19 @@ donations stay out of replies and request logs.
 ## 2. ProviderStatus
 
 Return 200 with a closed object containing only `providers`, an array of two
-closed objects in order. All members are required. [Examples without a reader](../../schemas/http/api-v1/examples/provider-status-unknown.json)
+closed objects in order. All members except `refusal` are required. Only the
+StreamElements object may include `refusal`. Include it exactly when the current
+driver reports a refusal, `configured` is true, `linked` is true, and `health` is
+`disconnected`. Otherwise omit it. [Examples without a reader](../../schemas/http/api-v1/examples/provider-status-unknown.json)
 and [with both configured](../../schemas/http/api-v1/examples/provider-status-known.json)
-use the [api.v1 schema](../../schemas/http/api-v1/api.json).
+use the [api.v1 schema](../../schemas/http/api-v1/api.json). The first example stays valid
+when its second object gets `configured` and `linked` true, `health` `disconnected` and
+`refusal` `internal`.
 
 - `provider` is `twitch` then `streamelements`. The boolean `configured` means
-  the validated file supplies the callback URL or channel ID respectively.
+  the validated file supplies the callback URL or Account ID respectively.
   Without a reader or configuration, all other facts for that provider are
-  unknown (null for nullable fields, `unknown` for codes, empty interval list).
+  unknown (null for nullable fields, `unknown` for codes, empty interval list, no `refusal`).
 - `linked` for Twitch maps broadcaster consent granted, missing or unknown to
   true, false or null. For StreamElements true means a stored token loaded on
   commit. Only a committed missing result gives false. No key, pending or failed
@@ -43,6 +48,13 @@ use the [api.v1 schema](../../schemas/http/api-v1/api.json).
   a known absent StreamElements token) gives `setup_required`. Otherwise use
   the connection code `unknown`, `disconnected`, `connecting` or `connected`,
   even for unknown installation. An absent or superseded driver has unknown connection.
+- `refusal` is a fixed word for the error with which StreamElements refused the
+  subscription: `unauthorized` (`err_unauthorized`), `bad_request` (`err_bad_request`),
+  `message_type` (`invalid_message_type`), `internal` (`err_internal_error`), `deadline`
+  (`err_deadline_exceeded`), `rate_limit` (`rate_limit_exceeded`) or `other` (any other
+  accepted error). It stays while the driver waits to retry or has stopped trying, until
+  the next connection attempt, a replaced token or a stop. A read can miss a short wait.
+  Its absence does not mean success. The provider's own text is never kept or returned.
 - `missing_grants` lists missing registered Twitch scopes in order, `bits:read`
   then `channel:read:subscriptions`. Missing consent lacks both. Unknown consent
   gives null even with retained scopes. Only known completeness gives [].
@@ -79,7 +91,7 @@ use the [api.v1 schema](../../schemas/http/api-v1/api.json).
 
 | Row | Given | Expected | Kind |
 | --- | --- | --- | --- |
-| P01 | No reader; neither, one and both configured | exact flags; all else null or `unknown`, `recent_gaps` empty | project |
+| P01 | No reader; neither, one and both configured | exact flags; all else null or `unknown`, `recent_gaps` empty, no `refusal` | project |
 | P02 | Twitch consent granted, missing, unknown | `linked` true, false, null | project |
 | P03 | Consent granted with no, the first, the second and both scopes missing; consent missing; consent unknown with a list present | exact arrays in registered order; both scopes; null | project |
 | P04 | StreamElements token present, known absent, unknown | `linked` true, false, null; `missing_grants` null each time | project |
@@ -96,10 +108,11 @@ use the [api.v1 schema](../../schemas/http/api-v1/api.json).
 | C05 | Connected, connection lost, connected again (both providers) | `connected`, not connected, `connected` with `gap` = `unrecoverable` and one closed record | console |
 | C06 | 50 reads in each of the states of C01 and C03 | the fakes count no additional provider request, no additional load and no changed stored byte | console |
 | C07 | Drain, then a read | `unknown` and null; no wait, no access to an ended worker | console |
+| C08 | StreamElements refuses with an unlisted error; the same token is saved again; the new subscription gets `err_internal_error`; the retry is accepted | `disconnected` with `other`, `gap` `unknown`; no word if the link is unknown; a new attempt at once, without the word; `internal` until 1000 ms; then none while connecting and connected; never the provider's text | console and host |
 | H01 | No credential; a second enrolled account; the owner, then revoked | 401 with challenge; 403 without status; 200 then 401 | host |
 | H02 | Owner without consoles, before Start | 200, exact body (schema example) | host |
 | H03 | A reader with known values (test seam at the composition) | the exact second schema example; in the same state the setup status shows the same `linked` values | host |
 | H04 | After Start, after a restart, while a review is pending | 200, 200 with fresh values, 503 without status | host |
 | H05 | Repeated reads | stored bytes and timer unchanged | host |
-| H06 | Marker values in token, login, account id, callback URL, channel ID and in a scope text from the fake provider | none of them in a reply or a log line | host and console |
+| H06 | Marker values in token, login, account id, callback URL, Account ID and in a scope text from the fake provider | none of them in a reply or a log line | host and console |
 | H07 | Capability list with and without the edge | the new entry last; none | host |
