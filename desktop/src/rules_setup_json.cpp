@@ -661,6 +661,12 @@ Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const
     return why.isEmpty() ? Attempt{trial, {}} : Attempt{{}, ofTrial(why)};
 }
 
+Request saveRequest(const Rules &, int, const Trial &, const QString &, const QByteArray &,
+                    const QByteArray &) {
+    return {};
+}
+Attempt trySaved(const HttpReply &, const Rules &, int, const Trial &) { return {}; }
+
 QVariantMap display(const Trial &trial, const QLocale &locale) {
     if (trial.refusal)
         return {{"refusal", QVariantMap{{"nameId", trial.refusal->nameId},

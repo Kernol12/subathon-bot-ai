@@ -1078,21 +1078,28 @@ TestCase {
     // U11. Once the page Time is offered, the setup no longer sends the owner to the file for times.
     function test_TimeU11_hints_data() {
         return [{tag: "en", lock: "You can change the server file only before the timer first starts. Stop the server before editing, then restart it to load changes. After the first Start, leave the file unchanged.",
-                 file: "The console steps explain how to edit the file for rules and targets.",
+                 file: "The console steps explain how to edit the file for targets.", rules: "Once saved, rules override the server file.",
                  timer: "Timer settings", source: "Once saved, time settings override the server file.", old: "Set in the server file.",
                  trial: "Try a synthetic cheer with the current rules, initial time and maximum. The trial starts at zero points and changes nothing live. Nothing goes to Twitch or chat.",
                  excludes: "The trial excludes other events, live state including the hard end, permissions, milestones and providers.",
                  gone: ["The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.",
-                        "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."],
+                        "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.",
+                        "The console steps explain how to edit the file for rules and targets."],
+                 // Without the page Time.
+                 plain: ["The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.",
+                         "Try one synthetic cheer with the current rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."],
                  deadline: "The hard end has been reached. Change it on the page Time before the first Start.",
                  oldDeadline: "The hard end has been reached. Before the first Start you can change it in the server file."},
                 {tag: "de", lock: "Sie können die Serverdatei nur vor dem ersten Timerstart ändern. Halten Sie den Server vor dem Bearbeiten an und starten Sie ihn danach neu, um die Änderungen zu laden. Lassen Sie die Datei nach dem ersten Start unverändert.",
-                 file: "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern.",
+                 file: "Die Konsolenanleitung erklärt, wie Sie die Datei für Ziele ändern.", rules: "Gespeicherte Regeln haben Vorrang vor der Serverdatei.",
                  timer: "Timer-Einstellungen", source: "Gespeicherte Zeiteinstellungen haben Vorrang vor der Serverdatei.", old: "In der Serverdatei festgelegt.",
                  trial: "Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test startet bei null Punkten und ändert keine Live-Daten. Nichts geht an Twitch oder den Chat.",
                  excludes: "Der Test berücksichtigt keine anderen Ereignisse, keinen Livezustand einschließlich des festen Endes, keine Berechtigungen, Meilensteine oder Anbieter.",
                  gone: ["Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.",
-                        "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."],
+                        "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat.",
+                        "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern."],
+                 plain: ["Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.",
+                         "Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."],
                  deadline: "Das feste Ende ist erreicht. Ändern Sie es vor dem ersten Start auf der Seite „Zeit“.",
                  oldDeadline: "Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern."}]
     }
@@ -1103,8 +1110,8 @@ TestCase {
         compare(said[at(row.lock) + 1], row.file)
         compare([said[at(row.timer) + 2], said[at(row.timer) + 3]], [row.source, timeWords[row.tag].initial])
         compare(said[at(row.excludes) - 1], row.trial)
-        compare(said.filter(text => text === row.old).length, 2, "the rules and the targets")
-        compare(row.gone.filter(text => said.includes(text)), [], "neither the old general hint nor that of the trial")
+        checkSources(row, said, 1)
+        compare(row.gone.concat(row.plain).filter(text => said.includes(text)), [], "neither the old general hint nor that of the trial")
         for (const name of ["setupToggle", "runTrial"]) {
             item(name).forceActiveFocus(Qt.TabFocusReason)
             settle()
@@ -1270,11 +1277,18 @@ TestCase {
     readonly property var blockerWords: ({
         en: ["Start blockers", "The server does not allow this account to start the timer. This app cannot change that."],
         de: ["Starthindernisse", "Der Server erlaubt diesem Konto nicht, den Timer zu starten. Diese App kann das nicht ändern."]})
-    // The three other hints on the page Server, and none that sends the owner to the file.
+    // What the page Server says below the rules and the targets, and how often it names the file.
+    function checkSources(row, said, files) {
+        const below = page => said[said.indexOf(titleIn(row.tag, page)) + 2]
+        compare([below("Rules"), below("Milestones"), said.filter(text => text === row.old).length], [row.rules, row.old, files])
+    }
+    function titleIn(language, page) { return page === "Rules" ? ruleWords[language].title : titles[language][page] }
+    // The other hints on the page Server, and none that sends the owner to the file.
     function checkHints(row) {
         const said = texts(item("guidedSetup")), at = text => said.indexOf(text)
         compare([said[at(row.lock) + 1], said[at(row.timer) + 2], said[at(row.excludes) - 1]], [row.file, row.source, row.trial])
-        compare(row.gone.concat(row.oldDeadline).filter(text => texts().includes(text)), [])
+        checkSources(row, said, 1)
+        compare(row.gone.concat(row.plain, row.oldDeadline).filter(text => texts().includes(text)), [])
     }
     // Opens the page with a hard end at the start of 1970, then the page Server with its hints.
     function enterPast(row, answer, options = {}) {
@@ -2037,6 +2051,7 @@ TestCase {
     function begin(rules, time, options) {
         enterRules(rules, options)
         verify(texts(item("rulesPanel")).length > 9, "the rules are there")
+        compare(rulesTexts()[0], rules === "G" ? "1. Subscription or cheer" : "1. Alpha")
         orbit.time(time)
         settle()
         shown("rulesSwitch")
@@ -2047,10 +2062,12 @@ TestCase {
     }
     function test_RulesSV1_look(row) {
         const language = row.look.slice(0, 2), dark = row.look.endsWith("dark"), other = language === "en" ? "de" : "en"
-        const outcome = said => outcomeOf(trialWords[said], trialWords[said].K).slice(5), {on, off} = ruleWords[language]
+        const outcome = said => outcomeOf(trialWords[said], trialWords[said].K).slice(5).concat(saveWords[said].save), {on, off} = ruleWords[language]
         begin("K0", "capped", {language, darkTheme: dark})
         win.width = row.width
         win.height = row.height
+        const change = shown("rulesSwitch"), words = saveWords[language]
+        compare([change.text, orbit.nameOf(change), orbit.roleOf(change)], [switchWords[language].on, switchWords[language].on, Accessible.Button])
         press("rulesSwitch")
         const flick = view(), field = shown("rulesBits"), run = shown("rulesRun"), discard = shown("rulesDiscard")
         verify(field.activeFocus && orbit.inView(field) && hidden("rulesSwitch"))
@@ -2067,8 +2084,9 @@ TestCase {
         compare(trialTexts("draft-" + row.tag), expected)
         verify(orbit.inView(labels(item("rulesTrial"))[7]), "the result is in view")
         compare(rulesTexts().slice(0, 8), ["1. Alpha", off, "2. Beta", on, "3. Gamma", on, "4. Delta", off])
-        compare([discard, field, run].map(part => orbit.nameOf(part)), [switchWords[language].discard, "Bits", switchWords[language].run])
-        compare([discard, field, run].map(part => orbit.roleOf(part)), [Accessible.Button, Accessible.EditableText, Accessible.Button])
+        const save = shown("rulesSave")
+        compare([discard, field, run, save].map(part => orbit.nameOf(part)), [switchWords[language].discard, "Bits", switchWords[language].run, words.save])
+        compare([discard, field, run, save].map(part => orbit.roleOf(part)), [Accessible.Button, Accessible.EditableText, Accessible.Button, Accessible.Button])
         choose(other, dark)
         compare(trialTexts(), draftOf(other, "1. Alpha", "on", outcome(other)))
         choose(language, dark)
@@ -2081,16 +2099,122 @@ TestCase {
         }
         compare(expected.filter(text => !drawn.includes(text)), [], "every text was drawn")
         verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
-        compare(stops(), rulesStops.concat("rule1", "rule2", "rule3", "rule4", "rulesDiscard", trialStops))
+        compare(stops(), rulesStops.concat("rule1", "rule2", "rule3", "rule4", "rulesDiscard", trialStops, "rulesSave"))
         const ink = dark ? "#52bfe0" : "#0b6685", plain = orbit.framePixels(discard, ink)
-        run.forceActiveFocus(Qt.TabFocusReason)
-        for (const part of [field, discard]) {
+        save.forceActiveFocus(Qt.TabFocusReason)
+        for (const part of [run, field, discard]) {
             keyClick(Qt.Key_Backtab)
             verify(part.activeFocus, "the way back")
         }
         settle()
         verify(orbit.framePixels(discard, ink) > plain, "focus mark")
         compare(orbit.drafts(), ["100 1. Alpha on"])
+
+        // #1827 (WV1): saved with the other rule selected, by keyboard and by mouse.
+        orbit.rules("hold")
+        save.forceActiveFocus(Qt.TabFocusReason)
+        settle()
+        verify(orbit.inView(save))
+        dark ? mouseClick(save) : keyClick(Qt.Key_Space)
+        settle()
+        const saving = [words.edits, ...expected.slice(1, 7), words.saving, ...expected.slice(7, -1)]
+        compare([trialTexts("save-pending-" + row.tag), discard.enabled, run.enabled, field.activeFocus], [saving, false, false, true])
+        keyClick(Qt.Key_5)
+        compare([field.text, orbit.ruleSaves(), orbit.survey(win.contentItem).problems], ["100", ["1. Alpha on from 0"], ""])
+        verify(orbit.ruleSaveAnswer("saved 6b"))
+        settle()
+        compare([trialTexts(), rulesTexts(), orbit.rulesPending()], [[words.saved], [timeWords[language].loading], true])
+        verify(item("menuRules").activeFocus, "the focus goes on")
+        answerRules("K saved")
+        compare(rulesTexts().slice(0, 4), ["1. Alpha", on, "2. Beta", on])
+        compare(trialTexts("save-done-" + row.tag), [...switchOf(language, "off"), words.saved])
+        compare([field.text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], ["100", true, ""])
+        go("Server")
+        for (const hints of test_TimeU11_hints_data()) {
+            choose(hints.tag, dark)
+            checkHints(hints)
+        }
+    }
+
+    // #1827: the save of the change that was tried. Rows WV1-WV3 and WV7 are the brief's table.
+    readonly property var saveWords: ({
+        en: {save: "Save", edits: "Your edits", saving: "Saving…", saved: "Changes saved.",
+             unsure: "Save unconfirmed. Check the server values before trying again.",
+             conflict: "Save refused. Check the current rules and try your change again before saving.",
+             stale: "Discard this change before editing the new settings.", refused: ["You do not have the right to this credit.", "1. Subscription or cheer, Action 1"]},
+        de: {save: "Speichern", edits: "Ihre Eingaben", saving: "Wird gespeichert…", saved: "Änderungen gespeichert.",
+             unsure: "Speichern nicht bestätigt. Prüfen Sie vor einem neuen Versuch die Serverwerte.",
+             conflict: "Speichern abgelehnt. Prüfen Sie die aktuellen Regeln und testen Sie Ihre Änderung vor dem Speichern erneut.",
+             stale: "Verwerfen Sie diese Änderung, bevor Sie die neuen Einstellungen bearbeiten.", refused: ["Ihnen fehlt das Recht für diese Gutschrift.", "1. Subscription or cheer, Aktion 1"]}})
+    // Tries the switched rule of G and saves it; later reads of the rules are held.
+    function saveG(nth) {
+        press("rulesRun")
+        verify(orbit.draftAnswer("G off"))
+        settle()
+        orbit.rules("hold")
+        press("rulesSave")
+        compare(orbit.ruleSaves(), Array(nth).fill("1. Subscription or cheer off from 0"))
+    }
+    // In both languages the draft of G with this said below it, `edits` as its title.
+    function checkDraft(picture, edits, said) {
+        for (const language of ["de", "en"]) {
+            choose(language)
+            const words = saveWords[language], lines = draftOf(language, "1. Subscription or cheer", "off", said.map(id => words[id]))
+            compare(trialTexts(picture + "-" + language), edits ? [words.edits, ...lines.slice(1)] : lines)
+            compare([item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], ["100", true, ""])
+        }
+    }
+
+    function test_RulesWV2_refused() {
+        begin("G", "G")
+        press("rulesSwitch")
+        type("rulesBits", "100")
+        saveG(1)
+        verify(orbit.ruleSaveAnswer("author_use rules.definitions[0].actions[0].delta"))
+        answerRules("G")
+        verify(orbit.inView(labels(item("rulesTrial"))[7]), "the warning is in view")
+        checkDraft("save-refused", false, ["refused"])
+        press("rulesDiscard")
+        compare([trialTexts(), rulesTexts().slice(0, 2)], [switchOf("en", "off"), ["1. Subscription or cheer", "On"]])
+    }
+
+    function test_RulesWV3_unsure() {
+        begin("G", "G")
+        press("rulesSwitch")
+        type("rulesBits", "100")
+        saveG(1)
+        const alone = (answer, id) => {
+            verify(orbit.ruleSaveAnswer(answer))
+            for (const language of ["de", "en"]) {
+                choose(language)
+                compare([trialTexts(), rulesTexts()], [[saveWords[language][id]], [timeWords[language].loading]])
+            }
+        }
+        alone("503 unavailable", "unsure")
+        answerRules("G")
+        checkDraft("save-unsure", true, ["unsure"])
+        compare(orbit.ruleSaves().length, 1, "nothing is sent again by itself")
+        saveG(2)
+        alone("409 conflict", "conflict")
+        answerRules("Pair")
+        checkDraft("save-conflict", false, ["conflict", "stale"])
+        compare([shown("rulesRun").enabled, shown("rulesDiscard").enabled, orbit.ruleSaves().length], [false, true, 2])
+    }
+
+    // Without the page Time the file is still the place for times, but not for rules.
+    function test_RulesWV7_server_data() { return test_TimeU11_hints_data() }
+    function test_RulesWV7_server(row) {
+        enter({capabilities: withRules.filter(id => id !== "api.setup-time.v1"), setup: 2, timer: "ready", language: row.tag})
+        go("Server")
+        const said = texts(item("guidedSetup")), at = text => said.indexOf(text)
+        compare([said[at(row.lock) + 1], said[at(row.timer) + 2], said[at(row.excludes) - 1]], [row.plain[0], row.old, row.plain[1]])
+        checkSources(row, said, 2)
+        compare(row.gone.concat(row.file, row.source, row.trial).filter(text => said.includes(text)), [])
+        compare(orbit.rulesReads(), 0)
+        view().contentY = view().contentHeight - view().height
+        settle()
+        compare(orbit.survey(win.contentItem).problems, "")
+        verify(orbit.capture("server-hints-" + row.tag), "picture")
     }
 
     function test_RulesSV2_refused() {
@@ -2121,17 +2245,25 @@ TestCase {
 
     // Without a word that the event has not started no rule can be switched.
     function test_RulesSV3_start() {
+        // The picture shows the controls of the card.
+        const look = picture => {
+            const last = shown("rulesRun")
+            view().contentY = Math.max(0, last.mapToItem(view().contentItem, 0, last.height).y + 24 - view().height)
+            settle()
+            verify([last, item("rulesBits")].concat(hidden("rulesSwitch") ? [] : item("rulesSwitch")).every(part => orbit.inView(part)), "in view")
+            return trialTexts(picture)
+        }
         const plain = trialOf(trialWords.en), open = switchOf("en", "off"), minute = ["1. Subscription or cheer", trialWords.en.selected, trialWords.en.minute]
         enterRules("G")
         verify(orbit.timePending())
-        compare(trialTexts("draft-unknown"), plain)
+        compare(look("draft-unknown"), plain)
         orbit.time("G")
         settle()
         shown("rulesSwitch")
-        compare(trialTexts("draft-open"), open)
+        compare(look("draft-open"), open)
         orbit.time("G locked")
         tryVerify(() => hidden("rulesSwitch"), 3000)
-        compare(trialTexts("draft-started"), plain)
+        compare(look("draft-started"), plain)
         tryRules("Z")
         compare(trialTexts(), outcomeOf(trialWords.en, ["100", "1", "+0:01:00", "1:01:00", "0", "No", ...minute]))
         cleanup()

@@ -32,6 +32,10 @@ class RulesSetupTransport {
     virtual void tryDraft(const QByteArray &authorization, const QByteArray &body,
                           Completion completion) = 0;
     virtual void cancelTry() = 0;
+    // Saves one change, with the whole request in `body`. Never beside a read or a trial.
+    virtual void saveDraft(const QByteArray &authorization, const QByteArray &body,
+                           Completion completion) = 0;
+    virtual void cancelSave() = 0;
 };
 
 // The rules in force (http-api-setup-rules-v1), only to be shown. They are read once a second, but
@@ -73,6 +77,10 @@ class RulesSetupModel final : public QObject {
     // ready (it can be tried) and frozen (it can only be discarded, now that the settings changed
     // or the event started).
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
+    // The server accepted the draft as it is now, so that save() can send it.
+    Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
+    // What is said of the save, a catalog ID, also without rules to show.
+    Q_PROPERTY(QString saveId READ saveId NOTIFY changed)
 
   public:
     using Time = std::chrono::milliseconds;
@@ -95,6 +103,8 @@ class RulesSetupModel final : public QObject {
     QVariantMap trial() const;
     bool canSwitch() const;
     QVariantMap draft() const;
+    bool canSave() const { return false; }
+    QString saveId() const { return {}; }
 
     // The page was opened: reads at once and then every second. Nothing if it is open already.
     Q_INVOKABLE void enter();
@@ -107,6 +117,7 @@ class RulesSetupModel final : public QObject {
     // Begins and ends the draft. The Bits stay as they are.
     Q_INVOKABLE void switchRule();
     Q_INVOKABLE void discard();
+    Q_INVOKABLE void save() {}
 
   signals:
     void changed();

@@ -241,6 +241,8 @@ class MilestoneScenario : public QObject {
         auto &read = shell->server.get;
         if (code == 0 || code == 1) {
             auto sample = test::setupSample(code == 1);
+            if (sample.body.count("\"timer_maximum_ms\": null,") != 1)
+                qFatal("the setup example does not hold one null maximum");
             sample.body.replace("\"timer_maximum_ms\": null,", shell->maximum);
             return read.deliver(std::move(sample));
         }
@@ -475,7 +477,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1826/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1827/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -486,7 +488,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1826/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1827/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -654,6 +656,23 @@ class OrbitScenario final : public MilestoneScenario {
         for (const auto &completion : late)
             completion(test::draftReply(name));
         return int(late.size());
+    }
+    // #1827: every save of a switched rule, as "1. Alpha on from 0", and its answer, named as
+    // saveReply reads it.
+    Q_INVOKABLE QStringList ruleSaves() const {
+        QStringList sent;
+        for (const auto &body : shell->server.saves) {
+            const auto request = test::draftIn(body);
+            const auto rule = request["definition"];
+            sent << QString("%1. %2 %3 from %4")
+                        .arg(request["index"].toString().toInt() + 1)
+                        .arg(rule["name"].toString(), rule["enabled"].toBool() ? "on" : "off",
+                             request["expected_revision"].toString());
+        }
+        return shell->server.rulesValid ? sent : QStringList{"invalid"};
+    }
+    Q_INVOKABLE bool ruleSaveAnswer(const QString &name) {
+        return shell->server.saveAnswer(test::saveReply(name));
     }
     Q_INVOKABLE void timeZone(bool berlin) {
         shell->zone = berlin ? test::berlin() : test::quarterToSix();

@@ -307,6 +307,11 @@ class RulesSetupHttp final : public RulesSetupTransport {
     void cancelRules() override { cancelProtected(read_); }
     void cancelTry() override { cancelProtected(trial_); }
 
+    void saveDraft(const QByteArray &, const QByteArray &, Completion completion) override {
+        completion(TransportFailure{});
+    }
+    void cancelSave() override {}
+
   private:
     QUrl origin_;
     QPointer<QNetworkReply> read_, trial_;
