@@ -1456,4 +1456,217 @@ TestCase {
         press("timeEditZero")
         compare([chosen(), typed(), typedEnd()], [["timeGrace", "timeFresh"], ["1:00", ""], ["", "", "0:02"]])
     }
+
+    // #1784: the page Rules, which only shows. Rows V0-V6 are the brief's table.
+    readonly property var withRules: withTime.concat("api.setup-rules.v1")
+    readonly property var rulesStops: timeStops.slice(0, 5).concat("menuRules", timeStops.slice(5, -2))
+    readonly property var ruleWords: ({
+        en: {title: "Rules", on: "On", off: "Off", none: "None", previous: "Previous rules", next: "Next rules",
+             priority: "Priority", group: "Group", excludes: "Excludes", actions: "Changes when selected",
+             order: "Only one eligible rule per group can run. Higher priority wins, then list order.",
+             minute: "Time: +0:01:00", both: "Time: -0.40 ms\nPoints: 1.20e+03 millionths of a point",
+             empty: "No rules are in use.", future: "This app cannot display these rules."},
+        de: {title: "Regeln", on: "Ein", off: "Aus", none: "Keine", previous: "Vorherige Regeln", next: "Weitere Regeln",
+             priority: "Priorität", group: "Gruppe", excludes: "Schließt aus", actions: "Änderungen bei Auswahl",
+             order: "Je Gruppe kann nur eine zulässige Regel gelten. Die höhere Priorität entscheidet, dann die Reihenfolge.",
+             minute: "Zeit: +0:01:00", both: "Zeit: -0.40 ms\nPunkte: 1.20e+03 Millionstel eines Punkts",
+             empty: "Es sind keine Regeln eingerichtet.", future: "Diese App kann diese Regeln nicht anzeigen."}})
+    function rulesTexts(picture) {
+        verify(!picture || orbit.capture("rules-" + picture), "picture")
+        return texts(item("rulesPanel"))
+    }
+    // The page with rule `number` selected: the rules beside it, five at most, then all about it.
+    function rulesOf(words, names, number, about, off = []) {
+        const first = number - 1 - (number - 1) % 5, titles = names.map((name, i) => (i + 1) + ". " + name)
+        return [].concat(...titles.slice(first, first + 5).map((title, i) => [title, off.includes(first + i + 1) ? words.off : words.on]))
+            .concat(first ? words.previous : [], first + 5 < names.length ? words.next : [], titles[number - 1], about)
+    }
+    function plainOf(words, description) {
+        return [description, words.on, words.priority, "0", words.group, words.none, words.excludes, words.none, words.actions, words.minute]
+    }
+    function exampleOf(words) { return rulesOf(words, ["Subscription or cheer"], 1, plainOf(words, "One minute per qualifying event")) }
+    function pairOf(words, number) {
+        const group = [words.priority, "20", words.group, "1", words.order, words.excludes]
+        return rulesOf(words, ["Alpha", "Beta"], number, number === 1 ? ["<b>A</b>\ne\u0301", words.on, ...group, "2. Beta", words.actions, words.both]
+                                                                      : [words.off, ...group, words.none, words.actions, words.none], [2])
+    }
+    // Opens the page with this answer to every read.
+    function enterRules(answer, options = {}) {
+        enter(Object.assign({capabilities: withRules, timer: "ready", setup: 0}, options))
+        shown("timerPanel")
+        orbit.rules(answer)
+        press("menuRules")
+    }
+    function holdRules() {
+        orbit.rules("hold")
+        tryVerify(orbit.rulesPending, 3000)
+    }
+    function answerRules(name) {
+        orbit.rules(name)
+        settle()
+    }
+
+    function test_RulesV0_absent() {
+        enter()
+        shown("timerPanel")
+        compare([hidden("menuRules", "rulesPanel"), orbit.rulesReads()], [true, 0])
+    }
+
+    function test_RulesV1_open() {
+        enter({capabilities: withRules, timer: "ready", setup: 0})
+        const entry = shown("menuRules"), en = timeWords.en
+        verify(upper(item("menuTimeSettings")) < upper(entry) && upper(entry) < upper(item("menuServer")), "its place")
+        compare(orbit.rulesReads(), 0, "no read before the entry")
+        mouseClick(entry)
+        mouseClick(entry)
+        settle()
+        compare([orbit.rulesReads(), rulesTexts("loading")], [1, [en.loading]])
+        go("Server")
+        compare([hidden("rulesPanel"), orbit.rulesPending()], [true, false])
+        press("menuRules")
+        compare([orbit.rulesReads(), orbit.rulesLate("Pair")], [2, 1])
+        settle()
+        compare(rulesTexts(), [en.loading])
+        answerRules("G")
+        const both = (picture, expected) => {
+            for (const language of ["de", "en"]) {
+                choose(language)
+                const title = ruleWords[language].title
+                compare([orbit.tabOf(entry), orbit.nameOf(entry), shown("pageTitle").text], ["chosen", title, title])
+                compare(rulesTexts(picture + "-" + language), expected(ruleWords[language]))
+            }
+        }
+        both("example", exampleOf)
+        verify(hidden("trialBits", "password"))
+        go("Server")
+        orbit.rules("E0")
+        press("menuRules")
+        both("empty", words => [words.empty])
+    }
+
+    function test_RulesV2_use() {
+        const {en, de} = ruleWords, many = ["A", "B", "C", "D", "E", "F"], about = "One minute per qualifying event"
+        enterRules("Pair", {timer: "paused"})
+        compare(rulesTexts("pair"), pairOf(en, 1))
+        mouseClick(shown("rule2"))
+        choose("de")
+        compare(rulesTexts("pair-second"), pairOf(de, 2))
+        view().contentY = Math.max(0, view().contentHeight - view().height)
+        const at = view().contentY, chosen = item("rule2")
+        holdRules()
+        answerRules("Pair")
+        compare([rulesTexts(), view().contentY, win.activeFocusItem === chosen], [pairOf(de, 2), at, true], "an equal read moves nothing")
+        keyClick(Qt.Key_Backtab)
+        verify(item("rule1").activeFocus && !item("rule1").checked, "Tab alone chooses nothing")
+        keyClick(Qt.Key_Space)
+        compare(rulesTexts("pair-first"), pairOf(de, 1))
+        choose("en")
+        compare(rulesTexts(), pairOf(en, 1))
+        orbit.rules("Many")
+        tryVerify(() => rulesTexts().includes("5. E"), 3000)
+        compare(rulesTexts(), rulesOf(en, many, 1, plainOf(en, about)))
+        press("rulesNext")
+        compare([rulesTexts("last-page"), item("rule6").activeFocus], [rulesOf(en, many, 6, plainOf(en, about)), true])
+        press("rulesPrevious")
+        compare([rulesTexts(), item("rule1").activeFocus], [rulesOf(en, many, 1, plainOf(en, about)), true])
+    }
+
+    function test_RulesV3_refused_data() { return [{tag: "403"}, {tag: "503"}, {tag: "future"}, {tag: "unusable"}] }
+    function test_RulesV3_refused(row) {
+        enterRules("G", {timer: "running"})
+        press("rule1")
+        compare(rulesTexts(), exampleOf(ruleWords.en))
+        holdRules()
+        answerRules(row.tag)
+        compare(rulesTexts("refused-" + row.tag), [ruleWords.en[row.tag] ?? timeWords.en[row.tag]])
+        verify(hidden("rule1") && item("menuRules").activeFocus)
+    }
+
+    function test_RulesV4_loss() {
+        const again = capabilities => {
+            orbit.rules("hold")
+            orbit.loseServer()
+            settle()
+            compare(rulesTexts("lost-" + capabilities.length), [timeWords.en[503]])
+            verify(texts(view().contentItem).includes("Disconnected") && shown("retry") && item("menuRules").activeFocus)
+            orbit.serve(capabilities)
+            orbit.nextAttempt()
+            settle()
+        }
+        enterRules("G")
+        press("rule1")
+        again(withRules)
+        compare(rulesTexts(), [timeWords.en.loading])
+        answerRules("Pair")
+        compare(rulesTexts(), pairOf(ruleWords.en, 1))
+        press("rule2")
+        again(withTime)
+        verify(hidden("menuRules", "rulesPanel"))
+        compare([shown("pageTitle").text, win.activeFocusItem?.objectName], ["Timer", "menuTimer"])
+    }
+
+    function test_RulesV5_signOut() {
+        enterRules("G")
+        holdRules()
+        signOut(503)
+        compare(shown("signOutMessage").text, signOutWords.en[2])
+        compare(rulesTexts("sign-out"), exampleOf(ruleWords.en))
+        signOut(200)
+        compare([hidden("rulesPanel"), texts().filter(text => /\d/.test(text))], [true, [origin]])
+        signIn()
+        press("menuRules")
+        compare(orbit.rulesLate("G"), 1, "cancelled by the sign-out")
+        settle()
+        compare(rulesTexts(), [timeWords.en.loading])
+        answerRules("Pair")
+        press("rule2")
+        compare(rulesTexts(), pairOf(ruleWords.en, 2))
+        orbit.expireSession()
+        settle()
+        compare([hidden("rulesPanel"), win.activeFocusItem?.objectName], [true, "username"])
+    }
+
+    // V6. Seven entries and the longest texts, in the smallest window and in a large one.
+    function test_RulesV6_look_data() {
+        return [[940, 600, "en-light"], [940, 600, "de-dark"], [1300, 800, "en-dark"], [1300, 800, "de-light"]]
+            .map(([width, height, look]) => ({tag: width + "-" + look, width, height, look}))
+    }
+    function test_RulesV6_look(row) {
+        const language = row.look.slice(0, 2), dark = row.look.endsWith("dark"), words = ruleWords[language]
+        const names = ["50 gifts", "B", "C", "D", "E", "F"], ink = dark ? "#52bfe0" : "#0b6685"
+        enterRules("Long", {timer: "awaiting", setup: 1, language, darkTheme: dark})
+        win.width = row.width
+        win.height = row.height
+        signOut(503)
+        const flick = view(), panel = item("rulesPanel")
+        const foot = rulesStops.slice(0, 7).concat("menuTime", "menuTimeState", "signOut", "signOutMessage", "appearanceSystem", "languageChoice").map(shown)
+        verify(foot.every((part, i) => orbit.inView(part) && (!i || upper(part) >= upper(foot[i - 1]) + foot[i - 1].height)), "one below the other")
+        compare([foot[7], foot[8], foot[10]].map(orbit.look), ["", "", ""])
+        // Everything said is legible and drawn whole somewhere on the way down.
+        const check = (part, expected, buttons) => {
+            let drawn = []
+            for (let y = 0; !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+                flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+                settle()
+                const seen = orbit.survey(win.contentItem)
+                compare([seen.problems, rulesTexts([row.tag, part, y].join("-"))], ["", expected])
+                drawn = drawn.concat(seen.drawn)
+            }
+            compare(expected.filter(text => !drawn.includes(text)), [], part + ": every text was drawn")
+            verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
+            fuzzyCompare(panel.mapToItem(flick, 0, 0).x + panel.width / 2, flick.width / 2, 1, "centred")
+            compare(stops(), rulesStops.concat(buttons))
+        }
+        check("first", rulesOf(words, names, 1, plainOf(words, "One minute per qualifying event")), ["rule1", "rule2", "rule3", "rule4", "rule5", "rulesNext"])
+        const [one, two] = ["rule1", "rule2"].map(shown), plain = orbit.framePixels(one, ink)
+        compare([one, two].map(orbit.nameOf), ["1. 50 gifts, " + words.on, "2. B, " + words.on])
+        compare([one, two].map(orbit.roleOf).concat([one, two].map(orbit.checkedOf)), [Accessible.RadioButton, Accessible.RadioButton, true, false])
+        tabTo("rule1")
+        settle()
+        verify(orbit.framePixels(one, ink) > plain, "focus mark")
+        keyClick(Qt.Key_Backtab)
+        compare(win.activeFocusItem.objectName, "languageChoice")
+        press("rulesNext")
+        check("last", rulesOf(words, names, 6, plainOf(words, "Viele Geschenke ".repeat(40))), ["rule6", "rulesPrevious"])
+    }
 }

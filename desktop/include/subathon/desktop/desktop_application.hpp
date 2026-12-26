@@ -38,6 +38,7 @@ class DesktopApplication final : public QObject {
     TimerViewModel *timerView() const;
     LoginModel *login() const;
     class GuidedSetupModel *guidedSetup() const;
+    class RulesSetupModel *rulesSetup() const;
     // Offered next to login on the same connection (#1187).
     OwnerSetupModel *ownerSetup() const;
     const Clock *clock() const;
