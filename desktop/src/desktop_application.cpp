@@ -214,7 +214,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     if (time)
         models_->time.bind(*connection(), *login(), *time);
     if (rules)
-        models_->rules.bind(*connection(), *login(), *rules);
+        models_->rules.bind(*connection(), *login(), *rules, &models_->time, &models_->guided);
     emit modelsChanged();
     connection()->start();
     return true;

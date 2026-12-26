@@ -2641,6 +2641,20 @@
         "text": "at most"
       }
     },
+    "rules.author_grant": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You may use this credit yourself, but not put it into a rule."
+      }
+    },
+    "rules.author_use": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You do not have the right to this credit."
+      }
+    },
     "rules.changed": {
       "parameters": {},
       "plural": null,
@@ -2744,6 +2758,48 @@
       "plural": null,
       "forms": {
         "text": "Phase"
+      }
+    },
+    "rules.draft_action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Action"
+      }
+    },
+    "rules.draft_conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Settings may have changed or the timer may have started. Check the current rules."
+      }
+    },
+    "rules.draft_intro": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server checks whether you may make this change and tries it with one test cheer. The test begins with the initial time and zero points. It does not look at the current event, milestones or other events. Nothing is saved or sent to Twitch or your chat."
+      }
+    },
+    "rules.draft_run": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Try change"
+      }
+    },
+    "rules.draft_stale": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Discard this change before editing the new settings."
+      }
+    },
+    "rules.draft_title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unsaved change"
       }
     },
     "rules.empty": {
@@ -2858,6 +2914,20 @@
         "text": "If"
       }
     },
+    "rules.invalid_syntax": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Invalid rule format."
+      }
+    },
+    "rules.invalid_value": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Invalid value."
+      }
+    },
     "rules.less": {
       "parameters": {},
       "plural": null,
@@ -2905,6 +2975,13 @@
       "plural": null,
       "forms": {
         "text": "millionths of a point"
+      }
+    },
+    "rules.missing_key": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "A required field is missing."
       }
     },
     "rules.modifier_activation": {
@@ -3082,6 +3159,13 @@
         "text": "Requested"
       }
     },
+    "rules.resource_limit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The change exceeds a server limit."
+      }
+    },
     "rules.schedule": {
       "parameters": {},
       "plural": null,
@@ -3152,6 +3236,20 @@
         "text": "Support total changed"
       }
     },
+    "rules.switch_off": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Try switching off"
+      }
+    },
+    "rules.switch_on": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Try switching on"
+      }
+    },
     "rules.text": {
       "parameters": {
         "text": "text"
@@ -3201,6 +3299,20 @@
       "plural": null,
       "forms": {
         "text": "This app cannot display these rules."
+      }
+    },
+    "rules.unknown_key": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unknown field."
+      }
+    },
+    "rules.unsupported_value": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unsupported value."
       }
     },
     "rules.when": {

@@ -5,6 +5,7 @@
 #include "subathon/desktop/login_model.hpp"
 
 #include <QLocale>
+#include <QPointer>
 #include <QVariantMap>
 #include <memory>
 
@@ -114,15 +115,21 @@ class RulesSetupModel final : public QObject {
     bool available() const;
     bool fresh() const; // there are rules, and they are young enough to be shown
     int place() const;  // of the selected rule, or -1
+    // The server says that the event has not started, as far as is known now.
+    bool unstarted() const;
+    bool ready() const; // the draft can be tried
+    void startChanged();
     void sessionChanged();
     // Ends the requests and the wake, and forgets all but whether the page is offered and open.
-    void clear();
+    // With `keep` the draft and what was typed stay until the same session is back.
+    void clear(bool keep = false);
     // Ends the trial and forgets what was said of it. With `changed` settings the page says so, if
-    // there was a trial or it says so already.
+    // there was a trial or it says so already. That the server refused a draft as out of date stays
+    // until the owner goes on.
     void dropTrial(bool changed = false);
     bool expire();     // drops the rules once they are too old, and says whether it did
     void beginTrial(); // drops it and what was typed
-    void start();
+    void start(bool keep = false);
     void update(bool news = false);
     void request();
     void complete(const TransportResult &result);
@@ -147,6 +154,13 @@ class RulesSetupModel final : public QObject {
     bool trying_ = false;
     QString bits_, trialId_;
     std::unique_ptr<rules_json::Trial> trial_;
+
+    QPointer<TimeSetupModel> time_;
+    QPointer<GuidedSetupModel> guided_;
+    bool started_ = false; // seen once, it stays so for the session
+    bool noStart_ = false; // what unstarted() said last
+    struct Draft;          // the settings it was begun with, and the place of its rule
+    std::unique_ptr<Draft> draft_;
 };
 
 } // namespace subathon::desktop

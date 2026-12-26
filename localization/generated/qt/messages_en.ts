@@ -1882,6 +1882,16 @@
       <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
       <translation>at most</translation>
     </message>
+    <message id="rules.author_grant">
+      <source>You may use this credit yourself, but not put it into a rule.</source>
+      <extracomment>Why the server would not save a switched rule.</extracomment>
+      <translation>You may use this credit yourself, but not put it into a rule.</translation>
+    </message>
+    <message id="rules.author_use">
+      <source>You do not have the right to this credit.</source>
+      <extracomment>Why the server would not save a switched rule.</extracomment>
+      <translation>You do not have the right to this credit.</translation>
+    </message>
     <message id="rules.changed">
       <source>Settings changed. Try again.</source>
       <extracomment>Trial of the rules, the settings on the server changed.</extracomment>
@@ -1956,6 +1966,36 @@
       <source>Phase</source>
       <extracomment>Name of what a rule compares: main time or grace period.</extracomment>
       <translation>Phase</translation>
+    </message>
+    <message id="rules.draft_action">
+      <source>Action</source>
+      <extracomment>Before the number of the action of a rule that the server refuses.</extracomment>
+      <translation>Action</translation>
+    </message>
+    <message id="rules.draft_conflict">
+      <source>Settings may have changed or the timer may have started. Check the current rules.</source>
+      <extracomment>The server refused the trial of a switched rule and does not say which of the two it is.</extracomment>
+      <translation>Settings may have changed or the timer may have started. Check the current rules.</translation>
+    </message>
+    <message id="rules.draft_intro">
+      <source>The server checks whether you may make this change and tries it with one test cheer. The test begins with the initial time and zero points. It does not look at the current event, milestones or other events. Nothing is saved or sent to Twitch or your chat.</source>
+      <extracomment>What the trial of a switched rule does and does not do.</extracomment>
+      <translation>The server checks whether you may make this change and tries it with one test cheer. The test begins with the initial time and zero points. It does not look at the current event, milestones or other events. Nothing is saved or sent to Twitch or your chat.</translation>
+    </message>
+    <message id="rules.draft_run">
+      <source>Try change</source>
+      <extracomment>Button that asks the server to try the switched rule.</extracomment>
+      <translation>Try change</translation>
+    </message>
+    <message id="rules.draft_stale">
+      <source>Discard this change before editing the new settings.</source>
+      <extracomment>The settings on the server are no longer those that the switched rule was begun with.</extracomment>
+      <translation>Discard this change before editing the new settings.</translation>
+    </message>
+    <message id="rules.draft_title">
+      <source>Unsaved change</source>
+      <extracomment>Heading of the one rule that is switched on or off for a trial.</extracomment>
+      <translation>Unsaved change</translation>
     </message>
     <message id="rules.empty">
       <source>No rules are in use.</source>
@@ -2037,6 +2077,16 @@
       <extracomment>Between an event and its own conditions.</extracomment>
       <translation>If</translation>
     </message>
+    <message id="rules.invalid_syntax">
+      <source>Invalid rule format.</source>
+      <extracomment>Why the server would not save a switched rule.</extracomment>
+      <translation>Invalid rule format.</translation>
+    </message>
+    <message id="rules.invalid_value">
+      <source>Invalid value.</source>
+      <extracomment>Why the server would not save a switched rule.</extracomment>
+      <translation>Invalid value.</translation>
+    </message>
     <message id="rules.less">
       <source>less than</source>
       <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
@@ -2071,6 +2121,11 @@
       <source>millionths of a point</source>
       <extracomment>Unit after an amount of points that is shown exactly as in the server file.</extracomment>
       <translation>millionths of a point</translation>
+    </message>
+    <message id="rules.missing_key">
+      <source>A required field is missing.</source>
+      <extracomment>Why the server would not save a switched rule.</extracomment>
+      <translation>A required field is missing.</translation>
     </message>
     <message id="rules.modifier_activation">
       <source>Modifier started</source>
@@ -2197,6 +2252,11 @@
       <extracomment>What a change of a rule wanted in a trial, before the amount.</extracomment>
       <translation>Requested</translation>
     </message>
+    <message id="rules.resource_limit">
+      <source>The change exceeds a server limit.</source>
+      <extracomment>Why the server would not save a switched rule.</extracomment>
+      <translation>The change exceeds a server limit.</translation>
+    </message>
     <message id="rules.schedule">
       <source>Schedule</source>
       <extracomment>Kind of event that a rule waits for, and the name of the schedule that it compares.</extracomment>
@@ -2247,6 +2307,16 @@
       <extracomment>Kind of event that a rule waits for.</extracomment>
       <translation>Support total changed</translation>
     </message>
+    <message id="rules.switch_off">
+      <source>Try switching off</source>
+      <extracomment>Button on the page of the rules. Begins a trial of the selected rule switched off; nothing is saved.</extracomment>
+      <translation>Try switching off</translation>
+    </message>
+    <message id="rules.switch_on">
+      <source>Try switching on</source>
+      <extracomment>Button on the page of the rules. Begins a trial of the selected rule switched on; nothing is saved.</extracomment>
+      <translation>Try switching on</translation>
+    </message>
     <message id="rules.text">
       <source>“{text}”</source>
       <extracomment>Quotation marks around a text exactly as it is in the settings.</extracomment>
@@ -2281,6 +2351,16 @@
       <source>This app cannot display these rules.</source>
       <extracomment>A rule of the server uses something that this version of the app does not know.</extracomment>
       <translation>This app cannot display these rules.</translation>
+    </message>
+    <message id="rules.unknown_key">
+      <source>Unknown field.</source>
+      <extracomment>Why the server would not save a switched rule.</extracomment>
+      <translation>Unknown field.</translation>
+    </message>
+    <message id="rules.unsupported_value">
+      <source>Unsupported value.</source>
+      <extracomment>Why the server would not save a switched rule.</extracomment>
+      <translation>Unsupported value.</translation>
     </message>
     <message id="rules.when">
       <source>When</source>

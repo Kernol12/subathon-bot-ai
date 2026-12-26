@@ -82,7 +82,11 @@ change in it, says so and shows none of it. Leaving the page, a refused read and
 Below the list the owner can try all of the rules with a number of Bits (#418): the server says what
 they would do with such a cheer, and nothing live changes. Each press sends one trial, which is never
 repeated by itself. Its result, or why there is none, goes with the rules it was made with: once the
-settings change it is gone, and the page says so.
+settings change it is gone, and the page says so. Before the first Start the owner can also try the
+selected rule switched on or off (#1826): the server says whether it would take this change and what
+all of the rules would then do. Nothing is saved, and only this one switch can be changed. The change
+stays while another rule is read; other settings or a Start end the trial of it until the owner
+discards it. A seen Start holds for the whole session.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,

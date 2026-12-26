@@ -270,6 +270,7 @@ QString read(const QJsonObject &rule, Rule &out) {
     out.description = rule["description"].toString();
     out.priority = rule["priority"].toString();
     out.enabled = rule["enabled"].toBool();
+    out.wire = rule;
     if (const auto why = read(rule["common_condition"].toArray(), out.common); !why.isEmpty())
         return why;
     for (const auto &trigger : triggers)
@@ -465,6 +466,53 @@ QString read(const QJsonObject &body, const Rules &rules, const QString &bits, T
     }
     return known.rules ? QString() : kChanged;
 }
+const QStringList kTrial{"simulated", "bits",  "configuration_ref", "reason",
+                         "totals",    "rules", "priority_ties",     "not_covered"};
+
+// Why the server would not save the switched rule at `switched` (§6.3). A right that is missing is
+// one for a change of this rule.
+QString read(const QJsonObject &body, const Rules &rules, int switched, Refusal &out) {
+    static const QStringList codes{"invalid_syntax", "unknown_key",       "missing_key",
+                                   "invalid_value",  "unsupported_value", "resource_limit",
+                                   "author_use",     "author_grant"};
+    static const QRegularExpression places(QRegularExpression::anchoredPattern(
+        R"(index|definition|rules(?:\.definitions(?:\[([0-9]{1,4})\](?:\.actions\[([0-9]{1,4})\])?)"
+        R"(((?:\.[a-z_]+(?:\[[0-9]{1,4}\])?)*))?)?)"));
+    static const QRegularExpression details(QRegularExpression::anchoredPattern(
+        R"(no such rule|rules\.definitions\[[0-9]{1,4}\] does not rank lower)"));
+    const auto code = body["code"].toString(), place = body["place"].toString();
+    const auto detail = body["detail"];
+    const auto parts = places.match(place);
+    if (!codes.contains(code) || !parts.hasMatch() ||
+        !(detail.isNull() || details.match(detail.toString()).hasMatch()))
+        return kMalformed;
+    out.nameId = "rules." + code;
+    if (parts.hasCaptured(1))
+        out.rule = parts.captured(1).toInt();
+    else if (!place.startsWith(u"rules"))
+        out.rule = switched;
+    if (out.rule >= rules.definitions.size())
+        return kMalformed;
+    if (parts.hasCaptured(2))
+        out.action = parts.captured(2).toInt() + 1;
+    if (out.action && out.action > rules.definitions[out.rule].changes.size())
+        return kMalformed;
+    const bool right =
+        out.rule == switched && out.action && parts.captured(3) == u".delta" && detail.isNull();
+    return right || !code.startsWith(u"author") ? QString() : kMalformed;
+}
+
+// What is said otherwise of a trial than of the read.
+QString ofTrial(const QString &why) {
+    static const QHash<QString, QString> own{{"time.denied", "guided.trial_denied"},
+                                             {"time.unavailable", "guided.trial_unavailable"},
+                                             {kMalformed, "guided.trial_invalid"}};
+    return own.value(why, why);
+}
+// The answers are all ASCII; Qt would drop a U+FEFF at the start of a text.
+bool isPlain(const HttpReply &reply) {
+    return reply.body.size() <= 65536 && !reply.body.contains("\xEF\xBB\xBF");
+}
 } // namespace
 
 Reading decode(const HttpReply &reply) {
@@ -510,27 +558,81 @@ QVariantList display(const QList<Line> &condition, const QLocale &locale) {
 }
 
 Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits) {
-    // What is said otherwise of a trial than of the read.
-    static const QHash<QString, QString> own{{"time.denied", "guided.trial_denied"},
-                                             {"time.unavailable", "guided.trial_unavailable"},
-                                             {"time.invalid", "guided.refused"},
-                                             {kMalformed, "guided.trial_invalid"}};
     Trial trial;
-    // The answer is all ASCII; Qt would drop a U+FEFF at the start of a text.
     const auto why = reply.status != 200 ? refusal(reply)
-                     : reply.body.size() > 65536 || reply.body.contains("\xEF\xBB\xBF")
+                     : !isPlain(reply)
                          ? kMalformed
-                         : read(http_json::successObject(
-                                    reply, {"simulated", "bits", "configuration_ref", "reason",
-                                            "totals", "rules", "priority_ties", "not_covered"}),
-                                rules, bits, trial);
-    return why.isEmpty() ? Attempt{trial, {}} : Attempt{{}, own.value(why, why)};
+                         : read(http_json::successObject(reply, kTrial), rules, bits, trial);
+    return why.isEmpty() ? Attempt{trial, {}}
+                         : Attempt{{}, why == u"time.invalid" ? "guided.refused" : ofTrial(why)};
 }
 
-Request switchRequest(const Rules &, int, const QString &, const QByteArray &) { return {}; }
-Attempt trySwitched(const HttpReply &, const Rules &, int, const QString &) { return {}; }
+Request switchRequest(const Rules &rules, int place, const QString &bits,
+                      const QByteArray &authorization) {
+    if (rules.configuration.size() > 512 || !isReference(rules.configuration))
+        return {{}, "guided.trial_invalid"};
+    // The server gives the versions; everything else goes back as it came.
+    auto rule = rules.definitions[place].wire;
+    rule["enabled"] = !rules.definitions[place].enabled;
+    rule.remove("version_ref");
+    QJsonArray actions;
+    for (const auto &action : rule["actions"].toArray()) {
+        auto unversioned = action.toObject();
+        unversioned.remove("version_ref");
+        actions << unversioned;
+    }
+    rule["actions"] = actions;
+    const auto text = QJsonDocument(rule).toJson(QJsonDocument::Compact);
+    const QJsonObject request{{"bits", bits},
+                              {"configuration_ref", rules.configuration},
+                              {"kind", "replace"},
+                              {"index", QString::number(place)},
+                              {"definition", QString::fromUtf8(text)}};
+    const auto body = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    // What is certain of the size that the server counts (reference HTTP §4). A proxy adds fields.
+    auto size = QByteArrayView("POST/api/v1/setup/rules/draft").size() + 12 + 2 + body.size();
+    for (const auto &[name, value] :
+         {std::pair<QByteArrayView, QByteArrayView>("Authorization", authorization),
+          {"Accept", "application/json"},
+          {"Accept-Encoding", "identity"},
+          {"Content-Type", "application/json"}})
+        size += name.size() + value.size() + 4;
+    return size > 4096 ? Request{{}, "time.large"} : Request{body, {}};
+}
+
+Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const QString &bits) {
+    if (guided::failure(reply, 409, "conflict"))
+        return {{}, "rules.draft_conflict"};
+    if (reply.status != 200)
+        return {{}, ofTrial(refusal(reply))};
+    QString why = kMalformed;
+    Trial trial;
+    const auto accepted =
+        http_json::successObject(reply, {"accepted", "revision", "version_ref", "trial"});
+    if (isPlain(reply) && accepted["accepted"] == true) {
+        const auto body = accepted["trial"].toObject();
+        const auto revision = number(accepted["revision"].toString());
+        // These are the rules of other settings: those with the change.
+        auto changed = rules;
+        changed.configuration = body["configuration_ref"].toString();
+        if (revision && *revision >= 0 && isReference(accepted["version_ref"]) &&
+            changed.configuration != rules.configuration && hasExactMembers(body, kTrial))
+            why = read(body, changed, bits, trial);
+        trial.revision = accepted["revision"].toString();
+    } else if (isPlain(reply)) {
+        const auto refused =
+            http_json::successObject(reply, {"accepted", "code", "place", "detail"});
+        if (refused["accepted"] == false)
+            why = read(refused, rules, place, trial.refusal.emplace());
+    }
+    return why.isEmpty() ? Attempt{trial, {}} : Attempt{{}, ofTrial(why)};
+}
 
 QVariantMap display(const Trial &trial, const QLocale &locale) {
+    if (trial.refusal)
+        return {{"refusal", QVariantMap{{"nameId", trial.refusal->nameId},
+                                        {"rule", trial.refusal->rule},
+                                        {"action", trial.refusal->action}}}};
     const auto yes = [](bool limited) { return limited ? "provider.yes" : "provider.no"; };
     QVariantMap shown;
     if (trial.totals) {

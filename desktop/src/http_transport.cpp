@@ -289,8 +289,14 @@ class RulesSetupHttp final : public RulesSetupTransport {
         finishProtected(trial_, reply, std::move(completion));
     }
 
-    void tryDraft(const QByteArray &, const QByteArray &, Completion completion) override {
-        completion(TransportFailure{});
+    void tryDraft(const QByteArray &authorization, const QByteArray &body,
+                  Completion completion) override {
+        if (trial_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                         "/api/v1/setup/rules/draft", {{"Authorization", authorization}}, body);
+        finishProtected(trial_, reply, std::move(completion));
     }
 
     void cancelRules() override { cancelProtected(read_); }
