@@ -222,6 +222,18 @@ WHERE i.receipt_id=X'%1')")
         for (auto &row : kept["subathon_rule_intake"])
             if (row[0] == num(q.subject.receipt.value))
                 row[4] = 4;
+        // #1771. Every row of these four tables, exactly. This is the store's first credit.
+        Targets targets;
+        for (const auto &target : c.file.milestones.targets)
+            targets.push_back(target.target_micro_points);
+        std::vector<Reached> credits;
+        if (want.crossed)
+            credits.push_back({int(q.subject.receipt.value), want.points, want.crossed, unit});
+        reached(c, targets, credits);
+        for (const auto *name :
+             {"subathon_milestone_groups", "subathon_milestone_prefix_revisions",
+              "subathon_milestone_prefix_members", "subathon_milestone_prefix_heads"})
+            after[name] = kept[name];
         require(after == kept, "nothing else changed");
         credited(unit);
         require(std::get<sd::LiveCut>(c.r.program->project(c.head())).paused == pause,
@@ -248,6 +260,8 @@ using Do = std::function<void(Accept &)>;
 // Rows of the work for example A: the 29 that the live pass of the same Cheer writes after its
 // attempt, the review of the contribution, and one work, entry and cursor of the decision.
 constexpr qint64 workRows = 33;
+// #1771. Its two milestones: two groups, one revision, two members and the head.
+constexpr qint64 reachedRows = 2 + 1 + 2 + 1;
 
 inline void exampleAccepted() {
     Accept x;
@@ -255,7 +269,7 @@ inline void exampleAccepted() {
     x.on[Step::prepared] = [&](auto *s) { before = changes(*s); };
     x.on[Step::credited] = [&](auto *s) { written = changes(*s) - before; };
     x.apply(exampleA);
-    require(written == workRows, QString("rows of the work: %1").arg(written));
+    require(written == workRows + reachedRows, QString("rows of the work: %1").arg(written));
     x.asLive(goals(), 250);
 }
 inline void otherStays() {
@@ -561,7 +575,7 @@ inline void resumed(bool lost) {
     x.crash(Step::credited);
     x.on[Step::closing] = [](auto *) { throw Crash{}; };
     const auto a = x.ask(D::needs_resume);
-    require(Stage{a.transaction, a.error} == thrown && x.wrote == workRows + 1,
+    require(Stage{a.transaction, a.error} == thrown && x.wrote == workRows + reachedRows + 1,
             "every row of the attempt and the work, before the COMMIT");
     x.reopen();
     x.look();
@@ -592,6 +606,52 @@ inline void unnamed(D status, const Edit &refusal, const Checks &second) {
             "refused by the second check");
     x.chain({{1, 0}, {2, 0}});
     require(a.unit.empty(), "no unit in a refused result");
+}
+
+// #1771. What an Accept of example A reaches: 1 and 2 of the targets 1, 2 and 4, at 2.5 points.
+inline const Targets three{point, 2 * point, 4 * point};
+inline void acceptReaches() {
+    Accept x;
+    x.r.q.previous = x.q.basis;
+    x.r.expect(S::ready, 2); // Two previews of the crossings change no table.
+    x.apply(exampleA);
+    reached(x.c, three, {{1, 2500000, 2}});
+    x.repeat();
+    reached(x.c, three, {{1, 2500000, 2}});
+    require(std::get<sd::LiveCut>(x.c.r.program->project(x.c.head())).paused, "still paused");
+}
+// The write of the members fails. All of the work rolls back, and U2 earns both once.
+inline void reachRolledBack() {
+    Accept x;
+    auto kept = x.tables();
+    x.on[Step::between] = [&](auto *) {
+        sql::corrupt(
+            x.c.r.db,
+            {"CREATE TRIGGER interrupted AFTER INSERT ON subathon_milestone_prefix_members "
+             "BEGIN SELECT RAISE(ABORT,'interrupted'); END"});
+    };
+    x.on[Step::closing] = [&](auto *) { sql::corrupt(x.c.r.db, {"DROP TRIGGER interrupted"}); };
+    const auto a = x.ask(D::write_failed);
+    require(Stage{a.transaction, a.error} == Stage{Tx::rolled_back, WorkError::sql_failure},
+            "the armed write failed and the work rolled back");
+    auto after = x.tables();
+    for (const auto &name : {attempts, closures})
+        after[name] = kept[name];
+    require(after == kept, "nothing but the attempt and its closure");
+    x.chain({{1, 0}});
+    x.apply(exampleA, 2);
+    reached(x.c, three, {{1, 2500000, 2, 2}});
+}
+// The acknowledgement of the work's COMMIT is lost. The copy has the credit and both milestones.
+inline void reachUncertain() {
+    Accept x;
+    x.want = exampleA;
+    x.live = x.c.head().token;
+    x.on[Step::between] = [&](auto *) { x.lost(Fault::lose_next_commit_ack); };
+    unknownEnd(x);
+    x.credited();
+    x.repeat();
+    reached(x.c, three, {{1, 2500000, 2}});
 }
 
 // One row per example and variant of the contract and the #1619 brief.
@@ -778,6 +838,9 @@ inline const std::vector<attempt::Row> rows = [] {
                 Checks(all.begin(), all.begin() + int(step) + 1));
         });
     };
+    row("MR05_reached", acceptReaches);
+    row("MR06_rolled_back", reachRolledBack);
+    row("MR07_uncertain", reachUncertain);
     refusedUnit("U_admission", C::admission);
     refusedUnit("U_authorize", C::authorize);
     refusedUnit("U_disclose", C::disclose);

@@ -8,7 +8,7 @@
 
 namespace subathon::server {
 
-// Revision 1. See docs/contracts/sqlite-milestone-groups-v1.md.
+// Revision 2. See docs/contracts/sqlite-milestone-groups-v1.md.
 class MilestoneGroupsNotImplemented final : public std::logic_error {
   public:
     explicit MilestoneGroupsNotImplemented(const char *entry)
@@ -62,6 +62,11 @@ class SqliteMilestoneGroupStore final {
     void stage(const ApplicationOperationKey &origin,
                const std::vector<CapturedMilestoneGroup> &groups) const;
 
+    // The same enrollment for milestones that have nothing to release. Stored as released from
+    // the start. A group with an action, a job or a timing fails the unit.
+    void stage_released(const ApplicationOperationKey &origin,
+                        const std::vector<CapturedMilestoneGroup> &groups) const;
+
     // Ordered unreleased captures. Restore only after normal work completion.
     [[nodiscard]] std::vector<CapturedMilestoneGroup> pending() const;
 
@@ -74,6 +79,9 @@ class SqliteMilestoneGroupStore final {
                                                         MilestoneBonusEffect &effect) const;
 
   private:
+    void enroll(const ApplicationOperationKey &origin,
+                const std::vector<CapturedMilestoneGroup> &groups, bool released) const;
+
     SqliteWorkSession session_;
 };
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../rules_007/fakes.hpp"
-#include "credit_fixture.hpp"
 #include "program/milestone_read.hpp"
+#include "reviewed_credit_cases.hpp"
 #include <subathon/server/milestone_group_decisions.hpp>
 
 using namespace api009a4;
@@ -162,6 +162,42 @@ QByteArray positive() {
     rules["definitions"] = defs;
     doc["rules"] = rules;
     return QJsonDocument(doc).toJson();
+}
+// #1771. goals() of reviewed_credit_cases.hpp: 250 bits give 2.5 points at the targets 1, 2 and 4,
+// or 64 points at 1 to 64. 251 bits always give one point.
+const Targets three{point, 2 * point, 4 * point};
+Targets sixtyFour() {
+    Targets out;
+    for (int i = 1; i <= 64; ++i)
+        out.push_back(i * point);
+    return out;
+}
+rs::chain::ChainKey credited(Credit &c) {
+    const auto value = c.step();
+    const auto *turn = std::get_if<rs::Turn>(&value);
+    require(turn && turn->outcome == Outcome::committed && turn->chain, "credited turn");
+    return *turn->chain;
+}
+// An event that an older version started: both documents and a score, no milestone history.
+void olderEvent(Credit &c, qint64 score) {
+    c.work([&](auto &s) {
+        const auto &t = c.file.timer;
+        const auto &ref = c.file.configuration_ref;
+        const core::TimerState timer{core::TimerLifecycle::Active, core::CountdownPhase::Main,
+                                     t.initial_main_ms, t.config.grace_duration_ms, false};
+        const sd::TimerStartStage stage{
+            {"I", t.timer_ref, "L", seed::start_key("\x01"), ref, timer, 1000},
+            {"seed-observation", "seed-lineage", 1000},
+            {{RetainedKind::configuration, ref}, c.file.rules_document, {}},
+            ref,
+            {{ApplicationBalanceKind::score, c.file.milestones.track_ref, score}}};
+        require(std::get<sd::TimerStartStageResult>(sd::stage_timer_start(s, stage)) ==
+                        sd::TimerStartStageResult::staged &&
+                    !retain_server_file(s, c.file),
+                "Start of an older version");
+    });
+    c.reopen();
+    noHistory(c);
 }
 } // namespace
 class ProgressTests final : public QObject {
@@ -382,6 +418,227 @@ class ProgressTests final : public QObject {
             QVERIFY(p && *p && (*p)->completed_prefix.size() == 2);
             QVERIFY(!(*p)->projection.next && !(*p)->projection.remaining_micro_points &&
                     !c.r.count("subathon_app_jobs"));
+        });
+    }
+
+    // #1771, sqlite-milestone-target-edits-v1 revision 3.
+    void MR01a_start() {
+        row([] {
+            Credit c(preview::goals(), false);
+            noHistory(c);
+            c.begin();
+            definition(c, three);
+            reached(c, three, {});
+        });
+    }
+    void MR01b_start_without_targets() {
+        row([] {
+            Credit c(fileFor(), false);
+            noHistory(c);
+            c.begin();
+            definition(c, {});
+            reached(c, {}, {});
+        });
+    }
+    void MR02_first_crossings() {
+        row([] {
+            Credit c(preview::goals());
+            Cheer lane(c, true);
+            lane.ready();
+            c.enter();
+            const auto chain = credited(c);
+            const auto h = c.head();
+            require(h.timer.main_remaining_ms == 82000 && h.time_debt_ms == 0 &&
+                        h.balances.at(0).units == 2500000 &&
+                        c.r.inspect("SELECT component_kind,units FROM subathon_app_components "
+                                    "ORDER BY component_kind") ==
+                            SqlRows{{0, 2000}, {1, 0}, {2, 2500000}, {5, 3000}},
+                    "credit of example A");
+            reached(c, three, {{1, 2500000, 2}});
+            definition(c, three);
+            QCOMPARE(figures(c), (std::vector<qint64>{2, 0, 1500000, 500000, 2000000}));
+            const auto review = std::get<RuleReview>(c.rules->review(chain));
+            QVERIFY(review.rows && review.rows->terminal && review.held && review.held->empty());
+            QVERIFY(c.turn(Outcome::idle));
+        });
+    }
+    void MR03_restart() {
+        row([] {
+            Credit c(preview::goals());
+            {
+                Cheer lane(c, true);
+                lane.ready();
+                c.enter();
+                (void)credited(c);
+            }
+            c.reopen();
+            c.enter();
+            reached(c, three, {{1, 2500000, 2}});
+            QCOMPARE(figures(c), (std::vector<qint64>{2, 0, 1500000, 500000, 2000000}));
+            QVERIFY(c.turn(Outcome::idle));
+        });
+    }
+    void MR08_damaged_history() {
+        row([] {
+            Credit c(preview::goals());
+            Cheer lane(c, true);
+            lane.ready();
+            c.enter();
+            (void)credited(c);
+            reached(c, three, {{1, 2500000, 2}});
+            SqliteReader reader;
+            QCOMPARE(reader.open(c.r.db), StorageError::none);
+            QVERIFY(c.rules->reread(reader));
+            const QString checkpoint = "SELECT * FROM subathon_clock_checkpoint";
+            const auto cut = c.r.inspect(checkpoint);
+            sql::corrupt(c.r.db, {"DELETE FROM subathon_milestone_prefix_members WHERE ordinal=2"});
+            require(c.r.inspect("SELECT p.prefix_length,(SELECT count(*) FROM "
+                                "subathon_milestone_prefix_members) FROM "
+                                "subathon_milestone_prefix_heads JOIN "
+                                "subathon_milestone_prefix_revisions p USING(prefix_revision)") ==
+                        SqlRows{{2, 1}},
+                    "one member of two is lost");
+            const auto image = c.r.image();
+            QVERIFY(figures(c).empty());
+            QVERIFY(!c.rules->reread(reader));
+            QVERIFY(c.r.image() == image && c.r.inspect(checkpoint) == cut);
+            QVERIFY(std::holds_alternative<sd::LiveCut>(c.r.program->project(c.head())));
+        });
+    }
+    void MR09_older_event_read() {
+        row([] {
+            Credit c(fileFor(80000, false, "5000", true), false);
+            olderEvent(c, 1500000000);
+            const auto image = c.r.image();
+            SqliteReader reader;
+            QCOMPARE(reader.open(c.r.db), StorageError::none);
+            const auto reply = milestone::observe(reader, &c.file, milestone::Derive{});
+            QCOMPARE(reply.status, 200);
+            const auto body = QJsonDocument::fromJson(QByteArray::fromStdString(reply.body));
+            QCOMPARE(body["completed_count"].toString(), QString("1"));
+            QCOMPARE(figures(c),
+                     (std::vector<qint64>{1, 0, 500 * point, 500 * point, 1000 * point}));
+            QVERIFY(c.rules->reread(reader) && c.r.image() == image);
+        });
+    }
+    void MR10_older_event_accept() {
+        row([] {
+            Credit c(preview::goals(), false);
+            olderEvent(c, 1500000);
+            Cheer lane(c, true);
+            preview::Review review(c);
+            review.held(lane);
+            preview::capped(review, 2000, {{"m2", 2 * point}, {"m3", 4 * point}});
+            const reviewed_credit::DecisionRequest request{review.q.account,
+                                                           review.q.subject,
+                                                           review.q.intent,
+                                                           review.q.previous.value(),
+                                                           "w1",
+                                                           "d1",
+                                                           "approved"};
+            const auto reply = c.rules->decide_review(
+                request, StartRig::lookup(request.account.principal_ref.front()), &review);
+            QVERIFY(reply.status == reviewed_credit::DecisionStatus::applied);
+            const auto h = c.head();
+            QVERIFY(h.timer.main_remaining_ms == 82000 && h.balances.at(0).units == 4 * point);
+            QVERIFY(c.r.count("subathon_app_claims") == 1 &&
+                    c.r.count("subathon_review_entries") == 1);
+            QCOMPARE(figures(c), (std::vector<qint64>{3, 0, -1, -1, -1}));
+            noHistory(c);
+        });
+    }
+    void MR11_all_at_once() {
+        row([] {
+            Credit c(preview::goals(64));
+            Cheer lane(c, true);
+            lane.ready();
+            c.enter();
+            (void)credited(c);
+            reached(c, sixtyFour(), {{1, 64 * point, 64}});
+            QCOMPARE(figures(c), (std::vector<qint64>{64, 0, -1, -1, -1}));
+        });
+    }
+    void MR12_later_crossing() {
+        row([] {
+            Credit c(preview::goals());
+            Cheer lane(c, true);
+            lane.ready();
+            c.enter();
+            (void)credited(c);
+            const Reached first{1, 2500000, 2};
+            reached(c, three, {first});
+            lane.ready(2, 251);
+            (void)credited(c);
+            reached(c, three, {first});
+            QCOMPARE(figures(c), (std::vector<qint64>{2, 0, 500000, 1500000, 2000000}));
+            lane.ready(3, 251);
+            (void)credited(c);
+            reached(c, three, {first, {3, 4500000, 1}});
+            QCOMPARE(figures(c), (std::vector<qint64>{3, 0, -1, -1, -1}));
+        });
+    }
+    void MR13_one_by_one() {
+        row([] {
+            constexpr StorageLimits production{136, 4096, 65536, 33554432, 8192, 33554432};
+            Credit c(preview::goals(64), true, production);
+            std::vector<Reached> credits;
+            {
+                Cheer lane(c, true);
+                c.enter();
+                for (int i = 1; i <= 65; ++i) {
+                    lane.ready(i, 251);
+                    (void)credited(c);
+                    if (i <= 64)
+                        credits.push_back({i, i * point, 1});
+                    if (i == 1)
+                        reached(c, sixtyFour(), credits);
+                }
+            }
+            reached(c, sixtyFour(), credits);
+            QCOMPARE(c.r.count("subathon_milestone_prefix_members"), 2080);
+            c.work([&](auto &s) {
+                ProgramMilestones port;
+                for (const auto &credit : credits) {
+                    const auto groups =
+                        port.staged(s, "I", unitOperation(credit.receipt, 1).toStdString());
+                    require(groups && groups->empty(), "no group blocks the chain");
+                }
+                const auto roots = port.uncertified_roots(s, "I");
+                require(roots && roots->empty() && SqliteMilestoneGroupStore(s).pending().empty(),
+                        "nothing waits");
+            });
+            c.reopen();
+            c.enter();
+            QVERIFY(c.turn(Outcome::idle));
+        });
+    }
+    void MR14_resent() {
+        row([] {
+            Credit c(preview::goals());
+            Cheer lane(c, true);
+            lane.ready();
+            c.enter();
+            (void)credited(c);
+            const auto rows = [&] {
+                std::vector<SqlRows> out;
+                for (const auto *table :
+                     {"app_head", "app_effects", "app_claims", "app_operations", "app_results",
+                      "milestone_definition_versions", "milestone_definition_targets",
+                      "milestone_definition_heads", "milestone_prefix_revisions",
+                      "milestone_prefix_heads", "milestone_prefix_members", "milestone_groups"})
+                    out.push_back(c.r.inspect(QString("SELECT * FROM subathon_") + table));
+                return out;
+            };
+            const auto before = rows();
+            QCOMPARE(lane.receive(1, 250), ci::IntakeStatus::exact_replay);
+            QCOMPARE(c.r.inspect("SELECT i.phase,k.application,r.format_ref,length(r.document),"
+                                 "(SELECT count(*) FROM subathon_app_claims) "
+                                 "FROM subathon_rule_intake i JOIN subathon_contributions k "
+                                 "USING(contribution_id) JOIN subathon_rule_chain_units u "
+                                 "USING(receipt_id) JOIN subathon_app_results r "
+                                 "USING(operation_scope,operation_ref)"),
+                     (SqlRows{{4, 1, QByteArray("rule-chain.unit-result.v1"), 0, 1}}));
+            QVERIFY(c.turn(Outcome::idle) && rows() == before);
         });
     }
 };

@@ -21,7 +21,7 @@ Column {
     readonly property bool trial: !!model?.offered
     readonly property bool hasBody: valid || (trial && notice !== "guided.checking")
     readonly property var blockers: model?.blockerIds.length
-        ? ["guided.blockers", ...model.blockerIds] : []
+        ? ["guided.blockers", ...model.blockerIds.map(id => timeOffered && id === "guided.deadline" ? "time.deadline" : id)] : []
     readonly property bool offered: hasBody || !!notice
     readonly property bool open: hasBody && !!model?.expanded
     visible: offered

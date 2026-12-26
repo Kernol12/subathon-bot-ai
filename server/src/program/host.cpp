@@ -330,8 +330,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                     }
                     if (!reader || reason)
                         return public_reply::failure(503, "unavailable");
-                    // No reversal, edit, manual completion or reset owner in this composition.
-                    return milestone::observe(*reader, &file(), milestone::Derive{});
+                    return milestone::observe(*reader, &file(), milestone::Stored{});
                 });
             if (reply)
                 (void)command->finish(ah::OwnedReply{protected_route::encode_reply(*reply)});

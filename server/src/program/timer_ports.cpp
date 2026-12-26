@@ -10,6 +10,7 @@
 #include <memory>
 #include <sodium.h>
 #include <subathon/server/combined_permissions.hpp>
+#include <subathon/server/sqlite_milestone_target_edits.hpp>
 #include <utility>
 
 namespace subathon::server::program {
@@ -149,6 +150,17 @@ void TimerPorts::start(ApplicationOperationKey operation,
                 stage != detail::TimerStartStageResult::staged)
                 return refuse(stage);
             if (retain_server_file(session, *file)) // retention_conflict: R or R2 differs
+                return refuse(WorkError::invalid_statement);
+            // Only here is it certain that nothing was reached before (#1771).
+            const auto &[track, targets] = file->milestones;
+            const auto &r = file->configuration_ref;
+            if (targets.size() <= 64 &&
+                !initialize_milestone_track(session, {{p->installation_, track},
+                                                      r,
+                                                      r,
+                                                      "start",
+                                                      targets,
+                                                      std::vector<MilestoneTrackSeed::Member>{}}))
                 return refuse(WorkError::invalid_statement);
             session.commit();
             return 1;

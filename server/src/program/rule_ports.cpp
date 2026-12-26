@@ -198,9 +198,11 @@ bool read_stops(Details &d, const rs::FirstTrial &trial, const rs::RootCapture &
     return true;
 }
 
-bool project_award(Details &d, const ServerFileConfiguration &file, rs::UnitEffects &unit) {
-    const auto before = milestone::progression(file, unit.advanced_before, milestone::Derive{});
-    const auto after = milestone::progression(file, unit.after, milestone::Derive{});
+bool project_award(const SqliteWorkSession &s, Details &d, const ServerFileConfiguration &file,
+                   rs::UnitEffects &unit) {
+    const auto source = milestone::stored(s, file);
+    const auto before = milestone::progression(file, unit.advanced_before, source);
+    const auto after = milestone::progression(file, unit.after, source, true);
     if (!before || !after || before->completed_prefix.size() > after->completed_prefix.size())
         return false;
     rc::Award award;
@@ -595,7 +597,7 @@ RulePorts::Evaluation RulePorts::evaluation(const rc::Request &request,
         if (unit.hold || unit.base_token != head.token)
             return {unavailable};
         if (supported && d.blockers.empty() && trial.result == Result::prepared)
-            supported = project_award(d, state_->file, unit);
+            supported = project_award(s, d, state_->file, unit);
 
         for (auto check : {rc::Check::authorize, rc::Check::disclose}) {
             const auto decision = reviewer->check(s, check, who, proof, &d);
@@ -925,7 +927,7 @@ RulePorts::Held RulePorts::held_original(const SqliteWorkSession &s, std::string
 bool RulePorts::stopped() const { return state_->stopped; }
 bool RulePorts::reread(SqliteReader &reader) const {
     const bool clock = Intake::clock(state_->program).reread();
-    return milestone::observe(reader, &state_->file, milestone::Derive{}).status == 200 && clock;
+    return milestone::observe(reader, &state_->file, milestone::Stored{}).status == 200 && clock;
 }
 
 rc::ResumeReply RulePorts::review_attempt(const ApplicationPrincipalBinding &who,

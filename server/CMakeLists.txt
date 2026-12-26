@@ -903,14 +903,16 @@ if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes
         AND TARGET subathon_combined_permissions)
     add_library(subathon_server_timer_ports STATIC EXCLUDE_FROM_ALL src/program/timer_ports.cpp)
     target_link_libraries(subathon_server_timer_ports PUBLIC subathon_server_program
-        subathon_timer_lifecycle_routes PRIVATE subathon_combined_permissions Sodium::Sodium)
+        subathon_timer_lifecycle_routes PRIVATE subathon_combined_permissions Sodium::Sodium
+        subathon_sqlite_milestone_target_edits)
     subathon_target_options(subathon_server_timer_ports)
 
     # #1331. The Qt intake and native Host share the committed projection.
     add_library(subathon_server_milestones STATIC EXCLUDE_FROM_ALL
         src/program/milestone_read.cpp src/program/milestone_reply.cpp)
     target_link_libraries(subathon_server_milestones PUBLIC subathon_server_program
-        subathon_milestone_progression subathon_api_negotiation)
+        subathon_milestone_progression subathon_api_negotiation
+        PRIVATE subathon_sqlite_milestone_target_edits)
     subathon_target_options(subathon_server_milestones)
 endif()
 
@@ -942,6 +944,7 @@ if(TARGET subathon_server_timer_ports AND TARGET subathon_rule_intake_handover
     target_link_libraries(subathon_server_intake PUBLIC subathon_server_timer_ports
         subathon_rule_intake_handover subathon_twitch_authorization
         subathon_twitch_eventsub_session PRIVATE subathon_sqlite_milestone_groups
+        subathon_sqlite_milestone_target_edits
         subathon_combined_permissions subathon_rule_action_owner)
     if(SUBATHON_TWITCH_OBSERVER)
         target_compile_definitions(subathon_server_intake PRIVATE SUBATHON_TWITCH_OBSERVER)

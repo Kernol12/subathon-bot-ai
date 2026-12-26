@@ -22,10 +22,10 @@ class TimeSetupTransport {
     virtual void cancelTime() = 0;
 };
 
-// The time settings of the first Start (http-api-setup-time-v1), read once a second, and a draft of
-// the initial time and the maximum. The server alone says whether the settings are fixed, and only
-// its confirmation makes a draft saved. The draft outlasts a loss and a renewed session, and ends
-// with the session. Detach before replacing a borrowed session or port.
+// The time settings of the first Start (http-api-setup-time-v1), read once a second, and one draft
+// of all six. The server alone says whether the settings are fixed, and only its confirmation makes
+// a draft saved. The draft outlasts a loss and a renewed session, and ends with the session. Detach
+// before replacing a borrowed session or port.
 class TimeSetupModel final : public QObject {
     Q_OBJECT
     // With a signal of its own: the menu is built from it, also while a page is being entered.
@@ -44,15 +44,20 @@ class TimeSetupModel final : public QObject {
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)    // matching, and the draft differs
     Q_PROPERTY(QString initial READ initial NOTIFY changed) // as typed
     Q_PROPERTY(QString maximum READ maximum NOTIFY changed)
+    // The rest of the draft, under the names of display. The hard end and the grace period are as
+    // typed, and "moment" is what the hard end means, as long as it means something.
+    Q_PROPERTY(QVariantMap entries READ entries NOTIFY changed)
     // What became of the draft, apart from what statusId says about the reads.
     Q_PROPERTY(QStringList messageIds READ messageIds NOTIFY changed)
-    // The input that is wrong, "timeInitial" or "timeMaximum", and why.
+    // The first input that is wrong and why: "timeInitial", "timeMaximum", "timeDate", "timeClock"
+    // or "timePeriod".
     Q_PROPERTY(QString errorField READ errorField NOTIFY changed)
     Q_PROPERTY(QString errorId READ errorId NOTIFY changed)
 
   public:
     using Time = std::chrono::milliseconds;
-    // `zone` is asked on every good read; the hard end is shown in it.
+    // `zone` is asked on every good read; the hard end is shown in it. A draft keeps the one that
+    // it began with.
     TimeSetupModel(Clock &wake, std::function<Time()> now, std::function<QTimeZone()> zone);
     ~TimeSetupModel() override;
     void setLanguageModel(LanguageModel &language);
@@ -72,14 +77,18 @@ class TimeSetupModel final : public QObject {
     bool canSave() const;
     QString initial() const { return initial_; }
     QString maximum() const { return maximum_; }
+    QVariantMap entries() const;
     QStringList messageIds() const;
     QString errorField() const { return errorField_; }
     QString errorId() const { return errorId_; }
 
     // Begins a draft with the settings that are shown.
     Q_INVOKABLE void edit();
-    // Takes over what the two inputs hold.
+    // Take over what the inputs hold: the limits, the hard end and the settings at zero. Until
+    // changeEnd the hard end stays what was read; both of its texts empty mean none.
     Q_INVOKABLE void change(const QString &initial, const QString &maximum);
+    Q_INVOKABLE void changeEnd(const QString &date, const QString &clock);
+    Q_INVOKABLE void changeZero(bool graceApplies, const QString &period, bool shared);
     // Checks the draft and sends it once, never again by itself.
     Q_INVOKABLE void save();
     Q_INVOKABLE void discard();
@@ -92,7 +101,10 @@ class TimeSetupModel final : public QObject {
     bool available() const;
     bool present() const; // current settings are shown
     QString decode(const HttpReply &reply);
-    bool addEnd(QVariantMap &facts, qint64 utc);
+    // The settings as read, with the draft's in their place. What is wrong is missing.
+    QJsonObject candidate() const;
+    bool changeable() const { return editing() && !saving() && !compared(); }
+    void corrected();
     // Forgets the settings and says why there are none.
     void forget(const QString &status);
     void clearDraft();
@@ -105,7 +117,7 @@ class TimeSetupModel final : public QObject {
 
     Clock &wake_;
     std::function<Time()> now_;
-    std::function<QTimeZone()> zone_;
+    std::function<QTimeZone()> askZone_;
     QLocale locale_{QLocale::English};
     ConnectionModel *connection_ = nullptr;
     LoginModel *login_ = nullptr;
@@ -116,10 +128,12 @@ class TimeSetupModel final : public QObject {
     Time nextPoll_{0}, expires_{0};
     QString status_;
     QVariantMap facts_; // what display() says, but for the words of the hard end
-    QDate end_;
-    QJsonObject wire_; // the members facts_ was made from
-    QJsonObject base_; // those the draft began with
-    QString initial_, maximum_;
+    QJsonObject wire_;  // the members facts_ was made from
+    QTimeZone zone_;    // the zone facts_ was made in
+    QJsonObject base_;  // the members the draft began with
+    QTimeZone draftZone_;
+    QString initial_, maximum_, date_, clock_, period_;
+    bool endEdited_ = false, graceApplies_ = false, shared_ = false;
     QString moved_;     // why the draft no longer matches: the settings are changed or fixed
     QByteArray sent_;   // the save that is out
     QByteArray unsure_; // the last one without a usable answer, kept with its ID for the owner

@@ -189,6 +189,12 @@ class OverlayReadTests final : public QObject {
         Reads r;
         r.exampleTrack();
         r.exec("UPDATE subathon_app_balances SET units=1500000000 WHERE target_ref=X'74'");
+        // The recorded history misses a reached target.
+        QVERIFY(r.read(progress) == unavailable);
+        // The event of an older version, without a milestone history (#1771).
+        for (const auto *table : {"prefix_heads", "prefix_revisions", "definition_heads",
+                                  "definition_targets", "definition_versions"})
+            r.exec(QString("DELETE FROM subathon_milestone_") + table);
         // Compact the hand-authored M02 using the existing wire's sorted object keys.
         // Compare bytes, including member order and multiplicity, before any parsing.
         const auto body = example("between").toJson(QJsonDocument::Compact).toStdString();
