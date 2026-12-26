@@ -9,6 +9,7 @@
 #include "start_program.hpp"
 
 #include <QCryptographicHash>
+#include <QtEndian>
 
 using namespace api009a3;
 namespace {
@@ -113,6 +114,49 @@ std::shared_ptr<QString> queue_save(StartRig &r, const QByteArray &timer, std::i
 }
 bool done(const std::shared_ptr<QString> &save) {
     return QTest::qWaitFor([&] { return !save->isEmpty(); }, 10000);
+}
+// #1761: the owner removes F's only rule. Queued now and completed as its route completes it.
+struct Removal {
+    QString staging, end; // the result of the unit, then `known` or `unknown`
+    std::unique_ptr<const ServerFileConfiguration> next;
+};
+std::shared_ptr<Removal> queue_removal(StartRig &r) {
+    auto unit = std::make_shared<Removal>();
+    auto *program = r.program.get();
+    const auto admitted = program->enqueue(
+        [unit, program](SqliteWorkContext context) -> QVariant {
+            auto session = context.begin();
+            const auto result = save_rules(
+                session, "I", *program->configuration(), {version_of(f()), 0, "A", 500},
+                [](RulesCandidate &out) {
+                    out = {std::make_unique<const ServerFileConfiguration>(
+                               resolved(decode_server_file(with_rules(f(), no_rules)))),
+                           no_rules};
+                    return RulesSave::staged;
+                },
+                unit->next);
+            unit->staging = result == RulesSave::staged     ? "staged"
+                            : result == RulesSave::conflict ? "conflict"
+                                                            : "unavailable";
+            session.commit();
+            return 1;
+        },
+        [unit, program](SqliteWorkResult work) {
+            program->publish(work, std::move(unit->next));
+            unit->end = work.transaction == Tx::committed ? "known" : "unknown";
+        });
+    require(admitted == StorageError::none, "FIXTURE: the removal is queued");
+    return unit;
+}
+bool done(const std::shared_ptr<Removal> &unit) {
+    return QTest::qWaitFor([&] { return !unit->end.isEmpty(); }, 10000);
+}
+// Exactly the one row of that removal.
+void removed(StartRig &r) {
+    require(r.inspect("SELECT *,typeof(document) FROM subathon_setup_sections") ==
+                SqlRows{{QByteArray("I"), "rules", 1, QString::fromUtf8(no_rules), QByteArray("A"),
+                         500, "text"}},
+            "One row with the rules without any rule");
 }
 // The stored bytes of one revision, which must hold exactly the values of `timer`.
 QByteArray document_of(StartRig &r, int revision, const QByteArray &timer) {
@@ -998,6 +1042,101 @@ class StartTests final : public QObject {
             QCOMPARE(refused.file_fault, "invalid_value at " + std::string(target_place));
             QVERIFY(!refused.report && refused.transaction == Tx::not_started);
             untouched(r, before);
+        });
+    }
+    // #1761. A save of the rules and a Start in one turn of the loop. The Start behind it uses and
+    // retains the new rules.
+    void S21_rules_before_start() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto first = queue_removal(r);
+            QCOMPARE(r.call(Route::start, start_01), disposition("started"));
+            QCOMPARE(first->staging, QString("staged"));
+            QCOMPARE(r.call(Route::state), l02);
+            const auto wanted = with_rules(f(), no_rules);
+            runs_on(r, wanted);
+            QVERIFY(r.program->configuration()->rules.data().rules.empty());
+            removed(r);
+            r.stop();
+            const auto ref = version_of(wanted);
+            QCOMPARE(r.cut().cut->head.configuration_ref, ref);
+            // API-036 rule 7: the reference, both generation limits and no rule.
+            const auto u32 = [](quint32 value) {
+                QByteArray bytes(4, 0);
+                qToBigEndian(value, bytes.data());
+                return bytes;
+            };
+            QVERIFY(r.retained(ref, "RCF1" + u32(quint32(ref.size())) +
+                                        QByteArray::fromStdString(ref) + u32(32) + u32(256) +
+                                        u32(0)));
+            QVERIFY(r.retained(ref + "/file", wanted));
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted);
+        });
+    }
+    // The Start is first: it uses the rules of the file, and the save behind it is a conflict.
+    void S22_start_before_rules() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            TimerPorts ports(*r.program, StartRig::lookup('A'), r.session_clock);
+            std::optional<tl::StartResult> started;
+            ports.start(seed::start_key("\x01"), [&](auto result) { started = std::move(result); });
+            const auto late = queue_removal(r);
+            QVERIFY(done(late) && started);
+            QCOMPARE(late->staging, QString("conflict"));
+            QVERIFY(std::holds_alternative<tl::StartCommitted>(*started));
+            QCOMPARE(r.count("subathon_setup_sections"), qint64(0));
+            runs_on(r, f());
+            QCOMPARE(r.call(Route::state), l02);
+            r.stop();
+            QCOMPARE(r.cut().cut->head.configuration_ref, version_of(f()));
+            QVERIFY(r.retained(version_of(f()) + "/file", f()));
+        });
+    }
+    // Two saves of the rules in one turn start from the same settings. Only the first is stored.
+    void S23_two_rule_saves() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto first = queue_removal(r), second = queue_removal(r);
+            QVERIFY(done(first) && done(second));
+            QCOMPARE(first->staging + ' ' + second->staging, QString("staged conflict"));
+            removed(r);
+            runs_on(r, with_rules(f(), no_rules));
+        });
+    }
+    // S13 for the rules. Even a unit that only reads can lose its acknowledgement, so the staging
+    // is checked first.
+    void S24_lost_rules_ack() {
+        row([] {
+            using namespace subathon::server::testing;
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            QCOMPARE(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                         *r.writer, WorkControlFault::lose_next_commit_ack),
+                     StorageError::none);
+            const auto lost = queue_removal(r);
+            QVERIFY(done(lost));
+            QCOMPARE(lost->staging, QString("staged"));
+            QCOMPARE(lost->end, QString("unknown"));
+            runs_on(r, f());
+            r.stop();
+            runs_on(r, f());
+            removed(r);
+            const auto copy = r.dir.filePath("copy");
+            QVERIFY(QFile::copy(r.db, copy));
+            for (const auto *side : {"-wal", "-shm"})
+                if (QFile::exists(r.db + side))
+                    QVERIFY(QFile::copy(r.db + side, copy + side));
+            r.db = copy;
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, with_rules(f(), no_rules));
         });
     }
 };

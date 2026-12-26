@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // http-api-setup-rules-v1, examples Y01–Y14 of the read (#1729), Z01–Z19 of the dry run (#1730) and
-// RD01–RD18 of one change that is not saved (#1760), RS01 and RS02 with saved rules (#1774).
+// RD01–RD18 of one change that is not saved (#1760), RS01 and RS02 with saved rules (#1774) and
+// RS03–RS16 of one change that is saved (#1761).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 #include "program/setup_rules.hpp"
@@ -10,7 +11,8 @@
 using namespace assembly;
 namespace {
 constexpr auto rulesPath = "/api/v1/setup/rules"sv, tryPath = "/api/v1/setup/rules/try"sv,
-               draftPath = "/api/v1/setup/rules/draft"sv;
+               draftPath = "/api/v1/setup/rules/draft"sv, savePath = "/api/v1/setup/rules/save"sv,
+               timePath = "/api/v1/setup/time"sv, timeSavePath = "/api/v1/setup/time/save"sv;
 constexpr auto hundred = R"({"bits":"100"})"sv;
 
 QByteArray readFile(const QString &path) {
@@ -321,6 +323,56 @@ constexpr auto cutTimer =
     R"({"initial_main_ms":"3500000","maximum_main_ms":"3510000","hard_end_utc_ms":null,)"
     R"("end_mode":"grace","grace_duration_ms":"120000","grace_reuse":"fresh",)"
     R"("operation_id":"0a01","expected_revision":"0"})"sv;
+// The same timer as it is stored, and a file with it.
+const QByteArray cut =
+    R"({"end_mode":"grace","grace_duration_ms":120000,"grace_reuse":"fresh","hard_end_utc_ms":null,)"
+    R"("initial_main_ms":3500000,"maximum_main_ms":3510000,"timer_ref":"main"})";
+QByteArray withTimer(const QByteArray &file, const QByteArray &timer = cut) {
+    const auto begin = file.indexOf("\"timer\": ") + 9;
+    return file.first(begin) + timer + file.sliced(file.indexOf('}', begin) + 1);
+}
+
+// One change that is saved, contract §7: the request of draft() without the Bits.
+QByteArray keep(const QByteArray &file, const QByteArray &kind, const QByteArray &index,
+                const QByteArray &last = "", const QByteArray &seen = "0",
+                const QByteArray &id = "01") {
+    return edit(draft(file, kind, index, last), R"("bits":"100",)", "").chopped(1) +
+           R"(,"operation_id":")" + id + R"(","expected_revision":")" + seen + "\"}";
+}
+std::string saved(const QByteArray &next, const QByteArray &revision, const QByteArray &tag) {
+    return ok_reply((R"({"accepted":true,"revision":")" + revision + R"(","configuration_ref":")" +
+                     version(next) + R"(","version_ref":)" +
+                     (tag.isEmpty() ? "null" : '"' + tag.toHex() + '"') + '}')
+                        .toStdString());
+}
+// A rule as it is stored and as the read shows it, which has every version second.
+struct Kept {
+    QByteArray stored, shown;
+};
+Kept as(const QByteArray &rule) { return {rule, rule}; }
+Kept fresh(const QByteArray &rule, const QByteArray &tag = "setup/1/0") {
+    auto shown = rule;
+    for (const auto *old : {"@1@", "@2@"})
+        shown.replace("\"version_ref\":" + QByteArray(old), "\"version_ref\":@" + tag + '@');
+    return {stamped(rule).replace("setup/1/0", tag), shown};
+}
+// `file` once these rules are saved: the settings in force, the row and the read.
+struct After {
+    QByteArray file, section, shown;
+};
+After after(const QByteArray &file, const std::vector<Kept> &rules) {
+    QByteArray stored, shown;
+    for (const auto &rule : rules) {
+        stored += (stored.isEmpty() ? "" : ",") + rule.stored;
+        shown += (shown.isEmpty() ? "" : ",") + rule.shown;
+    }
+    shown = '[' + shown + ']';
+    const auto next = changed(file, stored);
+    return {next,
+            R"({"maximum_chain_depth":32,"maximum_generated_events":256,"definitions":[)" +
+                text(stored, false) + "]}",
+            edit(expected(shown), version(withRules(shown)), version(next))};
+}
 
 struct RulesRig : AssemblyRig {
     std::string draftRequest(const QByteArray &body) {
@@ -335,6 +387,48 @@ struct RulesRig : AssemblyRig {
         for (std::size_t i = 0; i < cases.size(); ++i)
             good &= same(cases[i].name, replies[i], cases[i].reply);
         return good;
+    }
+    std::string save(const QByteArray &body, std::string_view lines) {
+        return wire(post_json(savePath, body.toStdString(), lines)).bytes;
+    }
+    std::string save(const QByteArray &body) { return save(body, auth()); }
+    bool saves(const std::vector<Draft> &cases) {
+        bool good = true;
+        for (const auto &one : cases)
+            good &= same(one.name, save(one.body), one.reply);
+        return good;
+    }
+    // The newest saved rules with their revision, and the read.
+    bool holds(const After &next, const QByteArray &revision) {
+        const auto row = value("SELECT revision||' '||document FROM subathon_setup_sections WHERE "
+                               "section='rules' ORDER BY revision DESC LIMIT 1");
+        return same("row", row.toString().toStdString(),
+                    (revision + ' ' + next.section).toStdString()) &&
+               same("read", rules(), ok_reply(next.shown.toStdString()));
+    }
+    // A save that is accepted: the reply, then what it left. An empty tag is null.
+    bool keeps(const QByteArray &body, const After &next, const QByteArray &revision = "1",
+               const QByteArray &tag = "setup/1/0") {
+        return same("save", save(body), saved(next.file, revision, tag)) && holds(next, revision);
+    }
+    // The setup status of the sample with another number of rules.
+    bool counts(const QByteArray &number) {
+        auto body = readFile(SETUP_EXAMPLES "/setup-status-before.json");
+        body.replace(" ", "").replace("\n", "");
+        body = edit(body, R"("rule_count":"1")", R"("rule_count":")" + number + "\"");
+        if (number == "0")
+            body = edit(body, R"("rules","state":"done")", R"("rules","state":"open")");
+        return same("status", wire(request("GET", "/api/v1/setup/status", auth())).bytes,
+                    ok_reply(body.toStdString()));
+    }
+    std::string saveTime(const QByteArray &body = bytes_of(cutTimer)) {
+        return wire(post_json(timeSavePath, body.toStdString(), auth())).bytes;
+    }
+    std::string time() { return wire(request("GET", timePath, auth())).bytes; }
+    // Nothing of this process that a refused save could change.
+    auto kept() {
+        return std::tuple(image("subathon_setup_sections"), program->configuration()->file_document,
+                          head(), history(), image("subathon_app_head"));
     }
     // The scripted server on a file of its own, as in setup_status_tests.cpp.
     void openFile(const QByteArray &bytes) {
@@ -1337,6 +1431,377 @@ class SetupRulesTests final : public QObject {
         QVERIFY(good);
         QVERIFY(r.image("subathon_setup_sections") == rows);
         QCOMPARE(r.program->configuration()->file_document, compactFile);
+    }
+
+    // #1761. The package example, after its trial: one row, in force without a restart.
+    void RS03() {
+        RulesRig r;
+        r.openFile(sample);
+        const auto next = after(sample, {fresh(shorter)});
+        const Try run{next.file, ran("sub", got("add", "1500", "1500")),
+                      sums("1", "1500", "3601500")};
+        QVERIFY(r.drafts({{"preview", draft(sample, "replace", "0", shorter), accepted(run)}}));
+        const auto body = keep(sample, "replace", "0", shorter);
+        QCOMPARE(body, readFile(SETUP_EXAMPLES "/setup-rules-save.json").trimmed());
+        RULES(saved(next.file, "1", "setup/1/0"),
+              readFile(SETUP_EXAMPLES "/setup-rules-saved.json").trimmed());
+        const auto before = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(r.keeps(body, next));
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const auto rows = r.image("subathon_setup_sections");
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows[0], (QVariantList{
+                              QByteArray("I"), QString("rules"), 1, QString::fromUtf8(next.section),
+                              r.value("SELECT account_ref FROM subathon_accounts"), rows[0][5]}));
+        QVERIFY(before <= rows[0][5].toLongLong() && rows[0][5].toLongLong() <= now);
+        QCOMPARE(r.count("subathon_setup_sections WHERE typeof(document)='text'"), 1);
+        QCOMPARE(readFile(r.file), sample);
+        QVERIFY(r.runs("dry run", run.body()));
+        const auto trial = edit(edit(readFile(SETUP_EXAMPLES "/setup-trial-result.json").trimmed(),
+                                     "\"60000\"", "\"1500\""),
+                                "3660000", "3601500");
+        RULES(r.wire(RulesRig::post_json("/api/v1/setup/trial", hundred, r.auth())).bytes, trial);
+    }
+    void RS04() {
+        RulesRig r;
+        r.open();
+        QVERIFY(r.counts("1"));
+        const auto b = plain("b", "0", action("t", "17"));
+        const auto next = after(sample, {fresh(b), as(sub)});
+        QVERIFY(r.keeps(keep(sample, "new", "0", b), next));
+        QVERIFY(r.runs("dry run", Try{next.file,
+                                      ran("b", got("t", "17", "17")) + ',' +
+                                          ran("sub", got("add", "60000", "60000")),
+                                      sums("2", "60017", "3660017")}
+                                      .body()));
+        QVERIFY(r.counts("2"));
+    }
+    // Moving and removing need no right for the credit of a rule.
+    void RS05() {
+        const auto a = grouped("a"), b = grouped("b"), file = withRules('[' + a + ',' + b + ']');
+        RulesRig r;
+        r.openFile(file);
+        QVERIFY(r.revoke("rule.delta.milliseconds", false));
+        const auto both = after(file, {as(moved(b)), as(a)});
+        QVERIFY(r.keeps(keep(file, "move", "1", "0"), both));
+        QVERIFY(r.runs("tie", Try{both.file, ran("b") + ',' + decided("a", "exclusive_group", "b"),
+                                  sums("1", "60000", "3660000"), "null", "[@b@,@a@]"}
+                                  .body()));
+        const auto one = after(both.file, {as(moved(b))});
+        QVERIFY(r.keeps(keep(both.file, "remove", "1", "", "1"), one, "2", ""));
+        QVERIFY(r.runs("alone", Try{one.file, ran("b"), sums("1", "60000", "3660000")}.body()));
+    }
+    void RS06() {
+        RulesRig r;
+        r.open();
+        const auto none = after(sample, {});
+        QVERIFY(r.keeps(keep(sample, "remove", "0"), none, "1", ""));
+        QVERIFY(r.counts("0"));
+        QVERIFY(r.runs("no rule", Try{none.file, "", sums("0", "0", "3600000")}.body()));
+        const auto again = after(none.file, {fresh(shorter, "setup/2/0")});
+        QVERIFY(r.keeps(keep(none.file, "new", "0", shorter, "1"), again, "2", "setup/2/0"));
+        QVERIFY(r.counts("1"));
+        QVERIFY(r.runs("one rule", Try{again.file, ran("sub", got("add", "1500", "1500")),
+                                       sums("1", "1500", "3601500")}
+                                       .body()));
+    }
+    // The time and the rules in both orders end in the same settings, at once and after a restart
+    // on a file with other valid rules.
+    void RS07() {
+        const auto both = after(withTimer(sample), {fresh(sub)});
+        const Try run{both.file, ran("sub", got("add", "60000", "10000")),
+                      sums("1", "10000", "3510000", true)};
+        for (const bool timeFirst : {true, false}) {
+            RulesRig r;
+            r.first(sample);
+            const auto once = ok_reply(R"({"revision":"1"})");
+            if (timeFirst) {
+                REPLY(r.saveTime(), once);
+                REPLY(r.save(keep(sample, "replace", "0", sub)), conflict);
+                QVERIFY(r.keeps(keep(withTimer(sample), "replace", "0", sub), both));
+            } else {
+                QVERIFY(r.keeps(keep(sample, "replace", "0", sub), after(sample, {fresh(sub)})));
+                REPLY(r.saveTime(), once);
+            }
+            const auto inForce = [&] {
+                return r.holds(both, "1") && r.runs("dry run", run.body()) &&
+                       r.count("subathon_setup_sections") == 2;
+            };
+            QVERIFY(inForce());
+            QVERIFY(r.shutdown());
+            r.closeReader();
+            QVERIFY(r.bootFile(edit(sample, "\"60000\"", "\"5000\"")));
+            QVERIFY(inForce());
+            QVERIFY(r.shutdown());
+        }
+    }
+    void RS08() {
+        RulesRig r;
+        r.open();
+        const auto body = keep(sample, "replace", "0", shorter);
+        const auto one = after(sample, {fresh(shorter)}),
+                   two = after(one.file, {fresh(shorter, "setup/2/0")}),
+                   three = after(two.file, {fresh(shorter, "setup/3/0")});
+        const QString rows = "subathon_setup_sections ORDER BY revision";
+        QVERIFY(r.keeps(body, one));
+        const auto first = r.image(rows);
+        REPLY(r.save(body), conflict);
+        REPLY(r.save(keep(one.file, "replace", "0", shorter)), conflict); // the old revision
+        QVERIFY(r.image(rows) == first && r.holds(one, "1"));
+        QVERIFY(r.keeps(keep(one.file, "replace", "0", shorter, "1"), two, "2", "setup/2/0"));
+        const auto second = r.image(rows);
+        QCOMPARE(second.size(), 2);
+        QCOMPARE(second[0], first[0]);
+        auto reply = bytes_of(accepted(
+            {three.file, ran("sub", got("add", "1500", "1500")), sums("1", "1500", "3601500")}));
+        reply = edit(reply, R"("revision":"0")", R"("revision":"2")");
+        reply = edit(reply, QByteArray("setup/1/0").toHex(), QByteArray("setup/3/0").toHex());
+        QVERIFY(
+            r.drafts({{"next", draft(two.file, "replace", "0", shorter), reply.toStdString()}}));
+    }
+    void RS09() {
+        RulesRig r;
+        r.open();
+        // A second signed-in account B, as in Y09.
+        const std::string token(64, 'b');
+        const auto digest = std::get<AccountSessionDigest>(prepare_account_session(token));
+        const auto hex = QByteArray(reinterpret_cast<const char *>(digest.data()), 32).toHex();
+        r.exec("INSERT INTO subathon_accounts VALUES(X'49',X'42',1,X'45',X'52')");
+        r.exec("INSERT INTO subathon_account_sessions SELECT installation_ref,X'42',X'5342',"
+               "installation_epoch_ref,X'45',X'52',digest_format,X'" +
+               hex +
+               "',state,retention,lifetime_started_utc_ms,authenticated_utc_ms,expires_utc_ms "
+               "FROM subathon_account_sessions LIMIT 1");
+        const auto body = keep(sample, "remove", "0");
+        const auto before = r.kept();
+        REPLY(r.save(body, ""), unauthorized);
+        REPLY(r.save(body, bearer(token)), forbidden);
+        REPLY(r.save(body, r.auth() + origin_line), forbidden);
+        QVERIFY(r.kept() == before);
+        r.exec("UPDATE subathon_account_sessions SET lifetime_started_utc_ms=1,"
+               "authenticated_utc_ms=1");
+        const auto none = after(sample, {});
+        QVERIFY(r.keeps(body, none, "1", ""));
+        REPLY(r.logout(r.auth()), ok_reply("{}"));
+        REPLY(r.save(keep(none.file, "new", "0", sub, "1")), unauthorized);
+        QCOMPARE(r.count("subathon_setup_sections"), 1);
+    }
+    void RS10() {
+        RulesRig r;
+        r.open();
+        const auto bad = [](const char *code) { return failure("HTTP/1.1 400 Bad Request", code); };
+        const auto primitive = bad("invalid_primitive");
+        const auto removal = keep(sample, "remove", "0");
+        const auto with = [&](const QByteArray &seen, const QByteArray &id = "01") {
+            return keep(sample, "remove", "0", "", seen, id);
+        };
+        const std::vector<Draft> bodies{
+            {"Bits", edit(removal, "{", R"({"bits":"100",)"), primitive},
+            {"no id", edit(removal, R"("operation_id":"01",)", ""), primitive},
+            {"odd id", with("0", "0"), primitive},
+            {"upper-case id", with("0", "0A"), primitive},
+            {"revision 01", with("01"), primitive},
+            {"revision -1", with("-1"), primitive},
+            {"revision over the range", with("9223372036854775808"), primitive},
+            {"to on remove", keep(sample, "remove", "0", "1"), primitive},
+            {"a number", edit(removal, R"("index":"0")", R"("index":0)"), primitive},
+            {"cut", removal.chopped(1), bad("invalid_json")},
+            {"surrogate", with("0", R"(\ud800)"), bad("invalid_encoding")},
+            {"long id", with("0", QByteArray(513, 'f')),
+             failure("HTTP/1.1 413 Payload Too Large", "resource_limit")}};
+        const auto before = r.kept();
+        bool good = r.saves(bodies);
+        for (const auto &[name, body, reply] : bodies) // before the credentials
+            good &= same(name, r.save(body, ""), reply);
+        QVERIFY(good);
+        QVERIFY(r.kept() == before);
+        // The whole request counts, also the digits of its Content-Length. So fill it twice.
+        const auto padded = [&](QByteArray body, qsizetype size) {
+            const auto whole = [&] {
+                return qsizetype(
+                    RulesRig::post_json(savePath, body.toStdString(), r.auth()).size());
+            };
+            for (const auto goal : {size - 100, size})
+                body += QByteArray(goal - whole(), ' ');
+            require(whole() == size, "a request of this size");
+            return body;
+        };
+        const auto none = after(sample, {});
+        QVERIFY(r.keeps(padded(removal, 4096), none, "1", ""));
+        const auto next = keep(none.file, "new", "0", sub, "1");
+        REPLY(r.save(padded(next, 4097)), header_limit);
+        QVERIFY(r.holds(none, "1"));
+    }
+    void RS11() {
+        const auto a = excluding(plain("SecretA"), "@SecretB@"), b = plain("SecretB");
+        const auto file = withRules('[' + a + ',' + b + ']');
+        const auto id = QByteArray("SecretId").toHex();
+        const auto body = [&](const char *kind, const char *index, const QByteArray &last = "") {
+            return keep(file, kind, index, last, "0", id);
+        };
+        RulesRig r;
+        r.first(file);
+        bool good = r.saves(
+            {{"removed", body("remove", "1"),
+              refusal("invalid_value", in(0, ".excluded_rule_refs[0]"), "no such rule")},
+             {"moved", body("move", "1", "0"),
+              refusal("invalid_value", in(1, ".excluded_rule_refs[0]"),
+                      in(0, " does not rank lower"))},
+             {"unknown key", body("replace", "0", edit(a, "\"unit\"", R"("SecretKey":"x","unit")")),
+              refusal("unknown_key", in(0, ".actions[0].delta"))},
+             {"position first", body("replace", "2", "{\"Secret"),
+              refusal("invalid_value", "index")},
+             {"a key twice",
+              body("replace", "0",
+                   edit(a, R"("enabled":true)", R"("enabled":true,"enabled":true)")),
+              refusal("invalid_syntax", "definition")}});
+        QCOMPARE(r.count("subathon_setup_sections"), 0);
+        RULES(r.rules(), expected('[' + a + ',' + b + ']'));
+        QVERIFY(r.shutdown());
+        const auto log = r.diagnostics + r.server.process.readAllStandardError() +
+                         r.server.process.readAllStandardOutput();
+        QVERIFY(log.contains("listening "));
+        for (const auto &marker :
+             {QByteArray("Secret"), QByteArray("Secret").toHex(), version(file),
+              QByteArray::fromHex(version(file)), bytes_of(r.token)})
+            QVERIFY(!log.contains(marker));
+        QVERIFY(good);
+    }
+    // Each right is there for the trial and missing for the save.
+    void RS12() {
+        const auto p = plain("p", "0", action("s", "1", true)),
+                   b = plain("b", "0", action("t", "1", true)),
+                   file = withRules('[' + sub + ',' + p + ']');
+        const auto score = ran("p", points("s", "1"));
+        RulesRig r;
+        r.openFile(file);
+        const auto refused = [&](const char *kind, const char *index, const QByteArray &rule,
+                                 const char *code, int at) {
+            const auto before = r.kept();
+            const auto reply = refusal(code, in(at, ".actions[0].delta"));
+            return r.saves({{"on", keep(file, kind, index, rule), reply},
+                            {"off", keep(file, kind, index, off(rule)), reply}}) &&
+                   r.kept() == before;
+        };
+        QVERIFY(r.drafts({{"new", draft(file, "new", "1", b),
+                           accepted({changed(file, sub + ',' + stamped(b) + ',' + p),
+                                     ran("sub", got("add", "60000", "60000")) + ',' +
+                                         ran("b", points("t", "1")) + ',' + score,
+                                     sums("3", "60000", "3660000", false, "2")})}}));
+        QVERIFY(r.revoke("rule.delta.micro_points", false));
+        QVERIFY(refused("new", "1", b, "author_use", 1));
+        QVERIFY(r.drafts({{"replace", draft(file, "replace", "0", shorter),
+                           accepted({changed(file, stamped(shorter) + ',' + p),
+                                     ran("sub", got("add", "1500", "1500")) + ',' + score,
+                                     sums("2", "1500", "3601500", false, "1")})}}));
+        QVERIFY(r.revoke("rule.delta.milliseconds", true));
+        QVERIFY(refused("replace", "0", shorter, "author_grant", 0));
+        const auto rights = std::tuple(r.head(), r.history());
+        QVERIFY(r.keeps(keep(file, "remove", "1"), after(file, {as(sub)}), "1", ""));
+        QVERIFY(std::tuple(r.head(), r.history()) == rights);
+    }
+    void RS13() {
+        RulesRig r;
+        r.open();
+        const auto refused = [&](std::string_view timer) {
+            const auto before = r.kept();
+            REPLY(r.save(keep(sample, "replace", "0", shorter)), conflict);
+            QVERIFY(r.kept() == before);
+            QCOMPARE(r.count("subathon_setup_sections"), 0);
+            REPLY(r.exchange(RulesRig::get(r.auth())), ok_reply(timer));
+            RULES(r.rules(), example);
+        };
+        QVERIFY(r.startTimer());
+        refused(l02);
+        if (QTest::currentTestFailed())
+            return;
+        r.now = {2000, 3000};
+        QVERIFY(r.manual(true, "02"));
+        refused(l04);
+    }
+    void RS14() {
+        RulesRig r;
+        r.open();
+        const auto run = [&] {
+            return r.ending(RulesRig::post_json(
+                savePath, keep(sample, "replace", "0", shorter).toStdString(), r.auth()));
+        };
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        QCOMPARE(run(), refused_at_once);
+        QVERIFY(queue.drain());
+        QCOMPARE(r.count("subathon_setup_sections"), 0);
+        r.lose_next_commit();
+        QCOMPARE(run(), closed_at_once);
+        QCOMPARE(r.image("subathon_setup_sections").value(0).value(3).toString().toUtf8(),
+                 after(sample, {fresh(shorter)}).section);
+        QCOMPARE(r.count("subathon_setup_sections"), 1);
+        QCOMPARE(r.program->configuration()->file_document, sample);
+        REPLY(r.rules(), unavailable);
+    }
+    // Every save names a rule that does not exist, so the refusals come before the change.
+    void RS15() {
+        bool good = true;
+        for (const auto &[name, file, section, document] :
+             std::vector<std::tuple<const char *, QByteArray, QString, QByteArray>>{
+                 {"damaged rules", sample, "rules", "{}"},
+                 {"other rules", sample, "rules", after(sample, {}).section},
+                 {"one more space", compactFile, "rules", edit(compactRules, "32,", "32 ,")},
+                 {"damaged timer", sample, "timer", "{}"}}) {
+            RulesRig r;
+            r.first(file);
+            r.exec("INSERT INTO subathon_setup_sections VALUES(X'49','" + section + "',1,CAST(X'" +
+                   document.toHex() + "' AS TEXT),X'41',500)");
+            good &= same(name, r.save(keep(file, "remove", "9", "", "1")) + r.time() + r.saveTime(),
+                         unavailable + unavailable + unavailable);
+            good &= r.count("subathon_setup_sections") == 1;
+        }
+        const QByteArray largest = "9223372036854775807";
+        RulesRig r;
+        r.first(compactFile);
+        r.saveRules(compactRules, largest.toLongLong());
+        good &=
+            r.saves({{"stale", keep(compactFile, "remove", "9"), conflict},
+                     {"largest", keep(compactFile, "remove", "0", "", largest), unavailable},
+                     {"no such rule", keep(compactFile, "remove", "9", "", largest), unavailable}});
+        good &= r.count("subathon_setup_sections") == 1;
+        QVERIFY(good);
+    }
+    // 1774.2: the time is saved while saved rules are in force. The file has other rules and room
+    // for exactly this maximum.
+    void RS16() {
+        const auto room = [](const QByteArray &file) { return 262144 - file.size(); };
+        const auto whole = changed(withTimer(sample), numbered);
+        const auto file = withTimer(changed(sample, ""), edit(cut, "3510000", "null")) +
+                          QByteArray(room(whole), ' ');
+        const auto both = after(whole + QByteArray(room(whole), ' '), {as(numbered)});
+        QCOMPARE(both.file.size(), 262144);
+        const Try run{both.file, ran("sub", got("add", "60000", "10000")),
+                      sums("1", "10000", "3510000", true)};
+        RulesRig r;
+        r.first(sample);
+        QVERIFY(r.shutdown());
+        r.saveRules(compactRules, 1);
+        r.closeReader();
+        QVERIFY(r.bootFile(file));
+        REPLY(r.saveTime(), ok_reply(R"({"revision":"1"})"));
+        const QString rows = "subathon_setup_sections ORDER BY section";
+        const auto stored = r.image(rows);
+        QCOMPARE(stored.size(), 2);
+        QCOMPARE(stored[1][3].toString().toUtf8(), cut);
+        const auto inForce = [&] {
+            return r.holds(both, "1") && r.runs("dry run", run.body()) && r.image(rows) == stored;
+        };
+        QVERIFY(inForce());
+        REPLY(r.saveTime(edit(edit(bytes_of(cutTimer), "3510000", "35100000"), R"(revision":"0")",
+                              R"(revision":"1")")),
+              unavailable);
+        QVERIFY(inForce());
+        QVERIFY(r.shutdown());
+        r.closeReader();
+        QVERIFY(r.bootFile(file));
+        QVERIFY(inForce());
+        QVERIFY(r.shutdown());
     }
 };
 QTEST_GUILESS_MAIN(SetupRulesTests)

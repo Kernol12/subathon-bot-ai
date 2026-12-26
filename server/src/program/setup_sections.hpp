@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1682 and #1774, sqlite-setup-sections-v1.md §4: the saved setup sections `timer` and `rules` on
-// the caller's active session.
+// #1682, #1774 and #1761, sqlite-setup-sections-v1.md §4: the saved setup sections `timer` and
+// `rules` on the caller's active session.
 #include <subathon/server/server_file_configuration.hpp>
 #include <subathon/server/sqlite_writer.hpp>
 
 #include <QByteArray>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -52,6 +53,32 @@ enum class TimerSave { unavailable, conflict, staged };
                                    const std::string &installation,
                                    const ServerFileConfiguration &current,
                                    const TimerChange &change,
+                                   std::unique_ptr<const ServerFileConfiguration> &next);
+
+// #1761, http-api-setup-rules-v1.md §7: one change of the rules by an owner that the caller has
+// checked.
+struct RulesChange {
+    std::string configuration_ref; // of the settings that the owner saw
+    std::int64_t expected_revision{0};
+    std::string account_ref;
+    std::optional<std::int64_t> utc_ms; // absent: there is no current time
+};
+// The complete new `rules` value and the settings in force that hold exactly these bytes.
+struct RulesCandidate {
+    std::unique_ptr<const ServerFileConfiguration> settings;
+    QByteArray document;
+};
+enum class RulesSave { unavailable, conflict, refused, staged };
+// Checks the change for revision expected_revision + 1. Only with `staged` it sets the candidate.
+using RulesCheck = std::function<RulesSave(RulesCandidate &)>;
+
+// Steps 3 to 6 of the contract. `check` runs once, inside this call and only if the change starts
+// from the settings in force. Any result of it other than `staged` is returned and nothing is
+// written. `next` as in save_timer. SqliteWorkFailure propagates.
+[[nodiscard]] RulesSave save_rules(const SqliteWorkSession &session,
+                                   const std::string &installation,
+                                   const ServerFileConfiguration &current,
+                                   const RulesChange &change, const RulesCheck &check,
                                    std::unique_ptr<const ServerFileConfiguration> &next);
 
 } // namespace subathon::server::program

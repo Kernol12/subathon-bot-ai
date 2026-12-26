@@ -268,6 +268,41 @@ static bool saved(Providers &r) {
            ok_reply(R"({"revision":"1"})");
 }
 
+// F13 (#1761): the owner gives the rule 1500 ms. Outside for the same reason. Returns the reply and
+// the one that the contract gives: the file with the compact rules in place of its own.
+static std::pair<QByteArray, QByteArray> ruleSaved(Providers &r) {
+    const auto version = [](const QByteArray &file) {
+        const auto digest = QCryptographicHash::hash(file, QCryptographicHash::Sha256);
+        return ("server-file/2/" + digest.toHex()).toHex();
+    };
+    const auto begin = r.config.indexOf("\"rules\": ") + 9,
+               end = r.config.indexOf("\n    }", begin) + 6;
+    const auto next =
+        r.config.first(begin) +
+        R"({"maximum_chain_depth":32,"maximum_generated_events":256,"definitions":[)"
+        R"({"rule_ref":"sub","name":"Three gifts","description":"","enabled":true,"priority":0,)"
+        R"("exclusive_group_ref":null,"excluded_rule_refs":[],"common_condition":[],"triggers":[)"
+        R"({"kind":"gift_bundle","condition":[{"count":{"field":"gift_count","op":"equal","value":3}}]}],)"
+        R"("actions":[{"action_ref":"add","delta":{"unit":"milliseconds","target_ref":"main",)"
+        R"("fixed":"1500"},"version_ref":"setup/1/0"}],"version_ref":"setup/1/0"}]})" +
+        r.config.sliced(end);
+    QByteArray rule =
+        R"({"rule_ref":"737562","name":"Three gifts","description":"","enabled":true,"priority":"0",)"
+        R"("exclusive_group_ref":null,"excluded_rule_refs":[],"common_condition":[],"triggers":[)"
+        R"({"kind":"gift_bundle","condition":[{"count":{"field":"gift_count","op":"equal","value":"3"}}]}],)"
+        R"("actions":[{"action_ref":"616464","delta":{"unit":"milliseconds","target_ref":"6d61696e",)"
+        R"("fixed":"1500"}}]})";
+    const auto body = R"({"configuration_ref":")" + version(r.config) +
+                      R"(","kind":"replace","index":"0","definition":")" +
+                      rule.replace("\x22", "\x5c\x22") + // moc loses its place on \"
+                      R"(","operation_id":"01","expected_revision":"0"})";
+    const auto reply = R"({"accepted":true,"revision":"1","configuration_ref":")" + version(next) +
+                       R"(","version_ref":"73657475702f312f30"})";
+    const auto request =
+        Providers::post_json("/api/v1/setup/rules/save", body.toStdString(), r.auth());
+    return {bytes_of(r.wire(request).bytes), bytes_of(ok_reply(reply.toStdString()))};
+}
+
 class CreditTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -324,6 +359,25 @@ class CreditTests final : public QObject {
         QCOMPARE(r.mainTime(false), 82000);
         QCOMPARE(r.count("subathon_app_effects WHERE requested_units=5000"), qint64(1));
         QCOMPARE(r.count("subathon_app_components WHERE units=2000"), qint64(1));
+    }
+
+    // #1761: an event gets the credit of the saved rule, without a restart and only once.
+    void F13_saved_rule() {
+        Providers r;
+        QVERIFY(r.open());
+        const auto [reply, expected] = ruleSaved(r);
+        QCOMPARE(reply, expected);
+        QVERIFY(r.begin());
+        QVERIFY(r.deliver(ci::IntakeStatus::committed));
+        QCOMPARE(r.mainTime(false), 81500);
+        const auto head = r.image("subathon_app_head"), effect = r.image("subathon_app_effects");
+        QCOMPARE(effect.size(), 1);
+        QCOMPARE(r.count("subathon_app_effects WHERE requested_units=1500"), qint64(1));
+        QCOMPARE(r.count("subathon_app_components"), qint64(1));
+        QCOMPARE(r.count("subathon_app_components WHERE units=1500"), qint64(1));
+        QVERIFY(r.deliver(ci::IntakeStatus::exact_replay));
+        QVERIFY(r.image("subathon_app_head") == head && r.image("subathon_app_effects") == effect);
+        QCOMPARE(r.audit("owner_permissions_provisioned"), qint64(1));
     }
 
     void F10_drain() {

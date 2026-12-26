@@ -127,4 +127,11 @@ TimerSave save_timer(const SqliteWorkSession &session, const std::string &instal
     return TimerSave::staged;
 }
 
+// #1761: not implemented yet. It writes nothing and does not call the check.
+RulesSave save_rules(const SqliteWorkSession &, const std::string &,
+                     const ServerFileConfiguration &, const RulesChange &, const RulesCheck &,
+                     std::unique_ptr<const ServerFileConfiguration> &) {
+    return RulesSave::unavailable;
+}
+
 } // namespace subathon::server::program

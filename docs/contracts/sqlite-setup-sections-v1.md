@@ -5,8 +5,9 @@
 #1682 (rulings board.320, 321 and 324) and #1774 (rulings board.352 and 1761.1). One schema step stores saved setup
 sections as immutable revisions, and the server uses the newest saved timer and the newest saved rules at every start
 and at the first Start. [Setup time](http-api-setup-time-v1.md) (#1678) saves a timer over HTTP before the first Start
-and uses it without a restart. Nothing saves rules yet (#1761). The code knows only the sections `timer` and `rules`.
-The server file stays read-only.
+and uses it without a restart. The owner saves one rule change before the first Start through
+[Setup rules](http-api-setup-rules-v1.md) (#1761). The code knows only the sections `timer` and `rules`. The server file
+stays read-only.
 
 ## 2. Catalog entry and row
 
@@ -87,6 +88,6 @@ The [time](http-api-setup-time-v1.md) and [rules](http-api-setup-rules-v1.md) ro
 own unit. They put the newest documents into the settings in force and go on only if every byte stays the same. A
 section without a row replaces nothing.
 
-A save reads in the same way inside its own unit. It appends the complete timer as the next revision, only while no
-timer state is stored. The effective configuration made from it is in force from the acknowledged commit on, before any
+A save reads in the same way inside its own unit. It appends the complete timer or rules object for the section being
+saved as the next revision, only while no timer state is stored. The effective configuration made from it is in force from the acknowledged commit on, before any
 later work runs. An unknown commit puts nothing in force; the next start reads what is stored.
