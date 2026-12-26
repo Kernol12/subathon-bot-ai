@@ -222,9 +222,11 @@ struct TimeRig : TimerRig, TimePeer {
         model.changeZero(graceApplies, period, shared);
         return rest();
     }
-    // True once the last of `count` saves had exactly these members.
+    // True once the last of `count` saves had exactly these members, and every request came alone
+    // and from the session.
     bool sent(int count, const QString &members) const {
-        return timeSaves.size() == count && !timeSaveId(timeSaves.last(), members).isEmpty();
+        return timeValid && timeSaves.size() == count &&
+               !timeSaveId(timeSaves.last(), members).isEmpty();
     }
 };
 

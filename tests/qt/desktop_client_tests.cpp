@@ -1882,6 +1882,39 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.timeSaves.size(), 0);
     }
 
+    // A maximum that is no duration is not the empty one, which means no limit. G has none, so
+    // emptying it there leaves nothing to save until another entry changes.
+    void TimeM6_maximum_data() {
+        QTest::addColumn<QString>("answer");
+        QTest::addColumn<QString>("facts");
+        QTest::addColumn<QString>("initial");
+        QTest::addColumn<QString>("emptied");
+        QTest::addColumn<QString>("last");
+        QTest::addColumn<QString>("members");
+        QTest::newRow("N") << "N" << kTimeN << "0:00:01" << "save | [0:00:01][]" << "0:00:01"
+                           << "1000 null null grace 7000 shared 0";
+        QTest::newRow("G") << "G" << kTimeG << "1:00" << "same | [1:00][]" << "0:00:02"
+                           << "2000 null null grace 120000 fresh 0";
+    }
+    void TimeM6_maximum() {
+        QFETCH(QString, answer);
+        QFETCH(QString, facts);
+        QFETCH(QString, initial);
+        QFETCH(QString, emptied);
+        QFETCH(QString, last);
+        QFETCH(QString, members);
+        TimeRig r;
+        const auto kept = facts + " / save | [" + initial + "][12]";
+        QCOMPARE(r.drafted(timeReply(answer), initial, "12"), kept);
+        r.model.save();
+        QCOMPARE(r.at() + " / " + r.draft(), kept + " | timeMaximum | time.duration");
+        QCOMPARE(r.timeSaves.size(), 0);
+        QCOMPARE(r.type(initial, ""), emptied);
+        r.type(last, "");
+        r.model.save();
+        QVERIFY(r.sent(1, members));
+    }
+
     void TimeM7_smallest() {
         const QString first = "[1970-01-01][00:00] 1 January 1970, 00:00 (UTC+0) | ";
         TimeRig r;

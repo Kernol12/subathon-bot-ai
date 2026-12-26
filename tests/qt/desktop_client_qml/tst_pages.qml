@@ -1270,6 +1270,12 @@ TestCase {
     readonly property var blockerWords: ({
         en: ["Start blockers", "The server does not allow this account to start the timer. This app cannot change that."],
         de: ["Starthindernisse", "Der Server erlaubt diesem Konto nicht, den Timer zu starten. Diese App kann das nicht ändern."]})
+    // The three other hints on the page Server, and none that sends the owner to the file.
+    function checkHints(row) {
+        const said = texts(item("guidedSetup")), at = text => said.indexOf(text)
+        compare([said[at(row.lock) + 1], said[at(row.timer) + 2], said[at(row.excludes) - 1]], [row.file, row.source, row.trial])
+        compare(row.gone.concat(row.oldDeadline).filter(text => texts().includes(text)), [])
+    }
     // Opens the page with a hard end at the start of 1970, then the page Server with its hints.
     function enterPast(row, answer, options = {}) {
         const words = timeWords[row.tag]
@@ -1277,9 +1283,7 @@ TestCase {
         compare(timeTexts(), limitsOf(words, "open", "1:00", words.unlimited, "1970-01-01", "05:45",
                                       (row.tag === "de" ? "1. Januar" : "1 January") + " 1970, 05:45 (UTC+5:45)"))
         go("Server")
-        const said = texts(item("guidedSetup")), at = text => said.indexOf(text)
-        compare([said[at(row.lock) + 1], said[at(row.timer) + 2], said[at(row.excludes) - 1]], [row.file, row.source, row.trial])
-        compare(row.gone.concat(row.oldDeadline).filter(text => texts().includes(text)), [])
+        checkHints(row)
     }
     function test_TimeU8_file_data() { return test_TimeU11_hints_data() }
     function test_TimeU8_file(row) {
@@ -1308,6 +1312,8 @@ TestCase {
         verify(texts(item("timePanel")).includes(timeWords[row.tag].none))
         for (const page of ["Server", "Timer"]) {
             go(page)
+            if (page === "Server")
+                checkHints(row)
             compare(texts().filter(text => [row.deadline, row.oldDeadline].includes(text)), [], page)
         }
     }
