@@ -47,8 +47,9 @@ bool provider(const QJsonObject &object, const QString &name) {
            object.value("provider") == name && configured.isBool() &&
            (link.isNull() || (configured.toBool() && link.isBool()));
 }
+} // namespace
 
-QString duration(qint64 value, const QLocale &locale, bool delta = false) {
+QString duration(qint64 value, const QLocale &locale, bool delta) {
     const auto magnitude = static_cast<quint64>(value);
     const quint64 ms = value < 0 ? 0 - magnitude : magnitude;
     const QString sign = value < 0 ? "-" : delta && value ? "+" : "";
@@ -59,7 +60,6 @@ QString duration(qint64 value, const QLocale &locale, bool delta = false) {
         text += locale.decimalPoint() + QString::number(ms % 1000).rightJustified(3, '0');
     return text;
 }
-} // namespace
 
 bool validBits(const QString &bits) {
     if (bits.size() > 7)

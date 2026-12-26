@@ -11,6 +11,7 @@ Window {
     property var login: desktop ? desktop.login : null
     property var milestoneView: null
     property var timeSetup: null
+    property var rulesSetup: null
     property var guidedSetup: null
     property var providerStatus: null
     property var overlayLinks: null
@@ -25,7 +26,7 @@ Window {
     // The pages of the menu: what the server offers, and always Connections and Server.
     readonly property var pages: [timerView?.visible ? "timer" : "", milestoneView?.visible ? "milestones" : "",
                                   "connections", overlayLinks?.offered ? "links" : "",
-                                  timeSetup?.offered ? "timeSettings" : "", "server"].filter(id => id)
+                                  timeSetup?.offered ? "timeSettings" : "", rulesSetup?.offered ? "rules" : "", "server"].filter(id => id)
     // The page picked in this session; until then, or when it is gone, the first one is open.
     property string picked: ""
     readonly property string page: !access.signedIn ? "" : pages.includes(picked) ? picked : pages[0]
@@ -73,6 +74,7 @@ Window {
         scroll.contentItem.contentY = 0
         if (page === "timeSettings")
             timePage.enter()
+        page === "rules" ? rulesSetup.enter() : rulesSetup?.leave()
     }
 
     // The Tab stop with the focus; it keeps its place while the whole window is inactive.
@@ -108,6 +110,7 @@ Window {
     // Positions everything now; a Column otherwise waits for the next frame.
     function arrange() {
         timePage.arrange()
+        timePage.arrange(rulesPage)
         for (const part of [access, setup, setupCard, timer, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
                             serviceLines, services, servicesCard, providers, providerCard, links, linkCard, panels])
@@ -622,6 +625,15 @@ Window {
                 model: window.timeSetup
                 // As for a line of the milestones.
                 onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+                onAnnounced: item => Qt.callLater(window.reveal, item)
+            }
+            RulesSetupView {
+                id: rulesPage
+                visible: window.page === "rules"
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                model: window.rulesSetup
+                onAbandoned: if (scroll.focus) Qt.callLater(() => rulesPage.takeFocus() || window.passFocus())
                 onAnnounced: item => Qt.callLater(window.reveal, item)
             }
         }

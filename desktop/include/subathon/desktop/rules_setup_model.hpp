@@ -60,7 +60,29 @@ class RulesSetupModel final : public QObject {
     void offeredChanged();
 
   private:
-    bool offered_ = false;
+    bool available() const;
+    bool fresh() const; // there are rules, and they are young enough to be shown
+    int place() const;  // of the selected rule, or -1
+    void sessionChanged();
+    // Ends the read and the wake, and forgets all but whether the page is offered and open.
+    void clear();
+    void start();
+    void update(bool news = false);
+    void request();
+    void complete(const TransportResult &result);
+
+    Clock &wake_;
+    std::function<Time()> now_;
+    QLocale locale_{QLocale::English};
+    ConnectionModel *connection_ = nullptr;
+    LoginModel *login_ = nullptr;
+    RulesSetupTransport *transport_ = nullptr;
+    quint64 generation_ = 0;
+    quint64 session_ = 0; // the one the last read was sent with
+    bool offered_ = false, connected_ = false, open_ = false, pending_ = false;
+    Time nextPoll_{0}, expires_{0};
+    QString status_, selected_; // the selected rule by its reference, which never leaves the model
+    std::unique_ptr<rules_json::Rules> rules_;
 };
 
 } // namespace subathon::desktop

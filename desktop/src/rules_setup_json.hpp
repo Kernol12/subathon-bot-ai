@@ -8,8 +8,7 @@
 
 namespace subathon::desktop::rules_json {
 
-// What a rule adds or takes away, as the server spells it.
-struct Change {
+struct Change { // as the server spells it
     QString ref, version, unit, target, fixed;
     bool operator==(const Change &) const = default;
 };

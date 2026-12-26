@@ -2478,6 +2478,104 @@
         "text": "Ja"
       }
     },
+    "rules.actions": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Änderungen bei Auswahl"
+      }
+    },
+    "rules.empty": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Es sind keine Regeln eingerichtet."
+      }
+    },
+    "rules.excludes": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Schließt aus"
+      }
+    },
+    "rules.group": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gruppe"
+      }
+    },
+    "rules.millionths": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Millionstel eines Punkts"
+      }
+    },
+    "rules.ms": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "ms"
+      }
+    },
+    "rules.next": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Weitere Regeln"
+      }
+    },
+    "rules.off": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Aus"
+      }
+    },
+    "rules.on": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein"
+      }
+    },
+    "rules.order": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Je Gruppe kann nur eine zulässige Regel gelten. Die höhere Priorität entscheidet, dann die Reihenfolge."
+      }
+    },
+    "rules.points": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Punkte"
+      }
+    },
+    "rules.previous": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Vorherige Regeln"
+      }
+    },
+    "rules.priority": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Priorität"
+      }
+    },
+    "rules.unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese App kann diese Regeln nicht anzeigen."
+      }
+    },
     "scene.modifier.active.false": {
       "parameters": {},
       "plural": null,

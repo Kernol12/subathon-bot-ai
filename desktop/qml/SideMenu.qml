@@ -25,7 +25,7 @@ Rectangle {
 
     readonly property var titles: ({timer: qsTrId("page.timer"), milestones: qsTrId("milestone.title"),
                                     connections: qsTrId("page.connections"), links: qsTrId("page.links"),
-                                    timeSettings: qsTrId("page.time"), server: qsTrId("page.server")})
+                                    timeSettings: qsTrId("page.time"), rules: qsTrId("guided.rules"), server: qsTrId("page.server")})
     readonly property string title: titles[page] ?? ""
 
     function focusEntry(page) {
@@ -73,6 +73,8 @@ Rectangle {
                 ring(15.5, 7.5, 2.8)
                 path([20, 16.5], [11.5, 16.5])
                 ring(8.5, 16.5, 2.8)
+            } else if (shape === "rules") {
+                [6, 12, 18].forEach(y => { path([4, y], [4.5, y]); path([9, y], [20, y]) })
             } else {
                 c.rect(4, 3.5, 16, 7)
                 c.rect(4, 13.5, 16, 7)
@@ -93,7 +95,7 @@ Rectangle {
         Accessible.name: qsTrId("page.menu")
         Repeater {
             id: entries
-            model: ["timer", "milestones", "connections", "links", "timeSettings", "server"]
+            model: ["timer", "milestones", "connections", "links", "timeSettings", "rules", "server"]
             T.AbstractButton {
                 id: entry
                 required property string modelData
@@ -111,7 +113,8 @@ Rectangle {
                     }
                 }
                 width: menu.room
-                height: 34
+                // All seven leave room for the longest texts below them in the smallest window.
+                height: menu.offered.length > 6 ? 30 : 34
                 text: menu.titles[modelData]
                 Accessible.role: Accessible.PageTab
                 Accessible.name: text

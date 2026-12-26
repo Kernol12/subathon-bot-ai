@@ -46,10 +46,11 @@ actions remain unavailable. At the left stands every target of the read (#1667),
 next or later by the server's count alone; the list goes with the other values.
 
 The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
-Milestones, Connections, Overlay links, Time and Server; the first, second, fourth and fifth only if
+Milestones, Connections, Overlay links, Time, Rules and Server; all but Connections and Server only if
 the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
 Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded
-and go on reading. Beside the dial, Timer repeats the next milestone and the state of the two services
+and go on reading, except Rules, which reads only while it is open.
+Beside the dial, Timer repeats the next milestone and the state of the two services
 (#1665) from the same reads as their pages. Without a current read a card says "Unknown"; it is
 missing if the server does not offer the read. The menu shows the dial's time and
 state on every page but Timer, and "Time unknown" without a current read. A red mark at Connections
@@ -67,6 +68,12 @@ day, and the page shows the moment it means before saving: the first of two equa
 skipped hour moved forward by the gap. One that is not edited goes back exactly as it was read. A
 draft keeps the time zone it began with. While the page is offered, the setup on Server no longer
 sends the owner to the server file for these settings.
+
+Rules (#1784) shows the rules in force, when the server advertises `api.setup-rules.v1`: the list in
+the order of the server and, for the selected rule, its state, priority, group, the rules it excludes
+and what it changes. It only shows; when a rule applies is not on the page yet. Names and
+descriptions are plain text. The page shows a whole reply or, if this program does not know a part
+of it, says so and shows none of it. Leaving the page, a refused read and a loss clear it.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,

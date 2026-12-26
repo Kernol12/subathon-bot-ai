@@ -5,6 +5,7 @@
 #include "milestone_http.hpp"
 #include "overlay_links_http.hpp"
 #include "provider_http.hpp"
+#include "rules_setup_http.hpp"
 #include "sign_out_http.hpp"
 #include "time_setup_http.hpp"
 #include "twitch_setup_http.hpp"
@@ -259,6 +260,29 @@ class TimeSetupHttp final : public TimeSetupTransport {
     QNetworkAccessManager network_;
 };
 
+class RulesSetupHttp final : public RulesSetupTransport {
+  public:
+    explicit RulesSetupHttp(const QUrl &origin) : origin_(origin) {
+        configureNetwork(origin_, network_);
+    }
+    ~RulesSetupHttp() override { cancelRules(); }
+
+    void readRules(const QByteArray &authorization, Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "GET",
+                                   "/api/v1/setup/rules", {{"Authorization", authorization}}, {});
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void cancelRules() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 class OverlayLinksHttp final : public OverlayLinksTransport {
   public:
     explicit OverlayLinksHttp(const QUrl &origin) : origin_(origin) {
@@ -392,6 +416,10 @@ std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
 
 std::unique_ptr<TimeSetupTransport> makeTimeSetupHttp(const QUrl &origin) {
     return std::make_unique<TimeSetupHttp>(origin);
+}
+
+std::unique_ptr<RulesSetupTransport> makeRulesSetupHttp(const QUrl &origin) {
+    return std::make_unique<RulesSetupHttp>(origin);
 }
 
 std::unique_ptr<SignOutTransport> makeSignOutHttp(const QUrl &origin,

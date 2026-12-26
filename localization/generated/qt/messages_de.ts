@@ -1767,6 +1767,76 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Ja</translation>
     </message>
+    <message id="rules.actions">
+      <source>Changes when selected</source>
+      <extracomment>Heading above what the selected rule adds or takes away.</extracomment>
+      <translation>Änderungen bei Auswahl</translation>
+    </message>
+    <message id="rules.empty">
+      <source>No rules are in use.</source>
+      <extracomment>The page of the rules when the server has none.</extracomment>
+      <translation>Es sind keine Regeln eingerichtet.</translation>
+    </message>
+    <message id="rules.excludes">
+      <source>Excludes</source>
+      <extracomment>Heading above the rules that the selected rule excludes.</extracomment>
+      <translation>Schließt aus</translation>
+    </message>
+    <message id="rules.group">
+      <source>Group</source>
+      <extracomment>Name of the number of a rule&apos;s group.</extracomment>
+      <translation>Gruppe</translation>
+    </message>
+    <message id="rules.millionths">
+      <source>millionths of a point</source>
+      <extracomment>Unit after an amount of points that is shown exactly as in the server file.</extracomment>
+      <translation>Millionstel eines Punkts</translation>
+    </message>
+    <message id="rules.ms">
+      <source>ms</source>
+      <extracomment>Unit after a duration that is shown exactly as in the server file.</extracomment>
+      <translation>ms</translation>
+    </message>
+    <message id="rules.next">
+      <source>Next rules</source>
+      <extracomment>Button: shows the next five rules.</extracomment>
+      <translation>Weitere Regeln</translation>
+    </message>
+    <message id="rules.off">
+      <source>Off</source>
+      <extracomment>State of a rule.</extracomment>
+      <translation>Aus</translation>
+    </message>
+    <message id="rules.on">
+      <source>On</source>
+      <extracomment>State of a rule.</extracomment>
+      <translation>Ein</translation>
+    </message>
+    <message id="rules.order">
+      <source>Only one eligible rule per group can run. Higher priority wins, then list order.</source>
+      <extracomment>Below the group of a rule.</extracomment>
+      <translation>Je Gruppe kann nur eine zulässige Regel gelten. Die höhere Priorität entscheidet, dann die Reihenfolge.</translation>
+    </message>
+    <message id="rules.points">
+      <source>Points</source>
+      <extracomment>Name of the points that a rule adds or takes away.</extracomment>
+      <translation>Punkte</translation>
+    </message>
+    <message id="rules.previous">
+      <source>Previous rules</source>
+      <extracomment>Button: shows the previous five rules.</extracomment>
+      <translation>Vorherige Regeln</translation>
+    </message>
+    <message id="rules.priority">
+      <source>Priority</source>
+      <extracomment>Name of a rule&apos;s priority.</extracomment>
+      <translation>Priorität</translation>
+    </message>
+    <message id="rules.unknown">
+      <source>This app cannot display these rules.</source>
+      <extracomment>A rule of the server uses something that this version of the app does not know.</extracomment>
+      <translation>Diese App kann diese Regeln nicht anzeigen.</translation>
+    </message>
     <message id="scene.modifier.active.false">
       <source>Modifier inactive</source>
       <extracomment>Known inactive state of the selected modifier instance.</extracomment>
