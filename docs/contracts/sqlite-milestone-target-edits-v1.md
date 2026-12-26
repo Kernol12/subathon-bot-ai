@@ -133,7 +133,9 @@ cancellation and any replay authorization on re-earning.
 records what it reached in its own COMMIT, after its operation and unit row exist:
 
 1. Check definition, track, prefix and origins. The score before the unit must not
-   reach a target that the prefix lacks. Damage fails the whole work.
+   reach a target that the prefix lacks. Damage that shows within the stored history
+   fails the whole work. Whether the stored targets still equal those of the server
+   file is checked by every read (gate G2), not here.
 2. Advance the progression once, at the final score of the unit in micro-points.
    Without a crossing nothing is written.
 3. Otherwise enroll one released group per new milestone in target order
