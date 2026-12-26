@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 24 to 25,
-http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 2,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 25 to 26,
+http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 4 (#1793),
+http-api-overlay-reads-v1 revision 2 (#1793),
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 3,
 http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 2 to 3,
@@ -93,6 +94,10 @@ _PROGRESS = {"track_ref": "74", "score_micro_points": "1500000000",
                                          "target_micro_points": "2000000000"}],
              "completed_count": "1", "deficit_micro_points": "0",
              "remaining_micro_points": "500000000", "interval": _INTERVAL}
+_NAMED = {**_MILESTONE, "name": "Example", "reached_utc_ms": "1100"}
+_DETAILS = {**_PROGRESS, "milestones": [_NAMED, {**_PROGRESS["milestones"][1], "name": None,
+                                                 "reached_utc_ms": None}]}
+_LABEL = {**_PROGRESS, "next_name": "Example"}
 _READY = {"lifecycle": "ready", "phase": None, "main_ms": None, "grace_ms": None,
           "awaiting_confirmation": False, "pause_reasons": [], "observed_utc_ms": None}
 _PAUSED = {"lifecycle": "active", "phase": "main", "main_ms": "3598000",
@@ -827,6 +832,37 @@ API_V1_CASES = (
     ("progress.extra_member", "MilestoneProgress", {**_PROGRESS, "percent": "50"}, False),
     ("progress.numeric_count", "MilestoneProgress", {**_PROGRESS, "completed_count": 1},
      False),
+    ("progress.name_and_time", "MilestoneProgress", _DETAILS, False),
+    ("progress.next_name", "MilestoneProgress", _LABEL, False),
+) + (
+    # Milestone details (section 2.1) and the overlay progress label (overlay reads section 1).
+    ("detail_entry.named", "MilestoneDetailEntry", _NAMED, True),
+    ("detail_entry.nulls", "MilestoneDetailEntry",
+     {**_NAMED, "name": None, "reached_utc_ms": None}, True),
+    ("detail_entry.epoch", "MilestoneDetailEntry", {**_NAMED, "reached_utc_ms": "0"}, True),
+    ("detail_entry.missing_name", "MilestoneDetailEntry",
+     {**_MILESTONE, "reached_utc_ms": "1100"}, False),
+    ("detail_entry.missing_time", "MilestoneDetailEntry", {**_MILESTONE, "name": "Example"}, False),
+    ("detail_entry.empty_name", "MilestoneDetailEntry", {**_NAMED, "name": ""}, False),
+    ("detail_entry.line_break", "MilestoneDetailEntry", {**_NAMED, "name": "a\nb"}, False),
+    ("detail_entry.name_161", "MilestoneDetailEntry", {**_NAMED, "name": "a" * 161}, False),
+    ("detail_entry.numeric_time", "MilestoneDetailEntry", {**_NAMED, "reached_utc_ms": 1100}, False),
+    ("detail_entry.extra_member", "MilestoneDetailEntry", {**_NAMED, "note": "x"}, False),
+    ("details.between", "MilestoneDetails", _DETAILS, True),
+    ("details.sixty_four_entries", "MilestoneDetails",
+     {**_DETAILS, "milestones": [_NAMED] * 64}, True),
+    ("details.sixty_five_entries", "MilestoneDetails",
+     {**_DETAILS, "milestones": [_NAMED] * 65}, False),
+    ("details.old_entries", "MilestoneDetails", _PROGRESS, False),
+    ("details.next_name", "MilestoneDetails", {**_DETAILS, "next_name": "Example"}, False),
+    ("label.named", "OverlayProgressLabel", _LABEL, True),
+    ("label.unnamed", "OverlayProgressLabel", {**_LABEL, "next_name": None}, True),
+    ("label.missing_next_name", "OverlayProgressLabel", _PROGRESS, False),
+    ("label.numeric_next_name", "OverlayProgressLabel", {**_LABEL, "next_name": 1}, False),
+    ("label.detail_entries", "OverlayProgressLabel",
+     {**_DETAILS, "next_name": "Example"}, False),
+    ("label.sixty_five_entries", "OverlayProgressLabel",
+     {**_LABEL, "milestones": [_MILESTONE] * 65}, False),
 ) + (
     # Timer lifecycle family (http-api-timer-lifecycle-v1 sections 2-4 and 7).
     ("reason.manual", "TimerLifecyclePauseReason", "manual", True),

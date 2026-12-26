@@ -11,15 +11,15 @@
 // timer value, at once (#1678) and at every later start (#1682); saved rules replace its rules
 // value (#1774, apply_saved_sections below). The file itself stays as it is.
 //
-// FILE (revisions 1 and 2): strict RFC 8259 JSON, UTF-8 without BOM, at most 262,144 bytes,
+// FILE (revisions 1, 2 and 3): strict RFC 8259 JSON, UTF-8 without BOM, at most 262,144 bytes,
 // nesting depth at most 16 (the top-level object is depth 1). Every key below is required at
-// its level unless marked "(revision 2, optional)": such a key may be absent in revision 2
-// and is unknown_key in revision 1. Every other key at any level is unknown_key. `null` is a
-// value, not absence. No default is filled in. Integers are JSON integer tokens (no fraction
-// or exponent) within the stated range. Decimals are JSON strings in core::parse_decimal
-// grammar. Enum values are the exact lower-case spellings listed.
+// its level unless marked "(revision N, optional)": such a key may be absent from revision N
+// on and is unknown_key in an earlier one. Every other key at any level is unknown_key. `null`
+// is a value, not absence. No default is filled in. Integers are JSON integer tokens (no
+// fraction or exponent) within the stated range. Decimals are JSON strings in
+// core::parse_decimal grammar. Enum values are the exact lower-case spellings listed.
 //   format            "subathon-server-file"
-//   revision          1 or 2
+//   revision          1, 2 or 3 (#1793: 2 with the optional milestone names)
 //   currency          three letters A-Z: the subathon's one currency (S3)
 //   timer.timer_ref           string, 1-256 bytes
 //   timer.initial_main_ms     integer, 1 .. 2^63-1: absolute Main at the first Start
@@ -46,12 +46,17 @@
 //   milestones.targets[]      at most 4096 of { "milestone_ref": string 1-256 bytes,
 //                             "target_points": decimal string whose value times 1,000,000 is
 //                             a whole number in 1 .. 2^63-1 (the micro-points) };
-//                             strictly ascending, unique refs; [] is valid. Both revisions
-//                             decode up to 4,096 targets. Before the first Start the server
+//                             strictly ascending, unique refs; [] is valid. Every revision
+//                             decodes up to 4,096 targets. Before the first Start the server
 //                             accepts at most 64 targets, including those still unreached. An
 //                             empty list is valid. The server never shortens the list. With a
 //                             stored application head the existing configuration binding
 //                             applies. (#1781, sqlite-setup-sections-v1.md §4)
+//   milestones.targets[].name (revision 3, optional)
+//                             string, 1-160 bytes of UTF-8, kept byte-exactly with outer
+//                             spaces or a leading U+FEFF. No C0 or C1 control, U+007F, U+2028
+//                             or U+2029, and not only spaces (Unicode category Zs). Plain
+//                             text for the milestone read, never logged. Absent: unnamed
 //   rules.maximum_chain_depth         integer 1 .. 2^32-1
 //   rules.maximum_generated_events    integer 1 .. 2^32-1
 //   rules.definitions[]       core::RuleDefinition, mapped as below
@@ -91,7 +96,7 @@
 // downtime and disconnect policies, refund policies. Their keys are unknown_key.
 //
 // VERSION. digest = lower-case hex SHA-256 of the exact file bytes; n = the file's revision
-// (1 or 2). With saved sections, "file bytes" here and below are the effective bytes: the file
+// (1, 2 or 3). With saved sections, "file bytes" here and below are the effective bytes: the file
 // with its timer value, its rules value or both replaced.
 //   R  = "server-file/" + n + "/" + digest            the configuration version: retained
 //        kind configuration, document = RCF1 of the rules with configuration_ref R
@@ -159,7 +164,7 @@ enum class ServerFileRefusal : std::uint8_t {
     missing_key = 4,       // a required key is absent
     invalid_value = 5,     // wrong type, unknown enum spelling, out of range, nonascending or
                            // duplicate targets, a delta target, a rule core refuses
-    unsupported_value = 6, // a known value this revision cuts: revision other than 1 or 2,
+    unsupported_value = 6, // a known value this revision cuts: revision other than 1 to 3,
                            // end_mode "confirmation", a non-delta action, a calculation delta,
                            // or a negative micro_points delta
     retention_conflict = 7 // R or R2 already retained with other bytes
@@ -169,7 +174,7 @@ enum class ServerFileRefusal : std::uint8_t {
 //   3. syntax, where depth > 16 is resource_limit and every other fault invalid_syntax, the
 //      first in the bytes wins (empty path); 4. the top level is an object (else invalid_value,
 //      empty path), then format (missing_key, invalid_value), then revision (missing_key,
-//      invalid_value for a non-integer, unsupported_value for an integer other than 1 or 2);
+//      invalid_value for a non-integer, unsupported_value for an integer other than 1 to 3);
 //   5. unknown_key, 6. missing_key, 7. invalid_value (more than 4096 targets is
 //      resource_limit here), 8. unsupported_value: each over the whole file, keys taken in
 //      the order of the key table above, an object's own unknown and missing keys before its
@@ -285,7 +290,7 @@ class ServerFileTimerStartSource final : public TimerStartSource {
 //                                                              -> configuration_unavailable
 //   3. origin.provider is not byte-exactly "streamelements"   -> source_not_configured
 //   otherwise {providers.streamelements.settlement_policy, policy_ref = R2}.
-// origin.source_account is not consulted: revisions 1 and 2 hold one StreamElements
+// origin.source_account is not consulted: every revision holds one StreamElements
 // settlement setting.
 // No provider other than StreamElements has a setting in revision 1, and none gets a default;
 // Twitch answers source_not_configured, and the Twitch caller does not consult this.

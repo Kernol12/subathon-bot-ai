@@ -92,6 +92,31 @@ class RefundTests final : public QObject {
             QCOMPARE(figures(c), (std::vector<qint64>{1, 0, 10 * point, 5 * point, 15 * point}));
         });
     }
+    // #1793: a refund keeps the time as well.
+    void J6_refund_keeps_time() {
+        row([] {
+            auto file = fileFor(3600000, false, "10000000", true);
+            Credit c(edit(edit(file, "\"1000\"", "\"45\""), "\"2000\"", "\"60\""));
+            c.enter();
+            Payment payment(c, false);
+            QVERIFY(payment.original());
+            Cheer lane(c, true);
+            lane.ready();
+            c.r.now = {0, 1000};
+            QVERIFY(c.turn(Outcome::committed) && c.follows(3900000, 50 * point));
+            const auto proposal =
+                fin::quote(0, 50, 200, false, fin::time(0, {}, {75000, 0}, 75000, -75000, 0),
+                           {fin::link(fin::CK::score, 2, 2, 0, 0, 10000000, fin::fraction(1, 4),
+                                      10000000, false)});
+            c.r.now = {0, 1500};
+            (void)fin::accepted(payment.refund(payment.command(), proposal));
+            QVERIFY(c.follows(3825000, 40 * point));
+            shows(c, {{45 * point, 60 * point},
+                      40 * point,
+                      {1, 5 * point, 20 * point, 0, 15 * point},
+                      {1000}});
+        });
+    }
 };
 QTEST_GUILESS_MAIN(RefundTests)
 #include "refund_tests.moc"

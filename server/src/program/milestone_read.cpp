@@ -276,6 +276,10 @@ Reply observe(SqliteReader &reader, const ServerFileConfiguration *file, const S
     return failure;
 }
 
+Reply details(SqliteReader &reader, const ServerFileConfiguration *file) {
+    return observe(reader, file, Stored{});
+}
+
 Access authorize(bool current, const SessionLookupRequest &lookup, CurrentSessionSource &sessions,
                  CurrentSessionClock &clock, const Permission &permission) {
     if (!current)

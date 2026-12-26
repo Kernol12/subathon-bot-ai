@@ -199,6 +199,68 @@ void olderEvent(Credit &c, qint64 score) {
     c.reopen();
     noHistory(c);
 }
+// #1793. One live credit at a server time of its own.
+void creditAt(Credit &c, Cheer &lane, qint64 utc, int id = 1, int bits = 251) {
+    lane.ready(id, bits);
+    c.r.now = {0, utc};
+    (void)credited(c);
+}
+const std::vector<qint64> none{0, 0, point, -1, -1}, two{2, 0, 1500000, 500000, 2000000},
+    all{3, 0, -1, -1, -1};
+// Two milestones at 1100 and one point more at 1200.
+void twoCredits(Credit &c, Cheer &lane) {
+    c.enter();
+    creditAt(c, lane, 1100, 1, 250);
+    creditAt(c, lane, 1200, 2);
+}
+void refused(Credit &c) {
+    const auto reply = details(c);
+    QCOMPARE(reply.body, std::string(R"({"code":"unavailable","correlation_id":null})"));
+    QCOMPARE(reply.status, 503);
+}
+// `change` damages the state that the first of three credits left. Only details needs it.
+void damaged(const QString &change) {
+    row([&] {
+        Credit c(preview::goals());
+        Cheer lane(c, true);
+        twoCredits(c, lane);
+        creditAt(c, lane, 1300, 3);
+        const auto old = [&] {
+            SqliteReader reader;
+            require(reader.open(c.r.db) == StorageError::none, "progress reader");
+            return milestone::observe(reader, &c.file, milestone::Stored{}).body;
+        };
+        const QString state =
+            " WHERE token=CAST('rule-chain.state:" + unitOperation(1, 1) + "' AS BLOB)";
+        const QString facts =
+            "SELECT format_ref,document,main_remaining_ms FROM subathon_app_states" + state;
+        const auto body = old();
+        const auto before = c.r.inspect(facts);
+        sql::corrupt(c.r.db, {"UPDATE subathon_app_states SET " + change + state});
+        const auto after = c.r.inspect(facts);
+        QVERIFY(before.size() == 1 && after.size() == 1 && before != after);
+        QVERIFY(body.starts_with(R"({"completed_count":"3",)") && old() == body);
+        refused(c);
+    });
+}
+// Sixty-four credits of one point, a millisecond apart.
+void oneByOne(const QByteArray &file, const QString &name) {
+    row([&] {
+        require(std::holds_alternative<ServerFileConfiguration>(decode_server_file(file)),
+                "the server decodes this file");
+        Credit c(file, true, {136, 4096, 65536, 33554432, 8192, 33554432});
+        Cheer lane(c, true);
+        c.enter();
+        std::vector<qint64> times;
+        for (int i = 1; i <= 64; ++i) {
+            creditAt(c, lane, 1000 + i, i);
+            times.push_back(1000 + i);
+        }
+        QCOMPARE(c.r.count("subathon_milestone_prefix_members"), 2080);
+        const auto reply = shows(c, {sixtyFour(), 64 * point, {64, 0, -1, -1, -1}, times, name});
+        QVERIFY(reply.body.size() <= 62373);
+    });
+}
 } // namespace
 class ProgressTests final : public QObject {
     Q_OBJECT
@@ -611,6 +673,107 @@ class ProgressTests final : public QObject {
             c.enter();
             QVERIFY(c.turn(Outcome::idle));
         });
+    }
+    // #1793: the details read, http-api-milestone-progress-v1 section 2.1.
+    void J1_before_a_credit() {
+        row([] {
+            Credit c(preview::goals());
+            shows(c, {three, 0, none, {}});
+        });
+    }
+    void J2_held() {
+        row([] {
+            Credit c(preview::goals());
+            Cheer lane(c, true);
+            preview::Review review(c);
+            review.held(lane);
+            shows(c, {three, 0, none, {}});
+        });
+    }
+    void J3_live() {
+        row([] {
+            Credit c(preview::goals());
+            Cheer lane(c, true);
+            c.enter();
+            creditAt(c, lane, 1100, 1, 250);
+            shows(c, {three, 2500000, two, {1100, 1100}});
+        });
+    }
+    void J4_accepted_later() {
+        row([] {
+            Credit c(preview::goals());
+            Cheer lane(c, true);
+            preview::Review review(c);
+            review.held(lane);
+            c.r.now = {0, 2000};
+            preview::capped(review, 2000, preview::firstTwo);
+            const reviewed_credit::DecisionRequest request{review.q.account,
+                                                           review.q.subject,
+                                                           review.q.intent,
+                                                           review.q.previous.value(),
+                                                           "w1",
+                                                           "d1",
+                                                           "approved"};
+            const auto reply = c.rules->decide_review(
+                request, StartRig::lookup(request.account.principal_ref.front()), &review);
+            QVERIFY(reply.status == reviewed_credit::DecisionStatus::applied);
+            shows(c, {three, 2500000, two, {2000, 2000}});
+        });
+    }
+    void J5_three_credits_and_restart() {
+        row([] {
+            Credit c(preview::goals());
+            {
+                Cheer lane(c, true);
+                twoCredits(c, lane);
+                shows(c, {three, 3500000, {2, 0, 500000, 1500000, 2000000}, {1100, 1100}});
+                creditAt(c, lane, 1300, 3);
+                shows(c, {three, 4500000, all, {1100, 1100, 1300}});
+            }
+            c.reopen();
+            shows(c, {three, 4500000, all, {1100, 1100, 1300}});
+        });
+    }
+    void J7_older_event() {
+        row([] {
+            Credit c(fileFor(80000, false, "5000", true), false);
+            olderEvent(c, 1500 * point);
+            shows(c, {{1000 * point, 2000 * point},
+                      1500 * point,
+                      {1, 0, 500 * point, 500 * point, 1000 * point},
+                      {}});
+        });
+    }
+    void J8_lost_member() {
+        row([] {
+            Credit c(preview::goals());
+            Cheer lane(c, true);
+            c.enter();
+            creditAt(c, lane, 1100, 1, 250);
+            sql::corrupt(c.r.db, {"DELETE FROM subathon_milestone_prefix_members WHERE ordinal=2"});
+            QCOMPARE(c.r.count("subathon_milestone_prefix_members"), 1);
+            refused(c);
+        });
+    }
+    void J9_short_state() { damaged("document=substr(document,1,length(document)-1)"); }
+    void J10_long_state() { damaged("document=zeroblob(43009)"); }
+    void J11_other_format() { damaged("format_ref=CAST('other' AS BLOB)"); }
+    void J12_other_timer() { damaged("main_remaining_ms=main_remaining_ms+1"); }
+    void J13_sixty_four_times() { oneByOne(preview::goals(64), {}); }
+    void J14_longest_names() {
+        const QString name(160, '"');
+        auto file = QJsonDocument::fromJson(preview::goals(64)).object();
+        auto track = file["milestones"].toObject();
+        QJsonArray targets;
+        for (const auto &value : track["targets"].toArray()) {
+            auto target = value.toObject();
+            target["name"] = name;
+            targets.append(target);
+        }
+        track["targets"] = targets;
+        file["milestones"] = track;
+        file["revision"] = 3;
+        oneByOne(QJsonDocument(file).toJson(), name);
     }
     void MR14_resent() {
         row([] {

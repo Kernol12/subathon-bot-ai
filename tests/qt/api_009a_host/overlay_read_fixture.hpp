@@ -16,6 +16,7 @@ using pg::testing::overlay_probe;
 constexpr auto timer = "/api/v1/overlay/timer"sv;
 constexpr auto progress = "/api/v1/overlay/progress"sv;
 constexpr std::array paths{timer, progress};
+constexpr auto label = "/api/v1/overlay/progress-label"sv; // #1793
 constexpr auto l03 = R"({"lifecycle":"active","phase":"main","main_ms":"3595000",)"
                      R"("grace_ms":"120000","awaiting_confirmation":false,"pause_reasons":[],)"
                      R"("observed_utc_ms":"6000"})"sv;
@@ -64,8 +65,8 @@ struct Reads : AssemblyRig {
 
     // M02 and M13 use the package example's track. Keep the production Start
     // and change only the score fixture after its acknowledged commit.
-    void exampleTrack() {
-        config = configuration();
+    void exampleTrack(const QByteArray &bytes = configuration()) {
+        config = bytes;
         writeOnce(file, config);
         auto d = deployment(true);
         auto limits = d.host.writer_limits;
@@ -93,15 +94,27 @@ struct Reads : AssemblyRig {
 
     // Queue the real #484 replacement without pumping events. In E06 this places
     // it just ahead of the check. In E07 it follows the read and precedes recheck.
-    void replaceTimer() {
+    void replaceTimer() { replace(ov::Projection::timer); }
+    void replace(ov::Projection projection) {
         issuer = std::make_unique<ov::Grants>(
             "I",
             [this](auto work, auto done) {
                 return program->enqueue(std::move(work), std::move(done));
             },
             ov::Sources{[](SqliteWorkContext &) { return std::optional<std::int64_t>{1000}; }});
-        issuer->issue(ov::Projection::timer,
-                      [this](std::string_view value) { replacement = value; });
+        issuer->issue(projection, [this](std::string_view value) { replacement = value; });
+    }
+
+    // The example event as an older version left it: this score and no milestone history.
+    void older(qint64 score) {
+        exec("UPDATE subathon_app_balances SET units=" + QString::number(score) +
+             " WHERE target_ref=X'74'");
+        for (const auto *table : {"prefix_heads", "prefix_revisions", "definition_heads",
+                                  "definition_targets", "definition_versions"})
+            exec(QString("DELETE FROM subathon_milestone_") + table);
+    }
+    QByteArray details() {
+        return bytes_of(exchange(request("GET", "/api/v1/milestones/details", auth())));
     }
 
     std::string read(std::string_view path, std::string_view extra = {}) {

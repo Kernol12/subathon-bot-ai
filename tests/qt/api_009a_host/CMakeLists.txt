@@ -353,7 +353,7 @@ if(SUBATHON_BUILD_API_1729_HOST_TESTS)
     foreach(row Y01 Y02 Y03 Y04 Y05 Y06 Y07 Y08 Y09 Y10 Y11 Y12 Y13 Y14
             Z01 Z02 Z03 Z04 Z05 Z06 Z07 Z08 Z09 Z10 Z11 Z12 Z13 Z14 Z15 Z16 Z17 Z18 Z19
             RD01 RD02 RD03 RD04 RD05 RD06 RD07 RD08 RD09 RD10 RD11 RD12 RD13 RD14 RD15 RD16 RD17 RD18
-            RS01 RS02 RS03 RS04 RS05 RS06 RS07 RS08 RS09 RS10 RS11 RS12 RS13 RS14 RS15 RS16)
+            RS01 RS02 RS03 RS04 RS05 RS06 RS07 RS08 RS09 RS10 RS11 RS12 RS13 RS14 RS15 RS16 S1)
         add_test(NAME api-1729-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1729-host.${row} PROPERTIES
             LABELS "api-1729-host;acceptance;qt;server;loopback" TIMEOUT 240
@@ -390,6 +390,7 @@ endif()
 if(SUBATHON_BUILD_API_1331_HOST_TESTS)
     set(milestone_rows CAP_negotiation M02_assembled_paused M06_missing M07_bearer_origin M07_cookie_marker
         Browser_shipped_refusal_until_1455_1339 M08_revoke_track M11_G3_first_start
+        A1_details_capability A2_details_missing A3_details_revoked_track A4_details_first_start
         M16_query_shipped_refusal_until_1455_1339 M16_body M16_type M16_conditional
         M17_post_shipped_refusal_until_1455_1339)
     set(milestone_read_rows M01_before M02_between M03_complete M04_deficit M05_empty
@@ -480,7 +481,7 @@ if(SUBATHON_BUILD_API_982_HOST_TESTS)
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
     foreach(row E02 E03 E04 E05 E06 E07 E08 E09 E10 E11 E12 E13 E14 E15 E16 E17
-            E18 E19 E20 E21 E22 E23 E24)
+            E18 E19 E20 E21 E22 E23 E24 O1 O2 O3 O4 O5 O6 O7 O8 O9)
         add_test(NAME api-982-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-982-host.${row} PROPERTIES
             LABELS "api-982-host;acceptance;qt;server;loopback" TIMEOUT 240

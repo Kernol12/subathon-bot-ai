@@ -1094,7 +1094,7 @@ jobs:
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
           ctest --preset sqlite-reference-capture-debug -L '^api-009a-3$' --output-on-failure --no-tests=error
       - name: Run API-009a-4 intake and rule credit acceptance (#1469)
-        # 394 rows in seven Qt suites.
+        # 445 rows in seven Qt suites.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-4$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 7 || { echo "Expected exactly 7 API-009a-4 suites, found $count"; exit 1; }
@@ -1177,8 +1177,8 @@ jobs:
           import re
           import xml.etree.ElementTree as ET
 
-          # #1417: the suite exactly once, each row (F01-F15, M01-M03) plus both Qt hooks.
-          expected = {"config-1417.suite": "20"}
+          # #1417: the suite exactly once, each row (F01-F15, M01-M03, #1793 C01-C22) plus both Qt hooks.
+          expected = {"config-1417.suite": "42"}
           cases = ET.parse("build/sqlite-reference-capture-debug/config-1417-results.xml").getroot().findall("testcase")
           names = [case.get("name") for case in cases]
           if sorted(names) != sorted(expected):
@@ -2904,7 +2904,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1331-host$' "$@"
           }
           count="$(run_milestone_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 35 || { echo "Expected exactly 35 milestone progress Host tests, found $count"; exit 1; }
+          test "$count" = 39 || { echo "Expected exactly 39 milestone progress Host tests, found $count"; exit 1; }
           run_milestone_ctest --no-tests=error --output-on-failure
       - name: Run overlay credential reads (#982)
         if: github.event_name != 'pull_request'
@@ -2916,7 +2916,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-982-host$' "$@"
           }
           count="$(run_overlay_reads -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 23 || { echo "Expected 23 overlay read tests, found $count"; exit 1; }
+          test "$count" = 32 || { echo "Expected 32 overlay read tests, found $count"; exit 1; }
           run_overlay_reads --no-tests=error --output-on-failure
       - name: Run owner overlay links (#1649)
         if: github.event_name != 'pull_request'
@@ -2962,7 +2962,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1729-host$' "$@"
           }
           count="$(run_setup_rules -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 67 || { echo "Expected 67 setup rules tests, found $count"; exit 1; }
+          test "$count" = 68 || { echo "Expected 68 setup rules tests, found $count"; exit 1; }
           run_setup_rules --no-tests=error --output-on-failure
       - name: Run owner setup trial (#1527)
         if: github.event_name != 'pull_request'

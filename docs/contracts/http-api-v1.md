@@ -1,7 +1,8 @@
-# HTTP API — v1, revision 25
+# HTTP API — v1, revision 26
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
-Revision 24 (#1760) adds the trial of one rule change in §8. Revision 25 (#1761) adds its save there.
+Revision 25 (#1761) adds the save of one rule change in §8. Revision 26 (#1793) adds the milestone
+details read and the overlay progress label there.
 See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
@@ -225,6 +226,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.contribution-review.v1` | Contribution review, [http-api-contribution-review-v1](http-api-contribution-review-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.setup-time.v1` | Setup time, [http-api-setup-time-v1](http-api-setup-time-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.setup-rules.v1` | Setup rules, [http-api-setup-rules-v1](http-api-setup-rules-v1.md) | Registered, advertised only with the verified edge when enabled |
+| `api.milestone-details.v1` | Milestone details read, [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) §2.1 | Registered, advertised only with the verified edge when enabled |
 
 Supported combinations:
 
@@ -293,7 +295,7 @@ and imports §§1–6 unchanged.
 | Twitch authorization flows | §10, §14 | [#977](https://github.com/Kernol12/subathon-bot-ai/issues/977), [#1573](https://github.com/Kernol12/subathon-bot-ai/issues/1573), [#1657](https://github.com/Kernol12/subathon-bot-ai/issues/1657), [http-api-twitch-setup-v1](http-api-twitch-setup-v1.md) | [Twitch authorization](twitch-authorization-state-v1.md); partly: a callback route, the bot account and disconnecting remain open | mvp |
 | Twitch and StreamElements status | §10, §14 | [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), [http-api-provider-status-v1](http-api-provider-status-v1.md) | [Setup access](http-api-setup-status-v1.md). Twitch credential entry and linking are in [Twitch setup](http-api-twitch-setup-v1.md). Token entry is in [StreamElements setup](http-api-streamelements-setup-v1.md) ([#1652](https://github.com/Kernol12/subathon-bot-ai/issues/1652)). Removal and recovery reset over HTTP remain open | mvp |
 | Other five integrations' setup, credentials, health | §10, §14 | [#979](https://github.com/Kernol12/subathon-bot-ai/issues/979) | None merged | after-mvp |
-| Milestone progress read | §8, §10 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980), [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | [milestone-progression-api](milestone-progression-api-v1.md); the server file (#1305) | mvp |
+| Milestone progress and details reads | §8, §10 | [#980](https://github.com/Kernol12/subathon-bot-ai/issues/980), [#1793](https://github.com/Kernol12/subathon-bot-ai/issues/1793), [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) | [milestone-progression-api](milestone-progression-api-v1.md); the server file (#1305) | mvp |
 | Review, reversals, rules, modifiers, milestone editing | §3, §5–§8 | [#1330](https://github.com/Kernol12/subathon-bot-ai/issues/1330), [http-api-contribution-review-v1](http-api-contribution-review-v1.md) | [contribution-review-writer](contribution-review-writer-v1.md), [milestone-progression-api](milestone-progression-api-v1.md), [rule-chain-state](rule-chain-state-v1.md); partly: list, preview, Accept, Reject and Resume of one held Twitch contribution are done, the rest is [#1598](https://github.com/Kernol12/subathon-bot-ai/issues/1598) and several at once [#1677](https://github.com/Kernol12/subathon-bot-ai/issues/1677); the integrated path depends on open #294 | after-mvp |
 | Timer lifecycle and configuration | §4 | [#988](https://github.com/Kernol12/subathon-bot-ai/issues/988), [http-api-timer-lifecycle-v1](http-api-timer-lifecycle-v1.md) | [timer-lifecycle](timer-lifecycle-v1.md), [pause-policy](pause-policy-v1.md), [time-debt](time-debt-v1.md); partly: the recovery-review decision route is not part of the MVP (cut under decision 988.1 D2, to #988's follow-up) | mvp |
 | Operations: backups, key rotation, diagnostics, updates, job queues | §16 | [#989](https://github.com/Kernol12/subathon-bot-ai/issues/989) | None merged | after-mvp |
@@ -303,7 +305,7 @@ and imports §§1–6 unchanged.
 | Setup rules | §6, §16 | [#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), [#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730), [#1760](https://github.com/Kernol12/subathon-bot-ai/issues/1760), [#1761](https://github.com/Kernol12/subathon-bot-ai/issues/1761), [http-api-setup-rules-v1](http-api-setup-rules-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305), rule simulator | after-mvp |
 | Stored setup draft and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | after-mvp |
 | Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | after-mvp |
-| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md), [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), [overlay links](http-api-overlay-links-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer and progress. Published scenes and assets remain open under the scene schemas below and [scene-document](scene-document-v1.md) | mvp |
+| Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md), [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), [overlay links](http-api-overlay-links-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer, progress and the progress label (#1793). Published scenes and assets remain open under the scene schemas below and [scene-document](scene-document-v1.md) | mvp |
 | Scene drafts, assets, publishing | §11 | [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) | Scene schemas below; [scene-assets-packages](scene-assets-packages-v1.md) | after-mvp |
 | Viewer pages, links, statistics, exports | §13 | [#984](https://github.com/Kernol12/subathon-bot-ai/issues/984) | None merged | after-mvp |
 | Chat commands and delivery review | §10 | [#985](https://github.com/Kernol12/subathon-bot-ai/issues/985) | None merged | after-mvp |

@@ -28,6 +28,8 @@ std::optional<core::MilestoneProgressionData> progression(const ServerFileConfig
                                                           const Source &, bool preview = false);
 Reply project(const ServerFileConfiguration *, const ApplicationStateSnapshot &, const Source &);
 Reply observe(SqliteReader &, const ServerFileConfiguration *, const Source &);
+// #1793: the store's own history with the name and the time of each milestone (contract §2.1).
+Reply details(SqliteReader &, const ServerFileConfiguration *);
 
 enum class Access { unavailable, permit, unauthorized, denied };
 using Permission = std::function<Access(const ResolvedAccountSession &)>;

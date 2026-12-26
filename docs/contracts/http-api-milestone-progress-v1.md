@@ -1,4 +1,4 @@
-# HTTP API — milestone progress read v1, revision 3
+# HTTP API — milestone progress read v1, revision 4
 
 CONTRACT-006g ([#980](https://github.com/Kernol12/subathon-bot-ai/issues/980)), class
 normal, narrowed under advisor decision board.139 and the #1303 line l.53; design
@@ -31,11 +31,14 @@ implements this contract: the route, rows M01–M19 and gates G1–G3.
 | Method and exact external path | Access and result |
 | --- | --- |
 | GET `/api/v1/milestones/progress` | Protected: `DesktopAccountSession` or `BrowserAccountSession` (http-api-v1 §4.1). Returns the committed progress of the installation's one milestone track |
+| GET `/api/v1/milestones/details` | Protected in the same way (#1793). Returns the same progress with the name of each milestone and the time it was reached (§2.1) |
 
 - Capability `api.milestone-progress.v1`, registered in http-api-v1 §6. A server
   advertises it only after this family's implementation is accepted and while it
   is enabled. Disabled after negotiation: 503/unavailable after authorization
   (reference l.153–154).
+- The details route has its own capability `api.milestone-details.v1`, optional for a
+  client, under the same rules. Everything else in this document applies to both routes.
 - Permission: ordinary operation `milestone.progress.read`. Resource slot `track`
   binds the server file's `milestones.track_ref`; no quantity slots; no client
   actor or resource. Missing or unknown authority denies (reference l.190).
@@ -46,7 +49,8 @@ implements this contract: the route, rows M01–M19 and gates G1–G3.
   or exactly `application/json` or `*/*`. Other methods: 405/invalid_primitive
   with `Allow: GET`. HEAD and OPTIONS are not handlers.
 - Viewer and overlay link credentials are not account credentials
-  (http-api-v1 l.158–159). #982 may reuse `MilestoneProgress` under its own route.
+  (http-api-v1 l.158–159). [Overlay reads](http-api-overlay-reads-v1.md) reuses
+  `MilestoneProgress` under its own routes.
 
 ## 2. Response body
 
@@ -71,12 +75,31 @@ MilestoneEntry is closed: `milestone_ref` (MilestoneReference) and
   them and the track state from `completed_count` and the array length.
   Earned/span is exact; the client renders the percentage, 0 when earned is 0
   (spec l.294). No reduced fraction, display text, percentage, milestone name or
-  description is sent: no merged source holds names.
+  description is sent in this body. Names and times are only in §2.1.
 - The schema cannot express ascending targets, k′ ≤ length or the projection
   identities. They are producer invariants (milestone-progression-api §3). No
   missing value becomes 0, and no list is truncated.
 - The largest body is 37797 bytes: 64 entries, every reference 256 bytes, every
   integer at its longest spelling. It fits the reference §4 success body of 65536.
+
+### 2.1 Details body
+
+`MilestoneDetails` is `MilestoneProgress` with the same members and meaning, except that
+each entry of `milestones` is a closed MilestoneDetailEntry with two more required members:
+
+| Member | Profile | Meaning |
+| --- | --- | --- |
+| `name` | Text of 1..160 UTF-8 bytes, or null | The exact `milestones.targets[].name` of the server file (revision 3), null for a milestone without a name. No generated text, trimming or escaping beyond JSON. A client shows it as plain text |
+| `reached_utc_ms` | Signed64 or null | When the milestone was reached, in UTC milliseconds. `0` is the epoch, not a missing time |
+
+- The time is the server's own clock observation inside the operation that carried the
+  score over the target. Every milestone which that operation crossed has the same time.
+  For a held contribution it is the time of the Accept, not of its arrival.
+- It is null only when the milestone is not reached, or when the prefix is derived because
+  the store has no milestone history (§5, G2). `completed_count` alone says whether a
+  milestone is reached. A missing time is never replaced by another one.
+- The largest details body is 62373 bytes: 37797, and for each of 64 entries at most 384
+  bytes for the name (320 when every byte is escaped), the time and the syntax.
 
 ## 3. Order and committed observation
 
@@ -100,6 +123,12 @@ l.193–205). Readiness gates of the owning recovery apply unchanged.
    a nonzero `newly_completed_count` is 503: a proposal is never published as a
    committed completion.
 
+The details route does the same in the same one read. It also takes, for every member of a
+stored prefix, the state that the crossing operation committed. That state must be complete,
+belong to that operation, R and this track, and agree with the stored score. A missing,
+damaged, oversized or contradictory one is 503, never a null time or a partial list. A time
+that somebody changed plausibly in the database by hand cannot be detected.
+
 Every 503 here is `UnavailableFailure` with code `unavailable` and no private
 cause. The read does not depend on the timer lifecycle or the pause state.
 
@@ -112,7 +141,7 @@ cause. The read does not depend on the timer lifecycle or the pause state.
 | Origin or CSRF refusal; permission deny or `facts_unavailable` | 403/not_authorized, `AccountForbidden` |
 | Other permission errors, ingress or supplier unavailable, changed policy revision | 503/unavailable |
 | Capability not enabled; any §3 step | 503/unavailable |
-| Coherent observation and bounded output complete | 200, `MilestoneProgress` |
+| Coherent observation and bounded output complete | 200, `MilestoneProgress` or, on the details route, `MilestoneDetails` |
 
 `conflict`, `outcome_unknown` and `incompatible_version` are not responses of this
 route. No successful partial body exists; after publication begins, failure closes.
@@ -176,8 +205,15 @@ micro-points. `example-token` stands for a well-formed account token.
 | M17 | POST to the path | 405/invalid_primitive, `Allow: GET` |
 | M18 | `Accept: text/html` | 406/invalid_primitive |
 | M19 | Ingress-policy revision changed while queued; supplier unavailable | 503/unavailable, never a fabricated 401 |
+| M20 | Details, no credit yet, or reached only by a contribution that is still held | 200; count `0`, every `reached_utc_ms` null |
+| M21 | Details, one operation at 1100 crosses the first two of three targets | 200; times `1100`, `1100`, null. A later refund or restart changes neither time |
+| M22 | Details, held at 1000 and accepted at 2000 | 200; time `2000` |
+| M23 | Details, prefix derived without a milestone history | 200; reached by `completed_count`, times null |
+| M24 | Details, a needed state is damaged, too large or does not match | 503/unavailable, while the progress route still answers |
+| M25 | Details, server file of revision 1 or 2, or without names | 200; every `name` null |
 
-M01–M05 are the package examples `milestone-progress-*.json`. Schema-only cases:
+M01–M05 are the package examples `milestone-progress-*.json`, and
+`milestone-details.json` is the example of §2.1. Schema-only cases:
 reference `00` and 256 bytes valid, 257 bytes, uppercase, odd or empty invalid;
 count `64` valid, `65` and `01` invalid; 65 entries invalid; span `0` invalid;
 Unsigned64 `18446744073709551615` valid, `18446744073709551616` invalid; Signed64

@@ -6,6 +6,7 @@
 // implementation. Revision-2 bytes are single-occurrence edits of the #1305 fixture F; their
 // digests are `sha256sum` of the edited bytes. F14 runs on the SESSION-018 store. The M rows
 // read the catalog source, the header and the decoder source through compile definitions.
+// Revision 3 (#1793): rows C01-C22 of the milestone name, from the header and 1793.1.
 #include "../config_1305/fixture.hpp"
 #include "../session_018/fixture.hpp"
 
@@ -22,6 +23,9 @@ using Refusal = ServerFileRefusal;
 // sha256sum of F2 (F with "revision": 2) and of F2 with channel_id "synthetic-room".
 constexpr auto f2_digest = "af513cc238eba591fa4c8d3de6097bbb92e7f2ff9eeb5f11a65db86b28a43b2d";
 constexpr auto f2_room_digest = "2c6d93a330cbc8dabe26ca04a4114f8b39eeee2aff60b7b056c711905f45e563";
+// sha256sum of F with "revision": 3, channel_id "synthetic-room" and the callback `url`.
+constexpr auto f3_digest = "29b5536ef536fc5c020465993aee5df9522218cfe66bb268a23bc8de17a11e9a";
+const std::string name_path = "milestones.targets[0].name";
 const std::string channel_path = "providers.streamelements.channel_id";
 const std::string callback_path = "providers.twitch.installation_callback_url";
 const std::string reason = "configuration.changed-after-start";
@@ -53,6 +57,31 @@ expect_resolved(const ServerFileResolution &result, const char *label,
     const auto *file = std::get_if<ServerFileConfiguration>(&result);
     require(file != nullptr, QString(label) + ": resolves, got " + refusal_text(result), at);
     return *file;
+}
+
+// #1793. `bytes` keep their text and both references.
+ServerFileConfiguration kept(const QByteArray &bytes, const std::string &r) {
+    const auto result = decode(bytes);
+    const auto &file = expect_resolved(result, "Kept file");
+    require(file.file_document == bytes && file.configuration_ref == r &&
+                file.file_ref == r + "/file",
+            "Exact bytes, R and R2");
+    return file;
+}
+QByteArray f3() { return edit(f(), R"("revision": 1)", R"("revision": 3)"); }
+// `bytes` with a name, given as JSON, for the first milestone.
+QByteArray named(const QByteArray &bytes, const QByteArray &json) {
+    return edit(bytes, R"("target_points": "100")", R"("target_points": "100", "name": )" + json);
+}
+void goodName(const QByteArray &text) {
+    row([&] {
+        const auto bytes = named(f3(), quoted(text));
+        const auto result = decode(bytes);
+        require(expect_resolved(result, "Name").file_document == bytes, "The name's exact bytes");
+    });
+}
+void badName(const QByteArray &json) {
+    row([&] { expect_unresolved(decode(named(f3(), json)), Refusal::invalid_value, name_path); });
 }
 
 QByteArray read_text(const char *path) {
@@ -219,15 +248,62 @@ class Config1417RevisionTests final : public QObject {
         });
     }
 
-    // F12: revision 3 is unsupported; 2.0 is not an integer.
+    // F12: revision 4 is unsupported; 2.0 is not an integer.
     void f12OtherRevisions() {
         row([] {
-            expect_unresolved(decode(edit(f(), R"("revision": 1)", R"("revision": 3)")),
+            expect_unresolved(decode(edit(f(), R"("revision": 1)", R"("revision": 4)")),
                               Refusal::unsupported_value, "revision");
             expect_unresolved(decode(edit(f(), R"("revision": 1)", R"("revision": 2.0)")),
                               Refusal::invalid_value, "revision");
         });
     }
+
+    // #1793, C01-C22: the optional milestone name of revision 3.
+    void c01RevisionOneKept() {
+        row([] { kept(f(), ref_of(f_digest)); });
+    }
+    void c02RevisionTwoKept() {
+        row([] { kept(f2(), std::string("server-file/2/") + f2_digest); });
+    }
+    void c03RevisionOneNameIsUnknown() {
+        row([] {
+            expect_unresolved(decode(named(f(), R"("x")")), Refusal::unknown_key, name_path);
+        });
+    }
+    void c04RevisionTwoNameIsUnknown() {
+        row([] {
+            expect_unresolved(decode(named(f2(), R"("x")")), Refusal::unknown_key, name_path);
+        });
+    }
+    void c05RevisionThreeWithoutNames() {
+        row([] {
+            const auto &file = kept(
+                with_providers(with_se(f3(), R"("channel_id": "synthetic-room")"),
+                               R"("twitch": { "installation_callback_url": )" + quoted(url) + " }"),
+                std::string("server-file/3/") + f3_digest);
+            require(file.streamelements_channel_id == "synthetic-room" &&
+                        file.twitch_installation_callback_url == url.toStdString(),
+                    "C05: both provider options");
+        });
+    }
+    void c06NameOfOneByte() { goodName("x"); }
+    void c07NameOf160Bytes() { goodName(QByteArray("\xF0\x9F\x98\x80").repeated(40)); }
+    // U+FEFF, outer spaces, a decomposed letter and markup.
+    void c08NameKeptExactly() { goodName("\xEF\xBB\xBF  e\xCC\x81 <b>&  "); }
+    void c09NameEmpty() { badName(R"("")"); }
+    void c10NameOf161Bytes() { badName(quoted(QByteArray("\xF0\x9F\x98\x80").repeated(40) + "x")); }
+    void c11NameNul() { badName(R"("a\u0000b")"); }
+    void c12NameLineFeed() { badName(R"("a\nb")"); }
+    void c13NameLastC0() { badName(R"("a\u001fb")"); }
+    void c14NameDelete() { badName(R"("a\u007fb")"); }
+    void c15NameFirstC1() { badName(R"("a\u0080b")"); }
+    void c16NameLastC1() { badName(R"("a\u009fb")"); }
+    void c17NameLineSeparator() { badName(R"("a\u2028b")"); }
+    void c18NameParagraphSeparator() { badName(R"("a\u2029b")"); }
+    void c19NameOnlySpaces() { badName(R"("   ")"); }
+    void c20NameOnlyOtherSpaces() { badName(R"("\u00a0\u3000")"); }
+    void c21NameNull() { badName("null"); }
+    void c22NameNumber() { badName("42"); }
 
     // F13: step 5 (unknown_key) comes before step 7 (the empty channel).
     void f13UnknownKeyBeforeInvalidChannel() {

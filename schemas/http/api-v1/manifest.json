@@ -353,6 +353,16 @@
       "schema_pointer": "/components/schemas/MilestoneProgress"
     },
     {
+      "path": "examples/milestone-details.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/MilestoneDetails"
+    },
+    {
+      "path": "examples/overlay-progress-label.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/OverlayProgressLabel"
+    },
+    {
       "path": "examples/timer-lifecycle-state-ready.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/TimerLifecycleState"

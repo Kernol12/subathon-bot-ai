@@ -35,6 +35,50 @@ inline QByteArray configuration(int count = 2) {
     return QJsonDocument(root).toJson();
 }
 
+// #1793. `bytes` as revision 3 with these names for the targets of so many points.
+inline QByteArray named(QByteArray bytes,
+                        const std::vector<std::pair<QByteArray, QString>> &targets) {
+    const auto edit = [&](const QByteArray &from, const QByteArray &to) {
+        require(bytes.count(from) == 1, "one place to change");
+        bytes.replace(from, to);
+    };
+    edit("\"revision\": 2", "\"revision\": 3");
+    for (const auto &[points, name] : targets) {
+        const auto target = "\"target_points\": \"" + points + '"';
+        edit(target, target + ", \"name\": \"" + name.toUtf8() + '"');
+    }
+    return bytes;
+}
+inline bool decodes(const QByteArray &bytes) {
+    return std::holds_alternative<ServerFileConfiguration>(decode_server_file(bytes));
+}
+// The two bodies of #1793 for a progress body: these names, "" for null, and no times.
+inline std::string detailsOf(const QJsonDocument &progress, const QStringList &names) {
+    auto body = progress.object();
+    QJsonArray targets;
+    for (const auto &value : body["milestones"].toArray()) {
+        auto target = value.toObject();
+        const auto name = names.value(targets.size());
+        target["name"] = name.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(name);
+        target["reached_utc_ms"] = QJsonValue::Null;
+        targets.append(target);
+    }
+    body["milestones"] = targets;
+    return QJsonDocument(body).toJson(QJsonDocument::Compact).toStdString();
+}
+inline std::string labelOf(const QJsonDocument &progress, const QString &next) {
+    auto body = progress.object();
+    body["next_name"] = next.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(next);
+    return QJsonDocument(body).toJson(QJsonDocument::Compact).toStdString();
+}
+// The example before the first milestone, right after the Start.
+inline QJsonDocument started() {
+    auto zero = example("before-first").object();
+    zero["score_micro_points"] = "0";
+    zero["remaining_micro_points"] = "1000000000";
+    return QJsonDocument(zero);
+}
+
 inline ServerFileConfiguration settings(int count = 2) {
     auto resolution = decode_server_file(configuration(count));
     require(std::holds_alternative<ServerFileConfiguration>(resolution), "valid track");
