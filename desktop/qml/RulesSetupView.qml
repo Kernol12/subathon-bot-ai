@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 
 // The rules in force, only to be read: on the left five of them at a time, beside them all about
 // the selected one. Without rules it says why. Names and descriptions are the owner's own text.
-// The page has a Trial of them below.
+// The page has a Trial of them below, also with one rule switched on or off, which saves nothing.
 Row {
     id: panel
     objectName: "rulesPanel"
@@ -76,7 +76,8 @@ Row {
     }
 
     component Figure: TimeSetupView.Fact { width: (parent.width - parent.spacing) / 2 }
-    // All the rules tried with a number of Bits, and what the server says came of it.
+    // All the rules tried with a number of Bits, and what the server says came of it. Before the
+    // Start this can be done with the selected rule switched on or off.
     component Trial: OrbitCard {
         id: card
         objectName: "rulesTrial"
@@ -89,9 +90,17 @@ Row {
         readonly property string notice: wrong ? "" : model?.trialId ?? ""
         readonly property var outcome: model?.trial ?? ({})
         readonly property bool offered: ready || !!notice
+        // The rule switched, which stays when another one is selected.
+        readonly property var draft: model?.draft ?? ({})
+        readonly property bool switched: draft.name !== undefined
         // What the rules do, line by line, then those of equal priority. Only a trial that ended
         // early can come without a selection.
         readonly property var lines: {
+            const refusal = outcome.refusal
+            if (refusal)
+                return [{text: qsTrId(refusal.nameId), bold: true},
+                        {text: (refusal.rule < 0 ? qsTrId("guided.rules") : panel.titleOf(refusal.rule))
+                               + (refusal.action ? ", " + qsTrId("rules.draft_action") + " " + refusal.action : "")}]
             if (!outcome.ties)
                 return []
             const lines = outcome.rules ? [] : [{text: qsTrId("rules.no_selection")}]
@@ -112,6 +121,8 @@ Row {
         // Also drops what could be undone.
         onEntryChanged: bits.wipe()
         onTryingChanged: panel.announced(said)
+        // Also that the change can no longer be tried.
+        onNoticeChanged: if (switched && notice) panel.announced(said)
 
         function run() {
             model.submit()
@@ -121,13 +132,51 @@ Row {
             }
         }
 
+        // Without `control`, as during the trial, the field has the focus instead.
+        function handOver(control) {
+            if (control.focus && ready && !control.enabled)
+                bits.focusInput()
+            else
+                panel.release(control)
+        }
+
         Column {
             visible: card.ready
             width: parent.width
             spacing: 14
-            TimeSetupView.Heading { text: qsTrId("guided.trial") }
-            TimeSetupView.Line { text: qsTrId("time.trial") }
-            TimeSetupView.Line { text: qsTrId("guided.excludes") }
+            TimeSetupView.Heading { text: card.switched ? qsTrId("rules.draft_title") : qsTrId("guided.trial") }
+            TimeSetupView.Line { text: card.switched ? (card.draft.index + 1) + ". " + card.draft.name : ""; font.bold: true }
+            TimeSetupView.Line { text: card.switched ? panel.stateOf(card.draft) : ""; font.weight: Font.DemiBold }
+            TimeSetupView.Line { text: card.switched ? qsTrId("rules.draft_intro") : qsTrId("time.trial") }
+            TimeSetupView.Line { text: card.switched ? "" : qsTrId("guided.excludes") }
+            // Each of the two gives way to the other; the field has the focus in between.
+            OrbitButton {
+                id: change
+                objectName: "rulesSwitch"
+                primary: false
+                visible: !!card.model?.canSwitch
+                enabled: !!card.model?.canSwitch && !card.trying
+                text: panel.rule?.enabled ? qsTrId("rules.switch_off") : qsTrId("rules.switch_on")
+                onClicked: {
+                    card.model.switchRule()
+                    panel.announced(bits)
+                }
+                onEnabledChanged: card.handOver(change)
+            }
+            OrbitButton {
+                id: discard
+                objectName: "rulesDiscard"
+                primary: false
+                visible: card.switched
+                enabled: card.switched && !card.trying
+                text: qsTrId("time.discard")
+                onClicked: {
+                    card.model.discard()
+                    if (change.enabled)
+                        change.forceActiveFocus(Qt.TabFocusReason)
+                }
+                onEnabledChanged: card.handOver(discard)
+            }
             OrbitField {
                 id: bits
                 width: Math.min(parent.width, 420)
@@ -136,7 +185,7 @@ Row {
                 problem: card.wrong ? qsTrId("guided.bad_bits") : ""
                 input.maximumLength: 2147483647
                 enabled: card.ready
-                readOnly: card.trying
+                readOnly: card.trying || !!card.draft.frozen
                 onEdited: card.model.edit(text)
                 onAccepted: card.run()
                 onEnabledChanged: card.panel.release(input)
@@ -144,21 +193,15 @@ Row {
             OrbitButton {
                 id: start
                 objectName: "rulesRun"
-                text: qsTrId("guided.run")
-                enabled: card.ready && !card.trying
+                text: card.switched ? qsTrId("rules.draft_run") : qsTrId("guided.run")
+                enabled: card.ready && !card.trying && (!card.switched || !!card.draft.ready)
                 onClicked: card.run()
-                // During the trial the field has the focus instead.
-                onEnabledChanged: {
-                    if (focus && card.ready && !enabled)
-                        bits.focusInput()
-                    else
-                        card.panel.release(start)
-                }
+                onEnabledChanged: card.handOver(start)
             }
         }
         Column {
             id: said
-            visible: !!card.notice || !!card.outcome.ties
+            visible: !!card.notice || !!card.outcome.ties || !!card.outcome.refusal
             width: parent.width
             spacing: 14
             TimeSetupView.Line { text: card.notice ? qsTrId(card.notice) : "" }

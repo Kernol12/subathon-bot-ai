@@ -289,6 +289,21 @@ class RulesSetupHttp final : public RulesSetupTransport {
         finishProtected(trial_, reply, std::move(completion));
     }
 
+    QByteArray host() const override { return origin_.authority(QUrl::FullyEncoded).toLatin1(); }
+
+    void tryDraft(const QByteArray &authorization, const QByteArray &body,
+                  Completion completion) override {
+        if (trial_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        // Qt would choose a language, and the size of this request is counted before
+        // (switchRequest).
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                         "/api/v1/setup/rules/draft",
+                         {{"Authorization", authorization}, {"Accept-Language", "*"}}, body);
+        finishProtected(trial_, reply, std::move(completion));
+    }
+
     void cancelRules() override { cancelProtected(read_); }
     void cancelTry() override { cancelProtected(trial_); }
 

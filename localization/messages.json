@@ -3765,6 +3765,26 @@
       }
     },
     {
+      "id": "rules.author_grant",
+      "description": "Why the server would not save a switched rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You may use this credit yourself, but not put it into a rule."},
+        "de": {"text": "Sie dürfen diese Gutschrift selbst verwenden, aber nicht in eine Regel aufnehmen."}
+      }
+    },
+    {
+      "id": "rules.author_use",
+      "description": "Why the server would not save a switched rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You do not have the right to this credit."},
+        "de": {"text": "Ihnen fehlt das Recht für diese Gutschrift."}
+      }
+    },
+    {
       "id": "rules.changed",
       "description": "Trial of the rules, the settings on the server changed.",
       "parameters": {},
@@ -3912,6 +3932,66 @@
       "translations": {
         "en": {"text": "Phase"},
         "de": {"text": "Phase"}
+      }
+    },
+    {
+      "id": "rules.draft_action",
+      "description": "Before the number of the action of a rule that the server refuses.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Action"},
+        "de": {"text": "Aktion"}
+      }
+    },
+    {
+      "id": "rules.draft_conflict",
+      "description": "The server refused the trial of a switched rule and does not say which of the two it is.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Settings may have changed or the timer may have started. Check the current rules."},
+        "de": {"text": "Die Einstellungen haben sich möglicherweise geändert oder der Timer wurde gestartet. Prüfen Sie die aktuellen Regeln."}
+      }
+    },
+    {
+      "id": "rules.draft_intro",
+      "description": "What the trial of a switched rule does and does not do.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server checks whether you may make this change and tries it with one test cheer. The test begins with the initial time and zero points. It does not look at the current event, milestones or other events. Nothing is saved or sent to Twitch or your chat."},
+        "de": {"text": "Der Server prüft, ob Sie diese Änderung machen dürfen, und probiert sie mit einem Test-Cheer aus. Der Test beginnt mit der Anfangszeit und null Punkten. Er berücksichtigt weder das laufende Event noch Meilensteine oder andere Ereignisse. Nichts wird gespeichert oder an Twitch oder Ihren Chat gesendet."}
+      }
+    },
+    {
+      "id": "rules.draft_run",
+      "description": "Button that asks the server to try the switched rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Try change"},
+        "de": {"text": "Änderung testen"}
+      }
+    },
+    {
+      "id": "rules.draft_stale",
+      "description": "The settings on the server are no longer those that the switched rule was begun with.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Discard this change before editing the new settings."},
+        "de": {"text": "Verwerfen Sie diese Änderung, bevor Sie die neuen Einstellungen bearbeiten."}
+      }
+    },
+    {
+      "id": "rules.draft_title",
+      "description": "Heading of the one rule that is switched on or off for a trial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unsaved change"},
+        "de": {"text": "Ungespeicherte Änderung"}
       }
     },
     {
@@ -4075,6 +4155,26 @@
       }
     },
     {
+      "id": "rules.invalid_syntax",
+      "description": "Why the server would not save a switched rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Invalid rule format."},
+        "de": {"text": "Ungültiges Regelformat."}
+      }
+    },
+    {
+      "id": "rules.invalid_value",
+      "description": "Why the server would not save a switched rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Invalid value."},
+        "de": {"text": "Ungültiger Wert."}
+      }
+    },
+    {
       "id": "rules.less",
       "description": "Comparison inside a line, after the name of what is compared and before the value.",
       "parameters": {},
@@ -4142,6 +4242,16 @@
       "translations": {
         "en": {"text": "millionths of a point"},
         "de": {"text": "Millionstel eines Punkts"}
+      }
+    },
+    {
+      "id": "rules.missing_key",
+      "description": "Why the server would not save a switched rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A required field is missing."},
+        "de": {"text": "Ein Pflichtfeld fehlt."}
       }
     },
     {
@@ -4395,6 +4505,16 @@
       }
     },
     {
+      "id": "rules.resource_limit",
+      "description": "Why the server would not save a switched rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The change exceeds a server limit."},
+        "de": {"text": "Die Änderung überschreitet eine Servergrenze."}
+      }
+    },
+    {
       "id": "rules.schedule",
       "description": "Kind of event that a rule waits for, and the name of the schedule that it compares.",
       "parameters": {},
@@ -4495,6 +4615,26 @@
       }
     },
     {
+      "id": "rules.switch_off",
+      "description": "Button on the page of the rules. Begins a trial of the selected rule switched off; nothing is saved.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Try switching off"},
+        "de": {"text": "Ausschalten testen"}
+      }
+    },
+    {
+      "id": "rules.switch_on",
+      "description": "Button on the page of the rules. Begins a trial of the selected rule switched on; nothing is saved.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Try switching on"},
+        "de": {"text": "Einschalten testen"}
+      }
+    },
+    {
       "id": "rules.text",
       "description": "Quotation marks around a text exactly as it is in the settings.",
       "parameters": {"text": "text"},
@@ -4562,6 +4702,26 @@
       "translations": {
         "en": {"text": "This app cannot display these rules."},
         "de": {"text": "Diese App kann diese Regeln nicht anzeigen."}
+      }
+    },
+    {
+      "id": "rules.unknown_key",
+      "description": "Why the server would not save a switched rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unknown field."},
+        "de": {"text": "Unbekanntes Feld."}
+      }
+    },
+    {
+      "id": "rules.unsupported_value",
+      "description": "Why the server would not save a switched rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unsupported value."},
+        "de": {"text": "Nicht unterstützter Wert."}
       }
     },
     {

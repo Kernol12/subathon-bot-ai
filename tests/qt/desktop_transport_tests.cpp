@@ -449,6 +449,74 @@ class DesktopTransportTests : public QObject {
         QCOMPARE(peer.requests.size(), 1);
     }
 
+    // #1826: a switched rule on its own route, with the largest answer and one byte more.
+    void RulesSX1_draft_data() { RulesX2_size_data(); }
+    void RulesSX1_draft() {
+        QFETCH(int, size);
+        QFETCH(int, status);
+        Peer peer;
+        QVERIFY(peer.start());
+        const auto answer = reply(200, draftReply("G off").body.leftJustified(size, ' '));
+        QCOMPARE(answer.body.size(), size);
+        peer.answers = {answer};
+        const auto http = makeRulesSetupHttp(peer.origin());
+        std::optional<TransportResult> result;
+        http->tryDraft(timerAuthorization(), draftOfG(),
+                       [&](TransportResult value) { result = value; });
+        QTRY_VERIFY_WITH_TIMEOUT(result.has_value(), 2000);
+        const auto *received = std::get_if<HttpReply>(&*result);
+        QVERIFY(received);
+        QCOMPARE(received->status, status);
+        QVERIFY(received->body == (status ? answer.body : QByteArray()));
+        QCOMPARE(peer.requests.size(), 1);
+        const auto &r = peer.requests.first();
+        QVERIFY(protectedEnvelope(r, "POST /api/v1/setup/rules/draft HTTP/1.1", peer.serverPort()));
+        QVERIFY(r.body == draftOfG());
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+    }
+
+    // The largest request that the server reads, counted where it arrives, and one byte more.
+    void RulesSX2_size() {
+        std::optional<qsizetype> size;
+        QString problem;
+        const auto send = [&](qsizetype filling) {
+            auto rule = ruleLike("737562", "Subscription or cheer");
+            rule["description"] = QString(filling, 'x');
+            Peer peer;
+            QVERIFY(peer.start());
+            peer.answers = {rulesOf("7271", {rule})};
+            const auto http = makeRulesSetupHttp(peer.origin());
+            DraftRig r;
+            r.model.bind(r.connection, r.login, *http, &r.time);
+            r.begin();
+            QVERIFY(r.timeAnswer(timeReply("G")));
+            QTRY_VERIFY_WITH_TIMEOUT(r.model.canSwitch(), 2000);
+            r.model.switchRule();
+            r.model.edit("100");
+            r.model.submit();
+            problem = r.model.trialId();
+            size.reset();
+            if (!r.model.trying())
+                return;
+            QTRY_COMPARE_WITH_TIMEOUT(peer.requests.size(), 2, 2000);
+            const auto &sent = peer.requests.last();
+            size =
+                sent.line.size() - QByteArrayView("  HTTP/1.1").size() + 12 + 2 + sent.body.size();
+            for (const auto &[name, value] : sent.fields.asKeyValueRange())
+                *size += name.size() + value.size() + 4;
+        };
+        send(2500);
+        QVERIFY(size); // each letter more is a byte more
+        const auto most = 2500 + 4096 - *size;
+        send(most);
+        QCOMPARE(size, 4096);
+        send(most + 1);
+        QCOMPARE(problem, "time.large");
+        QVERIFY(!size);
+    }
+
     // #1763 W1: the read of the program, then the save on its own port.
     void TimeW1_save() {
         Peer peer, other;

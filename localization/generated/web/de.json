@@ -2641,6 +2641,20 @@
         "text": "höchstens"
       }
     },
+    "rules.author_grant": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sie dürfen diese Gutschrift selbst verwenden, aber nicht in eine Regel aufnehmen."
+      }
+    },
+    "rules.author_use": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ihnen fehlt das Recht für diese Gutschrift."
+      }
+    },
     "rules.changed": {
       "parameters": {},
       "plural": null,
@@ -2744,6 +2758,48 @@
       "plural": null,
       "forms": {
         "text": "Phase"
+      }
+    },
+    "rules.draft_action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Aktion"
+      }
+    },
+    "rules.draft_conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Einstellungen haben sich möglicherweise geändert oder der Timer wurde gestartet. Prüfen Sie die aktuellen Regeln."
+      }
+    },
+    "rules.draft_intro": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server prüft, ob Sie diese Änderung machen dürfen, und probiert sie mit einem Test-Cheer aus. Der Test beginnt mit der Anfangszeit und null Punkten. Er berücksichtigt weder das laufende Event noch Meilensteine oder andere Ereignisse. Nichts wird gespeichert oder an Twitch oder Ihren Chat gesendet."
+      }
+    },
+    "rules.draft_run": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Änderung testen"
+      }
+    },
+    "rules.draft_stale": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verwerfen Sie diese Änderung, bevor Sie die neuen Einstellungen bearbeiten."
+      }
+    },
+    "rules.draft_title": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ungespeicherte Änderung"
       }
     },
     "rules.empty": {
@@ -2858,6 +2914,20 @@
         "text": "Falls"
       }
     },
+    "rules.invalid_syntax": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ungültiges Regelformat."
+      }
+    },
+    "rules.invalid_value": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ungültiger Wert."
+      }
+    },
     "rules.less": {
       "parameters": {},
       "plural": null,
@@ -2905,6 +2975,13 @@
       "plural": null,
       "forms": {
         "text": "Millionstel eines Punkts"
+      }
+    },
+    "rules.missing_key": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ein Pflichtfeld fehlt."
       }
     },
     "rules.modifier_activation": {
@@ -3082,6 +3159,13 @@
         "text": "Angefordert"
       }
     },
+    "rules.resource_limit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Änderung überschreitet eine Servergrenze."
+      }
+    },
     "rules.schedule": {
       "parameters": {},
       "plural": null,
@@ -3152,6 +3236,20 @@
         "text": "Gesamtsumme geändert"
       }
     },
+    "rules.switch_off": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ausschalten testen"
+      }
+    },
+    "rules.switch_on": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einschalten testen"
+      }
+    },
     "rules.text": {
       "parameters": {
         "text": "text"
@@ -3201,6 +3299,20 @@
       "plural": null,
       "forms": {
         "text": "Diese App kann diese Regeln nicht anzeigen."
+      }
+    },
+    "rules.unknown_key": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unbekanntes Feld."
+      }
+    },
+    "rules.unsupported_value": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nicht unterstützter Wert."
       }
     },
     "rules.when": {
