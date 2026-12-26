@@ -162,11 +162,11 @@ class Peer:
 class Services:
     """The four names, their present connections and the owner's commands.
 
-    generation is a number that no earlier start of this copy has used, so no ID comes twice.
+    part is random text that only this start has, so no ID comes twice.
     """
 
-    def __init__(self, generation, clock=time.monotonic, utc=lambda: datetime.now(timezone.utc)):
-        self.generation, self.clock, self.utc, self.count = generation, clock, utc, 0
+    def __init__(self, part, clock=time.monotonic, utc=lambda: datetime.now(timezone.utc)):
+        self.part, self.clock, self.utc, self.count = part, clock, utc, 0
         self.lock = threading.RLock()
         self.current = {"twitch": None, "se": None}
         self.blocked = {"twitch": clock(), "se": clock()}
@@ -177,7 +177,7 @@ class Services:
     def fresh(self, kind):
         with self.lock:
             self.count += 1
-            return f"TEST-{kind}-{self.generation}-{self.count}"
+            return f"TEST-{kind}-{self.part}-{self.count}"
 
     def stamp(self):
         return self.utc().isoformat(timespec="milliseconds").replace("+00:00", "Z")

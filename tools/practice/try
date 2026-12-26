@@ -43,7 +43,7 @@ PINS = {"bin/caddy": "4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da7
         "caddy/caddy.json": "e0f06e6e1d0a49bb9bc1564d576063ebf91a7f91c7a1a5f0c82ac19a3188fcad"}
 CERTIFICATES = ["ca.pem", "edge/tls/fullchain.pem"] + [f"services/{name}.pem" for name in list(HOSTS)[1:]]
 # Every file that a restart needs, with its mode. Nothing here is ever made again.
-KEPT = {"BEGUN": 0o600, "COMPLETE": 0o400, "generation": 0o600, "server/store.sqlite": 0o600,
+KEPT = {"BEGUN": 0o600, "COMPLETE": 0o400, "server/store.sqlite": 0o600,
         "server/server.json": 0o400, "server/record": 0o400, "keys/credential.key": 0o400,
         "edge/tls/privkey.pem": 0o400, **{name: 0o400 for name in CERTIFICATES},
         **{f"services/{name}.key": 0o400 for name in list(HOSTS)[1:]}}
@@ -84,23 +84,22 @@ def check_files(root, sums):
         for name in files + [name for name in folders if os.path.islink(os.path.join(top, name))]:
             found.add(os.path.relpath(os.path.join(top, name), root))
     for name in sorted(found.symmetric_difference({*sums, "SHA256SUMS"})):
-        return f"{name} is missing or does not belong there"
+        return f"{name!a} is missing or does not belong there"
     for name, want in sums.items():
         path = os.path.join(root, name)
         info = os.lstat(path)
         if stat.S_ISLNK(info.st_mode):
             target = os.readlink(path)
             if "/lib/" not in name or "/" in target or os.path.join(os.path.dirname(name), target) not in sums:
-                return f"{name} is a link that leads elsewhere"
+                return f"{name!a} is a link that leads elsewhere"
         elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-            return f"{name} is not a file of its own"
+            return f"{name!a} is not a file of its own"
         if name in EXECUTABLES and not info.st_mode & 0o100:
-            return f"{name} cannot be run"
+            return f"{name!a} cannot be run"
         with open(path, "rb") as source:
             digest = hashlib.sha256(source.read()).hexdigest()
         if digest != want or PINS.get(name, want) != want:
-            return f"{name} has changed or is another version"
-    return None
+            return f"{name!a} has changed or is another version"
 
 
 def read_sums(fd):
@@ -162,8 +161,12 @@ def copy_problem(fd):
 
 
 def check_kept():
-    """The complete data of an earlier start: regular files of their own with the right mode."""
+    """The complete data of an earlier start: real folders and regular files of their own with the right mode."""
     try:
+        for name in ("run", "etc", "ssl", "ca-certs", "home"):
+            info = os.lstat(os.path.join(STATE, name))
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                raise OSError
         for name, mode in KEPT.items():
             path = os.path.join(STATE, name)
             info = os.lstat(path)
@@ -252,7 +255,10 @@ def area(display):
 
 
 def forward(source, sink, gate, ending):
-    """Pass on whole known commands only. Another line is refused without repeating it."""
+    """Pass on whole known commands only. Another line is refused without repeating it.
+
+    source is unbuffered: a thread that waits in a buffered read would abort Python at its exit.
+    """
     whole = True
     try:
         while chunk := source.readline(32):
@@ -268,7 +274,8 @@ def forward(source, sink, gate, ending):
                     say(USAGE)
             whole = complete
     except (OSError, ValueError):
-        pass  # closed terminal or closed area: the end comes through a signal or the area
+        pass  # closed terminal or closed area
+    ending.set()  # nobody can type any more, so the practice ends in order
 
 
 def started(pid):
@@ -297,13 +304,14 @@ def start(fd):
         check_kept()
     else:
         first_start()
-    open(RECORD, "w").close()  # an old record never names this start
+    if os.path.lexists(RECORD):
+        os.unlink(RECORD)  # an old record never names this start
     ending, gate = threading.Event(), threading.Lock()
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(number, lambda *_: ending.set())
     area_process = subprocess.Popen(area(display), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, start_new_session=True)  # Ctrl+C reaches only this
-    with open(RECORD, "w") as out:
+    with open(RECORD, "x") as out:
         out.write(f"{os.getpid()} {started(os.getpid())} {area_process.pid} {started(area_process.pid)}\n")
 
     def answers():
@@ -311,7 +319,8 @@ def start(fd):
             say(line.decode("utf-8", "replace").rstrip("\n"))
     reader = threading.Thread(target=answers, daemon=True)
     reader.start()
-    threading.Thread(target=forward, args=(sys.stdin.buffer, area_process.stdin, gate, ending), daemon=True).start()
+    typed = open(0, "rb", buffering=0, closefd=False)
+    threading.Thread(target=forward, args=(typed, area_process.stdin, gate, ending), daemon=True).start()
     while area_process.poll() is None and not ending.is_set():
         time.sleep(0.2)
     if area_process.poll() is None:
@@ -395,7 +404,8 @@ def remove():
             say("These entries are your own. They are deleted too:")
             for path in shown:
                 say("  " + ascii(path)[1:-1])
-        say(f"This deletes {HERE} with the TEST account, the overlay links, all practice data and any recordings.")
+        say(f"This deletes everything in {HERE}, with the TEST account, the overlay links, all practice data "
+            "and any recordings.")
         say("Type yes and Enter to delete it:")
         if sys.stdin.isatty():
             termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)  # nothing typed before the question counts

@@ -195,7 +195,7 @@ def deployment_record(template):
 
 
 def make_site():
-    """Settings, record, credential key, empty store, OBS settings and the counter of the starts."""
+    """Settings, record, credential key, empty store and OBS settings."""
     for name in ("server", "keys"):
         (S / name).mkdir(mode=0o700)
     settings = server_file(json.loads((R / "server.example.json").read_bytes()))
@@ -206,17 +206,6 @@ def make_site():
     obs = S / "home/.config/obs-studio"  # its parent exists: the browser profile below it is in memory
     obs.mkdir(parents=True, exist_ok=True)
     write(obs / "global.ini", b"[General]\nBrowserHWAccel=false\n", 0o600)
-    write(S / "generation", b"0\n", 0o600)
-
-
-def next_generation():
-    """Reserve a number that no start of this copy has used, before anything can use it."""
-    number = int((S / "generation").read_text()) + 1
-    pending = S / "generation.new"
-    pending.unlink(missing_ok=True)  # left by a start that was cut off here
-    write(pending, f"{number}\n".encode(), 0o600)
-    os.replace(pending, S / "generation")
-    return number
 
 
 def runtime(name, **more):
@@ -331,7 +320,8 @@ def setup_code():
     elif answer == "owner exists\n":
         say("The TEST owner exists already: sign in with its name and password.")
     else:
-        say("No setup code was issued. Type c to try again.")
+        say("If you have already made the TEST owner, sign in with its name and password. "
+            "If not, type c for a setup code.")
 
 
 def dispatch(word, world):
@@ -347,6 +337,12 @@ def dispatch(word, world):
         say(world.command(word) or USAGE)
 
 
+def discard():
+    """Throw away what was typed during the start, so that it is not sent later."""
+    while select.select([0], [], [], 0)[0] and os.read(0, 4096):
+        pass
+
+
 def serve(world):
     """Run the lines until the input ends; without edge, server or services nothing may go on."""
     pending = b""
@@ -356,8 +352,8 @@ def serve(world):
             raise Failed("The edge, the server or a TEST service has ended by itself.")
         for name, again in (("obs", "Type b"), ("desktop", "Run ./try stop and ./try start")):
             if name in PROCS and not running(name):
-                del PROCS[name]
-                say(f"The {name} window was closed. {again} to open it again.")
+                status = PROCS.pop(name).returncode
+                say(f"The {name} window was closed or could not open (exit status {status}). {again} to open it again.")
         if readable:
             data = os.read(0, 4096)
             if not data:
@@ -398,7 +394,7 @@ def practice():
         with step("settings and practice data"):
             if first:
                 make_site()
-            world = services.Services(next_generation())
+            world = services.Services(os.urandom(8).hex())
         with step("invented Twitch and StreamElements"):
             world.start(S / "services")
         with step("web access (Caddy)"):
@@ -413,6 +409,7 @@ def practice():
         with step("desktop program"):
             spawn("desktop", ["/r/bin/subathon_desktop"],
                   runtime("desktop", QML_IMPORT_PATH="/r/desktop/qml", **DRAWING))
+        discard()
         say(USAGE + " Ctrl+C or ./try stop ends everything.")
         serve(world)
         return 0

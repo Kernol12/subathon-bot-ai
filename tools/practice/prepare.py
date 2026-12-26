@@ -35,6 +35,7 @@ STAGED = re.compile(r"REVISION|bin/(subathon-server|subathon_desktop|caddy|deplo
 NEEDED = ("REVISION", "bin/subathon-server", "bin/subathon_desktop", "bin/caddy", "bin/deployment.release",
           "server/plugins/sqldrivers/libqsqlite.so", "server/plugins/tls/libqopensslbackend.so",
           "desktop/plugins/tls/libqopensslbackend.so", "server/lib/libQt6Core.so.6", "desktop/lib/libQt6Core.so.6",
+          "desktop/plugins/platforms/libqwayland.so", "desktop/plugins/wayland-shell-integration/libxdg-shell.so",
           "desktop/qml/QtQuick/qmldir")
 # What comes unchanged from this checkout: place in the copy and place here.
 SHIPPED = {Path(name).name: name for name in (
@@ -61,7 +62,7 @@ def staged_sums(staging):
     if problem := launcher.check_files(staging, sums):
         refuse(f"./staging is not complete: {problem}")
     if bad := [name for name in sums if not STAGED.fullmatch(name)] + [name for name in NEEDED if name not in sums]:
-        refuse(f"./staging has too much or too little: {bad[0]}")
+        refuse(f"./staging has too much or too little: {bad[0]!a}")
     if ((staging / "REVISION").read_text() != git("rev-parse", "HEAD")
             or git("status", "--porcelain", "--", "deploy", "tools/practice")):
         refuse("./staging was not built from this unchanged checkout")
