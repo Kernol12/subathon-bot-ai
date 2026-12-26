@@ -1,4 +1,4 @@
-# HTTP API — setup rules v1, revision 4
+# HTTP API — setup rules v1, revision 5
 
 [#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), specification v0.45 §§6
 and 16, decisions board.315, board.320, board.339 and board.340. Identity
@@ -8,7 +8,9 @@ read, revision 2 ([#1730](https://github.com/Kernol12/subathon-bot-ai/issues/173
 dry run of §5, revision 3 ([#1750](https://github.com/Kernol12/subathon-bot-ai/issues/1750))
 says what an exclusion names, revision 4
 ([#1760](https://github.com/Kernol12/subathon-bot-ai/issues/1760), decision board.352) adds the
-trial of one change in §6.
+trial of one change in §6, revision 5
+([#1774](https://github.com/Kernol12/subathon-bot-ai/issues/1774), decision 1761.1) uses saved
+rules.
 
 ## 1. Route and access
 
@@ -43,11 +45,14 @@ member is required.
 | `definitions` | The rules in the order of the server file, also those that are off. An empty list is valid |
 
 These are the rules that the server uses: before the Start those of the next Start, after it
-those that the event began with. They come only from the server file. A save of the
-[time settings](http-api-setup-time-v1.md) is visible from its commit on, without a restart,
-and changes no rule. `configuration_ref` stands for the exact text of the settings in force,
+those that the event began with. Each
+[saved section](sqlite-setup-sections-v1.md#3-effective-configuration) replaces that whole value
+in the validated file from its commit on. A save of the
+[time settings](http-api-setup-time-v1.md) needs no restart and changes no rule.
+`configuration_ref` stands for the exact text of the settings in force,
 not only for their values. The first save can change it even with unchanged values, because
-the server writes them in its own format. Saving the same values again keeps it.
+the server writes them in its own format. Saving the same time values again keeps it. A replaced
+rule changes it each time, because the rule gets a new version (§6.2).
 
 Every rule has the members, the order and the spellings of the
 [server file](../../server/include/subathon/server/server_file_configuration.hpp), section
@@ -71,7 +76,7 @@ tree is an obligation of the server that the schema does not express.
 
 | Condition | Reply |
 | --- | --- |
-| Steps 2 and 3 of [setup time](http-api-setup-time-v1.md) §4, also a damaged or unknown saved section and a newest saved timer other than the one in force | As there |
+| Steps 2 and 3 of [setup time](http-api-setup-time-v1.md) §4, also a damaged or unknown saved section and a newest saved section other than the one in force | As there |
 | The body would be larger than 65,536 bytes ([reference HTTP](reference-http-v1.md)). A valid server file can reach that | 503 `unavailable`, never a shortened list |
 | The server cannot take the request, or the outcome of the unit is unknown | As there |
 
@@ -88,7 +93,7 @@ tree is an obligation of the server that the schema does not express.
 | Y07 | A save of the time settings, the same save again, then a changed rule in the file before the Start and a restart | The rules of the file each time. `configuration_ref` changes with the first save and with the changed rule; the repeated save keeps it |
 | Y08 | The Start, then a pause | The same reply as before |
 | Y09 | No session, another account, an old sign-in of the owner, after logout | 401, 403, 200, 401 |
-| Y10 | A saved section with an unknown name, a damaged newest timer, a sound timer other than the one in force | 503 each |
+| Y10 | Saved sections with unknown names, damaged rules, a damaged newest timer, a sound timer other than the one in force | 503 each |
 | Y11 | Repeated reads before and after the Start | The store stays byte for byte |
 | Y12 | Private names in the server file | In the reply, not in the log |
 | Y13 | Negotiation with and without the edge, and a pending review | Last or absent, and 200 |
@@ -157,7 +162,7 @@ section.
 | Z13 | A save of the time settings between two runs | Read and run name the same version, and the new maximum counts |
 | Z14 | No session, another account, an Origin, an old sign-in, after logout | 401, 403, 403, 200, 401 |
 | Z15 | Wrong bodies, with and without credentials | 400 or 413 |
-| Z16 | A saved section with an unknown name, a damaged newest timer, a sound timer other than the one in force | 503 each |
+| Z16 | Saved sections with unknown names, damaged rules, a damaged newest timer, a sound timer other than the one in force | 503 each |
 | Z17 | A pending review | 200 |
 | Z18 | A full queue, a lost acknowledgement | 503 at once, no reply |
 | Z19 | Private names in the server file | Not in the log, in the reply only as OpaqueBytes |
@@ -200,7 +205,7 @@ Both generation limits stay. The server gives the versions. An inserted, replace
 `setup/V/K`: V is the next revision of the saved rules, so 1 while none are saved, and K is the first
 number from 0 for which no rule and no action of the current list has that version. Every action of
 an inserted or replaced rule gets the same version. A moved rule keeps those of its actions, and
-every other rule stays as it is. The versions are provisional.
+every other rule stays as it is. The versions are provisional, and no trial reserves a revision.
 
 The changed settings are the bytes in force with a new value of the top-level key `rules`: compact
 JSON with the members in the order of the file and of `definition`. The new `version_ref` stands last
@@ -241,6 +246,7 @@ The first failure wins. These end without a result:
 | 1 Body, before the credentials | As step 1 of [setup time](http-api-setup-time-v1.md) §4, for the members of §6.1. The text in `definition` is not read yet | 400 `invalid_encoding`, `invalid_json` or `invalid_primitive`, 413 `resource_limit` |
 | 2 Access and facts | Steps 2 and 3 there | 401, 403, 503 |
 | 3 State | A timer state is stored, or `configuration_ref` is not the one in force | 409 `conflict` |
+| | The revision of the saved rules is at its maximum, for every `kind`. The read and the dry run still answer | 503 `unavailable` |
 
 Then the change is checked, and the first problem is the 200 with `accepted` false:
 
@@ -282,3 +288,5 @@ S is the sample server file. Rules answer every cheer unless stated otherwise.
 | RD16 | Repeated trials, then after the Start and while paused | Store, read and dry run unchanged, then 409 |
 | RD17 | Private names and an unknown key, then a damaged saved timer | Nothing in the log, 503 |
 | RD18 | A full queue, a lost acknowledgement | 503 at once, no reply |
+| RS01 | S with compact rules and the action version `setup/2/0`, the same rules saved as revision 1, `replace` | `revision` "1" and the version `setup/2/1`. The time settings keep revision "0" |
+| RS02 | The same rules saved with the largest revision, then read, dry run, `remove` and `replace` | 200, 200, 503, 503 |

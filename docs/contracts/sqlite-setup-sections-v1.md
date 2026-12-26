@@ -2,10 +2,11 @@
 
 ## 1. Scope
 
-#1682 (rulings board.320, 321 and 324). One schema step stores saved setup sections as immutable revisions, and the
-server uses the newest saved timer at every start and at the first Start. [Setup time](http-api-setup-time-v1.md)
-(#1678) saves a timer over HTTP before the first Start and uses it without a restart. The only section that the code
-knows is `timer`. The server file stays read-only.
+#1682 (rulings board.320, 321 and 324) and #1774 (rulings board.352 and 1761.1). One schema step stores saved setup
+sections as immutable revisions, and the server uses the newest saved timer and the newest saved rules at every start
+and at the first Start. [Setup time](http-api-setup-time-v1.md) (#1678) saves a timer over HTTP before the first Start
+and uses it without a restart. Nothing saves rules yet (#1761). The code knows only the sections `timer` and `rules`.
+The server file stays read-only.
 
 ## 2. Catalog entry and row
 
@@ -25,7 +26,8 @@ CREATE TABLE subathon_setup_sections(
 ```
 
 A row is one save of one section: who saved it, when, and the complete section as text. Revisions count from 1 per
-installation and section. Product code only adds rows. No row means that the section was never saved, revision 0.
+installation and section, so the timer and the rules count independently. Product code only adds rows. No row means
+that the section was never saved, revision 0.
 The step keeps every earlier object, row and history byte and seeds nothing. It adds this table and one implicit
 index with NULL SQL, 392 objects in all.
 
@@ -42,29 +44,48 @@ at v35. Each gate adds the exact `verified_v35`, never a range.
 ## 3. Effective configuration
 
 The server file is read once and checked completely before any database is opened. An invalid file is refused as
-before, even with a saved timer. The stored timer is one JSON object with the seven fields of the file's `timer` key,
-including the server's own `timer_ref`, and nothing before or after it. It replaces the value of that key byte for
-byte. All other bytes stay, and the result goes through the same strict decoder with the same limits. R, R2 and the
-rules come from these effective bytes, so the first Start retains them and a restart compares them.
+before, even with saved sections. A stored section is one JSON object with nothing before or after it. Valid
+whitespace inside it stays.
 
-With a saved timer, other valid values in the file's timer value have no effect, before and after Start. After Start
-every changed byte outside that value is `configuration.changed-after-start`, as before.
+| Section | Document |
+| --- | --- |
+| `timer` | The seven fields of the file's `timer` key, including the server's own `timer_ref` |
+| `rules` | The complete value of the file's `rules` key: both generation limits and every definition |
+
+Each newest document replaces the value of its key byte for byte, both together in the original file. All other bytes
+stay. Only then the size is checked, and the result goes through the same strict decoder with the same limits. R, R2
+and the rules come from these effective bytes, so the first Start retains them and a restart compares them.
+
+With a saved section, other valid values in the file's value of that key have no effect, before and after Start. After
+Start every other change of the effective bytes is `configuration.changed-after-start`, as before.
 
 ## 4. Reading at start
 
 After the installation is verified and before the head policy, in the same writer work, the server requires the exact
 v35 head and the installation in singleton 1. It asks whether another section name exists, then reads only the newest
-`timer` row. Types, lengths and the remaining capacity are checked before the text is fetched. Older rows are never
-read, and nothing is repaired, retried or replaced by an older row. A `SqliteWorkFailure` passes through.
+row of each known section. Types, lengths and the remaining capacity are checked before a text is fetched. Older rows
+are never read, and nothing is repaired, retried or replaced by an older row or by the file. A `SqliteWorkFailure`
+passes through, and no log holds a stored value.
 
 | Case | Start |
 | --- | --- |
 | Never saved | The file alone, unchanged |
-| Sound timer that fits the file | The effective configuration, published after the commit |
-| Damaged newest row, invalid stored JSON or timer, or an unknown section | `store_refused` |
-| Sound timer with another `timer_ref` than the file, or both together over 262,144 bytes | `invalid_file`: the owner can repair it in the file. The start prints `configuration.invalid (saved timer: invalid_value at timer.timer_ref)` or `configuration.invalid (saved timer: resource_limit, no key)` |
+| Sound sections that fit the file | The effective configuration, published after the commit |
+| Damaged newest row, invalid stored JSON, a section that is invalid in every file, or an unknown section. Such rules have for example a wrong exclusion or two different targets for one unit | `store_refused` |
+| Sound timer with another `timer_ref` than the file, sound rules with a target other than the file's `timer_ref` or `track_ref`, or an effective file over 262,144 bytes | `invalid_file`: the owner can repair it in the file |
 
-A refusal activates nothing, writes nothing and contacts no provider.
+`invalid_file` prints the kind of fault and its place in the effective file, for example
+`configuration.invalid (saved timer: invalid_value at timer.timer_ref)`,
+`configuration.invalid (saved rules: invalid_value at rules.definitions[0].actions[0].delta.target_ref)` or
+`configuration.invalid (saved timer: resource_limit, no key)`. `saved timer:` and `saved rules:` name the section that
+does not fit, the timer first. A size over the limit with both sections saved is `saved sections:`.
+
+A refusal activates nothing, writes nothing and contacts no provider. An older server program that knows only `timer`
+refuses a store with saved rules as `store_refused`.
+
+The [time](http-api-setup-time-v1.md) and [rules](http-api-setup-rules-v1.md) routes read in the same way inside their
+own unit. They put the newest documents into the settings in force and go on only if every byte stays the same. A
+section without a row replaces nothing.
 
 A save reads in the same way inside its own unit. It appends the complete timer as the next revision, only while no
 timer state is stored. The effective configuration made from it is in force from the acknowledged commit on, before any
