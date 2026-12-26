@@ -182,6 +182,11 @@ void Program::bind(bool fresh) {
                 } else {
                     bound = retained(session, *effective);
                 }
+            } else if (effective->milestones.targets.size() > 64) {
+                // #1781: a new event cannot start with more. A started one goes on as before.
+                status = Status::invalid_file;
+                startup_.file_error = ServerFileRefusal::resource_limit;
+                startup_.file_fault = "resource_limit at milestones.targets, at most 64 milestones";
             }
         }
         session.commit();
