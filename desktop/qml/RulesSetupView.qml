@@ -123,6 +123,8 @@ Row {
         onEntryChanged: bits.wipe()
         onBusyChanged: panel.announced(said)
         onSaveNoticeChanged: panel.announced(said)
+        // The list comes back after a save, above what is said of it.
+        onReadyChanged: if (ready && saveNotice) panel.announced(said)
         // Also that the change can no longer be tried.
         onNoticeChanged: if (switched && notice) panel.announced(said)
 
