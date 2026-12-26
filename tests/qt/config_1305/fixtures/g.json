@@ -77,6 +77,19 @@
             "delta": { "unit": "micro_points", "target_ref": "track", "fixed": "2500000" }
           }
         ]
+      },
+      {
+        "rule_ref": "other",
+        "version_ref": "1",
+        "name": "Other",
+        "description": "",
+        "enabled": true,
+        "priority": -6,
+        "exclusive_group_ref": null,
+        "excluded_rule_refs": [],
+        "common_condition": [],
+        "triggers": [ { "kind": "subscription", "condition": [] } ],
+        "actions": []
       }
     ]
   }

@@ -38,6 +38,73 @@ struct Entry {
     }
 };
 
+// #1750: the name of every rule here, and a rule that no file has. No start may show it (A15).
+const QByteArray gone = "not-for-the-log";
+
+// The text of the one rule of F.
+QByteArray one_rule() {
+    const auto bytes = f();
+    const auto begin = bytes.indexOf('[', bytes.indexOf(R"("definitions")")) + 1;
+    return bytes.sliced(begin, bytes.lastIndexOf(']') - begin);
+}
+// That rule as rule `ref`, which excludes `excluded`.
+QByteArray rule(const QByteArray &ref, int priority, const QByteArrayList &excluded = {},
+                bool on = true) {
+    auto text = edit(one_rule(), R"("rule_ref": "sub")", R"("rule_ref": ")" + ref + "\"");
+    text = edit(text, R"("name": "Subscription")", R"("name": ")" + gone + "\"");
+    text = edit(text, R"("priority": 0)", R"("priority": )" + QByteArray::number(priority));
+    if (!excluded.isEmpty())
+        text = edit(text, R"("excluded_rule_refs": [])",
+                    R"("excluded_rule_refs": [")" + excluded.join(R"(",")") + R"("])");
+    return on ? text : edit(text, R"("enabled": true)", R"("enabled": false)");
+}
+// The file of a Rig with these rules.
+QByteArray ruled(const QByteArrayList &rules) {
+    return edit(Rig{}.bytes, one_rule(), rules.join(','));
+}
+
+// The settings of `bytes`, a file with the rules a(0; b) and b(1). The reader refuses it, so they
+// are made by hand, as an older server had them.
+ServerFileConfiguration by_hand(const QByteArray &bytes) {
+    const auto good = decode_server_file(Rig{}.bytes);
+    const auto &rest = resolved(good);
+    const auto ref =
+        "server-file/2/" +
+        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString();
+    auto input = f_rules(ref);
+    auto &a = input.rules.front();
+    a.rule_ref = "a";
+    a.name = gone.toStdString();
+    auto b = a;
+    a.excluded_rule_refs = {"b"};
+    b.rule_ref = "b";
+    b.priority = 1;
+    input.rules.push_back(b);
+    const auto rules = core::validate_rule_configuration(input);
+    return {ref,
+            ref + "/file",
+            encode_rule_configuration(rules),
+            bytes,
+            rest.currency,
+            rest.timer,
+            rest.streamelements_settlement,
+            rest.milestones,
+            rules,
+            {},
+            {}};
+}
+// Every file of the runtime folder: the store with its side files, and the server file.
+QMap<QString, QByteArray> contents(const Rig &r) {
+    QMap<QString, QByteArray> found;
+    for (const auto &entry :
+         QDir(r.dir.path()).entryInfoList(QDir::Files | QDir::Hidden | QDir::System)) {
+        QFile file(entry.filePath());
+        require(file.open(QIODevice::ReadOnly), "A file of the runtime folder opens");
+        found.insert(entry.fileName(), file.readAll());
+    }
+    return found;
+}
+
 class ProgramTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -354,6 +421,40 @@ class ProgramTests final : public QObject {
             "unsupported_value at timer.end_mode");
         add("chat", edit(file, R"("delta")", R"("chat": "not-for-the-log", "delta")"),
             "unsupported_value at rules.definitions[0].actions[0].chat");
+        // #1750: an exclusion must name a rule of the file that ranks lower.
+        const auto wrong = [&](const char *row, const QByteArrayList &rules, const QByteArray &i,
+                               const QByteArray &j, const QByteArray &reason) {
+            add(row, ruled(rules),
+                "invalid_value at rules.definitions[" + i + "].excluded_rule_refs[" + j + "], " +
+                    reason);
+        };
+        const QByteArray unknown = "no such rule";
+        const QByteArray first = "rules.definitions[0] does not rank lower";
+        const QByteArray second = "rules.definitions[1] does not rank lower";
+        wrong("exclusion-missing", {rule("a", 0, {gone})}, "0", "0", unknown);
+        wrong("exclusion-higher", {rule("a", 0, {"b"}), rule("b", 1)}, "0", "0", second);
+        wrong("exclusion-itself", {rule("a", 0, {"a"})}, "0", "0", first);
+        wrong("exclusion-same-priority", {rule("a", 0), rule("b", 0, {"a"})}, "1", "0", first);
+        wrong("exclusion-circle", {rule("a", 1, {"b"}), rule("b", 0, {"a"})}, "1", "0", first);
+        wrong("exclusion-of-rule-off", {rule("a", 0, {gone}, false)}, "0", "0", unknown);
+        wrong("exclusion-to-rule-off", {rule("a", 0, {"b"}), rule("b", 1, {}, false)}, "0", "0",
+              second);
+        wrong("exclusion-other-spelling", {rule("a", 1, {"B"}), rule("b", 0)}, "0", "0", unknown);
+        wrong("exclusion-several", {rule("c", 5), rule("a", 0, {"b", "c", gone}), rule("b", -1)},
+              "1", "1", first);
+        wrong("exclusion-file-order", {rule("a", 0, {gone}), rule("b", 5, {gone})}, "0", "0",
+              unknown);
+        // The older checks win.
+        add("exclusion-after-rule",
+            ruled({rule("a", 0, {gone}),
+                   edit(rule("b", 0), R"([ { "kind": "subscription", "condition": [] } ])", "[]")}),
+            "invalid_value at rules.definitions[1]");
+        QByteArrayList large;
+        for (int i = 0; i != 9; ++i)
+            large << edit(
+                rule("r" + QByteArray::number(i), 0, i ? QByteArrayList{} : QByteArrayList{gone}),
+                "One minute per subscription", QByteArray(4000, 'd'));
+        add("exclusion-after-size", ruled(large), "resource_limit at rules");
     }
     void A15_refusalNamesTheKey() {
         QFETCH(QByteArray, bytes);
@@ -370,6 +471,74 @@ class ProgramTests final : public QObject {
                          .entryList(QDir::AllEntries | QDir::Hidden | QDir::System |
                                     QDir::NoDotAndDotDot),
                      QStringList{"server.json"});
+        });
+    }
+    void A16_exclusionOfLowerRule_data() {
+        QTest::addColumn<QByteArray>("bytes");
+        QTest::addColumn<QByteArrayList>("excluded"); // by the first rule
+        const QByteArrayList one{"b"}, twice{"b", "b"};
+        QTest::newRow("lower") << ruled({rule("a", 1, one), rule("b", 0)}) << one;
+        QTest::newRow("same-priority") << ruled({rule("a", 0, one), rule("b", 0)}) << one;
+        QTest::newRow("twice") << ruled({rule("a", 1, twice), rule("b", 0)}) << twice;
+        QTest::newRow("off") << ruled({rule("a", 1, one, false), rule("b", 0, {}, false)}) << one;
+    }
+    void A16_exclusionOfLowerRule() {
+        QFETCH(QByteArray, bytes);
+        QFETCH(QByteArrayList, excluded);
+        row([&] {
+            Rig r;
+            r.write(r.file, bytes);
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto *p = r.program->configuration();
+            QVERIFY(p);
+            QCOMPARE(p->file_document, bytes);
+            const auto &rules = p->rules.data().rules;
+            QCOMPARE(rules.size(), std::size_t{2});
+            QByteArrayList kept;
+            for (const auto &ref : rules[0].excluded_rule_refs)
+                kept << QByteArray::fromStdString(ref);
+            QCOMPARE(kept, excluded);
+            QVERIFY(rules[1].excluded_rule_refs.empty());
+            r.stop();
+        });
+    }
+    // The refusal comes before the database, also when a started timer is bound to that file.
+    void A17_startedTimer_data() {
+        QTest::addColumn<bool>("edited");
+        QTest::newRow("bound") << false;
+        QTest::newRow("edited") << true;
+    }
+    void A17_startedTimer() {
+        QFETCH(bool, edited);
+        row([&] {
+            const auto wrong = ruled({rule("a", 0, {"b"}), rule("b", 1)});
+            Rig r;
+            if (edited) {
+                r.bytes = ruled({rule("a", 1, {"b"}), rule("b", 0)});
+                r.started();
+            } else {
+                r.started(true, by_hand(wrong));
+            }
+            r.write(r.file, wrong);
+            const auto before = contents(r);
+            const auto result = r.launch();
+            const bool woken = bool(r.wake);
+            r.stop();
+            QCOMPARE(result.status, Status::invalid_file);
+            QCOMPARE(result.file_error, ServerFileRefusal::invalid_value);
+            QCOMPARE(result.file_fault,
+                     std::string("invalid_value at rules.definitions[0].excluded_rule_refs[0], "
+                                 "rules.definitions[1] does not rank lower"));
+            QCOMPARE(result.transaction, Tx::not_started);
+            QVERIFY(!result.report && !woken);
+            QVERIFY(contents(r) == before);
+            if (edited) {
+                r.write(r.file, r.bytes);
+                const auto again = r.launch();
+                r.stop();
+                QCOMPARE(again.status, Status::ready);
+                QCOMPARE(r.inspect(slotSql), (SqlRows{{2, 2, 3600000, 120000}}));
+            }
         });
     }
     void B10_lostRollbackAck() {

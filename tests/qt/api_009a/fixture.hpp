@@ -81,11 +81,14 @@ struct Rig final : ReferenceClockSampler, ReferenceEntropy, sd::LiveScheduler {
     }
 
     // Independent W1 seed on the sealed store. Omitting R2 leaves R and the clock cut intact.
-    ApplicationStateSnapshot started(bool retain_file = true) {
+    // `ready` replaces the settings of `bytes`, for a file that the reader refuses (#1750).
+    ApplicationStateSnapshot
+    started(bool retain_file = true,
+            const std::optional<ServerFileConfiguration> &ready = std::nullopt) {
         migrate();
         SqliteWriter w;
         require(w.open(db) == StorageError::none, "Reopen for W1");
-        const auto settings = resolved(decode_server_file(bytes));
+        const auto settings = ready ? *ready : resolved(decode_server_file(bytes));
         sql::run(w, [&](SqliteWorkContext context) -> QVariant {
             auto s = context.begin();
             (void)s.execute(

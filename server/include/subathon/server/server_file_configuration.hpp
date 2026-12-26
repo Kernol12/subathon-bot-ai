@@ -78,7 +78,9 @@
 //   extend_modifier, terminate_modifier, chat, announcement, animation, timer_control,
 //   named_event and connector are unsupported_value at that key; delta is then not required.
 //   Each rule, then the whole list, then RCF1 go through core::validate_rule_configuration
-//   and encode_rule_configuration (arrival_rule_configuration.hpp).
+//   and encode_rule_configuration (arrival_rule_configuration.hpp). Then every exclusion, also
+//   of or to a rule that is off, must name a rule of this file that ranks lower:
+//   core::validate_rule_selection (#1750).
 //
 // NOT IN THE FILE: credentials, exchange rates, modifiers, chat, announcements, schedules,
 // downtime and disconnect policies, refund policies. Their keys are unknown_key.
@@ -169,7 +171,8 @@ enum class ServerFileRefusal : std::uint8_t {
 //      members, array elements in index order; a member of the wrong type is not looked into;
 //   9. rules: each definition alone (invalid_value, or resource_limit for a core bound, at
 //      "rules.definitions[i]"), then the whole list ("rules.definitions"), then RCF1 over
-//      32,768 bytes (resource_limit at "rules").
+//      32,768 bytes (resource_limit at "rules"), then the exclusions (invalid_value at
+//      "rules.definitions[i].excluded_rule_refs[j]", the first in the order of the file).
 // Paths join keys with "." and array indices as "[i]", e.g. "timer.end_mode",
 // "milestones.targets[1].target_points". Ascending order and unique refs name the later
 // element, e.g. "milestones.targets[1]".
@@ -179,10 +182,14 @@ struct ServerFileUnresolved {
     // be a pasted secret: never show or log it, use server_file_fault.
     std::string key_path;
     std::string object_path{}; // unknown_key only: the object with that key, empty at the top level
+    std::string detail{};      // exclusions only (#1750): why, in fixed words and paths
 };
 // #1700: the refusal as the start shows it, without any text from the file:
 // "invalid_value at timer.initial_main_ms", "invalid_syntax, no key", "unknown_key in timer" or
-// "unknown_key at the top level".
+// "unknown_key at the top level". An exclusion (#1750) adds the reason:
+// "invalid_value at rules.definitions[1].excluded_rule_refs[0], no such rule" or
+// "invalid_value at rules.definitions[1].excluded_rule_refs[0], rules.definitions[0] does not
+// rank lower" (one line).
 [[nodiscard]] std::string server_file_fault(const ServerFileUnresolved &unresolved);
 using ServerFileResolution = std::variant<ServerFileConfiguration, ServerFileUnresolved>;
 

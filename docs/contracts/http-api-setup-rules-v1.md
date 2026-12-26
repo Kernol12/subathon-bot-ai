@@ -1,11 +1,12 @@
-# HTTP API — setup rules v1, revision 2
+# HTTP API — setup rules v1, revision 3
 
 [#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), specification v0.45 §§6
 and 16, decisions board.315, board.320, board.339 and board.340. Identity
 `subathon.http-api.setup-rules.v1` in the
 [api.v1 package](../../schemas/http/api-v1/manifest.json). Revision 1 (#1729) has the
 read, revision 2 ([#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730)) adds the
-dry run of §5.
+dry run of §5, revision 3 ([#1750](https://github.com/Kernol12/subathon-bot-ai/issues/1750))
+says what an exclusion names.
 
 ## 1. Route and access
 
@@ -59,9 +60,9 @@ RULES, with these differences. The types are those of [common wire](wire-primiti
 A member that may be null in the file is null here. The nodes of a condition count from 0 and
 node 0 is the root, so no index is "0". An empty condition always holds. Every action has a
 `delta`, because the server file refuses every other kind. The read returns
-`excluded_rule_refs` as the file has them. It does not check that each of them names a rule in
-`definitions`, so a client must not rely on finding it. That the nodes form one tree is an
-obligation of the server that the schema does not express.
+`excluded_rule_refs` as the file has them. The server file refuses an exclusion that does not
+name a lower-ranked rule, so each of them names a rule in `definitions`. That the nodes form one
+tree is an obligation of the server that the schema does not express.
 
 ## 3. Failures
 

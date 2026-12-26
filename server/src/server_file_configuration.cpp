@@ -16,6 +16,7 @@
 #include <limits>
 #include <stdexcept>
 #include <subathon/core/exact_decimal.hpp>
+#include <subathon/core/rule_selection.hpp>
 #include <subathon/server/arrival_rule_configuration.hpp>
 #include <utility>
 
@@ -878,6 +879,48 @@ validate_rules(const std::string &reference, const Decoder::Rules &rules) {
     }
 }
 
+// Whether the core accepts every exclusion of the list (#1750). Only the core ranks the rules.
+bool exclusions_accepted(const RuleConfiguration &configuration) {
+    try {
+        (void)validate_rule_selection(configuration);
+        return true;
+    } catch (const RuleDefinitionFailure &failure) {
+        if (failure.code() != RuleDefinitionError::invalid_exclusion)
+            throw;
+        return false;
+    }
+}
+
+// The last part of step 9: the first wrong exclusion in the order of the file. The core names no
+// place, but it judges each exclusion alone, so it is asked again with one exclusion at a time.
+std::optional<ServerFileUnresolved> wrong_exclusion(const RuleConfiguration &configuration) {
+    if (exclusions_accepted(configuration))
+        return std::nullopt;
+    const std::string path = "rules.definitions";
+    const auto &rules = configuration.data().rules;
+    auto single = configuration.data();
+    for (auto &rule : single.rules)
+        rule.excluded_rule_refs.clear();
+    for (std::size_t i = 0; i != rules.size(); ++i) {
+        const auto &excluded = rules[i].excluded_rule_refs;
+        for (std::size_t j = 0; j != excluded.size(); ++j) {
+            single.rules[i].excluded_rule_refs = {excluded[j]};
+            if (exclusions_accepted(validate_rule_configuration(single)))
+                continue;
+            auto out = refused(Refusal::invalid_value,
+                               at_index(at_index(path, i) + ".excluded_rule_refs", j));
+            const auto named = std::ranges::find(rules, excluded[j], &RuleDefinition::rule_ref);
+            out.detail = named == rules.end()
+                             ? "no such rule"
+                             : at_index(path, static_cast<std::size_t>(named - rules.begin())) +
+                                   " does not rank lower";
+            return out;
+        }
+        single.rules[i].excluded_rule_refs.clear();
+    }
+    return refused(Refusal::invalid_value, path); // unreachable: one of them is wrong alone
+}
+
 // The rules reply (http-api-setup-rules-v1.md §2). It writes the values of a validated file, so
 // every enum value is in its table and every action is a fixed delta.
 template <class Enum, std::size_t N>
@@ -1009,7 +1052,8 @@ std::string server_file_fault(const ServerFileUnresolved &unresolved) {
     if (unresolved.refusal == Refusal::unknown_key)
         return kind + (unresolved.object_path.empty() ? " at the top level"
                                                       : " in " + unresolved.object_path);
-    return kind + (unresolved.key_path.empty() ? ", no key" : " at " + unresolved.key_path);
+    return kind + (unresolved.key_path.empty() ? ", no key" : " at " + unresolved.key_path) +
+           (unresolved.detail.empty() ? "" : ", " + unresolved.detail);
 }
 
 ServerFileResolution decode_server_file(QByteArrayView bytes) {
@@ -1073,6 +1117,8 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
     if (auto *unresolved = std::get_if<ServerFileUnresolved>(&validated))
         return std::move(*unresolved);
     auto &[configuration, document] = std::get<std::pair<RuleConfiguration, QByteArray>>(validated);
+    if (auto wrong = wrong_exclusion(configuration))
+        return std::move(*wrong);
     return ServerFileConfiguration{reference,
                                    reference + "/file",
                                    std::move(document),
