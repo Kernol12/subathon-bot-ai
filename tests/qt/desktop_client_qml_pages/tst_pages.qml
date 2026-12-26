@@ -2169,4 +2169,31 @@ TestCase {
         anew()
         compare(orbit.drafts(), Array(2).fill("100 1. Subscription or cheer off"))
     }
+
+    // #1833, R1826-11. The event starts elsewhere while the change is being tried.
+    function test_RulesSV5_started() {
+        begin("G", "G")
+        compare(rulesTexts()[0], "1. Subscription or cheer")
+        press("rulesSwitch")
+        type("rulesBits", "100")
+        press("rulesRun")
+        const discard = shown("rulesDiscard"), locked = draftOf("en", "1. Subscription or cheer", "off", timeWords.en.locked)
+        compare([orbit.drafts(), orbit.draftPending(), discard.enabled], [["100 1. Subscription or cheer off"], true, false])
+        orbit.time("hold")
+        tryVerify(orbit.timePending, 3000)
+        verify(orbit.timeAnswer("G locked"))
+        const enabled = [discard.enabled]
+        settle()
+        compare([trialTexts("draft-locked"), orbit.draftPending()], [locked, false])
+        const reads = orbit.rulesReads()
+        tryVerify(() => orbit.rulesReads() > reads, 3000)
+        settle()
+        enabled.push(discard.enabled)
+        compare(enabled, [true, true], "at once and after an equal read")
+        compare(orbit.draftsLate("G off"), 1, "cancelled once")
+        settle()
+        compare(trialTexts(), locked, "no late result")
+        press("rulesDiscard")
+        compare([trialTexts(), item("rulesBits").text], [trialOf(trialWords.en), "100"])
+    }
 }
