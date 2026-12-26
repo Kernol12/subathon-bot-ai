@@ -116,12 +116,15 @@ class RulesSetupModel final : public QObject {
     bool available() const;
     bool fresh() const; // there are rules, and they are young enough to be shown
     int place() const;  // of the selected rule, or -1
-    // The server says that the event has not started, as far as is known now.
+    // The server says that the event has not started, as far as is known now. The page shows what
+    // tell() recorded of it, and every action asks again when it runs.
     bool unstarted() const;
-    bool ready() const; // the draft can be tried
-    // Whenever the page is told: keeps what it hears of the Start. An outcome of the draft from
-    // before that was unknown does not come back.
-    void recordStart();
+    bool ready() const;    // the draft can be tried, as the page was told
+    bool readyNow() const; // and it still can
+    // The only way to tell the page: records what is known of the Start before the signal, since
+    // the page reads everything during it. Without that the trial of the draft ends first, and an
+    // outcome from before does not come back.
+    void tell();
     void startChanged();
     void sessionChanged();
     // Ends the requests and the wake, and forgets all but whether the page is offered and open.
@@ -162,7 +165,7 @@ class RulesSetupModel final : public QObject {
     QPointer<TimeSetupModel> time_;
     QPointer<GuidedSetupModel> guided_;
     bool started_ = false; // seen once, it stays so for the session
-    bool noStart_ = false; // what the page heard last of unstarted()
+    bool noStart_ = false; // unstarted() when the page was last told
     struct Draft;          // the settings it was begun with, and the place of its rule
     std::unique_ptr<Draft> draft_;
 };

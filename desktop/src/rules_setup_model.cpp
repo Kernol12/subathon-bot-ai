@@ -20,17 +20,14 @@ struct RulesSetupModel::Draft {
 };
 
 RulesSetupModel::RulesSetupModel(Clock &wake, std::function<Time()> now)
-    : wake_(wake), now_(std::move(now)) {
-    // The first connection, so that the page hears it after this.
-    connect(this, &RulesSetupModel::changed, this, &RulesSetupModel::recordStart);
-}
+    : wake_(wake), now_(std::move(now)) {}
 
 RulesSetupModel::~RulesSetupModel() { clear(); }
 
 void RulesSetupModel::setLanguageModel(LanguageModel &language) {
     const auto refresh = [this, &language] {
         locale_ = QLocale(language.language());
-        emit changed();
+        tell();
     };
     connect(&language, &LanguageModel::languageChanged, this, refresh);
     refresh();
@@ -127,12 +124,14 @@ bool RulesSetupModel::unstarted() const {
     return guided_ && guided_->status().value("start") == "guided.open";
 }
 
-bool RulesSetupModel::ready() const { return draft_ && fresh() && !draft_->stale && unstarted(); }
+bool RulesSetupModel::ready() const { return draft_ && fresh() && !draft_->stale && noStart_; }
+bool RulesSetupModel::readyNow() const { return ready() && unstarted(); }
 
-void RulesSetupModel::recordStart() {
+void RulesSetupModel::tell() {
     noStart_ = unstarted();
     if (draft_ && !noStart_)
         dropTrial();
+    emit changed();
 }
 
 // Both pages read on their own and say it more often than it changes.
@@ -142,7 +141,7 @@ void RulesSetupModel::startChanged() {
                          (guided_ && guided_->status().value("start") == "guided.done");
     const bool before = std::exchange(started_, started);
     if (noStart_ != unstarted() || before != started)
-        emit changed();
+        tell();
 }
 
 void RulesSetupModel::sessionChanged() {
@@ -156,7 +155,7 @@ void RulesSetupModel::sessionChanged() {
         if (renewed) {
             draft_.reset();
             beginTrial();
-            emit changed();
+            tell();
         }
         return;
     }
@@ -223,7 +222,7 @@ void RulesSetupModel::update(bool news) {
                 self->update();
         });
     if (news)
-        emit changed();
+        tell();
     if (dispatch && self && generation == generation_)
         request();
 }
@@ -291,7 +290,7 @@ void RulesSetupModel::select(int index) {
     if (!fresh() || index < 0 || index >= rules_->definitions.size() || index == place())
         return;
     selected_ = rules_->definitions[index].ref;
-    emit changed();
+    tell();
 }
 
 QVariantList RulesSetupModel::rules() const {
@@ -335,9 +334,7 @@ QVariantMap RulesSetupModel::trial() const {
                                                      : QVariantMap();
 }
 
-bool RulesSetupModel::canSwitch() const {
-    return !draft_ && fresh() && place() >= 0 && unstarted();
-}
+bool RulesSetupModel::canSwitch() const { return !draft_ && fresh() && place() >= 0 && noStart_; }
 
 QVariantMap RulesSetupModel::draft() const {
     if (!draft_ || !fresh())
@@ -351,11 +348,11 @@ QVariantMap RulesSetupModel::draft() const {
 }
 
 void RulesSetupModel::switchRule() {
-    if (!canSwitch() || trying_)
+    if (!canSwitch() || trying_ || !unstarted())
         return;
     draft_.reset(new Draft{*rules_, place(), false});
     dropTrial();
-    emit changed();
+    tell();
 }
 
 void RulesSetupModel::discard() {
@@ -363,7 +360,7 @@ void RulesSetupModel::discard() {
         return;
     draft_.reset();
     dropTrial();
-    emit changed();
+    tell();
 }
 
 void RulesSetupModel::edit(const QString &bits) {
@@ -372,7 +369,7 @@ void RulesSetupModel::edit(const QString &bits) {
     bits_ = bits;
     trial_.reset();
     trialId_.clear();
-    emit changed();
+    tell();
 }
 
 void RulesSetupModel::submit() {
@@ -380,7 +377,7 @@ void RulesSetupModel::submit() {
         return;
     if (!fresh())
         return update();
-    if (draft_ && !ready())
+    if (draft_ && !readyNow())
         return;
     trial_.reset();
     rules_json::Request request;
@@ -393,14 +390,14 @@ void RulesSetupModel::submit() {
     trialId_ = trying_ ? "guided.running" : request.problem;
     const auto generation = ++tryGeneration_;
     const QPointer self(this);
-    emit changed();
+    tell();
     if (!self || generation != tryGeneration_ || !trying_)
         return;
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
     // What says that the event has not started can be too old by now.
-    if (draft_ && !ready()) {
+    if (draft_ && !readyNow()) {
         dropTrial();
         return update(true);
     }
@@ -431,7 +428,7 @@ void RulesSetupModel::completeTry(const TransportResult &result) {
     auto [trial, problem] =
         draft_ ? rules_json::trySwitched(*reply, draft_->base, draft_->place, bits_)
                : rules_json::tryOut(*reply, *rules_, bits_);
-    if (draft_ && !denied && problem != kConflict && !ready()) {
+    if (draft_ && !denied && problem != kConflict && !readyNow()) {
         dropTrial();
         return update(true);
     }
