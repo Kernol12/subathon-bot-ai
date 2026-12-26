@@ -947,7 +947,8 @@ class Api882StepTests final : public QObject {
             seed_legacy(s->writer);
             const auto result = advance(s->writer);
             require(result.reason == MigrationReason::none && result.report &&
-                        result.report->version == 35,
+                        result.report->version == 35 &&
+                        result.report->applied == (via ? 35 - via : 8),
                     "The populated store advances to 35");
             s->open();
             require(head(s->writer) == 35, "The reopened store is at head 35");

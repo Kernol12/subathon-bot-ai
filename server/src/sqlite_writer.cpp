@@ -1524,17 +1524,25 @@ class SqliteWriter::Impl {
                                   const std::optional<StorageLimits> &keyed_limits = {}) {
         if (!connection_.is_open())
             return {TransactionOutcome::not_started, WorkError::writer_unavailable, std::nullopt};
-        auto state = std::make_shared<detail::SqliteWorkState>(
-            connection_, successor ? successor->successor_limits : keyed_limits.value_or(limits_),
-            [this](detail::WorkControl operation) { return work_control(operation); },
-            // fail_close_: only make_unknown() calls it, for ordinary, successor and keyed work
-            // alike, so every uncertain outcome latches the path lease (correction 6).
-            [this] {
-                stopping_ = true;
-                latch_writer_lease(lease_);
-                close();
-            },
-            catalog_.head, successor ? std::optional{successor->successor_head} : std::nullopt);
+        std::shared_ptr<detail::SqliteWorkState> state;
+        try {
+            state = std::make_shared<detail::SqliteWorkState>(
+                connection_,
+                successor ? successor->successor_limits : keyed_limits.value_or(limits_),
+                [this](detail::WorkControl operation) { return work_control(operation); },
+                // fail_close_: only make_unknown() calls it, for ordinary, successor and keyed work
+                // alike, so every uncertain outcome latches the path lease (correction 6).
+                [this] {
+                    stopping_ = true;
+                    latch_writer_lease(lease_);
+                    close();
+                },
+                catalog_.head, successor ? std::optional{successor->successor_head} : std::nullopt);
+        } catch (...) {
+            // Nothing has begun (#1788): the unit ends like a body that throws before BEGIN, and
+            // the writer stays healthy for the next item.
+            return {TransactionOutcome::not_started, WorkError::work_exception, std::nullopt};
+        }
         QVariant value;
         bool body_exception = false;
         try {

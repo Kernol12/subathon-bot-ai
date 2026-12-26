@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "support/sqlite_test_support.hpp"
+#include <QCoreApplication>
 #include <QDate>
+#include <QEvent>
 #include <QRegularExpression>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QUuid>
+#include <cstdlib>
 #include <memory>
+#include <new>
 #include <stdexcept>
 #include <subathon/server/receipt_intake.hpp>
 #include <subathon/server/sqlite_writer.hpp>
@@ -20,6 +24,50 @@ using subathon::server::testing::SqliteWriterWorkAccess;
 using subathon::server::testing::WorkControlFault;
 
 namespace {
+// One-shot allocation failure of the arming thread, for this test program only (#1788).
+thread_local bool fail_next_allocation = false;
+thread_local int failed_allocations = 0;
+} // namespace
+
+void *operator new(std::size_t size) {
+    if (fail_next_allocation) {
+        fail_next_allocation = false;
+        ++failed_allocations;
+        throw std::bad_alloc();
+    }
+    for (;;) {
+        if (void *memory = std::malloc(size ? size : 1))
+            return memory;
+        const auto handler = std::get_new_handler();
+        if (!handler)
+            throw std::bad_alloc();
+        handler();
+    }
+}
+void operator delete(void *memory) noexcept { std::free(memory); }
+void operator delete(void *memory, std::size_t) noexcept { std::free(memory); }
+
+namespace {
+// Delivers the writer's first queued dispatch itself with the allocation failure armed, and
+// keeps an escaping exception out of the Qt event loop. Later events pass untouched.
+class FailFirstDispatch final : public QObject {
+  public:
+    bool handled = false, escaped = false;
+    bool eventFilter(QObject *receiver, QEvent *event) override {
+        if (handled || event->type() != QEvent::MetaCall)
+            return false;
+        handled = true;
+        fail_next_allocation = true;
+        try {
+            receiver->event(event);
+        } catch (...) {
+            escaped = true;
+        }
+        fail_next_allocation = false;
+        return true;
+    }
+};
+
 // Independent fixture SQL only: never executes the work/session algorithm.
 class Observer final {
   public:
@@ -1249,6 +1297,58 @@ class SqliteWriterWorkTests final : public QObject {
         QCOMPARE(healthy_calls, 1);
         QCOMPARE(observer_->scalar("SELECT COUNT(*) FROM counters").toInt(), 1);
         QCOMPARE(observer_->scalar("SELECT SUM(amount) FROM counters").toInt(), 40);
+    }
+
+    // #1788: the unit's state cannot be allocated, so its body never runs and nothing begins.
+    void failedStateAllocationKeepsQueueRunning() {
+        FailFirstDispatch fault;
+        int bodies = 0;
+        QList<int> order;
+        SqliteWorkResult result;
+        StorageError batch = StorageError::not_open;
+        SqliteWriter writer;
+        StorageLimits limits;
+        limits.pending_batches = 2;
+        QCOMPARE(writer.open(path_, limits), StorageError::none);
+        // Qt allocates a receiver's connection data on its first queued call: do it unarmed.
+        QObject::connect(&writer, &QObject::objectNameChanged, &fault, [] {});
+        writer.installEventFilter(&fault);
+        QCOMPARE(writer.enqueue_work(
+                     [&](SqliteWorkContext context) {
+                         fail_next_allocation = false;
+                         ++bodies;
+                         auto session = context.begin();
+                         (void)session.execute(put(1, 10));
+                         session.commit();
+                         return QVariant(10);
+                     },
+                     [&](SqliteWorkResult r) {
+                         result = std::move(r);
+                         order.append(1);
+                     }),
+                 StorageError::none);
+        QCOMPARE(writer.enqueue({put(2, 20)},
+                                [&](WriteResult r) {
+                                    batch = r.error;
+                                    order.append(2);
+                                }),
+                 StorageError::none);
+        QCOMPARE(writer.shutdown([&] { order.append(3); }), StorageError::none);
+        failed_allocations = 0;
+        QCoreApplication::sendPostedEvents(&writer, QEvent::MetaCall);
+        QVERIFY(fault.handled);
+        QCOMPARE(failed_allocations, 1);
+        QCOMPARE(bodies, 0);
+        QVERIFY2(!fault.escaped, "The failed allocation escaped the writer's dispatch");
+        QTRY_VERIFY(order.contains(3));
+        QCOMPARE(order, QList<int>({1, 2, 3}));
+        check_result(result, TransactionOutcome::not_started, WorkError::work_exception);
+        QCOMPARE(batch, StorageError::none);
+        QCOMPARE(bodies, 0);
+        QCOMPARE(observer_->scalar("SELECT group_concat(id || ':' || amount) FROM counters"),
+                 QVariant("2:20"));
+        SqliteWriter fresh;
+        QCOMPARE(fresh.open(path_), StorageError::none);
     }
 
     void admissionErrorsDoNotInvokeWork() {
