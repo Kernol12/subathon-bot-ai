@@ -3047,6 +3047,17 @@ class DesktopClientTests : public QObject {
         wrong("D6 time too large", "K", R"("applied":"10000")",
               R"("applied":"9223372036854775808")");
         wrong("D6 unknown tie", "K", R"("63"]])", R"("65"]])");
+
+        // #1826
+        const auto minute = effect("616464", "milliseconds", "60000", "60000");
+        const QByteArray ties = R"("priority_ties":[)";
+        wrong("SD7 blocker of another group", "Apart", decided("63", "selected", minute),
+              decided("63", "exclusive_group", {}, "61"));
+        wrong("SD7 blocker without a group", "Apart", decided("64", "selected", minute),
+              decided("64", "exclusive_group", {}, "63"));
+        wrong("SD7 tie of two groups", "Apart", ties, ties + R"(["62","63"])");
+        wrong("SD7 tie without a group", "Apart", ties, ties + R"(["63","64"])");
+        wrong("SD7 tie of two priorities", "Apart", ties, ties + R"(["61","62"])");
     }
     void RulesCD_tried() {
         QFETCH(QString, rules);
@@ -3475,6 +3486,11 @@ class DesktopClientTests : public QObject {
         wrong("change of none", delta, decided("64", "disabled", time));
         wrong("tie of one", R"(["61","62","63"])", R"(["61"])");
         wrong("tie with one off", R"("63"]])", R"("63","64"]])");
+        wrong("blocker off", gamma, decided("63", "exclusive_group", {}, "64"));
+        wrong("blocker blocked", gamma, decided("63", "exclusive_group", {}, "62"));
+        wrong("blocker without exclusion", gamma, decided("63", "excluded", {}, "61"));
+        wrong("tie with itself", R"(["61","62","63"])", R"(["61","61"])");
+        wrong("tie in another order", R"(["61","62","63"])", R"(["61","63","62"])");
         QTest::newRow("tie without rules")
             << acceptedBody(tried("6b", "100", "limit_reached", {}, "null", R"([["61","62"]])"));
     }
@@ -3786,9 +3802,11 @@ class DesktopClientTests : public QObject {
         QTest::newRow("sending") << true;
         QTest::newRow("time") << true;
         QTest::newRow("status") << false;
+        QTest::newRow("told") << true; // of the language, with the outcome there already
     }
     void RulesSM9_unknown() {
         QFETCH(bool, timed);
+        LanguageModel language("en_US", std::nullopt);
         DraftRig r(timed);
         QVERIFY(r.begin() == kRulesOpen && r.notStarted() && r.rulesAnswer(rulesReply("G")));
         r.model.switchRule();
@@ -3804,6 +3822,11 @@ class DesktopClientTests : public QObject {
             r.model.edit("100");
             r.model.submit();
             QCOMPARE(r.drafts.size(), 0);
+        } else if (QTest::currentDataTag() == QByteArray("told")) {
+            QCOMPARE(sendDraft(r), "");
+            QVERIFY(r.draftAnswer(draftReply("G off")));
+            clock.advance(ms(1));
+            r.model.setLanguageModel(language);
         } else {
             QCOMPARE(sendDraft(r), "");
             clock.advance(ms(1));
@@ -3812,8 +3835,27 @@ class DesktopClientTests : public QObject {
         QCOMPARE(clock.now(), ms(3001));
         QVERIFY(!r.model.trying());
         QCOMPARE(draftAt(r), kOffG + " waiting / 100 / time.unavailable / ");
+        QStringList told;
+        connect(&r.model, &RulesSetupModel::changed, &r.model, [&] { told << draftAt(r); });
         QVERIFY(r.notStarted());
         QCOMPARE(draftAt(r), kOffG + " / 100 /  / ");
+        QCOMPARE(told, QStringList(kOffG + " / 100 /  / "));
+    }
+
+    // Without a draft, when another rule is selected in between.
+    void RulesSM10_selected() {
+        DraftRig r;
+        QVERIFY(r.begin() == kRulesOpen && r.notStarted() && r.rulesAnswer(rulesReply("K")));
+        r.timePoll.advance(ms(1000));
+        r.timePoll.cancel();
+        r.timePoll.advance(ms(2001));
+        r.model.select(1);
+        QVERIFY(!r.model.canSwitch());
+        QList<bool> told;
+        connect(&r.model, &RulesSetupModel::changed, &r.model,
+                [&] { told << r.model.canSwitch(); });
+        QVERIFY(r.notStarted());
+        QCOMPARE(told, QList{true});
     }
 };
 

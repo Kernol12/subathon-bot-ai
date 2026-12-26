@@ -211,6 +211,12 @@ inline std::optional<HttpReply> settingsToTry(const QString &name) {
         alpha["common_condition"] = notChain(1, leaf("text", "actor_display_name", "equal", "x"));
         return rulesOf("6d66", {alpha});
     }
+    if (name == u"Apart") { // #1826: Beta is lower in the group of Alpha, the others have none
+        auto beta = ruleLike("62", "Beta");
+        alpha["exclusive_group_ref"] = beta["exclusive_group_ref"] = "67";
+        alpha["priority"] = "20";
+        return rulesOf("6170", {alpha, beta, ruleLike("63", "Gamma"), ruleLike("64", "Delta")});
+    }
     if (name == u"K0") // #1826: with Alpha off
         return switched(*settingsToTry("K"), 0, false, "6a");
     if (name != u"K")
@@ -326,6 +332,14 @@ inline QByteArray triedBody(const QString &name) {
                          decided("63", "exclusive_group", {}, "61") + ',' +
                          decided("64", "disabled") + ']',
                      R"([["61","62","63"]])");
+    if (name == u"Apart") {
+        const auto minute = effect("616464", "milliseconds", "60000", "60000");
+        return tried("6170", "100", {}, "3 180000 3780000 0 false",
+                     '[' + decided("61", "selected", minute) + ',' +
+                         decided("62", "exclusive_group", {}, "61") + ',' +
+                         decided("63", "selected", minute) + ',' +
+                         decided("64", "selected", minute) + ']');
+    }
     if (name == u"missing_fact")
         return tried("6d66", "100", "missing_fact", {},
                      '[' + decided("61", "condition_unknown") + ']');
