@@ -22,9 +22,9 @@ using public_reply::failure;
 
 class Read final : public std::enable_shared_from_this<Read> {
   public:
-    Read(Program &program, SqliteReader &reader, overlay::Verifier &verifier,
+    Read(Program &program, SqliteReader &reader, overlay::Verifier &verifier, bool label,
          overlay::Presentation saved, ot::Current current, ot::Done done)
-        : program_(program), reader_(reader), verifier_(verifier), saved_(saved),
+        : program_(program), reader_(reader), verifier_(verifier), label_(label), saved_(saved),
           current_(std::move(current)), done_(std::move(done)) {}
 
     // A check can finish inline. Its continuation owns the read before admission.
@@ -55,10 +55,11 @@ class Read final : public std::enable_shared_from_this<Read> {
         ++testing::overlay_probe.observations;
 #endif
         if (saved_.projection == overlay::Projection::progress) {
-            observation_ =
-                program_.unavailable()
-                    ? failure(503, "unavailable")
-                    : milestone::observe(reader_, program_.configuration(), milestone::Stored{});
+            observation_ = program_.unavailable()
+                               ? failure(503, "unavailable")
+                               : milestone::observe(
+                                     reader_, program_.configuration(), milestone::Stored{},
+                                     label_ ? milestone::Body::label : milestone::Body::progress);
             return check();
         }
         TimerPorts::read_overlay(program_,
@@ -86,6 +87,7 @@ class Read final : public std::enable_shared_from_this<Read> {
     Program &program_;
     SqliteReader &reader_;
     overlay::Verifier &verifier_;
+    const bool label_;
     const overlay::Presentation saved_;
     ot::Current current_;
     ot::Done done_;
@@ -95,9 +97,10 @@ class Read final : public std::enable_shared_from_this<Read> {
 
 overlay_transport::Ports overlay_ports(Program &program, SqliteReader &reader,
                                        overlay::Verifier &verifier) {
-    return {verifier, [&](overlay::Presentation saved, ot::Current current, ot::Done done) {
-                std::make_shared<Read>(program, reader, verifier, saved, std::move(current),
-                                       std::move(done))
+    return {verifier, [&](const ot::Route &route, overlay::Presentation saved, ot::Current current,
+                          ot::Done done) {
+                std::make_shared<Read>(program, reader, verifier, route.label, saved,
+                                       std::move(current), std::move(done))
                     ->check();
             }};
 }

@@ -13,10 +13,12 @@ namespace overlay_transport {
 struct Route {
     std::string_view target;
     overlay::Projection projection;
+    bool label = false; // #1793: with the name of the next milestone
 };
 inline constexpr std::array routes{
     Route{"/api/v1/overlay/timer", overlay::Projection::timer},
-    Route{"/api/v1/overlay/progress", overlay::Projection::progress}};
+    Route{"/api/v1/overlay/progress", overlay::Projection::progress},
+    Route{"/api/v1/overlay/progress-label", overlay::Projection::progress, true}};
 using Reply = api_negotiation::Reply;
 using Input = std::variant<overlay::Presentation, Reply>;
 
@@ -31,7 +33,7 @@ using Current = std::function<bool()>;
 using Done = std::function<bool(Reply)>;
 struct Ports {
     overlay::Verifier &verifier;
-    std::function<void(overlay::Presentation, Current, Done)> read;
+    std::function<void(const Route &, overlay::Presentation, Current, Done)> read; // of `routes`
 };
 bool install(api_host::Transport &, Ports);
 } // namespace overlay_transport

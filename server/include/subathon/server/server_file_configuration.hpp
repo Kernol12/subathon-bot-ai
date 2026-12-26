@@ -122,6 +122,7 @@
 #include <QByteArrayView>
 #include <QString>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -139,6 +140,7 @@ struct ServerFileTimer {
 struct ServerFileMilestones {
     std::string track_ref;
     std::vector<core::MilestoneTarget> targets; // micro-points, strictly ascending, > 0
+    std::map<std::string, std::string> names;   // revision 3, by milestone_ref; absent: unnamed
 };
 // A validated file. Values only; it grants nothing and is not yet retained.
 struct ServerFileConfiguration {

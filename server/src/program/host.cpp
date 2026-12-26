@@ -57,6 +57,8 @@ constexpr std::string_view owner_setup_capability = "api.owner-setup.v1";
 constexpr std::string_view login_capability = "api.login.v1";
 constexpr std::string_view progress_capability = "api.milestone-progress.v1";
 constexpr std::string_view progress_target = "/api/v1/milestones/progress";
+constexpr std::string_view details_capability = "api.milestone-details.v1";
+constexpr std::string_view details_target = "/api/v1/milestones/details";
 constexpr std::string_view setup_capability = "api.setup-status.v1";
 constexpr std::string_view setup_target = "/api/v1/setup/status";
 constexpr std::string_view trial_capability = "api.setup-trial.v1";
@@ -71,9 +73,9 @@ constexpr std::string_view twitch_complete_target = "/api/v1/providers/twitch/li
 // All GETs precede POSTs on the transport. The timer dispatcher retains local indices 0–2.
 constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
                         overlay_links_index = 4, twitch_state_index = 5, token_state_index = 6,
-                        setup_time_index = 7, setup_rules_index = 8, start_index = 9,
-                        pause_index = 10, trial_index = 11, twitch_enter_index = 12,
-                        twitch_complete_index = 14, token_enter_index = 15;
+                        setup_time_index = 7, setup_rules_index = 8, details_index = 9,
+                        start_index = 10, pause_index = 11, trial_index = 12,
+                        twitch_enter_index = 13, twitch_complete_index = 15, token_enter_index = 16;
 // The three Twitch commands follow each other in the order of twitch_setup::Kind.
 constexpr bool twitch_command(std::uint32_t route) {
     return route >= twitch_enter_index && route <= twitch_complete_index;
@@ -268,7 +270,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
             ReadResult result;
             result.access = milestone::authorize(
                 policy && policy->is_current(pin), lookup, accounts, *now, [&](const auto &actor) {
-                    if (route == progress_index)
+                    if (route == progress_index || route == details_index)
                         return milestone::current_use(session, actor, file().milestones.track_ref);
                     const auto access = setup_owner(session, actor);
                     if (twitch_route(route))
@@ -293,6 +295,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                                             : route == provider_index ? provider_capability
                                             : route == trial_index    ? trial_capability
                                             : route == setup_index    ? setup_capability
+                                            : route == details_index  ? details_capability
                                                                       : progress_capability;
                     return std::ranges::find(*advertised, capability) != advertised->end();
                 },
@@ -330,6 +333,8 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                     }
                     if (!reader || reason)
                         return public_reply::failure(503, "unavailable");
+                    if (route == details_index)
+                        return milestone::details(*reader, &file());
                     return milestone::observe(*reader, &file(), milestone::Stored{});
                 });
             if (reply)
@@ -491,9 +496,9 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
             body = std::move(input->body);
         }
     } else {
-        if (get->route == progress_index || get->route == setup_index ||
-            get->route == provider_index || get->route == twitch_state_index ||
-            get->route == token_state_index)
+        if (get->route == progress_index || get->route == details_index ||
+            get->route == setup_index || get->route == provider_index ||
+            get->route == twitch_state_index || get->route == token_state_index)
             return read(std::move(handle), std::move(*get));
         if (get->route == std::uint32_t(tl::Route::state))
             command = std::move(*get);
@@ -774,13 +779,13 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
 
     std::vector<std::string_view> enabled;
     if (d.edge)
-        enabled = {progress_capability,    tl::capability,
-                   owner_setup_capability, login_capability,
-                   setup_capability,       trial_capability,
-                   provider_capability,    overlay_links::capability,
-                   twitch_capability,      streamelements_setup::capability,
-                   review::capability,     setup_time::capability,
-                   setup_rules::capability};
+        enabled = {progress_capability,     tl::capability,
+                   owner_setup_capability,  login_capability,
+                   setup_capability,        trial_capability,
+                   provider_capability,     overlay_links::capability,
+                   twitch_capability,       streamelements_setup::capability,
+                   review::capability,      setup_time::capability,
+                   setup_rules::capability, details_capability};
     auto profile = api_negotiation::make_profile(true, enabled, d.origin);
     if (!std::holds_alternative<api_negotiation::Profile>(profile))
         return refuse(Serve::refused, "host.refused");
@@ -810,7 +815,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                                      {std::string(twitch_state_target), false},
                                      {std::string(streamelements_setup::state_target), false},
                                      {std::string(setup_time::state_target), false},
-                                     {std::string(setup_rules::target), false}};
+                                     {std::string(setup_rules::target), false},
+                                     {std::string(details_target), false}};
         composition.posts = {
             {std::string(timer_start_target), false, nullptr},
             {std::string(timer_pause_target), false, nullptr},

@@ -9,6 +9,7 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
+#include <QStringDecoder>
 #include <QUuid>
 #include <algorithm>
 #include <array>
@@ -32,6 +33,7 @@ constexpr int maximum_depth = 16;
 constexpr std::size_t maximum_targets = 4096;
 constexpr std::size_t maximum_ref_bytes = 256;
 constexpr std::size_t maximum_callback_bytes = 2048;
+constexpr std::size_t maximum_name_bytes = 160;
 constexpr std::int64_t int64_max = std::numeric_limits<std::int64_t>::max();
 constexpr std::int64_t int64_min = std::numeric_limits<std::int64_t>::min();
 constexpr std::int64_t uint32_max = std::numeric_limits<std::uint32_t>::max();
@@ -169,6 +171,28 @@ std::optional<std::string> text(const Value *v, const std::string &path, Finding
 std::optional<std::string> reference(const Value *v, const std::string &path, Findings &findings) {
     auto out = text(v, path, findings);
     if (out && (out->empty() || out->size() > maximum_ref_bytes)) {
+        findings.invalid(path);
+        return std::nullopt;
+    }
+    return out;
+}
+
+// milestones.targets[].name (revision 3): 1-160 bytes without a control character or a line
+// separator, and not only spaces.
+std::optional<std::string> milestone_name(const Value *v, const std::string &path,
+                                          Findings &findings) {
+    auto out = text(v, path, findings);
+    if (!out)
+        return std::nullopt;
+    // The strict syntax step has checked the UTF-8. A leading U+FEFF is text here.
+    QStringDecoder utf8(QStringDecoder::Utf8, QStringDecoder::Flag::ConvertInitialBom);
+    const QString decoded = utf8(QByteArrayView(*out));
+    bool visible = false, refused = out->size() > maximum_name_bytes;
+    for (const char32_t c : decoded.toUcs4()) {
+        refused = refused || c < 0x20 || (c >= 0x7F && c <= 0x9F) || c == 0x2028 || c == 0x2029;
+        visible = visible || QChar::category(c) != QChar::Separator_Space;
+    }
+    if (refused || !visible) {
         findings.invalid(path);
         return std::nullopt;
     }
@@ -339,6 +363,7 @@ constexpr std::initializer_list<std::string_view> node_keys{"all",
 constexpr std::initializer_list<std::string_view> no_keys{};
 constexpr std::initializer_list<std::string_view> channel_key{"channel_id"};
 constexpr std::initializer_list<std::string_view> twitch_key{"twitch"};
+constexpr std::initializer_list<std::string_view> name_key{"name"};
 constexpr std::initializer_list<std::string_view> callback_key{"installation_callback_url"};
 constexpr std::initializer_list<std::string_view> cut_payloads{
     "activate_modifier", "extend_modifier", "terminate_modifier", "chat",     "announcement",
@@ -422,8 +447,8 @@ class Decoder {
         std::optional<std::string> channel_id;   // revision 2, optional
         std::optional<std::string> callback_url; // revision 2, optional
     };
-    // Revision 1 names only the settlement policy; revision 2 adds the optional channel_id and
-    // providers.twitch, in that key-table order.
+    // Revision 1 names only the settlement policy; revision 2 and later add the optional channel_id
+    // and providers.twitch, in that key-table order.
     std::optional<Providers> providers(const Value *v, const std::string &path, bool revision2) {
         const Object o(v, path, f_, {"streamelements"}, {}, revision2 ? twitch_key : no_keys);
         const Object se(o.get("streamelements"), o.path("streamelements"), f_,
@@ -442,7 +467,9 @@ class Decoder {
                    : std::nullopt;
     }
 
-    std::optional<ServerFileMilestones> milestones(const Value *v, const std::string &path) {
+    // Revision 3 adds the optional name of a target.
+    std::optional<ServerFileMilestones> milestones(const Value *v, const std::string &path,
+                                                   bool revision3) {
         const Object o(v, path, f_, {"track_ref", "targets"});
         if (!o.present())
             return std::nullopt;
@@ -466,11 +493,14 @@ class Decoder {
         std::optional<MilestoneTarget> previous;
         for (std::size_t i = 0; i != list->items.size(); ++i) {
             const auto element = at_index(list_path, i);
-            const Object target(&list->items[i], element, f_, {"milestone_ref", "target_points"});
+            const Object target(&list->items[i], element, f_, {"milestone_ref", "target_points"},
+                                {}, revision3 ? name_key : no_keys);
             const auto ref =
                 reference(target.get("milestone_ref"), target.path("milestone_ref"), f_);
             const auto points =
                 micro_points(target.get("target_points"), target.path("target_points"));
+            // As above: an invalid name is a finding, and the file is refused.
+            const auto name = milestone_name(target.get("name"), target.path("name"), f_);
             if (!ref || !points) {
                 ok = false;
                 previous.reset();
@@ -486,6 +516,8 @@ class Decoder {
                 ok = false;
             }
             out.targets.push_back(current);
+            if (name)
+                out.names.emplace(*ref, *name);
             previous = current;
         }
         return ok ? std::optional{out} : std::nullopt;
@@ -1131,9 +1163,9 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
         return refused(Refusal::missing_key, "revision");
     if (revision->kind != Kind::number || revision->text.find_first_of(".eE") != std::string::npos)
         return refused(Refusal::invalid_value, "revision");
-    if (revision->text != "1" && revision->text != "2")
+    if (revision->text != "1" && revision->text != "2" && revision->text != "3")
         return refused(Refusal::unsupported_value, "revision");
-    const bool revision2 = revision->text == "2";
+    const bool revision3 = revision->text == "3", revision2 = revision3 || revision->text == "2";
 
     // Steps 5-8 over the whole file, in the order of the key table.
     Findings findings;
@@ -1144,7 +1176,7 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
     const auto currency = decoder.currency(root.get("currency"), "currency");
     const auto timer = decoder.timer(root.get("timer"), "timer");
     auto providers = decoder.providers(root.get("providers"), "providers", revision2);
-    const auto milestones = decoder.milestones(root.get("milestones"), "milestones");
+    const auto milestones = decoder.milestones(root.get("milestones"), "milestones", revision3);
     Targets targets;
     if (timer)
         targets.timer_ref = timer->timer_ref;
