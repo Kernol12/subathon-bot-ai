@@ -225,7 +225,7 @@ class Session {
     // Item gaps that ingest and the retired-delivery rule report, counted per reason.
     [[nodiscard]] std::uint64_t item_gaps(streamelements_astro::Gap) const;
     // Why the last subscription was refused; absent when it was not.
-    [[nodiscard]] std::optional<Refusal> refusal() const { return std::nullopt; }
+    [[nodiscard]] std::optional<Refusal> refusal() const { return refusal_; }
     // The journal that ingest reports into for this session.
     [[nodiscard]] streamelements_astro::CoverageJournal &journal();
 
@@ -268,6 +268,7 @@ class Session {
     std::optional<Link> current_;
     std::optional<Link> handoff_;
     std::optional<std::int64_t> retry_at_ms_;
+    std::optional<Refusal> refusal_;
     std::int64_t backoff_ms_{first_backoff_ms};
     std::optional<std::int64_t> last_contact_utc_ms_;
     std::vector<GapRecord> gaps_;
