@@ -1010,15 +1010,6 @@ class SetupRulesTests final : public QObject {
                                  "60000", "-1");
         const QByteArray name = R"("name":"Subscription or cheer",)",
                          action = R"("action_ref":@add@,)", version = R"("version_ref":@3@,)";
-        QVERIFY(drafts(
-            {row("unknown key", edit(sub, "\"unit\"", R"("pasted":"x","unit")"), "unknown_key",
-                 delta),
-             row("no name", edit(sub, name, ""), "missing_key", ".name"),
-             row("target", edit(sub, "@main@", "@other@"), "invalid_value", delta + ".target_ref"),
-             row("negative points", points, "unsupported_value", delta + ".fixed"),
-             row("rule version", edit(sub, name, version + name), "unknown_key", ""),
-             row("action version", edit(sub, action, action + version), "unknown_key",
-                 ".actions[0]")}));
         // An index of a node is 1 to 4095 (§2), and that is step 7.
         const auto common = [](const QByteArray &node) {
             return edit(shorter, R"("common_condition":[])",
@@ -1027,7 +1018,15 @@ class SetupRulesTests final : public QObject {
         const std::string first = ".common_condition[0]";
         const auto zero = common(R"({"not":#0#})");
         QVERIFY(drafts(
-            {row("the root", zero, "invalid_value", first + ".not"),
+            {row("unknown key", edit(sub, "\"unit\"", R"("pasted":"x","unit")"), "unknown_key",
+                 delta),
+             row("no name", edit(sub, name, ""), "missing_key", ".name"),
+             row("target", edit(sub, "@main@", "@other@"), "invalid_value", delta + ".target_ref"),
+             row("negative points", points, "unsupported_value", delta + ".fixed"),
+             row("rule version", edit(sub, name, version + name), "unknown_key", ""),
+             row("action version", edit(sub, action, action + version), "unknown_key",
+                 ".actions[0]"),
+             row("the root", zero, "invalid_value", first + ".not"),
              row("past 4095", common(R"({"not":#4096#})"), "invalid_value", first + ".not"),
              row("in all", common(R"({"all":[#1#,#0#]})"), "invalid_value", first + ".all[1]"),
              row("in any", edit(shorter, R"([{"text")", R"([{"any":[#1#,#2#,#4096#]},{"text")"),
