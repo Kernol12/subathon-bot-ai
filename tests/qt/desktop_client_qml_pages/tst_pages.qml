@@ -1659,7 +1659,7 @@ TestCase {
             compare(expected.filter(text => !drawn.includes(text)), [], part + ": every text was drawn")
             verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
             fuzzyCompare(panel.mapToItem(flick, 0, 0).x + panel.width / 2, flick.width / 2, 1, "centred")
-            compare(stops(), rulesStops.concat(buttons))
+            compare(stops(), rulesStops.concat(buttons, trialStops))
         }
         check("first", rulesOf(words, names, 1, plainOf(words, "One minute per qualifying event")), ["rule1", "rule2", "rule3", "rule4", "rule5", "rulesNext"])
         const [one, two] = ["rule1", "rule2"].map(shown), plain = orbit.framePixels(one, ink)
@@ -1761,7 +1761,7 @@ TestCase {
             }
             compare(expected.filter(text => !drawn.includes(text)), [], "every text was drawn")
             verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
-            compare(stops(), rulesStops.concat("rule1"))
+            compare(stops(), rulesStops.concat("rule1", trialStops))
         }
     }
 
@@ -1798,5 +1798,212 @@ TestCase {
         note("moved")
         const two = ["Alpha", "Beta"]
         compare(found, [said("en", two, numbers.en), said("de", two, numbers.de), said("de", two, numbers.de), said("de", ["Alpha", "Gamma", "Beta"], moved)])
+    }
+
+    // #418: the rules tried with a number of Bits, below the list. Rows CV0-CV5 are the brief's table.
+    readonly property var trialStops: ["rulesBits", "rulesRun"]
+    readonly property var trialWords: ({
+        en: {intro: ["Trial only · Twitch cheer",
+                     "Try a synthetic cheer with the current rules, initial time and maximum. The trial starts at zero points and changes nothing live. Nothing goes to Twitch or chat.",
+                     "The trial excludes other events, live state including the hard end, permissions, milestones and providers.", "Bits"],
+             run: "Run trial", bad: "Enter 1 to 1000000 Bits using digits only, without leading zeros.", running: "Running trial…", changed: "Settings changed. Try again.",
+             facts: ["Bits", "Matched rules", "Time change after the cap", "Time after the trial", "Score change (points)", "Time limited by the cap"],
+             result: "Trial result · No live changes", no: "No", selected: "Selected", unmatched: "Condition not met",
+             minute: "Time: Requested +0:01:00, Applied +0:01:00, Time limited by the cap: No",
+             K: ["100", "1", "+0:00:10", "1:00:10", "+1.2", "Yes", "1. Alpha", "Selected", "Time: Requested +0:01:00, Applied +0:00:10, Time limited by the cap: Yes",
+                 "Points: Requested +1.2, Applied +1.2", "2. Beta", "Excluded by: 1. Alpha", "3. Gamma", "Group won by: 1. Alpha", "4. Delta", "Off", "Equal priority", "1. Alpha\n2. Beta\n3. Gamma"],
+             missing_fact: ["Trial only · A rule needs information this cheer does not provide.", "1. Alpha", "Missing information"],
+             unsupported_rule: ["Trial only · A rule could not be simulated.", "1. Alpha", "Selected"],
+             limit_reached: ["Trial only · A simulation limit was reached.", "No selection available"],
+             403: "Trials are restricted to the signed-in owner.", 503: "Trials are temporarily unavailable.", unusable: "The server sent an invalid trial result."},
+        de: {intro: ["Nur ein Test · Twitch-Cheer",
+                     "Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test startet bei null Punkten und ändert keine Live-Daten. Nichts geht an Twitch oder den Chat.",
+                     "Der Test berücksichtigt keine anderen Ereignisse, keinen Livezustand einschließlich des festen Endes, keine Berechtigungen, Meilensteine oder Anbieter.", "Bits"],
+             run: "Test starten", changed: "Einstellungen geändert. Bitte erneut testen.",
+             facts: ["Bits", "Zutreffende Regeln", "Zeitänderung nach Begrenzung", "Zeit nach dem Test", "Änderung des Punktestands (Punkte)", "Zeit durch Höchstzeit begrenzt"],
+             result: "Testergebnis · Keine Änderungen am Livebetrieb", no: "Nein",
+             K: ["100", "1", "+0:00:10", "1:00:10", "+1,2", "Ja", "1. Alpha", "Ausgewählt", "Zeit: Angefordert +0:01:00, Angewendet +0:00:10, Zeit durch Höchstzeit begrenzt: Ja",
+                 "Punkte: Angefordert +1,2, Angewendet +1,2", "2. Beta", "Ausgeschlossen durch: 1. Alpha", "3. Gamma", "Gewinner der Gruppe: 1. Alpha", "4. Delta", "Aus", "Gleiche Priorität", "1. Alpha\n2. Beta\n3. Gamma"],
+             missing_fact: ["Nur ein Test · Eine Regel benötigt Informationen, die dieser Cheer nicht liefert.", "1. Alpha", "Angaben fehlen"],
+             unsupported_rule: ["Nur ein Test · Eine Regel konnte nicht simuliert werden.", "1. Alpha", "Ausgewählt"],
+             limit_reached: ["Nur ein Test · Ein Simulationslimit wurde erreicht.", "Keine Auswahl verfügbar"],
+             403: "Nur der angemeldete Inhaber darf Tests durchführen.", 503: "Tests sind vorübergehend nicht verfügbar.", unusable: "Der Server hat ein ungültiges Testergebnis gesendet."}})
+    function trialTexts(picture) {
+        verify(!picture || orbit.capture("trial-" + picture), "picture")
+        return texts(shown("rulesTrial"))
+    }
+    // The form, and below it what is said of the trial.
+    function trialOf(words, ...said) { return [...words.intro, words.run].concat(...said) }
+    // The figures under their names, then the lines about the rules.
+    function outcomeOf(words, said) { return trialOf(words, words.result, ...words.facts.map((name, i) => [name, said[i]]), said.slice(6)) }
+    function tryRules(answer, bits = "100") {
+        type("rulesBits", bits)
+        press("rulesRun")
+        verify(orbit.tryAnswer(answer), "one trial is out")
+        settle()
+    }
+
+    // CV0. The owner's check of #1785: a rule chosen on the scrolled page is whole in the window.
+    function test_RulesCV0_chosen_data() { return test_RulesV6_look_data() }
+    function test_RulesCV0_chosen(row) {
+        enterRules("Deep", {language: row.look.slice(0, 2), darkTheme: row.look.endsWith("dark")})
+        win.width = row.width
+        win.height = row.height
+        settle()
+        const flick = view(), rule = shown("rule1"), top = () => rule.mapToItem(flick, 0, 0).y
+        const whole = () => {
+            settle()
+            const at = rule.mapToItem(flick, 0, 0)
+            verify(rule.checked && rule.visible && rule.activeFocus && orbit.inView(rule))
+            verify(at.x >= 0 && at.y >= 0 && at.x + rule.width <= flick.width && at.y + rule.height <= flick.height, "whole")
+        }
+        rule.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_PageDown)
+        settle()
+        verify(flick.contentY > 0 && rule.activeFocus && top() + rule.height < 0, "above the window")
+        keyClick(Qt.Key_Space)
+        whole()
+        flick.contentY = rule.mapToItem(flick.contentItem, 0, 0).y + 5
+        settle()
+        verify(top() < 0 && top() + rule.height > 0, "cut off")
+        mouseClick(rule)
+        whole()
+    }
+
+    function test_RulesCV1_use() {
+        enterRules("G", {timer: "running"})
+        const words = trialWords.en, field = shown("rulesBits"), run = shown("rulesRun"), minute = ["1. Subscription or cheer", words.selected, words.minute]
+        compare(trialTexts("open"), trialOf(words))
+        type("rulesBits", "10000000")
+        keyClick(Qt.Key_Return)
+        settle()
+        compare(trialTexts("bad"), [...words.intro, words.bad, words.run])
+        compare([field.text, field.activeFocus, orbit.describe(field), orbit.tries()], ["10000000", true, words.bad, []])
+        type("rulesBits", "100")
+        view().contentY = view().contentHeight - view().height
+        settle()
+        mouseClick(run)
+        mouseClick(run)
+        const reads = orbit.rulesReads()
+        tryVerify(() => orbit.rulesReads() > reads, 3000)
+        keyClick(Qt.Key_5)
+        settle()
+        compare([trialTexts("running"), field.text, run.enabled, field.activeFocus], [trialOf(words, words.running), "100", false, true])
+        verify(orbit.tryPending() && orbit.tryAnswer("Z"))
+        settle()
+        compare(trialTexts("result"), outcomeOf(words, ["100", "1", "+0:01:00", "1:01:00", "0", words.no, ...minute]))
+        type("rulesBits", "99")
+        compare(trialTexts(), trialOf(words))
+        press("rulesRun")
+        verify(orbit.tryAnswer("99"))
+        settle()
+        compare(trialTexts(), outcomeOf(words, ["99", "0", "0:00:00", "1:00:00", "0", words.no, minute[0], words.unmatched]))
+        compare(orbit.tries(), ["100", "99"])
+    }
+
+    function test_RulesCV2_look_data() { return test_RulesV6_look_data() }
+    function test_RulesCV2_look(row) {
+        const language = row.look.slice(0, 2), dark = row.look.endsWith("dark"), words = trialWords[language], other = language === "en" ? "de" : "en"
+        enterRules("K", {language, darkTheme: dark})
+        win.width = row.width
+        win.height = row.height
+        const flick = view(), field = shown("rulesBits"), run = shown("rulesRun"), expected = outcomeOf(words, words.K)
+        tryRules("K")
+        compare(trialTexts(row.tag), expected)
+        const said = labels(item("rulesTrial")).slice(5)
+        verify(said[0].text === words.result && orbit.inView(said[0]), "the result is in view")
+        compare(said.map(line => orbit.nameOf(line)), expected.slice(5))
+        verify(said.every(line => orbit.roleOf(line) === Accessible.StaticText), "read as text")
+        compare([field, run].map(part => orbit.nameOf(part)).concat([field, run].map(part => orbit.roleOf(part))), ["Bits", words.run, Accessible.EditableText, Accessible.Button])
+        choose(other, dark)
+        compare(trialTexts(), outcomeOf(trialWords[other], trialWords[other].K))
+        choose(language, dark)
+        let drawn = []
+        for (let y = 0; !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+            flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+            settle()
+            const seen = orbit.survey(win.contentItem)
+            compare([seen.problems, trialTexts([row.tag, y].join("-"))], ["", expected])
+            drawn = drawn.concat(seen.drawn)
+        }
+        compare(expected.filter(text => !drawn.includes(text)), [], "every text was drawn")
+        verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
+        compare(stops(), rulesStops.concat("rule1", "rule2", "rule3", "rule4", trialStops))
+        const marks = [run, field, run].map(part => {
+            part.forceActiveFocus(Qt.TabFocusReason)
+            settle()
+            return [field, run].map(one => orbit.framePixels(one, dark ? "#52bfe0" : "#0b6685"))
+        })
+        verify(marks[1][0] > marks[0][0] && marks[2][1] > marks[1][1], "focus marks")
+        for (let i = 0; i < 4; ++i)
+            keyClick(Qt.Key_Backtab)
+        verify(item("rule2").activeFocus, "the way back")
+        keyClick(Qt.Key_Space)
+        settle()
+        compare([item("rule2").checked, trialTexts(), orbit.tries()], [true, expected, ["100"]])
+    }
+
+    function test_RulesCV3_reasons() {
+        const {en, de} = trialWords
+        enterRules("E0")
+        tryRules("E0")
+        compare([rulesTexts(), trialTexts("empty")], [[ruleWords.en.empty], outcomeOf(en, ["100", "0", "0:00:00", "1:00:00", "0", en.no])])
+        for (const name of ["missing_fact", "unsupported_rule", "limit_reached"]) {
+            holdRules()
+            answerRules(name)
+            compare(trialTexts(), trialOf(en, en.changed))
+            tryRules(name)
+            for (const [language, words] of [["de", de], ["en", en]]) {
+                choose(language)
+                compare(trialTexts(name.replace("_", "-") + "-" + language), trialOf(words, words[name]))
+            }
+        }
+    }
+
+    function test_RulesCV4_gone() {
+        const send = () => { type("rulesBits", "100"); press("rulesRun"); verify(orbit.tryPending()) }
+        // Nothing of the trial before is there, not even by undoing.
+        const anew = () => {
+            press("menuRules")
+            compare(orbit.triesLate("Z"), 1, "cancelled once")
+            settle()
+            compare([trialTexts(), item("rulesBits").text], [trialOf(trialWords.en), ""])
+            item("rulesBits").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(item("rulesBits").text, "")
+        }
+        enterRules("G")
+        send()
+        go("Server")
+        anew()
+        send()
+        signOut(503)
+        compare(trialTexts("sign-out"), trialOf(trialWords.en, trialWords.en.running))
+        signOut(200)
+        signIn()
+        anew()
+        compare(orbit.tries(), ["100", "100"])
+    }
+
+    function test_RulesCV5_refused_data() { return [{tag: "403"}, {tag: "503"}, {tag: "unusable"}, {tag: "moved"}] }
+    function test_RulesCV5_refused(row) {
+        const denied = row.tag === "403", moved = row.tag === "moved"
+        enterRules("G")
+        type("rulesBits", "100")
+        press("rulesRun")
+        holdRules()
+        verify(orbit.tryAnswer(row.tag))
+        settle()
+        for (const language of ["de", "en"]) {
+            const words = trialWords[language]
+            choose(language)
+            compare(rulesTexts(), denied ? [words[403]] : moved ? [timeWords[language].loading] : exampleOf(ruleWords[language]))
+            compare(hidden("rulesTrial") ? [] : trialTexts(row.tag + "-" + language), denied ? [] : moved ? [words.changed] : trialOf(words, words[row.tag]))
+        }
+        compare([hidden("rulesBits"), item("menuRules").activeFocus], [denied || moved, denied || moved])
+        tryVerify(orbit.rulesPending, 3000)
+        answerRules("G")
+        compare([rulesTexts(), trialTexts()], [exampleOf(ruleWords.en), trialOf(trialWords.en, denied ? [] : moved ? trialWords.en.changed : trialWords.en[row.tag])])
+        compare([item("rulesBits").text, orbit.tries()], ["100", ["100"]])
     }
 }

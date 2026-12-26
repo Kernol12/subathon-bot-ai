@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "guided_setup_json.hpp"
 #include "subathon/desktop/negotiate_client.hpp"
 
 #include <QLocale>
@@ -55,6 +56,34 @@ struct Reading {
     QString problem;
 };
 Reading decode(const HttpReply &reply);
+
+// What the server says the rules do with a number of Bits (§5). A place is an index into the rules.
+struct Effect { // of one change
+    bool time = false, limited = false;
+    qint64 requested = 0, applied = 0;
+};
+struct Decision {
+    QString nameId;
+    int blocker = -1;
+    QList<Effect> effects;
+};
+struct Trial {
+    QString reason; // why there are no figures, a catalog ID
+    std::optional<guided::Trial> totals;
+    std::optional<QList<Decision>> decisions; // one for each rule, unless none were selected
+    QList<QList<int>> ties;
+};
+
+// The whole outcome of a trial of `bits` with `rules`, or the catalog ID that says why there is
+// none: "rules.changed" if it belongs to other settings.
+struct Attempt {
+    std::optional<Trial> trial;
+    QString problem;
+};
+Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits);
+
+// As the model gives it.
+QVariantMap display(const Trial &trial, const QLocale &locale);
 
 // nameId, amount and unitId. A whole number that fits 64 bits is a time or points and needs no
 // unit; every other spelling stays exactly as it is and has one.

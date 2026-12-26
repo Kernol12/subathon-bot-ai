@@ -276,6 +276,10 @@ class RulesSetupHttp final : public RulesSetupTransport {
     }
 
     void cancelRules() override { cancelProtected(pending_); }
+    void tryRules(const QByteArray &, const QString &, Completion completion) override {
+        completion(TransportFailure{});
+    }
+    void cancelTry() override {}
 
   private:
     QUrl origin_;

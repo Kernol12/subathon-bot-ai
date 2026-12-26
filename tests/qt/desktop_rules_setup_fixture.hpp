@@ -174,6 +174,46 @@ inline std::optional<HttpReply> conditionsReply(const QString &name) {
                            : rulesOf("6d6f", {alpha, ruleLike("63", "Gamma"), beta});
 }
 
+// #418: the settings of the rows about a trial. "K" is one group of four rules: Alpha also excludes
+// Beta, and Delta is off. The others have only Alpha; "milliseconds" and "micro_points" give it two
+// changes of this unit.
+inline std::optional<HttpReply> settingsToTry(const QString &name) {
+    const auto change = [](const char *ref, const QString &unit, const char *fixed) {
+        const QJsonObject delta{{"unit", unit}, {"target_ref", "70"}, {"fixed", fixed}};
+        return QJsonObject{{"action_ref", ref}, {"version_ref", "31"}, {"delta", delta}};
+    };
+    auto alpha = ruleLike("61", "Alpha");
+    if (name == u"milliseconds" || name == u"micro_points") {
+        alpha["actions"] = QJsonArray{change("616464", name, "1"), change("63", name, "1")};
+        return rulesOf("6c", {alpha});
+    }
+    if (name == u"limit_reached")
+        return rulesOf("6c72", {alpha});
+    if (name == u"unsupported_rule") {
+        alpha["actions"] = QJsonArray{change("616464", "milliseconds", "-60000")};
+        return rulesOf("7572", {alpha});
+    }
+    if (name == u"missing_fact") {
+        alpha["common_condition"] = notChain(1, leaf("text", "actor_display_name", "equal", "x"));
+        return rulesOf("6d66", {alpha});
+    }
+    if (name != u"K")
+        return {};
+    alpha["excluded_rule_refs"] = QJsonArray{"62"};
+    alpha["actions"] = QJsonArray{change("616464", "milliseconds", "60000"),
+                                  change("63", "micro_points", "1200000")};
+    QJsonArray four{alpha, ruleLike("62", "Beta"), ruleLike("63", "Gamma"),
+                    ruleLike("64", "Delta")};
+    for (QJsonValueRef rule : four) {
+        auto grouped = rule.toObject();
+        grouped["priority"] = "20";
+        grouped["exclusive_group_ref"] = "67";
+        grouped["enabled"] = grouped["name"] != "Delta";
+        rule = grouped;
+    }
+    return rulesOf("6b", four);
+}
+
 // "G" is the contract's example, "E0" has no rules and "Many" has six; "Long" is Many with a number
 // in the first name and a long last description. "future" has an unknown unit and "unusable"
 // nothing. Otherwise a status.
@@ -188,6 +228,8 @@ inline HttpReply rulesReply(const QString &name) {
         return rulesPair();
     if (const auto conditions = conditionsReply(name))
         return *conditions;
+    if (const auto settings = settingsToTry(name))
+        return *settings;
     if (name != u"Many" && name != u"Long")
         qFatal("unknown rules");
     const bool longest = name == u"Long";
@@ -201,6 +243,86 @@ inline HttpReply rulesReply(const QString &name) {
         rules << last;
     }
     return rulesOf(longest ? "6c6f" : "6d61", rules);
+}
+
+// #418: `body` with exactly one place changed.
+inline QByteArray changed(QByteArray body, const QByteArray &part, const QByteArray &other) {
+    if (body.count(part) != 1)
+        qFatal("the body does not hold this once: %s", part.constData());
+    return body.replace(part, other);
+}
+// The answer to a trial, written out. `totals` are the five values, or empty beside a reason.
+inline QByteArray tried(const QByteArray &configuration, const QByteArray &bits,
+                        const QByteArray &reason, const QByteArray &totals, const QByteArray &rules,
+                        const QByteArray &ties = "[]") {
+    const auto values = totals.split(' ');
+    const auto figures = totals.isEmpty()
+                             ? QByteArray("null")
+                             : R"({"matched_rules":")" + values[0] + R"(","main_delta_ms":")" +
+                                   values[1] + R"(","main_after_ms":")" + values[2] +
+                                   R"(","score_delta_micro_points":")" + values[3] +
+                                   R"(","limited":)" + values[4] + '}';
+    return R"({"simulated":true,"bits":")" + bits + R"(","configuration_ref":")" + configuration +
+           R"(","reason":)" + (reason.isEmpty() ? QByteArray("null") : '"' + reason + '"') +
+           R"(,"totals":)" + figures + R"(,"rules":)" + rules + R"(,"priority_ties":)" + ties +
+           R"(,"not_covered":["other_events","live_state","permissions","milestones","providers"]})";
+}
+inline QByteArray decided(const QByteArray &rule, const QByteArray &decision,
+                          const QByteArray &actions = {}, const QByteArray &blocker = {}) {
+    return R"({"rule_ref":")" + rule + R"(","decision":")" + decision + R"(","blocked_by":)" +
+           (blocker.isEmpty() ? QByteArray("null") : '"' + blocker + '"') + R"(,"actions":[)" +
+           actions + "]}";
+}
+inline QByteArray effect(const QByteArray &action, const QByteArray &unit,
+                         const QByteArray &requested, const QByteArray &applied,
+                         const QByteArray &limited = "false") {
+    return R"({"action_ref":")" + action + R"(","unit":")" + unit + R"(","requested":")" +
+           requested + R"(","applied":")" + applied + R"(","limited":)" + limited + '}';
+}
+// The answer for the settings of the same name, "Z" and "99" for G. Otherwise a status, "unusable"
+// or "moved", which is Z with the settings of other rules.
+inline QByteArray triedBody(const QString &name) {
+    const auto z = example("setup-rules-try.json").trimmed();
+    const auto version = QJsonDocument::fromJson(z)["configuration_ref"].toString().toLatin1();
+    if (name == u"Z")
+        return z;
+    if (name == u"moved")
+        return changed(z, version, "7061");
+    if (name == u"99")
+        return tried(version, "99", {}, "0 0 3600000 0 false",
+                     '[' + decided("737562", "condition_no_match") + ']');
+    if (name == u"E0")
+        return tried("6530", "100", {}, "0 0 3600000 0 false", "[]");
+    if (name == u"Pair")
+        return tried("7061", "100", {}, "1 0 3600000 1200 false",
+                     '[' +
+                         decided("61", "selected",
+                                 effect("616464", "milliseconds", "0", "0") + ',' +
+                                     effect("63", "micro_points", "1200", "1200")) +
+                         ',' + decided("62", "disabled") + ']');
+    if (name == u"K")
+        return tried("6b", "100", {}, "1 10000 3610000 1200000 true",
+                     '[' +
+                         decided("61", "selected",
+                                 effect("616464", "milliseconds", "60000", "10000", "true") + ',' +
+                                     effect("63", "micro_points", "1200000", "1200000")) +
+                         ',' + decided("62", "excluded", {}, "61") + ',' +
+                         decided("63", "exclusive_group", {}, "61") + ',' +
+                         decided("64", "disabled") + ']',
+                     R"([["61","62","63"]])");
+    if (name == u"missing_fact")
+        return tried("6d66", "100", "missing_fact", {},
+                     '[' + decided("61", "condition_unknown") + ']');
+    if (name == u"unsupported_rule")
+        return tried("7572", "100", "unsupported_rule", {}, '[' + decided("61", "selected") + ']');
+    if (name != u"limit_reached")
+        qFatal("unknown trial");
+    return tried("6c72", "100", "limit_reached", {}, "null");
+}
+inline HttpReply triedReply(const QString &name) {
+    if (const int status = name.toInt(); status > 99)
+        return status == 503 ? unavailable() : reply(status, {});
+    return reply(200, name == u"unusable" ? "{}" : triedBody(name));
 }
 
 // Answers a read at once with `rulesAlways`, or holds it until the test does. Every name is its
@@ -223,6 +345,26 @@ struct RulesPeer : RulesSetupTransport {
     void cancelRules() override {
         if (rulesPending)
             rulesLate << std::exchange(rulesPending, {});
+    }
+    // #418: a trial is always held. It may be out beside a read, but not beside another trial.
+    QStringList tries; // the Bits sent
+    Completion tryPending;
+    QList<Completion> triesLate;
+    void tryRules(const QByteArray &authorization, const QString &bits,
+                  Completion completion) override {
+        rulesValid &= !tryPending && authorization == rulesBearer;
+        tries << bits;
+        tryPending = std::move(completion);
+    }
+    void cancelTry() override {
+        if (tryPending)
+            triesLate << std::exchange(tryPending, {});
+    }
+    bool tryAnswer(TransportResult result) {
+        if (!rulesValid || !tryPending)
+            return false;
+        std::exchange(tryPending, {})(std::move(result));
+        return true;
     }
     bool rulesAnswer(TransportResult result) {
         if (!rulesValid || !rulesPending)

@@ -382,4 +382,7 @@ QVariantList display(const QList<Line> &condition, const QLocale &locale) {
     return shown;
 }
 
+Attempt tryOut(const HttpReply &, const Rules &, const QString &) { return {}; }
+QVariantMap display(const Trial &, const QLocale &) { return {}; }
+
 } // namespace subathon::desktop::rules_json

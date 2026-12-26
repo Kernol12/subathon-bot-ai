@@ -225,4 +225,9 @@ QVariantList RulesSetupModel::rules() const {
     return shown;
 }
 
+QString RulesSetupModel::trialId() const { return {}; }
+QVariantMap RulesSetupModel::trial() const { return {}; }
+void RulesSetupModel::edit(const QString &) {}
+void RulesSetupModel::submit() {}
+
 } // namespace subathon::desktop
