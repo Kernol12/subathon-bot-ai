@@ -3465,6 +3465,18 @@ class DesktopClientTests : public QObject {
         wrong("unknown blocker", beta, decided("62", "excluded", {}, "65"));
         wrong("other change", R"("action_ref":"63")", R"("action_ref":"65")");
         wrong("unknown tie", R"("63"]])", R"("65"]])");
+
+        // Alpha is on in these rules, and Delta is still off.
+        const auto delta = decided("64", "disabled");
+        const auto time = effect("616464", "milliseconds", "60000", "0");
+        wrong("rule off selected", delta, decided("64", "selected", time));
+        wrong("rule on is off", beta, decided("62", "disabled"));
+        wrong("blocker of none", delta, decided("64", "disabled", {}, "61"));
+        wrong("change of none", delta, decided("64", "disabled", time));
+        wrong("tie of one", R"(["61","62","63"])", R"(["61"])");
+        wrong("tie with one off", R"("63"]])", R"("63","64"]])");
+        QTest::newRow("tie without rules")
+            << acceptedBody(tried("6b", "100", "limit_reached", {}, "null", R"([["61","62"]])"));
     }
     void RulesSD3_wrong() {
         QFETCH(QByteArray, body);
@@ -3503,6 +3515,39 @@ class DesktopClientTests : public QObject {
         QCOMPARE(qtTrId(said["nameId"].toByteArray().constData()) +
                      QString(" @%1.%2").arg(said["rule"].toInt()).arg(said["action"].toInt()),
                  expected);
+    }
+
+    // The answer to another change: the example's own, which gives the rule another amount.
+    void RulesSD5_other() {
+        const auto read = rules_json::decode(rulesReply("G"));
+        QVERIFY(read.rules);
+        const auto [out, problem] = rules_json::trySwitched(
+            reply(200, example("setup-rules-draft-result.json")), *read.rules, 0, "100");
+        QCOMPARE(problem, "guided.trial_invalid");
+        QVERIFY(!out);
+    }
+
+    // A refusal of something else than the switched rule or the whole list.
+    void RulesSD6_place_data() {
+        QTest::addColumn<QByteArray>("detail");
+        for (const char *place : {"[1].actions[0].delta", "[0].future", "[0].triggers[9].kind",
+                                  "[0].actions[0].version_ref"})
+            QTest::newRow(place) << QByteArray("null");
+        QTest::newRow("[0].excluded_rule_refs[0]") << QByteArray(R"("no such rule")");
+        QTest::newRow("[0].actions[0].delta")
+            << QByteArray(R"("rules.definitions[1] does not rank lower")");
+    }
+    void RulesSD6_place() {
+        QFETCH(QByteArray, detail);
+        const auto read = rules_json::decode(rulesReply("K"));
+        QVERIFY(read.rules);
+        const auto problem = [&](const QByteArray &place, const QByteArray &why) {
+            const auto body = refusedBody("invalid_value", "rules.definitions" + place);
+            const auto answer = reply(200, changed(body, R"("detail":null)", R"("detail":)" + why));
+            return rules_json::trySwitched(answer, *read.rules, 0, "100").problem;
+        };
+        QCOMPARE(problem("[0].triggers[0].kind", "null"), "");
+        QCOMPARE(problem(QTest::currentDataTag(), detail), "guided.trial_invalid");
     }
 
     void RulesSM1_once() {
@@ -3733,6 +3778,42 @@ class DesktopClientTests : public QObject {
         QCOMPARE(changes.size(), 0);
         QCOMPARE(draftAt(r), "absent / saved /  /  / ");
         QVERIFY(r.rulesValid && r.timeValid);
+    }
+
+    // What is known at 3,000 ms is not at 3,001, also before the wake says so.
+    void RulesSM9_unknown_data() {
+        QTest::addColumn<bool>("timed");
+        QTest::newRow("sending") << true;
+        QTest::newRow("time") << true;
+        QTest::newRow("status") << false;
+    }
+    void RulesSM9_unknown() {
+        QFETCH(bool, timed);
+        DraftRig r(timed);
+        QVERIFY(r.begin() == kRulesOpen && r.notStarted() && r.rulesAnswer(rulesReply("G")));
+        r.model.switchRule();
+        auto &clock = timed ? r.timePoll : r.statusPoll;
+        clock.advance(ms(1000));
+        clock.advance(ms(2000));
+        clock.cancel();
+        if (QTest::currentDataTag() == QByteArray("sending")) {
+            connect(&r.model, &RulesSetupModel::changed, &r.model, [&] {
+                if (r.model.trying())
+                    clock.advance(ms(1));
+            });
+            r.model.edit("100");
+            r.model.submit();
+            QCOMPARE(r.drafts.size(), 0);
+        } else {
+            QCOMPARE(sendDraft(r), "");
+            clock.advance(ms(1));
+            QVERIFY(r.draftAnswer(draftReply("G off")));
+        }
+        QCOMPARE(clock.now(), ms(3001));
+        QVERIFY(!r.model.trying());
+        QCOMPARE(draftAt(r), kOffG + " waiting / 100 / time.unavailable / ");
+        QVERIFY(r.notStarted());
+        QCOMPARE(draftAt(r), kOffG + " / 100 /  / ");
     }
 };
 

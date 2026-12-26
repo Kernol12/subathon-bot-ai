@@ -28,6 +28,7 @@ class RulesSetupTransport {
     virtual void cancelRules() = 0;
     virtual void tryRules(const QByteArray &authorization, const QString &bits,
                           Completion completion) = 0;
+    virtual QByteArray host() const = 0; // as the field of a request names the server
     virtual void tryDraft(const QByteArray &authorization, const QByteArray &body,
                           Completion completion) = 0;
     virtual void cancelTry() = 0;

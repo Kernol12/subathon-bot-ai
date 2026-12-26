@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "desktop_guided_setup_fixture.hpp"
 #include "desktop_time_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include "subathon/desktop/rules_setup_model.hpp"
@@ -429,6 +430,7 @@ struct RulesPeer : RulesSetupTransport {
     QList<QByteArray> drafts; // the requests sent
     Completion draftPending;
     QList<Completion> draftsLate;
+    QByteArray host() const override { return "127.0.0.1"; }
     void tryDraft(const QByteArray &authorization, const QByteArray &body,
                   Completion completion) override {
         rulesValid &= !tryPending && !draftPending && authorization == rulesBearer;
@@ -492,16 +494,23 @@ struct RulesRig : TimerRig, RulesPeer {
     }
 };
 
-// #1826: with the time settings of the same sign-in, which say whether the event has started.
-struct DraftRig : RulesRig, TimePeer {
-    FakeClock timePoll;
+// #1826: with the time settings of the same sign-in, which say whether the event has started. Not
+// `timed`, only the guided setup says it.
+struct DraftRig : RulesRig, TimePeer, SetupPeer {
+    FakeClock timePoll, statusPoll;
+    GuidedSetupModel guide{statusPoll, [this] { return statusPoll.now(); }};
     TimeSetupModel time{timePoll, [this] { return timePoll.now(); },
                         [] { return QTimeZone(QTimeZone::UTC); }};
 
-    DraftRig() : RulesRig(negotiatedWith({"api.login.v1", kTime, kRules})) {
+    explicit DraftRig(bool timed = true)
+        : RulesRig(
+              negotiatedWith({"api.login.v1", timed ? kTime : "api.setup-status.v1", kRules})) {
         time.bind(connection, login, *this);
-        model.bind(connection, login, *this, &time);
+        guide.bind(connection, login, *this);
+        model.bind(connection, login, *this, &time, &guide);
     }
+    // Answers the read of the one that says it.
+    bool notStarted() { return timeAnswer(timeReply("G")) || get.deliver(setupSample()); }
 };
 
 } // namespace subathon::desktop::test

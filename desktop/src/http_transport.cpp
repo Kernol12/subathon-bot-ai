@@ -289,6 +289,8 @@ class RulesSetupHttp final : public RulesSetupTransport {
         finishProtected(trial_, reply, std::move(completion));
     }
 
+    QByteArray host() const override { return {}; }
+
     void tryDraft(const QByteArray &authorization, const QByteArray &body,
                   Completion completion) override {
         if (trial_ || authorization.isEmpty())
