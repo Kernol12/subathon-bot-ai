@@ -1211,8 +1211,8 @@ jobs:
               raise SystemExit("API-009a-2a failed or skipped")
           output = case.findtext("system-out", "")
           totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
-          if totals != [("26", "0", "0", "0")]:
-              raise SystemExit("Expected 24 permission cases and both Qt hooks")
+          if totals != [("30", "0", "0", "0")]:
+              raise SystemExit("Expected 28 permission cases and both Qt hooks")
           if re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE):
               raise SystemExit("Unexpected Qt warning in API-009a-2a")
           PYTHON
@@ -2888,14 +2888,14 @@ jobs:
           count="$(run_deployment_ctest -N | sed -n 's/^Total Tests: //p')"
           test "$count" = 12 || { echo "Expected exactly 12 deployment input tests, found $count"; exit 1; }
           run_deployment_ctest --no-tests=error --output-on-failure
-          # API-009a final assembly (#1306), F01–F13.
+          # API-009a final assembly (#1306), F01–F14.
           run_assembly_ctest() {
             env -i PATH=/usr/bin:/bin LANG=C.UTF-8 LC_ALL=C.UTF-8 TMPDIR="$RUNNER_TEMP" \
               LD_LIBRARY_PATH="$QT_PREFIX/lib:$RUNNER_TEMP/bounded-http-foundation/sdk/lib" \
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-009a-final-host$' "$@"
           }
           count="$(run_assembly_ctest -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 13 || { echo "Expected exactly 13 API-009a final Host tests, found $count"; exit 1; }
+          test "$count" = 14 || { echo "Expected exactly 14 API-009a final Host tests, found $count"; exit 1; }
           run_assembly_ctest --no-tests=error --output-on-failure
           # Milestone progress (#1331).
           run_milestone_ctest() {

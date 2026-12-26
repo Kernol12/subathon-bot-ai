@@ -270,29 +270,35 @@ static bool saved(Providers &r) {
 
 // F13 (#1761): the owner gives the rule 1500 ms. Outside for the same reason. Returns the reply and
 // the one that the contract gives: the file with the compact rules in place of its own.
-static std::pair<QByteArray, QByteArray> ruleSaved(Providers &r) {
+// F14 (#1792): the same rule gives 1.5 points on the track in place of the time.
+static std::pair<QByteArray, QByteArray> ruleSaved(Providers &r, bool points = false) {
     const auto version = [](const QByteArray &file) {
         const auto digest = QCryptographicHash::hash(file, QCryptographicHash::Sha256);
         return ("server-file/2/" + digest.toHex()).toHex();
     };
     const auto begin = r.config.indexOf("\"rules\": ") + 9,
                end = r.config.indexOf("\n    }", begin) + 6;
-    const auto next =
-        r.config.first(begin) +
+    QByteArray rules =
         R"({"definitions":[)"
         R"({"rule_ref":"sub","name":"Three gifts","description":"","enabled":true,"priority":0,)"
         R"("exclusive_group_ref":null,"excluded_rule_refs":[],"common_condition":[],"triggers":[)"
         R"({"kind":"gift_bundle","condition":[{"count":{"field":"gift_count","op":"equal","value":3}}]}],)"
         R"("actions":[{"action_ref":"add","delta":{"unit":"milliseconds","target_ref":"main",)"
         R"("fixed":"1500"},"version_ref":"setup/1/0"}],"version_ref":"setup/1/0"}],)"
-        R"("maximum_chain_depth":32,"maximum_generated_events":256})" +
-        r.config.sliced(end);
+        R"("maximum_chain_depth":32,"maximum_generated_events":256})";
     QByteArray rule =
         R"({"rule_ref":"737562","name":"Three gifts","description":"","enabled":true,"priority":"0",)"
         R"("exclusive_group_ref":null,"excluded_rule_refs":[],"common_condition":[],"triggers":[)"
         R"({"kind":"gift_bundle","condition":[{"count":{"field":"gift_count","op":"equal","value":"3"}}]}],)"
         R"("actions":[{"action_ref":"616464","delta":{"unit":"milliseconds","target_ref":"6d61696e",)"
         R"("fixed":"1500"}}]})";
+    if (points)
+        for (auto *text : {&rules, &rule})
+            text->replace("milliseconds", "micro_points")
+                .replace("\x22main\x22", "\x22track\x22")
+                .replace("6d61696e", "747261636b")
+                .replace("1500", "1500000");
+    const auto next = r.config.first(begin) + rules + r.config.sliced(end);
     const auto body = R"({"configuration_ref":")" + version(r.config) +
                       R"(","kind":"replace","index":"0","definition":")" +
                       rule.replace("\x22", "\x5c\x22") + // moc loses its place on \"
@@ -381,6 +387,39 @@ class CreditTests final : public QObject {
                  qint64(2));
         QVERIFY(r.deliver(ci::IntakeStatus::exact_replay));
         QVERIFY(r.image("subathon_app_head") == head && r.image("subathon_app_effects") == effect);
+        QCOMPARE(r.audit("owner_permissions_provisioned"), qint64(1));
+    }
+
+    // #1792: the owner signed in with a file that gives only time. A rule for points that is
+    // saved later gets its credit, without a restart and only once.
+    void F14_saved_points() {
+        Providers r;
+        QVERIFY(r.open());
+        const auto [reply, expected] = ruleSaved(r, true);
+        QCOMPARE(reply, expected);
+        QVERIFY(r.begin());
+        QVERIFY(r.deliver(ci::IntakeStatus::committed));
+        QCOMPARE(r.mainTime(false), 80000);
+        const auto head = r.image("subathon_app_head"), effect = r.image("subathon_app_effects");
+        QCOMPARE(effect.size(), 1);
+        QCOMPARE(r.count("subathon_app_components"), qint64(1));
+        // Unit 1 is micro-points. Component and balance kind 2 are the score.
+        QCOMPARE(r.count("subathon_app_effects e JOIN subathon_app_components k "
+                         "USING(operation_scope,operation_ref,request_ordinal) "
+                         "WHERE e.unit=1 AND e.requested_units=1500000 AND k.component_kind=2 "
+                         "AND k.units=1500000 AND k.target_ref=CAST('track' AS BLOB)"),
+                 qint64(1));
+        const auto balance = [&] {
+            return r.image("subathon_app_head h JOIN subathon_app_balances b USING(token) "
+                           "WHERE b.balance_kind=2 AND b.units=1500000 "
+                           "AND b.target_ref=CAST('track' AS BLOB)");
+        };
+        const auto score = balance();
+        QCOMPARE(score.size(), 1);
+        QVERIFY(r.deliver(ci::IntakeStatus::exact_replay));
+        QVERIFY(r.image("subathon_app_head") == head && r.image("subathon_app_effects") == effect &&
+                balance() == score);
+        QCOMPARE(r.mainTime(false), 80000);
         QCOMPARE(r.audit("owner_permissions_provisioned"), qint64(1));
     }
 
