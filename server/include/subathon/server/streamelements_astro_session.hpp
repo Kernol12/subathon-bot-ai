@@ -173,6 +173,10 @@ enum class Refusal {
 inline constexpr std::array<std::string_view, 8> refusal_words{
     "unauthorized", "bad_request", "message_type", "internal",
     "deadline",     "rate_limit",  "other",        "channel_mismatch"};
+// Whether the session stops trying after this word. After the others it retries.
+[[nodiscard]] constexpr bool ends_attempts(Refusal word) {
+    return word != Refusal::internal && word != Refusal::deadline && word != Refusal::rate_limit;
+}
 // Whether a channel ID may be shown: 1 to 64 characters from A-Z, a-z, 0-9, _ and -. This never
 // decides which ID is accepted.
 [[nodiscard]] constexpr bool showable_channel(std::string_view id) {

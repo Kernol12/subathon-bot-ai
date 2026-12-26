@@ -250,7 +250,7 @@ std::vector<Effect> Session::receive(Link &link, std::string_view text, const No
         if (status != TransportStatus::retryable && status != TransportStatus::subscription_failed)
             return {};
         refusal_ = refusal;
-        const bool retry = status == TransportStatus::retryable || refusal == Refusal::internal;
+        const bool retry = !ends_attempts(refusal);
         return lose(std::nullopt, std::nullopt, std::nullopt, retry ? After::retry : After::idle,
                     std::nullopt, now);
     }

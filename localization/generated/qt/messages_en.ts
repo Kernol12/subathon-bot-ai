@@ -1679,7 +1679,7 @@
     </message>
     <message id="provider.refusal.channel_mismatch">
       <source>StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start.</source>
-      <extracomment>Desktop connection summary, why StreamElements refused: another channel.</extracomment>
+      <extracomment>Desktop connection summary, why the connection was closed: StreamElements accepted another channel.</extracomment>
       <translation>StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start.</translation>
     </message>
     <message id="provider.refusal.deadline">

@@ -3356,7 +3356,7 @@
     },
     {
       "id": "provider.refusal.channel_mismatch",
-      "description": "Desktop connection summary, why StreamElements refused: another channel.",
+      "description": "Desktop connection summary, why the connection was closed: StreamElements accepted another channel.",
       "parameters": {},
       "plural": null,
       "translations": {

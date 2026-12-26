@@ -226,6 +226,8 @@ struct ProviderConsoles::State : QObject {
     std::atomic<std::uint64_t> generation{};
     std::uint64_t published{};
     provider::Snapshot snapshot;
+    // The word that ended the attempts, and its channel. While it stands, intake gets no token.
+    std::optional<std::pair<streamelements_astro_session::Refusal, std::string>> ended;
     // Qt only. The random first revision refuses a command from before a restart.
     twitch_setup::State twitchSetup{.revision = first_revision()};
     // Its revision counts the staged writes of clients only and is not the one of Twitch.
@@ -454,6 +456,7 @@ struct ProviderConsoles::State : QObject {
     // first: nothing before them can throw.
     void replaced() {
         tokenSetup.token = Token::stored;
+        ended.reset();
         ++report.replacements;
         snapshot.token.reset();
         snapshot.astro.connection = ConnectorConnection::unknown;
@@ -473,8 +476,21 @@ struct ProviderConsoles::State : QObject {
             return unreadable(*error) ? Token::unreadable : Token::unknown;
         return std::holds_alternative<CredentialMissing>(*slot) ? Token::none : Token::stored;
     }
+    // Before a rebuild, from the driver itself: the published copy can be older.
+    void keepWord() {
+        const auto astro = intake ? intake->status().astro : std::nullopt;
+        if (astro && astro->refusal && ends_attempts(*astro->refusal))
+            ended.emplace(*astro->refusal, intake->reported_channel());
+        if (!ended)
+            return;
+        snapshot.astro.connection = ConnectorConnection::disconnected;
+        snapshot.refusal = ended->first;
+        snapshot.reported_channel = ended->second;
+    }
     // Serialize replacements with the drain. Never let the old session borrow a new key.
     void update() {
+        if (grantChanged)
+            keepWord();
         restart = true;
         if (changing || listening || (!stopping && report.state != IntakeState::admitted))
             return;
@@ -556,7 +572,7 @@ struct ProviderConsoles::State : QObject {
             return user;
         };
         IntakePolicy policy{bound.installation, current, &*key, limits, {}, {}};
-        if (jwt)
+        if (jwt && !ended)
             policy.with_jwt = [this](auto use) {
                 if (jwt)
                     use(jwt->bytes());
