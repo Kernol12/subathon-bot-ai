@@ -347,9 +347,10 @@
         "https://github.com/Kernol12/subathon-bot-ai/issues/1617",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1791",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1647",
-        "https://github.com/Kernol12/subathon-bot-ai/issues/1748"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1748",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1803"
       ],
-      "scope": "The stored choice of the exchange-rate source (version of the currency list, interval, warning thresholds) and its change-log entry are saved in one change or not at all, with a synthetic log and synthetic rights. The server asks for the newest rates at once after the first choice and then on the stored interval, counted from the first success with a valid time (#1731), and a request by hand leaves the plan alone (#1617), with fake transport, clocks and publishing step. The real publishing step stores the newest usable rates and one success in the same change, or nothing (#1791). After an unknown commit, a change counts as not saved only if its log entry is missing as well (#1647). A request by hand uses up a repeat that is due and needs its own right (#1748). No caller in the product, no real request and no server route yet."
+      "scope": "The stored choice of the exchange-rate source (version of the currency list, interval, warning thresholds) and its change-log entry are saved in one change or not at all, with a synthetic log and synthetic rights. The server asks for the newest rates at once after the first choice and then on the stored interval, counted from the first success with a valid time (#1731), and a request by hand leaves the plan alone (#1617), with fake transport, clocks and publishing step. The real publishing step stores the newest usable rates and one success in the same change, or nothing (#1791). After an unknown commit, a change counts as not saved only if its log entry is missing as well (#1647). A request by hand uses up a repeat that is due and needs its own right (#1748). Fourteen invocations use the real durable change log instead of the synthetic one, still with synthetic clocks and rights and without a host (#1803). No caller in the product, no real request and no server route yet."
     },
     {
       "id": "FX-02",
