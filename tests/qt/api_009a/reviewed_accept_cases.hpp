@@ -222,6 +222,18 @@ WHERE i.receipt_id=X'%1')")
         for (auto &row : kept["subathon_rule_intake"])
             if (row[0] == num(q.subject.receipt.value))
                 row[4] = 4;
+        // #1771. Every row of these four tables, exactly. This is the store's first credit.
+        Targets targets;
+        for (const auto &target : c.file.milestones.targets)
+            targets.push_back(target.target_micro_points);
+        std::vector<Reached> credits;
+        if (want.crossed)
+            credits.push_back({int(q.subject.receipt.value), want.points, want.crossed, unit});
+        reached(c, targets, credits);
+        for (const auto *name :
+             {"subathon_milestone_groups", "subathon_milestone_prefix_revisions",
+              "subathon_milestone_prefix_members", "subathon_milestone_prefix_heads"})
+            after[name] = kept[name];
         require(after == kept, "nothing else changed");
         credited(unit);
         require(std::get<sd::LiveCut>(c.r.program->project(c.head())).paused == pause,
@@ -248,6 +260,8 @@ using Do = std::function<void(Accept &)>;
 // Rows of the work for example A: the 29 that the live pass of the same Cheer writes after its
 // attempt, the review of the contribution, and one work, entry and cursor of the decision.
 constexpr qint64 workRows = 33;
+// #1771. Its two milestones: two groups, one revision, two members and the head.
+constexpr qint64 reachedRows = 2 + 1 + 2 + 1;
 
 inline void exampleAccepted() {
     Accept x;
@@ -255,7 +269,7 @@ inline void exampleAccepted() {
     x.on[Step::prepared] = [&](auto *s) { before = changes(*s); };
     x.on[Step::credited] = [&](auto *s) { written = changes(*s) - before; };
     x.apply(exampleA);
-    require(written == workRows, QString("rows of the work: %1").arg(written));
+    require(written == workRows + reachedRows, QString("rows of the work: %1").arg(written));
     x.asLive(goals(), 250);
 }
 inline void otherStays() {
@@ -561,7 +575,7 @@ inline void resumed(bool lost) {
     x.crash(Step::credited);
     x.on[Step::closing] = [](auto *) { throw Crash{}; };
     const auto a = x.ask(D::needs_resume);
-    require(Stage{a.transaction, a.error} == thrown && x.wrote == workRows + 1,
+    require(Stage{a.transaction, a.error} == thrown && x.wrote == workRows + reachedRows + 1,
             "every row of the attempt and the work, before the COMMIT");
     x.reopen();
     x.look();
