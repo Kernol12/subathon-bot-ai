@@ -3547,7 +3547,8 @@ class DesktopClientTests : public QObject {
         QCOMPARE(sendDraft(r), "");
         QVERIFY(r.draftAnswer(draftReply(QTest::currentDataTag())));
         const auto shown =
-            "offered | [Alpha] | Beta | Gamma | Delta / 1. Alpha off / 100 /  /  / " + expected;
+            "offered | [Alpha] | Beta | Gamma | Delta / 1. Alpha off / 100 /  / no selection / " +
+            expected;
         QCOMPARE(draftAt(r), shown);
         QCOMPARE(r.next(rulesReply("K")), shown.section(" / ", 0, 0));
         QCOMPARE(draftAt(r), shown);
