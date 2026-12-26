@@ -464,7 +464,7 @@ void e18() {
     expect_retry(session, 1040, 2, "E18");
 }
 
-// The idle state after a refusal (Q7, D2): no deadline, Tick does nothing, disconnected.
+// The idle state after a terminal refusal: no deadline, Tick does nothing, disconnected.
 void expect_idle(Session &session, std::string_view what) {
     expect_deadline(session, std::nullopt, what);
     expect(session.advance(Tick{}, at(100000)), {}, std::string(what) + " Tick e100000");
@@ -474,6 +474,30 @@ void expect_idle(Session &session, std::string_view what) {
     check(report.account_consent == ConnectorConsent::unknown,
           std::string(what) + ": consent unknown");
     expect_gaps(session, {}, what);
+}
+
+// "exact retry at t": as expect_retry, and Tick t-1 gives nothing.
+void expect_exact_retry(Session &session, std::int64_t t, std::uint64_t connection,
+                        std::string_view what) {
+    expect_deadline(session, t, what);
+    expect(session.advance(Tick{}, at(t - 1)), {}, std::string(what) + ": Tick before the retry");
+    expect_retry(session, t, connection, what);
+}
+
+// The state after a retryable error on connection 1 at e40.
+void expect_first_retry(Session &session, std::string_view what) {
+    expect_state(session, ConnectorConnection::disconnected, ConnectorGap::unknown, what);
+    check(session.report({true}).account_consent == ConnectorConsent::unknown,
+          std::string(what) + ": consent unknown");
+    expect_gaps(session, {}, what);
+    expect_exact_retry(session, 1040, 2, what);
+}
+
+// The spelling of refusal(), or "no word".
+void expect_word(const Session &session, std::string_view expected, std::string_view what) {
+    const auto refusal = session.refusal();
+    const auto word = refusal ? refusal_words.at(static_cast<std::size_t>(*refusal)) : "no word";
+    check(word == expected, std::string(what) + ": refusal is " + std::string(word));
 }
 
 void e19() {
@@ -687,14 +711,18 @@ void e34() {
 }
 
 void e35() {
+    int number = 0;
     for (const std::string value :
          {R"("err_internal_error")", R"("err_bad_request")", R"("invalid_message_type")",
           R"("err_synthetic_future")", R"("")", "5"}) {
         Session session;
         welcomed(session);
-        const auto what = "E35 error " + value;
+        const auto what = "E35 case " + std::to_string(++number);
         expect(text(session, 1, error_frame("1", value), at(40)), closes(1), what);
-        expect_idle(session, what);
+        if (value == R"("err_internal_error")")
+            expect_first_retry(session, what);
+        else
+            expect_idle(session, what);
     }
 }
 
@@ -913,6 +941,146 @@ void e45() {
     expect_state(session, ConnectorConnection::connected, ConnectorGap::unrecoverable, "E45");
 }
 
+void e46() {
+    Session session;
+    expect(session.advance(Start{room, false}, at(0)), opens(1), "E46 Start");
+    std::int64_t t = 0;
+    std::uint64_t n = 1;
+    for (const std::int64_t retry : {1040, 3080, 7120, 15160, 31200, 63240, 123280, 183320}) {
+        const auto nonce = std::to_string(n);
+        const auto what = "E46 connection " + nonce;
+        expect(session.advance(Opened{n}, at(t + 10)), {}, what);
+        expect(text(session, n, W, at(t + 20)), subscribes(n, nonce), what);
+        expect(text(session, n, E(nonce, "err_internal_error"), at(t + 40)), closes(n), what);
+        expect_gaps(session, {}, what);
+        expect_exact_retry(session, retry, ++n, what);
+        if (failures > 0)
+            return; // without its retry there is no next connection to drive
+        t = retry;
+    }
+    expect(session.advance(Opened{9}, at(183330)), {}, "E46 Opened{9}");
+    expect(text(session, 9, W, at(183340)), subscribes(9, "9"), "E46 W on 9");
+    expect(text(session, 9, A("9", room), at(183350)), {}, "E46 A on 9");
+    expect_connection(session, ConnectorConnection::connected, "E46 A on 9");
+    expect(session.advance(Closed{9, std::nullopt, std::nullopt, std::nullopt}, at(183360)), {},
+           "E46 Closed{9}");
+    expect_connection(session, ConnectorConnection::disconnected, "E46 Closed{9}");
+    expect_gaps(session, {gap(GapReason::closed, U + 183350)}, "E46 Closed{9}");
+    expect_exact_retry(session, 184360, 10, "E46 Closed{9}");
+}
+
+// The refusal table of EXAMPLES.md, by hand; error is the raw JSON value.
+const struct {
+    std::optional<std::string_view> nonce;
+    std::string error;
+    std::string_view word;
+    bool retries;
+} refusals[] = {
+    {"1", R"("err_unauthorized")", "unauthorized", false},
+    {"1", R"("err_bad_request")", "bad_request", false},
+    {"1", R"("invalid_message_type")", "message_type", false},
+    {"1", R"("err_internal_error")", "internal", true},
+    {"1", R"("err_deadline_exceeded")", "deadline", true},
+    {"1", R"("rate_limit_exceeded")", "rate_limit", true},
+    {std::nullopt, R"("rate_limit_exceeded")", "rate_limit", true},
+    {"1", R"("err_synthetic_future")", "other", false},
+    {"1", R"("")", "other", false},
+    {"1", "5", "other", false},
+};
+
+void e47() {
+    int number = 0;
+    for (const auto &[nonce, error, word, retries] : refusals) {
+        Session session;
+        welcomed(session);
+        const auto what = "E47 case " + std::to_string(++number);
+        expect(text(session, 1, error_frame(nonce, error), at(40)), closes(1), what);
+        expect_word(session, word, what);
+        retries ? expect_first_retry(session, what) : expect_idle(session, what);
+    }
+}
+
+void e48() {
+    std::vector<std::string> ignored{
+        R"({"type":"response","nonce":"1","data":{"topic":"channel.tips"}})"};
+    for (const auto &row : refusals) {
+        if (row.word == "rate_limit")
+            continue;
+        ignored.push_back(error_frame(std::nullopt, row.error));
+        ignored.push_back(error_frame("x", row.error));
+    }
+    int number = 0;
+    for (const auto &frame : ignored) {
+        Session session;
+        welcomed(session);
+        const auto what = "E48 case " + std::to_string(++number);
+        expect(text(session, 1, frame, at(40)), {}, what);
+        expect_connection(session, ConnectorConnection::connecting, what);
+        expect_word(session, "no word", what);
+        expect_deadline(session, 10020, what);
+        expect(session.advance(Tick{}, at(10019)), {}, what + " Tick e10019");
+        expect(session.advance(Tick{}, at(10020)), closes(1), what + " Tick e10020");
+        expect_word(session, "no word", what + " after the timeout");
+        expect_exact_retry(session, 11020, 2, what);
+    }
+    const auto expect_ignored = [](Session &session, std::uint64_t connection, std::int64_t elapsed,
+                                   std::string_view what) {
+        expect(text(session, connection, E("1", "err_internal_error"), at(elapsed)), {}, what);
+        expect_connection(session, ConnectorConnection::connected, what);
+        expect_word(session, "no word", what);
+    };
+    Session acknowledged;
+    live(acknowledged);
+    expect_ignored(acknowledged, 1, 40, "E48 on live 1");
+    Session handoff;
+    handing_off(handoff);
+    expect(handoff.advance(Opened{2}, at(110)), {}, "E48 Opened{2}");
+    expect_ignored(handoff, 2, 120, "E48 on handoff 2");
+    expect(text(handoff, 2, W, at(130)), closes(1), "E48 W on 2");
+    expect_ignored(handoff, 1, 140, "E48 on retired 1");
+    Session rebound; // E20
+    lost(rebound);
+    expect_retry(rebound, 6000, 2, "E48 rebound");
+    expect(rebound.advance(Opened{2}, at(6010)), {}, "E48 rebound Opened{2}");
+    expect(text(rebound, 2, W, at(6020)), subscribes(2, "2"), "E48 rebound W on 2");
+    expect(text(rebound, 2, A("2", "other-room"), at(6030)), closes(2), "E48 rebound A on 2");
+    expect_word(rebound, "no word", "E48 rebound");
+    expect_deadline(rebound, std::nullopt, "E48 rebound");
+    expect_gaps(rebound, {{GapReason::closed, 1006, U + 4000, true, std::nullopt}}, "E48 rebound");
+}
+
+void e49() {
+    // One input, its whole effects and the word after it.
+    const auto step = [](Session &session, const Input &input, std::int64_t elapsed,
+                         const Effects &effects, std::string_view word) {
+        const auto what = "E49 e" + std::to_string(elapsed);
+        expect(session.advance(input, at(elapsed)), effects, what);
+        expect_word(session, word, what);
+    };
+    Session idle;
+    welcomed(idle);
+    step(idle, Text{1, E("1", "err_unauthorized")}, 40, closes(1), "unauthorized");
+    step(idle, Text{1, E("1", "err_internal_error")}, 41, {}, "unauthorized");
+    step(idle, Tick{}, 100000, {}, "unauthorized");
+    step(idle, Start{room, false}, 100001, opens(2), "no word");
+    Session stopped;
+    welcomed(stopped);
+    step(stopped, Text{1, E("1", "err_unauthorized")}, 40, closes(1), "unauthorized");
+    step(stopped, Stop{}, 41, {}, "no word");
+    expect_deadline(stopped, std::nullopt, "E49 after Stop");
+    Session backoff;
+    welcomed(backoff);
+    step(backoff, Text{1, E("1", "err_deadline_exceeded")}, 40, closes(1), "deadline");
+    step(backoff, Start{room, false}, 41, {}, "deadline");
+    step(backoff, Tick{}, 1039, {}, "deadline");
+    expect_deadline(backoff, 1040, "E49 backoff");
+    step(backoff, Tick{}, 1040, opens(2), "no word");
+    step(backoff, Opened{2}, 1050, {}, "no word");
+    step(backoff, Text{2, W}, 1060, subscribes(2, "2"), "no word");
+    step(backoff, Text{2, A("2", room)}, 1070, {}, "no word");
+    expect_connection(backoff, ConnectorConnection::connected, "E49 backoff");
+}
+
 struct Row {
     std::string_view name;
     void (*run)();
@@ -963,6 +1131,10 @@ const Row rows[] = {
     {"e43-invalid-amount-gap", e43},
     {"e44-invalid-currency-gap", e44},
     {"e45-interruption-count-gap", e45},
+    {"e46-internal-backoff", e46},
+    {"e47-refusal-words", e47},
+    {"e48-ignored-errors", e48},
+    {"e49-refusal-lifetime", e49},
 };
 } // namespace
 

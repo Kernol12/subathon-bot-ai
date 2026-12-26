@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "combined_permissions_internal.hpp"
 #include "permission_graph_codec.hpp"
+#include "rate_sync.hpp"
 #include "sqlite_rate_override_codec.hpp"
 #include "sqlite_rate_sync_codec.hpp"
 #include "sqlite_successor_readers.hpp"
@@ -1109,6 +1110,18 @@ VerifiedRemoval verify_decision(const RateRows &rows, Closure &closure,
     return {std::move(basis), std::move(proposal), successor.document};
 }
 
+// The base's temporary overrides that the successor no longer carries, as indices in base order.
+std::vector<std::uint32_t> expired_overrides(const auto &before, const auto &after) {
+    std::vector<std::uint32_t> expired;
+    for (std::size_t i = 0; i < before.size(); ++i)
+        if (before[i].kind == core::RateOverrideKind::temporary &&
+            std::ranges::none_of(after, [&](const auto &survivor) {
+                return survivor.override_ref == before[i].override_ref;
+            }))
+            expired.push_back(static_cast<std::uint32_t>(i));
+    return expired;
+}
+
 // The §4 sync verifier, steps 1-5, then logic contract correction 01. Every failure is invalid
 // retained data without repair; typed preflight, codec and read refusals propagate.
 VerifiedSync verify_decision(const RateRows &rows, Closure &closure, const StoredSync &decision,
@@ -1144,18 +1157,9 @@ VerifiedSync verify_decision(const RateRows &rows, Closure &closure, const Store
     require(candidate.has_value());
     candidate->constructed_at_utc_ms = audit.accepted_at_utc_ms;
     require(snapshot_document(*candidate) == successor.document);
-    // Correction 01: the expired indices are exactly the base's temporary overrides that the
-    // successor no longer carries, in base order.
-    const auto &before = base.snapshot.data().overrides;
-    const auto &after = successor.snapshot.data().overrides;
-    std::vector<std::uint32_t> expired;
-    for (std::size_t i = 0; i < before.size(); ++i)
-        if (before[i].kind == core::RateOverrideKind::temporary &&
-            std::ranges::none_of(after, [&](const auto &survivor) {
-                return survivor.override_ref == before[i].override_ref;
-            }))
-            expired.push_back(static_cast<std::uint32_t>(i));
-    require(expired == audit.expired);
+    // Correction 01: the expired indices are exactly these.
+    require(expired_overrides(base.snapshot.data().overrides,
+                              successor.snapshot.data().overrides) == audit.expired);
     return {};
 }
 
@@ -1169,7 +1173,8 @@ VerifiedRateDecision verify_operation(const RateRows &rows, const StoredRateDeci
         stored);
 }
 
-Revision verified_revision(const RateRows &rows, std::string_view ref) {
+// Revisions that share a closure read each manual rate and each observation once.
+Revision verified_revision(const RateRows &rows, std::string_view ref, Closure &closure) {
     auto revision = read_revision(rows, ref);
     // V872C-1/-3: under the witness a revision that no decision introduces, the root included
     // and checked before it returns, is named by no sync occurrence.
@@ -1180,7 +1185,6 @@ Revision verified_revision(const RateRows &rows, std::string_view ref) {
         unnamed();
         return revision;
     }
-    Closure closure(rows);
     auto row = rows.decision(RateRows::key_filter("successor_ref"), RateRows::key(ref));
     if (row) {
         std::visit(
@@ -1204,6 +1208,11 @@ Revision verified_revision(const RateRows &rows, std::string_view ref) {
         closure.occurrences(revision);
     }
     return revision;
+}
+
+Revision verified_revision(const RateRows &rows, std::string_view ref) {
+    Closure closure(rows);
+    return verified_revision(rows, ref, closure);
 }
 
 Revision active_revision(const RateRows &rows) {
@@ -1390,13 +1399,221 @@ RateRemovalReceiptSelection retry(const RateRows &rows, const RateOverrideRemova
     });
     return receipt(RateReceiptOrigin::retained, stored->intent.edit, std::move(original.proposal));
 }
+
+// #1791, the publishing step for the newest rates: correction 02 of
+// rate-sync-publication-logic-v1.md.
+using rate_sync::NewestRates;
+using rate_sync::Published;
+
+// Reads what the store has to prove. Whatever is wrong there is no fault of the proposal, so a
+// stored value over a limit is damaged data too.
+template <class Body> auto stored(Body body) {
+    try {
+        return retained(body);
+    } catch (Refusal why) {
+        throw why == Refusal::resource_limit ? Refusal::invalid_retained_data : why;
+    }
+}
+
+// The basis of a verified revision, from the decision that introduced it. None if nobody can prove
+// that it follows this policy.
+std::optional<RateSourceBasis> introduced_basis(const RateRows &rows, std::string_view revision,
+                                                const std::string &policy) {
+    if (revision == "E")
+        return RateSourceBasis{policy, {}, {}};
+    const auto row = rows.decision(RateRows::key_filter("successor_ref"), RateRows::key(revision));
+    if (!row)
+        return std::nullopt;
+    return std::visit(
+        [&](const auto &decision) -> std::optional<RateSourceBasis> {
+            const auto &intent = decision.intent;
+            if (intent.policy != policy)
+                return std::nullopt;
+            RateSourceBasis basis{policy, {}, intent.edges};
+            for (const auto &ref : intent.observations) {
+                const auto source = rows.observation(ref);
+                require(source.has_value());
+                basis.observations.push_back(decode<core::FetchedRateObservationInput>(
+                    "ROB1", document_bytes, (*source)[2].toByteArray(), observation_fields));
+            }
+            return basis;
+        },
+        read_decision(rows, *row));
+}
+
+// Whether both bases say the same, edge by edge and also where a manual rate hides an edge. The
+// references and the fetch times do not count.
+bool same_constraints(const RateSourceBasis &left, const RateSourceBasis &right) {
+    const auto facts = [](const RateSourceBasis &basis, const RateSourceEdge &edge) {
+        const auto &source = basis.observations.at(edge.observation_index);
+        const auto &quote = source.quotes.at(static_cast<std::size_t>(edge.quote_ordinal - 1));
+        const auto &context = source.context;
+        return std::tie(quote.from_currency, quote.to_currency, quote.original_decimal,
+                        context.provider_ref, context.configuration_ref,
+                        context.source_rate_time.original_text, context.source_rate_time.utc_ms,
+                        context.publication_time.original_text, context.publication_time.utc_ms);
+    };
+    return left.policy_ref == right.policy_ref &&
+           std::ranges::equal(left.edges, right.edges, [&](const auto &a, const auto &b) {
+               return facts(left, a) == facts(right, b);
+           });
+}
+
+// One publication before it is written, or as it must be stored. The rows are whole, and empty if
+// the rates of the base stay in force.
+struct NewestPlan {
+    PreparedBasis basis;
+    Published answer;
+    SqlRow revision{}, decision{}, occurrence{};
+};
+NewestPlan plan_newest(const NewestRates &rates) {
+    auto basis = prepare_basis(rates.basis);
+    require(!basis.facts.empty(), invalid_input);
+    const auto &accepted = rates.basis.observations.front().context.observation_ref;
+    const auto &base = rates.base.data();
+    auto candidate =
+        core::propose_rate_update(rates.base, &basis.facts.front(),
+                                  indexed_edges(basis, rates.basis.edges), rates.refs.revision);
+    require(candidate.has_value(), invalid_input);
+    candidate->constructed_at_utc_ms = rates.receipt;
+    auto expired = expired_overrides(base.overrides, candidate->overrides);
+    // The same constraints and manual rates give the same effective rates.
+    if (expired.empty() && same_constraints(rates.previous, rates.basis))
+        return {std::move(basis), {accepted, base.snapshot_ref, {}, false, rates.refs.revision}};
+
+    const auto &[next, decision] = rates.refs;
+    const auto key = rate_sync::encode_key(rates.work);
+    RateSyncIntent intent{
+        rates.installation, key.toStdString(),      decision, base.snapshot_ref, next,
+        accepted,           rates.basis.policy_ref, {},       rates.basis.edges};
+    for (const auto &source : rates.basis.observations)
+        intent.observations.push_back(source.context.observation_ref);
+    const RateSyncDecision audit{
+        rates.installation, intent.operation_key, decision,           base.snapshot_ref, next,
+        accepted,           rates.evidence,       std::move(expired), rates.receipt};
+    return {std::move(basis),
+            {accepted, next, decision, true, next},
+            {blob(next), blob(base.snapshot_ref), blob(core::valuation_snapshot_format_ref),
+             snapshot_document(*candidate)},
+            {blob(decision), blob(rates.installation), key, blob(base.snapshot_ref), blob(next),
+             blob(rate_sync::intent_format), rate_sync::encode_intent(intent),
+             blob(rate_sync::decision_format), rate_sync::encode_decision(audit)},
+            {blob(decision), blob(next), blob(accepted), blob(rate_sync::occurrence_format),
+             rate_sync::encode_occurrence({decision, next, accepted})}};
+}
+
+// The adapter's proposal for this reply on this base.
+NewestRates newest_rates(const rate_sync::PublisherPorts &ports, const rate_sync::Proposal &p,
+                         const core::EffectiveRateSnapshot &base, const RateSourceBasis &previous,
+                         const rate_sync::NewRefs &refs) {
+    auto result = ports.propose(p.fetch, p.fetch.admitted, base, previous, refs.revision);
+    auto *latest = std::get_if<FrankfurterLatestProposal>(&result);
+    require(latest != nullptr, invalid_input);
+    return {ports.installation.toStdString(),
+            p.work,
+            latest->selected_observation.data().context.source_evidence_ref,
+            p.at.utc,
+            base,
+            previous,
+            std::move(latest->fetched_basis),
+            refs};
+}
+
+// Every refusal comes before the first write.
+Published write_newest(const SqliteWorkSession &session, const NewestRates &rates) {
+    const auto plan = model_context(invalid_input, [&] { return plan_newest(rates); });
+    const auto &[next, decision] = rates.refs;
+    const RateRows rows(session);
+    WriteBatch statements;
+    stored([&] {
+        check_observations(rows, plan.basis, Refusal::identity_conflict, &statements);
+        require(!plan.answer.changed || !successor_or_decision_present(rows, next, decision),
+                Refusal::identity_conflict);
+    });
+    if (plan.answer.changed) {
+        append_write(statements, "INSERT INTO main.subathon_rate_revisions VALUES(?,?,?,?)",
+                     plan.revision);
+        append_write(statements,
+                     "INSERT INTO main.subathon_rate_decisions VALUES(?,?,?,?,?,?,?,?,?)",
+                     plan.decision);
+        append_write(statements,
+                     "INSERT INTO main.subathon_rate_sync_publication_occurrences "
+                     "VALUES(?,?,?,?,?)",
+                     plan.occurrence);
+        append_write(statements,
+                     "UPDATE main.subathon_rate_head SET revision_ref=? WHERE slot=X'48' "
+                     "AND revision_ref=?",
+                     {plan.revision[0], plan.revision[1]});
+    }
+    for (const auto &statement : statements)
+        write_one(session, statement);
+    return plan.answer;
+}
+
+std::optional<std::variant<Published, rate_sync::Unfit>>
+publish_newest(const rate_sync::PublisherPorts &ports, const SqliteWorkSession &session,
+               const rate_sync::Proposal &p) {
+    if (!ports.allowed() || rate_sync::sync_key_lookup(session, view(ports.installation), p.work) !=
+                                RateSyncKeyLookup(RateSyncKeyOutcome::absent))
+        return std::nullopt;
+    try {
+        const RateRows rows(session);
+        const auto base = stored([&] { return active_revision(rows).snapshot; });
+        const auto previous =
+            stored([&] { return introduced_basis(rows, base.data().snapshot_ref, ports.policy); });
+        if (!previous)
+            return rate_sync::Unfit{};
+        return write_newest(session, model_context(invalid_input, [&] {
+                                return newest_rates(ports, p, base, *previous, ports.refs());
+                            }));
+    } catch (Refusal why) {
+        if (why == invalid_input || why == Refusal::resource_limit)
+            return rate_sync::Unfit{};
+        return std::nullopt;
+    }
+}
+
+// Plans the same publication again on its own base and compares whole rows. The current head may
+// have moved since.
+bool newest_stored(const rate_sync::PublisherPorts &ports, const SqliteWorkSession &session,
+                   const rate_sync::Proposal &p, const Published &answer) {
+    try {
+        return retained([&] {
+            require(answer.changed == answer.decision.has_value());
+            const RateRows rows(session);
+            // One pass over both revisions, so that the proof fits where the publication did.
+            Closure closure(rows);
+            auto base = verified_revision(rows, answer.head, closure).snapshot;
+            const rate_sync::NewRefs refs{answer.candidate, answer.decision.value_or("")};
+            if (answer.changed) {
+                const auto parent = base.data().parent_snapshot_ref;
+                require(parent.has_value());
+                base = verified_revision(rows, *parent, closure).snapshot;
+            }
+            const auto previous = introduced_basis(rows, base.data().snapshot_ref, ports.policy);
+            require(previous.has_value());
+            const auto plan = plan_newest(newest_rates(ports, p, base, *previous, refs));
+            WriteBatch missing;
+            check_observations(rows, plan.basis, Refusal::invalid_retained_data, &missing);
+            require(missing.empty() && plan.answer == answer);
+            if (answer.changed)
+                require(rows.revision(refs.revision) == plan.revision &&
+                        rows.decision(RateRows::key_filter("decision_ref"),
+                                      RateRows::key(refs.decision)) == plan.decision &&
+                        rows.sync_occurrence("decision_ref", refs.decision) == plan.occurrence);
+            return true;
+        });
+    } catch (Refusal) {
+        return false;
+    }
+}
 } // namespace
 
 RateSyncKeyLookup rate_sync::sync_key_lookup(const SqliteWorkSession &session,
                                              std::string_view installation,
                                              std::string_view work_ref) {
     return rate_result<RateSyncKeyLookup>(
-        Refusal::invalid_retained_data, [&]() -> RateSyncKeyLookup {
+        RateStoreRefusal::invalid_retained_data, [&]() -> RateSyncKeyLookup {
             const auto key = encode_key(work_ref);
             const RateRows rows(session);
             auto keys = RateRows::key(installation);
@@ -1411,6 +1628,24 @@ RateSyncKeyLookup rate_sync::sync_key_lookup(const SqliteWorkSession &session,
             return std::holds_alternative<StoredSync>(record) ? RateSyncKeyOutcome::sync
                                                               : RateSyncKeyOutcome::other_kind;
         });
+}
+
+std::variant<rate_sync::Published, RateStoreRefusal>
+rate_sync::store_newest_rates(const SqliteWorkSession &session, const NewestRates &rates) {
+    try {
+        return write_newest(session, rates);
+    } catch (RateStoreRefusal why) {
+        return why;
+    }
+}
+
+rate_sync::Publisher rate_sync::make_publisher(PublisherPorts ports) {
+    return {[ports](const SqliteWorkSession &session, const Proposal &p) {
+                return publish_newest(ports, session, p);
+            },
+            [ports](const SqliteWorkSession &session, const Proposal &p, const Published &answer) {
+                return newest_stored(ports, session, p, answer);
+            }};
 }
 
 RateRevisionResult SqliteRateOverrideUnit::head() const {

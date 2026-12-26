@@ -249,11 +249,16 @@ void StreamElementsObserver::text(const a::Text &t, const a::Session &session,
             acknowledged = true;
             ack = utc;
         }
-        return write(std::format("ack connection={} outcome={} channel={}", id,
-                                 late      ? "late"
-                                 : matched ? "matched"
-                                           : "unmatched",
-                                 match(field(data, "room"), room)));
+        auto line = std::format("ack connection={} outcome={} channel={}", id,
+                                late      ? "late"
+                                : matched ? "matched"
+                                          : "unmatched",
+                                match(field(data, "room"), room));
+        // Only the error that closed this connection names its refusal.
+        auto close = effect ? std::get_if<a::Close>(effect) : nullptr;
+        if (auto refusal = session.refusal(); refusal && close && close->connection == id)
+            line += std::format(" refusal={}", a::refusal_words.at(size_t(*refusal)));
+        return write(line);
     }
 
     bool delivered = effect && std::holds_alternative<a::Deliver>(*effect);

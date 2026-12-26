@@ -142,7 +142,14 @@ struct Harness {
     void move() {
         send(R"({"type":"reconnect","data":{"reconnect_token":")" + QByteArray(15, 'y') + R"("}})");
     }
+    // An error response that also holds synthetic provider text and the harness JWT.
+    void fail(QByteArray members = R"("nonce":"1","error":"err_internal_error")") {
+        send(R"({"id":"quince","type":"response",)" + members +
+             R"(,"data":{"message":"medlar","token":")" + QByteArray(13, 'x') + R"("}})");
+    }
 };
+const QString unmatched = "ack connection=1 outcome=unmatched channel=missing";
+const QString late = "ack connection=1 outcome=late channel=missing";
 } // namespace
 
 class ObserverTests final : public QObject {
@@ -400,6 +407,66 @@ class ObserverTests final : public QObject {
                                    : i <= 256 ? sharedPayment
                                               : QString(fields).replace("=none", "=unknown"));
         h.log.check(expected);
+    }
+    void D08_data() {
+        QTest::addColumn<QByteArray>("members");
+        QTest::addColumn<QString>("word");
+        auto row = [](auto name, auto members, auto word) {
+            QTest::newRow(name) << QByteArray(members) << QString(word);
+        };
+        row("unauthorized", R"("nonce":"1","error":"err_unauthorized")", "unauthorized");
+        row("bad request", R"("nonce":"1","error":"err_bad_request")", "bad_request");
+        row("message type", R"("nonce":"1","error":"invalid_message_type")", "message_type");
+        row("internal", R"("nonce":"1","error":"err_internal_error")", "internal");
+        row("deadline", R"("nonce":"1","error":"err_deadline_exceeded")", "deadline");
+        row("rate limit", R"("nonce":"1","error":"rate_limit_exceeded")", "rate_limit");
+        row("rate limit without nonce", R"("error":"rate_limit_exceeded")", "rate_limit");
+        row("unknown", R"("nonce":"1","error":"apricot")", "other");
+        row("empty", R"("nonce":"1","error":"")", "other");
+        row("number", R"("nonce":"1","error":5)", "other");
+    }
+    void D08() {
+        QFETCH(QByteArray, members);
+        QFETCH(QString, word);
+        Harness h(true, false);
+        h.greet();
+        h.fail(members);
+        h.fail(members);
+        // First, because a failed comparison prints the lines.
+        for (auto marker : {"apricot", "quince", "medlar", "xxxxxxxxxxxxx"})
+            QVERIFY2(messages.filter(marker).isEmpty(), "provider text or JWT in the output");
+        auto refused = QString(connecting).replace("=connecting", "=disconnected");
+        h.log.check(Lines{"ready", first, connecting} + welcome() +
+                    Lines{unmatched + " refusal=" + word, closeOne, refused, late});
+    }
+    void D09() {
+        Harness h(true, false);
+        h.greet();
+        h.fail(R"("nonce":"x","error":"err_internal_error")");
+        h.answer();
+        h.fail();
+        QCOMPARE(h.actions, QList<int>({1}));
+        h.log.check(Lines{"ready", first, connecting} + welcome() +
+                    Lines{unmatched, "ack connection=1 outcome=matched channel=match", live, late});
+    }
+    void D10_data() {
+        QTest::addColumn<bool>("observe");
+        QTest::newRow("unobserved") << false;
+        QTest::newRow("observed") << true;
+    }
+    void D10() {
+        QFETCH(bool, observe);
+        Harness h(observe, false);
+        h.greet();
+        h.fail();
+        h.now.elapsed_ms = 999;
+        h.driver->tick();
+        QCOMPARE(h.actions, QList<int>({1, -1}));
+        h.now.elapsed_ms = 1000;
+        h.driver->tick();
+        QCOMPARE(h.actions, QList<int>({1, -1, 2}));
+        if (!observe)
+            h.log.check({});
     }
 };
 QTEST_GUILESS_MAIN(ObserverTests)

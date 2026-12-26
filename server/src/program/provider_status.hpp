@@ -33,6 +33,8 @@ struct Snapshot {
     // Includes retired items and one interruption per non-restart interval.
     std::uint64_t item_gaps{};
     bool astro_restart{};
+    // Why StreamElements refused the current driver; absent when it did not.
+    std::optional<streamelements_astro_session::Refusal> refusal;
 };
 using Reader = std::function<Snapshot()>;
 struct Links {

@@ -15,6 +15,8 @@ constexpr std::size_t frame_limit = 262144;
 constexpr std::int64_t welcome_deadline_ms = 10000; // our own bound (D11)
 constexpr std::int64_t keepalive_min_seconds = 10;  // our own bounds (D11)
 constexpr std::int64_t keepalive_max_seconds = 600;
+// Our own reserve on top of the keepalive time, for a frame that arrives late (D11).
+constexpr std::int64_t keepalive_reserve_ms = 5000;
 constexpr std::int64_t first_backoff_ms = 1000; // D12
 constexpr std::int64_t max_backoff_ms = 60000;
 constexpr std::size_t gap_limit = 256; // D8
@@ -254,7 +256,7 @@ std::vector<Effect> Session::receive(Link &link, std::string_view text, const No
         return protocol_error();
     last_contact_utc_ms_ = now.utc_ms;
     if (link.welcomed)
-        link.deadline_ms = now.elapsed_ms + link.keepalive_ms;
+        link.deadline_ms = now.elapsed_ms + link.keepalive_ms + keepalive_reserve_ms;
 
     const auto &type = frame->message_type;
     if (type == "session_welcome") {
@@ -263,7 +265,7 @@ std::vector<Effect> Session::receive(Link &link, std::string_view text, const No
             return protocol_error();
         link.welcomed = true;
         link.keepalive_ms = welcome->keepalive_ms;
-        link.deadline_ms = now.elapsed_ms + link.keepalive_ms;
+        link.deadline_ms = now.elapsed_ms + link.keepalive_ms + keepalive_reserve_ms;
         session_id_ = welcome->session_id;
         if (on_handoff) {
             const auto old = current_->id;

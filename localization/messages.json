@@ -70,8 +70,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start."},
-        "de": {"text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Kanal-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein."}
+        "en": {"text": "The server file changed after the first Start, so the application is unavailable. The StreamElements Account ID and the Twitch callback URL must both be entered in the server file before the first Start."},
+        "de": {"text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Konto-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein."}
       }
     },
     {
@@ -240,8 +240,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The server has no StreamElements channel yet. Enter the channel ID in the server file first."},
-        "de": {"text": "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein."}
+        "en": {"text": "The server has no StreamElements Account ID yet. Enter it in the server file first."},
+        "de": {"text": "Auf dem Server fehlt die StreamElements-Konto-ID. Tragen Sie sie zuerst in die Serverdatei ein."}
       }
     },
     {
@@ -2260,8 +2260,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The channel_id that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”."},
-        "de": {"text": "Die channel_id aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen."}
+        "en": {"text": "The Account ID (channel_id) that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”."},
+        "de": {"text": "Die Konto-ID (channel_id) aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen."}
       }
     },
     {
@@ -2740,8 +2740,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The entry holds your exact StreamElements channel ID. Keep the settlement_policy that is already in your file."},
-        "de": {"text": "Der Eintrag enthält Ihre genaue StreamElements-Kanal-ID. Behalten Sie den bisherigen Wert von settlement_policy bei."}
+        "en": {"text": "The entry holds your exact StreamElements Account ID. Keep the settlement_policy that is already in your file."},
+        "de": {"text": "Der Eintrag enthält Ihre genaue StreamElements-Konto-ID. Behalten Sie den bisherigen Wert von settlement_policy bei."}
       }
     },
     {
@@ -2750,8 +2750,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The channel ID is not the channel name. If you are unsure of the channel ID, stop before saving. Keep tokens and other secrets out of this file."},
-        "de": {"text": "Die Kanal-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Kanal-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei."}
+        "en": {"text": "The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file."},
+        "de": {"text": "Die Konto-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Konto-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei."}
       }
     },
     {
@@ -2760,8 +2760,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your channel ID."},
-        "de": {"text": "6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Kanal-ID."}
+        "en": {"text": "6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your Account ID."},
+        "de": {"text": "6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Konto-ID."}
       }
     },
     {
@@ -3342,6 +3342,76 @@
       "translations": {
         "en": {"text": "Refunds"},
         "de": {"text": "Rückerstattungen"}
+      }
+    },
+    {
+      "id": "provider.refusal.bad_request",
+      "description": "Desktop connection summary, why StreamElements refused: bad request.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements rejected the request as invalid. Check the Account ID in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server."},
+        "de": {"text": "StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie die Konto-ID in der Serverdatei. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."}
+      }
+    },
+    {
+      "id": "provider.refusal.deadline",
+      "description": "Desktop connection summary, why StreamElements refused: deadline.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements refused the connection because authorization timed out. Check the server’s internet connection. The server tries again by itself."},
+        "de": {"text": "StreamElements hat die Verbindung abgelehnt. Die Frist für die Autorisierung ist abgelaufen. Prüfen Sie die Internetverbindung des Servers. Der Server versucht es von selbst erneut."}
+      }
+    },
+    {
+      "id": "provider.refusal.internal",
+      "description": "Desktop connection summary, why StreamElements refused: internal.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements refused the connection and reported an internal error. The server tries again by itself."},
+        "de": {"text": "StreamElements hat die Verbindung abgelehnt und meldet einen internen Fehler. Der Server versucht es von selbst erneut."}
+      }
+    },
+    {
+      "id": "provider.refusal.message_type",
+      "description": "Desktop connection summary, why StreamElements refused: message type.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements rejected the message type. Check for a server update. The server does not try again by itself."},
+        "de": {"text": "StreamElements hat den Nachrichtentyp abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut."}
+      }
+    },
+    {
+      "id": "provider.refusal.other",
+      "description": "Desktop connection summary, why StreamElements refused: other.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements refused the connection. The reason is unclear. Check the Account ID and JWT. The server does not try again by itself. To try again, save the JWT again or restart the server."},
+        "de": {"text": "StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie die Konto-ID und das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."}
+      }
+    },
+    {
+      "id": "provider.refusal.rate_limit",
+      "description": "Desktop connection summary, why StreamElements refused: rate limit.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements refused the connection and reported too many requests. Check whether several servers are trying to connect. The server tries again by itself."},
+        "de": {"text": "StreamElements hat die Verbindung abgelehnt und meldet zu viele Anfragen. Prüfen Sie, ob mehrere Server versuchen, sich zu verbinden. Der Server versucht es von selbst erneut."}
+      }
+    },
+    {
+      "id": "provider.refusal.unauthorized",
+      "description": "Desktop connection summary, why StreamElements refused: unauthorized.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements denied access. Check that the JWT belongs to the account whose Account ID is in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server."},
+        "de": {"text": "StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT zu dem Konto gehört, dessen Konto-ID in der Serverdatei steht. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."}
       }
     },
     {

@@ -145,3 +145,47 @@ writes have no prefix restriction and historical keys retain their bytes.
   the exact expired override refs are recorded as strictly ascending zero-based indices into the
   immutable base revision's override vector, resolved and verified at read. Reason: inline refs can
   exceed the document caps of the decision relation sealed at v17. The text above stays as it is.
+
+### 02 / #1791, decision 1791.1
+
+The settlement of the newest rates runs its publishing step inside the writer change of the owner.
+For this settlement the five paragraphs below win over the passages that they name in this contract
+(logic), [rate-sync-publication-v1.md](rate-sync-publication-v1.md) (publication),
+[rate-sync-codecs-v1.md](rate-sync-codecs-v1.md) (codecs) and
+[rate-sync-schedules-logic-v1-corrections.md](rate-sync-schedules-logic-v1-corrections.md)
+(schedules). Everything else in these contracts stays as it is, and so do all stored formats. The
+line numbers are those of commit 821180de.
+
+1. **Head** (logic l.9–15, 42–47, 81–94 and 107, publication l.54–63 and 168). The publisher reads the
+   current verified head in the settlement writer session and builds on it once. An intervening manual
+   change is part of that head. The reservation identifies the request. A manual change to the head
+   does not invalidate that request or cause another send.
+2. **Work and unknown commit** (logic l.17–40 and 108–109, schedules l.50–54). Each settlement obtains
+   fresh Work. The ticket closes once. After an unknown commit the owner reads back the exact state.
+   For an applied publication, verify the exact linked rows at the saved revision even if the current
+   head has moved. Missing or inconsistent proof keeps the outcome unresolved. Proven absence leaves
+   the original request available to settle. The proof plans with the candidate name of the
+   settlement, which is kept in memory only. It verifies the saved revision and its base in one pass.
+3. **Key collision** (logic l.127–139, codecs l.153–156). Probe the installation and encoded Work key
+   in the writer session. On a manual collision the publisher returns no answer. The settlement rolls
+   back with `not_saved`, preserving the manual receipt and open ticket. The same reply settles again
+   with fresh Work and publishes once.
+4. **Authority** (logic l.17–18). The factory receives the check of the current `internal_sync` right.
+   If that right is missing, the publisher returns no answer and nothing is written. The reservation
+   stays open. On restart the owner counts it as interrupted. The settlement accounting rule is
+   unchanged.
+5. **Policy and basis** (logic l.19–20). The factory receives one versioned Frankfurter policy
+   reference and a function that supplies new references. The root uses that policy. For every other
+   head use the ordered basis of its introducing sync or manual intent. A different, unknown or
+   unprovable policy is an unfit proposal: nothing is written and the fetch counts as failed. Use
+   `propose_frankfurter_latest`. The accepted observation is the newest usable dated observation.
+
+| Example | Inputs | Expected |
+| --- | --- | --- |
+| First publication | Root head E. The reply of 1 December quotes EUR/USD 1.30. | One successor of E with 13/10, one decision and one typed occurrence. The head moves once. |
+| Newest day | Root head E. One reply quotes GBP for 30 November and USD for 1 December. | The observation of 1 December with USD is accepted. GBP does not enter the basis. |
+| Moved head | The request leaves with EUR/USD pinned at 3/2. Then a manual change replaces the pin with 7/4. The reply quotes EUR/USD 1.30 and EUR/GBP 0.80. | One publication on the manual revision: EUR/USD 7/4, USD/EUR 4/7, EUR/GBP 4/5 and USD/GBP 16/35. One send and one success. |
+| Used key | An old manual change holds the key that the first Work encodes to. | The first settlement answers `not_saved` and changes nothing. The same reply then publishes once under the key of the next Work. |
+| Lost right | The server loses `internal_sync` after the send. | `not_saved`, no rate row and the request stays open. After a restart one interrupted failure is counted and nothing is sent again. |
+| Other policy | The head comes from a manual change under another policy, or no decision introduces it. | The reply is rejected as `invalid_proposal`. The request is closed, one failure is counted, no observation is stored and the head stays. |
+| Lost acknowledgement | The publication commits, the answer is lost and a manual change moves the head. | The original success is proved once and the later head stays. If the typed occurrence is missing instead, the outcome stays unresolved. |

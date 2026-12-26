@@ -45,6 +45,13 @@ struct Consoles : AssemblyRig {
     QTemporaryDir keys{QStringLiteral(API_009A_KEY_PARENT "/keys-XXXXXX")};
     tt::Harness script;
     bool hold = false;
+    // #1801: false leaves the answer to a StreamElements subscription to the test.
+    bool answer = true;
+    struct Asked {
+        std::uint64_t id;
+        std::string nonce;
+    };
+    std::optional<Asked> asked;
     std::unique_ptr<pg::ProviderConsoles> consoles;
     std::atomic<int> calls{}, sends{}, closes{}, tick{}; // sends counts the closes too
     const std::string user = std::string(9, '7'), loginMarker = std::string(9, 'l'),
@@ -99,6 +106,10 @@ struct Consoles : AssemblyRig {
                                  .object()["nonce"]
                                  .toString()
                                  .toStdString();
+                if (!r.answer) {
+                    r.asked = {send->id, nonce};
+                    return;
+                }
                 QTimer::singleShot(0, this, [this, nonce, id = send->id] {
                     lane.receive(ws978::Text{
                         id, R"({"type":"response","nonce":")" + nonce +
@@ -269,6 +280,74 @@ void lifecycle(bool repeat) {
     r.resetConsole();
     QVERIFY(r.listen());
     r.checkLinks(false, true, repeat);
+}
+// #1801: why StreamElements refused, until the next attempt.
+void refused() {
+    Consoles r(false);
+    r.answer = false;
+    const std::string marker(10, 'm'), data = R"("data":{"topic":"channel.tips","room":"room-1"})";
+    std::uint64_t last = 0;
+    // The next subscription, on a connection of its own, and no word any more.
+    auto subscribed = [&] {
+        if (!QTest::qWaitFor([&] { return r.asked.has_value(); }, 10000))
+            return false;
+        return std::exchange(last, r.asked->id) != last && !r.statusOf(1).contains("refusal");
+    };
+    auto reply = [&](const std::string &rest) {
+        const auto to = *std::exchange(r.asked, {});
+        r.se.receive(ws978::Text{to.id, R"({"type":"response","nonce":")" + to.nonce + R"(",)" +
+                                            rest + "}"});
+    };
+    auto refusal = [&] { return r.statusOf(1)["refusal"].toString(); };
+    QVERIFY(r.listen() && r.client("streamelements-jwt", r.jwt + "\n") == "stored\n" &&
+            r.startTimer());
+    QVERIFY(subscribed());
+    const int closes = r.closes;
+    reply(R"("error":"apricot","data":{"message":")" + marker + R"("})");
+    QCOMPARE(r.closes - closes, 1);
+    for (std::string path : {"/api/v1/setup/status", "/api/v1/providers/status"}) {
+        auto got = r.wire(request("GET", path, r.auth()));
+        for (auto secret : {std::string("apricot"), marker, r.jwt}) {
+            QVERIFY(got.bytes.find(secret) == std::string::npos);
+            for (auto &line : messages())
+                QVERIFY(line.find(secret) == std::string::npos);
+        }
+        QVERIFY(got.bytes == ok_reply(payload(got)));
+        if (path == "/api/v1/setup/status") {
+            QVERIFY(got.bytes.find("refusal") == std::string::npos);
+            continue;
+        }
+        const auto body = QJsonDocument::fromJson(bytes_of(payload(got))).object();
+        QVERIFY(!body["providers"][0].toObject().contains("refusal"));
+        const auto se = body["providers"][1].toObject();
+        QCOMPARE(se["configured"], QJsonValue(true));
+        QCOMPARE(se["linked"], QJsonValue(true));
+        QCOMPARE(se["health"], QJsonValue("disconnected"));
+        QCOMPARE(se["gap"], QJsonValue("unknown"));
+        QCOMPARE(se["gap_count"], QJsonValue(QJsonValue::Null));
+        QCOMPARE(se["recent_gaps"], QJsonValue(QJsonArray{}));
+        QCOMPARE(se["refusal"], QJsonValue("other"));
+    }
+    auto masked = r.consoles->providers();
+    masked.token.reset();
+    QVERIFY(row(masked, 1)["linked"].isNull() && !row(masked, 1).contains("refusal"));
+
+    // The same token once more: a new attempt without waiting.
+    QVERIFY(r.client("streamelements-jwt", r.jwt + "\n") == "stored\n");
+    QVERIFY(subscribed());
+    reply(R"("error":"err_internal_error")");
+    QCOMPARE(refusal(), "internal");
+    r.tick = 999;
+    r.se.resume();
+    QCOMPARE(r.statusOf(1)["health"], QJsonValue("disconnected"));
+    QCOMPARE(refusal(), "internal");
+    r.tick = 1000;
+    r.se.resume();
+    QCOMPARE(r.statusOf(1)["health"], QJsonValue("connecting"));
+    QVERIFY(subscribed());
+    reply(data);
+    QCOMPARE(r.statusOf(1)["health"], QJsonValue("connected"));
+    QVERIFY(!r.statusOf(1).contains("refusal"));
 }
 } // namespace
 class ProviderTests final : public QObject {
@@ -515,6 +594,7 @@ class ProviderTests final : public QObject {
             QVERIFY(r.statusOf(i)["linked"].isNull());
         }
     }
+    void C08() { refused(); }
     void H06() {
         Consoles r;
         QVERIFY(r.listen() && r.linkUser() &&

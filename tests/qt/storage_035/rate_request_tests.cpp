@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1635, #1731 and #1617, rate-sync-schedules-logic-v1.md with corrections 05-10 and decisions
-// 402.50 to 402.60. Every row drives the real owner on a real store. The clock, the rights, the
-// change log, the publishing step, the timer and the transport are fakes, and no request leaves the
-// process.
+// 402.50 to 402.60. Rows of #1647, #1748 and #1791 stand with their number. The owner and its
+// SQLite store are real. The clock, the rights, the change log, the timer and the transport are
+// fakes, and no request leaves the process. The publishing step is absent (World), a fake (Newest)
+// or the real one of #1791 (World::store and fixtureBytes).
+#include "../rates_016/fixture.hpp"
 #include "../storage_035/v35_entry.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
 #include "frankfurter_ecb.hpp"
@@ -122,7 +124,9 @@ struct World {
     enum Fault { none, throws_after, withheld, refused, crash } fault{};
     int works = 0, keys = 0;
     // #1731. Without a step the newest rates are never asked for, as in the rows of #1635.
-    enum Step { no_step, accepts, refuses, fails, raises } step{};
+    // #1791: `stores` is the real step.
+    enum Step { no_step, accepts, refuses, fails, raises, stores } step{};
+    int refs = 0;
     bool changed = true;
     std::vector<Proposal> proposed;
     std::vector<std::optional<Clock>> arms;
@@ -179,6 +183,13 @@ struct World {
     Publisher publisher() {
         if (step == no_step)
             return {};
+        if (step == stores)
+            return make_publisher({installation,
+                                   [this] { return right(Action::internal_sync, {}); }, "P",
+                                   [this] {
+                                       const auto n = std::to_string(++refs);
+                                       return NewRefs{"revision-" + n, "decision-" + n};
+                                   }});
         return {[this](const SqliteWorkSession &s, const Proposal &p) { return publish(s, p); },
                 [](const SqliteWorkSession &s, const Proposal &p, const Published &answer) {
                     return answer.observation == "observation" && answer.head == "head" &&
@@ -188,6 +199,11 @@ struct World {
                                        QByteArray::fromStdString("rates " + p.work)}})
                                    .size() == 1;
                 }};
+    }
+    void store() {
+        step = stores;
+        begin();
+        (void)service->restore();
     }
     // A new process on the same file. `uncertain` leaves the path that the writer has latched.
     void restart(bool uncertain = false) {
@@ -282,11 +298,18 @@ struct World {
                     return true;
                 },
                 [this](const SqliteWorkSession &s, const SettingsEntry &e) {
-                    return s.execute({"SELECT 1 FROM subathon_reporting_currency WHERE revision=? "
-                                      "AND actor=? AND operation=?",
-                                      {qlonglong(e.revision), QByteArray::fromStdString(e.actor),
-                                       QByteArray::fromStdString(e.work)}})
-                               .size() == 1;
+                    const auto actor = QByteArray::fromStdString(e.actor),
+                               operation = QByteArray::fromStdString(e.work);
+                    const auto rows =
+                        s.execute({"SELECT revision=? AND actor=? AND operation=? "
+                                   "FROM subathon_reporting_currency "
+                                   "WHERE installation_ref=? AND (revision=? OR operation=?)",
+                                   {qlonglong(e.revision), actor, operation, installation,
+                                    qlonglong(e.revision), operation}});
+                    return rows.empty() ? EntryProof::missing
+                           : rows.size() == 1 && rows[0][0].toLongLong() == 1
+                               ? EntryProof::exact
+                               : EntryProof::inconsistent;
                 }};
     }
     // The current revision and a new key, unless the row names them.
@@ -717,6 +740,211 @@ struct Newest final : World {
     }
 };
 
+// #1791, the real publishing step with correction 02 of rate-sync-publication-logic-v1.md. The rows
+// compare every column of the six rate tables. The expected documents come from hand-written inputs
+// and the shipped encoders. `r16` is the reviewed fixture of the stored bytes.
+namespace core = subathon::core;
+namespace r16 = rates_016;
+using Observation = core::FetchedRateObservationInput;
+using Tables = std::map<QString, std::set<QByteArrayList>>;
+const QString observations = "subathon_rate_observations", revisions = "subathon_rate_revisions",
+              decisions = "subathon_rate_decisions", manuals = "subathon_rate_occurrences",
+              syncs = "subathon_rate_sync_publication_occurrences", heads = "subathon_rate_head";
+Tables rates_in(const s3::DisposableFile &file) {
+    account_sessions_fixture::Observer store(file.path());
+    Tables all;
+    for (const auto &table : {observations, revisions, decisions, manuals, syncs, heads}) {
+        auto &rows = all[table];
+        for (const auto &row : store.rows("SELECT * FROM " + table)) {
+            QByteArrayList line;
+            for (const auto &value : row)
+                line << value.toByteArray();
+            rows.insert(line);
+        }
+    }
+    return all;
+}
+void same(const Tables &actual, const Tables &wanted,
+          std::source_location at = std::source_location::current()) {
+    for (const auto &[table, rows] : wanted)
+        require(actual.at(table) == rows, "The rows of " + table, at);
+}
+// One reply with quotes of one or more days: day, currency and rate.
+FrankfurterHttpFrame quotes(std::initializer_list<std::array<const char *, 3>> rows) {
+    QStringList items;
+    for (const auto &[date, quote, rate] : rows)
+        items << QString(R"({"date":"%1","base":"EUR","quote":"%2","rate":%3})")
+                     .arg(date, quote, rate);
+    return frame(200, {}, ('[' + items.join(',') + ']').toStdString());
+}
+constexpr auto dec1 = "2026-12-01";
+FrankfurterHttpFrame usd(const char *rate = "1.30") { return quotes({{dec1, "USD", rate}}); }
+// The accepted observation of attempt n. Only its identity comes from the server.
+Observation accepted_by(World &w, Number n, Ms receipt, std::vector<core::RateQuoteInput> rows) {
+    const auto s = w.state();
+    check(s.success && s.success->attempt == n, "The success of this attempt");
+    const auto ref = "/1/1/latest/" + std::to_string(n);
+    return {{s.success->observation,
+             "Frankfurter/ECB",
+             "2026-12-23",
+             "rate-request" + ref,
+             "rate-evidence" + ref,
+             {},
+             receipt,
+             {dec1, {}},
+             {}},
+            std::move(rows)};
+}
+// One changed publication. Its first basis observation is the accepted one.
+struct Change1791 {
+    core::EffectiveRateSnapshotInput successor;
+    RateSourceBasis basis;
+    Ref decision, work;
+    std::vector<std::uint32_t> expired;
+};
+QByteArray rob1(const Observation &o) {
+    return rate_sql::encode("ROB1", rate_sql::document_bytes, o, rate_sql::observation_fields,
+                            RateStoreRefusal::invalid_proposal);
+}
+void add(Tables &all, const Change1791 &c) {
+    const auto b = [](const std::string &text) { return QByteArray::fromStdString(text); };
+    const auto &o = c.basis.observations.front();
+    const auto &id = o.context.observation_ref, &next = c.successor.snapshot_ref,
+               &base = *c.successor.parent_snapshot_ref;
+    const auto key = r16::hex("52534b31 000000") + char(c.work.size()) + b(c.work);
+    std::vector<Ref> sources;
+    for (const auto &source : c.basis.observations)
+        sources.push_back(source.context.observation_ref);
+    all[observations].insert({b(id), rate_fixture::rob_format, rob1(o)});
+    all[revisions].insert(
+        {b(next), b(base), rate_fixture::rsv_format, rate_fixture::snapshot_bytes(c.successor)});
+    all[decisions].insert(
+        {b(c.decision), "I", key, b(base), b(next), r16::rsi_id,
+         encode_intent({"I", key.toStdString(), c.decision, base, next, id, c.basis.policy_ref,
+                        sources, c.basis.edges}),
+         r16::rsd_id,
+         encode_decision({"I", key.toStdString(), c.decision, base, next, id,
+                          o.context.source_evidence_ref, c.expired, o.context.fetched_at_utc_ms})});
+    all[syncs].insert(
+        {b(c.decision), b(next), b(id), r16::rso_id, encode_occurrence({c.decision, next, id})});
+    all[heads] = {{"H", b(next)}};
+}
+// EUR/USD 13/10 alone, as the first revision or after a temporary override that it ends.
+Change1791 only_usd(const Observation &o, const Ref &work, int n = 1, const Ref &base = "E") {
+    const auto number = std::to_string(n);
+    return {{"revision-" + number,
+             base,
+             o.context.fetched_at_utc_ms,
+             {o},
+             {},
+             {core::FetchedRateConstraint{o.context.observation_ref, 1}},
+             {{{{"EUR", "1", "1"}, {"USD", "13", "10"}}}}},
+            {"P", {o}, {{0, 1}}},
+            "decision-" + number,
+            work,
+            {}};
+}
+// The manual rate EUR/USD on the root: key K2, revision B2, occurrence V2, decision M2.
+RateOverrideEdit eur_usd(const char *rate, bool pinned) {
+    auto edit = r16::manual("K2", "E", "B2", "V2", "M2", pinned);
+    edit.override_input.original_decimal = rate;
+    return edit;
+}
+// Saved by the shipped preview and save.
+void save_manual(World &w, const RateOverrideEdit &edit,
+                 const RateSourceBasis &basis = r16::manual_basis,
+                 const RateAuthorityFacts &authority = rate_fixture::authorized()) {
+    w.in([&](const auto &s) {
+        rate_fixture::Authority source(authority);
+        const SqliteRateOverrideUnit unit(s);
+        const auto trust = rate_fixture::literal_rate_trust();
+        const auto preview = unit.preview(source, trust, edit, basis);
+        check(std::holds_alternative<RateEditPreview>(preview), "The manual preview");
+        const auto saved = unit.save(source, trust, edit, std::get<RateEditPreview>(preview), basis,
+                                     [] { return std::optional<std::int64_t>(0); });
+        check(std::holds_alternative<RateReceiptSelection>(saved), "The manual save");
+    });
+}
+// Pins EUR against one currency after the other at 1, each with a reason of this many bytes. The
+// references have three bytes, and the head is the last "B0n".
+void save_pins(World &w, std::initializer_list<std::size_t> reasons) {
+    const std::vector<std::string> quoted{"USD", "GBP", "JPY", "NOK", "PLN", "SEK"};
+    std::vector<std::string> pairs;
+    for (const auto &code : quoted)
+        pairs.push_back("0000000345555200000003" +
+                        QByteArray::fromStdString(code).toHex().toStdString());
+    std::ranges::sort(pairs);
+    auto authority = rate_fixture::authorized();
+    authority.graph.use.accounts.front().individual_entries = {rate_fixture::grant(pairs)};
+    std::string base = "E";
+    for (std::size_t i = 0; const auto size : reasons) {
+        const auto n = "0" + std::to_string(i + 1);
+        auto edit = r16::manual("K" + n, base, "B" + n, "V" + n, "M" + n, true);
+        edit.override_input.to_currency = quoted.at(i++);
+        edit.override_input.original_decimal = "1";
+        edit.override_input.reason.assign(size, 'r');
+        save_manual(w, edit, r16::manual_basis, authority);
+        base = "B" + n;
+    }
+}
+core::EffectiveRateSnapshot revision(World &w, std::optional<std::string> ref = {}) {
+    std::optional<RateRevisionResult> found;
+    w.in([&](const auto &s) {
+        const SqliteRateOverrideUnit unit(s);
+        found = ref ? unit.revision(*ref) : unit.head();
+    });
+    check(std::holds_alternative<core::EffectiveRateSnapshot>(*found), "A verified revision");
+    return std::get<core::EffectiveRateSnapshot>(*found);
+}
+// The rates of the verified head: "EURUSD=13/10".
+QByteArray rates_of(World &w, std::initializer_list<const char *> pairs) {
+    const auto head = revision(w);
+    QByteArrayList all;
+    for (const QByteArray pair : pairs)
+        for (const auto &part : head.data().components) {
+            const auto weight = [&part](const QByteArray &code) {
+                const auto at = std::ranges::find(part.members, code.toStdString(),
+                                                  &core::RatePotential::currency);
+                return at == part.members.end() ? core::Exact(0) : at->weight;
+            };
+            const auto from = weight(pair.left(3)), to = weight(pair.right(3));
+            if (from != 0 && to != 0)
+                all << pair + '=' + QByteArray::fromStdString(core::Exact(to / from).str());
+        }
+    return all.join(' ');
+}
+// With the real step from the start. The first request leaves at D1 08:00.
+Tables ask_first(Newest &w) {
+    w.store();
+    same(w.choose(), "accepted");
+    same(w.wake(), "accepted 1");
+    return rates_in(w.file);
+}
+void lose_next(World &w, subathon::server::testing::WorkControlFault fault) {
+    check(subathon::server::testing::SqliteWriterWorkAccess::inject_next_control_ack_loss(
+              *w.writer, fault) == StorageError::none,
+          "Arm the lost acknowledgement");
+}
+void settled(World &w, const char *counts, Number n, const Ref &head,
+             const std::optional<Ref> &decision,
+             std::source_location at = std::source_location::current()) {
+    same(QByteArray::fromStdString(w.counts()), counts, at);
+    const auto s = w.state();
+    check(s.success && s.success->attempt == n && s.success->head == head &&
+              s.success->decision == decision && s.success->work == s.last_work.work,
+          "The success names the publication", at);
+    check(s.status == (decision ? Status::changed : Status::unchanged), "Its status", at);
+}
+
+// #1802. The number of the references that the script gave last. The success has to carry it.
+int scripted_suffix(World &w) {
+    const int n = w.refs;
+    const auto s = w.state();
+    check((n == 1 || n == 2) && s.success && s.success->head == "revision-" + std::to_string(n),
+          "The scripted revision");
+    return n;
+}
+
 // The interval sweep of refusal_sweep_tests.cpp: at the edit at 13:00 and as the first choice.
 struct SweepCase {
     const char *name;
@@ -742,6 +970,7 @@ const SweepCase sweep[]{
 class RateRequestTests final : public QObject {
     Q_OBJECT
     s3::DisposableFile fresh_, v33_, v34_;
+    std::optional<r16::Bases> bases_;
 
     static void rows(std::initializer_list<const char *> names) {
         QTest::addColumn<int>("index");
@@ -1049,6 +1278,7 @@ class RateRequestTests final : public QObject {
                 same(w.day(day19), index == 3 ? "held denied 10" : "held provider_wait 10");
                 check(w.counts() == "7/2/0" && w.sent.empty() && w.state().pending.size() == 1,
                       "Proved not sent, and the day still waits");
+                check(w.state().pending[0].past_day == day19, "The day that was asked for");
                 return;
             }
             w.leave();
@@ -1221,6 +1451,7 @@ class RateRequestTests final : public QObject {
                  index == 3 ? "held provider_wait 10" : "held clock_unknown 10");
             check(w.counts() == "7/2/0" && w.sent.empty() && w.state().pending.size() == 1,
                   "Not sent, and the day still waits");
+            check(w.state().pending[0].past_day == day19, "The day that was asked for");
         });
     }
 
@@ -3168,6 +3399,638 @@ class RateRequestTests final : public QObject {
             w.asks(0, 1);
             same(w.kept(), "day=30");
             check(w.image() == after, "No further number and no further revision");
+        });
+    }
+
+    // #1791. The first publication, from the root.
+    void storesFirst() {
+        row([this] {
+            Newest w(fresh_);
+            auto rates = ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
+            add(rates, only_usd(o, "work-" + std::to_string(w.works)));
+            same(rates_in(w.file), rates);
+            check(rates[manuals].empty() && rates[revisions].size() == 2, "One child of the root");
+            same(rates_of(w, {"EURUSD"}), "EURUSD=13/10");
+            settled(w, "1/0/0", 1, "revision-1", "decision-1");
+            w.next("D1 20:00");
+        });
+    }
+    // The newest usable day alone. A currency of an older day is not taken over.
+    void newestDay() {
+        row([this] {
+            Newest w(fresh_);
+            auto rates = ask_first(w);
+            same(w.reply(0, quotes({{"2026-11-30", "GBP", "0.80"}, {dec1, "USD", "1.30"}})),
+                 "accepted 1");
+            const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
+            add(rates, only_usd(o, "work-" + std::to_string(w.works)));
+            same(rates_in(w.file), rates);
+            same(rates_of(w, {"EURUSD", "EURGBP", "USDGBP"}), "EURUSD=13/10");
+        });
+    }
+    // The same rates again are a success without a new revision. Another spelling makes one.
+    void asksAgain_data() { rows({"same", "spelling"}); }
+    void asksAgain() {
+        QFETCH(int, index);
+        row([this, index] {
+            const auto *const text = index ? "1.300" : "1.30";
+            Newest w(fresh_);
+            auto rates = ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            add(rates, only_usd(accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}}),
+                                "work-" + std::to_string(w.works)));
+            w.at(on(1, 9));
+            same(w.press(), "accepted 2");
+            same(w.reply(1, usd(text)), "accepted 2");
+            const auto o = accepted_by(w, 2, on(1, 9), {{"EUR", "USD", text}});
+            const auto id = QByteArray::fromStdString(o.context.observation_ref);
+            if (index)
+                add(rates, only_usd(o, "work-" + std::to_string(w.works), 2, "revision-1"));
+            else
+                rates[observations].insert({id, rate_fixture::rob_format, rob1(o)});
+            same(rates_in(w.file), rates);
+            check(rates[observations].size() == 2, "Fresh evidence");
+            settled(w, "2/0/0", 2, index ? "revision-2" : "revision-1",
+                    index ? std::optional<Ref>("decision-2") : std::nullopt);
+            check(w.state().anchor == on(1, 8), "The same grid");
+            w.next("D1 20:00");
+        });
+    }
+    void keepsPin() {
+        row([this] {
+            Newest w(fresh_);
+            const auto pin = eur_usd("1.50", true);
+            save_manual(w, pin);
+            auto rates = ask_first(w);
+            same(w.reply(0, quotes({{dec1, "USD", "1.30"}, {dec1, "GBP", "0.80"}})), "accepted 1");
+            const auto o =
+                accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}, {"EUR", "GBP", "0.80"}});
+            const auto &id = o.context.observation_ref;
+            add(rates, {{"revision-1",
+                         "B2",
+                         on(1, 8),
+                         {o},
+                         {pin.override_input},
+                         {core::ManualRateConstraint{"V2"}, core::FetchedRateConstraint{id, 2}},
+                         {{{{"EUR", "1", "1"}, {"GBP", "4", "5"}, {"USD", "3", "2"}}}}},
+                        {"P", {o}, {{0, 1}, {0, 2}}},
+                        "decision-1",
+                        "work-" + std::to_string(w.works),
+                        {}});
+            same(rates_in(w.file), rates);
+            same(rates_of(w, {"EURUSD", "USDEUR", "EURGBP", "USDGBP"}),
+                 "EURUSD=3/2 USDEUR=2/3 EURGBP=4/5 USDGBP=8/15");
+        });
+    }
+    // 1791.3. A pin that hides the fetched pair makes one successor, and none for the same reply.
+    void pinSameAgain() {
+        row([this] {
+            Newest w(fresh_);
+            const auto pin = eur_usd("1.50", true);
+            save_manual(w, pin);
+            auto rates = ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            auto change = only_usd(accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}}),
+                                   "work-" + std::to_string(w.works), 1, "B2");
+            change.successor.sources.clear();
+            change.successor.overrides = {pin.override_input};
+            change.successor.constraints = {core::ManualRateConstraint{"V2"}};
+            change.successor.components = {{{{"EUR", "1", "1"}, {"USD", "3", "2"}}}};
+            add(rates, change);
+            same(rates_in(w.file), rates);
+            settled(w, "1/0/0", 1, "revision-1", "decision-1");
+            w.at(on(1, 9));
+            same(w.press(), "accepted 2");
+            same(w.reply(1, usd()), "accepted 2");
+            const auto o = accepted_by(w, 2, on(1, 9), {{"EUR", "USD", "1.30"}});
+            rates[observations].insert({QByteArray::fromStdString(o.context.observation_ref),
+                                        rate_fixture::rob_format, rob1(o)});
+            same(rates_in(w.file), rates);
+            settled(w, "2/0/0", 2, "revision-1", {});
+        });
+    }
+    // The fetched pair ends a temporary rate. G872-1: its rows stay readable after a restart.
+    void endsTemporary_data() { rows({"active", "reopened"}); }
+    void endsTemporary() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_);
+            const auto manual = eur_usd("1.25", false);
+            save_manual(w, manual);
+            auto rates = ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
+            auto change = only_usd(o, "work-" + std::to_string(w.works), 1, "B2");
+            change.expired = {0};
+            add(rates, change);
+            if (index)
+                same(w.again(w.now), "unchanged");
+            same(rates_in(w.file), rates);
+            const auto head = revision(w);
+            check(head.data().snapshot_ref == "revision-1" && head.data().overrides.empty(),
+                  "No active manual rate");
+            same(rates_of(w, {"EURUSD"}), "EURUSD=13/10");
+            const core::EffectiveRateSnapshotInput before{
+                "B2",
+                "E",
+                {},
+                {},
+                {manual.override_input},
+                {core::ManualRateConstraint{"V2"}},
+                {{{{"EUR", "1", "1"}, {"USD", "5", "4"}}}}};
+            check(rate_fixture::snapshot_bytes(revision(w, "B2")) ==
+                      rate_fixture::snapshot_bytes(before),
+                  "The earlier revision with its manual rate");
+        });
+    }
+    // The pin is replaced while the request is on its way. The reply builds on the new head.
+    void headMoves() {
+        row([this] {
+            Newest w(fresh_);
+            save_manual(w, eur_usd("1.50", true));
+            (void)ask_first(w);
+            auto pin = r16::manual("K3", "B2", "B3", "V3", "M3", true);
+            pin.override_input.original_decimal = "1.75";
+            pin.replacement = "V2";
+            save_manual(w, pin);
+            auto rates = rates_in(w.file);
+            same(w.reply(0, quotes({{dec1, "USD", "1.30"}, {dec1, "GBP", "0.80"}})), "accepted 1");
+            const auto o =
+                accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}, {"EUR", "GBP", "0.80"}});
+            const auto &id = o.context.observation_ref;
+            add(rates, {{"revision-1",
+                         "B3",
+                         on(1, 8),
+                         {o},
+                         {pin.override_input},
+                         {core::ManualRateConstraint{"V3"}, core::FetchedRateConstraint{id, 2}},
+                         {{{{"EUR", "1", "1"}, {"GBP", "4", "5"}, {"USD", "7", "4"}}}}},
+                        {"P", {o}, {{0, 1}, {0, 2}}},
+                        "decision-1",
+                        "work-" + std::to_string(w.works),
+                        {}});
+            same(rates_in(w.file), rates);
+            same(rates_of(w, {"EURUSD", "USDEUR", "EURGBP", "USDGBP"}),
+                 "EURUSD=7/4 USDEUR=4/7 EURGBP=4/5 USDGBP=16/35");
+            settled(w, "1/0/0", 1, "revision-1", "decision-1");
+            same(w.wake(), "unchanged");
+            w.asks(1);
+        });
+    }
+    // Another policy, or a head whose policy nobody can prove, refuses the proposal.
+    void otherPolicy_data() { rows({"other-policy", "no-intent"}); }
+    void otherPolicy() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_);
+            if (index)
+                w.in([](const auto &s) {
+                    rate_fixture::seed_revision(s, {"S", "E", {}, {}, {}, {}, {}});
+                });
+            else
+                save_manual(w, eur_usd("1.50", true), {"other", {}, {}});
+            const auto rates = ask_first(w);
+            same(w.reply(0, usd()), "rejected invalid_reply 1");
+            same(rates_in(w.file), rates);
+            check(rates.at(observations).empty(), "No observation");
+            const auto s = w.state();
+            check(s.last_failure && s.last_failure->attempt == 1 &&
+                      s.last_failure->kind == FailureKind::invalid_proposal && s.retry_step == 1 &&
+                      !s.success,
+                  "One failed fetch");
+            same(QByteArray::fromStdString(w.counts()), "1/0/0");
+            same(w.choose(24h), "accepted");
+        });
+    }
+    // The first Work encodes to the key of an old manual change. The next one is free.
+    void keyTaken() {
+        row([this] {
+            Newest w(fresh_);
+            auto manual = eur_usd("1.25", false);
+            manual.operation = r16::text(r16::x1); // RSK1 of W1.
+            save_manual(w, manual);
+            auto rates = ask_first(w);
+            const auto before = w.image();
+            w.work = [n = 0]() mutable { return "W" + std::to_string(++n); };
+            same(w.reply(0, usd()), "rejected not_saved");
+            same(rates_in(w.file), rates);
+            check(w.image() == before, "The request is still open");
+            same(w.reply(0, usd()), "accepted 1");
+            const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
+            const auto n = scripted_suffix(w);
+            auto change = only_usd(o, "W2", n, "B2");
+            change.expired = {0};
+            add(rates, change);
+            same(rates_in(w.file), rates);
+            settled(w, "1/0/0", 1, change.successor.snapshot_ref, change.decision);
+            w.asks(1);
+        });
+    }
+    // G872-4. A Work that no key can hold leaves the request open for the next one.
+    void workBounds_data() { rows({"1-byte", "248-bytes", "0-bytes", "249-bytes"}); }
+    void workBounds() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_);
+            auto rates = ask_first(w);
+            const auto before = w.image();
+            const Ref sound(index == 1 ? 248 : 1, 'w');
+            if (index > 1) {
+                w.work = [index] { return Ref(index == 2 ? 0 : 249, 'w'); };
+                same(w.reply(0, usd()), "rejected not_saved");
+                same(rates_in(w.file), rates);
+                check(w.image() == before, "The request is still open");
+            }
+            w.work = [sound] { return sound; };
+            same(w.reply(0, usd()), "accepted 1");
+            const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
+            const auto stored = rates_in(w.file);
+            const auto n = scripted_suffix(w);
+            add(rates, only_usd(o, sound, n));
+            same(stored, rates);
+            check(stored.at(decisions).begin()->at(2).size() == (index == 1 ? 256 : 9),
+                  "The whole key");
+            check(w.state().success->work == sound, "The same Work in the success");
+            check(w.state().last_work.work == sound, "The same Work as the last one");
+        });
+    }
+    // Without the right nothing is stored, and a restart counts the request as interrupted.
+    void rightLost() {
+        row([this] {
+            int asked = 0;
+            Newest w(fresh_);
+            const auto rates = ask_first(w);
+            const auto before = w.image();
+            const auto right = w.right;
+            w.right = [&asked](Action action, const Ref &) {
+                asked += action == Action::internal_sync;
+                return action != Action::internal_sync;
+            };
+            same(w.reply(0, usd()), "rejected not_saved");
+            check(w.image() == before, "The request is still open");
+            same(rates_in(w.file), rates);
+            check(asked == 1, "The step asks for the current right");
+            w.right = right;
+            same(w.again({on(1, 8, 1), Tick{"N", 0}}), "accepted");
+            const auto s = w.state();
+            check(s.last_failure && s.last_failure->kind == FailureKind::interrupted &&
+                      s.retry_step == 1 && !s.success,
+                  "One interrupted fetch");
+            same(QByteArray::fromStdString(w.counts()), "0/1/0");
+            same(rates_in(w.file), rates);
+            w.asks(1);
+        });
+    }
+    // The answer to the commit is lost. Only the exact stored rows prove the publication.
+    void provesStored_data() { rows({"head-moved", "occurrence-removed"}); }
+    void provesStored() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_);
+            auto rates = ask_first(w);
+            lose_next(w, subathon::server::testing::WorkControlFault::lose_next_commit_ack);
+            same(w.reply(0, usd()), "rejected unresolved");
+            w.writer.reset();
+            w.reopen(true);
+            const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
+            const auto change = only_usd(o, "work-" + std::to_string(w.works));
+            add(rates, change);
+            same(rates_in(w.file), rates);
+            if (index)
+                w.sql("DELETE FROM subathon_rate_sync_publication_occurrences");
+            else
+                save_manual(w, r16::manual("K3", "revision-1", "B3", "V3", "M3", true),
+                            change.basis);
+            rates = rates_in(w.file);
+            const auto before = w.image();
+            same(say(w.service->resolve()), index ? "rejected unresolved" : "accepted 1");
+            same(w.wake(), index ? "rejected unresolved" : "unchanged");
+            same(rates_in(w.file), rates);
+            check(w.image() == before, "Nothing is repaired or counted again");
+            w.asks(1);
+            if (!index)
+                settled(w, "1/0/0", 1, "revision-1", "decision-1");
+        });
+    }
+    // R1791-1. The same reply again, on a revision near the limit of 24,576 parsed bytes. Six pins
+    // with their constraints take 6 x 21 bytes and the reasons 5 x 4,096 + 3,911, seven currencies
+    // 7 x 5. With both names and the time the successor has 24,552 + 10 + 3 + 8 = 24,573 bytes. The
+    // plan of the second settlement has 24,552 + 10 + 10 = 24,572. Named by the 36 bytes of the
+    // observation it would have 24,598.
+    void provesUnchanged() {
+        row([this] {
+            Newest w(fresh_);
+            save_pins(w, {4096, 4096, 4096, 4096, 4096, 3911});
+            (void)ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            w.at(on(1, 9));
+            same(w.press(), "accepted 2");
+            lose_next(w, subathon::server::testing::WorkControlFault::lose_next_commit_ack);
+            same(w.reply(1, usd()), "rejected unresolved");
+            w.writer.reset();
+            w.reopen(true);
+            const auto rates = rates_in(w.file);
+            const auto image = w.image();
+            check(rates.at(observations).size() == 2, "The second reply is stored");
+            same(say(w.service->resolve()), "accepted 2");
+            same(rates_in(w.file), rates);
+            check(w.image() == image, "Nothing is repaired or counted again");
+            settled(w, "2/0/0", 2, "revision-1", {});
+            w.asks(2);
+        });
+    }
+    // R1791-2. A writer that allows 65 statements in one turn. Each of the four pins costs five to
+    // verify. The settlement takes 34 + 5 x 4 = 54. The proof takes 37 + 5 x 4 = 57 if both
+    // revisions share one pass, and 34 + 2 x 5 x 4 = 74 with one pass each.
+    void provesInOnePass() {
+        row([this] {
+            Newest w(fresh_);
+            save_pins(w, {1, 1, 1, 1});
+            (void)ask_first(w);
+            const auto open = [&w] {
+                auto limits = profile;
+                limits.statements_per_batch = 65;
+                w.writer.emplace();
+                check(w.writer->open(w.file.path(), limits) == StorageError::none, "Open");
+            };
+            s3::shutdown_writer(*w.writer);
+            open();
+            lose_next(w, subathon::server::testing::WorkControlFault::lose_next_commit_ack);
+            same(w.reply(0, usd()), "rejected unresolved");
+            w.writer.reset();
+            w.file.restart();
+            open();
+            const auto rates = rates_in(w.file);
+            const auto image = w.image();
+            check(rates.at(heads).contains({"H", "revision-1"}), "The publication is stored");
+            same(say(w.service->resolve()), "accepted 1");
+            same(rates_in(w.file), rates);
+            check(w.image() == image, "Nothing is repaired or counted again");
+            settled(w, "1/0/0", 1, "revision-1", "decision-1");
+            w.asks(1);
+        });
+    }
+    // The rates are written, then the state cannot be saved, and the answer to the rollback is
+    // lost. The same reply settles later with its own receipt.
+    void stateFails() {
+        row([this] {
+            Newest w(fresh_);
+            auto rates = ask_first(w);
+            const auto before = w.image();
+            const Completion reply{Sent::yes, w.now, usd()};
+            w.sql("CREATE TRIGGER fault BEFORE UPDATE ON subathon_rate_sync_state "
+                  "BEGIN SELECT RAISE(ABORT,'x'); END");
+            lose_next(w, subathon::server::testing::WorkControlFault::lose_next_rollback_ack);
+            same(say(w.service->settle(w.sent[0].ticket, reply)), "rejected unresolved");
+            w.writer.reset(); // The next one opens the store without the trigger.
+            w.sql("DROP TRIGGER fault");
+            w.reopen(true);
+            same(rates_in(w.file), rates);
+            check(w.image() == before, "The request is still open");
+            w.at(on(1, 10));
+            same(say(w.service->resolve()), "rejected not_saved");
+            same(say(w.service->settle(w.sent[0].ticket, reply)), "accepted 1");
+            const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
+            add(rates, only_usd(o, "work-" + std::to_string(w.works), 2));
+            same(rates_in(w.file), rates);
+            settled(w, "1/0/0", 1, "revision-2", "decision-2");
+            check(w.state().success->at.utc == on(1, 8), "The receipt of the reply");
+            w.next("D1 20:00");
+            w.asks(1);
+        });
+    }
+    // G872-3. The inner step writes the bytes of the reviewed fixture: stores A, B and B'.
+    void fixtureBytes_data() { rows({"first", "expired", "pinned"}); }
+    void fixtureBytes() {
+        QFETCH(int, index);
+        row([this, index] {
+            if (!bases_)
+                bases_.emplace().build();
+            const bool first = index == 0, pinned = index == 2;
+            const auto store = bases_->fresh();
+            store->open();
+            if (!first)
+                r16::save(*store, r16::manual("K2", "E", "B2", "V2", "M2", pinned),
+                          r16::manual_basis);
+            const std::string n = first ? "1" : "2";
+            const auto answer =
+                r16::call<std::variant<Published, RateStoreRefusal>>(*store, [&](const auto &s) {
+                    return store_newest_rates(
+                        s, {"I",
+                            "W" + n,
+                            "A" + n,
+                            first ? std::nullopt : std::optional<Ms>(r16::receipt_utc),
+                            std::get<core::EffectiveRateSnapshot>(SqliteRateOverrideUnit(s).head()),
+                            r16::manual_basis,
+                            {"P", {r16::observation("O" + n)}, {{0, 1}}},
+                            {"S" + n, "D" + n}});
+                });
+            const auto *published = std::get_if<Published>(&answer);
+            check(published && published->observation == "O" + n && published->head == "S" + n &&
+                      published->decision == "D" + n && published->changed,
+                  "A changed publication");
+            auto closure = first ? r16::Closure{} : r16::closure_b();
+            if (pinned) { // The valid pair of X12p: the pin stays and nothing expires.
+                auto decision = r16::x5_in;
+                decision.expired.clear();
+                closure.revision_document = rate_fixture::snapshot_bytes(r16::pinned_successor());
+                closure.decision_body = encode_decision(decision);
+            }
+            const auto wanted =
+                first ? bases_->store_a(closure) : bases_->store_b(closure, {}, pinned);
+            same(rates_in(store->file), rates_in(wanted->file));
+            const auto head = r16::call<RateRevisionResult>(
+                *store, [](const auto &s) { return SqliteRateOverrideUnit(s).head(); });
+            check(std::holds_alternative<core::EffectiveRateSnapshot>(head), "A verified head");
+        });
+    }
+
+    // #1647 point 1. The earlier document alone does not prove that nothing was saved. The day and
+    // the entry of the change have to be missing.
+    void unapplied_data() { rows({"day-left", "day-gone", "other-entry"}); }
+    void unapplied() {
+        QFETCH(int, index);
+        row([this, index] {
+            const QString document = "SELECT document FROM subathon_rate_sync_state",
+                          days = "SELECT * FROM subathon_history_days",
+                          entries = "SELECT * FROM subathon_reporting_currency";
+            const bool edit = index == 2;
+            World w(fresh_, counted());
+            if (!edit)
+                w.leave();
+            const auto earlier = w.sql(document);
+            w.fault = World::withheld;
+            same(edit ? w.choose(24h) : w.settle(0, frame(200, {}, partial)),
+                 "rejected unresolved");
+            const auto day = w.sql(days);
+            check(w.last.transaction == Tx::committed && w.sql(document) != earlier &&
+                      day.size() == (edit ? 0 : 1),
+                  "Saved, but the answer is lost");
+            rewrite(w, [&](QByteArray &b) { b = earlier[0][0].toByteArray(); });
+            if (index == 1)
+                w.sql("DELETE FROM subathon_history_days");
+            if (edit)
+                w.sql("UPDATE subathon_reporting_currency SET actor=X'626F62'");
+            check(w.sql(document) == earlier && w.sql(days) == (index == 1 ? SqlRows{} : day),
+                  "The earlier document and the day of this row");
+            const auto log = w.sql(entries);
+            check(edit ? log.size() == 1 && log[0][1].toLongLong() == 2 &&
+                             log[0][3].toByteArray() == "bob" &&
+                             log[0][5].toByteArray() == QByteArray::fromStdString(w.logged[0].work)
+                       : log.empty(),
+                  "Only the actor of the entry differs");
+            const auto stored = w.sql(document) + w.sql(days) + log;
+            const auto sent = w.sent.size();
+            same(say(w.service->resolve()),
+                 index == 1 ? "rejected not_saved" : "rejected unresolved");
+            check(w.sql(document) + w.sql(days) + w.sql(entries) == stored && w.sent.size() == sent,
+                  "The proof changes nothing");
+            if (index != 1)
+                return same(w.wake(), "rejected unresolved");
+            check(w.counts() == "7/3/1" && sent == 1, "Still reserved, and sent once");
+            same(w.settle(0, frame(200, {}, partial)), "accepted 10");
+            // Only the key is compared, because each reply gets a new observation id.
+            const auto again = w.sql(days);
+            check(w.counts() == "8/2/0" && w.sent.size() == 1 && again.size() == 1 &&
+                      again[0].first(4) == day[0].first(4),
+                  "Settled once, with one day");
+        });
+    }
+    // #1647 point 2. The log writes exactly its one row, whose missing parent fails the COMMIT.
+    void failedCommit() {
+        row([this] {
+            World w(fresh_);
+            same(w.choose(), "accepted");
+            const auto before = w.image();
+            const auto works = w.logged.size();
+            const QString children = "SELECT 1 FROM subathon_scene_revisions";
+            const auto changes = [](const SqliteWorkSession &s) {
+                return s.execute({"SELECT total_changes()", {}})[0][0].toLongLong();
+            };
+            auto log = w.log();
+            int appended = 0;
+            log.append = [&](const SqliteWorkSession &s, const SettingsEntry &) {
+                const auto start_at = changes(s);
+                (void)s.execute({"INSERT INTO subathon_scene_revisions "
+                                 "VALUES(X'49',X'53',X'41',X'44',NULL,X'01')",
+                                 {}});
+                check(changes(s) == start_at + 1 && s.execute({children, {}}).size() == 1 &&
+                          s.execute({"SELECT 1 FROM subathon_scene_drafts", {}}).empty(),
+                      "One row without its parent");
+                ++appended;
+                return true;
+            };
+            same(say(w.service->choose(w.command(), wanted_settings(24h), log)),
+                 "rejected not_saved");
+            check(appended == 1 && w.last.transaction == Tx::rolled_back &&
+                      w.last.error == WorkError::sql_failure && !w.last.value,
+                  "The log was complete, and the COMMIT failed");
+            check(w.image() == before && w.state().revision == 1 && w.sql(children).empty() &&
+                      w.logged.size() == works && w.sent.empty(),
+                  "As before");
+            same(w.choose(24h), "accepted");
+            check(w.image().size() == before.size() + 1 && w.state().revision == 2,
+                  "Saved once afterwards");
+        });
+    }
+    // #1647 point 3. Stopped before the send while two other days wait: there is no room for it.
+    void stoppedWithoutRoom() {
+        row([this] {
+            auto seed = counted();
+            seed.pending = {queued(day17), queued(day18)};
+            World w(fresh_, seed);
+            bool reserved = false;
+            w.right = [&](Action, const Ref &) {
+                reserved = reserved || (w.last.value && w.counts() == "7/3/1");
+                return !reserved;
+            };
+            same(w.day(day19), "rejected denied 10");
+            const auto s = w.state();
+            check(reserved && s.issued == 10 && w.counts() == "7/2/0" && w.sent.empty(),
+                  "Taken back, and nothing is sent");
+            const auto parts = [](const Job &j) {
+                return std::tuple(j.generation, j.configuration, j.list, j.past_day, j.quotes,
+                                  j.origin, j.reason);
+            };
+            check(std::ranges::equal(s.pending, seed.pending, {}, parts, parts),
+                  "The two days wait as before");
+        });
+    }
+    // #1647 point 5. Damage comes before the used-up numbers.
+    void damagedAtLimit() {
+        row([this] {
+            auto seed = counted();
+            seed.issued = most;
+            seed.pending = {queued(day19)};
+            seed.pending[0].quotes = {"USD"};
+            World w(fresh_, seed);
+            const auto c = w.command();
+            const auto before = w.image();
+            const auto woken = w.wake(), asked = w.day(day19, c);
+            same("wake " + woken + ", day " + asked, "wake rejected corrupt, day rejected corrupt");
+            check(w.image() == before && w.counts() == "7/2/0" && w.sent.empty(), "As before");
+        });
+    }
+
+    // #1748, R1617-6. A press uses up the repeat that is due and that the server has not sent yet.
+    void pressServesRepeat() {
+        row([this] {
+            Newest w(fresh_);
+            w.failed_slot();
+            w.at(on(1, 20, 1));
+            same(w.press(), "accepted 3");
+            const auto s = w.state();
+            check(s.open.size() == 1 && s.open[0].job.origin == Origin::manual && !s.retry,
+                  "One request by hand, and no repeat is left");
+            same(w.wake(), "unchanged");
+            same(w.good(2), "accepted 3");
+            same(w.wake(), "unchanged");
+            w.asks(3);
+            w.next("D2 08:00");
+        });
+    }
+    // #1748. A press needs `manual_sync`, and the server's own request needs `internal_sync`.
+    void rightsApart_data() { rows({"no-manual-sync", "no-internal-sync"}); }
+    void rightsApart() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_, chosen());
+            const auto missing = index ? Action::internal_sync : Action::manual_sync;
+            w.right = [missing](Action action, const Ref &) { return action != missing; };
+            const auto before = w.image();
+            same(index ? w.wake() : w.press(), "rejected denied");
+            check(w.image() == before && w.sent.empty(), "Nothing is saved or sent");
+            same(index ? w.press() : w.wake(), "accepted 1");
+            w.asks(1);
+            check(w.state().open.at(0).job.origin == (index ? Origin::manual : Origin::activation),
+                  "The request whose right is there");
+        });
+    }
+    // #1748, R1617-8. The look after a request that left finds every place taken.
+    void fullAfterSend() {
+        row([this] {
+            Newest w(fresh_, anchored());
+            w.two_places();
+            w.at(on(1, 9));
+            same(w.day(past), "accepted 2");
+            same(w.day(past2), "accepted 3");
+            same(w.settle(1, frame(429, {"7200"})), "rejected provider_wait 3");
+            same(w.press(), held);
+            same(w.day(past3), held);
+            std::vector<SqlRows> after;
+            w.after_send = [&] { after.push_back(w.image()); };
+            w.at(on(1, 11));
+            same(w.wake(), "accepted 4");
+            w.asks(1, 2);
+            const auto s = w.state();
+            check(s.open.size() == 2 && s.open[0].attempt == 4 && s.open[1].attempt == 2,
+                  "The press and the first day are open");
+            check(s.pending.size() == 1 && s.pending[0].past_day == past3, "The third day waits");
+            check(s.pending[0].reason == Reason::provider_wait, "Its reason stays");
+            check(after.size() == 1 && w.image() == after[0] && s.revision == 7,
+                  "The state of the send is the last one");
         });
     }
 };

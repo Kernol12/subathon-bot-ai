@@ -3,7 +3,7 @@
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 2,
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 3,
-http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 1,
+http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 2,
 http-api-setup-time-v1 revision 3,
 http-api-setup-rules-v1 revision 3 to 6 (#1760, #1774, #1761),
 http-api-overlay-links-v1 revision 2,
@@ -148,6 +148,11 @@ _UNKNOWN = dict(health="unknown", missing_grants=None, capabilities=_FEATURES,
                 gap="unknown", gap_count=None, recent_gaps=[])
 _RECORD = dict(reason="closed", started_at_ms="-1", ended_at_ms=None, open=True)
 _LOSS = dict(gap="unrecoverable", gap_count="16", recent_gaps=[_RECORD] * 16)
+_SE_REFUSED = dict(configured=True, linked=True, health="disconnected", refusal="internal")
+_SE_NOT_REFUSED = (dict(refusal="future"), dict(refusal="Internal"), dict(refusal=""),
+                   dict(refusal=None), dict(refusal=1), dict(refusal=False), dict(refusal=[]),
+                   dict(refusal={}), dict(configured=False), dict(linked=None), dict(linked=False),
+                   *(dict(health=code) for code in ("unknown", "setup_required", "connecting", "connected")))
 
 
 def _providers(twitch=None, astro=None):
@@ -171,6 +176,18 @@ API_V1_CASES = (
     ("providers.zero", "ProviderStatus", _providers(dict(gap_count="0")), False),
     ("providers.extra", "ProviderStatus", _providers(dict(login="")), False),
     ("providers.feature", "ProviderStatus", _providers(dict(capabilities={})), False),
+    # #1801: the reason of a refusal, only on a linked and disconnected StreamElements.
+    *((f"providers.refusal_{word}", "ProviderStatus", _providers(astro={**_SE_REFUSED, "refusal": word}), True)
+      for word in ("unauthorized", "bad_request", "message_type", "internal", "deadline", "rate_limit",
+                   "other")),
+    *((f"providers.no_refusal_{linked}", "ProviderStatus",
+       _providers(astro=dict(configured=True, linked=linked, health="disconnected")), True)
+      for linked in (True, None)),
+    *((f"providers.refusal_with_{change}", "ProviderStatus", _providers(astro={**_SE_REFUSED, **change}), False)
+      for change in _SE_NOT_REFUSED),
+    ("providers.refusal_twitch", "ProviderStatus", _providers(_SE_REFUSED), False),
+    ("providers.refusal_root", "ProviderStatus",
+     {**_providers(astro=_SE_REFUSED), "refusal": "internal"}, False),
     ("twitch.revision_maximum", "TwitchSetupRevision", "9223372036854775807", True),
     ("twitch.revision_zero", "TwitchSetupRevision", "0", False),
     ("twitch.text", "TwitchApplicationText", "a", True),

@@ -478,10 +478,10 @@ jobs:
               raise SystemExit(f"Expected 26 StreamElements payment cases, got {found['streamelements-002']}")
           if found["twitch-002"] != 25:
               raise SystemExit(f"Expected 25 Twitch EventSub cases, got {found['twitch-002']}")
-          if found["twitch-005"] != 42:
-              raise SystemExit(f"Expected 42 Twitch EventSub session cases, got {found['twitch-005']}")
-          if found["streamelements-004"] != 44:
-              raise SystemExit(f"Expected 44 StreamElements Astro session cases, got {found['streamelements-004']}")
+          if found["twitch-005"] != 43:
+              raise SystemExit(f"Expected 43 Twitch EventSub session cases, got {found['twitch-005']}")
+          if found["streamelements-004"] != 48:
+              raise SystemExit(f"Expected 48 StreamElements Astro session cases, got {found['streamelements-004']}")
           if found["exchange-rate-api"] != 28:
               raise SystemExit(f"Expected 28 ExchangeRate-API cases, got {found['exchange-rate-api']}")
           if found["open-exchange-rates"] != 53:
@@ -2986,7 +2986,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-978-host$' "$@"
           }
           count="$(run_provider_status -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 15 || { echo "Expected 15 provider status tests, found $count"; exit 1; }
+          test "$count" = 16 || { echo "Expected 16 provider status tests, found $count"; exit 1; }
           run_provider_status --no-tests=error --output-on-failure
       - name: Run owner Twitch setup (#1573)
         if: github.event_name != 'pull_request'

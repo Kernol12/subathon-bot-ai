@@ -33,9 +33,9 @@
       <translation>Save</translation>
     </message>
     <message id="configuration.changed_after_start">
-      <source>The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start.</source>
+      <source>The server file changed after the first Start, so the application is unavailable. The StreamElements Account ID and the Twitch callback URL must both be entered in the server file before the first Start.</source>
       <extracomment>Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names both entries that must be in the file before the first Start.</extracomment>
-      <translation>The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start.</translation>
+      <translation>The server file changed after the first Start, so the application is unavailable. The StreamElements Account ID and the Twitch callback URL must both be entered in the server file before the first Start.</translation>
     </message>
     <message id="confirm.attempt">
       <source>The Twitch link you have started ends with this. Start it again afterwards.</source>
@@ -118,9 +118,9 @@
       <translation>Connect to your server</translation>
     </message>
     <message id="elements.channel">
-      <source>The server has no StreamElements channel yet. Enter the channel ID in the server file first.</source>
+      <source>The server has no StreamElements Account ID yet. Enter it in the server file first.</source>
       <extracomment>StreamElements token card, channel.</extracomment>
-      <translation>The server has no StreamElements channel yet. Enter the channel ID in the server file first.</translation>
+      <translation>The server has no StreamElements Account ID yet. Enter it in the server file first.</translation>
     </message>
     <message id="elements.denied">
       <source>Only the signed-in owner can see and change this.</source>
@@ -1128,9 +1128,9 @@
       <translation>Before you begin · Read steps 1 to 10 before you stop the server. If you run the server yourself, you are the administrator; the checks are in the installation guide.</translation>
     </message>
     <message id="provider.guide.elements1.expected">
-      <source>The channel_id that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.</source>
+      <source>The Account ID (channel_id) that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.</source>
       <extracomment>Server console guide, elements1 expected.</extracomment>
-      <translation>The channel_id that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.</translation>
+      <translation>The Account ID (channel_id) that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.</translation>
     </message>
     <message id="provider.guide.elements1.help">
       <source>If a token is already stored, skip to step 4. If storage is unknown or the channel is wrong, stop and ask the administrator. Entry can replace existing access.</source>
@@ -1368,19 +1368,19 @@
       <translation>5. For Twitch, put this entry into the providers section. Replace the address with your own.</translation>
     </message>
     <message id="provider.guide.shared6.expected">
-      <source>The entry holds your exact StreamElements channel ID. Keep the settlement_policy that is already in your file.</source>
+      <source>The entry holds your exact StreamElements Account ID. Keep the settlement_policy that is already in your file.</source>
       <extracomment>Server console guide, shared6 expected.</extracomment>
-      <translation>The entry holds your exact StreamElements channel ID. Keep the settlement_policy that is already in your file.</translation>
+      <translation>The entry holds your exact StreamElements Account ID. Keep the settlement_policy that is already in your file.</translation>
     </message>
     <message id="provider.guide.shared6.help">
-      <source>The channel ID is not the channel name. If you are unsure of the channel ID, stop before saving. Keep tokens and other secrets out of this file.</source>
+      <source>The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file.</source>
       <extracomment>Server console guide, shared6 help.</extracomment>
-      <translation>The channel ID is not the channel name. If you are unsure of the channel ID, stop before saving. Keep tokens and other secrets out of this file.</translation>
+      <translation>The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file.</translation>
     </message>
     <message id="provider.guide.shared6.instruction">
-      <source>6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your channel ID.</source>
+      <source>6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your Account ID.</source>
       <extracomment>Server console guide, shared6 instruction.</extracomment>
-      <translation>6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your channel ID.</translation>
+      <translation>6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your Account ID.</translation>
     </message>
     <message id="provider.guide.shared7.expected">
       <source>The shell prompt returns without an error.</source>
@@ -1671,6 +1671,41 @@
       <source>Refunds</source>
       <extracomment>Desktop provider panel, refunds.</extracomment>
       <translation>Refunds</translation>
+    </message>
+    <message id="provider.refusal.bad_request">
+      <source>StreamElements rejected the request as invalid. Check the Account ID in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: bad request.</extracomment>
+      <translation>StreamElements rejected the request as invalid. Check the Account ID in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.</translation>
+    </message>
+    <message id="provider.refusal.deadline">
+      <source>StreamElements refused the connection because authorization timed out. Check the server’s internet connection. The server tries again by itself.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: deadline.</extracomment>
+      <translation>StreamElements refused the connection because authorization timed out. Check the server’s internet connection. The server tries again by itself.</translation>
+    </message>
+    <message id="provider.refusal.internal">
+      <source>StreamElements refused the connection and reported an internal error. The server tries again by itself.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: internal.</extracomment>
+      <translation>StreamElements refused the connection and reported an internal error. The server tries again by itself.</translation>
+    </message>
+    <message id="provider.refusal.message_type">
+      <source>StreamElements rejected the message type. Check for a server update. The server does not try again by itself.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: message type.</extracomment>
+      <translation>StreamElements rejected the message type. Check for a server update. The server does not try again by itself.</translation>
+    </message>
+    <message id="provider.refusal.other">
+      <source>StreamElements refused the connection. The reason is unclear. Check the Account ID and JWT. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: other.</extracomment>
+      <translation>StreamElements refused the connection. The reason is unclear. Check the Account ID and JWT. The server does not try again by itself. To try again, save the JWT again or restart the server.</translation>
+    </message>
+    <message id="provider.refusal.rate_limit">
+      <source>StreamElements refused the connection and reported too many requests. Check whether several servers are trying to connect. The server tries again by itself.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: rate limit.</extracomment>
+      <translation>StreamElements refused the connection and reported too many requests. Check whether several servers are trying to connect. The server tries again by itself.</translation>
+    </message>
+    <message id="provider.refusal.unauthorized">
+      <source>StreamElements denied access. Check that the JWT belongs to the account whose Account ID is in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: unauthorized.</extracomment>
+      <translation>StreamElements denied access. Check that the JWT belongs to the account whose Account ID is in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.</translation>
     </message>
     <message id="provider.removal">
       <source>Removal and recovery reset are unavailable. This server offers neither action to the desktop.</source>

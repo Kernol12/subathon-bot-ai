@@ -33,9 +33,9 @@
       <translation>Speichern</translation>
     </message>
     <message id="configuration.changed_after_start">
-      <source>The server file changed after the first Start, so the application is unavailable. The StreamElements channel id and the Twitch callback URL must both be entered in the server file before the first Start.</source>
+      <source>The server file changed after the first Start, so the application is unavailable. The StreamElements Account ID and the Twitch callback URL must both be entered in the server file before the first Start.</source>
       <extracomment>Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names both entries that must be in the file before the first Start.</extracomment>
-      <translation>Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Kanal-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein.</translation>
+      <translation>Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Konto-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein.</translation>
     </message>
     <message id="confirm.attempt">
       <source>The Twitch link you have started ends with this. Start it again afterwards.</source>
@@ -118,9 +118,9 @@
       <translation>Mit dem Server verbinden</translation>
     </message>
     <message id="elements.channel">
-      <source>The server has no StreamElements channel yet. Enter the channel ID in the server file first.</source>
+      <source>The server has no StreamElements Account ID yet. Enter it in the server file first.</source>
       <extracomment>StreamElements token card, channel.</extracomment>
-      <translation>Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein.</translation>
+      <translation>Auf dem Server fehlt die StreamElements-Konto-ID. Tragen Sie sie zuerst in die Serverdatei ein.</translation>
     </message>
     <message id="elements.denied">
       <source>Only the signed-in owner can see and change this.</source>
@@ -1128,9 +1128,9 @@
       <translation>Bevor Sie beginnen · Lesen Sie die Schritte 1 bis 10, bevor Sie den Server anhalten. Wenn Sie den Server selbst betreiben, sind Sie der Administrator. Die Prüfungen finden Sie in der Installationsanleitung.</translation>
     </message>
     <message id="provider.guide.elements1.expected">
-      <source>The channel_id that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.</source>
+      <source>The Account ID (channel_id) that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.</source>
       <extracomment>Server console guide, elements1 expected.</extracomment>
-      <translation>Die channel_id aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen.</translation>
+      <translation>Die Konto-ID (channel_id) aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen.</translation>
     </message>
     <message id="provider.guide.elements1.help">
       <source>If a token is already stored, skip to step 4. If storage is unknown or the channel is wrong, stop and ask the administrator. Entry can replace existing access.</source>
@@ -1368,19 +1368,19 @@
       <translation>5. Fügen Sie für Twitch diesen Eintrag in den Abschnitt providers ein. Ersetzen Sie die Adresse durch Ihre eigene.</translation>
     </message>
     <message id="provider.guide.shared6.expected">
-      <source>The entry holds your exact StreamElements channel ID. Keep the settlement_policy that is already in your file.</source>
+      <source>The entry holds your exact StreamElements Account ID. Keep the settlement_policy that is already in your file.</source>
       <extracomment>Server console guide, shared6 expected.</extracomment>
-      <translation>Der Eintrag enthält Ihre genaue StreamElements-Kanal-ID. Behalten Sie den bisherigen Wert von settlement_policy bei.</translation>
+      <translation>Der Eintrag enthält Ihre genaue StreamElements-Konto-ID. Behalten Sie den bisherigen Wert von settlement_policy bei.</translation>
     </message>
     <message id="provider.guide.shared6.help">
-      <source>The channel ID is not the channel name. If you are unsure of the channel ID, stop before saving. Keep tokens and other secrets out of this file.</source>
+      <source>The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file.</source>
       <extracomment>Server console guide, shared6 help.</extracomment>
-      <translation>Die Kanal-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Kanal-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei.</translation>
+      <translation>Die Konto-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Konto-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei.</translation>
     </message>
     <message id="provider.guide.shared6.instruction">
-      <source>6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your channel ID.</source>
+      <source>6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your Account ID.</source>
       <extracomment>Server console guide, shared6 instruction.</extracomment>
-      <translation>6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Kanal-ID.</translation>
+      <translation>6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Konto-ID.</translation>
     </message>
     <message id="provider.guide.shared7.expected">
       <source>The shell prompt returns without an error.</source>
@@ -1671,6 +1671,41 @@
       <source>Refunds</source>
       <extracomment>Desktop provider panel, refunds.</extracomment>
       <translation>Rückerstattungen</translation>
+    </message>
+    <message id="provider.refusal.bad_request">
+      <source>StreamElements rejected the request as invalid. Check the Account ID in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: bad request.</extracomment>
+      <translation>StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie die Konto-ID in der Serverdatei. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
+    </message>
+    <message id="provider.refusal.deadline">
+      <source>StreamElements refused the connection because authorization timed out. Check the server’s internet connection. The server tries again by itself.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: deadline.</extracomment>
+      <translation>StreamElements hat die Verbindung abgelehnt. Die Frist für die Autorisierung ist abgelaufen. Prüfen Sie die Internetverbindung des Servers. Der Server versucht es von selbst erneut.</translation>
+    </message>
+    <message id="provider.refusal.internal">
+      <source>StreamElements refused the connection and reported an internal error. The server tries again by itself.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: internal.</extracomment>
+      <translation>StreamElements hat die Verbindung abgelehnt und meldet einen internen Fehler. Der Server versucht es von selbst erneut.</translation>
+    </message>
+    <message id="provider.refusal.message_type">
+      <source>StreamElements rejected the message type. Check for a server update. The server does not try again by itself.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: message type.</extracomment>
+      <translation>StreamElements hat den Nachrichtentyp abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut.</translation>
+    </message>
+    <message id="provider.refusal.other">
+      <source>StreamElements refused the connection. The reason is unclear. Check the Account ID and JWT. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: other.</extracomment>
+      <translation>StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie die Konto-ID und das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
+    </message>
+    <message id="provider.refusal.rate_limit">
+      <source>StreamElements refused the connection and reported too many requests. Check whether several servers are trying to connect. The server tries again by itself.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: rate limit.</extracomment>
+      <translation>StreamElements hat die Verbindung abgelehnt und meldet zu viele Anfragen. Prüfen Sie, ob mehrere Server versuchen, sich zu verbinden. Der Server versucht es von selbst erneut.</translation>
+    </message>
+    <message id="provider.refusal.unauthorized">
+      <source>StreamElements denied access. Check that the JWT belongs to the account whose Account ID is in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: unauthorized.</extracomment>
+      <translation>StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT zu dem Konto gehört, dessen Konto-ID in der Serverdatei steht. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
     </message>
     <message id="provider.removal">
       <source>Removal and recovery reset are unavailable. This server offers neither action to the desktop.</source>
