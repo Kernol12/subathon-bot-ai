@@ -151,14 +151,17 @@ or stopped. Set the [library and plugin paths](native/README.md#builder-handoff)
 ```
 
 The command saves one encrypted file in the folder `backups` beside the database and prints its
-name. The file holds the database, the configuration and the credential key. Keep about twice the
-size of the database free. A plain copy of the database is not encrypted and lacks the other parts.
+name. The file holds the database and, if you name it, the credential key. Before the first Start it
+also holds the configuration file. After Start the database itself holds the configuration. Keep
+about twice the size of the database free. A plain copy of the database is not encrypted and lacks
+the other parts.
 
 - **No command restores a backup yet** (#326).
 - **Copy every backup to another computer.** Nothing deletes old backups.
-- **Exit status 2 and `-incomplete` in the name** mean that the configuration file was missing or
-  not valid, or that saved credentials do not open with the credential key. The command prints which.
-  Leave out `--credential-key` only if that key is lost.
+- **Exit status 2 and `-incomplete` in the name** mean that a part is missing. The command prints
+  which one. Saved credentials may not open: the named credential key does not fit, or you named
+  none. Before the first Start the configuration file may also be missing or not valid. Leave out
+  `--credential-key` only if that key is lost.
 - **Check that the saved public key is yours** before you rely on a backup. After a change of the
   key, older backups still need their older `backup-recovery.key`. `backups/key-history` lists the
   changes. Do not edit it.

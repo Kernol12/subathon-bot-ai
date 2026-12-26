@@ -135,19 +135,27 @@ QByteArray read_history(int folder) {
         !file.open(fd.value, QIODevice::ReadOnly))
         throw Refusal{bad_history};
     const auto text = file.readAll();
-    static const QRegularExpression lines(
-        R"(\A(?:20[0-9]{2}(?:0[1-9]|1[0-2])(?:[0-2][0-9]|3[01])T(?:[01][0-9]|2[0-3])[0-5][0-9])"
-        R"([0-5][0-9]Z [0-9a-f]{64}\n)++\z)");
-    if (file.error() != QFileDevice::NoError || !lines.match(QString::fromLatin1(text)).hasMatch())
+    static const QRegularExpression pattern(
+        R"(\A[0-9]{8}T(?:[01][0-9]|2[0-3])[0-5][0-9][0-5][0-9]Z [0-9a-f]{64}\z)");
+    auto lines = QString::fromLatin1(text).split('\n');
+    if (file.error() != QFileDevice::NoError || !lines.takeLast().isEmpty() || lines.isEmpty())
         throw Refusal{bad_history};
+    // Only the date is parsed. As a local time a clock change could make a good UTC invalid.
+    for (const auto &line : lines)
+        if (!pattern.match(line).hasMatch() ||
+            !QDate::fromString(line.first(8), "yyyyMMdd").isValid())
+            throw Refusal{bad_history};
     return text;
 }
+
+// Replaces the history only after its new text has reached the disk.
 bool save_history(const QString &path, const QByteArray &text) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     return file.open(QIODevice::WriteOnly) &&
            file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) &&
-           file.write(text) == text.size() && file.commit();
+           file.write(text) == text.size() && file.flush() && ::fsync(file.handle()) == 0 &&
+           file.commit();
 }
 
 template <class Number> void append(QByteArray &bytes, Number number) {
@@ -211,7 +219,7 @@ snapshot::Image take_image(const QString &database, const QString &stage,
                                                      : not_saved};
 }
 
-// Returns the exit code and the text for standard output.
+// Returns the exit code and its text. With EXIT_FAILURE the text is for standard error.
 std::pair<int, QByteArray> make(const std::array<QString, 3> &paths) {
     const auto &[configuration, given, credential_file] = paths;
     const QFileInfo database(QFileInfo(given).canonicalFilePath());
@@ -302,21 +310,22 @@ std::pair<int, QByteArray> make(const std::array<QString, 3> &paths) {
         throw Refusal{not_saved};
     const bool complete = unopened == 0 && (image.configuration || !file.isEmpty());
     const auto name = "backup-" + utc + (complete ? ".sbke" : "-incomplete.sbke");
-    if (::renameat2(folder.value, part_name.constData(), folder.value, name.constData(),
-                    RENAME_NOREPLACE) != 0)
-        throw Refusal{not_saved};
-    remove_part.dismiss(); // From here on nothing removes the backup.
-    auto text = "Saved backups/" + name + '.';
-    if (::fsync(folder.value) != 0 || ::fsync(above.value) != 0)
-        throw Refusal{text + " The backup may not survive a power failure.\n"};
-    if (complete)
-        return {EXIT_SUCCESS, text + '\n'};
-    text += " This backup is incomplete.\n";
+    // Both texts are ready before the rename. After it nothing allocates memory, because a failure
+    // there would hide the name of the backup.
+    QByteArray text = "Saved backups/" + name + '.';
+    QByteArray warning = text + " The backup may not survive a power failure.\n";
+    text += complete ? "\n" : " This backup is incomplete.\n";
     if (unopened != 0)
         text += "Saved credentials that do not open: " + QByteArray::number(unopened) + ".\n";
     if (!image.configuration && file.isEmpty())
         text += "The configuration file is missing or not valid.\n";
-    return {2, text};
+    if (::renameat2(folder.value, part_name.constData(), folder.value, name.constData(),
+                    RENAME_NOREPLACE) != 0)
+        throw Refusal{not_saved};
+    remove_part.dismiss(); // From here on nothing removes the backup.
+    if (::fsync(folder.value) != 0 || ::fsync(above.value) != 0)
+        return {EXIT_FAILURE, std::move(warning)};
+    return {complete ? EXIT_SUCCESS : 2, std::move(text)};
 }
 } // namespace
 
@@ -336,8 +345,9 @@ int run_make_backup(int argc, char **argv) {
         qInstallMessageHandler([](QtMsgType, const QMessageLogContext &, const QString &) {});
         int count = 1;
         const QCoreApplication app(count, argv);
+        std::setvbuf(stdout, nullptr, _IONBF, 0); // No buffer is allocated for the result.
         const auto [code, text] = make(*paths);
-        std::fputs(text.constData(), stdout);
+        std::fputs(text.constData(), code == EXIT_FAILURE ? stderr : stdout);
         return code;
     } catch (const Refusal &refusal) {
         line = refusal.line;
