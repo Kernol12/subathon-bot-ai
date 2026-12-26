@@ -1156,8 +1156,17 @@ class SetupRulesTests final : public QObject {
             good &= same(name, r.wire(RulesRig::post_json(draftPath, body.toStdString(), "")).bytes,
                          reply);
         const auto twice = edit(sub, R"("enabled":true)", R"("enabled":true,"enabled":true)");
+        // The rule is level 1. The file has three levels above it and allows 16.
+        const auto nested = [](qsizetype levels) {
+            const auto arrays = QByteArray(levels - 1, '[') + QByteArray(levels - 1, ']');
+            return draft(sample, "replace", "0",
+                         edit(sub, R"("common_condition":[])", R"("common_condition":)" + arrays));
+        };
         good &= r.drafts({{"a key twice", draft(sample, "replace", "0", twice),
-                           refusal("invalid_syntax", "definition")}});
+                           refusal("invalid_syntax", "definition")},
+                          {"13 levels", nested(13),
+                           refusal("invalid_value", in(0, ".common_condition[0]"))},
+                          {"14 levels", nested(14), refusal("resource_limit", "definition")}});
         QVERIFY(good);
     }
     void RD15() {
