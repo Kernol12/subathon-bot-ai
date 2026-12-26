@@ -653,9 +653,9 @@ struct Service::Impl {
     // up the one attempt of the hour. The newest rates also use up what made them due, unless a
     // press asks for another list.
     OpenJob reserve(const SqliteWorkSession &session, State &s, Job job, const Clock &now) const {
-        need(s.issued < last_number, Cause::limit);
         const bool whole = key(job) == key(job_for(s, job.past_day, {}));
         need(whole || (!job.past_day && key(job) == key(press_of(s))), Cause::corrupt);
+        need(s.issued < last_number, Cause::limit);
         const auto head = SqliteRateOverrideUnit(session).head();
         if (const auto *refusal = std::get_if<RateStoreRefusal>(&head))
             throw *refusal == RateStoreRefusal::resource_limit        ? Cause::limit
@@ -910,18 +910,19 @@ struct Service::Impl {
     Reply wake() {
         auto [first, more] = wake_once();
         for (std::size_t sent = 1; more && sent < ports.policy.open_requests; ++sent)
-            more = wake_once().second;
+            more = wake_once(true).second;
         return first;
     }
-    // One change with at most one request, and whether another one may follow it.
-    std::pair<Reply, bool> wake_once() {
+    // One change with at most one request, and whether another one may follow it. The look `again`
+    // after a request that left changes nothing if every place is taken.
+    std::pair<Reply, bool> wake_once(bool again = false) {
         const auto now = clock();
         const auto work = ports.work();
         std::optional<OpenJob> open;
         Change c;
         const bool done = turn(c, [&](const SqliteWorkSession &session) {
             auto reply = unchanged();
-            if (!c.prior)
+            if (!c.prior || (again && c.prior->open.size() >= ports.policy.open_requests))
                 return reply;
             auto s = *c.prior;
             bool changed = resolve_date(s.waits, now);
@@ -1175,8 +1176,8 @@ struct Service::Impl {
         return v;
     }
 
-    // Only the exact old state without the entry, or the exact new one with every linked row, is a
-    // proof. This turn itself never commits.
+    // Only the exact old state without the entry and without the day, or the exact new one with
+    // every linked row, is a proof. This turn itself never commits.
     Reply resolve() {
         const auto c = *unknown;
         std::optional<bool> applied;
@@ -1185,8 +1186,12 @@ struct Service::Impl {
             const auto found = resolve_save(session, installation, ecb_versions, c.prior, *c.next);
             if (const auto *which = std::get_if<Resolved>(&found)) {
                 const bool is = *which == Resolved::applied;
-                bool linked = !c.entry || c.log.verify(session, *c.entry) == is;
-                if (is && c.key) {
+                bool linked = !c.entry || c.log.verify(session, *c.entry) ==
+                                              (is ? EntryProof::exact : EntryProof::missing);
+                if (c.key && !is)
+                    linked = linked && std::holds_alternative<HistoryDayMissing>(
+                                           find_history_day(session, *c.key));
+                else if (c.key) {
                     // Storing the same day again compares every byte.
                     const auto day = store_history_day(session, *c.key, c.arrived, c.batch);
                     const auto *same = std::get_if<HistoryDayStored>(&day);

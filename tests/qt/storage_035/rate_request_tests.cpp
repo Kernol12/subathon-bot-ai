@@ -298,11 +298,18 @@ struct World {
                     return true;
                 },
                 [this](const SqliteWorkSession &s, const SettingsEntry &e) {
-                    return s.execute({"SELECT 1 FROM subathon_reporting_currency WHERE revision=? "
-                                      "AND actor=? AND operation=?",
-                                      {qlonglong(e.revision), QByteArray::fromStdString(e.actor),
-                                       QByteArray::fromStdString(e.work)}})
-                               .size() == 1;
+                    const auto actor = QByteArray::fromStdString(e.actor),
+                               operation = QByteArray::fromStdString(e.work);
+                    const auto rows =
+                        s.execute({"SELECT revision=? AND actor=? AND operation=? "
+                                   "FROM subathon_reporting_currency "
+                                   "WHERE installation_ref=? AND (revision=? OR operation=?)",
+                                   {qlonglong(e.revision), actor, operation, installation,
+                                    qlonglong(e.revision), operation}});
+                    return rows.empty() ? EntryProof::missing
+                           : rows.size() == 1 && rows[0][0].toLongLong() == 1
+                               ? EntryProof::exact
+                               : EntryProof::inconsistent;
                 }};
     }
     // The current revision and a new key, unless the row names them.
