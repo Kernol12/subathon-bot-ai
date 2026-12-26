@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QTest>
 
+#include <array>
 #include <initializer_list>
 #include <utility>
 
@@ -335,7 +336,7 @@ ReplaceMilestoneActions revisedChat(MilestoneSender sender) {
 namespace {
 
 // Public read examples P §6. Whole points have no decimals in either language.
-MilestoneDisplay expectedProgress(int row) {
+MilestoneDisplay expectedCard(int row) {
     const QString a = "1000";
     const QString b = "2000";
     switch (row) {
@@ -355,6 +356,15 @@ MilestoneDisplay expectedProgress(int row) {
     default:
         qFatal("Unknown progress example");
     }
+}
+
+// The same with every target and how many of them are reached (#1667).
+MilestoneDisplay expectedProgress(int row) {
+    auto expected = expectedCard(row);
+    if (row != 5)
+        expected.targets = {"1000", "2000"};
+    expected.reached = std::array{0, 1, 2, 1, 0}.at(row - 1);
+    return expected;
 }
 
 QJsonObject sampleBody(int row = 2) {
@@ -655,6 +665,16 @@ class DesktopMilestoneTests : public QObject {
         QCOMPARE(full->count, "64/64");
         QCOMPARE(full->positionId, "scene.track.position.all_completed");
         QVERIFY(!full->fill && full->next.isEmpty() && full->remaining.isEmpty());
+        QCOMPARE(full->reached, 64);
+        // Every target in its order, with the language's decimal point and no zeros at the end.
+        for (const auto &[locale, zero] :
+             {std::pair(QLocale::c(), "0.0000"), std::pair(QLocale(QLocale::German), "0,0000")}) {
+            QStringList all;
+            for (int i = 1; i <= 64; ++i)
+                all << zero + (i % 10 ? QString::number(i).rightJustified(2, '0')
+                                      : QString::number(i / 10));
+            QCOMPARE(decoded(body, locale).value().targets, all);
+        }
         QVERIFY(!decoded(changed(body, "completed_count", "65")));
         QVERIFY(!decoded(changed(sampleBody(), "completed_count", "01")));
         QVERIFY(!decoded(changed(sampleBody(3), "completed_count", "3")));
@@ -727,8 +747,10 @@ class DesktopMilestoneTests : public QObject {
         final["milestones"] = QJsonArray{entry("61", "1000000000")};
         final["interval"] = QJsonValue::Null;
         final["remaining_micro_points"] = QJsonValue::Null;
-        const MilestoneDisplay expected{
+        MilestoneDisplay expected{
             "scene.track.position.all_completed", "800", "1/1", "1000", {}, {}, "200", {}};
+        expected.targets = {"1000"};
+        expected.reached = 1;
         QCOMPARE(decoded(final, QLocale::c()), expected);
         const auto base = sampleBody();
         for (const auto &bad : {interval("0", "0"), interval("1000000000", "1000000000"),

@@ -94,8 +94,8 @@ TestCase {
             (root instanceof Text || root instanceof TextEdit) && root.text ? [root] : [])
     }
     function texts(root) { return labels(root).map(label => label.text) }
-    // What a page alone shows; on Timer only its own part, because the cards beside it repeat other pages.
-    function own(page) { return texts(page === "Timer" ? item("timerPanel") : view().contentItem) }
+    // What a page alone shows; on Timer and Milestones only the main part, so that no card beside it helps a check.
+    function own(page) { return texts({Timer: item("timerPanel"), Milestones: item("milestonePanel")}[page] ?? view().contentItem) }
     function view() {
         let up = item("guidedSetup")
         while (up.contentY === undefined)
@@ -194,7 +194,7 @@ TestCase {
         }
         compare(stops(), always.concat("timerResume"))
         go("Milestones")
-        compare(stops(), always)
+        compare(stops(), always.concat("milestoneTarget1"))
         go("Server")
         compare(stops(), always.concat(origin, "setupToggle"))
     }

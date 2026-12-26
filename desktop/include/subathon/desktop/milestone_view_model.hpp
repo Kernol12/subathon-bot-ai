@@ -32,6 +32,8 @@ struct MilestoneDisplay {
     QString remaining;
     QString deficit;
     std::optional<MilestoneFill> fill;
+    QStringList targets{}; // every one, ascending
+    int reached = 0;       // so many from the start, as the server counts them
     bool operator==(const MilestoneDisplay &) const = default;
 };
 

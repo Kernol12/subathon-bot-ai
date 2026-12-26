@@ -38,6 +38,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 
 Q_IMPORT_QML_PLUGIN(Subathon_DesktopPlugin)
@@ -308,7 +309,36 @@ class MilestoneScenario : public QObject {
             body["remaining_micro_points"] = "18446744073709551615";
             return shell->server.answer(test::reply(200, QJsonDocument(body).toJson()));
         }
+        if (row >= 100 && row <= 165)
+            return shell->server.answer(manyTargets(row));
         return row >= 1 && row <= 5 && shell->server.answer(test::progressExample(row));
+    }
+
+    // 64 targets. 100 + k: 1000, 2000 to 64000, the first k reached and the score 500 above them.
+    // 165: from the lowest number up by one micro-point, 32 reached and the score on the 32nd.
+    static HttpReply manyTargets(int row) {
+        const bool lowest = row == 165;
+        const int reached = lowest ? 32 : row - 100;
+        const qint64 step = lowest ? 1 : 1000000000;
+        const auto target = [&](int number) { // from 1
+            return lowest ? std::numeric_limits<qint64>::min() + number - 1 : number * step;
+        };
+        const qint64 last = reached ? target(reached) : 0;
+        const qint64 score = lowest ? last : last + 500000000;
+        QJsonArray targets;
+        for (int number = 1; number <= 64; ++number)
+            targets.append(QJsonObject{{"milestone_ref", QString::number(number + 15, 16)},
+                                       {"target_micro_points", QString::number(target(number))}});
+        auto body = QJsonDocument::fromJson(test::progressExample(5).body).object();
+        body["score_micro_points"] = QString::number(score);
+        body["milestones"] = targets;
+        body["completed_count"] = QString::number(reached);
+        if (reached < 64)
+            body["remaining_micro_points"] = QString::number(target(reached + 1) - score);
+        if (reached && reached < 64)
+            body["interval"] = QJsonObject{{"earned_micro_points", QString::number(score - last)},
+                                           {"span_micro_points", QString::number(step)}};
+        return test::reply(200, QJsonDocument(body).toJson());
     }
 
   private:
@@ -435,7 +465,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1665/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1667/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -446,7 +476,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1665/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1667/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");

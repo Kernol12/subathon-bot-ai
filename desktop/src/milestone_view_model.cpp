@@ -158,10 +158,15 @@ QVariantMap MilestoneViewModel::display() const {
     if (!value)
         return {};
     // Keep full-width quantities native. QML only receives text and bounded fill units.
-    QVariantMap fields{
-        {"positionId", value->positionId}, {"score", value->score}, {"count", value->count},
-        {"previous", value->previous},     {"next", value->next},   {"remaining", value->remaining},
-        {"deficit", value->deficit}};
+    QVariantMap fields{{"positionId", value->positionId},
+                       {"score", value->score},
+                       {"count", value->count},
+                       {"previous", value->previous},
+                       {"next", value->next},
+                       {"remaining", value->remaining},
+                       {"deficit", value->deficit},
+                       {"targets", value->targets},
+                       {"reached", value->reached}};
     if (value->fill) {
         fields.insert("fill", value->fill->fillMillionths);
         fields.insert("percent", value->fill->percent);

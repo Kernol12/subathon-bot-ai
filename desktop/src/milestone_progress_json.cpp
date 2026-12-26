@@ -126,6 +126,9 @@ std::optional<MilestoneDisplay> decode(const HttpReply &reply, const QLocale &lo
     const auto interval = body->value("interval");
     MilestoneDisplay result;
     result.score = signedPoints(*score, locale);
+    for (const auto target : targets)
+        result.targets.append(signedPoints(target, locale));
+    result.reached = static_cast<int>(k);
     result.count = QString::number(k) + "/" + QString::number(targets.size());
     if (*deficit != (k && targets[k - 1] > *score ? gap(targets[k - 1], *score) : 0))
         return std::nullopt;

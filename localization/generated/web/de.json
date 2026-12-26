@@ -934,6 +934,27 @@
         "text": "Fortschritt wird geladen…"
       }
     },
+    "milestone.mark.later": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Später"
+      }
+    },
+    "milestone.mark.next": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Als Nächstes"
+      }
+    },
+    "milestone.mark.reached": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Erreicht"
+      }
+    },
     "milestone.next": {
       "parameters": {},
       "plural": null,
