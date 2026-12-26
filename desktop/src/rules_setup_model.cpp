@@ -51,18 +51,25 @@ void RulesSetupModel::clear() {
 
 void RulesSetupModel::dropTrial(bool changed) {
     ++tryGeneration_;
-    const bool shown = std::exchange(trial_, nullptr) || trying_;
-    // Once said, that the settings changed stays until the owner goes on.
-    if (shown || trialId_ != kChanged)
-        trialId_ = shown && changed ? kChanged : QString();
+    const bool said = trial_ || trying_ || trialId_ == kChanged;
+    trialId_ = changed && said ? kChanged : QString();
+    trial_.reset();
     if (std::exchange(trying_, false))
         transport_->cancelTry();
+}
+
+bool RulesSetupModel::expire() {
+    if (!rules_ || fresh())
+        return false;
+    rules_.reset();
+    status_ = "time.unavailable";
+    dropTrial();
+    return true;
 }
 
 void RulesSetupModel::beginTrial() {
     ++entry_;
     bits_.clear();
-    trialId_.clear();
     dropTrial();
 }
 
@@ -133,12 +140,7 @@ void RulesSetupModel::start() {
 // Drops what is too old, tells the page, sends the read that is due and sets the next wake.
 void RulesSetupModel::update(bool news) {
     const auto now = now_();
-    if (rules_ && !fresh()) {
-        rules_.reset();
-        status_ = "time.unavailable";
-        dropTrial();
-        news = true;
-    }
+    news |= expire();
     const bool active = open_ && connected_;
     const bool dispatch = active && !pending_ && now >= nextPoll_;
     if (dispatch) {
@@ -194,10 +196,11 @@ void RulesSetupModel::complete(const TransportResult &result) {
         nextPoll_ = received + 1s;
     auto [rules, problem] = rules_json::decode(*reply);
     // An equal read is only younger, so that nothing on the page moves.
-    const bool known = rules && fresh(), equal = known && *rules == *rules_;
+    expire();
+    const bool equal = rules && rules_ && *rules == *rules_;
     expires_ = received + 3001ms;
     if (!equal) {
-        dropTrial(known);
+        dropTrial(rules.has_value());
         status_ = problem;
         rules_ = rules ? std::make_unique<rules_json::Rules>(*std::move(rules)) : nullptr;
         if (rules_ && !rules_->definitions.isEmpty() && place() < 0)
@@ -259,7 +262,7 @@ QVariantList RulesSetupModel::rules() const {
 }
 
 QString RulesSetupModel::trialId() const {
-    return fresh() || trialId_ == kChanged ? trialId_ : QString();
+    return fresh() || (!rules_ && trialId_ == kChanged) ? trialId_ : QString();
 }
 
 QVariantMap RulesSetupModel::trial() const {
@@ -306,13 +309,15 @@ void RulesSetupModel::completeTry(const TransportResult &result) {
         return connection_->transportLost();
     if (reply->status == 401 && login_->denied(trySession_))
         return;
-    if (!fresh())
+    // A refusal is said also when the rules are too old by now, since a read from before it could
+    // bring them back.
+    const bool denied = reply->status == 403;
+    if (!denied && !fresh())
         return update();
     auto [trial, problem] = rules_json::tryOut(*reply, *rules_, bits_);
     trial_ = trial ? std::make_unique<rules_json::Trial>(*std::move(trial)) : nullptr;
     trialId_ = trial_ ? trial_->reason : problem;
     // The rules on the page are not for this account, or no longer those in force.
-    const bool denied = reply->status == 403;
     if (denied || problem == kChanged) {
         rules_.reset();
         status_ = denied ? std::exchange(trialId_, {}) : "time.loading";

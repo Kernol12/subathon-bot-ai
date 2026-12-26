@@ -50,7 +50,7 @@ class RulesSetupModel final : public QObject {
     Q_PROPERTY(int entry READ entry NOTIFY changed)
     Q_PROPERTY(bool trying READ trying NOTIFY changed)
     // What is said of the trial: a wrong input, that it runs, why it has no figures or no outcome,
-    // or that the settings changed. Only the last one also stands without rules.
+    // or that the settings changed. Only the last one also stands while new rules load.
     Q_PROPERTY(QString trialId READ trialId NOTIFY changed)
     // The outcome, or empty: totals (as the setup's trial has them) unless there is a reason, rules
     // in the order of the list (nameId, blocker as an index or -1, changes with nameId, requested,
@@ -95,8 +95,10 @@ class RulesSetupModel final : public QObject {
     void sessionChanged();
     // Ends the requests and the wake, and forgets all but whether the page is offered and open.
     void clear();
-    // Ends the trial and forgets its outcome. If there was one, `changed` settings are the reason.
+    // Ends the trial and forgets what was said of it. With `changed` settings the page says so, if
+    // there was a trial or it says so already.
     void dropTrial(bool changed = false);
+    bool expire();     // drops the rules once they are too old, and says whether it did
     void beginTrial(); // drops it and what was typed
     void start();
     void update(bool news = false);
