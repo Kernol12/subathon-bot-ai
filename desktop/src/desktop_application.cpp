@@ -30,6 +30,7 @@ struct SystemBrowser final : TwitchBrowser {
 } // namespace
 
 struct DesktopApplication::Models {
+    std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone;
     std::unique_ptr<LanguageModel> language;
     std::unique_ptr<AppearanceModel> appearance;
     std::unique_ptr<QTimerClock> timer;
@@ -70,10 +71,12 @@ DesktopApplication::DesktopApplication(QObject *parent)
     models_->clock = models_->timer.get();
 }
 
-DesktopApplication::DesktopApplication(NegotiateTransport &transport, Clock &clock, QObject *parent)
+DesktopApplication::DesktopApplication(NegotiateTransport &transport, Clock &clock, QObject *parent,
+                                       std::function<QTimeZone()> zone)
     : QObject(parent), models_(std::make_unique<Models>()) {
     models_->injected = &transport;
     models_->clock = &clock;
+    models_->zone = std::move(zone);
 }
 
 DesktopApplication::~DesktopApplication() = default;

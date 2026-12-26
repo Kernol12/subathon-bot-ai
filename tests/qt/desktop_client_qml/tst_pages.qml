@@ -615,4 +615,225 @@ TestCase {
         settle()
         compare(win.activeFocusItem?.objectName, "username")
     }
+
+    // #1762: the page Time. Rows U1, U3, U4 and Z6-Z9 are the case table of its pull request.
+    readonly property var withTime: everything.concat("api.setup-time.v1")
+    readonly property var timeStops: ["menuTimer", "menuMilestones", "menuConnections", "menuLinks", "menuTimeSettings", "menuServer"]
+        .concat(always.slice(pages.length), "timeLimits", "timeZero")
+    readonly property var timeWords: ({
+        en: {time: "Time", limits: "Time limits", zero: "At zero", initial: "Initial time", maximum: "Maximum time", unlimited: "No limit",
+             end: "Hard end (local time)", none: "No hard end", day: "Date", grace: "Grace period applies", immediate: "Ends immediately",
+             period: "Grace period", again: "At the next zero", fresh: "Full period", shared: "Unused time only",
+             inactive: "These settings apply only with a grace period.", loading: "Loading settings…",
+             open: "The timer has not started yet. These settings are not fixed yet.", locked: "The timer has started. These settings are fixed.",
+             403: "Access denied. Only the owner can view these settings.", 503: "Settings unavailable.", unusable: "Invalid settings reply."},
+        de: {time: "Zeit", limits: "Zeitgrenzen", zero: "Bei null", initial: "Anfangszeit", maximum: "Höchstzeit", unlimited: "Keine Begrenzung",
+             end: "Festes Ende (Ortszeit)", none: "Kein festes Ende", day: "Datum", grace: "Nachfrist gilt", immediate: "Sofortiges Ende",
+             period: "Nachfrist", again: "Beim nächsten Ablauf", fresh: "Volle Nachfrist", shared: "Nur Rest der Nachfrist",
+             inactive: "Diese Einstellungen gelten nur mit Nachfrist.", loading: "Einstellungen werden geladen…",
+             open: "Der Timer wurde noch nicht gestartet. Diese Einstellungen stehen noch nicht fest.", locked: "Der Timer wurde gestartet. Diese Einstellungen stehen fest.",
+             403: "Zugriff verweigert. Nur der Inhaber kann diese Einstellungen sehen.", 503: "Einstellungen nicht verfügbar.", unusable: "Ungültige Antwort zu den Einstellungen."}})
+    // All that the page says: the choices, the lock and one group. `picture` names a review picture.
+    function timeTexts(picture) {
+        verify(!picture || orbit.capture("time-" + picture), "picture")
+        return texts(item("timePanel"))
+    }
+    function limitsOf(words, lock, initial, maximum, ...end) {
+        return [words.limits, words.zero, words[lock], words.limits, words.initial, initial, words.maximum, maximum, words.end]
+            .concat(end.length ? [words.day, end[0], words.time, end[1], end[2]] : words.none)
+    }
+    function zeroOf(words, lock, mode, period, reuse) {
+        return [words.limits, words.zero, words[lock], words.zero, words[mode], words.period, period, words.again, words[reuse]]
+            .concat(mode === "immediate" ? words.inactive : [])
+    }
+    // Both groups of the example N.
+    function checkN(lock, picture) {
+        press("timeZero")
+        compare(timeTexts(), zeroOf(timeWords.en, lock, "grace", "0:00:07", "shared"))
+        press("timeLimits")
+        compare(timeTexts(picture), limitsOf(timeWords.en, lock, "0:00:01", "0:00:01.500"))
+    }
+    // Opens the page with this answer to every read.
+    function enterTime(answer, options = {}) {
+        enter(Object.assign({capabilities: withTime, timer: "ready", setup: 0}, options))
+        shown("menuTimeSettings")
+        orbit.time(answer)
+        press("menuTimeSettings")
+    }
+    // Leaves the next read waiting.
+    function holdTime() {
+        orbit.time("hold")
+        tryVerify(orbit.timePending, 3000)
+    }
+    function answerTime(name) {
+        verify(orbit.timeAnswer(name), "one read is on its way")
+        settle()
+    }
+
+    function test_TimeU1_show() {
+        enter({timer: "ready", setup: 0})
+        compare([orbit.timeReads(), hidden("menuTimeSettings", "timePanel")], [0, true])
+        cleanup()
+        enterTime("hold")
+        const entry = item("menuTimeSettings"), en = timeWords.en, de = timeWords.de
+        verify(upper(item("menuLinks")) < upper(entry) && upper(entry) < upper(item("menuServer")), "its place")
+        compare([orbit.tabOf(entry), orbit.nameOf(entry), shown("pageTitle").text, view().contentY], ["chosen", "Time", "Time", 0])
+        compare(timeTexts("loading"), [en.loading])
+        orbit.timeZone(true)
+        orbit.time("G")
+        settle()
+        compare(stops(), timeStops, "nothing to edit or save")
+        for (const [language, words] of [["en", en], ["de", de]]) {
+            choose(language)
+            press("timeZero")
+            compare(timeTexts("zero-" + language), zeroOf(words, "open", "grace", "0:02", "fresh"))
+            press("timeLimits")
+            compare(timeTexts("limits-" + language), limitsOf(words, "open", "1:00", words.unlimited))
+            const both = ["timeLimits", "timeZero"].map(shown)
+            compare(both.map(orbit.nameOf), [words.limits, words.zero])
+            compare(both.map(orbit.roleOf).concat(both.map(orbit.checkedOf)), [Accessible.RadioButton, Accessible.RadioButton, true, false])
+        }
+        orbit.time("G end")
+        tryVerify(() => timeTexts().includes("20:00"), 3000)
+        holdTime()
+        const reads = orbit.timeReads()
+        compare(timeTexts(), limitsOf(de, "open", "1:00", de.unlimited, "2027-03-15", "20:00", "15. März 2027, 20:00 (UTC+1)"))
+        choose("en")
+        compare(timeTexts(), limitsOf(en, "open", "1:00", en.unlimited, "2027-03-15", "20:00", "15 March 2027, 20:00 (UTC+1)"))
+        compare(orbit.timeReads(), reads, "no read for another language")
+    }
+
+    // U3. The server's word alone fixes the settings, whatever the timer does.
+    function test_TimeU3_locked_data() { return [{tag: "running"}, {tag: "paused"}, {tag: "finished"}] }
+    function test_TimeU3_locked(row) {
+        enterTime("N locked", {timer: row.tag, setup: 1})
+        checkN("locked", "locked-" + row.tag)
+        compare(stops(), timeStops)
+        go("Timer")
+        verify(hidden("timePanel"))
+        press("menuTimeSettings")
+        checkN("locked")
+    }
+
+    // U4. A refused read takes the settings and the choices away at once.
+    function test_TimeU4_refused_data() { return [{tag: "403"}, {tag: "503"}, {tag: "unusable"}] }
+    function test_TimeU4_refused(row) {
+        enterTime("G")
+        press("timeZero")
+        holdTime()
+        answerTime(row.tag)
+        compare(timeTexts("refused-" + row.tag), [timeWords.en[row.tag]])
+        verify(hidden("timeLimits", "timeZero") && item("menuTimeSettings").activeFocus)
+    }
+
+    function test_TimeZ6_entry() {
+        enter({capabilities: withTime, timer: "ready", setup: 0})
+        const entry = shown("menuTimeSettings"), words = timeWords.en
+        answerTime("G")
+        holdTime()
+        const reads = orbit.timeReads()
+        mouseClick(entry)
+        settle()
+        compare([orbit.timeReads(), orbit.timeLate("G")], [reads + 1, 1])
+        settle()
+        compare(timeTexts(), [words.loading])
+        answerTime("N")
+        checkN("open")
+        const limits = item("timeLimits"), zero = item("timeZero"), at = () => [limits, zero].map(choice => [choice.activeFocus, choice.checked])
+        mouseClick(zero)
+        compare(at(), [[false, false], [true, true]], "by mouse")
+        keyClick(Qt.Key_Backtab)
+        compare(at(), [[true, false], [false, true]], "Tab alone chooses nothing")
+        keyClick(Qt.Key_Tab)
+        verify(orbit.framePixels(zero, "#0b6685") > orbit.framePixels(limits, "#0b6685"), "focus mark")
+        holdTime()
+        answerTime("N locked")
+        compare(timeTexts("focus"), zeroOf(words, "locked", "grace", "0:00:07", "shared"))
+        compare(at(), [[false, false], [true, true]], "a new read keeps both")
+        checkN("locked")
+    }
+
+    function test_TimeZ7_loss() {
+        const again = capabilities => {
+            orbit.time("hold")
+            orbit.loseServer()
+            settle()
+            compare(timeTexts("lost-" + capabilities.length), [timeWords.en[503]])
+            verify(texts(view().contentItem).includes("Disconnected") && shown("retry") && item("menuTimeSettings").activeFocus)
+            orbit.serve(capabilities)
+            orbit.nextAttempt()
+            settle()
+        }
+        enterTime("G")
+        press("timeZero")
+        again(withTime)
+        compare(timeTexts(), [timeWords.en.loading])
+        answerTime("N")
+        checkN("open")
+        again(everything)
+        verify(hidden("menuTimeSettings", "timePanel"))
+        compare([shown("pageTitle").text, win.activeFocusItem?.objectName], ["Timer", "menuTimer"])
+    }
+
+    function test_TimeZ8_signOut() {
+        enterTime("G")
+        holdTime()
+        signOut(503)
+        compare(shown("signOutMessage").text, signOutWords.en[2])
+        compare(timeTexts(), limitsOf(timeWords.en, "open", "1:00", "No limit"))
+        signOut(200)
+        compare([hidden("timePanel"), texts().filter(text => /\d/.test(text))], [true, [origin]])
+        signIn()
+        press("menuTimeSettings")
+        compare(orbit.timeLate("G"), 2, "cancelled by the sign-out and by the entry")
+        settle()
+        compare(timeTexts(), [timeWords.en.loading])
+        answerTime("N")
+        press("timeZero")
+        orbit.expireSession()
+        settle()
+        compare([hidden("timePanel"), win.activeFocusItem?.objectName, orbit.capture("time-expired")], [true, "username", true])
+    }
+
+    // Z9. The longest texts in the smallest window and in a large one.
+    function test_TimeZ9_look_data() {
+        return [].concat(...[[940, 600], [1300, 800]].map(size => test_P12_usable_data().map(({tag}) => ({tag: size[0] + "-" + tag, size, look: tag}))))
+    }
+    function test_TimeZ9_look(row) {
+        const language = row.look.slice(0, 2), words = timeWords[language]
+        enterTime("hold", {timer: "awaiting", setup: 1, language, darkTheme: row.look.endsWith("dark")})
+        const flick = view()
+        win.width = row.size[0]
+        win.height = row.size[1]
+        orbit.timeZone(false)
+        orbit.time("largest locked")
+        signOut(503)
+        const foot = timeStops.slice(0, 6).concat("menuTime", "menuTimeState", "signOut", "signOutMessage", "appearanceSystem", "languageChoice").map(shown)
+        verify(foot.every((part, i) => orbit.inView(part) && (!i || upper(part) >= upper(foot[i - 1]) + foot[i - 1].height)), "one below the other")
+        compare([foot[6], foot[7], foot[9]].map(orbit.look), ["", "", ""])
+        // Everything said is legible and drawn whole somewhere on the way down.
+        const check = (part, expected) => {
+            let drawn = []
+            for (let y = 0; !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+                flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+                settle()
+                const seen = orbit.survey(win.contentItem)
+                compare([seen.problems, timeTexts([row.tag, part, y].join("-"))], ["", expected])
+                drawn = drawn.concat(seen.drawn)
+            }
+            compare(expected.filter(text => !drawn.includes(text)), [], part + ": every text was drawn")
+            verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
+        }
+        const most = "2562047788015:12:55.807", panel = item("timePanel")
+        press("timeZero")
+        check("zero", zeroOf(words, "locked", "immediate", most, "shared"))
+        press("timeLimits")
+        check("limits", limitsOf(words, "locked", most, most, "292278994-08-17", "12:57:55.807",
+                                 (language === "de" ? "17. August" : "17 August") + " 292278994, 12:57:55.807 (UTC+5:45)"))
+        fuzzyCompare(panel.mapToItem(flick, 0, 0).x + panel.width / 2, flick.width / 2, 1, "centred")
+        compare(stops(), timeStops)
+        orbit.time("403")
+        tryVerify(() => timeTexts().length === 1, 3000)
+        check("denied", [words[403]])
+    }
 }

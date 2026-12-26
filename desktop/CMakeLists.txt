@@ -21,6 +21,7 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/timer_status_model.hpp
     include/subathon/desktop/timer_command_preview_model.hpp
     include/subathon/desktop/milestone_view_model.hpp
+    include/subathon/desktop/time_setup_model.hpp
     include/subathon/desktop/milestone_track_model.hpp
     include/subathon/desktop/milestone_command_preview_model.hpp
     include/subathon/desktop/milestone_action_queue_model.hpp
@@ -64,6 +65,7 @@ add_library(subathon_desktop_client STATIC
     src/milestone_progress_json.hpp
     src/milestone_progress_json.cpp
     src/milestone_view_model.cpp
+    src/time_setup_model.cpp
     src/milestone_track_model.cpp
     src/milestone_command_preview_model.cpp
     src/milestone_action_queue_model.cpp

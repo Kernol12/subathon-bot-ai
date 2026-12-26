@@ -8,13 +8,16 @@
 
 #include "subathon/desktop/timer_view_model.hpp"
 
+#include <QTimeZone>
+
 #include <memory>
 
 class QQmlApplicationEngine;
 
 namespace subathon::desktop {
 
-// The application outlives the shell. The injected transport and clock are borrowed.
+// The application outlives the shell. The injected transport and clock are borrowed. `zone`
+// says in which time zone the hard end is shown; as a rule it is this computer's.
 class DesktopApplication final : public QObject {
     Q_OBJECT
     Q_PROPERTY(ConnectionModel *connection READ connection NOTIFY modelsChanged)
@@ -24,7 +27,8 @@ class DesktopApplication final : public QObject {
 
   public:
     explicit DesktopApplication(QObject *parent = nullptr);
-    DesktopApplication(NegotiateTransport &transport, Clock &clock, QObject *parent = nullptr);
+    DesktopApplication(NegotiateTransport &transport, Clock &clock, QObject *parent = nullptr,
+                       std::function<QTimeZone()> zone = &QTimeZone::systemTimeZone);
     ~DesktopApplication() override;
 
     bool loadShell(QQmlApplicationEngine &engine, const QString &preferences = {});
