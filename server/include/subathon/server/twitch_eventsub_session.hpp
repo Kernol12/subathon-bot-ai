@@ -22,7 +22,8 @@
 //   401 for a bad or expired token (D4);
 //   the four v1 subscriptions need the scopes channel:read:subscriptions and bits:read (D4).
 // Our own bounds, not provider facts (D11, D12): the 10 s welcome deadline, the accepted
-// keepalive_timeout_seconds range 10..600, and the retry backoff 1 s doubling to 60 s.
+// keepalive_timeout_seconds range 10..600, the reserve of 5 s for a late frame, and the retry
+// backoff 1 s doubling to 60 s.
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -132,7 +133,7 @@ struct GapRecord {
 // - Start when idle: Open{next, default_url}; otherwise ignored. Opened arms a 10 s welcome
 //   deadline. A valid frame is a strict JSON object of at most 262144 bytes with a string
 //   metadata.message_type; it is the session's last contact and moves its connection's
-//   keepalive deadline to elapsed + keepalive_timeout_seconds * 1000 (D11).
+//   keepalive deadline to elapsed + keepalive_timeout_seconds * 1000 + 5000 (D11).
 // - Welcome on a fresh connection: Create for the four types in enum order. Welcome on a
 //   handoff connection: Close the old one, no Create (D14).
 // - notification after welcome: Deliver. session_keepalive and unknown types: nothing; an

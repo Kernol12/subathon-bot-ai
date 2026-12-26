@@ -2,7 +2,8 @@
 
 Contract: `server/include/subathon/server/twitch_eventsub_session.hpp`. Rows of draft
 contract-draft-1fc676e2 with its errata, advisor decision 341.1 (E27 for D13) and 341.2 (X10). Synthetic
-values only; fake transport and fake HTTP.
+values only; fake transport and fake HTTP. The keepalive deadline is the last frame plus
+keepalive_timeout_seconds plus our reserve of 5000 ms (#1796, advisor decision 342.34).
 
 Frames: `W(s,k)` = `{"metadata":{"message_id":"w-1","message_type":"session_welcome"},"payload":{"session":{"id":s,"keepalive_timeout_seconds":k}}}`;
 `K` = message_type `session_keepalive`, payload `{}`; `N(m)` = the #335 E6 cheer notification
@@ -22,10 +23,10 @@ end unless named. "retry at t" = next_deadline_ms() is t and Tick t gives [Open{
 | E3 | `e3-welcome-creates` | E1, Opened{1} e10 → W("s-1",10) on 1 e20 | [Create{1,T,"s-1"} for all four in order]; connecting |
 | E4 | `e4-all-four-enabled` | E3 → enabled for three types | [] each; connecting, gap unknown; after the fourth: [], connected, gap none, gaps() empty |
 | E5 | `e5-notification-delivers` | Live → N("m-1") on 1 e40 | [Deliver{1, exact N("m-1") bytes}] |
-| E6 | `e6-keepalive-expiry` | Live → Tick e10019, then Tick e10020 | [] then [Close{1}]; one gap {keepalive_expired, start U+20, open}; disconnected, unrecoverable |
-| E7 | `e7-keepalive-moves` | Live → K on 1 e5000, Tick e10020, Tick e15000 | [], [], [Close{1}]; gap start U+5000 |
-| E8 | `e8-backoff-doubles` | E6 → Tick e11019, e11020; Opened{2} e11030; Tick e21030; Tick e23030 | [], [Open{2,default_url}], [], [Close{2}], [Open{3,default_url}]; still one gap |
-| E9 | `e9-recovery-closes-gap` | E6 → Tick e11020, Opened{2} e11030, W("s-2",10) on 2 e11040, four enabled on 2 e11050 | gap {open false, end U+11050}; connected, unrecoverable; next loss retries after 1000 |
+| E6 | `e6-keepalive-expiry` | Live → Tick e15019, then Tick e15020 | [] then [Close{1}]; one gap {keepalive_expired, start U+20, open}; disconnected, unrecoverable |
+| E7 | `e7-keepalive-moves` | Live → K on 1 e5000, Tick e15020, Tick e20000 | [], [], [Close{1}]; gap start U+5000 |
+| E8 | `e8-backoff-doubles` | E6 → Tick e16019, e16020; Opened{2} e16030; Tick e26030; Tick e28030 | [], [Open{2,default_url}], [], [Close{2}], [Open{3,default_url}]; still one gap |
+| E9 | `e9-recovery-closes-gap` | E6 → Tick e16020, Opened{2} e16030, W("s-2",10) on 2 e16040, four enabled on 2 e16050 | gap {open false, end U+16050}; connected, unrecoverable; next loss e16060, retry at e17060 |
 | E10 | `e10-reconnect-handoff` | Live → R("wss://eventsub.wss.twitch.tv/ws?id=x") on 1 e100; Opened{2} e110; N("m-2") on 1 e120; W("s-1",10) on 2 e130 | [Open{2,that url}], [], [Deliver{1,..}], [Close{1}]; connected throughout; no gap |
 | E11 | `e11-failed-handoff-keeps-old` | Live → R(ok) on 1 e100; Opened{2} e110; K on 1 e10050; Tick e10110 | [Open{2,ok}], [], [], [Close{2}]; connection 1 stays, connected, no gap |
 | E12 | `e12-reconnect-url-prefix` | Live → R("wss://example.invalid/ws") on 1 e100; separately R("ws://eventsub.wss.twitch.tv/ws") | [Close{1}]; gap protocol_error, start U+100 |
@@ -38,12 +39,13 @@ end unless named. "retry at t" = next_deadline_ms() is t and Tick t gives [Open{
 | E19 | `e19-restart-gap` | Live with Start resumed=true | after the fourth enable: gaps() = [{all four, restart, start absent, open false, end U+30}]; unrecoverable |
 | E20 | `e20-utc-unknown` | E6 and E9 with utc unknown on every input | gap start absent; after recovery open false, end absent |
 | E21 | `e21-stop` | Live → Stop e70; Tick e100000 | [Close{1}], []; disconnected, gaps() empty |
-| E22 | `e22-unknown-type-contact` | Live → `{"metadata":{"message_id":"u-1","message_type":"session_future"},"payload":{}}` on 1 e5000; Tick e10020 | [], []; deadline now e15000 |
+| E22 | `e22-unknown-type-contact` | Live → `{"metadata":{"message_id":"u-1","message_type":"session_future"},"payload":{}}` on 1 e5000; Tick e15020 | [], []; deadline now e20000 |
 | E23 | `e23-other-connection` | Live → N on 9, CreateReply{9,..}, Closed{9} | [] each; connected |
 | E24 | `e24-closed-code` | Live → Closed{1,4003} e80 | []; gap closed, close_code 4003, start U+20; retry at e1080 |
 | E25 | `e25-start-when-active` | Live → Start{"1001",7,false} | [] |
 | E26 | `e26-gap-cap` | 257 outages with recovery between them | gaps().size() 256, first record is the second outage, dropped_gaps() 1 |
-| E27 | `e27-near-miss-type-no-deliver` | Live → N("m-9") with message_type `Notification`, separately `notification ` and `session_notification`, on 1 e5000; Tick e10020 | [], []; no Deliver; deadline now e15000; connected, gaps() empty |
+| E27 | `e27-near-miss-type-no-deliver` | Live → N("m-9") with message_type `Notification`, separately `notification ` and `session_notification`, on 1 e5000; Tick e15020 | [], []; no Deliver; deadline now e20000; connected, gaps() empty |
+| E28 | `e28-late-keepalive` | Live → Tick e10020, K on 1 e10420; Tick e20420, K e20820; Tick e30820, K e31220; Tick e41220, K e41620; Tick e51620, K e52020. Separately E1, Opened{1} e10, W("s-1",30) on 1 e20, four enabled e30 → Tick e35019, Tick e35020 | [] each; connected, gaps() empty, deadline now e67020. Separately [], [Close{1}] |
 | X1 | `x1-oversized-frame` | Live → a 262145-byte frame on 1 | [Close{1}]; gap protocol_error, start U+20 |
 | X2 | `x2-not-strict-object` | Live → `[]`; separately a duplicate `metadata` key | [Close{1}]; gap protocol_error, start U+20 |
 | X3 | `x3-missing-message-type` | Live → `{"metadata":{"message_id":"x"},"payload":{}}` | [Close{1}]; gap protocol_error, start U+20 |

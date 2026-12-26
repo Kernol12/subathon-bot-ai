@@ -515,7 +515,7 @@ class TwitchObserverTests final : public QObject {
     void D07() {
         for (QString reason : {"revoked", "keepalive_expired", "closed"}) {
             Rig h([&](Driver &d) {
-                d.now.elapsed_ms = 10000;
+                d.now.elapsed_ms = 15000;
                 if (reason == "revoked")
                     d.send(R"({"metadata":{"message_type":"revocation"}})");
                 else if (reason == "closed")

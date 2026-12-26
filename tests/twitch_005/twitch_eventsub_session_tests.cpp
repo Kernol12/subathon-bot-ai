@@ -300,8 +300,8 @@ void e5() {
 
 // E6's two Ticks on a Live session.
 void keepalive_expiry(Session &session, Clock clock, std::string_view what) {
-    expect(session.advance(Tick{}, clock(10019)), {}, std::string(what) + " Tick e10019");
-    expect(session.advance(Tick{}, clock(10020)), {Close{1}}, std::string(what) + " Tick e10020");
+    expect(session.advance(Tick{}, clock(15019)), {}, std::string(what) + " Tick e15019");
+    expect(session.advance(Tick{}, clock(15020)), {Close{1}}, std::string(what) + " Tick e15020");
 }
 
 void e6() {
@@ -314,30 +314,30 @@ void e6() {
 void e7() {
     auto session = live();
     expect(text(session, 1, K, at(5000)), {}, "E7 keepalive");
-    expect(session.advance(Tick{}, at(10020)), {}, "E7 Tick e10020");
-    expect(session.advance(Tick{}, at(15000)), {Close{1}}, "E7 Tick e15000");
+    expect(session.advance(Tick{}, at(15020)), {}, "E7 Tick e15020");
+    expect(session.advance(Tick{}, at(20000)), {Close{1}}, "E7 Tick e20000");
     expect_gaps(session, {gap(GapReason::keepalive_expired, U + 5000)}, "E7");
 }
 
 void e8() {
     auto session = live();
     keepalive_expiry(session, at, "E8");
-    expect(session.advance(Tick{}, at(11019)), {}, "E8 Tick e11019");
-    expect(session.advance(Tick{}, at(11020)), opens(2), "E8 Tick e11020");
-    expect(session.advance(Opened{2}, at(11030)), {}, "E8 Opened{2}");
-    expect(session.advance(Tick{}, at(21030)), {Close{2}}, "E8 Tick e21030");
-    expect(session.advance(Tick{}, at(23030)), opens(3), "E8 Tick e23030");
+    expect(session.advance(Tick{}, at(16019)), {}, "E8 Tick e16019");
+    expect(session.advance(Tick{}, at(16020)), opens(2), "E8 Tick e16020");
+    expect(session.advance(Opened{2}, at(16030)), {}, "E8 Opened{2}");
+    expect(session.advance(Tick{}, at(26030)), {Close{2}}, "E8 Tick e26030");
+    expect(session.advance(Tick{}, at(28030)), opens(3), "E8 Tick e28030");
     expect_gaps(session, {gap(GapReason::keepalive_expired, U + 20)}, "E8 still one gap");
 }
 
 // E9's recovery after E6 on connection 2 with session "s-2".
 void recover(Session &session, Clock clock, std::string_view what) {
     const std::string w(what);
-    expect(session.advance(Tick{}, clock(11020)), opens(2), w + " Tick e11020");
-    expect(session.advance(Opened{2}, clock(11030)), {}, w + " Opened{2}");
-    expect(text(session, 2, W("s-2", 10), clock(11040)), creates(2, "s-2"), w + " W on 2");
+    expect(session.advance(Tick{}, clock(16020)), opens(2), w + " Tick e16020");
+    expect(session.advance(Opened{2}, clock(16030)), {}, w + " Opened{2}");
+    expect(text(session, 2, W("s-2", 10), clock(16040)), creates(2, "s-2"), w + " W on 2");
     for (const auto type : all_four)
-        expect(enable(session, 2, type, clock(11050)), {}, w + " enabled on 2 " + type_text(type));
+        expect(enable(session, 2, type, clock(16050)), {}, w + " enabled on 2 " + type_text(type));
 }
 
 void e9() {
@@ -345,12 +345,12 @@ void e9() {
     keepalive_expiry(session, at, "E9");
     recover(session, at, "E9");
     expect_gaps(session,
-                {{all_four, GapReason::keepalive_expired, std::nullopt, U + 20, false, U + 11050}},
+                {{all_four, GapReason::keepalive_expired, std::nullopt, U + 20, false, U + 16050}},
                 "E9");
     expect_state(session, ConnectorConnection::connected, ConnectorGap::unrecoverable, "E9");
     // The next loss retries after 1000 (backoff reset at the full enable).
-    expect(session.advance(Closed{2, std::nullopt}, at(11060)), {}, "E9 next loss");
-    expect_retry(session, 12060, 3, "E9 next loss");
+    expect(session.advance(Closed{2, std::nullopt}, at(16060)), {}, "E9 next loss");
+    expect_retry(session, 17060, 3, "E9 next loss");
 }
 
 void e10() {
@@ -465,8 +465,8 @@ void e22() {
     const std::string frame =
         R"({"metadata":{"message_id":"u-1","message_type":"session_future"},"payload":{}})";
     expect(text(session, 1, frame, at(5000)), {}, "E22 unknown type");
-    expect(session.advance(Tick{}, at(10020)), {}, "E22 Tick e10020");
-    expect_deadline(session, 15000, "E22");
+    expect(session.advance(Tick{}, at(15020)), {}, "E22 Tick e15020");
+    expect_deadline(session, 20000, "E22");
 }
 
 void e23() {
@@ -522,11 +522,33 @@ void e27() {
         auto session = live();
         expect(text(session, 1, notification("m-9", type), at(5000)), {},
                "E27 '" + type + "' no Deliver");
-        expect(session.advance(Tick{}, at(10020)), {}, "E27 '" + type + "' Tick e10020");
-        expect_deadline(session, 15000, "E27 '" + type + "'");
+        expect(session.advance(Tick{}, at(15020)), {}, "E27 '" + type + "' Tick e15020");
+        expect_deadline(session, 20000, "E27 '" + type + "'");
         expect_connection(session, ConnectorConnection::connected, "E27 '" + type + "'");
         expect_gaps(session, {}, "E27 '" + type + "'");
     }
+}
+
+// #1796: keepalives 10400 ms apart keep one connection without a gap; with a keepalive of 30 s
+// the reserve is the same 5000 ms.
+void e28() {
+    auto session = live();
+    constexpr std::pair<std::int64_t, std::int64_t> rounds[]{
+        {10020, 10420}, {20420, 20820}, {30820, 31220}, {41220, 41620}, {51620, 52020}};
+    for (const auto &[tick, keepalive] : rounds) {
+        expect(session.advance(Tick{}, at(tick)), {}, "E28 Tick e" + std::to_string(tick));
+        expect(text(session, 1, K, at(keepalive)), {}, "E28 K e" + std::to_string(keepalive));
+    }
+    expect_state(session, ConnectorConnection::connected, ConnectorGap::none, "E28");
+    expect_gaps(session, {}, "E28");
+    expect_deadline(session, 67020, "E28");
+
+    auto slow = opened();
+    expect(text(slow, 1, W("s-1", 30), at(20)), creates(1, "s-1"), "E28 30 s welcome");
+    for (const auto type : all_four)
+        expect(enable(slow, 1, type, at(30)), {}, "E28 30 s enabled " + type_text(type));
+    expect(slow.advance(Tick{}, at(35019)), {}, "E28 30 s Tick e35019");
+    expect(slow.advance(Tick{}, at(35020)), {Close{1}}, "E28 30 s Tick e35020");
 }
 
 // Live, then one frame on 1 at e that is a protocol error: [Close{1}] and one protocol_error
@@ -706,6 +728,7 @@ constexpr Row rows[]{{"e1-start", e1},
                      {"e25-start-when-active", e25},
                      {"e26-gap-cap", e26},
                      {"e27-near-miss-type-no-deliver", e27},
+                     {"e28-late-keepalive", e28},
                      {"x1-oversized-frame", x1},
                      {"x2-not-strict-object", x2},
                      {"x3-missing-message-type", x3},
