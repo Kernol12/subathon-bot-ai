@@ -224,7 +224,11 @@ times(std::span<const SqlRow> members, const ServerFileConfiguration &file, cons
             state->balances[0].target_ref != file.milestones.track_ref ||
             state->balances[0].units != prefix[i].score_micro_points)
             return {};
-        out.push_back(state->clock.observed_utc_ms);
+        // The last clock step ends at the observation. No steps: the same retained observation.
+        const auto &clock = state->clock;
+        if (!clock.segments.empty() && clock.segments.back().utc_now_ms != clock.observed_utc_ms)
+            return {};
+        out.push_back(clock.observed_utc_ms);
     }
     return out;
 }
