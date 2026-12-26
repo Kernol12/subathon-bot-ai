@@ -3,6 +3,7 @@
 // nested event loop. Each connection carries one request and one complete reply.
 #include "../../desktop/src/elements_setup_http.hpp"
 #include "../../desktop/src/overlay_links_http.hpp"
+#include "../../desktop/src/rules_setup_http.hpp"
 #include "../../desktop/src/sign_out_http.hpp"
 #include "../../desktop/src/time_setup_http.hpp"
 #include "../../desktop/src/twitch_setup_http.hpp"
@@ -368,6 +369,33 @@ class DesktopTransportTests : public QObject {
             QVERIFY(!r.fields.contains(key));
         r.fields.insert("content-type", "application/json"); // the rest as for a POST
         QVERIFY(protectedEnvelope(r, "GET /api/v1/setup/rules HTTP/1.1", peer.serverPort()));
+    }
+
+    // #1785 (R1784-2, D5 through the real port): the largest body arrives whole, one more byte ends
+    // the read without a reply.
+    void RulesX2_size_data() {
+        QTest::addColumn<int>("size");
+        QTest::addColumn<int>("status");
+        QTest::newRow("largest") << 65536 << 200;
+        QTest::newRow("one more") << 65537 << 0;
+    }
+    void RulesX2_size() {
+        QFETCH(int, size);
+        QFETCH(int, status);
+        Peer peer;
+        QVERIFY(peer.start());
+        const auto answer = reply(200, rulesReply("G").body.leftJustified(size, ' '));
+        QCOMPARE(answer.body.size(), size);
+        peer.answers = {answer};
+        const auto http = makeRulesSetupHttp(peer.origin());
+        std::optional<TransportResult> result;
+        http->readRules(timerAuthorization(), [&](TransportResult value) { result = value; });
+        QTRY_VERIFY_WITH_TIMEOUT(result.has_value(), 2000);
+        const auto *received = std::get_if<HttpReply>(&*result);
+        QVERIFY(received);
+        QCOMPARE(received->status, status);
+        QVERIFY(received->body == (status ? answer.body : QByteArray()));
+        QCOMPARE(peer.requests.size(), 1);
     }
 
     // #1763 W1: the read of the program, then the save on its own port.

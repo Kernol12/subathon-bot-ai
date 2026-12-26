@@ -3615,6 +3615,246 @@
       }
     },
     {
+      "id": "rules.actor_display_name",
+      "description": "Name of what a rule compares: the display name of a person.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Display name"},
+        "de": {"text": "Anzeigename"}
+      }
+    },
+    {
+      "id": "rules.actor_equal",
+      "description": "Comparison at the start of a line, before a person in brackets.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Equal to"},
+        "de": {"text": "Gleich"}
+      }
+    },
+    {
+      "id": "rules.actor_id",
+      "description": "Name of the identifier that a service gives a person.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Person ID"},
+        "de": {"text": "Personenkennung"}
+      }
+    },
+    {
+      "id": "rules.actor_not_equal",
+      "description": "Comparison at the start of a line, before a person in brackets.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not equal to"},
+        "de": {"text": "Ungleich"}
+      }
+    },
+    {
+      "id": "rules.adjustment_ms",
+      "description": "Name of what a rule compares: the time of a manual adjustment.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Adjustment"},
+        "de": {"text": "Korrektur"}
+      }
+    },
+    {
+      "id": "rules.aggregate_amount",
+      "description": "Name of what a rule compares: a support total.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Total amount"},
+        "de": {"text": "Gesamtbetrag"}
+      }
+    },
+    {
+      "id": "rules.all",
+      "description": "Above conditions that must all hold.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "All"},
+        "de": {"text": "Alle"}
+      }
+    },
+    {
+      "id": "rules.any",
+      "description": "Above conditions of which one is enough.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "At least one"},
+        "de": {"text": "Mindestens eine"}
+      }
+    },
+    {
+      "id": "rules.arrival_utc_ms",
+      "description": "Name of what a rule compares: when an event arrived, followed by date and time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Arrival time"},
+        "de": {"text": "Eingangszeit"}
+      }
+    },
+    {
+      "id": "rules.arrival_utc_ms_number",
+      "description": "Name of what a rule compares: when an event arrived, followed by milliseconds since 1970 that are no date.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Arrival time (UTC ms)"},
+        "de": {"text": "Eingangszeit (UTC ms)"}
+      }
+    },
+    {
+      "id": "rules.at_least",
+      "description": "Comparison inside a line, after the name of what is compared and before the value.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "at least"},
+        "de": {"text": "mindestens"}
+      }
+    },
+    {
+      "id": "rules.at_most",
+      "description": "Comparison inside a line, after the name of what is compared and before the value.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "at most"},
+        "de": {"text": "höchstens"}
+      }
+    },
+    {
+      "id": "rules.chat_broadcaster",
+      "description": "Name of what a rule compares: whether a chatter owns the channel.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Broadcaster"},
+        "de": {"text": "Kanalinhaber"}
+      }
+    },
+    {
+      "id": "rules.chat_command",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Chat command"},
+        "de": {"text": "Chatbefehl"}
+      }
+    },
+    {
+      "id": "rules.chat_moderator",
+      "description": "Name of what a rule compares: whether a chatter is a moderator.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Moderator"},
+        "de": {"text": "Moderator"}
+      }
+    },
+    {
+      "id": "rules.chat_subscriber",
+      "description": "Name of what a rule compares: whether a chatter is a subscriber.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Subscriber"},
+        "de": {"text": "Abonnent"}
+      }
+    },
+    {
+      "id": "rules.chat_unsubscribed",
+      "description": "Name of what a rule compares: whether a chatter is known to have no subscription.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unsubscribed"},
+        "de": {"text": "Ohne Abo"}
+      }
+    },
+    {
+      "id": "rules.chat_vip",
+      "description": "Name of what a rule compares: whether a chatter is a VIP.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "VIP"},
+        "de": {"text": "VIP"}
+      }
+    },
+    {
+      "id": "rules.cheer",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Cheer"},
+        "de": {"text": "Cheer"}
+      }
+    },
+    {
+      "id": "rules.command_ref",
+      "description": "Name of what a rule compares: the chat command.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Command"},
+        "de": {"text": "Befehl"}
+      }
+    },
+    {
+      "id": "rules.common",
+      "description": "Above the conditions that must hold whatever the event is.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Required for every event"},
+        "de": {"text": "Für jedes Ereignis erforderlich"}
+      }
+    },
+    {
+      "id": "rules.confirmation_required",
+      "description": "What a rule compares with: a change of the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Confirmation required"},
+        "de": {"text": "Bestätigung erforderlich"}
+      }
+    },
+    {
+      "id": "rules.confirmed",
+      "description": "What a rule compares with: payment status.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Confirmed"},
+        "de": {"text": "Bestätigt"}
+      }
+    },
+    {
+      "id": "rules.countdown_phase",
+      "description": "Name of what a rule compares: main time or grace period.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Phase"},
+        "de": {"text": "Phase"}
+      }
+    },
+    {
       "id": "rules.empty",
       "description": "The page of the rules when the server has none.",
       "parameters": {},
@@ -3622,6 +3862,36 @@
       "translations": {
         "en": {"text": "No rules are in use."},
         "de": {"text": "Es sind keine Regeln eingerichtet."}
+      }
+    },
+    {
+      "id": "rules.equal",
+      "description": "Comparison inside a line, after the name of what is compared and before the value.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "equal to"},
+        "de": {"text": "gleich"}
+      }
+    },
+    {
+      "id": "rules.event_name",
+      "description": "Name of what a rule compares: the name of a named event.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Event name"},
+        "de": {"text": "Ereignisname"}
+      }
+    },
+    {
+      "id": "rules.events",
+      "description": "Below those conditions and above the events, of which one is enough.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "And at least one of these events"},
+        "de": {"text": "Und mindestens eines dieser Ereignisse"}
       }
     },
     {
@@ -3635,6 +3905,66 @@
       }
     },
     {
+      "id": "rules.gift_bundle",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Gift bundle"},
+        "de": {"text": "Geschenkpaket"}
+      }
+    },
+    {
+      "id": "rules.gift_count",
+      "description": "Name of what a rule compares: the number of gifted subscriptions.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Gifts"},
+        "de": {"text": "Geschenke"}
+      }
+    },
+    {
+      "id": "rules.grace_expired",
+      "description": "What a rule compares with: a change of the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Grace expired"},
+        "de": {"text": "Nachfrist abgelaufen"}
+      }
+    },
+    {
+      "id": "rules.grace_remaining_ms",
+      "description": "Name of what a rule compares: what is left of the grace period.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Grace left"},
+        "de": {"text": "Restliche Nachfrist"}
+      }
+    },
+    {
+      "id": "rules.grace_started",
+      "description": "What a rule compares with: a change of the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Grace started"},
+        "de": {"text": "Nachfrist begonnen"}
+      }
+    },
+    {
+      "id": "rules.greater",
+      "description": "Comparison inside a line, after the name of what is compared and before the value.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "greater than"},
+        "de": {"text": "größer als"}
+      }
+    },
+    {
       "id": "rules.group",
       "description": "Name of the number of a rule's group.",
       "parameters": {},
@@ -3642,6 +3972,86 @@
       "translations": {
         "en": {"text": "Group"},
         "de": {"text": "Gruppe"}
+      }
+    },
+    {
+      "id": "rules.hard_end_reached",
+      "description": "What a rule compares with: a change of the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Hard end reached"},
+        "de": {"text": "Festes Ende erreicht"}
+      }
+    },
+    {
+      "id": "rules.if",
+      "description": "Between an event and its own conditions.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "If"},
+        "de": {"text": "Falls"}
+      }
+    },
+    {
+      "id": "rules.less",
+      "description": "Comparison inside a line, after the name of what is compared and before the value.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "less than"},
+        "de": {"text": "kleiner als"}
+      }
+    },
+    {
+      "id": "rules.main_expired",
+      "description": "What a rule compares with: a change of the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Main expired"},
+        "de": {"text": "Hauptzeit abgelaufen"}
+      }
+    },
+    {
+      "id": "rules.main_remaining_ms",
+      "description": "Name of what a rule compares: what is left of the main time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Main time left"},
+        "de": {"text": "Restzeit"}
+      }
+    },
+    {
+      "id": "rules.manual_adjustment",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Manual adjustment"},
+        "de": {"text": "Manuelle Korrektur"}
+      }
+    },
+    {
+      "id": "rules.milestone_completion",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Milestone reached"},
+        "de": {"text": "Meilenstein erreicht"}
+      }
+    },
+    {
+      "id": "rules.milestone_ref",
+      "description": "Name of what a rule compares: the milestone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Milestone"},
+        "de": {"text": "Meilenstein"}
       }
     },
     {
@@ -3655,6 +4065,36 @@
       }
     },
     {
+      "id": "rules.modifier_activation",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Modifier started"},
+        "de": {"text": "Modifikator aktiviert"}
+      }
+    },
+    {
+      "id": "rules.modifier_expiry",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Modifier expired"},
+        "de": {"text": "Modifikator abgelaufen"}
+      }
+    },
+    {
+      "id": "rules.modifier_ref",
+      "description": "Name of what a rule compares: the modifier.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Modifier"},
+        "de": {"text": "Modifikator"}
+      }
+    },
+    {
       "id": "rules.ms",
       "description": "Unit after a duration that is shown exactly as in the server file.",
       "parameters": {},
@@ -3665,6 +4105,16 @@
       }
     },
     {
+      "id": "rules.named_event",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Named event"},
+        "de": {"text": "Benanntes Ereignis"}
+      }
+    },
+    {
       "id": "rules.next",
       "description": "Button: shows the next five rules.",
       "parameters": {},
@@ -3672,6 +4122,46 @@
       "translations": {
         "en": {"text": "Next rules"},
         "de": {"text": "Weitere Regeln"}
+      }
+    },
+    {
+      "id": "rules.no_text",
+      "description": "In place of a text that a rule compares with and that is empty.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Empty text"},
+        "de": {"text": "Leerer Text"}
+      }
+    },
+    {
+      "id": "rules.not",
+      "description": "Above a condition that must not hold.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not"},
+        "de": {"text": "Nicht"}
+      }
+    },
+    {
+      "id": "rules.not_applicable",
+      "description": "What a rule compares with: payment status.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not applicable"},
+        "de": {"text": "Nicht zutreffend"}
+      }
+    },
+    {
+      "id": "rules.not_equal",
+      "description": "Comparison inside a line, after the name of what is compared and before the value.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "not equal to"},
+        "de": {"text": "ungleich"}
       }
     },
     {
@@ -3695,6 +4185,16 @@
       }
     },
     {
+      "id": "rules.or",
+      "description": "Between two events, of which one is enough.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Or"},
+        "de": {"text": "Oder"}
+      }
+    },
+    {
       "id": "rules.order",
       "description": "Below the group of a rule.",
       "parameters": {},
@@ -3702,6 +4202,46 @@
       "translations": {
         "en": {"text": "Only one eligible rule per group can run. Higher priority wins, then list order."},
         "de": {"text": "Je Gruppe kann nur eine zulässige Regel gelten. Die höhere Priorität entscheidet, dann die Reihenfolge."}
+      }
+    },
+    {
+      "id": "rules.payment_confirmed",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Payment confirmed"},
+        "de": {"text": "Zahlung bestätigt"}
+      }
+    },
+    {
+      "id": "rules.payment_evidence",
+      "description": "Name of what a rule compares: whether a payment is confirmed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Payment status"},
+        "de": {"text": "Zahlungsstatus"}
+      }
+    },
+    {
+      "id": "rules.payment_kind",
+      "description": "Name of what a rule compares: the type of a payment.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Payment type"},
+        "de": {"text": "Zahlungsart"}
+      }
+    },
+    {
+      "id": "rules.payment_received",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Payment received"},
+        "de": {"text": "Zahlung eingegangen"}
       }
     },
     {
@@ -3735,6 +4275,166 @@
       }
     },
     {
+      "id": "rules.provider",
+      "description": "Name of what a rule compares: the service an event came from.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Provider"},
+        "de": {"text": "Anbieter"}
+      }
+    },
+    {
+      "id": "rules.refund",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Refund"},
+        "de": {"text": "Erstattung"}
+      }
+    },
+    {
+      "id": "rules.schedule",
+      "description": "Kind of event that a rule waits for, and the name of the schedule that it compares.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Schedule"},
+        "de": {"text": "Zeitplan"}
+      }
+    },
+    {
+      "id": "rules.source_account",
+      "description": "Name of what a rule compares: the account at the service that an event came from.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Source account"},
+        "de": {"text": "Quellkonto"}
+      }
+    },
+    {
+      "id": "rules.source_amount",
+      "description": "Name of what a rule compares: the amount of a payment in its own currency.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Original amount"},
+        "de": {"text": "Ursprungsbetrag"}
+      }
+    },
+    {
+      "id": "rules.source_utc_ms",
+      "description": "Name of what a rule compares: when an event happened, followed by date and time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Source time"},
+        "de": {"text": "Quellzeit"}
+      }
+    },
+    {
+      "id": "rules.source_utc_ms_number",
+      "description": "Name of what a rule compares: when an event happened, followed by milliseconds since 1970 that are no date.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Source time (UTC ms)"},
+        "de": {"text": "Quellzeit (UTC ms)"}
+      }
+    },
+    {
+      "id": "rules.subscription_classification",
+      "description": "Name of what a rule compares: the type of a subscription.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Subscription type"},
+        "de": {"text": "Aboart"}
+      }
+    },
+    {
+      "id": "rules.subscription_tier",
+      "description": "Name of what a rule compares: the tier of a subscription.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Subscription tier"},
+        "de": {"text": "Abostufe"}
+      }
+    },
+    {
+      "id": "rules.subscription_valuation",
+      "description": "Name of what a rule compares: what a subscription is worth.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Subscription value"},
+        "de": {"text": "Abowert"}
+      }
+    },
+    {
+      "id": "rules.support_aggregate_change",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Support total changed"},
+        "de": {"text": "Gesamtsumme geändert"}
+      }
+    },
+    {
+      "id": "rules.text",
+      "description": "Quotation marks around a text exactly as it is in the settings.",
+      "parameters": {"text": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "“{text}”"},
+        "de": {"text": "„{text}“"}
+      }
+    },
+    {
+      "id": "rules.timer_expiry",
+      "description": "Kind of event that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer expired"},
+        "de": {"text": "Timer abgelaufen"}
+      }
+    },
+    {
+      "id": "rules.timer_lifecycle",
+      "description": "Name of what a rule compares: whether the timer is ready, active or finished.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer status"},
+        "de": {"text": "Timerstatus"}
+      }
+    },
+    {
+      "id": "rules.timer_transition",
+      "description": "Name of what a rule compares: what just happened to the timer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Timer change"},
+        "de": {"text": "Timerwechsel"}
+      }
+    },
+    {
+      "id": "rules.unconfirmed",
+      "description": "What a rule compares with: payment status.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unconfirmed"},
+        "de": {"text": "Unbestätigt"}
+      }
+    },
+    {
       "id": "rules.unknown",
       "description": "A rule of the server uses something that this version of the app does not know.",
       "parameters": {},
@@ -3742,6 +4442,16 @@
       "translations": {
         "en": {"text": "This app cannot display these rules."},
         "de": {"text": "Diese App kann diese Regeln nicht anzeigen."}
+      }
+    },
+    {
+      "id": "rules.when",
+      "description": "Heading above the events and conditions that a rule waits for.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "When"},
+        "de": {"text": "Wann"}
       }
     },
     {

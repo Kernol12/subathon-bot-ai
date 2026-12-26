@@ -1807,35 +1807,280 @@
       <extracomment>Heading above what the selected rule adds or takes away.</extracomment>
       <translation>What this rule changes</translation>
     </message>
+    <message id="rules.actor_display_name">
+      <source>Display name</source>
+      <extracomment>Name of what a rule compares: the display name of a person.</extracomment>
+      <translation>Display name</translation>
+    </message>
+    <message id="rules.actor_equal">
+      <source>Equal to</source>
+      <extracomment>Comparison at the start of a line, before a person in brackets.</extracomment>
+      <translation>Equal to</translation>
+    </message>
+    <message id="rules.actor_id">
+      <source>Person ID</source>
+      <extracomment>Name of the identifier that a service gives a person.</extracomment>
+      <translation>Person ID</translation>
+    </message>
+    <message id="rules.actor_not_equal">
+      <source>Not equal to</source>
+      <extracomment>Comparison at the start of a line, before a person in brackets.</extracomment>
+      <translation>Not equal to</translation>
+    </message>
+    <message id="rules.adjustment_ms">
+      <source>Adjustment</source>
+      <extracomment>Name of what a rule compares: the time of a manual adjustment.</extracomment>
+      <translation>Adjustment</translation>
+    </message>
+    <message id="rules.aggregate_amount">
+      <source>Total amount</source>
+      <extracomment>Name of what a rule compares: a support total.</extracomment>
+      <translation>Total amount</translation>
+    </message>
+    <message id="rules.all">
+      <source>All</source>
+      <extracomment>Above conditions that must all hold.</extracomment>
+      <translation>All</translation>
+    </message>
+    <message id="rules.any">
+      <source>At least one</source>
+      <extracomment>Above conditions of which one is enough.</extracomment>
+      <translation>At least one</translation>
+    </message>
+    <message id="rules.arrival_utc_ms">
+      <source>Arrival time</source>
+      <extracomment>Name of what a rule compares: when an event arrived, followed by date and time.</extracomment>
+      <translation>Arrival time</translation>
+    </message>
+    <message id="rules.arrival_utc_ms_number">
+      <source>Arrival time (UTC ms)</source>
+      <extracomment>Name of what a rule compares: when an event arrived, followed by milliseconds since 1970 that are no date.</extracomment>
+      <translation>Arrival time (UTC ms)</translation>
+    </message>
+    <message id="rules.at_least">
+      <source>at least</source>
+      <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
+      <translation>at least</translation>
+    </message>
+    <message id="rules.at_most">
+      <source>at most</source>
+      <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
+      <translation>at most</translation>
+    </message>
+    <message id="rules.chat_broadcaster">
+      <source>Broadcaster</source>
+      <extracomment>Name of what a rule compares: whether a chatter owns the channel.</extracomment>
+      <translation>Broadcaster</translation>
+    </message>
+    <message id="rules.chat_command">
+      <source>Chat command</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Chat command</translation>
+    </message>
+    <message id="rules.chat_moderator">
+      <source>Moderator</source>
+      <extracomment>Name of what a rule compares: whether a chatter is a moderator.</extracomment>
+      <translation>Moderator</translation>
+    </message>
+    <message id="rules.chat_subscriber">
+      <source>Subscriber</source>
+      <extracomment>Name of what a rule compares: whether a chatter is a subscriber.</extracomment>
+      <translation>Subscriber</translation>
+    </message>
+    <message id="rules.chat_unsubscribed">
+      <source>Unsubscribed</source>
+      <extracomment>Name of what a rule compares: whether a chatter is known to have no subscription.</extracomment>
+      <translation>Unsubscribed</translation>
+    </message>
+    <message id="rules.chat_vip">
+      <source>VIP</source>
+      <extracomment>Name of what a rule compares: whether a chatter is a VIP.</extracomment>
+      <translation>VIP</translation>
+    </message>
+    <message id="rules.cheer">
+      <source>Cheer</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Cheer</translation>
+    </message>
+    <message id="rules.command_ref">
+      <source>Command</source>
+      <extracomment>Name of what a rule compares: the chat command.</extracomment>
+      <translation>Command</translation>
+    </message>
+    <message id="rules.common">
+      <source>Required for every event</source>
+      <extracomment>Above the conditions that must hold whatever the event is.</extracomment>
+      <translation>Required for every event</translation>
+    </message>
+    <message id="rules.confirmation_required">
+      <source>Confirmation required</source>
+      <extracomment>What a rule compares with: a change of the timer.</extracomment>
+      <translation>Confirmation required</translation>
+    </message>
+    <message id="rules.confirmed">
+      <source>Confirmed</source>
+      <extracomment>What a rule compares with: payment status.</extracomment>
+      <translation>Confirmed</translation>
+    </message>
+    <message id="rules.countdown_phase">
+      <source>Phase</source>
+      <extracomment>Name of what a rule compares: main time or grace period.</extracomment>
+      <translation>Phase</translation>
+    </message>
     <message id="rules.empty">
       <source>No rules are in use.</source>
       <extracomment>The page of the rules when the server has none.</extracomment>
       <translation>No rules are in use.</translation>
+    </message>
+    <message id="rules.equal">
+      <source>equal to</source>
+      <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
+      <translation>equal to</translation>
+    </message>
+    <message id="rules.event_name">
+      <source>Event name</source>
+      <extracomment>Name of what a rule compares: the name of a named event.</extracomment>
+      <translation>Event name</translation>
+    </message>
+    <message id="rules.events">
+      <source>And at least one of these events</source>
+      <extracomment>Below those conditions and above the events, of which one is enough.</extracomment>
+      <translation>And at least one of these events</translation>
     </message>
     <message id="rules.excludes">
       <source>Excludes</source>
       <extracomment>Heading above the rules that the selected rule excludes.</extracomment>
       <translation>Excludes</translation>
     </message>
+    <message id="rules.gift_bundle">
+      <source>Gift bundle</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Gift bundle</translation>
+    </message>
+    <message id="rules.gift_count">
+      <source>Gifts</source>
+      <extracomment>Name of what a rule compares: the number of gifted subscriptions.</extracomment>
+      <translation>Gifts</translation>
+    </message>
+    <message id="rules.grace_expired">
+      <source>Grace expired</source>
+      <extracomment>What a rule compares with: a change of the timer.</extracomment>
+      <translation>Grace expired</translation>
+    </message>
+    <message id="rules.grace_remaining_ms">
+      <source>Grace left</source>
+      <extracomment>Name of what a rule compares: what is left of the grace period.</extracomment>
+      <translation>Grace left</translation>
+    </message>
+    <message id="rules.grace_started">
+      <source>Grace started</source>
+      <extracomment>What a rule compares with: a change of the timer.</extracomment>
+      <translation>Grace started</translation>
+    </message>
+    <message id="rules.greater">
+      <source>greater than</source>
+      <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
+      <translation>greater than</translation>
+    </message>
     <message id="rules.group">
       <source>Group</source>
       <extracomment>Name of the number of a rule&apos;s group.</extracomment>
       <translation>Group</translation>
+    </message>
+    <message id="rules.hard_end_reached">
+      <source>Hard end reached</source>
+      <extracomment>What a rule compares with: a change of the timer.</extracomment>
+      <translation>Hard end reached</translation>
+    </message>
+    <message id="rules.if">
+      <source>If</source>
+      <extracomment>Between an event and its own conditions.</extracomment>
+      <translation>If</translation>
+    </message>
+    <message id="rules.less">
+      <source>less than</source>
+      <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
+      <translation>less than</translation>
+    </message>
+    <message id="rules.main_expired">
+      <source>Main expired</source>
+      <extracomment>What a rule compares with: a change of the timer.</extracomment>
+      <translation>Main expired</translation>
+    </message>
+    <message id="rules.main_remaining_ms">
+      <source>Main time left</source>
+      <extracomment>Name of what a rule compares: what is left of the main time.</extracomment>
+      <translation>Main time left</translation>
+    </message>
+    <message id="rules.manual_adjustment">
+      <source>Manual adjustment</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Manual adjustment</translation>
+    </message>
+    <message id="rules.milestone_completion">
+      <source>Milestone reached</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Milestone reached</translation>
+    </message>
+    <message id="rules.milestone_ref">
+      <source>Milestone</source>
+      <extracomment>Name of what a rule compares: the milestone.</extracomment>
+      <translation>Milestone</translation>
     </message>
     <message id="rules.millionths">
       <source>millionths of a point</source>
       <extracomment>Unit after an amount of points that is shown exactly as in the server file.</extracomment>
       <translation>millionths of a point</translation>
     </message>
+    <message id="rules.modifier_activation">
+      <source>Modifier started</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Modifier started</translation>
+    </message>
+    <message id="rules.modifier_expiry">
+      <source>Modifier expired</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Modifier expired</translation>
+    </message>
+    <message id="rules.modifier_ref">
+      <source>Modifier</source>
+      <extracomment>Name of what a rule compares: the modifier.</extracomment>
+      <translation>Modifier</translation>
+    </message>
     <message id="rules.ms">
       <source>ms</source>
       <extracomment>Unit after a duration that is shown exactly as in the server file.</extracomment>
       <translation>ms</translation>
     </message>
+    <message id="rules.named_event">
+      <source>Named event</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Named event</translation>
+    </message>
     <message id="rules.next">
       <source>Next rules</source>
       <extracomment>Button: shows the next five rules.</extracomment>
       <translation>Next rules</translation>
+    </message>
+    <message id="rules.no_text">
+      <source>Empty text</source>
+      <extracomment>In place of a text that a rule compares with and that is empty.</extracomment>
+      <translation>Empty text</translation>
+    </message>
+    <message id="rules.not">
+      <source>Not</source>
+      <extracomment>Above a condition that must not hold.</extracomment>
+      <translation>Not</translation>
+    </message>
+    <message id="rules.not_applicable">
+      <source>Not applicable</source>
+      <extracomment>What a rule compares with: payment status.</extracomment>
+      <translation>Not applicable</translation>
+    </message>
+    <message id="rules.not_equal">
+      <source>not equal to</source>
+      <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
+      <translation>not equal to</translation>
     </message>
     <message id="rules.off">
       <source>Off</source>
@@ -1847,10 +2092,35 @@
       <extracomment>State of a rule.</extracomment>
       <translation>On</translation>
     </message>
+    <message id="rules.or">
+      <source>Or</source>
+      <extracomment>Between two events, of which one is enough.</extracomment>
+      <translation>Or</translation>
+    </message>
     <message id="rules.order">
       <source>Only one eligible rule per group can run. Higher priority wins, then list order.</source>
       <extracomment>Below the group of a rule.</extracomment>
       <translation>Only one eligible rule per group can run. Higher priority wins, then list order.</translation>
+    </message>
+    <message id="rules.payment_confirmed">
+      <source>Payment confirmed</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Payment confirmed</translation>
+    </message>
+    <message id="rules.payment_evidence">
+      <source>Payment status</source>
+      <extracomment>Name of what a rule compares: whether a payment is confirmed.</extracomment>
+      <translation>Payment status</translation>
+    </message>
+    <message id="rules.payment_kind">
+      <source>Payment type</source>
+      <extracomment>Name of what a rule compares: the type of a payment.</extracomment>
+      <translation>Payment type</translation>
+    </message>
+    <message id="rules.payment_received">
+      <source>Payment received</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Payment received</translation>
     </message>
     <message id="rules.points">
       <source>Points</source>
@@ -1867,10 +2137,95 @@
       <extracomment>Name of a rule&apos;s priority.</extracomment>
       <translation>Priority</translation>
     </message>
+    <message id="rules.provider">
+      <source>Provider</source>
+      <extracomment>Name of what a rule compares: the service an event came from.</extracomment>
+      <translation>Provider</translation>
+    </message>
+    <message id="rules.refund">
+      <source>Refund</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Refund</translation>
+    </message>
+    <message id="rules.schedule">
+      <source>Schedule</source>
+      <extracomment>Kind of event that a rule waits for, and the name of the schedule that it compares.</extracomment>
+      <translation>Schedule</translation>
+    </message>
+    <message id="rules.source_account">
+      <source>Source account</source>
+      <extracomment>Name of what a rule compares: the account at the service that an event came from.</extracomment>
+      <translation>Source account</translation>
+    </message>
+    <message id="rules.source_amount">
+      <source>Original amount</source>
+      <extracomment>Name of what a rule compares: the amount of a payment in its own currency.</extracomment>
+      <translation>Original amount</translation>
+    </message>
+    <message id="rules.source_utc_ms">
+      <source>Source time</source>
+      <extracomment>Name of what a rule compares: when an event happened, followed by date and time.</extracomment>
+      <translation>Source time</translation>
+    </message>
+    <message id="rules.source_utc_ms_number">
+      <source>Source time (UTC ms)</source>
+      <extracomment>Name of what a rule compares: when an event happened, followed by milliseconds since 1970 that are no date.</extracomment>
+      <translation>Source time (UTC ms)</translation>
+    </message>
+    <message id="rules.subscription_classification">
+      <source>Subscription type</source>
+      <extracomment>Name of what a rule compares: the type of a subscription.</extracomment>
+      <translation>Subscription type</translation>
+    </message>
+    <message id="rules.subscription_tier">
+      <source>Subscription tier</source>
+      <extracomment>Name of what a rule compares: the tier of a subscription.</extracomment>
+      <translation>Subscription tier</translation>
+    </message>
+    <message id="rules.subscription_valuation">
+      <source>Subscription value</source>
+      <extracomment>Name of what a rule compares: what a subscription is worth.</extracomment>
+      <translation>Subscription value</translation>
+    </message>
+    <message id="rules.support_aggregate_change">
+      <source>Support total changed</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Support total changed</translation>
+    </message>
+    <message id="rules.text">
+      <source>“{text}”</source>
+      <extracomment>Quotation marks around a text exactly as it is in the settings.</extracomment>
+      <translation>“{text}”</translation>
+    </message>
+    <message id="rules.timer_expiry">
+      <source>Timer expired</source>
+      <extracomment>Kind of event that a rule waits for.</extracomment>
+      <translation>Timer expired</translation>
+    </message>
+    <message id="rules.timer_lifecycle">
+      <source>Timer status</source>
+      <extracomment>Name of what a rule compares: whether the timer is ready, active or finished.</extracomment>
+      <translation>Timer status</translation>
+    </message>
+    <message id="rules.timer_transition">
+      <source>Timer change</source>
+      <extracomment>Name of what a rule compares: what just happened to the timer.</extracomment>
+      <translation>Timer change</translation>
+    </message>
+    <message id="rules.unconfirmed">
+      <source>Unconfirmed</source>
+      <extracomment>What a rule compares with: payment status.</extracomment>
+      <translation>Unconfirmed</translation>
+    </message>
     <message id="rules.unknown">
       <source>This app cannot display these rules.</source>
       <extracomment>A rule of the server uses something that this version of the app does not know.</extracomment>
       <translation>This app cannot display these rules.</translation>
+    </message>
+    <message id="rules.when">
+      <source>When</source>
+      <extracomment>Heading above the events and conditions that a rule waits for.</extracomment>
+      <translation>When</translation>
     </message>
     <message id="scene.modifier.active.false">
       <source>Modifier inactive</source>

@@ -52,6 +52,128 @@ inline HttpReply rulesPair(const QString &first = "20", const QString &second = 
     return rulesOf("7061", {alpha, beta});
 }
 
+// #1785: a condition is a list of nodes; `group` puts one in front that joins all others.
+inline QJsonObject leaf(const QString &tag, const QString &field, const QString &op,
+                        const QJsonValue &value) {
+    return {{tag, QJsonObject{{"field", field}, {"op", op}, {"value", value}}}};
+}
+inline QJsonObject money(const QString &field, const QString &op, const QString &amount,
+                         const QString &currency) {
+    return {
+        {"money",
+         QJsonObject{{"field", field}, {"op", op}, {"amount", amount}, {"currency", currency}}}};
+}
+inline QJsonObject person(const QString &op, const QString &id) {
+    return {
+        {"actor",
+         QJsonObject{{"provider", "p"}, {"source_account", "a"}, {"actor_id", id}, {"op", op}}}};
+}
+inline QJsonObject state(const QString &tag, const QString &value) {
+    return {{tag, QJsonObject{{"value", value}, {"op", "equal"}}}};
+}
+inline QJsonArray group(const QString &tag, QJsonArray leaves) {
+    QJsonArray children;
+    for (int i = 1; i <= leaves.size(); ++i)
+        children << QString::number(i);
+    leaves.prepend(QJsonObject{{tag, children}});
+    return leaves;
+}
+inline QJsonObject trigger(const QString &kind, const QJsonArray &condition = {}) {
+    return {{"kind", kind}, {"condition", condition}};
+}
+inline QJsonObject ruleWhen(const QString &ref, const QString &name, const QJsonArray &common,
+                            const QJsonArray &triggers) {
+    auto rule = ruleLike(ref, name);
+    rule["common_condition"] = common;
+    rule["triggers"] = triggers;
+    return rule;
+}
+// Every kind of event, in the order of the contract.
+inline QJsonArray allKinds() {
+    QJsonArray triggers;
+    for (const char *kind :
+         {"subscription", "gift_bundle", "cheer", "payment_received", "payment_confirmed", "refund",
+          "support_aggregate_change", "chat_command", "manual_adjustment", "schedule",
+          "timer_expiry", "milestone_completion", "modifier_activation", "modifier_expiry",
+          "named_event"})
+        triggers << trigger(kind);
+    return triggers;
+}
+// Spaces at both ends, markup, a line break and a combining mark.
+inline QString ownText() { return QString(" <b>&</b>\ne") + QChar(0x301) + ' '; }
+// `links` times "not", then one comparison.
+inline QJsonArray notChain(int links, const QJsonObject &last) {
+    QJsonArray nodes;
+    for (int i = 1; i <= links; ++i)
+        nodes << QJsonObject{{"not", QString::number(i)}};
+    nodes << last;
+    return nodes;
+}
+// Groups in groups, with children that are not in the order of the list.
+inline QJsonArray nestedTree() {
+    return {QJsonObject{{"all", QJsonArray{"2", "1"}}},
+            leaf("flag", "paused", "equal", false),
+            QJsonObject{{"any", QJsonArray{"4", "3"}}},
+            leaf("text", "provider", "equal", ""),
+            QJsonObject{{"not", "5"}},
+            person("not_equal", "u")};
+}
+inline QJsonObject mostGifts() {
+    return trigger("gift_bundle", {leaf("count", "gift_count", "at_most", "18446744073709551615")});
+}
+// Moments at the ends of 64 bits and one on the calendar, times and points.
+inline QJsonObject ruleOfNumbers(const QString &ref, const QString &name,
+                                 const QString &score = "1200000") {
+    const auto number = [](const char *field, const char *op, const QString &value) {
+        return leaf("integer", field, op, value);
+    };
+    return ruleWhen(ref, name,
+                    group("all", {number("source_utc_ms", "equal", "-9223372036854775808"),
+                                  number("arrival_utc_ms", "equal", "9223372036854775807"),
+                                  number("source_utc_ms", "equal", "86400123"),
+                                  number("main_remaining_ms", "greater", "60001"),
+                                  number("grace_remaining_ms", "less", "0"),
+                                  number("score_micro_points", "at_least", score)}),
+                    {trigger("manual_adjustment", {number("adjustment_ms", "equal", "-60000")})});
+}
+// #1785: the answers of the rows BV1 to BV6 of the page.
+inline std::optional<HttpReply> conditionsReply(const QString &name) {
+    const auto alpha = ruleLike("61", "Alpha");
+    const auto bits = [](const char *op, const char *value) {
+        return trigger("cheer", {leaf("count", "bits", op, value)});
+    };
+    if (name == u"kind" || name == u"cycle") { // the second rule cannot be read
+        auto beta = ruleLike("62", "Beta");
+        beta["enabled"] = false;
+        if (name == u"kind")
+            beta["triggers"] = QJsonArray{trigger("future")};
+        else
+            beta["common_condition"] =
+                QJsonArray{QJsonObject{{"not", "1"}}, QJsonObject{{"not", "1"}}};
+        return rulesOf("7061", {alpha, beta});
+    }
+    if (name == u"Or")
+        return rulesOf(
+            "6f72", {ruleWhen("61", "Alpha", {leaf("flag", "paused", "equal", false)},
+                              {bits("at_least", "100"), bits("less", "5"), trigger("schedule")})});
+    if (name == u"Nested") {
+        const auto paid =
+            trigger("payment_received", {money("source_amount", "less", "-0.40", "EUR")});
+        return rulesOf("6e65", {ruleWhen("61", "Alpha", nestedTree(), {mostGifts(), paid})});
+    }
+    if (name == u"Deep") {
+        const auto text = ownText() + QString(96, 'x');
+        const auto last = leaf("text", "actor_display_name", "equal", text);
+        return rulesOf("6465", {ruleWhen("61", "Alpha", notChain(15, last), allKinds())});
+    }
+    if (name != u"Tall" && name != u"Moved")
+        return {};
+    auto beta = ruleOfNumbers("62", "Beta", name == u"Tall" ? "1200000" : "2300000");
+    beta["description"] = QString("Viele Geschenke ").repeated(80);
+    return name == u"Tall" ? rulesOf("7461", {alpha, beta})
+                           : rulesOf("6d6f", {alpha, ruleLike("63", "Gamma"), beta});
+}
+
 // "G" is the contract's example, "E0" has no rules and "Many" has six; "Long" is Many with a number
 // in the first name and a long last description. "future" has an unknown unit and "unusable"
 // nothing. Otherwise a status.
@@ -64,6 +186,8 @@ inline HttpReply rulesReply(const QString &name) {
         return name == u"E0" ? rulesOf("6530", {}) : reply(200, "{}");
     if (name == u"Pair")
         return rulesPair();
+    if (const auto conditions = conditionsReply(name))
+        return *conditions;
     if (name != u"Many" && name != u"Long")
         qFatal("unknown rules");
     const bool longest = name == u"Long";

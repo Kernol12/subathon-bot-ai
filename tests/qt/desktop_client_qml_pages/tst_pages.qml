@@ -1465,12 +1465,14 @@ TestCase {
              priority: "Priority", group: "Group", excludes: "Excludes", actions: "What this rule changes",
              order: "Only one eligible rule per group can run. Higher priority wins, then list order.",
              minute: "Time: +0:01:00", both: "Time: -0.40 ms\nPoints: 1.20e+03 millionths of a point",
-             empty: "No rules are in use.", future: "This app cannot display these rules."},
+             empty: "No rules are in use.", future: "This app cannot display these rules.",
+             when: ["When", "Subscription", "If", "Subscription tier equal to “1000”", "Or", "Cheer", "If", "Bits at least 100"]},
         de: {title: "Regeln", on: "Ein", off: "Aus", none: "Keine", previous: "Vorherige Regeln", next: "Weitere Regeln",
              priority: "Priorität", group: "Gruppe", excludes: "Schließt aus", actions: "Was diese Regel ändert",
              order: "Je Gruppe kann nur eine zulässige Regel gelten. Die höhere Priorität entscheidet, dann die Reihenfolge.",
              minute: "Zeit: +0:01:00", both: "Zeit: -0.40 ms\nPunkte: 1.20e+03 Millionstel eines Punkts",
-             empty: "Es sind keine Regeln eingerichtet.", future: "Diese App kann diese Regeln nicht anzeigen."}})
+             empty: "Es sind keine Regeln eingerichtet.", future: "Diese App kann diese Regeln nicht anzeigen.",
+             when: ["Wann", "Abonnement", "Falls", "Abostufe gleich „1000“", "Oder", "Cheer", "Falls", "Bits mindestens 100"]}})
     function rulesTexts(picture) {
         verify(!picture || orbit.capture("rules-" + picture), "picture")
         return texts(item("rulesPanel"))
@@ -1481,14 +1483,14 @@ TestCase {
         return [].concat(...titles.slice(first, first + 5).map((title, i) => [title, off.includes(first + i + 1) ? words.off : words.on]))
             .concat(first ? words.previous : [], first + 5 < names.length ? words.next : [], titles[number - 1], about)
     }
-    function plainOf(words, description) {
-        return [description, words.on, words.priority, "0", words.group, words.none, words.excludes, words.none, words.actions, words.minute]
+    function plainOf(words, description, when = words.when) {
+        return [description, words.on, words.priority, "0", words.group, words.none, words.excludes, words.none, ...when, words.actions, words.minute]
     }
     function exampleOf(words) { return rulesOf(words, ["Subscription or cheer"], 1, plainOf(words, "One minute per qualifying event")) }
     function pairOf(words, number) {
         const group = [words.priority, "20", words.group, "1", words.order, words.excludes]
-        return rulesOf(words, ["Alpha", "Beta"], number, number === 1 ? ["<b>A</b>\ne\u0301", words.on, ...group, "2. Beta", words.actions, words.both]
-                                                                      : [words.off, ...group, words.none, words.actions, words.none], [2])
+        return rulesOf(words, ["Alpha", "Beta"], number, number === 1 ? ["<b>A</b>\ne\u0301", words.on, ...group, "2. Beta", ...words.when, words.actions, words.both]
+                                                                      : [words.off, ...group, words.none, ...words.when, words.actions, words.none], [2])
     }
     // Opens the page with this answer to every read.
     function enterRules(answer, options = {}) {
@@ -1514,6 +1516,7 @@ TestCase {
 
     function test_RulesV1_open() {
         enter({capabilities: withRules, timer: "ready", setup: 0})
+        shown("timerPanel")
         const entry = shown("menuRules"), en = timeWords.en
         verify(upper(item("menuTimeSettings")) < upper(entry) && upper(entry) < upper(item("menuServer")), "its place")
         compare(orbit.rulesReads(), 0, "no read before the entry")
@@ -1528,6 +1531,7 @@ TestCase {
         settle()
         compare(rulesTexts(), [en.loading])
         answerRules("G")
+        verify(rulesTexts().includes("What this rule changes"), "the heading of the changes")
         const both = (picture, expected) => {
             for (const language of ["de", "en"]) {
                 choose(language)
@@ -1641,7 +1645,7 @@ TestCase {
         const flick = view(), panel = item("rulesPanel")
         const foot = rulesStops.slice(0, 7).concat("menuTime", "menuTimeState", "signOut", "signOutMessage", "appearanceSystem", "languageChoice").map(shown)
         verify(foot.every((part, i) => orbit.inView(part) && (!i || upper(part) >= upper(foot[i - 1]) + foot[i - 1].height)), "one below the other")
-        compare([foot[7], foot[8], foot[10]].map(orbit.look), ["", "", ""])
+        compare([foot[7], foot[8], foot[10]].map(part => orbit.look(part)), ["", "", ""])
         // Everything said is legible and drawn whole somewhere on the way down.
         const check = (part, expected, buttons) => {
             let drawn = []
@@ -1659,8 +1663,8 @@ TestCase {
         }
         check("first", rulesOf(words, names, 1, plainOf(words, "One minute per qualifying event")), ["rule1", "rule2", "rule3", "rule4", "rule5", "rulesNext"])
         const [one, two] = ["rule1", "rule2"].map(shown), plain = orbit.framePixels(one, ink)
-        compare([one, two].map(orbit.nameOf), ["1. 50 gifts, " + words.on, "2. B, " + words.on])
-        compare([one, two].map(orbit.roleOf).concat([one, two].map(orbit.checkedOf)), [Accessible.RadioButton, Accessible.RadioButton, true, false])
+        compare([one, two].map(part => orbit.nameOf(part)), ["1. 50 gifts, " + words.on, "2. B, " + words.on])
+        compare([one, two].map(part => orbit.roleOf(part)).concat([one, two].map(part => orbit.checkedOf(part))), [Accessible.RadioButton, Accessible.RadioButton, true, false])
         tabTo("rule1")
         settle()
         verify(orbit.framePixels(one, ink) > plain, "focus mark")
@@ -1668,5 +1672,131 @@ TestCase {
         compare(win.activeFocusItem.objectName, "languageChoice")
         press("rulesNext")
         check("last", rulesOf(words, names, 6, plainOf(words, "Viele Geschenke ".repeat(40))), ["rule6", "rulesPrevious"])
+    }
+
+    // #1785: when the selected rule applies. Rows BV1 and BV3-BV6 are the brief's table; BV2 is V1-V6 above.
+    readonly property string minuteAbout: "One minute per qualifying event"
+    // The whole page with the one rule Alpha, which applies as said in `when`.
+    function alphaOf(words, when) { return rulesOf(words, ["Alpha"], 1, plainOf(words, minuteAbout, when)) }
+
+    function test_RulesBV1_refused_data() {
+        return [{tag: "kind", en: ruleWords.en.future, de: ruleWords.de.future}, {tag: "cycle", en: timeWords.en.unusable, de: timeWords.de.unusable}]
+    }
+    function test_RulesBV1_refused(row) {
+        enterRules("G")
+        press("rule1")
+        holdRules()
+        orbit.rules(row.tag)
+        orbit.rules("hold")
+        settle()
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare(rulesTexts("refused-" + row.tag + "-" + language), [row[language]])
+        }
+        verify(hidden("rule1") && item("menuRules").activeFocus)
+        tryVerify(orbit.rulesPending, 3000)
+        answerRules("G")
+        compare(rulesTexts("recovered-" + row.tag), exampleOf(ruleWords.en))
+    }
+
+    function test_RulesBV3_or() {
+        enterRules("Or")
+        compare(rulesTexts("or-en"), alphaOf(ruleWords.en, ["When", "Required for every event", "Paused equal to No", "And at least one of these events",
+                                                            "Cheer", "If", "Bits at least 100", "Or", "Cheer", "If", "Bits less than 5", "Or", "Schedule"]))
+        choose("de")
+        compare(rulesTexts("or-de"), alphaOf(ruleWords.de, ["Wann", "Für jedes Ereignis erforderlich", "Pausiert gleich Nein", "Und mindestens eines dieser Ereignisse",
+                                                            "Cheer", "Falls", "Bits mindestens 100", "Oder", "Cheer", "Falls", "Bits kleiner als 5", "Oder", "Zeitplan"]))
+    }
+
+    function test_RulesBV4_nested() {
+        const when = {
+            en: ["When", "Required for every event", "1 All", "1.1 At least one", "1.1.1 Not", "1.1.1.1 Not equal to (Provider “p”, Source account “a”, Person ID “u”)",
+                 "1.1.2 Provider equal to Empty text", "1.2 Paused equal to No", "And at least one of these events", "Gift bundle", "If", "Gifts at most 18446744073709551615",
+                 "Or", "Payment received", "If", "Original amount less than -0.40 EUR"],
+            de: ["Wann", "Für jedes Ereignis erforderlich", "1 Alle", "1.1 Mindestens eine", "1.1.1 Nicht", "1.1.1.1 Ungleich (Anbieter „p“, Quellkonto „a“, Personenkennung „u“)",
+                 "1.1.2 Anbieter gleich Leerer Text", "1.2 Pausiert gleich Nein", "Und mindestens eines dieser Ereignisse", "Geschenkpaket", "Falls", "Geschenke höchstens 18446744073709551615",
+                 "Oder", "Zahlung eingegangen", "Falls", "Ursprungsbetrag kleiner als -0.40 EUR"]}
+        enterRules("Nested")
+        for (const language of ["en", "de"]) {
+            choose(language)
+            compare(rulesTexts("nested-" + language), alphaOf(ruleWords[language], when[language]))
+            const lines = labels(item("rulesPanel")).slice(-when.en.length - 2, -2)
+            compare(lines.map(line => orbit.nameOf(line)), when[language])
+            verify(lines.every(line => orbit.roleOf(line) === Accessible.StaticText), "read as text")
+        }
+    }
+
+    // Fifteen levels and every kind of event, in the smallest window.
+    function test_RulesBV5_deep() {
+        const own = " <b>&</b>\ne\u0301 " + "x".repeat(96), path = depth => Array(depth).fill("1").join(".")
+        const chain = not => Array.from({length: 15}, (_, i) => path(i + 1) + " " + not)
+        const joined = (or, names) => [].concat(...names.map((name, i) => i ? [or, name] : [name]))
+        const when = {
+            de: ["Wann", "Für jedes Ereignis erforderlich", ...chain("Nicht"), path(16) + " Anzeigename gleich „" + own + "“", "Und mindestens eines dieser Ereignisse",
+                 ...joined("Oder", ["Abonnement", "Geschenkpaket", "Cheer", "Zahlung eingegangen", "Zahlung bestätigt", "Erstattung", "Gesamtsumme geändert", "Chatbefehl",
+                                    "Manuelle Korrektur", "Zeitplan", "Timer abgelaufen", "Meilenstein erreicht", "Modifikator aktiviert", "Modifikator abgelaufen", "Benanntes Ereignis"])],
+            en: ["When", "Required for every event", ...chain("Not"), path(16) + " Display name equal to “" + own + "”", "And at least one of these events",
+                 ...joined("Or", ["Subscription", "Gift bundle", "Cheer", "Payment received", "Payment confirmed", "Refund", "Support total changed", "Chat command",
+                                  "Manual adjustment", "Schedule", "Timer expired", "Milestone reached", "Modifier started", "Modifier expired", "Named event"])]}
+        enterRules("Deep", {language: "de", darkTheme: true})
+        const flick = view()
+        for (const language of ["de", "en"]) {
+            const expected = alphaOf(ruleWords[language], when[language])
+            choose(language, language === "de")
+            compare(rulesTexts(), expected)
+            flick.contentY = 0 // from where the last walk ended
+            press("rule1")
+            compare(flick.contentY, 0)
+            keyClick(Qt.Key_PageDown)
+            verify(flick.contentY > 0, "Page Down")
+            keyClick(Qt.Key_PageUp)
+            compare(flick.contentY, 0)
+            let drawn = []
+            for (let y = 0; !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+                flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+                settle()
+                const seen = orbit.survey(win.contentItem)
+                compare([seen.problems, rulesTexts(["deep", language, y].join("-"))], ["", expected])
+                drawn = drawn.concat(seen.drawn)
+            }
+            compare(expected.filter(text => !drawn.includes(text)), [], "every text was drawn")
+            verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
+            compare(stops(), rulesStops.concat("rule1"))
+        }
+    }
+
+    // The reading place stays in another language, with an equal read and in a new list.
+    function test_RulesBV6_place() {
+        const numbers = {
+            en: ["When", "Required for every event", "1 All", "1.1 Source time (UTC ms) equal to -9223372036854775808", "1.2 Arrival time (UTC ms) equal to 9223372036854775807",
+                 "1.3 Source time equal to 1970-01-02 00:00:00.123 UTC", "1.4 Main time left greater than +0:01:00.001", "1.5 Grace left less than 0:00:00", "1.6 Score at least +1.2",
+                 "And at least one of these events", "Manual adjustment", "If", "Adjustment equal to -0:01:00"],
+            de: ["Wann", "Für jedes Ereignis erforderlich", "1 Alle", "1.1 Quellzeit (UTC ms) gleich -9223372036854775808", "1.2 Eingangszeit (UTC ms) gleich 9223372036854775807",
+                 "1.3 Quellzeit gleich 1970-01-02 00:00:00.123 UTC", "1.4 Restzeit größer als +0:01:00,001", "1.5 Restliche Nachfrist kleiner als 0:00:00", "1.6 Punktestand mindestens +1,2",
+                 "Und mindestens eines dieser Ereignisse", "Manuelle Korrektur", "Falls", "Korrektur gleich -0:01:00"]}
+        const said = (language, names, when) => rulesOf(ruleWords[language], names, names.length, plainOf(ruleWords[language], "Viele Geschenke ".repeat(80), when))
+        const moved = numbers.de.map(line => line.replace("+1,2", "+2,3"))
+        enterRules("Tall")
+        press("rule2")
+        const flick = view(), chosen = item("rule2"), found = []
+        flick.contentY = 120
+        settle()
+        verify(flick.contentHeight - flick.height > 120, "room below")
+        const note = picture => {
+            compare([flick.contentY, win.activeFocusItem === chosen], [120, true])
+            found.push(rulesTexts("place-" + picture))
+        }
+        note("en")
+        choose("de", true)
+        note("de")
+        holdRules()
+        answerRules("Tall")
+        note("equal")
+        holdRules()
+        answerRules("Moved")
+        verify(item("rule3").checked && flick.contentHeight - flick.height > 120)
+        note("moved")
+        const two = ["Alpha", "Beta"]
+        compare(found, [said("en", two, numbers.en), said("de", two, numbers.de), said("de", two, numbers.de), said("de", ["Alpha", "Gamma", "Beta"], moved)])
     }
 }

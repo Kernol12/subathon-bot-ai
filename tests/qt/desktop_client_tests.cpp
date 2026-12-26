@@ -204,6 +204,38 @@ const QString kRulesOpen = "in, 0, offered / 1, offered | time.loading";
 const QString kShownG = "offered | [Subscription or cheer]";
 const QString kShownPair = "offered | [Alpha] | Beta";
 
+// #1785: when the selected rule applies, line by line: what every event needs, then each event
+// after a "*" and what it needs. Text of the owner stands in brackets here, since the quotation
+// marks are the window's.
+QString whenOf(const RulesSetupModel &model) {
+    const auto rule = model.rules().value(model.selected()).toMap();
+    if (!rule.contains("common") || !rule.contains("triggers"))
+        return "no word about it";
+    const auto word = [](const QVariant &id) { return qtTrId(id.toByteArray().constData()); };
+    const auto lines = [&word](const QVariant &condition) {
+        QStringList said;
+        for (const auto &entry : condition.toList()) {
+            const auto line = entry.toMap();
+            QStringList words{line["path"].toString()};
+            for (const auto &part : line["parts"].toList()) {
+                const auto map = part.toMap();
+                words << (map.contains("id")     ? word(map["id"])
+                          : map.contains("text") ? '[' + map["text"].toString() + ']'
+                                                 : map["value"].toString());
+            }
+            words.removeAll("");
+            said << words.join(' ');
+        }
+        return said;
+    };
+    auto said = lines(rule["common"]);
+    for (const auto &entry : rule["triggers"].toList()) {
+        const auto trigger = entry.toMap();
+        said << "* " + word(trigger["nameId"]) << lines(trigger["condition"]);
+    }
+    return said.join(" | ");
+}
+
 // #1723 K8: while a request is out, a second sign-in is accepted; then the request gets a 401.
 void denyLate(TimerRig &r, SignOutPeer &peer, TimerTransport::Completion &out, QByteArray &bearer) {
     r.login.bindSignOut(peer);
@@ -2335,7 +2367,16 @@ class DesktopClientTests : public QObject {
               "D8 milliseconds -0.40 | Time -0.40 ms | Zeit -0.40 ms",
               "D8 milliseconds -0e0 | Time -0e0 ms | Zeit -0e0 ms",
               "D8 micro_points 1.20e+03 | Points 1.20e+03 millionths of a point | "
-              "Punkte 1.20e+03 Millionstel eines Punkts"})
+              "Punkte 1.20e+03 Millionstel eines Punkts",
+              // #1785 (R1784-2): the lowest number of 64 bits and the one below it.
+              "D6 milliseconds -9223372036854775808 | Time -2562047788015:12:55.808 | "
+              "Zeit -2562047788015:12:55,808",
+              "D6 milliseconds -9223372036854775809 | Time -9223372036854775809 ms | "
+              "Zeit -9223372036854775809 ms",
+              "D7 micro_points -9223372036854775808 | Points -9223372036854.775808 | "
+              "Punkte -9223372036854,775808",
+              "D7 micro_points -9223372036854775809 | Points -9223372036854775809 millionths of a "
+              "point | Punkte -9223372036854775809 Millionstel eines Punkts"})
             QTest::newRow(row) << QString(row);
     }
     void RulesD_amount() {
@@ -2442,6 +2483,7 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.at(), "offered | time.loading");
         r.model.detach();
         QCOMPARE(r.rulesLate.size(), 1);
+        QVERIFY(r.rulesValid); // #1785 (R1784-2): the third read too
         r.model.bind(other.connection, other.login, peer);
         r.model.enter();
         QCOMPARE(peer.rulesReads, 1);
@@ -2477,6 +2519,287 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.at(), "offered | time.loading");
         QCOMPARE(r.rulesReads, 3);
         QVERIFY(r.rulesValid);
+    }
+
+    // #1785: when a rule applies. The A rows are what is said of a whole condition, the D rows
+    // what is refused. They are the brief's table.
+    void RulesA_when_data() {
+        QTest::addColumn<QJsonObject>("rule");
+        QTest::addColumn<QString>("en");
+        QTest::addColumn<QString>("de");
+        const auto rule = [](const QJsonArray &common, const QJsonArray &triggers) {
+            return ruleWhen("61", "When", common, triggers);
+        };
+        QTest::newRow("A1 example")
+            << ruleLike("61", "When")
+            << QString("* Subscription | Subscription tier equal to [1000] | * Cheer | Bits at "
+                       "least 100")
+            << QString("* Abonnement | Abostufe gleich [1000] | * Cheer | Bits mindestens 100");
+
+        auto kinds = allKinds();
+        kinds << trigger("cheer", {leaf("count", "bits", "greater", "0")});
+        QTest::newRow("A2 every kind")
+            << rule({}, kinds)
+            << QString(
+                   "* Subscription | * Gift bundle | * Cheer | * Payment received | * Payment "
+                   "confirmed | * Refund | * Support total changed | * Chat command | * Manual "
+                   "adjustment | * Schedule | * Timer expired | * Milestone reached | * Modifier "
+                   "started | * Modifier expired | * Named event | * Cheer | Bits greater than 0")
+            << QString("* Abonnement | * Geschenkpaket | * Cheer | * Zahlung eingegangen | * "
+                       "Zahlung bestätigt | * Erstattung | * Gesamtsumme geändert | * Chatbefehl | "
+                       "* Manuelle Korrektur | * Zeitplan | * Timer abgelaufen | * Meilenstein "
+                       "erreicht | * Modifikator aktiviert | * Modifikator abgelaufen | * "
+                       "Benanntes Ereignis | * Cheer | Bits größer als 0");
+
+        QTest::newRow("A3 nested")
+            << rule(nestedTree(), {mostGifts()})
+            << QString("1 All | 1.1 At least one | 1.1.1 Not | 1.1.1.1 Not equal to Provider [p] "
+                       "Source account [a] Person ID [u] | 1.1.2 Provider equal to [] | 1.2 Paused "
+                       "equal to No | * Gift bundle | Gifts at most 18446744073709551615")
+            << QString(
+                   "1 Alle | 1.1 Mindestens eine | 1.1.1 Nicht | 1.1.1.1 Ungleich Anbieter [p] "
+                   "Quellkonto [a] Personenkennung [u] | 1.1.2 Anbieter gleich [] | 1.2 Pausiert "
+                   "gleich Nein | * Geschenkpaket | Geschenke höchstens 18446744073709551615");
+
+        QTest::newRow("A4 numbers")
+            << ruleOfNumbers("61", "When")
+            << QString("1 All | 1.1 Source time (UTC ms) equal to -9223372036854775808 | 1.2 "
+                       "Arrival time (UTC ms) equal to 9223372036854775807 | 1.3 Source time equal "
+                       "to 1970-01-02 00:00:00.123 UTC | 1.4 Main time left greater than "
+                       "+0:01:00.001 | 1.5 Grace left less than 0:00:00 | 1.6 Score at least +1.2 "
+                       "| * Manual adjustment | Adjustment equal to -0:01:00")
+            << QString("1 Alle | 1.1 Quellzeit (UTC ms) gleich -9223372036854775808 | 1.2 "
+                       "Eingangszeit (UTC ms) gleich 9223372036854775807 | 1.3 Quellzeit gleich "
+                       "1970-01-02 00:00:00.123 UTC | 1.4 Restzeit größer als +0:01:00,001 | 1.5 "
+                       "Restliche Nachfrist kleiner als 0:00:00 | 1.6 Punktestand mindestens +1,2 "
+                       "| * Manuelle Korrektur | Korrektur gleich -0:01:00");
+
+        const auto arrival = [](const char *value) {
+            return leaf("integer", "arrival_utc_ms", "equal", value);
+        };
+        QTest::newRow("A4b ends of the calendar")
+            << rule(group("any",
+                          {arrival("0"), arrival("253402300799999"), arrival("253402300800000")}),
+                    {trigger("schedule")})
+            << QString("1 At least one | 1.1 Arrival time equal to 1970-01-01 00:00:00.000 UTC | "
+                       "1.2 Arrival time equal to 9999-12-31 23:59:59.999 UTC | 1.3 Arrival time "
+                       "(UTC ms) equal to 253402300800000 | * Schedule")
+            << QString("1 Mindestens eine | 1.1 Eingangszeit gleich 1970-01-01 00:00:00.000 UTC | "
+                       "1.2 Eingangszeit gleich 9999-12-31 23:59:59.999 UTC | 1.3 Eingangszeit "
+                       "(UTC ms) gleich 253402300800000 | * Zeitplan");
+
+        QTest::newRow("A5 money and text")
+            << rule({leaf("text", "actor_display_name", "equal", ownText())},
+                    {trigger("payment_received", {money("source_amount", "less", "-0.40", "EUR")}),
+                     trigger("support_aggregate_change",
+                             {money("aggregate_amount", "equal", "1.20e+03", "USD")}),
+                     trigger("subscription",
+                             {money("subscription_valuation", "greater", "2.00", "CHF")})})
+            << QString("Display name equal to [ <b>&</b>\ne") + QChar(0x301) +
+                   " ] | * Payment received | Original amount less than -0.40 EUR | * Support "
+                   "total changed | Total amount equal to 1.20e+03 USD | * Subscription | "
+                   "Subscription value greater than 2.00 CHF"
+            << QString("Anzeigename gleich [ <b>&</b>\ne") + QChar(0x301) +
+                   " ] | * Zahlung eingegangen | Ursprungsbetrag kleiner als -0.40 EUR | * "
+                   "Gesamtsumme geändert | Gesamtbetrag gleich 1.20e+03 USD | * Abonnement | "
+                   "Abowert größer als 2.00 CHF";
+        // Beside the table: the last three words, and a text that starts with U+FEFF.
+        const auto marked = QChar(0xfeff) + QString("x");
+        QTest::newRow("A5b unequal and marked")
+            << rule(
+                   group("all", {leaf("count", "bits", "not_equal", "0"), person("equal", marked)}),
+                   {trigger("cheer")})
+            << QString("1 All | 1.1 Bits not equal to 0 | 1.2 Equal to Provider [p] Source account "
+                       "[a] Person ID [") +
+                   marked + "] | * Cheer"
+            << QString("1 Alle | 1.1 Bits ungleich 0 | 1.2 Gleich Anbieter [p] Quellkonto [a] "
+                       "Personenkennung [") +
+                   marked + "] | * Cheer";
+
+        const auto text = [](const char *field) { return leaf("text", field, "equal", "x"); };
+        const auto flag = [](const char *field) { return leaf("flag", field, "equal", true); };
+        QTest::newRow("A6 every other field")
+            << rule(group("all",
+                          {text("source_account"), text("connection_ref"),
+                           state("timer_lifecycle", "ready"), state("timer_lifecycle", "active"),
+                           state("timer_lifecycle", "finished"), state("countdown_phase", "main"),
+                           state("countdown_phase", "grace")}),
+                    {trigger("subscription", {text("subscription_classification")}),
+                     trigger("payment_received",
+                             group("all",
+                                   {text("payment_kind"), state("payment_evidence", "unconfirmed"),
+                                    state("payment_evidence", "confirmed"),
+                                    state("payment_evidence", "not_applicable")})),
+                     trigger("chat_command",
+                             group("all", {text("command_ref"), flag("chat_broadcaster"),
+                                           flag("chat_moderator"), flag("chat_vip"),
+                                           flag("chat_subscriber"), flag("chat_unsubscribed")})),
+                     trigger("schedule", {text("schedule_ref")}),
+                     trigger("timer_expiry",
+                             group("all", {state("timer_transition", "main_expired"),
+                                           state("timer_transition", "grace_started"),
+                                           state("timer_transition", "grace_expired"),
+                                           state("timer_transition", "confirmation_required"),
+                                           state("timer_transition", "hard_end_reached"),
+                                           state("timer_transition", "finished")})),
+                     trigger("milestone_completion", {text("milestone_ref")}),
+                     trigger("modifier_activation", {text("modifier_ref")}),
+                     trigger("named_event", {text("event_name")})})
+            << QString(
+                   "1 All | 1.1 Source account equal to [x] | 1.2 Connection equal to [x] | 1.3 "
+                   "Timer status equal to Ready | 1.4 Timer status equal to Active | 1.5 Timer "
+                   "status equal to Finished | 1.6 Phase equal to Main time | 1.7 Phase equal to "
+                   "Grace period | * Subscription | Subscription type equal to [x] | * Payment "
+                   "received | 1 All | 1.1 Payment type equal to [x] | 1.2 Payment status equal to "
+                   "Unconfirmed | 1.3 Payment status equal to Confirmed | 1.4 Payment status equal "
+                   "to Not applicable | * Chat command | 1 All | 1.1 Command equal to [x] | 1.2 "
+                   "Broadcaster equal to Yes | 1.3 Moderator equal to Yes | 1.4 VIP equal to Yes | "
+                   "1.5 Subscriber equal to Yes | 1.6 Unsubscribed equal to Yes | * Schedule | "
+                   "Schedule equal to [x] | * Timer expired | 1 All | 1.1 Timer change equal to "
+                   "Main expired | 1.2 Timer change equal to Grace started | 1.3 Timer change "
+                   "equal to Grace expired | 1.4 Timer change equal to Confirmation required | 1.5 "
+                   "Timer change equal to Hard end reached | 1.6 Timer change equal to Finished | "
+                   "* Milestone reached | Milestone equal to [x] | * Modifier started | Modifier "
+                   "equal to [x] | * Named event | Event name equal to [x]")
+            << QString(
+                   "1 Alle | 1.1 Quellkonto gleich [x] | 1.2 Verbindung gleich [x] | 1.3 "
+                   "Timerstatus gleich Bereit | 1.4 Timerstatus gleich Aktiv | 1.5 Timerstatus "
+                   "gleich Beendet | 1.6 Phase gleich Hauptzeit | 1.7 Phase gleich Nachfrist | * "
+                   "Abonnement | Aboart gleich [x] | * Zahlung eingegangen | 1 Alle | 1.1 "
+                   "Zahlungsart gleich [x] | 1.2 Zahlungsstatus gleich Unbestätigt | 1.3 "
+                   "Zahlungsstatus gleich Bestätigt | 1.4 Zahlungsstatus gleich Nicht zutreffend | "
+                   "* Chatbefehl | 1 Alle | 1.1 Befehl gleich [x] | 1.2 Kanalinhaber gleich Ja | "
+                   "1.3 Moderator gleich Ja | 1.4 VIP gleich Ja | 1.5 Abonnent gleich Ja | 1.6 "
+                   "Ohne Abo gleich Ja | * Zeitplan | Zeitplan gleich [x] | * Timer abgelaufen | 1 "
+                   "Alle | 1.1 Timerwechsel gleich Hauptzeit abgelaufen | 1.2 Timerwechsel gleich "
+                   "Nachfrist begonnen | 1.3 Timerwechsel gleich Nachfrist abgelaufen | 1.4 "
+                   "Timerwechsel gleich Bestätigung erforderlich | 1.5 Timerwechsel gleich Festes "
+                   "Ende erreicht | 1.6 Timerwechsel gleich Beendet | * Meilenstein erreicht | "
+                   "Meilenstein gleich [x] | * Modifikator aktiviert | Modifikator gleich [x] | * "
+                   "Benanntes Ereignis | Ereignisname gleich [x]");
+    }
+    void RulesA_when() {
+        QFETCH(QJsonObject, rule);
+        LanguageModel language("en_US", std::nullopt);
+        RulesRig r;
+        r.model.setLanguageModel(language);
+        QCOMPARE(r.begin(), kRulesOpen);
+        QCOMPARE(r.next(rulesOf("7061", {rule})), "offered | [When]");
+        QTEST(whenOf(r.model), "en");
+        QVERIFY(language.setLanguage("de"));
+        QTEST(whenOf(r.model), "de");
+        QVERIFY(r.rulesReads == 1 && r.rulesValid);
+    }
+
+    void RulesA7_selected() {
+        const auto like = [](const QString &ref, const QString &name, const char *bits = "100") {
+            return ruleWhen(
+                ref, name, {},
+                {trigger("subscription", {leaf("text", "subscription_tier", "equal", "1000")}),
+                 trigger("cheer", {leaf("count", "bits", "at_least", bits)})});
+        };
+        const auto said = [](const QString &bits) {
+            return "* Subscription | Subscription tier equal to [1000] | * Cheer | Bits at least " +
+                   bits;
+        };
+        LanguageModel language("en_US", std::nullopt);
+        RulesRig r;
+        r.model.setLanguageModel(language);
+        QCOMPARE(r.begin(), kRulesOpen);
+        const auto two = rulesOf("6131", {like("61", "Alpha"), like("62", "Beta")});
+        QCOMPARE(r.next(two), "offered | [Alpha] | Beta");
+        r.model.select(1);
+        QCOMPARE(r.at(), "offered | Alpha | [Beta]");
+        QCOMPARE(whenOf(r.model), said("100"));
+        QSignalSpy changes(&r.model, &RulesSetupModel::changed);
+        QCOMPARE(r.next(two), "offered | Alpha | [Beta]");
+        QCOMPARE(changes.size(), 0);
+        QCOMPARE(whenOf(r.model), said("100"));
+        QCOMPARE(r.next(rulesOf("6132", {like("61", "Alpha"), like("63", "Gamma"),
+                                         like("62", "Beta", "101")})),
+                 "offered | Alpha | Gamma | [Beta]");
+        QCOMPARE(whenOf(r.model), said("101"));
+        QCOMPARE(r.next(rulesOf("6133", {like("61", "Alpha")})), "offered | [Alpha]");
+        QCOMPARE(whenOf(r.model), said("100"));
+    }
+
+    // The second rule, which is off, with one thing in its conditions that cannot be shown.
+    void RulesD_when_data() {
+        QTest::addColumn<QJsonArray>("common");
+        QTest::addColumn<QJsonArray>("triggers");
+        QTest::addColumn<QString>("problem");
+        const QJsonArray sound{trigger("cheer")};
+        const QString unknown = "rules.unknown", protocol = "time.protocol";
+        const auto row = [](const char *name, const QJsonArray &common, const QJsonArray &triggers,
+                            const QString &problem) {
+            QTest::newRow(name) << common << triggers << problem;
+        };
+        const auto bits = [](const char *op, const QJsonValue &value) {
+            return leaf("count", "bits", op, value);
+        };
+        const auto cheer = [&row](const char *name, const QJsonObject &node, const QString &why) {
+            row(name, {}, {trigger("cheer", {node})}, why);
+        };
+        row("D1 kind", {}, {trigger("future")}, unknown);
+        cheer("D1 node", leaf("future", "bits", "equal", "1"), unknown);
+        cheer("D1 field", leaf("count", "future", "equal", "1"), unknown);
+        cheer("D1 comparison", bits("future", "1"), unknown);
+        row("D1 state", {}, {trigger("payment_received", {state("payment_evidence", "unknown")})},
+            unknown);
+
+        row("D2 no trigger", {}, {}, protocol);
+        auto more = trigger("cheer");
+        more["more"] = "1";
+        row("D2 more in a trigger", {}, {more}, protocol);
+        more = trigger("cheer");
+        more["condition"] = QJsonValue::Null;
+        row("D2 condition null", {}, {more}, protocol);
+        auto both = bits("equal", "1");
+        both["flag"] = leaf("flag", "paused", "equal", true)["flag"];
+        cheer("D2 two in a node", both, protocol);
+        cheer("D2 no comparison", {{"count", QJsonObject{{"field", "bits"}, {"value", "1"}}}},
+              protocol);
+        cheer("D2 flag as text", leaf("flag", "paused", "equal", "false"), protocol);
+        cheer("D2 text less", leaf("text", "provider", "less", "x"), protocol);
+        cheer("D2 count as a number", bits("equal", 1), protocol);
+        cheer("D2 count 01", bits("equal", "01"), protocol);
+        cheer("D2 count too large", bits("equal", "18446744073709551616"), protocol);
+        cheer("D2 integer -0", leaf("integer", "source_utc_ms", "equal", "-0"), protocol);
+        row("D2 amount 1.", {},
+            {trigger("payment_received", {money("source_amount", "equal", "1.", "EUR")})},
+            protocol);
+
+        const auto paused = leaf("flag", "paused", "equal", true);
+        const auto to = [](const QString &tag, const QJsonValue &children) {
+            return QJsonObject{{tag, children}};
+        };
+        row("D3 all of nothing", {to("all", QJsonArray())}, sound, protocol);
+        row("D3 the root", {to("any", QJsonArray{"0"})}, sound, protocol);
+        row("D3 01", {to("not", "01"), paused}, sound, protocol);
+        row("D3 past the end", {to("not", "2"), paused}, sound, protocol);
+        row("D3 as a number", {to("not", 1), paused}, sound, protocol);
+        row("D3 circle", {to("not", "1"), to("not", "1")}, sound, protocol);
+        row("D3 twice", {to("all", QJsonArray{"1", "1"}), paused}, sound, protocol);
+        row("D4 16 levels", notChain(15, paused), sound, "");
+        row("D4 17 levels", notChain(16, paused), sound, protocol);
+    }
+    void RulesD_when() {
+        QFETCH(QJsonArray, common);
+        QFETCH(QJsonArray, triggers);
+        QFETCH(QString, problem);
+        const auto answer = [](const QJsonArray &second, const QJsonArray &events) {
+            auto beta = ruleWhen("62", "Beta", second, events);
+            beta["enabled"] = false;
+            return rulesOf("7061", {ruleLike("61", "Alpha"), beta});
+        };
+        const QString change = "616464@31 milliseconds 6d61696e 60000";
+        const QString rest = " | One minute per qualifying event | %1 | 0 | 0 |  | " + change;
+        const QStringList both{"7061", "61@31 | Alpha" + rest.arg("on"),
+                               "62@31 | Beta" + rest.arg("off")};
+        QCOMPARE(rulesIn(answer({}, {trigger("cheer")})), both); // sound but for this
+        const auto given = answer(common, triggers);
+        QVERIFY(given.body.size() < 65536);
+        QCOMPARE(rulesIn(given), problem.isEmpty() ? both : QStringList{"none: " + problem});
     }
 };
 

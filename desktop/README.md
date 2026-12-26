@@ -70,10 +70,12 @@ draft keeps the time zone it began with. While the page is offered, the setup on
 sends the owner to the server file for these settings.
 
 Rules (#1784) shows the rules in force, when the server advertises `api.setup-rules.v1`: the list in
-the order of the server and, for the selected rule, its state, priority, group, the rules it excludes
-and what it changes. It only shows; when a rule applies is not on the page yet. Names and
-descriptions are plain text. The page shows a whole reply or, if this program does not know a kind
-of change or a unit in it, says so and shows none of it. Leaving the page, a refused read and a loss clear it.
+the order of the server and, for the selected rule, its state, priority, group, the rules it excludes,
+when it applies (#1785) and what it changes. It only shows. When a rule applies stands as text: what
+every event needs, then the events with "or" between them, each with its own conditions. Conditions in
+groups are numbered by their place, "1.2.1". Names, descriptions and texts to compare with are plain
+text. The page shows a whole reply or, if this program does not know a kind of event, condition or
+change in it, says so and shows none of it. Leaving the page, a refused read and a loss clear it.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,

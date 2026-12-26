@@ -200,16 +200,27 @@ QVariantList RulesSetupModel::rules() const {
     QVariantList shown;
     if (!fresh())
         return shown;
+    const int chosen = place();
     for (const auto &rule : std::as_const(rules_->definitions)) {
         QVariantList excludes, changes;
         for (const int index : rule.excludes)
             excludes << index;
         for (const auto &change : rule.changes)
             changes << rules_json::display(change, locale_);
-        shown << QVariantMap{{"name", rule.name},       {"description", rule.description},
-                             {"enabled", rule.enabled}, {"priority", rule.priority},
-                             {"group", rule.group},     {"excludes", excludes},
-                             {"changes", changes}};
+        QVariantMap all{{"name", rule.name},       {"description", rule.description},
+                        {"enabled", rule.enabled}, {"priority", rule.priority},
+                        {"group", rule.group},     {"excludes", excludes},
+                        {"changes", changes}};
+        if (shown.size() == chosen) {
+            QVariantList triggers;
+            for (const auto &trigger : rule.triggers)
+                triggers << QVariantMap{
+                    {"nameId", trigger.nameId},
+                    {"condition", rules_json::display(trigger.condition, locale_)}};
+            all["common"] = rules_json::display(rule.common, locale_);
+            all["triggers"] = triggers;
+        }
+        shown << all;
     }
     return shown;
 }

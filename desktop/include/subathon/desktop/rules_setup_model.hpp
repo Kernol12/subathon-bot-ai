@@ -34,6 +34,9 @@ class RulesSetupModel final : public QObject {
     Q_PROPERTY(QString statusId READ statusId NOTIFY changed)
     // Every rule in the order of the server, all of one read: name, description, enabled, priority,
     // group (from 1, or 0), excludes (indices into this list) and changes (nameId, amount, unitId).
+    // The selected one also has when it applies: common (the lines of a condition, each with path,
+    // person and parts, a part being an id, the owner's text or a value) and triggers (nameId,
+    // condition).
     Q_PROPERTY(QVariantList rules READ rules NOTIFY changed)
     Q_PROPERTY(int selected READ selected NOTIFY changed) // an index, or -1
 
