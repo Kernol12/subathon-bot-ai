@@ -1,0 +1,445 @@
+#!/usr/bin/python3 -IB
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""try: practice with invented support in one closed area without a network.
+
+  ./try start    check this copy, then run it until Ctrl+C, a closed terminal or ./try stop
+  ./try stop     ask a running start to end in order and wait until the area is gone
+  ./try remove   stop, show what is lost and after "yes" delete this copy
+
+Works only on the TEST-practice folder that holds this file. inside.py runs the area. This program takes no
+address, path or credential; it passes on only the lines in COMMANDS.
+"""
+import fcntl
+import glob
+import hashlib
+import os
+import pwd
+import re
+import signal
+import stat
+import subprocess
+import sys
+import termios
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE = os.path.join(HERE, "state")
+RECORD = os.path.join(STATE, "run", "start.pid")  # "try_pid try_start area_pid area_start"
+MARKER = "TEST subathon practice copy 1\n"
+BEGUN = "TEST subathon practice data 1\n"
+MOUNTS = "/proc/self/mountinfo"
+END_LIMIT = 120  # seconds for the orderly end before the area is killed
+COMMANDS = {b"sub", b"gift", b"resub", b"cheer", b"tip", b"repeat", b"cut twitch", b"cut se", b"b", b"c"}
+USAGE = "Not run. Type one of: sub, gift, resub, cheer, tip, repeat, cut twitch, cut se, b, c."
+HOSTS = {"test.example": "127.0.0.1", "id.twitch.tv": "127.0.0.12", "api.twitch.tv": "127.0.0.13",
+         "eventsub.wss.twitch.tv": "127.0.0.14", "astro.streamelements.com": "127.0.0.15"}
+# bubblewrap, OpenSSL, the NSS tools and OBS Studio with its Browser source
+INSTALLED = ("/usr/bin/bwrap", "/usr/bin/openssl", "/usr/bin/certutil", "/usr/bin/obs",
+             "/usr/share/obs/obs-*/**/obs-browser")
+EXECUTABLES = {"try", "inside.py", "bin/subathon-server", "bin/subathon_desktop", "bin/caddy", "caddy/launch",
+               "caddy/ready"}
+PINS = {"bin/caddy": "4ef1f68c70219536b2711fd16547a79841a2dec2d6b4e56b1e3e5e9da76028e6",
+        "caddy/caddy.json": "e0f06e6e1d0a49bb9bc1564d576063ebf91a7f91c7a1a5f0c82ac19a3188fcad"}
+CERTIFICATES = ["ca.pem", "edge/tls/fullchain.pem"] + [f"services/{name}.pem" for name in list(HOSTS)[1:]]
+# Every file that a restart needs, with its mode. Nothing here is ever made again.
+KEPT = {"BEGUN": 0o600, "COMPLETE": 0o400, "generation": 0o600, "server/store.sqlite": 0o600,
+        "server/server.json": 0o400, "server/record": 0o400, "keys/credential.key": 0o400,
+        "edge/tls/privkey.pem": 0o400, **{name: 0o400 for name in CERTIFICATES},
+        **{f"services/{name}.key": 0o400 for name in list(HOSTS)[1:]}}
+# What the practice makes itself in state/ and state/home; remove names everything else as the owner's own.
+STATE_KNOWN = {"etc", "ssl", "ca-certs", "home", "run"} | {name.split("/")[0] for name in KEPT}
+HOME_KNOWN = {".cache", ".config", ".local", ".pki"}
+MEDIA = (".mkv", ".mp4", ".mov", ".flv", ".ts", ".m3u8", ".webm", ".avi", ".png", ".jpg", ".jpeg", ".webp")
+
+
+def say(text):
+    """Print one line; after the terminal has closed, printing fails and is ignored."""
+    try:
+        sys.stdout.write(text + "\n")
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        sys.stdout = open(os.devnull, "w")
+
+
+def refuse(text):
+    say(text)
+    sys.exit(1)
+
+
+def fail(error):
+    """For a walk: a folder that cannot be read ends it."""
+    raise error
+
+
+def check_files(root, sums):
+    """The first problem of a folder against its complete list {name: sha256}, or None. state/ is not in it.
+
+    Libraries may have aliases: a link to a listed file of the same folder.
+    """
+    found = set()
+    for top, folders, files in os.walk(root, onerror=fail):
+        if top == root and "state" in folders:
+            folders.remove("state")
+        for name in files + [name for name in folders if os.path.islink(os.path.join(top, name))]:
+            found.add(os.path.relpath(os.path.join(top, name), root))
+    for name in sorted(found.symmetric_difference({*sums, "SHA256SUMS"})):
+        return f"{name} is missing or does not belong there"
+    for name, want in sums.items():
+        path = os.path.join(root, name)
+        info = os.lstat(path)
+        if stat.S_ISLNK(info.st_mode):
+            target = os.readlink(path)
+            if "/lib/" not in name or "/" in target or os.path.join(os.path.dirname(name), target) not in sums:
+                return f"{name} is a link that leads elsewhere"
+        elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            return f"{name} is not a file of its own"
+        if name in EXECUTABLES and not info.st_mode & 0o100:
+            return f"{name} cannot be run"
+        with open(path, "rb") as source:
+            digest = hashlib.sha256(source.read()).hexdigest()
+        if digest != want or PINS.get(name, want) != want:
+            return f"{name} has changed or is another version"
+    return None
+
+
+def read_sums(fd):
+    """The list {name: sha256} of an open folder, never read by a path."""
+    with open("SHA256SUMS", opener=lambda path, flags: os.open(path, flags | os.O_NOFOLLOW, dir_fd=fd)) as source:
+        pairs = [line.rstrip("\n").split("  ", 1) for line in source]
+    sums = {name: digest for digest, name in pairs}
+    if len(sums) != len(pairs) or any(os.path.normpath(name) != name or name.startswith(("/", "..")) for name in sums):
+        raise ValueError("SHA256SUMS")
+    return sums
+
+
+def mount_below(real):
+    """A mount point at or below real (octal escapes decoded), or None."""
+    with open(MOUNTS, errors="surrogateescape") as source:
+        for line in source:
+            point = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split()[4])
+            if point == real or point.startswith(real.rstrip("/") + "/"):
+                return point
+    return None
+
+
+def same(fd):
+    """True while the path of this copy still leads to the open folder fd."""
+    try:
+        return os.path.samestat(os.fstat(fd), os.lstat(HERE))
+    except OSError:
+        return False
+
+
+def copy_problem(fd):
+    """Why this folder is not an intact practice copy of this user, or None."""
+    homes = map(os.path.realpath, ("/", pwd.getpwuid(os.getuid()).pw_dir, os.environ.get("HOME") or "/"))
+    info = os.fstat(fd)
+    try:
+        with os.fdopen(os.open("MARKER", os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)) as source:
+            marker = source.read(100)
+    except OSError:
+        marker = None
+    if marker != MARKER:
+        return "its TEST marker is missing or wrong"
+    if os.path.realpath(__file__) != os.path.join(HERE, "try") or os.path.realpath(HERE) != HERE or not same(fd):
+        return "it is reached through a link"
+    if any(home == HERE or home.startswith(HERE.rstrip("/") + "/") for home in homes):
+        return "it is / or a home folder or above one"
+    if os.getuid() == 0 or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        return "it is not private to you, or you are root"
+    if mount_below(HERE):
+        return "it is a mount point or holds one"
+    if os.path.lexists(STATE):
+        try:
+            with open(os.path.join(STATE, "BEGUN")) as source:
+                begun = source.read(100)
+        except OSError:
+            begun = None
+        if os.path.realpath(STATE) != STATE or begun != BEGUN:
+            return "it holds unknown data"
+    return None
+
+
+def check_kept():
+    """The complete data of an earlier start: regular files of their own with the right mode."""
+    try:
+        for name, mode in KEPT.items():
+            path = os.path.join(STATE, name)
+            info = os.lstat(path)
+            if (os.path.realpath(path) != path or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != mode
+                    or name == "keys/credential.key" and info.st_size != 52):
+                raise OSError
+    except OSError:
+        refuse("The data of this copy are incomplete or changed. Nothing was repaired. "
+               "Run ./try remove and make a new copy.")
+    for name in CERTIFICATES:
+        if subprocess.run(["/usr/bin/openssl", "x509", "-checkend", "0", "-noout", "-in", os.path.join(STATE, name)],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode != 0:
+            refuse("The TEST certificates have ended (365 days). Run ./try remove and make a new copy.")
+
+
+def wayland_socket():
+    name, runtime = os.environ.get("WAYLAND_DISPLAY", ""), os.environ.get("XDG_RUNTIME_DIR", "")
+    path = os.path.realpath(os.path.join(runtime, name))
+    try:
+        info = os.stat(path)
+        if name and (runtime or name.startswith("/")) and stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid():
+            return path
+    except OSError:
+        pass
+    return refuse("No Wayland desktop found. Start this from a terminal of your own desktop session.")
+
+
+def lock(wait=0):
+    """The folder lock that a running start holds; the open folder, or None when it is taken."""
+    fd = os.open(HERE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    end = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except BlockingIOError:
+            if time.monotonic() >= end:
+                os.close(fd)
+                return None
+            time.sleep(0.5)
+
+
+def first_start():
+    """The folders and the area's own /etc files; inside.py makes everything else."""
+    for name in ("", "etc", "ssl", "ssl/certs", "ca-certs", "home", "run"):
+        os.mkdir(os.path.join(STATE, name), 0o700)
+    files = {"BEGUN": BEGUN, "etc/passwd": "TEST-practice:x:10001:10001::/r/state/home:/bin/sh\n",
+             "etc/group": "TEST-practice:x:10001:\n",
+             "etc/nsswitch.conf": "passwd: files\ngroup: files\nhosts: files\n",
+             "etc/hosts": "127.0.0.1 localhost\n" + "".join(f"{address} {name}\n" for name, address in HOSTS.items()),
+             "etc/machine-id": os.urandom(16).hex() + "\n",
+             "ssl/openssl.cnf": "[req]\ndistinguished_name = name\n[name]\n"}
+    for name, text in files.items():
+        with open(os.path.join(STATE, name), "x") as out:
+            out.write(text)
+
+
+def area(display):
+    """The command of the closed area: no network, bus, home, graphics card or variable of the host."""
+    argv = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--hostname", "TEST-practice",
+            "--uid", "10001", "--gid", "10001", "--cap-add", "CAP_NET_BIND_SERVICE", "--clearenv"]
+    variables = {"PATH": "/usr/bin", "LANG": "C.UTF-8", "USER": "TEST-practice", "LOGNAME": "TEST-practice",
+                 "HOME": "/r/state/home", "TMPDIR": "/tmp", "XDG_RUNTIME_DIR": "/xdg", "WAYLAND_DISPLAY": "wayland-0",
+                 "PRACTICE_PARENT_NETWORK": os.readlink("/proc/self/ns/net")}
+    for name, value in variables.items():
+        argv += ["--setenv", name, value]
+    argv += ["--proc", "/proc", "--perms", "0755", "--tmpfs", "/dev", "--perms", "1777", "--tmpfs", "/dev/shm",
+             "--symlink", "/proc/self/fd", "/dev/fd", "--symlink", "fd/0", "/dev/stdin",
+             "--symlink", "fd/1", "/dev/stdout", "--symlink", "fd/2", "/dev/stderr", "--tmpfs", "/tmp"]
+    for name in ("null", "zero", "full", "random", "urandom"):
+        argv += ["--dev-bind", f"/dev/{name}", f"/dev/{name}"]
+    for name in ("/bin", "/sbin", "/lib", "/lib64"):
+        if os.path.islink(name):
+            argv += ["--symlink", os.readlink(name), name]
+    binds = {"/usr": "/usr", "/etc/ld.so.cache": "/etc/ld.so.cache", "/etc/fonts": "/etc/fonts",
+             f"{STATE}/ssl": "/etc/ssl", f"{STATE}/ca-certs": "/etc/ca-certificates",
+             **{f"{STATE}/etc/{name}": f"/etc/{name}"
+                for name in ("passwd", "group", "hosts", "nsswitch.conf", "machine-id")}, HERE: "/r"}
+    for source, target in binds.items():
+        argv += ["--ro-bind", source, target]
+    return argv + ["--bind", STATE, "/r/state",  # OBS's browser profile keeps visited links: memory only
+                   "--tmpfs", "/r/state/home/.config/obs-studio/plugin_config/obs-browser",
+                   "--perms", "0700", "--dir", "/xdg", "--bind", display, "/xdg/wayland-0",
+                   "--chdir", "/r", "/usr/bin/python3", "-IB", "/r/inside.py"]
+
+
+def forward(source, sink, gate, ending):
+    """Pass on whole known commands only. Another line is refused without repeating it."""
+    whole = True
+    try:
+        while chunk := source.readline(32):
+            complete = chunk.endswith(b"\n")
+            word = chunk.strip()
+            with gate:
+                if ending.is_set():
+                    return
+                if whole and complete and word in COMMANDS:
+                    sink.write(word + b"\n")
+                    sink.flush()
+                elif whole and word:
+                    say(USAGE)
+            whole = complete
+    except (OSError, ValueError):
+        pass  # closed terminal or closed area: the end comes through a signal or the area
+
+
+def started(pid):
+    """Start time of a process (clock ticks since boot), or None when it does not exist."""
+    try:
+        with open(f"/proc/{pid}/stat") as source:
+            return int(source.read().rsplit(")", 1)[1].split()[19])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def start(fd):
+    if sys.version_info < (3, 12):
+        refuse("Python 3.12 or newer is needed.")
+    try:
+        problem = check_files(HERE, read_sums(fd))
+    except (OSError, ValueError):
+        problem = "its list SHA256SUMS is missing or damaged"
+    if problem:
+        refuse(f"This copy cannot start: {problem}. Make a new copy.")
+    for pattern in INSTALLED:
+        if not glob.glob(pattern, recursive=True):
+            refuse(f"A program of this computer is missing: {pattern}")
+    display = wayland_socket()
+    if os.path.lexists(STATE):
+        check_kept()
+    else:
+        first_start()
+    open(RECORD, "w").close()  # an old record never names this start
+    ending, gate = threading.Event(), threading.Lock()
+    for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, lambda *_: ending.set())
+    area_process = subprocess.Popen(area(display), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)  # Ctrl+C reaches only this
+    with open(RECORD, "w") as out:
+        out.write(f"{os.getpid()} {started(os.getpid())} {area_process.pid} {started(area_process.pid)}\n")
+
+    def answers():
+        for line in area_process.stdout:
+            say(line.decode("utf-8", "replace").rstrip("\n"))
+    reader = threading.Thread(target=answers, daemon=True)
+    reader.start()
+    threading.Thread(target=forward, args=(sys.stdin.buffer, area_process.stdin, gate, ending), daemon=True).start()
+    while area_process.poll() is None and not ending.is_set():
+        time.sleep(0.2)
+    if area_process.poll() is None:
+        say("Ending OBS, the desktop program, the edge and the server …")
+        with gate:
+            try:
+                area_process.stdin.close()  # the end of the input is the orderly end for inside.py
+            except OSError:
+                pass
+        try:
+            area_process.wait(END_LIMIT)
+        except subprocess.TimeoutExpired:
+            say(f"The area did not end within {END_LIMIT} seconds. It is ended now.")
+            area_process.kill()
+            area_process.wait()
+    reader.join(5)
+    os.close(fd)
+    say("This practice has ended." if area_process.returncode == 0 else "This practice ended with a failure.")
+    return 0 if area_process.returncode == 0 else 1
+
+
+def stop(prefix=""):
+    """End a running start of this copy by its recorded process and start time; returns the locked folder."""
+    fd = lock()
+    if fd is not None:
+        return fd
+    try:
+        with open(RECORD) as source:
+            try_pid, try_start, area_pid, area_start = (int(number) for number in source.read().split())
+    except (OSError, ValueError):
+        refuse(prefix + "A start is running, but its record cannot be read. End it with Ctrl+C in its terminal.")
+    try:
+        process = os.pidfd_open(try_pid)  # the signal goes to this process, never to a number used again
+        if started(try_pid) == try_start:
+            signal.pidfd_send_signal(process, signal.SIGTERM)
+            say("Asked the running practice to end. Waiting …")
+        os.close(process)
+    except ProcessLookupError:
+        pass
+    end = time.monotonic() + END_LIMIT + 30
+    while time.monotonic() < end and (started(try_pid) == try_start or started(area_pid) == area_start):
+        time.sleep(0.5)
+    fd = lock(wait=10)
+    if fd is None or started(area_pid) == area_start:
+        refuse(prefix + "The practice did not end in time. Press Ctrl+C in its terminal.")
+    return fd
+
+
+def own_entries(fd):
+    """The owner's own entries, walked from the open folder: what the copy or the practice did not make, and
+    every saved picture or recording."""
+    known = {*read_sums(fd), "SHA256SUMS"}
+    parents = {name.rsplit("/", depth)[0] for name in known for depth in range(1, name.count("/") + 1)}
+    found, device = [], os.fstat(fd).st_dev
+    for top, folders, files, here in os.fwalk(".", onerror=fail, follow_symlinks=False, dir_fd=fd):
+        within = "" if top == "." else top.removeprefix("./") + "/"
+        for name in sorted(folders + files):
+            path = within + name
+            if os.lstat(name, dir_fd=here).st_dev != device:
+                raise OSError(0, "another file system")
+            if any(path.startswith(entry + "/") for entry in found):
+                continue
+            if within in ("state/", "state/home/"):
+                own = name not in (STATE_KNOWN if within == "state/" else HOME_KNOWN)
+            elif within.startswith("state/"):
+                own = name.lower().endswith(MEDIA)
+            else:
+                own = path != "state" and path not in known and path not in parents
+            if own:
+                found.append(path)
+    return found
+
+
+def remove():
+    fd = stop("Nothing was deleted. ")
+    try:
+        if problem := copy_problem(fd):
+            refuse(f"Nothing was deleted: {problem} ({HERE}).")
+        shown = own_entries(fd)
+        if shown:
+            say("These entries are your own. They are deleted too:")
+            for path in shown:
+                say("  " + ascii(path)[1:-1])
+        say(f"This deletes {HERE} with the TEST account, the overlay links, all practice data and any recordings.")
+        say("Type yes and Enter to delete it:")
+        if sys.stdin.isatty():
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)  # nothing typed before the question counts
+        if sys.stdin.readline().strip() != "yes":
+            refuse("Nothing was deleted.")
+        if copy_problem(fd) or own_entries(fd) != shown:
+            refuse("Nothing was deleted: the folder changed while the question was open.")
+    except (OSError, ValueError, KeyboardInterrupt):
+        refuse("Nothing was deleted: the folder could not be checked completely.")
+    path, device = ".", os.fstat(fd).st_dev
+    try:  # relative to the open folder, never by its path, on one file system, and no link is followed
+        for top, folders, files, here in os.fwalk(".", topdown=False, onerror=fail, follow_symlinks=False, dir_fd=fd):
+            for name in folders + files:
+                path = os.path.normpath(os.path.join(top, name))
+                info = os.lstat(name, dir_fd=here)
+                if info.st_dev != device:
+                    raise OSError(0, "another file system")
+                (os.rmdir if stat.S_ISDIR(info.st_mode) else os.unlink)(name, dir_fd=here)
+        path = HERE
+        if not same(fd):
+            raise OSError(0, "the folder was moved")
+        os.rmdir(HERE)
+    except OSError as error:
+        refuse(f"Deletion stopped at {ascii(path)[1:-1]}: {error.strerror or error}. The rest is still there.")
+    say(f"Deleted {HERE}. Go to another folder, for example with: cd")
+    return 0
+
+
+def main(arguments):
+    if arguments not in (["start"], ["stop"], ["remove"]):
+        refuse("Use: ./try start | ./try stop | ./try remove")
+    os.umask(0o077)
+    fd = os.open(HERE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    if problem := copy_problem(fd):
+        refuse(f"Nothing was done: {problem} ({HERE}).")
+    os.close(fd)
+    if arguments == ["remove"]:
+        return remove()
+    if arguments == ["start"]:
+        return start(lock() or refuse("This practice is already running."))
+    os.close(stop())
+    say("Nothing of this practice is running.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
