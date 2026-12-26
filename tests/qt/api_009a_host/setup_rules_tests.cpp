@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // http-api-setup-rules-v1, examples Y01–Y14 of the read (#1729), Z01–Z19 of the dry run (#1730) and
 // RD01–RD18 of one change that is not saved (#1760), RS01 and RS02 with saved rules (#1774) and
-// RS03–RS16 of one change that is saved (#1761). S1 is the milestone name (#1793).
+// RS03–RS16 of one change that is saved (#1761). S1 is the milestone name (#1793) and MS01–MS16 are
+// the milestones that the owner saves (#1834, http-api-setup-milestones-v1).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 #include "program/setup_rules.hpp"
@@ -12,7 +13,9 @@ using namespace assembly;
 namespace {
 constexpr auto rulesPath = "/api/v1/setup/rules"sv, tryPath = "/api/v1/setup/rules/try"sv,
                draftPath = "/api/v1/setup/rules/draft"sv, savePath = "/api/v1/setup/rules/save"sv,
-               timePath = "/api/v1/setup/time"sv, timeSavePath = "/api/v1/setup/time/save"sv;
+               timePath = "/api/v1/setup/time"sv, timeSavePath = "/api/v1/setup/time/save"sv,
+               goalsPath = "/api/v1/setup/milestones"sv,
+               goalSavePath = "/api/v1/setup/milestones/save"sv;
 constexpr auto hundred = R"({"bits":"100"})"sv;
 
 QByteArray readFile(const QString &path) {
@@ -30,10 +33,12 @@ const QByteArray sample = readFile(API_009A_SAMPLE);
 // The package example: the rules of the sample.
 const QByteArray example = readFile(SETUP_EXAMPLES "/setup-rules.json").trimmed();
 
-// The version of the settings in the reply: the file or, after a save, the file with its timer
-// value replaced (server_file_configuration.hpp, VERSION).
+// The version of the settings in the reply: the file or, after a save, the file with the saved
+// values in place of its own (server_file_configuration.hpp, VERSION).
 QByteArray version(const QByteArray &file) {
-    return ("server-file/2/" + QCryptographicHash::hash(file, QCryptographicHash::Sha256).toHex())
+    const auto revision = file.sliced(file.indexOf("\"revision\": ") + 12, 1);
+    return ("server-file/" + revision + '/' +
+            QCryptographicHash::hash(file, QCryptographicHash::Sha256).toHex())
         .toHex();
 }
 // The example for a file with the same rules.
@@ -374,6 +379,72 @@ After after(const QByteArray &file, const std::vector<Kept> &rules) {
             edit(expected(shown), version(withRules(shown)), version(next))};
 }
 
+// #1834. One milestone as the file and as the reply write it. An empty name is none.
+struct Goal {
+    QByteArray ref, points, micro, name = "";
+};
+QByteArray quoted(QByteArray value) {
+    return '"' + value.replace('\\', "\\\\").replace('"', "\\\"") + '"';
+}
+QByteArray flag(bool value) { return value ? "true" : "false"; }
+// The settings in force with their milestones, and what the server says and stores about them.
+struct Goals {
+    QByteArray file = sample;
+    std::vector<Goal> list{{"m1", "100", "100000000"}, {"m2", "250.5", "250500000"}};
+    QByteArray revision = "0";
+
+    // The value of the key, without spaces.
+    QByteArray stored() const {
+        QByteArrayList targets;
+        for (const auto &[ref, points, micro, name] : list)
+            targets += R"({"milestone_ref":)" + quoted(ref) + R"(,"target_points":)" +
+                       quoted(points) + (name.isEmpty() ? "" : R"(,"name":)" + quoted(name)) + '}';
+        return R"({"track_ref":"track","targets":[)" + targets.join(',') + "]}";
+    }
+    QByteArray shown(bool editable = true) const {
+        QByteArrayList targets;
+        for (const auto &[ref, points, micro, name] : list)
+            targets += R"({"milestone_ref":)" + quoted(ref.toHex()) + R"(,"target_micro_points":)" +
+                       quoted(micro) + R"(,"name":)" + (name.isEmpty() ? "null" : quoted(name)) +
+                       '}';
+        return R"({"configuration_ref":)" + quoted(version(file)) + R"(,"revision":)" +
+               quoted(revision) + R"(,"editable":)" + flag(editable) +
+               R"(,"track_ref":"747261636b","targets":[)" + targets.join(',') + "]}";
+    }
+    // The file with this list in place of its own.
+    Goals in(QByteArray bytes, char number = '3') const {
+        const auto begin = bytes.indexOf("\"milestones\": ") + 14;
+        bytes.replace(begin, bytes.indexOf(",\n  \"rules\"") - begin, stored());
+        bytes[bytes.indexOf("\"revision\": ") + 12] = number;
+        return {bytes, list, revision};
+    }
+    // After a save that gives this list.
+    Goals with(std::vector<Goal> next) const {
+        return Goals{file, std::move(next), QByteArray::number(revision.toInt() + 1)}.in(file);
+    }
+    QByteArray request(const char *kind, const QByteArray &ref, const QByteArray &rest) const {
+        return R"({"operation_id":"01","configuration_ref":)" + quoted(version(file)) +
+               R"(,"expected_revision":)" + quoted(revision) + R"(,"kind":)" + quoted(kind) +
+               R"(,"milestone_ref":)" + quoted(ref.toHex()) + rest + '}';
+    }
+    QByteArray set(const Goal &goal) const {
+        return request("set", goal.ref,
+                       R"(,"target_micro_points":)" + quoted(goal.micro) + R"(,"name":)" +
+                           (goal.name.isEmpty() ? "null" : quoted(goal.name)));
+    }
+    QByteArray remove(const QByteArray &ref) const { return request("remove", ref, ""); }
+    // The reply of the save that led here.
+    std::string saved() const {
+        return ok_reply((R"({"accepted":true,"revision":)" + quoted(revision) +
+                         R"(,"configuration_ref":)" + quoted(version(file)) + '}')
+                            .toStdString());
+    }
+};
+const Goal firstGoal{"m1", "1.5", "1500000", "First"}, secondGoal{"m2", "250.5", "250500000"};
+std::string wrongGoal(const std::string &code, const std::string &place) {
+    return ok_reply(R"({"accepted":false,"code":")" + code + R"(","place":")" + place + "\"}");
+}
+
 struct RulesRig : AssemblyRig {
     std::string draftRequest(const QByteArray &body) {
         return post_json(draftPath, body.toStdString(), auth());
@@ -411,13 +482,21 @@ struct RulesRig : AssemblyRig {
                const QByteArray &tag = "setup/1/0") {
         return same("save", save(body), saved(next.file, revision, tag)) && holds(next, revision);
     }
-    // The setup status of the sample with another number of rules.
-    bool counts(const QByteArray &number) {
+    // The setup status of the sample with another number of rules and of milestones, and with the
+    // timer of cutTimer.
+    bool counts(const QByteArray &number, const QByteArray &milestones = "2", bool timed = false) {
         auto body = readFile(SETUP_EXAMPLES "/setup-status-before.json");
         body.replace(" ", "").replace("\n", "");
         body = edit(body, R"("rule_count":"1")", R"("rule_count":")" + number + "\"");
         if (number == "0")
             body = edit(body, R"("rules","state":"done")", R"("rules","state":"open")");
+        body = edit(body, R"("milestone_count":"2")", R"("milestone_count":)" + quoted(milestones));
+        if (milestones == "0")
+            body = edit(body, R"("milestones","state":"done")", R"("milestones","state":"open")");
+        if (timed)
+            body = edit(
+                edit(body, R"("timer_initial_ms":"3600000")", R"("timer_initial_ms":"3500000")"),
+                R"("timer_maximum_ms":null)", R"("timer_maximum_ms":"3510000")");
         return same("status", wire(request("GET", "/api/v1/setup/status", auth())).bytes,
                     ok_reply(body.toStdString()));
     }
@@ -429,6 +508,48 @@ struct RulesRig : AssemblyRig {
     auto kept() {
         return std::tuple(image("subathon_setup_sections"), program->configuration()->file_document,
                           head(), history(), image("subathon_app_head"));
+    }
+    std::string goals(std::string_view lines) {
+        return wire(request("GET", goalsPath, lines)).bytes;
+    }
+    std::string goals() { return goals(auth()); }
+    std::string saveGoal(const QByteArray &body, std::string_view lines) {
+        return wire(post_json(goalSavePath, body.toStdString(), lines)).bytes;
+    }
+    std::string saveGoal(const QByteArray &body) { return saveGoal(body, auth()); }
+    // The newest saved milestones with their revision, and the read.
+    bool holds(const Goals &next, bool editable = true) {
+        const auto row = value("SELECT revision||' '||document FROM subathon_setup_sections WHERE "
+                               "section='milestones' ORDER BY revision DESC LIMIT 1");
+        return same("row", row.toString().toStdString(),
+                    (next.revision + ' ' + next.stored()).toStdString()) &&
+               same("read", goals(), ok_reply(next.shown(editable).toStdString()));
+    }
+    // A save that is accepted: the reply, then what it left.
+    bool keeps(const QByteArray &body, const Goals &next) {
+        return same("save", saveGoal(body), next.saved()) && holds(next);
+    }
+    bool goalSaves(const std::vector<Draft> &cases, std::string_view lines) {
+        bool good = true;
+        for (const auto &one : cases)
+            good &= same(one.name, saveGoal(one.body, lines), one.reply);
+        return good;
+    }
+    // Saves that store nothing. Only for the scripted server.
+    bool refuses(const std::vector<Draft> &cases, std::string_view lines) {
+        const auto before = kept();
+        return goalSaves(cases, lines) && kept() == before;
+    }
+    bool refuses(const std::vector<Draft> &cases) { return refuses(cases, auth()); }
+    // The row that a save at this server would have written.
+    void saveSection(const QString &section, const QByteArray &document, const QString &revision) {
+        exec("INSERT INTO subathon_setup_sections VALUES(X'49','" + section + "'," + revision +
+             ",CAST(X'" + document.toHex() + "' AS TEXT),X'41',500)");
+    }
+    // Everything that this process wrote, once it has ended.
+    QByteArray logged() {
+        return diagnostics + server.process.readAllStandardError() +
+               server.process.readAllStandardOutput();
     }
     // The scripted server on a file of its own, as in setup_status_tests.cpp.
     void openFile(const QByteArray &bytes) {
@@ -791,7 +912,8 @@ class SetupRulesTests final : public QObject {
                      R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
-                     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1"]})"));
+                     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
+                     R"("api.setup-milestones.v1"]})"));
     }
     void Y14() {
         RulesRig r;
@@ -1545,18 +1667,13 @@ class SetupRulesTests final : public QObject {
             return "server-file/3/" +
                    QCryptographicHash::hash(file, QCryptographicHash::Sha256).toHex();
         };
-        // version() names revision 2 of the same bytes.
-        const auto third = [&](const QByteArray &text, const QByteArray &file) {
-            return edit(text, version(file), digest(file).toHex());
-        };
         const auto timed = withTimer(named);
-        auto both = after(timed, {fresh(sub)});
-        both.shown = third(both.shown, both.file);
+        const auto both = after(timed, {fresh(sub)});
+        QCOMPARE(version(both.file), digest(both.file).toHex());
         RulesRig r;
         r.first(named);
         REPLY(r.saveTime(), ok_reply(R"({"revision":"1"})"));
-        REPLY(r.save(third(keep(timed, "replace", "0", sub), timed)),
-              third(bytes_of(saved(both.file, "1", "setup/1/0")), both.file).toStdString());
+        REPLY(r.save(keep(timed, "replace", "0", sub)), saved(both.file, "1", "setup/1/0"));
         QVERIFY(r.holds(both, "1") && r.count("subathon_setup_sections") == 2);
         QVERIFY(r.shutdown());
         r.closeReader();
@@ -1845,6 +1962,445 @@ class SetupRulesTests final : public QObject {
         QVERIFY(r.bootFile(file));
         QVERIFY(inForce());
         QVERIFY(r.shutdown());
+    }
+
+    // #1834, http-api-setup-milestones-v1 §4.
+    void MS01() {
+        const auto required = post(
+            "/api/v1/negotiate",
+            R"({"supported_versions":["api.v1"],"required_capabilities":["api.setup-milestones.v1"]})",
+            false);
+        {
+            RulesRig r;
+            r.configure();
+            QVERIFY(r.boot(false));
+            REPLY(r.wire(post("/api/v1/negotiate",
+                              R"({"supported_versions":["api.v1"],"required_capabilities":[]})",
+                              false))
+                      .bytes,
+                  ok_reply(R"({"selected_version":"api.v1","capabilities":[]})"));
+            REPLY(r.wire(required).bytes,
+                  failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                          "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+            QVERIFY(r.shutdown());
+        }
+        RulesRig r;
+        r.open();
+        REPLY(
+            r.exchange(required),
+            ok_reply(R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
+                     R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1",)"
+                     R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
+                     R"("api.overlay-links.v1","api.twitch-setup.v1",)"
+                     R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
+                     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1",)"
+                     R"("api.setup-milestones.v1"]})"));
+    }
+    void MS02() {
+        const auto example = readFile(SETUP_EXAMPLES "/setup-milestones.json").trimmed();
+        QCOMPARE(Goals{}.shown(), example);
+        for (const bool pending : {false, true}) {
+            RulesRig r;
+            if (pending)
+                pending_store(r.db);
+            r.open();
+            const auto wanted = Goals{}.shown(!pending);
+            const auto before = r.kept();
+            for (int i = 0; i < 2; ++i)
+                RULES(r.goals(), wanted);
+            QVERIFY(r.kept() == before);
+        }
+    }
+    // The package examples: one row, in force without a restart.
+    void MS03() {
+        RulesRig r;
+        r.openFile(sample);
+        const auto next = Goals{}.with({firstGoal, secondGoal});
+        const auto body = Goals{}.set(firstGoal);
+        QCOMPARE(body, readFile(SETUP_EXAMPLES "/setup-milestones-save.json").trimmed());
+        RULES(next.saved(), readFile(SETUP_EXAMPLES "/setup-milestones-saved.json").trimmed());
+        const auto before = QDateTime::currentMSecsSinceEpoch();
+        QVERIFY(r.keeps(body, next));
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const auto rows = r.image("subathon_setup_sections");
+        QCOMPARE(rows.size(), 1);
+        QCOMPARE(rows[0],
+                 (QVariantList{QByteArray("I"), QString("milestones"), 1,
+                               QString::fromUtf8(next.stored()),
+                               r.value("SELECT account_ref FROM subathon_accounts"), rows[0][5]}));
+        QVERIFY(before <= rows[0][5].toLongLong() && rows[0][5].toLongLong() <= now);
+        QCOMPARE(r.count("subathon_setup_sections WHERE typeof(document)='text'"), 1);
+        QCOMPARE(r.program->configuration()->file_document, next.file);
+        QCOMPARE(readFile(r.file), sample);
+        QVERIFY(r.counts("1"));
+    }
+    void MS04() {
+        const Goal low{"low", "0.000001", "1"}, over{"low", "2", "2000000"},
+            high{"high", "9223372036854.775807", "9223372036854775807"},
+            under{"high", "0.5", "500000"};
+        const auto none = Goals{sample, {}, "0"}.in(sample, '2');
+        RulesRig r;
+        r.openFile(none.file);
+        RULES(r.goals(), none.shown());
+        const auto one = none.with({high}), two = one.with({low, high}),
+                   three = two.with({low, under}), four = three.with({under, over}),
+                   five = four.with({over}), six = five.with({});
+        QVERIFY(r.keeps(none.set(high), one));
+        QVERIFY(r.keeps(one.set(low), two));
+        QVERIFY(r.keeps(two.set(under), three));
+        QVERIFY(r.keeps(three.set(over), four));
+        QVERIFY(r.counts("1"));
+        QVERIFY(r.keeps(four.remove("high"), five));
+        QVERIFY(r.keeps(five.remove("low"), six));
+        QVERIFY(r.counts("1", "0"));
+    }
+    void MS05() {
+        // U+FEFF, outer spaces, a decomposed letter and markup.
+        const QByteArray text = "\xEF\xBB\xBF  <b>Cafe\xCC\x81</b> &amp; \\n  ";
+        const Goal plain{"m1", "100", "100000000"}, named{"m1", "100", "100000000", text},
+            other{"m2", "250.5", "250500000", "Second"};
+        for (const char number : {'1', '2'}) {
+            const Goals old{edit(sample, "\"revision\": 2", QByteArray("\"revision\": ") + number)};
+            const auto one = old.with({named, secondGoal}), two = one.with({named, other}),
+                       three = two.with({plain, other});
+            RulesRig r;
+            r.first(old.file);
+            RULES(r.goals(), old.shown());
+            const auto restarted = [&] {
+                const bool ended = r.shutdown();
+                r.closeReader();
+                return ended && r.bootFile(old.file);
+            };
+            QVERIFY(r.keeps(old.set(named), one));
+            QVERIFY(r.keeps(one.set(other), two));
+            QVERIFY(restarted() && r.holds(two));
+            QVERIFY(r.keeps(two.set(plain), three));
+            QVERIFY(restarted() && r.holds(three));
+            QVERIFY(r.shutdown());
+        }
+    }
+    void MS06() {
+        const auto longest = [](int i, const QByteArray &points, const QByteArray &micro) {
+            return Goal{QByteArray(253, 'r') + QByteArray::number(100 + i), points, micro,
+                        QByteArray(160, '"')};
+        };
+        Goals start{sample, {}, "0"};
+        for (int i = 1; i <= 63; ++i)
+            start.list.push_back(
+                longest(i, QByteArray::number(i), QByteArray::number(i) + "000000"));
+        start = start.in(sample);
+        const auto last = longest(64, "64", "64000000"), moved = longest(64, "64.5", "64500000");
+        auto list = start.list;
+        list.push_back(last);
+        const auto full = start.with(list);
+        list.back() = moved;
+        const auto again = full.with(list);
+        RulesRig r;
+        r.openFile(start.file);
+        QVERIFY(r.keeps(start.set(last), full));
+        QVERIFY(r.keeps(full.set(moved), again));
+        const auto ref = wrongGoal("invalid_value", "milestone_ref"),
+                   name = wrongGoal("invalid_value", "name"),
+                   taken = wrongGoal("invalid_value", "target_micro_points"),
+                   many = wrongGoal("resource_limit", "milestones");
+        // Each case has the fault of its line and every later one.
+        QVERIFY(r.refuses({{"no UTF-8", again.set({"\xFF", "1", "1000000", "\x7F"}), ref},
+                           {"no UTF-8, removed", again.remove("\xFF"), ref},
+                           {"unknown, removed", again.remove("m1"), ref},
+                           {"name", again.set({"m1", "1", "1000000", "\x7F"}), name},
+                           {"equal points", again.set({"m1", "1", "1000000", "First"}), taken},
+                           {"equal points at 64", again.set({last.ref, "1", "1000000"}), taken},
+                           {"65", again.set(firstGoal), many}}));
+        QVERIFY(r.holds(again));
+    }
+    void MS08() {
+        RulesRig r;
+        r.open();
+        // A second signed-in account B, as in Y09.
+        const std::string token(64, 'b');
+        const auto digest = std::get<AccountSessionDigest>(prepare_account_session(token));
+        const auto hex = QByteArray(reinterpret_cast<const char *>(digest.data()), 32).toHex();
+        r.exec("INSERT INTO subathon_accounts VALUES(X'49',X'42',1,X'45',X'52')");
+        r.exec("INSERT INTO subathon_account_sessions SELECT installation_ref,X'42',X'5342',"
+               "installation_epoch_ref,X'45',X'52',digest_format,X'" +
+               hex +
+               "',state,retention,lifetime_started_utc_ms,authenticated_utc_ms,expires_utc_ms "
+               "FROM subathon_account_sessions LIMIT 1");
+        // A stale base, which only the owner may learn.
+        const auto stale = Goals{sample, Goals{}.list, "9"}.set(firstGoal);
+        for (const auto &[lines, reply] : std::vector<std::pair<std::string, std::string>>{
+                 {"", unauthorized},
+                 {bearer(token), forbidden},
+                 {r.auth() + origin_line, forbidden}}) {
+            REPLY(r.goals(lines), reply);
+            QVERIFY(r.refuses({{"denied", stale, reply}}, lines));
+        }
+        QVERIFY(r.refuses({{"stale", stale, conflict}}));
+        r.exec("UPDATE subathon_account_sessions SET lifetime_started_utc_ms=1,"
+               "authenticated_utc_ms=1");
+        // Milestones need no right for a credit, and a save does not give a revoked one back.
+        QVERIFY(r.revoke("rule.delta.milliseconds", false));
+        const auto rights = std::tuple(r.head(), r.history());
+        const auto next = Goals{}.with({firstGoal, secondGoal});
+        QVERIFY(r.keeps(Goals{}.set(firstGoal), next));
+        QVERIFY(std::tuple(r.head(), r.history()) == rights);
+        REPLY(r.logout(r.auth()), ok_reply("{}"));
+        REPLY(r.goals(), unauthorized);
+        REPLY(r.saveGoal(next.remove("m1")), unauthorized);
+        QCOMPARE(r.count("subathon_setup_sections"), 1);
+    }
+    void MS09() {
+        RulesRig r;
+        r.open();
+        const auto bad = [](const char *code) { return failure("HTTP/1.1 400 Bad Request", code); };
+        const auto primitive = bad("invalid_primitive"),
+                   large = failure("HTTP/1.1 413 Payload Too Large", "resource_limit");
+        const auto set = Goals{}.set(firstGoal), removal = Goals{}.remove("m1");
+        std::vector<Draft> bodies{
+            {"extra on set", edit(set, "{", R"({"index":"0",)"), primitive},
+            {"extra on remove", edit(removal, "{", R"({"index":"0",)"), primitive},
+            {"points on remove", edit(removal, "}", R"(,"target_micro_points":"1"})"), primitive},
+            {"name on remove", edit(removal, "}", R"(,"name":null})"), primitive},
+            {"cut", set.chopped(1), bad("invalid_json")},
+            {"surrogate", edit(set, "First", R"(\ud800)"), bad("invalid_encoding")},
+            {"long name", edit(set, "First", QByteArray(513, 'n')), large},
+            {"long id", edit(set, R"("01")", quoted(QByteArray(514, 'f'))), large},
+            {"long reference", edit(set, R"("6d31")", quoted(QByteArray(514, 'f'))), large}};
+        // Every member is required in its form.
+        for (const auto &whole : {set, removal}) {
+            const auto object = QJsonDocument::fromJson(whole).object();
+            for (const auto &key : object.keys()) {
+                auto less = object;
+                less.remove(key);
+                bodies.push_back(
+                    {"missing", QJsonDocument(less).toJson(QJsonDocument::Compact), primitive});
+            }
+        }
+        const QByteArray base = quoted(version(sample)), micro = R"("1500000")",
+                         revision = R"("expected_revision":"0")";
+        for (const auto &[from, to] : std::vector<std::pair<QByteArray, QByteArray>>{
+                 {R"("set")", R"("move")"},
+                 {R"("set")", "1"},
+                 {R"("First")", "1"},
+                 {R"("First")", "true"},
+                 {R"("6d31")", R"("")"},
+                 {R"("6d31")", R"("6d3")"},
+                 {R"("6d31")", R"("6D31")"},
+                 {R"("6d31")", "null"},
+                 {R"("01")", R"("")"},
+                 {R"("01")", R"("0A")"},
+                 {base, R"("")"},
+                 {base, R"("0")"},
+                 {micro, R"("0")"},
+                 {micro, R"("01")"},
+                 {micro, R"("-1")"},
+                 {micro, R"("1.5")"},
+                 {micro, "1"},
+                 {micro, R"("9223372036854775808")"},
+                 {revision, R"("expected_revision":"01")"},
+                 {revision, R"("expected_revision":"-1")"},
+                 {revision, R"("expected_revision":0)"},
+                 {revision, R"("expected_revision":"9223372036854775808")"}})
+            bodies.push_back({"value", edit(set, from, to), primitive});
+        QVERIFY(r.refuses(bodies));
+        QVERIFY(r.refuses(bodies, "")); // before the credentials
+        // The whole request counts, as in RS10.
+        const auto padded = [&](QByteArray body, qsizetype size) {
+            const auto whole = [&] {
+                return qsizetype(
+                    RulesRig::post_json(goalSavePath, body.toStdString(), r.auth()).size());
+            };
+            for (const auto goal : {size - 100, size})
+                body += QByteArray(goal - whole(), ' ');
+            require(whole() == size, "a request of this size");
+            return body;
+        };
+        const auto next = Goals{}.with({firstGoal, secondGoal});
+        QVERIFY(r.keeps(padded(set, 4096), next));
+        QVERIFY(r.refuses({{"4097", padded(next.remove("m1"), 4097), header_limit}}));
+    }
+    void MS10() {
+        RulesRig r;
+        r.first(sample);
+        const Goal secret{"SecretRef", "7", "7000000", "SecretName"};
+        const auto body = Goals{}.set(secret);
+        const auto next = Goals{}.with({secret, Goals{}.list[0], secondGoal});
+        std::vector<Draft> cases{{"reference", Goals{}.remove("SecretRef"),
+                                  wrongGoal("invalid_value", "milestone_ref")}};
+        for (const auto &name : std::vector<QByteArray>{
+                 "", "   ", R"(\u3000 )", R"(SecretName\u0001)", R"(SecretName\u001f)",
+                 R"(SecretName\u007f)", R"(SecretName\u0080)", R"(SecretName\u009f)",
+                 R"(SecretName\u2028)", R"(SecretName\u2029)", "Secret" + QByteArray(155, 'n'),
+                 "Secret" + QByteArray(506, 'n')})
+            cases.push_back(
+                {"name", edit(body, "SecretName", name), wrongGoal("invalid_value", "name")});
+        bool good = r.goalSaves(cases, r.auth());
+        QCOMPARE(r.count("subathon_setup_sections"), 0);
+        good &= r.keeps(body, next);
+        QVERIFY(r.shutdown());
+        const auto log = r.logged();
+        QVERIFY(log.contains("listening "));
+        for (const auto &marker :
+             {QByteArray("Secret"), QByteArray("Secret").toHex(), version(sample),
+              QByteArray::fromHex(version(sample)), version(next.file),
+              QByteArray::fromHex(version(next.file)), bytes_of(r.token)})
+            QVERIFY(!log.contains(marker));
+        QVERIFY(good);
+    }
+    void MS11() {
+        const Goal fits{"m1", "100", "100000000", QByteArray(159, 'n')},
+            over{"m1", "100", "100000000", QByteArray(160, 'n')};
+        const Goals start{sample +
+                          QByteArray(262144 - Goals{}.with({fits, secondGoal}).file.size(), ' ')};
+        const auto next = start.with({fits, secondGoal});
+        QCOMPARE(next.file.size(), 262144);
+        RulesRig r;
+        r.openFile(start.file);
+        QVERIFY(
+            r.refuses({{"one more", start.set(over), wrongGoal("resource_limit", "milestones")}}));
+        QVERIFY(r.keeps(start.set(fits), next));
+    }
+    // The three saves in two orders give the same settings, at once, after a restart on a file with
+    // other valid values and in the Start.
+    void MS12() {
+        const std::vector<Goal> list{firstGoal, secondGoal};
+        const auto once = ok_reply(R"({"revision":"1"})");
+        const auto named = Goals{}.with(list);
+        const auto rules = after(withTimer(named.file), {fresh(sub)});
+        const Goals all{rules.file, list, "1"};
+        const Try run{all.file, ran("sub", got("add", "60000", "10000")),
+                      sums("1", "10000", "3510000", true)};
+        for (const bool milestonesFirst : {true, false}) {
+            RulesRig r;
+            r.first(sample);
+            const auto old = keep(sample, "replace", "0", sub);
+            if (milestonesFirst) {
+                QVERIFY(r.keeps(Goals{}.set(firstGoal), named));
+                REPLY(r.save(old), conflict);
+                REPLY(r.saveTime(), once);
+                REPLY(r.saveGoal(named.remove("m2")), conflict);
+                QVERIFY(r.keeps(keep(withTimer(named.file), "replace", "0", sub), rules));
+            } else {
+                const auto ruled = after(sample, {fresh(sub)});
+                QVERIFY(r.keeps(old, ruled));
+                REPLY(r.saveGoal(Goals{}.set(firstGoal)), conflict);
+                REPLY(r.saveTime(), once);
+                REPLY(r.saveGoal(Goals{ruled.file}.set(firstGoal)), conflict);
+                QVERIFY(r.keeps(Goals{withTimer(ruled.file)}.set(firstGoal), all));
+            }
+            const auto time = r.time();
+            const auto inForce = [&](bool editable) {
+                return r.holds(all, editable) && r.holds(rules, "1") &&
+                       r.count("subathon_setup_sections") == 3;
+            };
+            const auto restarted = [&] {
+                const bool ended = r.shutdown();
+                r.closeReader();
+                return ended && r.bootFile(edit(edit(sample, "\"60000\"", "\"5000\""), "\"250.5\"",
+                                                "\"300\""));
+            };
+            const auto settled = [&] {
+                return inForce(true) && r.counts("1", "2", true) && r.runs("dry run", run.body());
+            };
+            QVERIFY(settled());
+            QVERIFY(restarted() && settled());
+            REPLY(r.time(), time);
+            QVERIFY(r.startTimer());
+            const auto reference = QByteArray::fromHex(version(all.file));
+            QVERIFY(reference.startsWith("server-file/3/"));
+            QCOMPARE(r.value("SELECT configuration_ref FROM subathon_app_states").toByteArray(),
+                     reference);
+            QCOMPARE(r.count("subathon_retained_configurations WHERE reference=CAST('" + reference +
+                             "/file' AS BLOB) AND document=X'" + all.file.toHex() + "'"),
+                     1);
+            QVERIFY(restarted() && inForce(false));
+            REPLY(r.wire(request("GET", "/api/v1/milestones/details", r.auth())).bytes,
+                  ok_reply(R"({"completed_count":"0","deficit_micro_points":"0","interval":null,)"
+                           R"("milestones":[{"milestone_ref":"6d31","name":"First",)"
+                           R"("reached_utc_ms":null,"target_micro_points":"1500000"},)"
+                           R"({"milestone_ref":"6d32","name":null,"reached_utc_ms":null,)"
+                           R"("target_micro_points":"250500000"}],)"
+                           R"("remaining_micro_points":"1500000","score_micro_points":"0",)"
+                           R"("track_ref":"747261636b"})"));
+            QVERIFY(r.shutdown());
+        }
+    }
+    void MS13() {
+        const std::vector<Goal> list{firstGoal, secondGoal};
+        const auto one = Goals{}.with(list), two = one.with(list);
+        QCOMPARE(two.file, one.file);
+        const QString rows = "subathon_setup_sections ORDER BY revision";
+        {
+            RulesRig r;
+            r.open();
+            const auto body = Goals{}.set(firstGoal);
+            QVERIFY(r.keeps(body, one));
+            QVERIFY(r.refuses({{"repeat", body, conflict},
+                               {"old revision", Goals{one.file}.set(firstGoal), conflict}}));
+            const auto first = r.image(rows);
+            QVERIFY(r.keeps(one.set(firstGoal), two));
+            const auto both = r.image(rows);
+            QCOMPARE(both.size(), 2);
+            QCOMPARE(both[0], first[0]);
+        }
+        // The file already has the saved bytes, so the largest revision is in force.
+        const Goals last{one.file, list, "9223372036854775807"};
+        RulesRig r;
+        r.first(one.file);
+        r.saveSection("milestones", one.stored(), last.revision);
+        QVERIFY(r.holds(last));
+        QVERIFY(r.goalSaves({{"stale", Goals{one.file, list, "1"}.remove("m9"), conflict},
+                             {"largest", last.set(firstGoal), unavailable},
+                             {"unknown", last.remove("m9"), unavailable}},
+                            r.auth()));
+        QCOMPARE(r.count("subathon_setup_sections"), 1);
+    }
+    void MS14() {
+        RulesRig r;
+        r.open();
+        const auto refused = [&](std::string_view timer) {
+            RULES(r.goals(), Goals{}.shown(false));
+            QVERIFY(r.refuses({{"valid", Goals{}.set(firstGoal), conflict},
+                               {"unknown", Goals{}.remove("m9"), conflict}}));
+            QCOMPARE(r.count("subathon_setup_sections"), 0);
+            REPLY(r.exchange(RulesRig::get(r.auth())), ok_reply(timer));
+        };
+        QVERIFY(r.startTimer());
+        refused(l02);
+        if (QTest::currentTestFailed())
+            return;
+        r.now = {2000, 3000};
+        QVERIFY(r.manual(true, "02"));
+        refused(l04);
+    }
+    void MS15() {
+        const auto other = Goals{}.with({firstGoal, secondGoal}).stored();
+        bool good = true;
+        for (const auto &[section, document] : std::vector<std::pair<QString, QByteArray>>{
+                 {"milestones", "{}"}, {"milestones", other}, {"n", "{}"}}) {
+            RulesRig r;
+            r.first(sample);
+            RULES(r.goals(), Goals{}.shown());
+            r.saveSection(section, document, "1");
+            good &= same("both", r.goals() + r.saveGoal(Goals{}.remove("m9")),
+                         unavailable + unavailable);
+            good &= r.count("subathon_setup_sections") == 1;
+        }
+        QVERIFY(good);
+    }
+    void MS16() {
+        RulesRig r;
+        r.open();
+        const auto next = Goals{}.with({firstGoal, secondGoal});
+        r.lose_next_commit();
+        QCOMPARE(r.ending(RulesRig::post_json(goalSavePath, Goals{}.set(firstGoal).toStdString(),
+                                              r.auth())),
+                 closed_at_once);
+        QCOMPARE(r.count("subathon_setup_sections"), 1);
+        QCOMPARE(r.image("subathon_setup_sections").value(0).value(3).toString().toUtf8(),
+                 next.stored());
+        QCOMPARE(r.program->configuration()->file_document, sample);
+        REPLY(r.goals(), unavailable);
     }
 };
 QTEST_GUILESS_MAIN(SetupRulesTests)

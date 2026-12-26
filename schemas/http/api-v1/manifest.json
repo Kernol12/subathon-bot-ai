@@ -318,6 +318,21 @@
       "schema_pointer": "/components/schemas/SetupRuleSaveResult"
     },
     {
+      "path": "examples/setup-milestones.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupMilestones"
+    },
+    {
+      "path": "examples/setup-milestones-save.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupMilestoneSaveRequest"
+    },
+    {
+      "path": "examples/setup-milestones-saved.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupMilestoneSaveResult"
+    },
+    {
       "path": "examples/setup-status-before.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SetupStatus"

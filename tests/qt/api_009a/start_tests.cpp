@@ -50,6 +50,27 @@ const auto target_place = "rules.definitions[0].actions[0].delta.target_ref";
 QByteArray with_rules(const QByteArray &file, const QByteArray &rules) {
     return edit(file, file_rules, rules);
 }
+// #1834: the whole value of F's key `milestones`, and saved milestones with a name.
+const QByteArray file_goals = [] {
+    const auto file = f();
+    const auto begin = file.indexOf("\"milestones\": ") + 14;
+    return file.sliced(begin, file.indexOf(",\n  \"rules\"") - begin);
+}();
+const QByteArray goals =
+    R"({"track_ref":"track","targets":[{"milestone_ref":"m2","target_points":"1.5",)"
+    R"("name":"First"}]})";
+// Saved milestones always make the revision 3.
+QByteArray with_goals(const QByteArray &file, const QByteArray &milestones) {
+    return edit(edit(file, file_goals, milestones), "\"revision\": 1", "\"revision\": 3");
+}
+QByteArray many_goals(int count) {
+    QByteArrayList targets;
+    for (int i = 1; i <= count; ++i)
+        targets += QByteArray(R"({"milestone_ref":"g#","target_points":"#"})")
+                       .replace('#', QByteArray::number(i));
+    return edit(goals, R"({"milestone_ref":"m2","target_points":"1.5","name":"First"})",
+                targets.join(','));
+}
 // Spaces at the end up to the largest size of a file.
 QByteArray filled(const QByteArray &file) { return file + QByteArray(262144 - file.size(), ' '); }
 // Other valid values under the same reference.
@@ -75,13 +96,17 @@ void save(StartRig &r, int revision, const QByteArray &document, const char *sec
 std::string version_of(const QByteArray &bytes) {
     return ref_of(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
 }
-void runs_on(StartRig &r, const QByteArray &bytes) {
+std::string third_of(const QByteArray &bytes) {
+    return "server-file/3/" +
+           QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString();
+}
+void runs_on(StartRig &r, const QByteArray &bytes, const std::string &ref) {
     const auto *file = r.program->configuration();
     require(file && file->file_document == bytes, "Exactly the effective bytes");
-    require(file->configuration_ref == version_of(bytes) &&
-                file->file_ref == version_of(bytes) + "/file",
+    require(file->configuration_ref == ref && file->file_ref == ref + "/file",
             "R and R2 of the effective bytes");
 }
+void runs_on(StartRig &r, const QByteArray &bytes) { runs_on(r, bytes, version_of(bytes)); }
 // #1678: one save by the owner, queued now and completed as its route completes it. The text is
 // set by the completion: the result of the unit, or `unknown`.
 std::shared_ptr<QString> queue_save(StartRig &r, const QByteArray &timer, std::int64_t expected) {
@@ -115,23 +140,25 @@ std::shared_ptr<QString> queue_save(StartRig &r, const QByteArray &timer, std::i
 bool done(const std::shared_ptr<QString> &save) {
     return QTest::qWaitFor([&] { return !save->isEmpty(); }, 10000);
 }
-// #1761: the owner removes F's only rule. Queued now and completed as its route completes it.
-struct Removal {
+// #1761 and #1834: the owner saves one whole section over F, which then runs on `wanted`. Queued
+// now and completed as its route completes it.
+struct SectionSave {
     QString staging, end; // the result of the unit, then `known` or `unknown`
     std::unique_ptr<const ServerFileConfiguration> next;
 };
-std::shared_ptr<Removal> queue_removal(StartRig &r) {
-    auto unit = std::make_shared<Removal>();
+std::shared_ptr<SectionSave> queue_section(StartRig &r, decltype(&save_rules) save_section,
+                                           const QByteArray &document, const QByteArray &wanted) {
+    auto unit = std::make_shared<SectionSave>();
     auto *program = r.program.get();
     const auto admitted = program->enqueue(
-        [unit, program](SqliteWorkContext context) -> QVariant {
+        [=](SqliteWorkContext context) -> QVariant {
             auto session = context.begin();
-            const auto result = save_rules(
+            const auto result = save_section(
                 session, "I", *program->configuration(), {version_of(f()), 0, "A", 500},
-                [](RulesCandidate &out) {
+                [&](RulesCandidate &out) {
                     out = {std::make_unique<const ServerFileConfiguration>(
-                               resolved(decode_server_file(with_rules(f(), no_rules)))),
-                           no_rules};
+                               resolved(decode_server_file(wanted))),
+                           document};
                     return RulesSave::staged;
                 },
                 unit->next);
@@ -145,18 +172,35 @@ std::shared_ptr<Removal> queue_removal(StartRig &r) {
             program->publish(work, std::move(unit->next));
             unit->end = work.transaction == Tx::committed ? "known" : "unknown";
         });
-    require(admitted == StorageError::none, "FIXTURE: the removal is queued");
+    require(admitted == StorageError::none, "FIXTURE: the save is queued");
     return unit;
 }
-bool done(const std::shared_ptr<Removal> &unit) {
+// The owner removes F's only rule.
+std::shared_ptr<SectionSave> queue_removal(StartRig &r) {
+    return queue_section(r, save_rules, no_rules, with_rules(f(), no_rules));
+}
+bool done(const std::shared_ptr<SectionSave> &unit) {
     return QTest::qWaitFor([&] { return !unit->end.isEmpty(); }, 10000);
 }
-// Exactly the one row of that removal.
-void removed(StartRig &r) {
+// Exactly the one row of that save.
+void only_row(StartRig &r, const char *section, const QByteArray &document) {
     require(r.inspect("SELECT *,typeof(document) FROM subathon_setup_sections") ==
-                SqlRows{{QByteArray("I"), "rules", 1, QString::fromUtf8(no_rules), QByteArray("A"),
+                SqlRows{{QByteArray("I"), section, 1, QString::fromUtf8(document), QByteArray("A"),
                          500, "text"}},
-            "One row with the rules without any rule");
+            "One row with exactly the saved section");
+}
+void removed(StartRig &r) { only_row(r, "rules", no_rules); }
+// The milestones that a Start stored under the reference of its settings, none of them reached.
+void seeded(StartRig &r, const std::string &ref, SqlRows targets) {
+    for (auto &target : targets)
+        target.prepend(QByteArray::fromStdString(ref));
+    require(r.inspect("SELECT definition_revision,ordinal,milestone_ref,target_micro_points FROM "
+                      "subathon_milestone_definition_targets ORDER BY ordinal") == targets,
+            "Exactly these targets in the order of their points");
+    require(r.inspect("SELECT prefix_length,(SELECT count(*) FROM "
+                      "subathon_milestone_prefix_members) FROM "
+                      "subathon_milestone_prefix_revisions") == SqlRows{{0, 0}},
+            "One empty prefix");
 }
 // The stored bytes of one revision, which must hold exactly the values of `timer`.
 QByteArray document_of(StartRig &r, int revision, const QByteArray &timer) {
@@ -1137,6 +1181,194 @@ class StartTests final : public QObject {
             r.db = copy;
             QCOMPARE(r.launch().status, Status::ready);
             runs_on(r, with_rules(f(), no_rules));
+        });
+    }
+    // #1834. The newest timer, milestones and rules replace their three values together, and the
+    // revision becomes 3. The other values under these four keys stay without effect.
+    void S25_saved_milestones_with_timer_and_rules() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            for (const auto *section : {"timer", "milestones", "rules"})
+                save(r, 1, "{}", section);
+            save(r, 2, older);
+            save(r, 2, goals, "milestones");
+            save(r, 2, no_rules, "rules");
+            auto file = edit(f(), "  \"revision\": 1,\n", "");
+            file = edit(file, "  \"milestones\": " + file_goals + ",\n", "");
+            file = edit(file, "  \"timer\": ",
+                        "  \"mil\\u0065stones\" : " + file_goals + ",\n  \"timer\": ");
+            const QByteArray last = "\n  },\n  \"\\u0072evision\": ";
+            file = edit(file, "\n  }\n}\n", last + "1\n}\n");
+            const auto wanted =
+                edit(edit(with_rules(effective(file, older), no_rules), file_goals, goals),
+                     last + "1", last + "3");
+            r.bytes = file;
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted, third_of(wanted));
+            const auto &milestones = r.program->configuration()->milestones;
+            QCOMPARE(milestones.targets.size(), std::size_t(1));
+            QCOMPARE(milestones.targets[0].target_micro_points, 1500000);
+            QCOMPARE(milestones.names.at("m2"), "First");
+            r.now = {0, 1000};
+            QCOMPARE(r.call(Route::start, start_01), disposition("started"));
+            QVERIFY(r.call(Route::state).find(R"("main_ms":"9000")") != std::string::npos);
+            r.stop();
+            r.bytes = edit(edit(edit(file, "\"100\"", "\"7\""), "\"Subscription\"", "\"Other\""),
+                           last + "1", last + "2");
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted, third_of(wanted));
+            QCOMPARE(r.connects, 1);
+            r.stop();
+            r.bytes = file + '\n';
+            const auto before = r.image();
+            const auto changed = r.launch();
+            QCOMPARE(changed.status, Status::configuration_changed);
+            QCOMPARE(changed.operator_reason, "configuration.changed-after-start");
+            untouched(r, before);
+        });
+    }
+    // Sound sections that do not fit the file: the timer first, then the track, the size of all
+    // together and at last the target of a rule.
+    void S26_milestones_do_not_fit() {
+        row([] {
+            const auto large = filled(f());
+            // Alone too large, and with the shorter rules exactly the largest size.
+            const auto wide = padded(goals, file_goals.size() + file_rules.size() -
+                                                no_rules.size() - goals.size());
+            {
+                StartRig r;
+                r.prepare();
+                save(r, 1, wide, "milestones");
+                save(r, 1, no_rules, "rules");
+                r.bytes = large;
+                QCOMPARE(r.launch().status, Status::ready);
+                const auto wanted = with_goals(with_rules(large, no_rules), wide);
+                QCOMPARE(wanted.size(), qsizetype(262144));
+                runs_on(r, wanted, third_of(wanted));
+            }
+            const auto other_track = edit(wide, "\"track\"", "\"other\"");
+            const auto other_timer = edit(saved, "main\"", "other\"");
+            const auto other_target =
+                edit(file_rules, R"("target_ref": "main")", R"("target_ref": "other")");
+            const auto one_more = padded(goals, file_goals.size() + 1 - goals.size());
+            const std::string track = "saved milestones: invalid_value at milestones.track_ref",
+                              size = "saved sections: resource_limit, no key";
+            const struct {
+                QByteArray timer, milestones, rules;
+                std::string fault;
+            } cases[]{{{}, padded(wide, 1), no_rules, size},
+                      {{}, one_more, {}, "saved milestones: resource_limit, no key"},
+                      {{}, edit(goals, "\"track\"", "\"other\""), {}, track},
+                      {{}, other_track, other_target, track},
+                      {other_timer, other_track, other_target,
+                       "saved timer: invalid_value at timer.timer_ref"},
+                      {{}, one_more, other_target, size},
+                      {{},
+                       goals,
+                       other_target,
+                       "saved rules: invalid_value at " + std::string(target_place)}};
+            for (const auto &c : cases) {
+                StartRig r;
+                r.prepare();
+                save(r, 1, c.milestones, "milestones");
+                if (!c.timer.isEmpty())
+                    save(r, 1, c.timer);
+                if (!c.rules.isEmpty())
+                    save(r, 1, c.rules, "rules");
+                r.bytes = large;
+                const auto before = r.image();
+                const auto refused = r.launch();
+                QCOMPARE(refused.status, Status::invalid_file);
+                QCOMPARE(refused.file_fault, c.fault);
+                untouched(r, before);
+            }
+        });
+    }
+    // Damage refuses the store, also beside a timer that does not fit. The older milestones and
+    // those of the file do not step in. A fault of the file itself comes before the database.
+    void S27_damaged_milestones() {
+        row([] {
+            {
+                StartRig r;
+                r.prepare();
+                save(r, 1, many_goals(64), "milestones");
+                QCOMPARE(r.launch().status, Status::ready);
+                QCOMPARE(r.program->configuration()->milestones.targets.size(), std::size_t(64));
+            }
+            const struct {
+                const char *name;
+                QByteArray document;
+                const char *section = "milestones";
+            } cases[]{{"duplicate-reference", edit(many_goals(2), "g2", "g1")},
+                      {"too-many", many_goals(65)},
+                      {"broken-json", goals.chopped(1)},
+                      {"outer-byte", goals + "\n"},
+                      {"metadata", {}},
+                      {"unknown-section", goals, "n"}};
+            for (const auto &c : cases) {
+                StartRig r;
+                r.prepare();
+                save(r, 1, edit(saved, "main\"", "other\""));
+                save(r, 1, goals, "milestones");
+                save(r, 2, c.document.isEmpty() ? goals : c.document, c.section);
+                if (c.document.isEmpty())
+                    account_sessions_fixture::corrupt(
+                        r.db,
+                        {"UPDATE subathon_setup_sections SET saved_utc_ms=-1 WHERE revision=2"});
+                const auto before = r.image();
+                QVERIFY2(r.launch().status == Status::store_refused, c.name);
+                untouched(r, before);
+                r.stop();
+                r.bytes = edit(f(), R"("track_ref": "track")", R"("track_ref": "")");
+                const auto refused = r.launch();
+                QCOMPARE(refused.status, Status::invalid_file);
+                QCOMPARE(refused.file_fault, "invalid_value at milestones.track_ref");
+                QVERIFY(!refused.report && refused.transaction == Tx::not_started);
+                untouched(r, before);
+            }
+        });
+    }
+    // S21 for the milestones. The Start behind the save stores the new ones as its first
+    // definition, in the order of their points.
+    void S28_milestones_before_start() {
+        row([] {
+            const auto two = edit(many_goals(2), "\"g1\"", "\"z\"");
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto wanted = with_goals(f(), two);
+            const auto first = queue_section(r, save_milestones, two, wanted);
+            QCOMPARE(r.call(Route::start, start_01), disposition("started"));
+            QCOMPARE(first->staging, QString("staged"));
+            const auto ref = third_of(wanted);
+            runs_on(r, wanted, ref);
+            only_row(r, "milestones", two);
+            seeded(r, ref, {{1, QByteArray("z"), 1000000}, {2, QByteArray("g2"), 2000000}});
+            r.stop();
+            QCOMPARE(r.cut().cut->head.configuration_ref, ref);
+            QVERIFY(r.retained(ref + "/file", wanted));
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted, ref);
+        });
+    }
+    // S22 for the milestones: the Start stores those of the file.
+    void S29_start_before_milestones() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            QCOMPARE(r.launch().status, Status::ready);
+            TimerPorts ports(*r.program, StartRig::lookup('A'), r.session_clock);
+            std::optional<tl::StartResult> started;
+            ports.start(seed::start_key("\x01"), [&](auto result) { started = std::move(result); });
+            const auto late = queue_section(r, save_milestones, goals, with_goals(f(), goals));
+            QVERIFY(done(late) && started);
+            QVERIFY(std::holds_alternative<tl::StartCommitted>(*started));
+            QCOMPARE(r.count("subathon_setup_sections"), qint64(0));
+            runs_on(r, f());
+            seeded(r, version_of(f()),
+                   {{1, QByteArray("m1"), 100000000}, {2, QByteArray("m2"), 250500000}});
+            QCOMPARE(late->staging, QString("conflict"));
         });
     }
 };

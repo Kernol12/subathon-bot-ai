@@ -168,4 +168,10 @@ RulesSave save_rules(const SqliteWorkSession &session, const std::string &instal
     return RulesSave::staged;
 }
 
+RulesSave save_milestones(const SqliteWorkSession &, const std::string &,
+                          const ServerFileConfiguration &, const RulesChange &, const RulesCheck &,
+                          std::unique_ptr<const ServerFileConfiguration> &) {
+    return RulesSave::unavailable;
+}
+
 } // namespace subathon::server::program

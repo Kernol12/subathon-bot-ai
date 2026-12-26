@@ -88,5 +88,11 @@ using RulesCheck = std::function<RulesSave(RulesCandidate &)>;
                                    const ServerFileConfiguration &current,
                                    const RulesChange &change, const RulesCheck &check,
                                    std::unique_ptr<const ServerFileConfiguration> &next);
+// #1834, http-api-setup-milestones-v1.md: the same for the milestones.
+[[nodiscard]] RulesSave save_milestones(const SqliteWorkSession &session,
+                                        const std::string &installation,
+                                        const ServerFileConfiguration &current,
+                                        const RulesChange &change, const RulesCheck &check,
+                                        std::unique_ptr<const ServerFileConfiguration> &next);
 
 } // namespace subathon::server::program

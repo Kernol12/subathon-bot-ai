@@ -77,6 +77,13 @@ _COMMAND = {"operation_id": "01", "expected_revision": "0"}
 _KEEP = {**{key: value for key, value in _DRAFT.items() if key != "bits"}, **_COMMAND}
 _KEEP_AT = {**{key: value for key, value in _AT.items() if key != "bits"}, **_COMMAND}
 _KEPT = {"accepted": True, "revision": "1", "configuration_ref": "52", "version_ref": "31"}
+# #1834: the milestones before the first Start.
+_GOAL = {"milestone_ref": "6d31", "target_micro_points": "1", "name": None}
+_GOALS = {"configuration_ref": "52", "revision": "0", "editable": True, "track_ref": "74", "targets": [_GOAL]}
+_UNSET = {**_COMMAND, "configuration_ref": "52", "kind": "remove", "milestone_ref": "6d31"}
+_SET = {**_UNSET, "kind": "set", "target_micro_points": "1", "name": None}
+_GOAL_SAVED = {"accepted": True, "revision": "1", "configuration_ref": "52"}
+_GOAL_REFUSED = {"accepted": False, "code": "invalid_value", "place": "name"}
 _LINK_COMMAND = {"overlay": "timer", "operation_id": "01", "expected_revision": "0"}
 _LINK = {"overlay": "timer", "generation": "1",
          "link": "https://timer.example/overlay/timer#credential=ov1." + "0" * 64}
@@ -540,6 +547,36 @@ API_V1_CASES = (
     *((f"saved.{index}", "SetupRuleSaveResult", {**result, **change}, False) for index, (result, change) in enumerate((
         (_KEPT, {"revision": "0"}), (_KEPT, {"trial": _TRY}), (_NOT_DRAFTED, {"revision": "1"}),
         (_NOT_DRAFTED, {"trial": _TRY})))),
+    ("goals.none", "SetupMilestones", {**_GOALS, "targets": []}, True),
+    ("goals.largest", "SetupMilestones", {**_GOALS, "revision": _MAXIMUM, "editable": False, "targets": [
+        {"milestone_ref": "ff" * 256, "target_micro_points": _MAXIMUM, "name": "n" * 160}] * 64}, True),
+    *((f"goals.{index}", "SetupMilestones", {**_GOALS, **change}, False) for index, change in enumerate((
+        {"configuration_ref": ""}, {"revision": 0}, {"editable": None}, {"track_ref": "7"}, {"targets": None},
+        {"targets": [_GOAL] * 65}, {"score_micro_points": "0"}, *({"targets": [{**_GOAL, **wrong}]} for wrong in (
+            {"milestone_ref": "ff" * 257}, {"target_micro_points": "0"}, {"target_micro_points": 1}, {"name": ""},
+            {"name": "n" * 161}, {"name": "a\u2028"}, {"reached_utc_ms": None}))))),
+    *((f"goals.missing_{name}", "SetupMilestones",
+       {key: value for key, value in _GOALS.items() if key != name}, False) for name in _GOALS),
+    *((f"goals.target_missing_{name}", "SetupMilestones", {**_GOALS, "targets": [
+        {key: value for key, value in _GOAL.items() if key != name}]}, False) for name in _GOAL),
+    ("goal_save.remove", "SetupMilestoneSaveRequest", _UNSET, True),
+    ("goal_save.largest", "SetupMilestoneSaveRequest",
+     {**_SET, "operation_id": "ff" * 256, "configuration_ref": "ff" * 256, "expected_revision": _MAXIMUM,
+      "milestone_ref": "ff" * 256, "target_micro_points": _MAXIMUM, "name": ""}, True),
+    *((f"goal_save.missing_{name}", "SetupMilestoneSaveRequest",
+       {key: value for key, value in _SET.items() if key != name}, False) for name in _SET),
+    *((f"goal_save.{index}", "SetupMilestoneSaveRequest", {**request, **change}, False)
+      for index, (request, change) in enumerate((
+          (_SET, {"kind": "remove"}), (_UNSET, {"name": None}), (_UNSET, {"target_micro_points": "1"}), (_SET, {"kind": "new"}),
+          (_SET, {"index": "0"}), (_SET, {"target_micro_points": "0"}), (_SET, {"target_micro_points": 1}),
+          (_SET, {"name": 1}), (_SET, {"name": "n" * 513}), (_SET, {"milestone_ref": "6D"}), (_SET, {"operation_id": ""}),
+          (_SET, {"configuration_ref": "ff" * 257}), (_SET, {"expected_revision": "01"})))),
+    ("goal_saved.changed", "SetupMilestoneSaveResult", _GOAL_SAVED, True),
+    ("goal_saved.refused", "SetupMilestoneSaveResult", _GOAL_REFUSED, True),
+    ("goal_saved.full", "SetupMilestoneSaveResult", {**_GOAL_REFUSED, "code": "resource_limit", "place": "milestones"}, True),
+    *((f"goal_saved.{index}", "SetupMilestoneSaveResult", {**result, **change}, False) for index, (result, change) in enumerate((
+        (_GOAL_SAVED, {"revision": "0"}), (_GOAL_SAVED, {"version_ref": None}), (_GOAL_REFUSED, {"detail": None}),
+        (_GOAL_REFUSED, {"place": "milestones"}), (_GOAL_REFUSED, {"code": "resource_limit"})))),
     ("rule.smallest", "SetupRule", _RULE, True),
     ("rule.full", "SetupRule",
      {**_RULE, "enabled": True, "priority": "-9223372036854775808", "exclusive_group_ref": "67",
