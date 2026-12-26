@@ -24,8 +24,9 @@ using OperationReader = std::function<std::optional<Groups>(
 // S7. No group to release and no dispatch. Read all groups of this exact operation
 // in queue order, including decided ones. A missing reader holds the chain.
 // #1771: stage() records the milestones that the unit reached (sqlite-milestone-target-edits-v1
-// revision 3) and returns no group. Damage throws and fails the work. staged() and
-// uncertified_roots() leave out exactly these released groups without actions.
+// revision 3) and returns no group. The damage that step 1 of its application origin names throws
+// and fails the work. staged() and uncertified_roots() leave out exactly these released groups
+// without actions.
 class ProgramMilestones final : public chain_state::MilestonePort {
   public:
     ProgramMilestones();

@@ -145,8 +145,9 @@ struct MilestoneUnitCredit {
 };
 enum class MilestoneAppend { no_history, unchanged, appended };
 // Records what one unit reached, before its COMMIT: a released group for each new milestone, the
-// new prefix and its head. Call it in the unit's work after its operation and unit row. Damage
-// or a missing earlier milestone throws and fails that work.
+// new prefix and its head. Call it in the unit's work after its operation and unit row. The
+// damage that step 1 of the application origin names (sqlite-milestone-target-edits-v1), or a
+// missing earlier milestone, throws and fails that work.
 [[nodiscard]] MilestoneAppend append_milestone_achievements(const SqliteWorkSession &,
                                                             const MilestoneUnitCredit &);
 [[nodiscard]] MilestoneEditPreview preview_milestone_target_edit(const SqliteWorkSession &,
