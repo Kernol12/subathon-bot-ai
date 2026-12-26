@@ -36,10 +36,17 @@ struct Image {
 };
 using Result = std::variant<Error, Image>;
 
-// Synchronous on a dedicated worker. Keep the WAL source path stable. Stop is cooperative
-// at statement boundaries. Wait for return before destroying the flag or stopping Qt.
+// For a backup (#1831): gets every credential row of the checked image once, as its exact scope and
+// record, or as two empty values if their types or lengths are not those of a record. What it
+// throws passes through after the cleanup.
+using CredentialVisitor = std::function<void(const QByteArray &scope, const QByteArray &record)>;
+
+// Synchronous on a dedicated worker or a command's only thread. Keep the WAL source path stable.
+// Stop is cooperative at statement boundaries. Wait for return before destroying the flag or
+// stopping Qt. Without `visit` a malformed credential refuses the image. With it `key_ids` stays
+// empty.
 [[nodiscard]] Result capture(const QString &database, const QString &staging, qint64 maximum,
-                             const std::atomic_bool &stop);
+                             const std::atomic_bool &stop, const CredentialVisitor &visit = {});
 
 namespace testing {
 // Per-call faults and barriers. No dispatch result means run the real export.
@@ -50,6 +57,7 @@ struct Controls {
     bool fail_unlink = false;
 };
 [[nodiscard]] Result capture(const QString &database, const QString &staging, qint64 maximum,
-                             const std::atomic_bool &stop, const Controls &controls);
+                             const std::atomic_bool &stop, const Controls &controls,
+                             const CredentialVisitor &visit = {});
 } // namespace testing
 } // namespace subathon::server::detail::snapshot

@@ -23,5 +23,10 @@ struct RepositoryAccess {
                                      const QByteArray &record);
     static EncodedBytes seal_guarded(const CredentialKey &, std::span<const unsigned char> scope,
                                      const GuardedBytes &);
+    // For the encrypted backup only (#1831): copies the SKP1 file from `offset` on into the
+    // caller's locked memory and returns the number of bytes, 0 at its end.
+    static constexpr std::size_t file_size = 52;
+    static std::size_t copy_file(const CredentialKey &, std::size_t offset,
+                                 std::span<unsigned char> into) noexcept;
 };
 } // namespace subathon::server::credential_detail

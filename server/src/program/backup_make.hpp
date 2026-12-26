@@ -15,7 +15,9 @@
 //   backups/backup-<UTC>.sbke          0600, a complete backup, UTC as YYYYMMDDThhmmssZ
 //   backups/backup-<UTC>-incomplete.sbke
 //   backups/key-history                0600, one line per change of the public key: the UTC of the
-//                                      first backup for it, a space, its SHA-256 as lowercase hex
+//                                      first backup for it, a space, its SHA-256 as lowercase hex.
+//                                      Written before the backup gets its name: if that last step
+//                                      fails, the line names a time without a backup
 //   backups/.backup-<32 hex>.part      an unfinished file; the next command removes it
 //
 // A .sbke file is an SBKE version 1 envelope (backup_envelope.hpp). Its content is SBKP version 1.

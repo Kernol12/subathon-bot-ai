@@ -85,10 +85,9 @@ The owner can also make, replace and revoke the links over the management API. A
 
 ### Backup recovery key
 
-**No backup is made yet.** A later version of the server will make encrypted backups. This command
-already creates the file that opens them. Run it on a Linux computer you trust. It needs no server
-and no network, only the program with its [libraries](native/README.md#builder-handoff). Do not
-run it as root.
+This command creates the file that opens your [encrypted backups](#make-a-backup-by-hand).
+Run it on a Linux computer you trust. It needs no server and no network,
+only the program with its [libraries](native/README.md#builder-handoff). Do not run it as root.
 
 Use a new folder of your own. Neither the group nor others may write to it, and nobody else may
 be able to replace its parent folders.
@@ -116,8 +115,8 @@ On success the command saves `backup-recovery.key` and prints a public text that
 
 ### Public backup key on the server
 
-Give the server the public text from `make-backup-key`. **No backup is made yet.** A later version
-will use the saved key. The server may be running or stopped.
+Give the server the public text from `make-backup-key`. Every later backup is made for the saved
+key. The server may be running or stopped.
 
 ```sh
 sudo /opt/subathon/bin/subathon-server set-backup-key \
@@ -140,6 +139,33 @@ change the configuration file.
   set the key again.
 - **`Could not confirm the save`** means that the old file may already be replaced. Inspect
   `backup-public.key`.
+
+### Make a backup by hand
+
+Run this as the user of the service with the paths of the start command. The server may be running
+or stopped. Set the [library and plugin paths](native/README.md#builder-handoff) first.
+
+```sh
+/opt/subathon/bin/subathon-server make-backup --configuration /etc/subathon/server/server.json \
+  --database /var/lib/subathon/state/store.sqlite --credential-key /etc/subathon/keys/credential.key
+```
+
+The command saves one encrypted file in the folder `backups` beside the database and prints its
+name. The file holds the database, the configuration and the credential key. Keep about twice the
+size of the database free. A plain copy of the database is not encrypted and lacks the other parts.
+
+- **No command restores a backup yet** (#326).
+- **Copy every backup to another computer.** Nothing deletes old backups.
+- **Exit status 2 and `-incomplete` in the name** mean that the configuration file was missing or
+  not valid, or that saved credentials do not open with the credential key. The command prints which.
+  Leave out `--credential-key` only if that key is lost.
+- **Check that the saved public key is yours** before you rely on a backup. After a change of the
+  key, older backups still need their older `backup-recovery.key`. `backups/key-history` lists the
+  changes. Do not edit it.
+- **`backups/key-history is damaged or not safe`** means that no backup is possible until you act.
+  Keep a copy of the file elsewhere, remove it from `backups` by hand and run the command again. A
+  new history starts. Nothing you need is lost, because every backup names its public key itself.
+- **A backup does not prove who made it.** Anyone who knows the public key can make one.
 
 ### Build without the native Host
 
