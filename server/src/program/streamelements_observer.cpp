@@ -168,6 +168,7 @@ void StreamElementsObserver::advance(const a::Input &input, const a::Session &se
 }
 
 void StreamElementsObserver::subscribe(const a::Subscribe &s, bool used) noexcept {
+    // `channel` compares our own effect with the setting; the request names no channel.
     observe([&] {
         write(std::format(
             "subscribe connection={} credential={} channel={} nonce={} topic=not_observable",
@@ -254,7 +255,7 @@ void StreamElementsObserver::text(const a::Text &t, const a::Session &session,
                                 : matched ? "matched"
                                           : "unmatched",
                                 match(field(data, "room"), room));
-        // Only the error that closed this connection names its refusal.
+        // Only the response that closed this connection names its refusal, never the channel ID.
         auto close = effect ? std::get_if<a::Close>(effect) : nullptr;
         if (auto refusal = session.refusal(); refusal && close && close->connection == id)
             line += std::format(" refusal={}", a::refusal_words.at(size_t(*refusal)));

@@ -58,7 +58,7 @@ struct Providers final : twitch::HttpPort {
             } else if (auto send = std::get_if<ws::Send>(&cmd)) {
                 auto json = QJsonDocument::fromJson(QByteArray::fromStdString(send->text)).object();
                 auto data = json["data"].toObject();
-                if (json["type"] == "subscribe" && data["room"] == "room-1" &&
+                if (json["type"] == "subscribe" && !data.contains("room") &&
                     data["topic"] == "channel.tips" && data["token"] == QString(12, 'x'))
                     p.nonce = json["nonce"].toString().toStdString();
             }

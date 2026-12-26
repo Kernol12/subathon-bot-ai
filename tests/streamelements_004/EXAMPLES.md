@@ -2,7 +2,7 @@
 
 Contract: `server/include/subathon/server/streamelements_astro_session.hpp` and
 `server/include/subathon/server/streamelements_history_refusal.hpp`. Rows of contract-draft 1
-(scope-40149f77) with its errata and advisor decisions 374.2, 374.3 and 374.4. Synthetic values only;
+(scope-40149f77) with its errata and advisor decisions 374.2, 374.3, 374.4 and 375.12. Synthetic values only;
 fake port, fake clock.
 
 Frames: `W` = `{"id":"w-1","ts":"2026-03-19T12:00:00Z","type":"welcome","data":{"message":"synthetic","client_id":"c-1"}}`;
@@ -32,14 +32,18 @@ compared exactly. The word is the spelling of `refusal()`. Idle means no automat
 | `rate_limit_exceeded` | `rate_limit` | retry |
 | any other present value, also `""` or not a string | `other` | idle |
 
+A success for the pending subscription that names another channel than the configured ID gets
+the word `channel_mismatch` and goes idle after Close (375.12). It is no error of StreamElements.
+The whole decoded IDs are compared exactly.
+
 | Row | Test | Given → input | Expected effects and state |
 | --- | --- | --- | --- |
 | E1 | `e1-report-no-credential` | new → report({false}) | installation missing, health setup_required; connection unknown; gap unknown; no feature or event declared |
 | E2 | `e2-report-before-start` | new → report({true}) | installation unknown, consent unknown, connection unknown, gap unknown, health unknown, no feature or event declared |
 | E3 | `e3-empty-room-ignored` | new → Start{"",false} e0; Tick e100000 | [], []; no deadline; report({true}): installation missing, connection unknown |
 | E4 | `e4-start-opens` | new → Start{"synthetic-room",false} e0 | [Open{1, no token}]; connecting; no deadline before Opened |
-| E5 | `e5-welcome-subscribes` | E4 → Opened{1} e10; W on 1 e20 | [], [Subscribe{1,"1","synthetic-room"}]; connecting; gaps() empty |
-| E6 | `e6-ack-connects` | E5 → A("1","synthetic-room") on 1 e30 | []; connected; installation validated; gap none; gaps() empty |
+| E5 | `e5-welcome-subscribes` | E4 → Opened{1} e10; W on 1 e20 | [], [Subscribe{1,"1","synthetic-room"}]; connecting; gaps() empty. subscribe_frame of it with "synthetic-jwt" is exactly the frame of E33 |
+| E6 | `e6-ack-connects` | E5 → A("1","synthetic-room") on 1 e30. The same with the configured and named ID `a`, and 256 times `a` | []; connected; installation validated; gap none; gaps() empty; no word |
 | E7 | `e7-wrong-nonce` | E5 → A("x","synthetic-room") on 1; separately a success without nonce | [] each; connecting |
 | E8 | `e8-tip-delivers` | Live → T("d-1") on 1 e40 | [Deliver{1, exact T("d-1") bytes}]; connected |
 | E9 | `e9-tip-before-ack` | E5 → T("d-1") on 1 e25 | []; no gap; every item_gaps count 0 |
@@ -53,7 +57,7 @@ compared exactly. The word is the spelling of `refusal()`. Idle means no automat
 | E17 | `e17-rate-limit-retries` | E5 → E(-,"rate_limit_exceeded") on 1 e40 | [Close{1}]; retry at 1040; no gap |
 | E18 | `e18-auth-deadline-retries` | E5 → E("1","err_deadline_exceeded") on 1 e40 | [Close{1}]; retry at 1040; no gap |
 | E19 | `e19-unauthorized-idle` | E5 → E("1","err_unauthorized") on 1 e40; Tick e100000; Start{"synthetic-room",false} e100001 | [Close{1}]; no deadline; Tick []; disconnected, installation unknown, consent unknown, no gap; Start → [Open{2, no token}] |
-| E20 | `e20-binding-failure-idle` | E10 → Opened{2} e6010; W on 2 e6020; A("2","other-room") on 2 e6030; Tick e100000 | [], [Subscribe{2,"2","synthetic-room"}], [Close{2}], []; no deadline; gaps() still the open E10 gap; disconnected, unrecoverable |
+| E20 | `e20-binding-failure-idle` | E10 → Opened{2} e6010; W on 2 e6020; A("2","other-room") on 2 e6030; Tick e100000 | [], [Subscribe{2,"2","synthetic-room"}], [Close{2}], []; no deadline; gaps() still the open E10 gap; disconnected, unrecoverable, one interruption; `channel_mismatch` |
 | E21 | `e21-reconnect-opens` | Live → R("reconnect-token-1") on 1 e100 | [Open{2,"reconnect-token-1"}]; connected; gaps() empty |
 | E22 | `e22-handoff` | E21 → Opened{2} e110; T("d-2") on 1 e120; W on 2 e130 | [], [Deliver{1, T("d-2")}], [Close{1}]; connected throughout; gap none; gaps() empty |
 | E23 | `e23-retired-delivery` | E22 → T("d-3") on 1 e140 | []; item_gaps(retired_delivery) 1, every other count 0; connected, unrecoverable (374.4) |
@@ -66,7 +70,7 @@ compared exactly. The word is the spelling of `refusal()`. Idle means no automat
 | E30 | `e30-utc-unknown` | E10 and E11's first three inputs with utc unknown on every input | gaps() = [{closed, 1006, no start, open false, no end}] |
 | E31 | `e31-gap-cap` | Live, then 257 times: Closed{c} (no code), Tick at the retry, Opened, W, A | gaps() holds the newest 256 closed gaps, each open false; dropped_gaps() 1 |
 | E32 | `history-refusal` (qt suite `streamelements-004-history`) | HistoryRefusal: observe_cut for each CutPurpose; fetch_page for catch-up and import requests, empty and filled | each result is exactly HistoryFailure::temporarily_unavailable (intake shows `unavailable`, connector_intake_start.cpp:342-352) |
-| E33 | `e33-subscribe-frame` | subscribe_frame(Subscribe{1,"1","synthetic-room"}, "synthetic-jwt"); and room `a"b\c` | `{"type":"subscribe","nonce":"1","data":{"topic":"channel.tips","room":"synthetic-room","token":"synthetic-jwt","token_type":"jwt"}}`; the room written `a\"b\\c` |
+| E33 | `e33-subscribe-frame` | subscribe_frame(Subscribe{1,"1","synthetic-room"}, "synthetic-jwt"); and room `a"b\c`; and token `a"b\c` | `{"type":"subscribe","nonce":"1","data":{"topic":"channel.tips","token":"synthetic-jwt","token_type":"jwt"}}` for both rooms (375.11); the token written `a\"b\\c` |
 | E34 | `e34-control-not-delivered` | Live → on 1: `{"type":"synthetic-kind"}`, W, A("1","synthetic-room"), E("1","err_unauthorized"), E(-,"rate_limit_exceeded"), R(""), `{"type":"reconnect","data":{}}` | [Deliver{1,that frame}], then [] for each control frame; connected; gaps() empty |
 | E35 | `e35-unmapped-error-idle` | E5 → E("1",v) on 1 e40 for v each of err_internal_error, err_bad_request, invalid_message_type, err_synthetic_future, "", and `"error":5` | All close 1, disconnected, consent unknown, no gap. For err_internal_error only, deadline 1040, Tick 1039 [], Tick 1040 [Open{2, no token}]. For the other five, no deadline and Tick 100000 []. |
 | E36 | `e36-connect-url` | connect_url of Open{1, no token}, Open{2,"rt-1"}, Open{3,"a.b_c-d~e"}, Open{4,"a&b=c+d e/f%"} | `wss://astro.streamelements.com/`, `…/?reconnect_token=rt-1`, `…/?reconnect_token=a.b_c-d~e`, `…/?reconnect_token=a%26b%3Dc%2Bd%20e%2Ff%25` |
@@ -81,5 +85,8 @@ compared exactly. The word is the spelling of `refusal()`. Idle means no automat
 | E45 | `e45-interruption-count-gap` | Live → journal().record(reconnect_interruption) | item_gaps(reconnect_interruption) 1, every other count 0; gaps() empty, dropped_gaps() 0; connected, unrecoverable (374.4) |
 | E46 | `e46-internal-backoff` | Start e0; eight times, each connection n opened at t: Opened{n} t+10, W t+20, E(n,"err_internal_error") t+40. Then Opened{9} e183330, W e183340, A("9","synthetic-room") e183350, Closed{9} without code e183360 | each: [], [Subscribe{n,n,"synthetic-room"}], [Close{n}], no gap; exact retries at 1040, 3080, 7120, 15160, 31200, 63240, 123280, 183320. Then [], [Subscribe{9,"9","synthetic-room"}], [] and connected, []; disconnected, gaps() = [{closed, no code, start U+183350}], exact retry at 184360 (Open{10}) |
 | E47 | `e47-refusal-words` | E5 → on 1 e40 each error of the refusal table with nonce "1" (for "any other": err_synthetic_future, "" and `"error":5`), and E(-,"rate_limit_exceeded") | [Close{1}]; the word of the table; disconnected, no gap; exact retry at 1040 for internal, deadline and rate_limit; no deadline and Tick e100000 [] for the others |
-| E48 | `e48-ignored-errors` | E5 → on 1 e40, each separately: every E47 error except rate_limit_exceeded without nonce and with nonce "x"; a success with nonce "1" and topic but no room. Separately E("1","err_internal_error"): Live, on 1 e40; E21 → Opened{2} e110, on 2 e120, W on 2 e130, on 1 e140. Separately E20 | []; connecting; deadline 10020, Tick 10019 [], Tick 10020 [Close{1}], exact retry at 11020; no word, also after the timeout. The next three: [], connected, no word; W on 2 gives [Close{1}]. E20: as E20, no word |
+| E48 | `e48-ignored-errors` | E5 → on 1 e40, each separately: every E47 error except rate_limit_exceeded without nonce and with nonce "x"; a success with nonce "1" and topic but no room, or with room "" or 5. Separately E("1","err_internal_error"): Live, on 1 e40; E21 → Opened{2} e110, on 2 e120, W on 2 e130, on 1 e140. Separately E20 | []; connecting; deadline 10020, Tick 10019 [], Tick 10020 [Close{1}], exact retry at 11020; no word, also after the timeout. The next three: [], connected, no word; W on 2 gives [Close{1}]. E20: as E20, `channel_mismatch` |
 | E49 | `e49-refusal-lifetime` | E5 → E("1","err_unauthorized") on 1 e40; E("1","err_internal_error") on 1 e41; Tick e100000; Start{"synthetic-room",false} e100001. Separately after that refusal Stop e41. Separately E5 → E("1","err_deadline_exceeded") on 1 e40; Start e41; Tick e1039; Tick e1040; Opened{2} e1050; W e1060; A("2","synthetic-room") e1070 | [Close{1}], [], [] each with unauthorized; [Open{2, no token}] with no word. Stop: [], no deadline, no word. Deadline: [Close{1}], [], [] each with deadline, retry at 1040 with no word; [], [Subscribe{2,"2","synthetic-room"}], [], connected, no word |
+| E50 | `e50-channel-mismatch` | E5, also with resumed true → T("d-1") on 1 e25; A("1",r) on 1 e30 for r `other-room` and `Synthetic-room`; T("d-1") on 1 e40; Tick e100000 | [], [Close{1}], [], []; no deadline; disconnected, installation, consent and gap unknown; gaps() empty, every item_gaps count 0; `channel_mismatch` |
+| E51 | `e51-mismatch-lifetime` | E5 → A("1","other-room") on 1 e30 and e40; A("1","synthetic-room") on 1 e41. Then Start{"synthetic-room",false} e50; Opened{2} e60; W on 2 e70; A("1","synthetic-room") on 1 e75; A("2","synthetic-room") on 2 e80. Separately Stop e50 | [Close{1}], [], [] each with `channel_mismatch`; no deadline, no gap. [Open{2, no token}], [], [Subscribe{2,"2","synthetic-room"}], [], [] each with no word; connected, gap none. Stop: [], no deadline, disconnected, no word |
+| E52 | `e52-mismatch-ignored` | E5 → each separately on 1 e30 a success with room `other-room` and nonce "x", without nonce, with topic `channel.other`, or with the member `nonce` twice; Tick e10019 and e10020; A("1","synthetic-room") on 1 e10030; the retry; Opened{2}, W on 2; A("2","other-room") on 1; A("2","synthetic-room") on 2. Separately Live → A("1","other-room"), then A("1","synthetic-room") twice, on 1 | []; connecting, gap unknown; [], [Close{1}]; [], disconnected; exact retry at 11020; [], [Subscribe{2,"2","synthetic-room"}], [], []; connected, gap none. Live: [] each, connected, gap none. No word anywhere |

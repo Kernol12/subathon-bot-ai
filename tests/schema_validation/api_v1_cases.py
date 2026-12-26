@@ -3,7 +3,7 @@
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 2,
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 3,
-http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 2,
+http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 2 to 3,
 http-api-setup-time-v1 revision 3,
 http-api-setup-rules-v1 revision 3 to 6 (#1760, #1774, #1761),
 http-api-overlay-links-v1 revision 2,
@@ -153,6 +153,12 @@ _SE_NOT_REFUSED = (dict(refusal="future"), dict(refusal="Internal"), dict(refusa
                    dict(refusal=None), dict(refusal=1), dict(refusal=False), dict(refusal=[]),
                    dict(refusal={}), dict(configured=False), dict(linked=None), dict(linked=False),
                    *(dict(health=code) for code in ("unknown", "setup_required", "connecting", "connected")))
+# #1813: the channel ID StreamElements named, only beside its one word.
+_SE_MISMATCH = {**_SE_REFUSED, "refusal": "channel_mismatch", "reported_channel_id": "other-room"}
+_SE_NO_CHANNEL = (*(dict(reported_channel_id=value) for value in (
+                      "", "a" * 65, "a b", "\u00e9", "a\n", "<b>a</b>", None, 1, ["a"])),
+                  dict(refusal="internal"), dict(configured=False), dict(linked=None),
+                  dict(health="connecting"), dict(health="connected"), dict(login=""))
 
 
 def _providers(twitch=None, astro=None):
@@ -179,7 +185,15 @@ API_V1_CASES = (
     # #1801: the reason of a refusal, only on a linked and disconnected StreamElements.
     *((f"providers.refusal_{word}", "ProviderStatus", _providers(astro={**_SE_REFUSED, "refusal": word}), True)
       for word in ("unauthorized", "bad_request", "message_type", "internal", "deadline", "rate_limit",
-                   "other")),
+                   "other", "channel_mismatch")),
+    *((f"providers.channel_{len(value)}", "ProviderStatus",
+       _providers(astro={**_SE_MISMATCH, "reported_channel_id": value}), True)
+      for value in ("a", "a_z-9", "a" * 64)),
+    *((f"providers.channel_with_{change}", "ProviderStatus", _providers(astro={**_SE_MISMATCH, **change}), False)
+      for change in _SE_NO_CHANNEL),
+    ("providers.channel_alone", "ProviderStatus",
+     _providers(astro=dict(configured=True, linked=True, health="disconnected", reported_channel_id="a")), False),
+    ("providers.channel_twitch", "ProviderStatus", _providers(_SE_MISMATCH), False),
     *((f"providers.no_refusal_{linked}", "ProviderStatus",
        _providers(astro=dict(configured=True, linked=linked, health="disconnected")), True)
       for linked in (True, None)),

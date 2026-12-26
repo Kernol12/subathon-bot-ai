@@ -324,6 +324,8 @@ class AstroDriver final {
     void tick();
     void stop();
     std::variant<Inert, AstroReport> report() const;
+    // Session::reported_channel, on Qt only. No report carries it.
+    const std::string &reported_channel() const;
 
   private:
     struct State;
@@ -376,6 +378,8 @@ class Intake final {
     friend class ProviderConsoles;
     // Revoke access before loading an acknowledged replacement on Qt.
     void credential(decltype(IntakePolicy::with_jwt));
+    // For the owner's provider status on Qt; empty without a driver.
+    std::string reported_channel() const;
     friend class RulePorts;
     static SqliteWriter &writer(Program &p) { return p.writer_; }
     static detail::LiveClock &clock(Program &p) { return *p.clock_; }

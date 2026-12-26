@@ -219,6 +219,10 @@ std::string T(std::string_view id) {
     return out;
 }
 
+// The whole subscription for nonce "1" and "synthetic-jwt" (375.11): it names no channel.
+const std::string subscription =
+    R"({"type":"subscribe","nonce":"1","data":{"topic":"channel.tips","token":"synthetic-jwt","token_type":"jwt"}})";
+
 // --- driving ---
 Effects text(Session &session, std::uint64_t connection, const std::string &frame, const Now &now) {
     return session.advance(Text{connection, frame}, now);
@@ -317,10 +321,17 @@ void e5() {
     Session session;
     expect(session.advance(Start{room, false}, at(0)), opens(1), "E5 Start");
     expect(session.advance(Opened{1}, at(10)), {}, "E5 Opened{1}");
-    expect(text(session, 1, W, at(20)), subscribes(1, "1"), "E5 W on 1");
+    const auto asked = text(session, 1, W, at(20));
+    expect(asked, subscribes(1, "1"), "E5 W on 1");
     expect_connection(session, ConnectorConnection::connecting, "E5");
     expect_gaps(session, {}, "E5");
+    check(!asked.empty() && std::holds_alternative<Subscribe>(asked.front()) &&
+              subscribe_frame(std::get<Subscribe>(asked.front()), bytes("synthetic-jwt")) ==
+                  subscription,
+          "E5 the frame sent");
 }
+
+void expect_word(const Session &, std::string_view expected, std::string_view what);
 
 void e6() {
     Session session;
@@ -331,6 +342,20 @@ void e6() {
     check(report.installation == ConnectorInstallation::validated, "E6 installation validated");
     check(report.gap == ConnectorGap::none, "E6 gap none");
     expect_gaps(session, {}, "E6");
+    expect_word(session, "no word", "E6");
+    // The check compares the whole configured ID, whatever its form or length.
+    for (const std::string &id : {std::string("a"), std::string(256, 'a')}) {
+        const auto what = "E6 ID of " + std::to_string(id.size());
+        Session other;
+        expect(other.advance(Start{id, false}, at(0)), opens(1), what);
+        expect(other.advance(Opened{1}, at(10)), {}, what);
+        expect(text(other, 1, W, at(20)), {Subscribe{1, "1", id}}, what);
+        expect(text(other, 1, A("1", id), at(30)), {}, what);
+        expect_state(other, ConnectorConnection::connected, ConnectorGap::none, what);
+        check(other.report({true}).installation == ConnectorInstallation::validated, what);
+        expect_gaps(other, {}, what);
+        expect_word(other, "no word", what);
+    }
 }
 
 void e7() {
@@ -521,6 +546,8 @@ void e20() {
     expect(session.advance(Tick{}, at(100000)), {}, "E20 Tick e100000");
     expect_gaps(session, {{GapReason::closed, 1006, U + 4000, true, std::nullopt}}, "E20");
     expect_state(session, ConnectorConnection::disconnected, ConnectorGap::unrecoverable, "E20");
+    expect_item_gaps(session, astro::Gap::reconnect_interruption, "E20");
+    expect_word(session, "channel_mismatch", "E20");
 }
 
 void e21() {
@@ -681,14 +708,12 @@ void e31() {
 
 void e33() {
     const auto jwt = bytes("synthetic-jwt");
+    check(subscribe_frame(Subscribe{1, "1", room}, jwt) == subscription, "E33 subscribe frame");
+    check(subscribe_frame(Subscribe{1, "1", R"(a"b\c)"}, jwt) == subscription, "E33 other room");
     check(
-        subscribe_frame(Subscribe{1, "1", room}, jwt) ==
-            R"({"type":"subscribe","nonce":"1","data":{"topic":"channel.tips","room":"synthetic-room","token":"synthetic-jwt","token_type":"jwt"}})",
-        "E33 subscribe frame");
-    check(
-        subscribe_frame(Subscribe{1, "1", R"(a"b\c)"}, jwt) ==
-            R"({"type":"subscribe","nonce":"1","data":{"topic":"channel.tips","room":"a\"b\\c","token":"synthetic-jwt","token_type":"jwt"}})",
-        "E33 escaped room");
+        subscribe_frame(Subscribe{1, "1", room}, bytes(R"(a"b\c)")) ==
+            R"({"type":"subscribe","nonce":"1","data":{"topic":"channel.tips","token":"a\"b\\c","token_type":"jwt"}})",
+        "E33 escaped token");
 }
 
 void e34() {
@@ -1002,7 +1027,9 @@ void e47() {
 
 void e48() {
     std::vector<std::string> ignored{
-        R"({"type":"response","nonce":"1","data":{"topic":"channel.tips"}})"};
+        R"({"type":"response","nonce":"1","data":{"topic":"channel.tips"}})",
+        R"({"type":"response","nonce":"1","data":{"topic":"channel.tips","room":""}})",
+        R"({"type":"response","nonce":"1","data":{"topic":"channel.tips","room":5}})"};
     for (const auto &row : refusals) {
         if (row.word == "rate_limit")
             continue;
@@ -1044,7 +1071,7 @@ void e48() {
     expect(rebound.advance(Opened{2}, at(6010)), {}, "E48 rebound Opened{2}");
     expect(text(rebound, 2, W, at(6020)), subscribes(2, "2"), "E48 rebound W on 2");
     expect(text(rebound, 2, A("2", "other-room"), at(6030)), closes(2), "E48 rebound A on 2");
-    expect_word(rebound, "no word", "E48 rebound");
+    expect_word(rebound, "channel_mismatch", "E48 rebound");
     expect_deadline(rebound, std::nullopt, "E48 rebound");
     expect_gaps(rebound, {{GapReason::closed, 1006, U + 4000, true, std::nullopt}}, "E48 rebound");
 }
@@ -1079,6 +1106,93 @@ void e49() {
     step(backoff, Text{2, W}, 1060, subscribes(2, "2"), "no word");
     step(backoff, Text{2, A("2", room)}, 1070, {}, "no word");
     expect_connection(backoff, ConnectorConnection::connected, "E49 backoff");
+}
+
+// StreamElements names another channel than the configured one on the first answer.
+void e50() {
+    for (const std::string other : {"other-room", "Synthetic-room"})
+        for (const bool resumed : {false, true}) {
+            Session session;
+            welcomed(session, resumed);
+            const auto what = "E50 " + other + (resumed ? " resumed" : "");
+            expect(text(session, 1, T("d-1"), at(25)), {}, what + " tip before");
+            expect(text(session, 1, A("1", other), at(30)), closes(1), what);
+            expect(text(session, 1, T("d-1"), at(40)), {}, what + " tip after");
+            expect_idle(session, what);
+            expect_word(session, "channel_mismatch", what);
+            expect_state(session, ConnectorConnection::disconnected, ConnectorGap::unknown, what);
+            check(session.report({true}).installation == ConnectorInstallation::unknown,
+                  what + ": installation unknown");
+            expect_item_gaps(session, std::nullopt, what);
+        }
+}
+
+void e51() {
+    const auto step = [](Session &session, const Input &input, std::int64_t elapsed,
+                         const Effects &effects, std::string_view word) {
+        const auto what = "E51 e" + std::to_string(elapsed);
+        expect(session.advance(input, at(elapsed)), effects, what);
+        expect_word(session, word, what);
+    };
+    const std::string other = A("1", "other-room"), right = A("1", room), next = A("2", room);
+    Session again, stopped;
+    for (auto *session : {&again, &stopped}) {
+        welcomed(*session);
+        step(*session, Text{1, other}, 30, closes(1), "channel_mismatch");
+        step(*session, Text{1, other}, 40, {}, "channel_mismatch");
+        step(*session, Text{1, right}, 41, {}, "channel_mismatch");
+        expect_deadline(*session, std::nullopt, "E51");
+        expect_state(*session, ConnectorConnection::disconnected, ConnectorGap::unknown, "E51");
+    }
+    step(again, Start{room, false}, 50, opens(2), "no word");
+    expect_connection(again, ConnectorConnection::connecting, "E51 Start");
+    step(again, Opened{2}, 60, {}, "no word");
+    step(again, Text{2, W}, 70, subscribes(2, "2"), "no word");
+    step(again, Text{1, right}, 75, {}, "no word");
+    step(again, Text{2, next}, 80, {}, "no word");
+    expect_state(again, ConnectorConnection::connected, ConnectorGap::none, "E51 A on 2");
+    step(stopped, Stop{}, 50, {}, "no word");
+    expect_deadline(stopped, std::nullopt, "E51 Stop");
+    expect_connection(stopped, ConnectorConnection::disconnected, "E51 Stop");
+}
+
+// Another channel in an answer that does not belong to the pending subscription.
+void e52() {
+    int number = 0;
+    for (
+        const std::string &frame :
+        {A("x", "other-room"),
+         std::string(R"({"type":"response","data":{"topic":"channel.tips","room":"other-room"}})"),
+         std::string(
+             R"({"type":"response","nonce":"1","data":{"topic":"channel.other","room":"other-room"}})"),
+         std::string(
+             R"({"type":"response","nonce":"1","nonce":"1","data":{"topic":"channel.tips","room":"other-room"}})")}) {
+        Session session;
+        welcomed(session);
+        const auto what = "E52 case " + std::to_string(++number);
+        expect(text(session, 1, frame, at(30)), {}, what);
+        expect_state(session, ConnectorConnection::connecting, ConnectorGap::unknown, what);
+        expect_word(session, "no word", what);
+        expect(session.advance(Tick{}, at(10019)), {}, what + " Tick e10019");
+        expect(session.advance(Tick{}, at(10020)), closes(1), what + " Tick e10020");
+        expect(text(session, 1, A("1", room), at(10030)), {}, what + " late A");
+        expect_connection(session, ConnectorConnection::disconnected, what + " late A");
+        expect_word(session, "no word", what + " wait");
+        expect_exact_retry(session, 11020, 2, what);
+        expect(session.advance(Opened{2}, at(11030)), {}, what + " Opened{2}");
+        expect(text(session, 2, W, at(11040)), subscribes(2, "2"), what + " W on 2");
+        expect(text(session, 1, A("2", "other-room"), at(11050)), {}, what + " A on 1");
+        expect(text(session, 2, A("2", room), at(11060)), {}, what + " A on 2");
+        expect_state(session, ConnectorConnection::connected, ConnectorGap::none, what);
+        expect_word(session, "no word", what);
+    }
+    Session connected;
+    live(connected);
+    for (const std::string &id : {std::string("other-room"), room, room}) {
+        expect(text(connected, 1, A("1", id), at(40)), {}, "E52 live");
+        expect_state(connected, ConnectorConnection::connected, ConnectorGap::none, "E52 live");
+        expect_word(connected, "no word", "E52 live");
+    }
 }
 
 struct Row {
@@ -1135,6 +1249,9 @@ const Row rows[] = {
     {"e47-refusal-words", e47},
     {"e48-ignored-errors", e48},
     {"e49-refusal-lifetime", e49},
+    {"e50-channel-mismatch", e50},
+    {"e51-mismatch-lifetime", e51},
+    {"e52-mismatch-ignored", e52},
 };
 } // namespace
 
