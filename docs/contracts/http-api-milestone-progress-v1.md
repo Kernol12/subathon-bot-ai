@@ -128,14 +128,17 @@ route. No successful partial body exists; after publication begins, failure clos
   retained R and server file, the targets, the selected definition, the ordered prefix
   and the origin of each member in the same read. Partial, contradictory or excess
   facts among these, totals of all revisions and reserved groups that do not fit
-  together, or a prefix that misses a reached target, are 503. Not checked, because no
-  reply uses them and only a direct change to the database can damage them: the
-  contents of older prefix revisions, whether an empty one is missing or extra, the
-  queue order of the reserved groups and the document of a unit result. Only a store
-  without any milestone history, from an event that an older version started, may
-  instead derive the prefix from the score (an empty supplied prefix), and only while
-  both conditions below hold. They do not apply to a stored history. Otherwise, or
-  without either source, step 5 is 503:
+  together, or a prefix that misses a target at or below the current score, are 503.
+  Not checked, because no reply uses them and only a direct change to the database can
+  damage them: the contents of older prefix revisions, whether an empty one is missing
+  or extra, the queue order of the reserved groups and the document of a unit result.
+  Nor is it noticed when a change to the database removes the last member together with
+  its group and its length while the score is below its target, for example after a
+  refund: the read then shows that milestone as not reached, and a later credit can
+  earn it again. Only a store without any milestone history, from an event that an
+  older version started, may instead derive the prefix from the score (an empty
+  supplied prefix), and only while both conditions below hold. They do not apply to a
+  stored history. Otherwise, or without either source, step 5 is 503:
   - nothing can lower the score: no negative micro-points delta is applied, and no
     reversal, edit, manual-completion or reset owner is composed. The guard is
     #1331's server-file loader refusal: a negative `micro_points` delta is
