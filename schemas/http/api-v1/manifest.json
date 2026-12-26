@@ -298,6 +298,16 @@
       "schema_pointer": "/components/schemas/SetupRulesTry"
     },
     {
+      "path": "examples/setup-rules-draft.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupRuleDraftRequest"
+    },
+    {
+      "path": "examples/setup-rules-draft-result.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupRuleDraftResult"
+    },
+    {
       "path": "examples/setup-status-before.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SetupStatus"

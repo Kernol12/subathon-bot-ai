@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 22 to 23,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 23 to 24,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 1,
 http-api-timer-lifecycle-v1 revision 2, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 2,
 http-api-setup-trial-v1 revision 1, http-api-provider-status-v1 revision 1,
 http-api-setup-time-v1 revision 2,
-http-api-setup-rules-v1 revision 1 to 2 (#1730),
+http-api-setup-rules-v1 revision 3 to 4 (#1760),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 3,
@@ -15,6 +15,9 @@ Values come from docs/contracts/http-api-v1.md, the common wire contract and the
 reference profiles it reuses, never from a validator result. They describe JSON
 shapes only, not negotiation outcomes, authentication or runtime support.
 """
+
+import json
+from pathlib import Path
 
 _STEPS = [{"step": name, "state": state} for name, state in (
     ("owner", "done"), ("public_url", "done"), ("language", "not_available"),
@@ -63,6 +66,12 @@ _TOTALS = {key: _TRIAL[key] for key in ("matched_rules", "main_delta_ms", "main_
 _TRY = {"simulated": True, "bits": "1000000", "configuration_ref": "52", "reason": None, "totals": _TOTALS,
         "rules": [_RAN, _OFF], "priority_ties": [["72", "73"]], "not_covered": _TRIAL["not_covered"]}
 _TRY_REFUSED = {**_TRY, "reason": "missing_fact", "totals": None, "rules": [{**_RAN, "actions": []}, _OFF]}
+# The text in `definition` is a document of its own: the one of the package example is read here.
+_DRAFT = json.loads((Path(__file__).parents[2] / "schemas/http/api-v1/examples/setup-rules-draft.json").read_text("utf-8"))
+_DEFINITION = json.loads(_DRAFT["definition"])
+_AT = {key: _DRAFT[key] for key in ("bits", "configuration_ref", "index")}
+_DRAFTED = {"accepted": True, "revision": "0", "version_ref": "31", "trial": _TRY}
+_NOT_DRAFTED = {"accepted": False, "code": "author_use", "place": "rules.definitions[1].actions[0].delta", "detail": None}
 _LINK_COMMAND = {"overlay": "timer", "operation_id": "01", "expected_revision": "0"}
 _LINK = {"overlay": "timer", "generation": "1",
          "link": "https://timer.example/overlay/timer#credential=ov1." + "0" * 64}
@@ -449,6 +458,32 @@ API_V1_CASES = (
        {**_TRY, "rules": [{**_RAN, "actions": [{**_TRIED_ACTION, name: value}]}]}, False) for name, value in (
         ("action_ref", ""), ("unit", "whole_count"), ("requested", 5), ("applied", "9223372036854775808"),
         ("limited", None), ("fixed", "5"))),
+    *((f"draft.{kind}", "SetupRuleDraftRequest", {**_AT, "kind": kind, **more}, True) for kind, more in (
+        ("new", {"definition": ""}), ("replace", {"definition": _DRAFT["definition"]}), ("remove", {}), ("move", {"to": "4096"}))),
+    *((f"draft.missing_{name}", "SetupRuleDraftRequest",
+       {key: value for key, value in _DRAFT.items() if key != name}, False) for name in _DRAFT),
+    *((f"draft.{index}", "SetupRuleDraftRequest", {**request, **change}, False)
+      for index, (request, change) in enumerate((
+          (_DRAFT, {"operation_id": "01"}), (_DRAFT, {"kind": "other"}), (_DRAFT, {"to": "0"}), (_DRAFT, {"kind": "remove"}),
+          (_DRAFT, {"kind": "move", "to": "1"}), (_AT, {"kind": "move"}), (_AT, {"kind": "remove", "to": "0"}),
+          (_DRAFT, {"index": 0}), (_DRAFT, {"index": "00"}), (_DRAFT, {"index": "4097"}), (_DRAFT, {"bits": "0"}),
+          (_DRAFT, {"configuration_ref": "5"}), (_DRAFT, {"configuration_ref": "5A"}),
+          (_DRAFT, {"configuration_ref": "ff" * 257}), (_DRAFT, {"definition": _DEFINITION})))),
+    ("draft_rule.example", "SetupRuleDraftDefinition", _DEFINITION, True),
+    *((f"draft_rule.{index}", "SetupRuleDraftDefinition", {**_DEFINITION, **change}, False) for index, change in enumerate((
+        {"version_ref": "31"}, {"priority": 0}, {"rule_ref": "sub"}, {"note": ""}, {"actions": [_ACTION]}))),
+    ("draft_result.accepted", "SetupRuleDraftResult", _DRAFTED, True),
+    ("draft_result.removed", "SetupRuleDraftResult", {**_DRAFTED, "version_ref": None}, True),
+    ("draft_result.refused", "SetupRuleDraftResult", _NOT_DRAFTED, True),
+    ("draft_result.exclusion", "SetupRuleDraftResult",
+     {**_NOT_DRAFTED, "code": "invalid_value", "place": "rules.definitions[0].excluded_rule_refs[2]",
+      "detail": "rules.definitions[4095] does not rank lower"}, True),
+    *((f"draft_result.{index}", "SetupRuleDraftResult", {**result, **change}, False)
+      for index, (result, change) in enumerate((
+          (_NOT_DRAFTED, {"totals": _TOTALS}), (_NOT_DRAFTED, {"trial": _TRY}), (_NOT_DRAFTED, {"code": "conflict"}),
+          (_NOT_DRAFTED, {"place": "rules.definitions[0].Pasted key"}), (_NOT_DRAFTED, {"place": ""}),
+          (_NOT_DRAFTED, {"detail": "other"}), (_DRAFTED, {"revision": 0}), (_DRAFTED, {"trial": None}),
+          (_DRAFTED, {"detail": None})))),
     ("rule.smallest", "SetupRule", _RULE, True),
     ("rule.full", "SetupRule",
      {**_RULE, "enabled": True, "priority": "-9223372036854775808", "exclusive_group_ref": "67",

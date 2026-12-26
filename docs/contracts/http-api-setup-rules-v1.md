@@ -1,4 +1,4 @@
-# HTTP API — setup rules v1, revision 3
+# HTTP API — setup rules v1, revision 4
 
 [#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), specification v0.45 §§6
 and 16, decisions board.315, board.320, board.339 and board.340. Identity
@@ -6,7 +6,9 @@ and 16, decisions board.315, board.320, board.339 and board.340. Identity
 [api.v1 package](../../schemas/http/api-v1/manifest.json). Revision 1 (#1729) has the
 read, revision 2 ([#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730)) adds the
 dry run of §5, revision 3 ([#1750](https://github.com/Kernol12/subathon-bot-ai/issues/1750))
-says what an exclusion names.
+says what an exclusion names, revision 4
+([#1760](https://github.com/Kernol12/subathon-bot-ai/issues/1760), decision board.352) adds the
+trial of one change in §6.
 
 ## 1. Route and access
 
@@ -14,6 +16,7 @@ says what an exclusion names.
 | --- | --- |
 | GET `/api/v1/setup/rules` | The rules in force |
 | POST `/api/v1/setup/rules/try` | What each rule does with a number of Bits (§5) |
+| POST `/api/v1/setup/rules/draft` | The same after one change that is not saved, or why it cannot be saved (§6) |
 
 Import [HTTP API v1](http-api-v1.md) §§1–6. Append `api.setup-rules.v1` last in registry
 order and advertise it only with the verified edge. Headers and listener limits are those of
@@ -158,3 +161,124 @@ section.
 | Z17 | A pending review | 200 |
 | Z18 | A full queue, a lost acknowledgement | 503 at once, no reply |
 | Z19 | Private names in the server file | Not in the log, in the reply only as OpaqueBytes |
+
+## 6. Try one change
+
+Before the first Start the owner tries one change of the rules. The server builds the complete
+changed list, checks it like the server file and runs §5 with it. Nothing is saved, reserved or
+granted. Access and the writer unit are those of §1, without fresh authentication. There is no
+`operation_id`, and a repeated request is a new check. No log line holds a body, a name, a
+reference, a proposed value or the session token.
+
+### 6.1 Request
+
+The body is the closed
+[SetupRuleDraftRequest](../../schemas/http/api-v1/examples/setup-rules-draft.json). Every value is a
+string and every form needs the first four members.
+
+| Member | Value |
+| --- | --- |
+| `bits` | As in §5 |
+| `configuration_ref` | The value of the read (§2) that the client saw, 1 to 256 bytes as lowercase hex |
+| `kind` | `new`, `replace`, `remove` or `move` |
+| `index` | Canonical "0" to "4096". With N rules, `new` inserts before `index` 0 to N, where N appends. The others name one of 0 to N−1 |
+| `to` | Only with `move`, the same form. The rule is removed first and then stands at `to`, 0 to N−1 and not `index` |
+| `definition` | Only with `new` and `replace`: the rule as JSON text. `replace` keeps the `rule_ref` |
+
+`definition` holds one strict JSON object, a
+[rule of §2](../../schemas/http/api-v1/api.json) (SetupRuleDraftDefinition) without `version_ref`,
+neither at the rule nor at an action. Integers are strings, references are lowercase hex of UTF-8
+text, and texts and decimals stay as they are. Nothing is filled in, normalised or rounded.
+
+The whole request keeps the 4096 bytes of [reference HTTP](reference-http-v1.md) §4: method, target,
+12, all header fields and the body. Within them only `definition` has a bound of 4096 for the quoted
+and for the decoded string. The other scan bounds stay.
+
+### 6.2 The changed list
+
+Both generation limits stay. The server gives the versions. An inserted, replaced or moved rule gets
+`setup/V/K`: V is the next revision of the saved rules, so 1 while none are saved, and K is the first
+number from 0 for which no rule and no action of the current list has that version. Every action of
+an inserted or replaced rule gets the same version. A moved rule keeps those of its actions, and
+every other rule stays as it is. The versions are provisional.
+
+The changed settings are the bytes in force with a new value of the top-level key `rules`: compact
+JSON with the members in the order of the file and of `definition`. The new `version_ref` stands last
+in its object, or in its old place after a move. In a string `"` and `\` have a backslash, bytes below
+0x20 are lowercase `\u00xx` and everything else is UTF-8. Their version follows from these bytes as
+for a [server file](../../server/include/subathon/server/server_file_configuration.hpp).
+
+### 6.3 Reply
+
+The 200 [SetupRuleDraftResult](../../schemas/http/api-v1/examples/setup-rules-draft-result.json) is
+closed and every member is required.
+
+| Member | Value if the change could be saved |
+| --- | --- |
+| `accepted` | true |
+| `revision` | The revision of the saved rules that the change starts from. "0" while none are saved |
+| `version_ref` | The provisional version of the rule, OpaqueBytes. Null for `remove` |
+| `trial` | The reply of §5 for the changed settings, with their `configuration_ref` |
+
+`trial` says what the rules select and add. A missing fact or a reached limit in it does not prevent
+saving. It promises nothing about a later contribution.
+
+| Member | Value if it could not |
+| --- | --- |
+| `accepted` | false |
+| `code` | `invalid_syntax`, `unknown_key`, `missing_key`, `invalid_value`, `unsupported_value`, `resource_limit`, `author_use` or `author_grant` |
+| `place` | `index`, `to`, `definition`, `rules` or a path in the changed list, such as `rules.definitions[1].actions[0].delta`. Indices count from 0 |
+| `detail` | For a wrong exclusion "no such rule" or "rules.definitions[K] does not rank lower", otherwise null |
+
+No reply holds a name or a value of a refused definition.
+
+### 6.4 Order
+
+The first failure wins. These end without a result:
+
+| Step | Condition | Reply |
+| --- | --- | --- |
+| 1 Body, before the credentials | As step 1 of [setup time](http-api-setup-time-v1.md) §4, for the members of §6.1. The text in `definition` is not read yet | 400 `invalid_encoding`, `invalid_json` or `invalid_primitive`, 413 `resource_limit` |
+| 2 Access and facts | Steps 2 and 3 there | 401, 403, 503 |
+| 3 State | A timer state is stored, or `configuration_ref` is not the one in force | 409 `conflict` |
+
+Then the change is checked, and the first problem is the 200 with `accepted` false:
+
+| Step | Condition | `code` at `place` |
+| --- | --- | --- |
+| 4 Position | `index`, then `to` outside its range | `invalid_value` at the member |
+| 5 Text | No strict JSON text, a key twice in an object. No object. Nested deeper than the server file allows | `invalid_syntax`, `invalid_value`, `resource_limit` at `definition` |
+| 6 Version | A `version_ref` at the rule, then at an action | `unknown_key` at that object |
+| 7 Spelling | In the order of the text: an integer that is not a canonical string in its range, or a reference that is not lowercase hex of UTF-8 text | `invalid_value` at the member |
+| 8 Identity | `new` with a `rule_ref` of the list, or `replace` with another one | `invalid_value` at the `rule_ref` |
+| 9 List | The checks 2 and 5 to 9 of the server file for the changed settings, exclusions last, also of rules that are off. An unknown key gives its object. More than 262,144 bytes gives `resource_limit` at `rules` | As there |
+| 10 Read | The read of the changed settings would exceed 65,536 bytes | `resource_limit` at `rules` |
+| 11 Credit | Only for `new` and `replace`, also for a rule that is off: for each action in order, the owner may not use this exact credit, or may not delegate it | `author_use`, then `author_grant` at the `delta` |
+
+Step 11 never looks at another rule. `move` and `remove` check no credit right. Unreadable rights, or
+a reply over 65,536 bytes, give 503 `unavailable`. A full queue and an unknown outcome are as in §3.
+
+### 6.5 Examples
+
+S is the sample server file. Rules answer every cheer unless stated otherwise.
+
+| ID | Given | Result |
+| --- | --- | --- |
+| RD01 | S, `replace` with 1500 ms, 100 and 99 Bits | The package example, then `condition_no_match` and the same version |
+| RD02 | S, a rule of 17 ms before and after `sub` | Both orders, 60017 ms |
+| RD03 | S, `remove` | No rules, `version_ref` null |
+| RD04 | a and b in one group, equal priority, b moved first | The tie b, a. Only b gets a version |
+| RD05 | a excludes b: b removed, moved first, replaced with a higher priority | The exclusion and why |
+| RD06 | S, a rule that is off excludes itself or an unknown rule. A rule before `sub` excludes it | The exclusion and why, then accepted |
+| RD07 | A `rule_ref` twice, another one on `replace`, `index` and `to` out of range | `invalid_value` at each |
+| RD08 | An unknown key, a missing name, another target, negative points, a `version_ref` | The code and place of each |
+| RD09 | An unknown fact under `not`. Integers at their ends and a name that begins with U+FEFF | `missing_fact`, then every digit and byte in the version |
+| RD10 | A saved timer with a maximum, the old and the new `configuration_ref` | 409, then the cut credit |
+| RD11 | 4096 list entries and one rule more. More rule text than a configuration holds | `resource_limit` at `rules.definitions`, at `rules` |
+| RD12 | A server file of the largest size, the same rule in S. A request of 4096 bytes and of 4097 | `resource_limit` at `rules`, accepted. 200, 431 |
+| RD13 | No session, another account, an Origin, an old sign-in, after logout | 401, 403, 403, 200, 401 |
+| RD14 | Wrong bodies with and without credentials, a key twice in `definition` | 400 or 413, `invalid_syntax` |
+| RD15 | The right to use or to delegate a credit is missing | `author_use`, `author_grant`, also when off. `move` and `remove` are accepted |
+| RD16 | Repeated trials, then after the Start and while paused | Store, read and dry run unchanged, then 409 |
+| RD17 | Private names and an unknown key, then a damaged saved timer | Nothing in the log, 503 |
+| RD18 | A full queue, a lost acknowledgement | 503 at once, no reply |
