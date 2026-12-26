@@ -475,7 +475,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/418/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1826/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -486,7 +486,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/418/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1826/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -555,13 +555,14 @@ class OrbitScenario final : public MilestoneScenario {
     }
 
     // #1762: the time settings, named as timeReply reads them. This one answers the read that is
-    // due and every later one; "hold" leaves them unanswered.
+    // due and every later one; "hold" leaves them unanswered. "capped" is G with 1:00:10 at most.
     Q_INVOKABLE void time(const QString &name) {
         auto &peer = shell->server;
         peer.timeAlways.reset();
         if (name == u"hold")
             return;
-        peer.timeAlways = test::timeReply(name);
+        peer.timeAlways = name == u"capped" ? test::timeWith({{"maximum_main_ms", "3610000"}})
+                                            : test::timeReply(name);
         if (peer.timePending)
             peer.timeAnswer(*peer.timeAlways);
     }
@@ -628,6 +629,30 @@ class OrbitScenario final : public MilestoneScenario {
         const auto late = std::exchange(shell->server.triesLate, {});
         for (const auto &completion : late)
             completion(test::triedReply(name));
+        return int(late.size());
+    }
+    // #1826: every switched rule that was tried, as "100 1. Alpha on", and its answers, named as
+    // draftReply reads them.
+    Q_INVOKABLE QStringList drafts() const {
+        QStringList sent;
+        for (const auto &body : shell->server.drafts) {
+            const auto request = test::draftIn(body);
+            const auto rule = request["definition"];
+            sent << QString("%1 %2. %3 %4")
+                        .arg(request["bits"].toString())
+                        .arg(request["index"].toString().toInt() + 1)
+                        .arg(rule["name"].toString(), rule["enabled"].toBool() ? "on" : "off");
+        }
+        return shell->server.rulesValid ? sent : QStringList{"invalid"};
+    }
+    Q_INVOKABLE bool draftPending() const { return bool(shell->server.draftPending); }
+    Q_INVOKABLE bool draftAnswer(const QString &name) {
+        return shell->server.draftAnswer(test::draftReply(name));
+    }
+    Q_INVOKABLE int draftsLate(const QString &name) {
+        const auto late = std::exchange(shell->server.draftsLate, {});
+        for (const auto &completion : late)
+            completion(test::draftReply(name));
         return int(late.size());
     }
     Q_INVOKABLE void timeZone(bool berlin) {

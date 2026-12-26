@@ -27,7 +27,7 @@ void RulesSetupModel::setLanguageModel(LanguageModel &language) {
 }
 
 void RulesSetupModel::bind(ConnectionModel &connection, LoginModel &login,
-                           RulesSetupTransport &transport) {
+                           RulesSetupTransport &transport, TimeSetupModel *, GuidedSetupModel *) {
     detach();
     connection_ = &connection;
     login_ = &login;
@@ -268,6 +268,11 @@ QString RulesSetupModel::trialId() const {
 QVariantMap RulesSetupModel::trial() const {
     return fresh() && trial_ ? rules_json::display(*trial_, locale_) : QVariantMap();
 }
+
+bool RulesSetupModel::canSwitch() const { return false; }
+QVariantMap RulesSetupModel::draft() const { return {}; }
+void RulesSetupModel::switchRule() {}
+void RulesSetupModel::discard() {}
 
 void RulesSetupModel::edit(const QString &bits) {
     if (!rules_ || trying_)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "desktop_time_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include "subathon/desktop/rules_setup_model.hpp"
 
@@ -174,6 +175,18 @@ inline std::optional<HttpReply> conditionsReply(const QString &name) {
                            : rulesOf("6d6f", {alpha, ruleLike("63", "Gamma"), beta});
 }
 
+// #1826: `rules` with the one at `index` on or off, as other settings.
+inline HttpReply switched(const HttpReply &rules, int index, bool on,
+                          const QString &configuration) {
+    auto list = QJsonDocument::fromJson(rules.body)["definitions"].toArray();
+    auto rule = list[index].toObject();
+    if (rule["enabled"] == on)
+        qFatal("the rule is so already");
+    rule["enabled"] = on;
+    list[index] = rule;
+    return rulesOf(configuration, list);
+}
+
 // #418: the settings of the rows about a trial. "K" is one group of four rules: Alpha also excludes
 // Beta, and Delta is off; its first change is the example's own. The others have only Alpha;
 // "milliseconds" and "micro_points" give it two changes of this unit.
@@ -197,6 +210,8 @@ inline std::optional<HttpReply> settingsToTry(const QString &name) {
         alpha["common_condition"] = notChain(1, leaf("text", "actor_display_name", "equal", "x"));
         return rulesOf("6d66", {alpha});
     }
+    if (name == u"K0") // #1826: with Alpha off
+        return switched(*settingsToTry("K"), 0, false, "6a");
     if (name != u"K")
         return {};
     alpha["excluded_rule_refs"] = QJsonArray{"62"};
@@ -325,6 +340,54 @@ inline HttpReply triedReply(const QString &name) {
     return reply(200, name == u"unusable" ? "{}" : triedBody(name));
 }
 
+// #1826: the request that switches the rule of the example off, written out.
+inline QByteArray draftOfG() {
+    const auto version =
+        QJsonDocument::fromJson(example("setup-rules.json"))["configuration_ref"].toString();
+    const QByteArray rule =
+        R"({"rule_ref":"737562","name":"Subscription or cheer",)"
+        R"("description":"One minute per qualifying event","enabled":false,"priority":"0",)"
+        R"("exclusive_group_ref":null,"excluded_rule_refs":[],"common_condition":[],"triggers":[)"
+        R"({"kind":"subscription","condition":[{"text":{"field":"subscription_tier",)"
+        R"("op":"equal","value":"1000"}}]},{"kind":"cheer","condition":[{"count":)"
+        R"({"field":"bits","op":"at_least","value":"100"}}]}],"actions":[{"action_ref":"616464",)"
+        R"("delta":{"unit":"milliseconds","target_ref":"6d61696e","fixed":"60000"}}]})";
+    return R"({"bits":"100","configuration_ref":")" + version.toLatin1() +
+           R"(","kind":"replace","index":"0","definition":")" +
+           QByteArray(rule).replace('"', R"(\")") + "\"}";
+}
+// Such a request with the rule read from its text, since the order of its members is free. Qt
+// drops a U+FEFF at the start of a text, unless it is escaped.
+inline QJsonObject draftIn(const QByteArray &body) {
+    auto request = QJsonDocument::fromJson(body).object();
+    const auto text = request["definition"].toString().toUtf8();
+    request["definition"] =
+        QJsonDocument::fromJson(QByteArray(text).replace("\xEF\xBB\xBF", "\\ufeff")).object();
+    return request;
+}
+// The answers to a change: `trial` as triedBody writes it, or why the server would not save it.
+inline QByteArray acceptedBody(const QByteArray &trial) {
+    return R"({"accepted":true,"revision":"0","version_ref":"73657475702f312f30","trial":)" +
+           trial + '}';
+}
+inline QByteArray refusedBody(const QByteArray &code, const QByteArray &place) {
+    return R"({"accepted":false,"code":")" + code + R"(","place":")" + place +
+           R"(","detail":null})";
+}
+// "G off" and "K on", which is K0 with Alpha on again; a code with its place, or a status with its
+// code.
+inline HttpReply draftReply(const QString &name) {
+    if (name == u"G off")
+        return reply(200, acceptedBody(tried("7273", "100", {}, "0 0 3600000 0 false",
+                                             '[' + decided("737562", "disabled") + ']')));
+    if (name == u"K on")
+        return reply(200, acceptedBody(triedBody("K")));
+    const auto first = name.section(' ', 0, 0), second = name.section(' ', 1);
+    if (const int status = first.toInt())
+        return second.isEmpty() ? reply(status, {}) : timeRefused(status, second.toLatin1());
+    return reply(200, refusedBody(first.toLatin1(), second.toLatin1()));
+}
+
 // Answers a read at once with `rulesAlways`, or holds it until the test does. Every name is its
 // own.
 struct RulesPeer : RulesSetupTransport {
@@ -352,13 +415,31 @@ struct RulesPeer : RulesSetupTransport {
     QList<Completion> triesLate;
     void tryRules(const QByteArray &authorization, const QString &bits,
                   Completion completion) override {
-        rulesValid &= !tryPending && authorization == rulesBearer;
+        rulesValid &= !tryPending && !draftPending && authorization == rulesBearer;
         tries << bits;
         tryPending = std::move(completion);
     }
     void cancelTry() override {
         if (tryPending)
             triesLate << std::exchange(tryPending, {});
+        if (draftPending)
+            draftsLate << std::exchange(draftPending, {});
+    }
+    // #1826: the trial of a change is held too, and never beside one of the rules.
+    QList<QByteArray> drafts; // the requests sent
+    Completion draftPending;
+    QList<Completion> draftsLate;
+    void tryDraft(const QByteArray &authorization, const QByteArray &body,
+                  Completion completion) override {
+        rulesValid &= !tryPending && !draftPending && authorization == rulesBearer;
+        drafts << QByteArray(body.constData(), body.size());
+        draftPending = std::move(completion);
+    }
+    bool draftAnswer(TransportResult result) {
+        if (!rulesValid || !draftPending)
+            return false;
+        std::exchange(draftPending, {})(std::move(result));
+        return true;
     }
     bool tryAnswer(TransportResult result) {
         if (!rulesValid || !tryPending)
@@ -382,6 +463,7 @@ struct RulesRig : TimerRig, RulesPeer {
         : TimerRig(negotiatedWith({"api.login.v1", capability})) {
         model.bind(connection, login, *this);
     }
+    explicit RulesRig(HttpReply capabilities) : TimerRig(std::move(capabilities)) {} // not bound
     // What the model says: the names of the rules, with the selected one in brackets.
     QString at() const {
         QStringList said{model.offered() ? "offered" : "absent", model.statusId()};
@@ -407,6 +489,18 @@ struct RulesRig : TimerRig, RulesPeer {
         if (!rulesPending)
             poll.advance(std::chrono::seconds(1));
         return rulesAnswer(result) ? at() : "no read";
+    }
+};
+
+// #1826: with the time settings of the same sign-in, which say whether the event has started.
+struct DraftRig : RulesRig, TimePeer {
+    FakeClock timePoll;
+    TimeSetupModel time{timePoll, [this] { return timePoll.now(); },
+                        [] { return QTimeZone(QTimeZone::UTC); }};
+
+    DraftRig() : RulesRig(negotiatedWith({"api.login.v1", kTime, kRules})) {
+        time.bind(connection, login, *this);
+        model.bind(connection, login, *this, &time);
     }
 };
 

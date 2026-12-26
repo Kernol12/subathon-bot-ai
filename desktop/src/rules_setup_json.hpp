@@ -4,6 +4,7 @@
 #include "guided_setup_json.hpp"
 #include "subathon/desktop/negotiate_client.hpp"
 
+#include <QJsonObject>
 #include <QLocale>
 #include <QVariantMap>
 
@@ -40,6 +41,7 @@ struct Rule {
     QList<Line> common;
     QList<Trigger> triggers;
     QList<Change> changes;
+    QJsonObject wire; // as read, which only a change of the rule sends back
     bool operator==(const Rule &) const = default;
 };
 
@@ -67,8 +69,16 @@ struct Decision {
     int blocker = -1;
     QList<Effect> effects;
 };
+// Why the server would not save a change (§6.3), and where.
+struct Refusal {
+    QString nameId;
+    int rule = -1;  // an index into the rules, or -1 for all of them
+    int action = 0; // of this rule, from 1, or 0
+};
 struct Trial {
-    QString reason; // why there are no figures, a catalog ID
+    QString revision;               // of the saved rules, for a change
+    std::optional<Refusal> refusal; // of a change, and then nothing else
+    QString reason;                 // why there are no figures, a catalog ID
     std::optional<guided::Trial> totals;
     std::optional<QList<Decision>> decisions; // one for each rule, unless none were selected
     QList<QList<int>> ties;
@@ -81,6 +91,17 @@ struct Attempt {
     QString problem;
 };
 Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits);
+
+// The request that tries `rules` with the one at `place` switched on or off (§6.1), or the catalog
+// ID that says why it cannot be sent. `authorization` only counts for its size.
+struct Request {
+    QByteArray body;
+    QString problem;
+};
+Request switchRequest(const Rules &rules, int place, const QString &bits,
+                      const QByteArray &authorization);
+// The same as tryOut for the answer to it.
+Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const QString &bits);
 
 // As the model gives it.
 QVariantMap display(const Trial &trial, const QLocale &locale);

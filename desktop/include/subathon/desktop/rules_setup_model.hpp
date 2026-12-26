@@ -9,6 +9,8 @@
 #include <memory>
 
 namespace subathon::desktop {
+class GuidedSetupModel;
+class TimeSetupModel;
 
 namespace rules_json {
 struct Rules;
@@ -19,10 +21,13 @@ class RulesSetupTransport {
   public:
     using Completion = std::function<void(TransportResult)>;
     virtual ~RulesSetupTransport() = default;
-    // One read and one trial at a time, which do not wait for each other.
+    // One read and one trial at a time, which do not wait for each other. A trial is of the rules
+    // in force or, with the whole request in `body`, of one change of them.
     virtual void readRules(const QByteArray &authorization, Completion completion) = 0;
     virtual void cancelRules() = 0;
     virtual void tryRules(const QByteArray &authorization, const QString &bits,
+                          Completion completion) = 0;
+    virtual void tryDraft(const QByteArray &authorization, const QByteArray &body,
                           Completion completion) = 0;
     virtual void cancelTry() = 0;
 };
@@ -30,7 +35,9 @@ class RulesSetupTransport {
 // The rules in force (http-api-setup-rules-v1), only to be shown. They are read once a second, but
 // only while their page is open, since every read is work for the server's one writer. The owner
 // can try them with a number of Bits (#418): each trial is sent once, and its outcome goes with the
-// rules it was made with. Detach before replacing a borrowed session or port.
+// rules it was made with. Before the first Start the owner can also try them with one rule switched
+// on or off (#1826), which saves nothing. That draft stays with the settings it was begun with and
+// ends with the page or the session. Detach before replacing a borrowed session or port.
 class RulesSetupModel final : public QObject {
     Q_OBJECT
     // With a signal of its own: the menu is built from it, also while a page is being entered.
@@ -54,15 +61,25 @@ class RulesSetupModel final : public QObject {
     Q_PROPERTY(QString trialId READ trialId NOTIFY changed)
     // The outcome, or empty: totals (as the setup's trial has them) unless there is a reason, rules
     // in the order of the list (nameId, blocker as an index or -1, changes with nameId, requested,
-    // applied and for a time limitedId) unless none were selected, and ties (lists of indices).
+    // applied and for a time limitedId) unless none were selected, and ties (lists of indices). Of
+    // a change that cannot be saved only refusal: nameId, rule (an index, or -1 for the whole list)
+    // and action (from 1, or 0).
     Q_PROPERTY(QVariantMap trial READ trial NOTIFY changed)
+    // The selected rule can be switched, since the event is known not to have started.
+    Q_PROPERTY(bool canSwitch READ canSwitch NOTIFY changed)
+    // The one switched rule that submit() tries, or empty: index, name, enabled (what it would be),
+    // ready (it can be tried) and frozen (it can only be discarded, now that the settings changed
+    // or the event started).
+    Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
 
   public:
     using Time = std::chrono::milliseconds;
     RulesSetupModel(Clock &wake, std::function<Time()> now);
     ~RulesSetupModel() override;
     void setLanguageModel(LanguageModel &language);
-    void bind(ConnectionModel &connection, LoginModel &login, RulesSetupTransport &transport);
+    // `time` and `guided` say whether the event has started. Without them no rule can be switched.
+    void bind(ConnectionModel &connection, LoginModel &login, RulesSetupTransport &transport,
+              TimeSetupModel *time = nullptr, GuidedSetupModel *guided = nullptr);
     void detach();
     bool offered() const { return offered_; }
     QString statusId() const;
@@ -74,6 +91,8 @@ class RulesSetupModel final : public QObject {
     bool trying() const { return trying_; }
     QString trialId() const;
     QVariantMap trial() const;
+    bool canSwitch() const;
+    QVariantMap draft() const;
 
     // The page was opened: reads at once and then every second. Nothing if it is open already.
     Q_INVOKABLE void enter();
@@ -83,6 +102,9 @@ class RulesSetupModel final : public QObject {
     // Not while a trial is out.
     Q_INVOKABLE void edit(const QString &bits);
     Q_INVOKABLE void submit();
+    // Begins and ends the draft. The Bits stay as they are.
+    Q_INVOKABLE void switchRule();
+    Q_INVOKABLE void discard();
 
   signals:
     void changed();

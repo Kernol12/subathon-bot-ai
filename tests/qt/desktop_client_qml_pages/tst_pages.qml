@@ -2016,4 +2016,157 @@ TestCase {
         compare([rulesTexts(), trialTexts()], [exampleOf(ruleWords.en), trialOf(trialWords.en, denied ? [] : moved ? trialWords.en.changed : trialWords.en[row.tag])])
         compare([item("rulesBits").text, orbit.tries()], ["100", ["100"]])
     }
+
+    // #1826: one rule switched on or off and tried. Rows SV1-SV4 are the brief's table.
+    readonly property var switchWords: ({
+        en: {on: "Try switching on", off: "Try switching off", title: "Unsaved change", run: "Try change", discard: "Discard edits", running: "Running trial…",
+             intro: "The server checks whether you may make this change and tries it with one test cheer. The test begins with the initial time and zero points. It does not look at the current event, milestones or other events. Nothing is saved or sent to Twitch or your chat.",
+             refused: ["You may use this credit yourself, but not put it into a rule.", "1. Alpha, Action 2"]},
+        de: {on: "Einschalten testen", off: "Ausschalten testen", title: "Ungespeicherte Änderung", run: "Änderung testen", discard: "Eingaben verwerfen", running: "Test läuft…",
+             intro: "Der Server prüft, ob Sie diese Änderung machen dürfen, und probiert sie mit einem Test-Cheer aus. Der Test beginnt mit der Anfangszeit und null Punkten. Er berücksichtigt weder das laufende Event noch Meilensteine oder andere Ereignisse. Nichts wird gespeichert oder an Twitch oder Ihren Chat gesendet.",
+             refused: ["Sie dürfen diese Gutschrift selbst verwenden, aber nicht in eine Regel aufnehmen.", "1. Alpha, Aktion 2"]}})
+    // The form of the saved rules with the switch in it, and the form of a rule switched "on" or "off".
+    function switchOf(language, to) {
+        const words = trialWords[language]
+        return [...words.intro.slice(0, 3), switchWords[language][to], "Bits", words.run]
+    }
+    function draftOf(language, title, to, ...said) {
+        const words = switchWords[language]
+        return [words.title, title, ruleWords[language][to], words.intro, words.discard, "Bits", words.run].concat(...said)
+    }
+    function begin(rules, time, options) {
+        enterRules(rules, options)
+        verify(texts(item("rulesPanel")).length > 9, "the rules are there")
+        orbit.time(time)
+        settle()
+        shown("rulesSwitch")
+    }
+
+    function test_RulesSV1_look_data() {
+        return [{tag: "940-en-light", width: 940, height: 600, look: "en-light"}, {tag: "1300-de-dark", width: 1300, height: 800, look: "de-dark"}]
+    }
+    function test_RulesSV1_look(row) {
+        const language = row.look.slice(0, 2), dark = row.look.endsWith("dark"), other = language === "en" ? "de" : "en"
+        const outcome = said => outcomeOf(trialWords[said], trialWords[said].K).slice(5), {on, off} = ruleWords[language]
+        begin("K0", "capped", {language, darkTheme: dark})
+        win.width = row.width
+        win.height = row.height
+        press("rulesSwitch")
+        const flick = view(), field = shown("rulesBits"), run = shown("rulesRun"), discard = shown("rulesDiscard")
+        verify(field.activeFocus && orbit.inView(field) && hidden("rulesSwitch"))
+        press("rule2")
+        compare(trialTexts(), draftOf(language, "1. Alpha", "on"), "still the first rule")
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        compare([trialTexts("draft-running-" + language), orbit.draftPending(), discard.enabled, run.enabled],
+                [draftOf(language, "1. Alpha", "on", switchWords[language].running), true, false, false])
+        verify(orbit.draftAnswer("K on"))
+        settle()
+        const expected = draftOf(language, "1. Alpha", "on", outcome(language))
+        compare(trialTexts("draft-" + row.tag), expected)
+        verify(orbit.inView(labels(item("rulesTrial"))[7]), "the result is in view")
+        compare(rulesTexts().slice(0, 8), ["1. Alpha", off, "2. Beta", on, "3. Gamma", on, "4. Delta", off])
+        compare([discard, field, run].map(part => orbit.nameOf(part)), [switchWords[language].discard, "Bits", switchWords[language].run])
+        compare([discard, field, run].map(part => orbit.roleOf(part)), [Accessible.Button, Accessible.EditableText, Accessible.Button])
+        choose(other, dark)
+        compare(trialTexts(), draftOf(other, "1. Alpha", "on", outcome(other)))
+        choose(language, dark)
+        let drawn = []
+        for (let y = 0; !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+            flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+            settle()
+            compare([orbit.survey(win.contentItem).problems, trialTexts(["draft", row.tag, y].join("-"))], ["", expected])
+            drawn = drawn.concat(orbit.survey(item("rulesTrial")).drawn)
+        }
+        compare(expected.filter(text => !drawn.includes(text)), [], "every text was drawn")
+        verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
+        compare(stops(), rulesStops.concat("rule1", "rule2", "rule3", "rule4", "rulesDiscard", trialStops))
+        const ink = dark ? "#52bfe0" : "#0b6685", plain = orbit.framePixels(discard, ink)
+        run.forceActiveFocus(Qt.TabFocusReason)
+        for (const part of [field, discard]) {
+            keyClick(Qt.Key_Backtab)
+            verify(part.activeFocus, "the way back")
+        }
+        settle()
+        verify(orbit.framePixels(discard, ink) > plain, "focus mark")
+        compare(orbit.drafts(), ["100 1. Alpha on"])
+    }
+
+    function test_RulesSV2_refused() {
+        begin("K", "G")
+        const flick = view(), field = shown("rulesBits")
+        flick.contentY = flick.contentHeight - flick.height
+        settle()
+        mouseClick(shown("rulesSwitch"))
+        settle()
+        compare(trialTexts("draft"), draftOf("en", "1. Alpha", "off"))
+        type("rulesBits", "01")
+        press("rulesRun")
+        compare([field.text, field.activeFocus, orbit.describe(field), orbit.drafts()], ["01", true, trialWords.en.bad, []])
+        type("rulesBits", "100")
+        press("rulesRun")
+        verify(orbit.draftAnswer("author_grant rules.definitions[0].actions[1].delta"))
+        settle()
+        verify(orbit.inView(labels(item("rulesTrial"))[8]), "the warning is in view")
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare(trialTexts("draft-refused-" + language), draftOf(language, "1. Alpha", "off", switchWords[language].refused))
+        }
+        compare(orbit.survey(win.contentItem).problems, "")
+        press("rulesDiscard")
+        compare([trialTexts(), field.text, item("rulesSwitch").activeFocus], [switchOf("en", "off"), "100", true])
+        compare([rulesTexts().slice(0, 2), orbit.drafts(), orbit.tries()], [["1. Alpha", "On"], ["100 1. Alpha off"], []])
+    }
+
+    // Without a word that the event has not started no rule can be switched.
+    function test_RulesSV3_start() {
+        const plain = trialOf(trialWords.en), open = switchOf("en", "off"), minute = ["1. Subscription or cheer", trialWords.en.selected, trialWords.en.minute]
+        enterRules("G")
+        verify(orbit.timePending())
+        compare(trialTexts("draft-unknown"), plain)
+        orbit.time("G")
+        settle()
+        shown("rulesSwitch")
+        compare(trialTexts("draft-open"), open)
+        orbit.time("G locked")
+        tryVerify(() => hidden("rulesSwitch"), 3000)
+        compare(trialTexts("draft-started"), plain)
+        tryRules("Z")
+        compare(trialTexts(), outcomeOf(trialWords.en, ["100", "1", "+0:01:00", "1:01:00", "0", "No", ...minute]))
+        cleanup()
+        enterRules("G", {capabilities: withRules.filter(id => id !== "api.setup-time.v1"), setup: 2})
+        compare(trialTexts(), open, "what prevents the Start is not a Start")
+        now.setup = 1
+        tryVerify(orbit.setupPending, 3000)
+        settle()
+        compare(trialTexts(), plain)
+    }
+
+    function test_RulesSV4_gone() {
+        const send = () => { press("rulesSwitch"); type("rulesBits", "100"); press("rulesRun"); verify(orbit.draftPending()) }
+        // Nothing of the change before is there, not even by undoing.
+        const anew = () => {
+            orbit.rules("hold")
+            press("menuRules")
+            answerRules("G")
+            compare(orbit.draftsLate("G off"), 1, "cancelled once")
+            settle()
+            compare([trialTexts(), item("rulesBits").text], [switchOf("en", "off"), ""])
+            item("rulesBits").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_Z, Qt.ControlModifier)
+            compare(item("rulesBits").text, "")
+        }
+        begin("G", "G")
+        send()
+        go("Server")
+        anew()
+        send()
+        signOut(503)
+        compare(trialTexts("draft-sign-out"), draftOf("en", "1. Subscription or cheer", "off", switchWords.en.running))
+        signOut(200)
+        signIn()
+        anew()
+        compare(orbit.drafts(), Array(2).fill("100 1. Subscription or cheer off"))
+    }
 }

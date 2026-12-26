@@ -289,6 +289,10 @@ class RulesSetupHttp final : public RulesSetupTransport {
         finishProtected(trial_, reply, std::move(completion));
     }
 
+    void tryDraft(const QByteArray &, const QByteArray &, Completion completion) override {
+        completion(TransportFailure{});
+    }
+
     void cancelRules() override { cancelProtected(read_); }
     void cancelTry() override { cancelProtected(trial_); }
 

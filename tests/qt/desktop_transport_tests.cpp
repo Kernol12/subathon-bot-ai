@@ -449,6 +449,34 @@ class DesktopTransportTests : public QObject {
         QCOMPARE(peer.requests.size(), 1);
     }
 
+    // #1826: a switched rule on its own route, with the largest answer and one byte more.
+    void RulesSX1_draft_data() { RulesX2_size_data(); }
+    void RulesSX1_draft() {
+        QFETCH(int, size);
+        QFETCH(int, status);
+        Peer peer;
+        QVERIFY(peer.start());
+        const auto answer = reply(200, draftReply("G off").body.leftJustified(size, ' '));
+        QCOMPARE(answer.body.size(), size);
+        peer.answers = {answer};
+        const auto http = makeRulesSetupHttp(peer.origin());
+        std::optional<TransportResult> result;
+        http->tryDraft(timerAuthorization(), draftOfG(),
+                       [&](TransportResult value) { result = value; });
+        QTRY_VERIFY_WITH_TIMEOUT(result.has_value(), 2000);
+        const auto *received = std::get_if<HttpReply>(&*result);
+        QVERIFY(received);
+        QCOMPARE(received->status, status);
+        QVERIFY(received->body == (status ? answer.body : QByteArray()));
+        QCOMPARE(peer.requests.size(), 1);
+        const auto &r = peer.requests.first();
+        QVERIFY(protectedEnvelope(r, "POST /api/v1/setup/rules/draft HTTP/1.1", peer.serverPort()));
+        QVERIFY(r.body == draftOfG());
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+    }
+
     // #1763 W1: the read of the program, then the save on its own port.
     void TimeW1_save() {
         Peer peer, other;

@@ -527,6 +527,9 @@ Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits) 
     return why.isEmpty() ? Attempt{trial, {}} : Attempt{{}, own.value(why, why)};
 }
 
+Request switchRequest(const Rules &, int, const QString &, const QByteArray &) { return {}; }
+Attempt trySwitched(const HttpReply &, const Rules &, int, const QString &) { return {}; }
+
 QVariantMap display(const Trial &trial, const QLocale &locale) {
     const auto yes = [](bool limited) { return limited ? "provider.yes" : "provider.no"; };
     QVariantMap shown;
