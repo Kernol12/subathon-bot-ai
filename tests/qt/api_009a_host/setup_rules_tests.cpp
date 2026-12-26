@@ -1162,11 +1162,11 @@ class SetupRulesTests final : public QObject {
             return draft(sample, "replace", "0",
                          edit(sub, R"("common_condition":[])", R"("common_condition":)" + arrays));
         };
-        good &= r.drafts({{"a key twice", draft(sample, "replace", "0", twice),
-                           refusal("invalid_syntax", "definition")},
-                          {"13 levels", nested(13),
-                           refusal("invalid_value", in(0, ".common_condition[0]"))},
-                          {"14 levels", nested(14), refusal("resource_limit", "definition")}});
+        good &= r.drafts(
+            {{"a key twice", draft(sample, "replace", "0", twice),
+              refusal("invalid_syntax", "definition")},
+             {"13 levels", nested(13), refusal("invalid_value", in(0, ".common_condition[0]"))},
+             {"14 levels", nested(14), refusal("resource_limit", "definition")}});
         QVERIFY(good);
     }
     void RD15() {
