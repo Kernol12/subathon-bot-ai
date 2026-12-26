@@ -66,6 +66,7 @@ struct OpenChain {
     // the attempt that stopped it, or its anchor event when no attempt was written.
     std::string stopped_attempt;
     std::optional<StopCause> stop_cause; // [80]: why automatic attempts stopped, if they did.
+    bool paused = false;                 // #1783: a pause caused the last closed rollback.
 };
 
 // The host's state. RuleChainHost::State derives from it, so free functions and the seam can
@@ -86,6 +87,8 @@ struct HostState {
     std::set<std::uint64_t> writer_rolled_receipts; // First units the writer rolled back once.
     std::vector<Audit> audits;                      // I1026-AUD: conflict audits, memory only.
     std::vector<Notice> notices;                    // I1026-AUD: ceiling notices, memory only.
+    // #1783: of conflicted_receipts, the intake first units that a pause stopped.
+    std::set<std::uint64_t> paused_receipts;
     // Acceptance-only seam (ChainStoreAccess): faults for the next §5 unit transaction.
     std::optional<server::testing::WorkControlFault> unit_fault;
     bool fail_unit = false;

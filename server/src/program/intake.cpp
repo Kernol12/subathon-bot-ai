@@ -495,6 +495,11 @@ struct Intake::State : QObject {
                     if (stopping || entry.status != chain_state::ChainRefusal::none)
                         return failed();
                     started = true;
+                    // #1783: the end of the pause wakes only for receipts that it stopped.
+                    clock(program).on_resumed([self = QPointer(this)] {
+                        if (self && !self->stopping && self->rules->has_paused())
+                            self->wake();
+                    });
 #if defined(SUBATHON_STREAMELEMENTS_OBSERVER) || defined(SUBATHON_TWITCH_OBSERVER)
                     observer.activation(IntakeState::committed, IntakeReason::none, resumed);
 #endif

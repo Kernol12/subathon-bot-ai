@@ -48,7 +48,8 @@
 //   any int64 overflow                                       -> hold
 // A hold is RulePassFailure::numeric_hold: the unit rolls back, and the host gives it the
 // writer-rollback path (advisor 1121.2): one automatic retry, then automatic_attempts_stopped,
-// released by Resume; no credit is lost and none is applied twice.
+// released by Resume; no credit is lost and none is applied twice. paused_hold() tells the pause
+// hold from every other one: the end of the pause releases that stop too (#1783).
 // A refusal stops that rule at its position (handler_refusal); the pass still commits.
 // effect_ref = key.action_ref + "#" + the request ordinal. Each accepted delta appends one
 // RequestedEffect {action_ref, action_version_ref, rule_ref, target_ref, unit,
@@ -126,6 +127,7 @@ class ServerFileRuleActions final : public rule_chain_state::ActionOwner {
     bool valid_target(const core::RuleBoundAction &) override;
     core::RuleCapability capability(const core::RuleBoundAction &) override;
     void begin_unit(const SqliteWorkSession &) override;
+    bool paused_hold() const override;
     rule_chain_state::UnitEffects unit_effects(const SqliteWorkSession &) override;
 
   private:

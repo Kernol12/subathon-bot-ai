@@ -74,7 +74,10 @@ class RulePorts final {
               chain_state::ChainStoreLimits = {});
     ~RulePorts();
     void start(std::function<void(RuleEntry)>);
+    // An unpaused turn first releases the receipts that a pause stopped (#1783).
     void drive_one(std::function<void(RuleTurn)>);
+    // Whether such receipts wait for the end of the pause.
+    [[nodiscard]] bool has_paused() const;
     std::variant<Inert, RuleReview> review(std::optional<chain_state::chain::ChainKey> = {}) const;
     // Only the held work, for every idle turn. The other lists grow with all stored chains (#1622).
     [[nodiscard]] RuleReview held() const;
