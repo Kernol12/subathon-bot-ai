@@ -1985,6 +1985,16 @@
       }
     },
     {
+      "id": "page.time",
+      "description": "Desktop page with the time settings, its menu entry, and the name of the time of day of the hard end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time"},
+        "de": {"text": "Zeit"}
+      }
+    },
+    {
       "id": "page.time_unknown",
       "description": "In the menu in place of the time left.",
       "parameters": {},
@@ -3812,6 +3822,176 @@
       "translations": {
         "en": {"text": "Enter a valid server address. Use HTTPS for remote servers."},
         "de": {"text": "Bitte eine gültige Serveradresse eingeben. Für entfernte Server HTTPS verwenden."}
+      }
+    },
+    {
+      "id": "time.again",
+      "description": "Name of the setting for the grace period when the timer reaches zero once more.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "At the next zero"},
+        "de": {"text": "Beim nächsten Ablauf"}
+      }
+    },
+    {
+      "id": "time.day",
+      "description": "Name of the date of the hard end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Date"},
+        "de": {"text": "Datum"}
+      }
+    },
+    {
+      "id": "time.denied",
+      "description": "Only the owner may read the time settings.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Access denied. Only the owner can view these settings."},
+        "de": {"text": "Zugriff verweigert. Nur der Inhaber kann diese Einstellungen sehen."}
+      }
+    },
+    {
+      "id": "time.end",
+      "description": "Name of the time at which the subathon ends in any case, in the time zone of this computer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Hard end (local time)"},
+        "de": {"text": "Festes Ende (Ortszeit)"}
+      }
+    },
+    {
+      "id": "time.fresh",
+      "description": "Every grace period has its full length.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Full period"},
+        "de": {"text": "Volle Nachfrist"}
+      }
+    },
+    {
+      "id": "time.grace",
+      "description": "At zero a grace period begins.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Grace period applies"},
+        "de": {"text": "Nachfrist gilt"}
+      }
+    },
+    {
+      "id": "time.immediate",
+      "description": "At zero the subathon ends.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Ends immediately"},
+        "de": {"text": "Sofortiges Ende"}
+      }
+    },
+    {
+      "id": "time.inactive",
+      "description": "Length and reuse of the grace period are stored but have no effect.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "These settings apply only with a grace period."},
+        "de": {"text": "Diese Einstellungen gelten nur mit Nachfrist."}
+      }
+    },
+    {
+      "id": "time.limits",
+      "description": "Group of time settings: initial time, maximum time and hard end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time limits"},
+        "de": {"text": "Zeitgrenzen"}
+      }
+    },
+    {
+      "id": "time.loading",
+      "description": "The time settings are read for the first time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Loading settings…"},
+        "de": {"text": "Einstellungen werden geladen…"}
+      }
+    },
+    {
+      "id": "time.locked",
+      "description": "The time settings are fixed since the first Start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The timer has started. These settings are fixed."},
+        "de": {"text": "Der Timer wurde gestartet. Diese Einstellungen stehen fest."}
+      }
+    },
+    {
+      "id": "time.none",
+      "description": "No hard end is set.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No hard end"},
+        "de": {"text": "Kein festes Ende"}
+      }
+    },
+    {
+      "id": "time.open",
+      "description": "The time settings can still change until the first Start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The timer has not started yet. These settings are not fixed yet."},
+        "de": {"text": "Der Timer wurde noch nicht gestartet. Diese Einstellungen stehen noch nicht fest."}
+      }
+    },
+    {
+      "id": "time.protocol",
+      "description": "The server's answer with the time settings is unusable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Invalid settings reply."},
+        "de": {"text": "Ungültige Antwort zu den Einstellungen."}
+      }
+    },
+    {
+      "id": "time.shared",
+      "description": "The next grace period has only the time that the earlier ones left.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unused time only"},
+        "de": {"text": "Nur Rest der Nachfrist"}
+      }
+    },
+    {
+      "id": "time.unavailable",
+      "description": "The time settings are not known now.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Settings unavailable."},
+        "de": {"text": "Einstellungen nicht verfügbar."}
+      }
+    },
+    {
+      "id": "time.zero",
+      "description": "Group of time settings: what happens when the timer reaches zero.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "At zero"},
+        "de": {"text": "Bei null"}
       }
     },
     {

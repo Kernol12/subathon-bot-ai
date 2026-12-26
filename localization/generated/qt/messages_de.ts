@@ -992,6 +992,11 @@
       <extracomment>Line on the page Timer until the first Start.</extracomment>
       <translation>Die geführte Einrichtung ist noch offen.</translation>
     </message>
+    <message id="page.time">
+      <source>Time</source>
+      <extracomment>Desktop page with the time settings, its menu entry, and the name of the time of day of the hard end.</extracomment>
+      <translation>Zeit</translation>
+    </message>
     <message id="page.time_unknown">
       <source>Time unknown</source>
       <extracomment>In the menu in place of the time left.</extracomment>
@@ -1912,6 +1917,91 @@
       <source>Enter a valid server address. Use HTTPS for remote servers.</source>
       <extracomment>The entered address is not an allowed server origin.</extracomment>
       <translation>Bitte eine gültige Serveradresse eingeben. Für entfernte Server HTTPS verwenden.</translation>
+    </message>
+    <message id="time.again">
+      <source>At the next zero</source>
+      <extracomment>Name of the setting for the grace period when the timer reaches zero once more.</extracomment>
+      <translation>Beim nächsten Ablauf</translation>
+    </message>
+    <message id="time.day">
+      <source>Date</source>
+      <extracomment>Name of the date of the hard end.</extracomment>
+      <translation>Datum</translation>
+    </message>
+    <message id="time.denied">
+      <source>Access denied. Only the owner can view these settings.</source>
+      <extracomment>Only the owner may read the time settings.</extracomment>
+      <translation>Zugriff verweigert. Nur der Inhaber kann diese Einstellungen sehen.</translation>
+    </message>
+    <message id="time.end">
+      <source>Hard end (local time)</source>
+      <extracomment>Name of the time at which the subathon ends in any case, in the time zone of this computer.</extracomment>
+      <translation>Festes Ende (Ortszeit)</translation>
+    </message>
+    <message id="time.fresh">
+      <source>Full period</source>
+      <extracomment>Every grace period has its full length.</extracomment>
+      <translation>Volle Nachfrist</translation>
+    </message>
+    <message id="time.grace">
+      <source>Grace period applies</source>
+      <extracomment>At zero a grace period begins.</extracomment>
+      <translation>Nachfrist gilt</translation>
+    </message>
+    <message id="time.immediate">
+      <source>Ends immediately</source>
+      <extracomment>At zero the subathon ends.</extracomment>
+      <translation>Sofortiges Ende</translation>
+    </message>
+    <message id="time.inactive">
+      <source>These settings apply only with a grace period.</source>
+      <extracomment>Length and reuse of the grace period are stored but have no effect.</extracomment>
+      <translation>Diese Einstellungen gelten nur mit Nachfrist.</translation>
+    </message>
+    <message id="time.limits">
+      <source>Time limits</source>
+      <extracomment>Group of time settings: initial time, maximum time and hard end.</extracomment>
+      <translation>Zeitgrenzen</translation>
+    </message>
+    <message id="time.loading">
+      <source>Loading settings…</source>
+      <extracomment>The time settings are read for the first time.</extracomment>
+      <translation>Einstellungen werden geladen…</translation>
+    </message>
+    <message id="time.locked">
+      <source>The timer has started. These settings are fixed.</source>
+      <extracomment>The time settings are fixed since the first Start.</extracomment>
+      <translation>Der Timer wurde gestartet. Diese Einstellungen stehen fest.</translation>
+    </message>
+    <message id="time.none">
+      <source>No hard end</source>
+      <extracomment>No hard end is set.</extracomment>
+      <translation>Kein festes Ende</translation>
+    </message>
+    <message id="time.open">
+      <source>The timer has not started yet. These settings are not fixed yet.</source>
+      <extracomment>The time settings can still change until the first Start.</extracomment>
+      <translation>Der Timer wurde noch nicht gestartet. Diese Einstellungen stehen noch nicht fest.</translation>
+    </message>
+    <message id="time.protocol">
+      <source>Invalid settings reply.</source>
+      <extracomment>The server&apos;s answer with the time settings is unusable.</extracomment>
+      <translation>Ungültige Antwort zu den Einstellungen.</translation>
+    </message>
+    <message id="time.shared">
+      <source>Unused time only</source>
+      <extracomment>The next grace period has only the time that the earlier ones left.</extracomment>
+      <translation>Nur Rest der Nachfrist</translation>
+    </message>
+    <message id="time.unavailable">
+      <source>Settings unavailable.</source>
+      <extracomment>The time settings are not known now.</extracomment>
+      <translation>Einstellungen nicht verfügbar.</translation>
+    </message>
+    <message id="time.zero">
+      <source>At zero</source>
+      <extracomment>Group of time settings: what happens when the timer reaches zero.</extracomment>
+      <translation>Bei null</translation>
     </message>
     <message id="timer.action.pause">
       <source>Pause</source>

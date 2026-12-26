@@ -74,6 +74,7 @@
 #include "desktop_milestone_view_fixture.hpp"
 #include "desktop_overlay_links_fixture.hpp"
 #include "desktop_sign_out_fixture.hpp"
+#include "desktop_time_setup_fixture.hpp"
 
 #include "subathon/desktop/appearance_model.hpp"
 #include "subathon/desktop/connection_model.hpp"
@@ -159,6 +160,11 @@ QByteArray savedValue(const QByteArray &bytes, const QByteArray &key) {
     }
     return {};
 }
+
+// #1762: a first read on its way, and what TimeRig::at says for the contract's examples G and N.
+const QString kTimeOpen = "in, 1, offered | time.loading";
+const QString kTimeG = "offered | 1:00 | true | 0:02 | false | true";
+const QString kTimeN = "offered | 0:00:01 | 0:00:01.500 | true | 0:00:07 | true | true";
 
 // #1723 K8: while a request is out, a second sign-in is accepted; then the request gets a 401.
 void denyLate(TimerRig &r, SignOutPeer &peer, TimerTransport::Completion &out, QByteArray &bearer) {
@@ -1326,6 +1332,150 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.guide.trialId(), "guided.trial_unavailable");
         QVERIFY(r.next(setupSample()) && r.validSetup);
         QCOMPARE(r.postTrial.sent, 1);
+    }
+
+    // #1762: the time settings, against a scripted peer. The rows are the pull request's table.
+    void TimeM1_offer() {
+        TimeRig other("api.setup-time.v10"), r;
+        QCOMPARE(other.begin(), "in, 0, absent");
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+    }
+
+    void TimeM2_unusable_data() {
+        QTest::addColumn<QByteArray>("part");
+        QTest::addColumn<QByteArray>("wrong");
+        const auto row = [](const char *name, QByteArray part, QByteArray wrong) {
+            QTest::newRow(name) << part << wrong;
+        };
+        row("extra key", "{", R"({"extra":"1",)");
+        row("no reuse", R"("grace_reuse":"fresh",)", "");
+        row("revision twice", R"("revision":"0")", R"("revision":"0","revision":"0")");
+        row("initial as a number", R"("3600000")", "3600000");
+        row("initial 0", R"("3600000")", R"("0")");
+        row("revision 01", R"("revision":"0")", R"("revision":"01")");
+        row("end too large", R"(end_utc_ms":null)", R"(end_utc_ms":"9223372036854775808")");
+        row("maximum below initial", R"(maximum_main_ms":null)", R"(maximum_main_ms":"1")");
+        row("confirmation", R"("end_mode":"grace")", R"("end_mode":"confirmation")");
+        row("editable as a string", R"("editable":true)", R"("editable":"true")");
+    }
+    void TimeM2_unusable() {
+        QFETCH(QByteArray, part);
+        QFETCH(QByteArray, wrong);
+        auto body = example("setup-time.json");
+        QCOMPARE(body.count(part), 1);
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        QCOMPARE(r.next(reply(200, body.replace(part, wrong))), "offered | time.protocol");
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+    }
+
+    void TimeM3_expiry() {
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        r.poll.advance(ms(1000));
+        QCOMPARE(r.timeReads, 2);
+        r.poll.advance(ms(2000));
+        QCOMPARE(r.at(), kTimeG);
+        r.poll.advance(ms(1));
+        QCOMPARE(r.at(), "offered | time.unavailable");
+        QCOMPARE(r.timeReads, 2);
+        QCOMPARE(r.next(timeReply("N")), kTimeN);
+    }
+
+    // Z1: the clock goes forward and back in Berlin. Z2: both ends of the range at UTC+5:45.
+    void TimeZ1Z2_zone_data() {
+        QTest::addColumn<QString>("end"); // empty: every number at its limit
+        QTest::addColumn<QString>("expected");
+        const auto row = [](const char *name, const char *end, const char *expected) {
+            QTest::newRow(name) << end << QString("offered | ") + expected;
+        };
+        row("Z1 before the gap", "1711846799999",
+            "1:00 | 2024-03-31 | 01:59:59.999 | 31 March 2024, 01:59:59.999 (UTC+1) | true | 0:02 "
+            "| false | true");
+        row("Z1 after the gap", "1711846800000",
+            "1:00 | 2024-03-31 | 03:00 | 31 March 2024, 03:00 (UTC+2) | true | 0:02 | false | "
+            "true");
+        row("Z1 first 02:30", "1729989000000",
+            "1:00 | 2024-10-27 | 02:30 | 27 October 2024, 02:30 (UTC+2) | true | 0:02 | false | "
+            "true");
+        row("Z1 second 02:30", "1729992600000",
+            "1:00 | 2024-10-27 | 02:30 | 27 October 2024, 02:30 (UTC+1) | true | 0:02 | false | "
+            "true");
+        row("Z2 zero", "0",
+            "1:00 | 1970-01-01 | 05:45 | 1 January 1970, 05:45 (UTC+5:45) | false | 0:00 | true | "
+            "true");
+        row("Z2 largest", "",
+            "2562047788015:12:55.807 | 2562047788015:12:55.807 | 292278994-08-17 | 12:57:55.807 | "
+            "17 August 292278994, 12:57:55.807 (UTC+5:45) | false | 2562047788015:12:55.807 | "
+            "true | true");
+    }
+    void TimeZ1Z2_zone() {
+        QFETCH(QString, end);
+        QFETCH(QString, expected);
+        auto answer = timeReply(end.isEmpty() ? "largest" : "G");
+        auto body = QJsonDocument::fromJson(answer.body).object();
+        if (!end.isEmpty())
+            body["hard_end_utc_ms"] = end;
+        if (end == u"0") {
+            body["end_mode"] = "immediate";
+            body["grace_duration_ms"] = "0";
+            body["grace_reuse"] = "shared";
+        }
+        TimeRig r;
+        r.zone = end.size() > 1 ? berlin() : quarterToSix();
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(reply(200, QJsonDocument(body).toJson())), expected);
+    }
+
+    void TimeZ3_denied_data() {
+        QTest::addColumn<bool>("renewed");
+        QTest::newRow("present session") << false;
+        QTest::newRow("earlier session") << true;
+    }
+    void TimeZ3_denied() {
+        QFETCH(bool, renewed);
+        SignOutPeer peer;
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        r.poll.advance(ms(1000));
+        if (renewed) {
+            denyLate(r, peer, r.timePending, r.timeBearer);
+            QCOMPARE(r.at(), kTimeG);
+            QCOMPARE(r.next(timeReply("N")), kTimeN);
+        } else {
+            QCOMPARE(r.next(reply(401, {})), "absent");
+            QCOMPARE(r.login.state(), LoginModel::State::SignedOut);
+        }
+    }
+
+    void TimeZ4_lost() {
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        const auto offer = std::exchange(r.server.replies, {});
+        QCOMPARE(r.next(TransportFailure{}), "offered | time.unavailable");
+        r.server.replies = offer;
+        r.reconnect.advance(ms(2000));
+        QCOMPARE(r.at(), "offered | time.loading");
+        r.model.detach();
+        QCOMPARE(r.timeLate.size(), 1);
+        QSignalSpy changes(&r.model, &TimeSetupModel::changed);
+        r.timeLate.first()(timeReply("N"));
+        QCOMPARE(r.at(), "absent");
+        QCOMPARE(changes.size(), 0);
+        QCOMPARE(r.timeReads, 3);
+    }
+
+    void TimeZ10_noZone() {
+        TimeRig r;
+        r.zone = QTimeZone();
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        QCOMPARE(r.next(timeReply("G end")), "offered | time.unavailable");
     }
 };
 

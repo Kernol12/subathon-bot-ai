@@ -46,8 +46,8 @@ actions remain unavailable. At the left stands every target of the read (#1667),
 next or later by the server's count alone; the list goes with the other values.
 
 The window (#1663) is at least 940 x 600. After sign-in a menu at the left leads to Timer,
-Milestones, Connections, Overlay links and Server; the first, second and fourth only if the server
-offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
+Milestones, Connections, Overlay links, Time and Server; the first, second, fourth and fifth only if
+the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
 Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded
 and go on reading. Beside the dial, Timer repeats the next milestone and the state of the two services
 (#1665) from the same reads as their pages. Without a current read a card says "Unknown"; it is
@@ -55,6 +55,10 @@ missing if the server does not offer the read. The menu shows the dial's time an
 state on every page but Timer, and "Time unknown" without a current read. A red mark at Connections
 means that a service is disconnected or needs its setup. While the connection is lost, every page
 says so at the top.
+
+Time (#1762) shows the six time settings of the first Start and whether they are fixed, when the
+server advertises `api.setup-time.v1`. The server alone says that they are fixed. No refused, lost or
+older read leaves a setting on the page. The hard end stands in the time zone of this computer.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,
