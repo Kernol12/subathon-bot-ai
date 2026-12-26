@@ -27,6 +27,8 @@ A rule may exclude only a rule of the same file that ranks lower: one with a sma
 
 Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Each missing key leaves its own provider setup unavailable. Keep credentials out of this file.
 
+Keep `milestones.track_ref` as it was at the owner's first sign-in. The rights for the milestones and for points belong to this name. With another name the program does not show the milestones, and rules that add points are not carried out.
+
 The [native systemd layout](native/README.md) uses the host-enabled
 `subathon_server` target. Its service passes this argument list directly to the
 executable. The credential option names a protected file. Never pass the key itself.
