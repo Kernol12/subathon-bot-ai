@@ -106,9 +106,12 @@ void RulePorts::start(std::function<void(RuleEntry)> done) {
 }
 void RulePorts::drive_one(std::function<void(RuleTurn)> done) {
     state_->defer([this, done = std::move(done)](auto cut) {
+        if (cut && !cut->paused)
+            state_->host.release_paused();
         done(cut ? state_->host.step() : rs::Turn{rs::TurnOutcome::stopped, {}, {}});
     });
 }
+bool RulePorts::has_paused() const { return state_->host.has_paused(); }
 std::variant<Inert, RuleReview> RulePorts::review(std::optional<rs::chain::ChainKey> key) const {
     auto &host = state_->host;
     return RuleReview{host.review(), host.audits(), host.notices(),
