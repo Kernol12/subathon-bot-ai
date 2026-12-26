@@ -1218,6 +1218,11 @@ struct Service::Impl {
     }
 };
 
+SettingsLog make_settings_log(Ms) { // Inert until the implementation of #1803.
+    return {[](const SqliteWorkSession &, const SettingsEntry &) { return false; },
+            [](const SqliteWorkSession &, const SettingsEntry &) { return EntryProof::missing; }};
+}
+
 Service::Service(QByteArray installation, Ports ports)
     : impl_(std::make_unique<Impl>(std::move(installation), std::move(ports))) {}
 Service::~Service() = default;

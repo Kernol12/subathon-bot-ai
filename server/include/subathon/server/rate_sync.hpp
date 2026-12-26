@@ -11,8 +11,9 @@
 
 // #1635, #1731 and #1617 (#402 part 1a.ii): what a caller may ask of the exchange-rate requests.
 // The rules are rate-sync-schedules-logic-v1.md with its corrections 01-10, the stored state is
-// sqlite-rate-sync-state-v1.md. The trusted side is server/src/rate_sync.hpp. No settings route may
-// use this before a general change log exists (#981).
+// sqlite-rate-sync-state-v1.md. The trusted side is server/src/rate_sync.hpp. A settings route
+// (#981) must use the durable change log of #1803 in the same writer transaction. This interface
+// alone grants no route.
 namespace subathon::server::rate_sync {
 // One command. The key is the producer's own, 1-256 bytes like the producer and the actor. The last
 // command is answered again exactly. An older key, or a revision that is not the stored one (0: no
