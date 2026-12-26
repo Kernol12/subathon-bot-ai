@@ -829,6 +829,9 @@ void Intake::credential(decltype(IntakePolicy::with_jwt) use) {
     if (state_->policy.with_jwt)
         state_->startAstro();
 }
+std::string Intake::reported_channel() const {
+    return state_->astro ? state_->astro->reported_channel() : std::string{};
+}
 void Intake::enroll() {
     state_->program.providers().enroll([self = QPointer(state_.get())] {
         if (self && !self->stopping)

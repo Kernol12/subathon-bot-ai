@@ -67,6 +67,15 @@ void ProviderStatusModel::sessionChanged() {
         } else if (status_ == "provider.loading") {
             status_ = "provider.unavailable";
         }
+        // Facts that stay until they expire no longer say that the channel is a different one.
+        for (auto &value : rows_) {
+            auto row = value.toMap();
+            if (row.value("refusalId").toString() != "provider.refusal.channel_mismatch")
+                continue;
+            row.remove("refusalId");
+            row.remove("reportedChannelId");
+            value = row;
+        }
     }
     update();
 }

@@ -9,14 +9,15 @@
 // Durable gap rows belong to #1351 (advisor decision 1348.1 S5); this session keeps in-memory
 // records only. Import and catch-up are cut: streamelements_intake_profile.hpp refuses them.
 // Contract: this header and tests/streamelements_004/EXAMPLES.md (advisor decisions 374.1 to
-// 374.3, 375.10 and 1799.1).
+// 374.3, 375.10, 375.12 and 1799.1).
 //
 // Documented readings, not observed; #375 verifies. Sources: C = the frozen #369 contract
 // (sha256 cc9eb7ac...), S10 = the public Astro WebSockets page (spec l.796):
 //   endpoint below (S10 "Connection"); welcome {"type":"welcome",...} sent after connecting
-//     (S10 "Welcome Message"); subscribe {"type":"subscribe","nonce","data":{"topic","room",
-//     "token","token_type"}} (C "Subscription"; S10 "Client-to-Server Request",
-//     "Authentication");
+//     (S10 "Welcome Message"); subscribe {"type":"subscribe","nonce","data":{"topic","token",
+//     "token_type"}} (C "Subscription"; S10 "Client-to-Server Request", "Authentication").
+//     Observed on 26 Dec 2026 (375.11): with "room" the configured ID was refused, without it
+//     the token chose the channel. So no request names one, and the answer is checked instead;
 //   response {"type":"response","nonce","data":{"topic","room"}} where data.room is the
 //     canonical room; an error response carries a top-level "error" string (C; S10
 //     "Server-to-Client Messages", "Error Codes");
@@ -126,7 +127,7 @@ struct Close {
 struct Subscribe { // the caller sends subscribe_frame(this, jwt) on the connection
     std::uint64_t connection;
     std::string nonce;
-    std::string room;
+    std::string room; // the configured ID that the answer must name; never sent
     bool operator==(const Subscribe &) const = default;
 };
 struct Deliver { // bytes unchanged
@@ -155,8 +156,9 @@ struct GapRecord {
     bool operator==(const GapRecord &) const = default;
 };
 
-// Why StreamElements refused the subscription, by the refusal table in EXAMPLES.md. The session
-// keeps only this value, never the provider's text.
+// Why the subscription failed, by the refusal table in EXAMPLES.md. channel_mismatch is ours:
+// StreamElements accepted it for another channel. The session keeps only this value, never the
+// provider's text, except reported_channel().
 enum class Refusal {
     unauthorized,
     bad_request,
@@ -164,11 +166,21 @@ enum class Refusal {
     internal,
     deadline,
     rate_limit,
-    other
+    other,
+    channel_mismatch
 };
 // The fixed spelling of each Refusal, in its order.
-inline constexpr std::array<std::string_view, 7> refusal_words{
-    "unauthorized", "bad_request", "message_type", "internal", "deadline", "rate_limit", "other"};
+inline constexpr std::array<std::string_view, 8> refusal_words{
+    "unauthorized", "bad_request", "message_type", "internal",
+    "deadline",     "rate_limit",  "other",        "channel_mismatch"};
+// Whether a channel ID may be shown: 1 to 64 characters from A-Z, a-z, 0-9, _ and -. This never
+// decides which ID is accepted.
+[[nodiscard]] constexpr bool showable_channel(std::string_view id) {
+    return !id.empty() && id.size() <= 64 &&
+           id.find_first_not_of(
+               "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") ==
+               std::string_view::npos;
+}
 
 struct SetupFacts {
     bool credential_present; // the composer's slot-05 lookup
@@ -184,8 +196,8 @@ struct SetupFacts {
 //   the old one is Closed. response: a matching success acknowledges (connected). Only a
 //   pending response counts. Require its nonce except for rate_limit_exceeded. Close and retry
 //   err_deadline_exceeded, rate_limit_exceeded and err_internal_error. Close and stay idle on
-//   every other accepted error. A success with another canonical room than the bound one Closes
-//   and goes idle. reconnect on an acknowledged
+//   every other accepted error. A success with another room than the configured one, compared
+//   exactly, Closes and goes idle with channel_mismatch. reconnect on an acknowledged
 //   connection with a non-empty string token: Open{next, token}, and both connections run
 //   until the new welcome. Control frames are never delivered. Every other frame, readable or
 //   not, is a Deliver on the acknowledged current connection, a retired delivery (counted in
@@ -202,8 +214,9 @@ struct SetupFacts {
 // - The first acknowledgement sets the baseline, and with resumed records a restart gap. Every
 //   acknowledgement closes an open gap.
 // - Stop: Close all, idle, no gap. Inputs for other connections: nothing.
-// - refusal(): the word of an accepted error. Keep the word through backoff or idle until the
-//   next Open, accepted Start or Stop. Ignored inputs leave it unchanged.
+// - refusal(): the word of an accepted error or of another channel. Keep the word through
+//   backoff or idle until the next Open, accepted Start or Stop. Ignored inputs leave it
+//   unchanged.
 // Close effects come in ascending connection id.
 class Session {
   public:
@@ -226,6 +239,9 @@ class Session {
     [[nodiscard]] std::uint64_t item_gaps(streamelements_astro::Gap) const;
     // Why the last subscription was refused; absent when it was not.
     [[nodiscard]] std::optional<Refusal> refusal() const { return refusal_; }
+    // The other channel beside channel_mismatch, for exactly as long, when it may be shown;
+    // otherwise empty. For the owner's status only: no report, log or audit.
+    [[nodiscard]] const std::string &reported_channel() const { return reported_channel_; }
     // The journal that ingest reports into for this session.
     [[nodiscard]] streamelements_astro::CoverageJournal &journal();
 
@@ -269,6 +285,7 @@ class Session {
     std::optional<Link> handoff_;
     std::optional<std::int64_t> retry_at_ms_;
     std::optional<Refusal> refusal_;
+    std::string reported_channel_;
     std::int64_t backoff_ms_{first_backoff_ms};
     std::optional<std::int64_t> last_contact_utc_ms_;
     std::vector<GapRecord> gaps_;
@@ -276,8 +293,8 @@ class Session {
 };
 
 // The only function that sees the JWT. The result is a secret: send it, then drop it.
-// {"type":"subscribe","nonce":N,"data":{"topic":"channel.tips","room":R,"token":J,
-// "token_type":"jwt"}} with no whitespace; strings carry the JSON escapes.
+// {"type":"subscribe","nonce":N,"data":{"topic":"channel.tips","token":J,"token_type":"jwt"}}
+// with no whitespace; strings carry the JSON escapes.
 [[nodiscard]] std::string subscribe_frame(const Subscribe &, std::span<const std::byte> jwt);
 // The connection URL, a secret when it carries a token (D3): endpoint, or
 // endpoint + "?reconnect_token=" + the token with every byte outside the RFC 3986 unreserved

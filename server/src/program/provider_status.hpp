@@ -35,6 +35,8 @@ struct Snapshot {
     bool astro_restart{};
     // Why StreamElements refused the current driver; absent when it did not.
     std::optional<streamelements_astro_session::Refusal> refusal;
+    // The other channel ID beside channel_mismatch; empty when there is none to show.
+    std::string reported_channel;
 };
 using Reader = std::function<Snapshot()>;
 struct Links {

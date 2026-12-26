@@ -5,7 +5,7 @@
 
 namespace subathon::server::program::provider {
 namespace {
-// Only fixed protocol names and exact decimal strings enter this encoding.
+// Only fixed protocol names, exact decimal strings and a checked channel ID enter this encoding.
 constexpr std::array features{
     "history",       "gap_replay",    "refunds",      "application_registration",
     "api_key_setup", "webhook_setup", "browser_link", "public_client_setup",
@@ -146,6 +146,10 @@ api_negotiation::Reply project(const ServerFileConfiguration &file, const Snapsh
         body += R"(,"refusal":")";
         body += streamelements_astro_session::refusal_words.at(static_cast<size_t>(*s.refusal));
         body += '"';
+        // Checked again here, because this text goes into the reply without escapes.
+        if (*s.refusal == streamelements_astro_session::Refusal::channel_mismatch &&
+            streamelements_astro_session::showable_channel(s.reported_channel))
+            body += R"(,"reported_channel_id":")" + s.reported_channel + '"';
     }
     body += "}]}";
     if (body.size() > 65536)

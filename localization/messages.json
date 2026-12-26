@@ -3350,8 +3350,18 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "StreamElements rejected the request as invalid. Check the Account ID in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server."},
-        "de": {"text": "StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie die Konto-ID in der Serverdatei. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."}
+        "en": {"text": "StreamElements rejected the request as invalid. Check for a server update. The server does not try again by itself. To try again, save the JWT again or restart the server."},
+        "de": {"text": "StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."}
+      }
+    },
+    {
+      "id": "provider.refusal.channel_mismatch",
+      "description": "Desktop connection summary, why StreamElements refused: another channel.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start."},
+        "de": {"text": "StreamElements hat eine andere Kanal-ID genannt als die Konto-ID in der Serverdatei. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Die Konto-ID lässt sich nur vor dem ersten Start ändern."}
       }
     },
     {
@@ -3390,8 +3400,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "StreamElements refused the connection. The reason is unclear. Check the Account ID and JWT. The server does not try again by itself. To try again, save the JWT again or restart the server."},
-        "de": {"text": "StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie die Konto-ID und das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."}
+        "en": {"text": "StreamElements refused the connection. The reason is unclear. Check the JWT. The server does not try again by itself. To try again, save the JWT again or restart the server."},
+        "de": {"text": "StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."}
       }
     },
     {
@@ -3410,8 +3420,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "StreamElements denied access. Check that the JWT belongs to the account whose Account ID is in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server."},
-        "de": {"text": "StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT zu dem Konto gehört, dessen Konto-ID in der Serverdatei steht. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."}
+        "en": {"text": "StreamElements denied access. Check that the JWT is complete and still valid. The server does not try again by itself. To try again, save the JWT again or restart the server."},
+        "de": {"text": "StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT vollständig und noch gültig ist. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."}
       }
     },
     {
@@ -3422,6 +3432,16 @@
       "translations": {
         "en": {"text": "Removal and recovery reset are unavailable. This server offers neither action to the desktop."},
         "de": {"text": "Entfernen und Zurücksetzen zur Wiederherstellung sind nicht verfügbar. Dieser Server bietet der Desktop-App keine dieser Aktionen an."}
+      }
+    },
+    {
+      "id": "provider.reported_channel",
+      "description": "Desktop connection summary, the channel ID that StreamElements named, below that reason.",
+      "parameters": {"id": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Channel ID from StreamElements: {id}"},
+        "de": {"text": "Kanal-ID von StreamElements: {id}"}
       }
     },
     {

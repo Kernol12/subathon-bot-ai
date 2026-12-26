@@ -1673,9 +1673,14 @@
       <translation>Rückerstattungen</translation>
     </message>
     <message id="provider.refusal.bad_request">
-      <source>StreamElements rejected the request as invalid. Check the Account ID in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
+      <source>StreamElements rejected the request as invalid. Check for a server update. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
       <extracomment>Desktop connection summary, why StreamElements refused: bad request.</extracomment>
-      <translation>StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie die Konto-ID in der Serverdatei. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
+      <translation>StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
+    </message>
+    <message id="provider.refusal.channel_mismatch">
+      <source>StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start.</source>
+      <extracomment>Desktop connection summary, why StreamElements refused: another channel.</extracomment>
+      <translation>StreamElements hat eine andere Kanal-ID genannt als die Konto-ID in der Serverdatei. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Die Konto-ID lässt sich nur vor dem ersten Start ändern.</translation>
     </message>
     <message id="provider.refusal.deadline">
       <source>StreamElements refused the connection because authorization timed out. Check the server’s internet connection. The server tries again by itself.</source>
@@ -1693,9 +1698,9 @@
       <translation>StreamElements hat den Nachrichtentyp abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut.</translation>
     </message>
     <message id="provider.refusal.other">
-      <source>StreamElements refused the connection. The reason is unclear. Check the Account ID and JWT. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
+      <source>StreamElements refused the connection. The reason is unclear. Check the JWT. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
       <extracomment>Desktop connection summary, why StreamElements refused: other.</extracomment>
-      <translation>StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie die Konto-ID und das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
+      <translation>StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
     </message>
     <message id="provider.refusal.rate_limit">
       <source>StreamElements refused the connection and reported too many requests. Check whether several servers are trying to connect. The server tries again by itself.</source>
@@ -1703,14 +1708,19 @@
       <translation>StreamElements hat die Verbindung abgelehnt und meldet zu viele Anfragen. Prüfen Sie, ob mehrere Server versuchen, sich zu verbinden. Der Server versucht es von selbst erneut.</translation>
     </message>
     <message id="provider.refusal.unauthorized">
-      <source>StreamElements denied access. Check that the JWT belongs to the account whose Account ID is in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
+      <source>StreamElements denied access. Check that the JWT is complete and still valid. The server does not try again by itself. To try again, save the JWT again or restart the server.</source>
       <extracomment>Desktop connection summary, why StreamElements refused: unauthorized.</extracomment>
-      <translation>StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT zu dem Konto gehört, dessen Konto-ID in der Serverdatei steht. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
+      <translation>StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT vollständig und noch gültig ist. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.</translation>
     </message>
     <message id="provider.removal">
       <source>Removal and recovery reset are unavailable. This server offers neither action to the desktop.</source>
       <extracomment>Desktop provider panel, removal.</extracomment>
       <translation>Entfernen und Zurücksetzen zur Wiederherstellung sind nicht verfügbar. Dieser Server bietet der Desktop-App keine dieser Aktionen an.</translation>
+    </message>
+    <message id="provider.reported_channel">
+      <source>Channel ID from StreamElements: {id}</source>
+      <extracomment>Desktop connection summary, the channel ID that StreamElements named, below that reason.</extracomment>
+      <translation>Kanal-ID von StreamElements: {id}</translation>
     </message>
     <message id="provider.restart">
       <source>Restart</source>

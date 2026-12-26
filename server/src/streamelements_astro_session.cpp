@@ -122,9 +122,11 @@ std::vector<Effect> Session::advance(const Input &input, const Now &now) {
         }
         room_missing_ = false;
         refusal_.reset();
+        reported_channel_.clear();
         started_ = true;
         resumed_ = start->resumed;
         transport_.configured_room = start->configured_room;
+        transport_.canonical_room = start->configured_room;
         current_ = Link{++last_connection_, false, false, std::nullopt, std::nullopt, std::nullopt};
         return {Open{current_->id, std::nullopt}};
     }
@@ -180,6 +182,7 @@ std::vector<Effect> Session::advance(const Input &input, const Now &now) {
     handoff_.reset();
     retry_at_ms_.reset();
     refusal_.reset();
+    reported_channel_.clear();
     return effects;
 }
 
@@ -227,9 +230,13 @@ std::vector<Effect> Session::receive(Link &link, std::string_view text, const No
                     .status;
             if (status == TransportStatus::acknowledged)
                 acknowledge(now);
-            else if (status == TransportStatus::source_binding_failure)
+            else if (status == TransportStatus::source_binding_failure) {
+                refusal_ = Refusal::channel_mismatch;
+                if (showable_channel(room))
+                    reported_channel_ = room;
                 return lose(std::nullopt, std::nullopt, std::nullopt, After::idle, std::nullopt,
                             now);
+            }
             return {};
         }
         // Classify only errors accepted by the pending subscription.
@@ -305,6 +312,7 @@ std::vector<Effect> Session::tick(const Now &now) {
     if (!current_ && due(retry_at_ms_)) {
         retry_at_ms_.reset();
         refusal_.reset();
+        reported_channel_.clear();
         current_ = Link{++last_connection_, false, false, std::nullopt, std::nullopt, std::nullopt};
         return {Open{current_->id, std::nullopt}};
     }
@@ -421,9 +429,7 @@ astro::CoverageJournal &Session::journal() { return journal_; }
 std::string subscribe_frame(const Subscribe &subscribe, std::span<const std::byte> jwt) {
     std::string frame = R"({"type":"subscribe","nonce":)";
     append_json_string(frame, subscribe.nonce);
-    frame += R"(,"data":{"topic":"channel.tips","room":)";
-    append_json_string(frame, subscribe.room);
-    frame += R"(,"token":)";
+    frame += R"(,"data":{"topic":"channel.tips","token":)";
     append_json_string(frame, {reinterpret_cast<const char *>(jwt.data()), jwt.size()});
     frame += R"(,"token_type":"jwt"}})";
     return frame;
