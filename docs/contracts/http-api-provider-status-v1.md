@@ -1,4 +1,4 @@
-# HTTP API — provider status v1, revision 2
+# HTTP API — provider status v1, revision 3
 
 [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), specification
 v0.45 §§10 and 14, AUTH-15. Identity `subathon.http-api.provider-status.v1`.
@@ -22,24 +22,29 @@ sessions get 401 with the Bearer challenge. Another account gets 403.
 A read never waits for the worker, loads, decrypts or leases credentials, calls
 a provider or changes a driver. Only the following fields can be returned.
 Credentials, login, identifiers, URLs, provider text, close codes, messages and
-donations stay out of replies and request logs.
+donations stay out of replies and request logs. The only exception is
+`reported_channel_id` (§2), in the reply alone. The configured Account ID stays out
+of every reply.
 
 ## 2. ProviderStatus
 
 Return 200 with a closed object containing only `providers`, an array of two
-closed objects in order. All members except `refusal` are required. Only the
+closed objects in order. All members except `refusal` and `reported_channel_id` are
+required. `reported_channel_id` can stand only beside `refusal` `channel_mismatch`. Only the
 StreamElements object may include `refusal`. Include it exactly when the current
 driver reports a refusal, `configured` is true, `linked` is true, and `health` is
 `disconnected`. Otherwise omit it. [Examples without a reader](../../schemas/http/api-v1/examples/provider-status-unknown.json)
 and [with both configured](../../schemas/http/api-v1/examples/provider-status-known.json)
 use the [api.v1 schema](../../schemas/http/api-v1/api.json). The first example stays valid
 when its second object gets `configured` and `linked` true, `health` `disconnected` and
-`refusal` `internal`.
+`refusal` `internal`, or `refusal` `channel_mismatch` with or without
+`reported_channel_id` `other-room`.
 
 - `provider` is `twitch` then `streamelements`. The boolean `configured` means
   the validated file supplies the callback URL or Account ID respectively.
   Without a reader or configuration, all other facts for that provider are
-  unknown (null for nullable fields, `unknown` for codes, empty interval list, no `refusal`).
+  unknown (null for nullable fields, `unknown` for codes, empty interval list, no `refusal`
+  or `reported_channel_id`).
 - `linked` for Twitch maps broadcaster consent granted, missing or unknown to
   true, false or null. For StreamElements true means a stored token loaded on
   commit. Only a committed missing result gives false. No key, pending or failed
@@ -55,6 +60,14 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
   accepted error). It stays while the driver waits to retry or has stopped trying, until
   the next connection attempt, a replaced token or a stop. A read can miss a short wait.
   Its absence does not mean success. The provider's own text is never kept or returned.
+  `channel_mismatch` is no error of StreamElements: it accepted the subscription but named
+  another channel than the configured Account ID. The server closes the connection, counts no
+  tips and does not try again by itself.
+- `reported_channel_id` is that other channel ID, for exactly as long as `channel_mismatch`.
+  It is present when it has 1 to 64 characters from `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-`,
+  otherwise the word stands alone. This rule limits only what is shown, never which ID is
+  accepted. The shown ID is what StreamElements names as its channel; it is never read from
+  the storage.
 - `missing_grants` lists missing registered Twitch scopes in order, `bits:read`
   then `channel:read:subscriptions`. Missing consent lacks both. Unknown consent
   gives null even with retained scopes. Only known completeness gives [].
@@ -109,6 +122,7 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
 | C06 | 50 reads in each of the states of C01 and C03 | the fakes count no additional provider request, no additional load and no changed stored byte | console |
 | C07 | Drain, then a read | `unknown` and null; no wait, no access to an ended worker | console |
 | C08 | StreamElements refuses with an unlisted error; the same token is saved again; the new subscription gets `err_internal_error`; the retry is accepted | `disconnected` with `other`, `gap` `unknown`; no word if the link is unknown; a new attempt at once, without the word; `internal` until 1000 ms; then none while connecting and connected; never the provider's text | console and host |
+| C09 | StreamElements names `other-room`, 64 × `a`, 65 × `a`, `a b` or `é` as its channel, each after the same token is saved again; at last the configured one | one close, `disconnected` with `channel_mismatch`, `gap` `unknown`; the ID only for the first two; neither member if the link is unknown, while connecting or connected; the ID in no log line, audit row or setup reply, the configured ID nowhere | console and host |
 | H01 | No credential; a second enrolled account; the owner, then revoked | 401 with challenge; 403 without status; 200 then 401 | host |
 | H02 | Owner without consoles, before Start | 200, exact body (schema example) | host |
 | H03 | A reader with known values (test seam at the composition) | the exact second schema example; in the same state the setup status shows the same `linked` values | host |

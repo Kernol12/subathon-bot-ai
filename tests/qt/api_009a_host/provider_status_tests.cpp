@@ -349,6 +349,79 @@ void refused() {
     QCOMPARE(r.statusOf(1)["health"], QJsonValue("connected"));
     QVERIFY(!r.statusOf(1).contains("refusal"));
 }
+// #1813: StreamElements names another channel than the server file.
+void mismatched() {
+    Consoles r(false);
+    r.answer = false;
+    const std::string longest(64, 'a');
+    QVERIFY(r.listen() && r.client("streamelements-jwt", r.jwt + "\n") == "stored\n" &&
+            r.startTimer());
+    auto named = [&](const std::string &id) {
+        const auto to = *std::exchange(r.asked, {});
+        r.se.receive(ws978::Text{to.id, R"({"type":"response","nonce":")" + to.nonce +
+                                            R"(","data":{"topic":"channel.tips","room":")" + id +
+                                            R"("}})"});
+    };
+    // Neither another ID nor the configured one, in any Qt message or cell of the audit.
+    auto traces = [&] {
+        int found = 0;
+        for (const std::string &id : {std::string("other-room"), longest, std::string("room-1")}) {
+            for (auto &line : messages())
+                found += line.find(id) != std::string::npos;
+            for (const auto &cells : r.history())
+                for (const auto &cell : cells)
+                    found += cell.toByteArray().contains(bytes_of(id));
+        }
+        return found;
+    };
+    for (const auto &[id, shown] : {std::pair{std::string("other-room"), true},
+                                    {longest, true},
+                                    {longest + 'a', false},
+                                    {"a b", false},
+                                    {"\u00e9", false}}) {
+        QTRY_VERIFY_WITH_TIMEOUT(r.asked, 10000);
+        QCOMPARE(r.statusOf(1)["health"], QJsonValue("connecting"));
+        QVERIFY(!r.statusOf(1).contains("refusal") &&
+                !r.statusOf(1).contains("reported_channel_id"));
+        const auto audit = r.history();
+        const int closes = r.closes, sends = r.sends;
+        const auto loads = r.consoles->status().loads;
+        named(id);
+        QCOMPARE(r.closes - closes, 1);
+        auto expected = example978("unknown");
+        auto providers = expected["providers"].toArray();
+        auto se = providers[1].toObject();
+        se["configured"] = se["linked"] = true;
+        se["health"] = "disconnected";
+        se["refusal"] = "channel_mismatch";
+        if (shown)
+            se["reported_channel_id"] = QString::fromStdString(id);
+        providers[1] = se;
+        expected["providers"] = providers;
+        const auto got = r.wire(request("GET", "/api/v1/providers/status", r.auth()));
+        QVERIFY(got.bytes == ok_reply(payload(got)));
+        QCOMPARE(QJsonDocument::fromJson(bytes_of(payload(got))), QJsonDocument(expected));
+        const auto setup = r.wire(request("GET", "/api/v1/setup/status", r.auth()));
+        QVERIFY(setup.bytes == ok_reply(payload(setup)));
+        for (const auto &text : {id, std::string("room-1"), std::string("channel_mismatch")})
+            QVERIFY(setup.bytes.find(text) == std::string::npos);
+        auto masked = r.consoles->providers();
+        masked.token.reset();
+        QVERIFY(row(masked, 1)["linked"].isNull() && !row(masked, 1).contains("refusal") &&
+                !row(masked, 1).contains("reported_channel_id"));
+        QCOMPARE(r.sends - sends, 1); // the close
+        QCOMPARE(r.consoles->status().loads, loads);
+        QVERIFY(!audit.isEmpty() && r.history() == audit);
+        // The same token once more: a new attempt.
+        QVERIFY(r.client("streamelements-jwt", r.jwt + "\n") == "stored\n");
+        QCOMPARE(traces(), 0);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(r.asked, 10000);
+    named("room-1");
+    QCOMPARE(r.statusOf(1)["health"], QJsonValue("connected"));
+    QVERIFY(!r.statusOf(1).contains("refusal") && !r.statusOf(1).contains("reported_channel_id"));
+    QCOMPARE(traces(), 0);
+}
 } // namespace
 class ProviderTests final : public QObject {
     Q_OBJECT
@@ -518,8 +591,11 @@ class ProviderTests final : public QObject {
                 ConnectorSupport::unsupported;
         auto reply = p::project(file978(), s);
         QCOMPARE(reply.status, 200);
-        qInfo("Maximum provider reply: %zu bytes", reply.body.size());
-        QVERIFY(reply.body.size() < 65536);
+        // The two optional members (#1813), although this state cannot have them.
+        const auto members =
+            64 + sizeof R"(,"refusal":"channel_mismatch","reported_channel_id":"")" - 1;
+        qInfo("Maximum provider reply: %zu + %zu bytes", reply.body.size(), members);
+        QVERIFY(reply.body.size() + members < 65536);
     }
     void C01() { lifecycle(false); }
     void C02() {
@@ -595,6 +671,7 @@ class ProviderTests final : public QObject {
         }
     }
     void C08() { refused(); }
+    void C09() { mismatched(); }
     void H06() {
         Consoles r;
         QVERIFY(r.listen() && r.linkUser() &&

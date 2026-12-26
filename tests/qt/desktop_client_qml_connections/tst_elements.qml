@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1653: the card for the StreamElements token in the shipped window. Rows E01-E08 are the examples
-// table of the pull request, E09-E10 those of #1801, why StreamElements refused. Every server answer is scripted and every token made up.
+// table of the pull request, E09-E10 those of #1801, why StreamElements refused, E11 that of #1813, the channel it named. Every server answer is scripted and every token made up.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -338,13 +338,13 @@ TestCase {
         verify(!orbit.providersPending(), "delivered")
     }
     // The texts on the page that speak of a refusal.
-    function refusals() { return texts(win.contentItem).filter(text => /^StreamElements (denied|refused|hat )/.test(text)) }
+    function refusals() { return texts(win.contentItem).filter(text => /^StreamElements (denied|refused|named|hat )/.test(text)) }
 
     // E09. The longest reason: whole, legible and read out as it stands.
     function test_E09_refusal_data() { return test_E01_look_data() }
     function test_E09_refusal(row) {
-        const [start, length] = row.tag.startsWith("de") ? ["StreamElements hat den Zugriff verweigert.", 249]
-                                                         : ["StreamElements denied access.", 208]
+        const [start, length] = row.tag.startsWith("de") ? ["StreamElements hat den Zugriff verweigert.", 219]
+                                                         : ["StreamElements denied access.", 174]
         services = ["connected", "disconnected", "unauthorized"]
         enter("stored 7")
         choose(row.tag.slice(0, 2), row.tag.endsWith("dark"))
@@ -375,7 +375,7 @@ TestCase {
         }
         refused("other")
         verify(label.text.startsWith("StreamElements refused the connection. The reason is unclear."))
-        compare([label.text.length, orbit.nameOf(label), refusals()], [188, label.text, [label.text]])
+        compare([label.text.length, orbit.nameOf(label), refusals()], [173, label.text, [label.text]])
         served1801("connected", "connecting")
         gone()
         refused("unauthorized")
@@ -387,5 +387,35 @@ TestCase {
         refused("future")
         gone()
         verify(texts(win.contentItem).includes("The server sent an invalid provider status."))
+    }
+
+    // E11. Another channel: the longest text, with the ID on a line of its own as plain data.
+    function test_E11_channel_data() { return test_E01_look_data() }
+    function test_E11_channel(row) {
+        const [text, line] = row.tag.startsWith("de")
+            ? ["StreamElements hat eine andere Kanal-ID genannt als die Konto-ID in der Serverdatei. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Die Konto-ID lässt sich nur vor dem ersten Start ändern.", "Kanal-ID von StreamElements: "]
+            : ["StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start.", "Channel ID from StreamElements: "]
+        const id = "a".repeat(64), mismatch = ["connected", "disconnected", "channel_mismatch"]
+        services = [...mismatch, id]
+        enter("stored 7")
+        choose(row.tag.slice(0, 2), row.tag.endsWith("dark"))
+        const label = shown("elementsRefusal"), whole = text + "\n" + line + id
+        win.reveal(label)
+        settle()
+        compare([label.text, orbit.nameOf(label), refusals()], [whole, whole, [whole]])
+        compare([label.textFormat, label.lineCount > 2, orbit.look(label)], [Text.PlainText, true, ""])
+        type()
+        let changes = 0
+        for (const signal of [label.textChanged, label.visibleChanged, label.Accessible.nameChanged])
+            signal.connect(() => ++changes)
+        served1801(...mismatch, id)
+        compare([label.text, changes, focused()], [whole, 0, "elementsToken"])
+        served1801(...mismatch)
+        compare([label.text, orbit.nameOf(label), refusals()], [text, text, [text]])
+        served1801(...mismatch, id)
+        compare(label.text, whole)
+        served1801("connected", "connecting")
+        compare([hidden("elementsRefusal"), label.text, orbit.nameOf(label), refusals()], [true, "", "", []])
+        compare(orbit.linkTraces(id), [])
     }
 }

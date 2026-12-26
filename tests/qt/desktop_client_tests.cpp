@@ -1355,11 +1355,11 @@ class DesktopClientTests : public QObject {
             << R"(The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file.)"
             << R"(Die Konto-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Konto-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei.)";
         QTest::newRow("provider.refusal.unauthorized")
-            << R"(StreamElements denied access. Check that the JWT belongs to the account whose Account ID is in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
-            << R"(StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT zu dem Konto gehört, dessen Konto-ID in der Serverdatei steht. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
+            << R"(StreamElements denied access. Check that the JWT is complete and still valid. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
+            << R"(StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT vollständig und noch gültig ist. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
         QTest::newRow("provider.refusal.bad_request")
-            << R"(StreamElements rejected the request as invalid. Check the Account ID in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
-            << R"(StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie die Konto-ID in der Serverdatei. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
+            << R"(StreamElements rejected the request as invalid. Check for a server update. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
+            << R"(StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
         QTest::newRow("provider.refusal.message_type")
             << R"(StreamElements rejected the message type. Check for a server update. The server does not try again by itself.)"
             << R"(StreamElements hat den Nachrichtentyp abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut.)";
@@ -1373,8 +1373,14 @@ class DesktopClientTests : public QObject {
             << R"(StreamElements refused the connection and reported too many requests. Check whether several servers are trying to connect. The server tries again by itself.)"
             << R"(StreamElements hat die Verbindung abgelehnt und meldet zu viele Anfragen. Prüfen Sie, ob mehrere Server versuchen, sich zu verbinden. Der Server versucht es von selbst erneut.)";
         QTest::newRow("provider.refusal.other")
-            << R"(StreamElements refused the connection. The reason is unclear. Check the Account ID and JWT. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
-            << R"(StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie die Konto-ID und das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
+            << R"(StreamElements refused the connection. The reason is unclear. Check the JWT. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
+            << R"(StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
+        // #1813
+        QTest::newRow("provider.refusal.channel_mismatch")
+            << R"(StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start.)"
+            << R"(StreamElements hat eine andere Kanal-ID genannt als die Konto-ID in der Serverdatei. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Die Konto-ID lässt sich nur vor dem ersten Start ändern.)";
+        QTest::newRow("provider.reported_channel") << R"(Channel ID from StreamElements: {id})"
+                                                   << R"(Kanal-ID von StreamElements: {id})";
     }
     void accountTexts() {
         QFETCH(QString, en);

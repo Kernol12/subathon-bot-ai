@@ -192,14 +192,25 @@ HttpReply changed(const QJsonObject &members, int at = 1, bool known = true) {
 }
 const QJsonObject refused{{"linked", true}, {"health", "disconnected"}, {"refusal", "internal"}};
 
-// The rows that name a refusal: position and text ID.
-QStringList refusals(const ProviderStatusModel &model) {
+// #1813: StreamElements named this channel instead.
+QJsonObject mismatch(const QJsonValue &id = "other-room") {
+    auto members = refused;
+    members["refusal"] = "channel_mismatch";
+    members["reported_channel_id"] = id;
+    return members;
+}
+
+// The rows that name a refusal (or the channel): position and text ID.
+QStringList refusals(const ProviderStatusModel &model, const QString &key = "refusalId") {
     QStringList found;
     const auto rows = model.rows();
     for (qsizetype i = 0; i < rows.size(); ++i)
-        if (const auto id = rows[i].toMap().value("refusalId"); id.isValid())
+        if (const auto id = rows[i].toMap().value(key); id.isValid())
             found << QString::number(i) + ' ' + id.toString();
     return found;
+}
+QStringList channels(const ProviderStatusModel &model) {
+    return refusals(model, "reportedChannelId");
 }
 
 class DesktopIntegrationTests : public QObject {
@@ -443,6 +454,97 @@ class DesktopIntegrationTests : public QObject {
             QVERIFY(rig.model.rows().isEmpty());
             QCOMPARE(rig.model.statusId(), id);
             QCOMPARE(rig.login.state() == LoginModel::State::SignedOut, status == 401);
+        }
+    }
+
+    // #1813: the channel StreamElements named stands beside its reason, as data.
+    void M4_channel_data() {
+        QTest::addColumn<QString>("id");
+        for (const auto &id : {QString(), QString("a"), QString("a_z-9"), QString(64, 'a')})
+            QTest::addRow("%lld", id.size()) << id;
+    }
+    void M4_channel() {
+        QFETCH(QString, id);
+        auto members = mismatch(id);
+        if (id.isEmpty())
+            members.remove("reported_channel_id");
+        test::ProviderRig rig;
+        rig.signIn();
+        QVERIFY(rig.peer.deliver(changed(members)));
+        QCOMPARE(refusals(rig.model), QStringList{"22 provider.refusal.channel_mismatch"});
+        QCOMPARE(channels(rig.model), id.isEmpty() ? QStringList{} : QStringList{"22 " + id});
+        QCOMPARE(rig.values().size(), 35);
+    }
+
+    void M5_invalidChannel_data() {
+        QTest::addColumn<QByteArray>("body");
+        const auto row = [](const char *name, const QJsonValue &id, const QJsonObject &other = {}) {
+            auto members = mismatch(id);
+            for (const auto &key : other.keys())
+                members[key] = other[key];
+            QTest::newRow(name) << changed(members).body;
+        };
+        row("empty", "");
+        row("long", QString(65, 'a'));
+        row("space", "a b");
+        row("letter", QStringLiteral("\u00e9"));
+        row("line-end", "a\n");
+        row("markup", "<b>a</b>");
+        row("null", QJsonValue::Null);
+        row("number", 1);
+        row("array", QJsonArray{"a"});
+        row("other-word", "a", {{"refusal", "internal"}});
+        row("not-configured", "a", {{"configured", false}});
+        row("link-unknown", "a", {{"linked", QJsonValue::Null}});
+        row("connecting", "a", {{"health", "connecting"}});
+        row("extra", "a", {{"private", "a"}});
+        auto alone = mismatch();
+        alone.remove("refusal");
+        QTest::newRow("alone") << changed(alone).body;
+        QTest::newRow("twitch") << changed(mismatch(), 0).body;
+        const QByteArray member = R"("reported_channel_id": "other-room")";
+        QTest::newRow("twice") << changed(mismatch()).body.replace(member, member + "," + member);
+    }
+    void M5_invalidChannel() { F_invalidProvider(); }
+
+    // The reason and the channel go together with the facts they came with.
+    void M6_channelEnds_data() {
+        QTest::addColumn<QString>("end");
+        for (auto end : {"expiry", "401", "403", "503", "malformed", "connecting", "lost", "detach",
+                         "sign-out"})
+            QTest::newRow(end) << QString(end);
+    }
+    void M6_channelEnds() {
+        using namespace std::chrono_literals;
+        QFETCH(QString, end);
+        test::ProviderRig rig;
+        rig.signIn();
+        QVERIFY(rig.peer.deliver(changed(mismatch())));
+        rig.poll.advance(1s); // the next read is on its way
+        QCOMPARE(channels(rig.model), QStringList{"22 other-room"});
+        if (end == "expiry") {
+            rig.poll.advance(2s);
+            QCOMPARE(channels(rig.model), QStringList{"22 other-room"});
+            rig.poll.advance(1ms);
+        } else if (end == "lost") {
+            rig.server.replies = {TransportFailure{}};
+            rig.connection.transportLost();
+            QCOMPARE(rig.values().size(), 35); // the other facts stay until they expire
+        } else if (end == "detach") {
+            rig.model.detach();
+        } else if (end == "sign-out") {
+            rig.login.invalidateSession();
+        } else {
+            QVERIFY(rig.peer.deliver(end == "503"         ? test::unavailable()
+                                     : end == "malformed" ? test::reply(200, "{}")
+                                     : end == "connecting"
+                                         ? changed({{"linked", true}, {"health", "connecting"}})
+                                         : test::reply(end.toInt(), {})));
+        }
+        QCOMPARE(refusals(rig.model) + channels(rig.model), QStringList{});
+        if (rig.peer.stale) {
+            rig.peer.stale(changed(mismatch()));
+            QCOMPARE(refusals(rig.model) + channels(rig.model), QStringList{});
         }
     }
 

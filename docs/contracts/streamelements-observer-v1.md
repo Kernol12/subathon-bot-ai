@@ -35,12 +35,15 @@ No other fields, identifiers, text, hashes, values or timestamps are permitted.
 - C1–C5, O1–O2. Open records the request and the port outcome. Failed also emits
   close. Opened cannot attest TLS details. Welcome is first per connection unless
   taking over. Credential means the use callback ran. Compare nonce to the previous
-  subscription and channel to configuration. The fixed topic is absent from the
+  subscription and channel to configuration. On a subscribe line `channel` compares only
+  our own local effect with that setting: the request names no channel (#1813). The fixed
+  topic is absent from the
   effect and the observer never reads the secret frame. A matched response connects
   the session. A response after success or retirement is late, others unmatched.
-  Brackets mean optional. Append one space and refusal=W only for the error that
+  Brackets mean optional. Append one space and refusal=W only for the response that
   triggered Close on this connection. W is exactly one word of the refusal table in
-  tests/streamelements_004/EXAMPLES.md.
+  tests/streamelements_004/EXAMPLES.md, or channel_mismatch when the response names
+  another channel. That channel ID is never written.
 - H1–H2, R1–R3, R9–R10. State follows the first advance and then only changes,
   after input and effects. Setup is reported installation, not proof of consent.
   Interval and reason describe the latest gap record. A closed interval can still
