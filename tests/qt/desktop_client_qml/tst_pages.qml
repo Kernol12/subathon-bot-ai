@@ -1186,6 +1186,14 @@ TestCase {
         settle()
     }
 
+    // By mouse, once it is in view.
+    function click(name) {
+        shown(name).forceActiveFocus(Qt.TabFocusReason)
+        settle()
+        mouseClick(item(name))
+        settle()
+    }
+
     // U2. All six settings by mouse and keyboard, with a slip, in one save.
     function test_TimeU2_all() {
         const en = allWords("en"), de = allWords("de")
@@ -1203,8 +1211,7 @@ TestCase {
         compare([date.selectedText, date.activeFocus, date.text, clock.text], ["23-0", true, "2023-02-29", "02:30"], "a read leaves the typing alone")
         compare([orbit.nameOf(date), orbit.nameOf(clock)], [en.day, en.time])
 
-        mouseClick(shown("timeZero"))
-        settle()
+        click("timeZero")
         for (const [language, words] of [["de", de], ["en", en]]) {
             choose(language)
             compare(zeroChoices.map(name => orbit.nameOf(shown(name))), [words.immediate, words.grace, words.fresh, words.shared])
@@ -1212,8 +1219,7 @@ TestCase {
             compare(orbit.nameOf(item("timePeriod")), words.period)
         }
         compare(chosen(), ["timeGrace", "timeFresh"])
-        mouseClick(item("timeShared"))
-        settle()
+        click("timeShared")
         compare(chosen(), ["timeGrace", "timeShared"])
         item("timeGrace").forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_Backtab)
@@ -1232,8 +1238,7 @@ TestCase {
         press("timeZero")
         compare([chosen(), typedEnd()], [["timeGrace", "timeShared"], ["2023-02-29", "02:30", "0:00:07"]])
         compare(timeTexts("all-zero"), besideOf(de, zeroOf(de, "open", "grace", "0:02", "fresh"), ...zeroFieldsOf(de, "grace")))
-        mouseClick(shown("timeSave"))
-        settle()
+        click("timeSave")
         compare(timeTexts("all-date"), besideOf(de, limitsOf(de, "open", "1:00", de.unlimited), de.initial, de.maximum, de.format,
                                                 de.end, de.day, de.date, de.time, de.endFormat, de.save, de.discard))
         compare([date.activeFocus, typed(), typedEnd(), orbit.timeSent([])],
