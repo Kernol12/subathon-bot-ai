@@ -42,6 +42,103 @@ WHERE i.phase=4 AND o.operation_kind=0 AND o.subject_kind=0 AND a.subject_id=o.c
 AND u.pass_document IS NOT NULL AND q.rule_ref=X'737562' AND q.target_ref=X'6D61696E'
 AND e.requested_units=5000 AND p.component_kind=0 AND p.units=5000)") == SqlRows{{n, n, n, n}};
 }
+// #1783: a live, enrolled Intake without a network, as Recovery builds it, kept until drained.
+struct LiveIntake final : Recovery {
+    std::unique_ptr<Intake> intake;
+    LiveIntake(Credit &c, const IntakePolicy::Enrollment &enrollment) {
+        ProviderIO offline{[](auto) { return std::unique_ptr<websocket_client::Port>{}; }, *this,
+                           [] { return twitch_eventsub_session::Now{0, 1000}; }, [](auto, auto) {}};
+        IntakePolicy policy{"I", [] { return "1001"; }, nullptr, rs::ChainStoreLimits{}, {}, {}};
+        policy.enrollment = enrollment;
+        intake = std::make_unique<Intake>(*c.r.program, offline, policy);
+        intake->enroll();
+    }
+    ~LiveIntake() override {
+        auto drained = std::make_shared<bool>();
+        intake->stop([drained] { *drained = true; });
+        (void)QTest::qWaitFor([drained] { return *drained; }, 10000);
+    }
+    IntakeState drive() {
+        return awaitResult<IntakeResult>([&](auto done) { intake->drive(done); }).state;
+    }
+    // Waits only until no turn is left. It starts none.
+    RulePorts &settled() {
+        require(QTest::qWaitFor([&] { return intake->idle_rules() != nullptr; }, 10000),
+                "intake settled");
+        return *intake->idle_rules();
+    }
+};
+// Receives 1..n while the timer runs, then pauses before the first rule turn.
+IntakePolicy::Enrollment pausedBeforeCredit(Credit &c, int n) {
+    IntakePolicy::Enrollment enrollment;
+    {
+        Cheer lane(c);
+        enrollment = {lane.cfg, lane.reg.registry_revision, "activation"};
+        for (int i = 1; i <= n; ++i)
+            lane.ready(i);
+    }
+    c.manual(true);
+    return enrollment;
+}
+QByteArray receiptId(int i) { return QByteArray(7, '\0') + char(i); }
+// Receipts 1..n each wait in phase 2 with one stop, `attempts` closed attempts and no credit.
+bool stoppedEach(Credit &c, const RulePorts &rules, int n, int attempts) {
+    const auto held = rules.held().held;
+    if (!held || int(held->size()) != n)
+        return false;
+    SqlRows rows;
+    for (int i = 1; i <= n; ++i) {
+        rows.append({receiptId(i), 2, attempts, attempts});
+        if (std::ranges::count_if(*held, [&](const auto &item) {
+                return item.receipt == core::ReceiptId{std::uint64_t(i)} &&
+                       item.reason == rs::HoldReason::automatic_attempts_stopped &&
+                       item.cause == rs::StopCause::writer_rollback;
+            }) != 1)
+            return false;
+    }
+    for (const auto *table : {"subathon_app_operations", "subathon_app_claims",
+                              "subathon_app_effects", "subathon_rule_chain_units"})
+        if (c.r.count(table))
+            return false;
+    return c.follows(80000) &&
+           c.r.inspect(R"(SELECT i.receipt_id,i.phase,count(a.unit_ref),count(k.unit_ref)
+FROM subathon_rule_intake i LEFT JOIN subathon_rule_chain_attempts a USING(receipt_id)
+LEFT JOIN subathon_rule_chain_closures k ON k.installation_ref=a.installation_ref
+AND k.root_ref=a.root_ref AND k.unit_ref=a.unit_ref AND k.kind=0
+GROUP BY i.receipt_id ORDER BY i.receipt_id)") == rows;
+}
+// One credit for each of 1..n, by unit `unit` and in receipt order, after `closed` attempts each.
+// The balance after each credit shows the order.
+void creditedInOrder(Credit &c, const RulePorts &rules, int n, const QByteArray &unit, int closed) {
+    require(creditedEach(c, n), "missing credit, main " +
+                                    std::to_string(c.head().timer.main_remaining_ms) + " ms, " +
+                                    std::to_string(c.r.count("subathon_app_effects")) + " effects");
+    SqlRows rows;
+    for (int i = 1; i <= n; ++i)
+        rows.append({receiptId(i), unit, QByteArray("add"), QByteArray("1"), 80000 + 5000 * i});
+    require(
+        c.r.inspect(
+            R"(SELECT o.receipt_id,u.unit_ref,q.action_ref,q.action_version_ref,s.main_remaining_ms
+FROM subathon_app_operations o JOIN subathon_app_states s ON s.token=o.after_token
+JOIN subathon_rule_chain_units u USING(operation_scope,operation_ref)
+JOIN subathon_plan_requests q ON q.plan_ref=o.plan_ref AND q.revision=o.plan_revision
+ORDER BY o.receipt_id)") == rows,
+        "credited in receipt order");
+    const auto held = rules.held().held;
+    require(held && held->empty() && c.r.count("subathon_rule_chain_closures") == n * closed &&
+                c.r.count("subathon_rule_chain_attempts") == n * (closed + 1),
+            "no stop left and every closure kept");
+}
+// Continue alone must bring the credits. A later drive changes no row of the store.
+void creditedAfterPause(Credit &c, LiveIntake &live, int n, const QByteArray &unit, int closed) {
+    const QString captures = "SELECT receipt_id,capture_ref FROM subathon_rule_intake";
+    const auto original = c.r.inspect(captures);
+    c.manual(false);
+    creditedInOrder(c, live.settled(), n, unit, closed);
+    require(c.r.inspect(captures) == original, "original captures");
+    const auto image = c.r.image();
+    require(live.drive() == IntakeState::committed && c.r.image() == image, "no second credit");
+}
 } // namespace
 class CreditTests final : public QObject {
     Q_OBJECT
@@ -167,6 +264,91 @@ class CreditTests final : public QObject {
                     held->front().cause == rs::StopCause::writer_rollback &&
                     held->front().receipt == core::ReceiptId{1});
             QVERIFY(c.follows(80000) && !c.r.count("subathon_app_operations"));
+        });
+    }
+    // #1783, C44-C48 of rule-chain-state-v1.
+    void P1_credit_after_pause() {
+        row([] {
+            Credit c(providerFile(true, false));
+            LiveIntake live(c, pausedBeforeCredit(c, 1));
+            QCOMPARE(live.drive(), IntakeState::held);
+            QVERIFY(stoppedEach(c, live.settled(), 1, 2));
+            creditedAfterPause(c, live, 1, "U3", 2);
+            QVERIFY(credited(c));
+        });
+    }
+    void P2_several_in_receipt_order() {
+        row([] {
+            Credit c(providerFile(true, false));
+            LiveIntake live(c, pausedBeforeCredit(c, 3));
+            QCOMPARE(live.drive(), IntakeState::held);
+            QVERIFY(stoppedEach(c, live.settled(), 3, 2));
+            creditedAfterPause(c, live, 3, "U3", 2);
+        });
+    }
+    void P3_second_pause_before_next_turn() {
+        row([] {
+            Credit c;
+            Cheer lane(c);
+            lane.ready();
+            c.enter();
+            c.manual(true);
+            QVERIFY(c.turn(Outcome::rolled_back) && c.turn(Outcome::rolled_back));
+            QVERIFY(c.turn(Outcome::idle) && stoppedEach(c, *c.rules, 1, 2));
+            c.manual(false);
+            c.manual(true);
+            QVERIFY(c.turn(Outcome::idle) && stoppedEach(c, *c.rules, 1, 2));
+            c.manual(false);
+            const bool committed = c.turn(Outcome::committed);
+            creditedInOrder(c, *c.rules, 1, "U3", 2);
+            QVERIFY(committed && c.turn(Outcome::idle));
+            creditedInOrder(c, *c.rules, 1, "U3", 2);
+        });
+    }
+    void P4_restart_during_pause() {
+        row([] {
+            Credit c(providerFile(true, false));
+            const auto enrollment = pausedBeforeCredit(c, 1);
+            {
+                LiveIntake live(c, enrollment);
+                QCOMPARE(live.drive(), IntakeState::held);
+                QVERIFY(stoppedEach(c, live.settled(), 1, 2));
+            }
+            c.reopen();
+            LiveIntake live(c, enrollment);
+            QCOMPARE(live.drive(), IntakeState::held);
+            QVERIFY(stoppedEach(c, live.settled(), 1, 4));
+            creditedAfterPause(c, live, 1, "U5", 4);
+        });
+    }
+    void P5_overflow_stays_stopped() {
+        row([] {
+            Credit c(fileFor(80000, false, "9223372036854775808")); // 2^63 ms
+            Cheer lane(c);
+            lane.ready();
+            c.enter();
+            QVERIFY(c.turn(Outcome::rolled_back) && c.turn(Outcome::rolled_back));
+            QVERIFY(c.turn(Outcome::idle) && stoppedEach(c, *c.rules, 1, 2));
+            c.manual(true);
+            c.manual(false);
+            QVERIFY(c.turn(Outcome::idle) && stoppedEach(c, *c.rules, 1, 2));
+        });
+    }
+    void P6_received_during_pause() {
+        row([] {
+            Credit c;
+            Cheer lane(c);
+            c.manual(true);
+            lane.ready(1, 250, 3);
+            c.enter();
+            QVERIFY(c.turn(Outcome::idle));
+            c.manual(false);
+            QVERIFY(c.turn(Outcome::idle));
+            QCOMPARE(c.r.inspect("SELECT phase,review,application FROM subathon_rule_intake JOIN "
+                                 "subathon_contributions USING(contribution_id)"),
+                     (SqlRows{{3, 0, 0}}));
+            QVERIFY(c.follows(80000) && !c.r.count("subathon_rule_chain_attempts") &&
+                    !c.r.count("subathon_app_operations") && !c.r.count("subathon_app_effects"));
         });
     }
     void C10a_credit_replay_restart() {

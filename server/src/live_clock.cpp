@@ -102,6 +102,7 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
     LiveConfig config;
     std::optional<std::int64_t> last_m; // the last monotonic reading
     std::deque<Issued> journal;
+    std::function<void()> resumed; // on_resumed() (#1783)
 
     bool latched() const {
         return unavailable && *unavailable != LiveUnavailable::not_started &&
@@ -147,6 +148,11 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
         return std::nullopt;
     }
     std::weak_ptr<State> weak() { return weak_from_this(); }
+    // Called where `pause` was set, with its state before and after the clock is armed again.
+    void signal_resumed(bool was_paused) const {
+        if (was_paused && pause.reasons.empty() && !unavailable && resumed)
+            resumed();
+    }
 
     // ---- Cadence (N6, N7) ----
     // While a retry is set its wake stays; an earlier write that completes late must not move it.
@@ -368,11 +374,13 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
         config = *resolved;
         revision = cut.revision;
         cadence_ms = cut.cadence_ms;
+        const bool was_paused = !pause.reasons.empty();
         pause = cut.pause;
         timer = cut.head.timer;
         reread = false;
         unavailable.reset();
         arm();
+        signal_resumed(was_paused);
         if (then)
             then();
     }
@@ -592,8 +600,10 @@ struct LiveClock::State : std::enable_shared_from_this<LiveClock::State> {
             return;
         if (o.transaction == TransactionOutcome::committed && o.head) {
             acknowledged(o, at);
+            const bool was_paused = !pause.reasons.empty();
             pause = core::set_pause_reason(pause, core::PauseReason::Manual, on);
             arm();
+            signal_resumed(was_paused);
             return;
         }
         if (o.refused == LiveRefusal::unchanged || o.refused == LiveRefusal::finished)
@@ -617,6 +627,7 @@ std::variant<LiveCut, LiveUnavailable> LiveClock::project(const ApplicationState
 void LiveClock::set_manual_pause(bool on, LiveClockStore::Done done) {
     state_->set_manual_pause(on, std::move(done));
 }
+void LiveClock::on_resumed(std::function<void()> resumed) { state_->resumed = std::move(resumed); }
 std::optional<LiveUnavailable> LiveClock::unavailable() const { return state_->unavailable; }
 
 // ---- LiveRuleCreditClock (D11, N15) ----

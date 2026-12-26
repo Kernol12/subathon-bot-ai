@@ -46,6 +46,7 @@ std::int64_t checked_add(std::int64_t a, std::int64_t b) {
 struct ServerFileRuleActions::Ledger {
     bool started = false; // The head was read and the clock asked.
     bool reviewed = false;
+    bool paused_hold = false; // apply() held for an active pause reason.
     std::string base_token;
     RuleCreditCut cut;
     ApplicationStateSnapshot running; // The cut plus every accepted delta so far.
@@ -83,6 +84,8 @@ void ServerFileRuleActions::begin_unit(const SqliteWorkSession &) {
     ledger_ = std::make_unique<Ledger>();
 }
 
+bool ServerFileRuleActions::paused_hold() const { return ledger_->paused_hold; }
+
 // The preview owns this ledger. No clock resampling and no change to pause state.
 void ServerFileRuleActions::begin_review(const ApplicationStateSnapshot &head,
                                          const RuleCreditCut &cut) {
@@ -103,8 +106,10 @@ core::RuleOwnerResult ServerFileRuleActions::apply(const SqliteWorkSession &sess
         return hold;
     if (l.running.timer.lifecycle == core::TimerLifecycle::Finished)
         return core::RuleOwnerRefusal{finished_reason};
-    if (l.cut.paused && !l.reviewed)
+    if (l.cut.paused && !l.reviewed) {
+        l.paused_hold = true;
         return hold;
+    }
     const core::RuleDeltaAction *delta = nullptr;
     const auto *fixed = fixed_delta(request.payload, &delta);
     if (!fixed || delta->unit == core::RuleDeltaUnit::whole_count)

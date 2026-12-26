@@ -185,6 +185,9 @@ class ActionOwner {
     // #1121: called by the host at the start of every unit's work, before any apply(). The owner
     // drops whatever an earlier unit or attempt left; nothing carries across units.
     virtual void begin_unit(const SqliteWorkSession &) {}
+    // #1783: whether a pause caused this unit's numeric_hold. The host asks inside the unit's work,
+    // directly after a failed pass.
+    [[nodiscard]] virtual bool paused_hold() const { return false; }
     // #1121: called by the host in write_operation, in the same work, after the last apply().
     // The default answers no effect.
     [[nodiscard]] virtual UnitEffects unit_effects(const SqliteWorkSession &) { return {}; }
@@ -490,6 +493,11 @@ class RuleChainHost {
 
   private:
     friend class program::RulePorts;
+    // #1783 (§4): the intake first units whose stop a pause caused, in this host's memory only.
+    // release_paused() gives each one further attempt, in receipt order. The caller has an unpaused
+    // cut. It is no operator decision and writes nothing.
+    [[nodiscard]] bool has_paused() const;
+    void release_paused();
     // `own` is the number of the caller's acknowledged attempt, which must be the open last one.
     // Without it any open attempt is needs_resume.
     FirstTrial trial(const SqliteWorkSession &, const Arrival &, const RootCapture &, ActionOwner &,

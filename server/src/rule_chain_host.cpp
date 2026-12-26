@@ -1294,6 +1294,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     // named submit always accepts, so only ActionOwner::apply gives a RulePassFailure here.
     // #1336: also set when unit_effects() holds (UnitEffects::hold, OwnerHold).
     bool owner_hold = false;
+    bool paused_hold = false;    // #1783: a pause caused that numeric_hold of this pass.
     bool groups_unknown = false; // The group owner cannot answer inside the unit (1026.12).
     const auto result = st.writer.run_idle_owner_work([&](const SqliteWorkContext &context)
                                                           -> QVariant {
@@ -1307,6 +1308,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
             if (purpose == chain::UnitPurpose::event_pass) {
                 evaluate_event(st, s, oc, anchor, unit, st.ports.actions, prepared, staged,
                                owner_hold);
+                paused_hold = owner_hold && st.ports.actions.paused_hold();
             } else {
                 // A release unit offers the source unit's groups in rank order, up to the
                 // first one still awaiting release (§6 restart order, §3.1 ranks).
@@ -1500,7 +1502,8 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
     const auto conflict =
         refused || (prepared && std::holds_alternative<chain::Conflict>(*prepared));
     // An owner's numeric_hold is writer-rollback-class, not 153B (advisor 1121.2): one automatic
-    // retry, then automatic_attempts_stopped until Resume.
+    // retry, then automatic_attempts_stopped until Resume. The end of a pause also releases an
+    // intake first unit that the pause stopped (#1783).
     const auto capacity = !conflict && !owner_hold && prepared &&
                           !std::holds_alternative<chain::Publication>(*prepared);
     std::uint32_t closures = 0;
@@ -1539,6 +1542,7 @@ Turn run_unit(host::HostState &st, OpenChain &oc, chain::UnitPurpose purpose,
                 oc.stop_cause = StopCause::writer_rollback;
             }
             oc.writer_rollback = anchor.event;
+            oc.paused = paused_hold;
         }
         turn.outcome = TurnOutcome::rolled_back;
     }
@@ -2050,10 +2054,24 @@ Turn RuleChainHost::step() {
     else if (oc.capacity)
         st.held_receipts.insert(arrival.receipt.value);
     else if (oc.conflict || oc.unavailable ||
-             !st.writer_rolled_receipts.insert(arrival.receipt.value).second)
+             !st.writer_rolled_receipts.insert(arrival.receipt.value).second) {
         st.conflicted_receipts.insert_or_assign( // A second writer rollback waits.
             arrival.receipt.value, oc.stop_cause.value_or(StopCause::writer_rollback));
+        // #1783: the cause of the rollback that set the stop decides, not an earlier one.
+        if (oc.paused && dynamic_cast<rule_intake::PagedArrivals *>(&st.ports.arrivals))
+            st.paused_receipts.insert(arrival.receipt.value);
+    }
     return turn;
+}
+
+bool RuleChainHost::has_paused() const { return !state_->paused_receipts.empty(); }
+// writer_rolled_receipts keeps the spent retry, so a released receipt that is rolled back again
+// stops at once. A stopped host runs no turn and keeps its list for Recovery review.
+void RuleChainHost::release_paused() {
+    if (state_->stopped)
+        return;
+    for (const auto receipt : std::exchange(state_->paused_receipts, {}))
+        state_->conflicted_receipts.erase(receipt);
 }
 
 // §6 selection for one receipt: its chain's history, VerifiedNew for a pending intake with no
@@ -2577,6 +2595,7 @@ ChainRefusal RuleChainHost::resume(const HeldItem &item, const Decision &decisio
     case Path::release_first_unit:
         audit_decision(st, std::nullopt, decision, cause);
         st.conflicted_receipts.erase(item.receipt->value);
+        st.paused_receipts.erase(item.receipt->value);
         break;
     }
     return ChainRefusal::none;

@@ -117,6 +117,12 @@ class LiveClock final {
     // anchor to that sample and re-arms (Cadence below).
     void set_manual_pause(bool on, LiveClockStore::Done done);
 
+    // #1783: `resumed` runs on the owner thread each time an acknowledged pause change or a resync
+    // shows that the last pause reason has ended, once the clock gives an unpaused cut again. The
+    // read at entry is no such end. It runs inside a writer completion: it may only queue work.
+    // One receiver, the latest. A later producer of pause changes must end in the same signal.
+    void on_resumed(std::function<void()> resumed);
+
     // The latched or passing state; nullopt while running.
     std::optional<LiveUnavailable> unavailable() const;
 
