@@ -52,7 +52,8 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
 - `health` uses connector lifecycle health. Missing installation (including
   a known absent StreamElements token) gives `setup_required`. Otherwise use
   the connection code `unknown`, `disconnected`, `connecting` or `connected`,
-  even for unknown installation. An absent or superseded driver has unknown connection.
+  even for unknown installation. An absent or superseded driver has unknown connection,
+  except after a word that ends the attempts (`refusal`).
 - `refusal` is a fixed word for the error with which StreamElements refused the
   subscription: `unauthorized` (`err_unauthorized`), `bad_request` (`err_bad_request`),
   `message_type` (`invalid_message_type`), `internal` (`err_internal_error`), `deadline`
@@ -62,7 +63,9 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
   Its absence does not mean success. The provider's own text is never kept or returned.
   `channel_mismatch` is no error of StreamElements: it accepted the subscription but named
   another channel than the configured Account ID. The server closes the connection, counts no
-  tips and does not try again by itself.
+  tips and does not try again by itself. After this word, `unauthorized`, `bad_request`,
+  `message_type` or `other`, only a committed saved token or a server restart starts another
+  attempt. A rebuild of intake keeps the last driver's word, ID and `disconnected`.
 - `reported_channel_id` is that other channel ID, for exactly as long as `channel_mismatch`.
   It is present when it has 1 to 64 characters from `A`–`Z`, `a`–`z`, `0`–`9`, `_` and `-`,
   otherwise the word stands alone. This rule limits only what is shown, never which ID is
@@ -123,6 +126,7 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
 | C07 | Drain, then a read | `unknown` and null; no wait, no access to an ended worker | console |
 | C08 | StreamElements refuses with an unlisted error; the same token is saved again; the new subscription gets `err_internal_error`; the retry is accepted | `disconnected` with `other`, `gap` `unknown`; no word if the link is unknown; a new attempt at once, without the word; `internal` until 1000 ms; then none while connecting and connected; never the provider's text | console and host |
 | C09 | StreamElements names `other-room`, 64 × `a`, 65 × `a`, `a b` or `é` as its channel, each after the same token is saved again; at last the configured one | one close, `disconnected` with `channel_mismatch`, `gap` `unknown`; the ID only for the first two; neither member if the link is unknown, while connecting or connected; the ID in no log line, audit row or setup reply, the configured ID nowhere | console and host |
+| C10 | With both providers, StreamElements names `other-room`, or refuses with `err_unauthorized`; the Twitch grant ends by itself and is linked again; then the same token is saved again. Also `err_internal_error` | through both rebuilds the same word, ID and `disconnected` and no new attempt; after the save exactly one, without the word. `internal`: the rebuild starts a new attempt | console |
 | H01 | No credential; a second enrolled account; the owner, then revoked | 401 with challenge; 403 without status; 200 then 401 | host |
 | H02 | Owner without consoles, before Start | 200, exact body (schema example) | host |
 | H03 | A reader with known values (test seam at the composition) | the exact second schema example; in the same state the setup status shows the same `linked` values | host |

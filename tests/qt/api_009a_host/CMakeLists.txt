@@ -211,7 +211,8 @@ if(SUBATHON_BUILD_API_978_HOST_TESTS)
         subathon_clock_start_checkpoint subathon_keyed_recovery_store subathon_combined_permissions
         $<TARGET_PROPERTY:server_api_009a_host_host,LINK_LIBRARIES>)
     subathon_target_options(${target})
-    foreach(row plain C01 C02 C03 C04 C05 C06 C07 C08 C09 H01 H02 H03 H04 H05 H06 H07)
+    foreach(row plain C01 C02 C03 C04 C05 C06 C07 C08 C09 C10:internal C10:channel_mismatch
+            C10:unauthorized H01 H02 H03 H04 H05 H06 H07)
         if(row STREQUAL "plain")
             add_test(NAME api-978-host.plain COMMAND ${target} P01 P02 P03 P04 P05 P06 P07 P08 P09 P10)
         else()

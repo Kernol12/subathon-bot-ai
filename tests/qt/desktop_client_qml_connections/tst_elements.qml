@@ -340,7 +340,7 @@ TestCase {
     // The texts on the page that speak of a refusal.
     function refusals() { return texts(win.contentItem).filter(text => /^StreamElements (denied|refused|named|hat )/.test(text)) }
 
-    // E09. The longest reason: whole, legible and read out as it stands.
+    // E09. A long reason: whole, legible and read out as it stands.
     function test_E09_refusal_data() { return test_E01_look_data() }
     function test_E09_refusal(row) {
         const [start, length] = row.tag.startsWith("de") ? ["StreamElements hat den Zugriff verweigert.", 219]

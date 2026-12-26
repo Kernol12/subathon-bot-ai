@@ -352,6 +352,8 @@ void e6() {
         expect(text(other, 1, W, at(20)), {Subscribe{1, "1", id}}, what);
         expect(text(other, 1, A("1", id), at(30)), {}, what);
         expect_state(other, ConnectorConnection::connected, ConnectorGap::none, what);
+        check(other.report({true}).installation == ConnectorInstallation::validated, what);
+        expect_gaps(other, {}, what);
         expect_word(other, "no word", what);
     }
 }
@@ -1175,6 +1177,7 @@ void e52() {
         expect(session.advance(Tick{}, at(10020)), closes(1), what + " Tick e10020");
         expect(text(session, 1, A("1", room), at(10030)), {}, what + " late A");
         expect_connection(session, ConnectorConnection::disconnected, what + " late A");
+        expect_word(session, "no word", what + " wait");
         expect_exact_retry(session, 11020, 2, what);
         expect(session.advance(Opened{2}, at(11030)), {}, what + " Opened{2}");
         expect(text(session, 2, W, at(11040)), subscribes(2, "2"), what + " W on 2");

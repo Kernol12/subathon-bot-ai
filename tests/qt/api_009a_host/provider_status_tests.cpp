@@ -365,7 +365,9 @@ void mismatched() {
     // Neither another ID nor the configured one, in any Qt message or cell of the audit.
     auto traces = [&] {
         int found = 0;
-        for (const std::string &id : {std::string("other-room"), longest, std::string("room-1")}) {
+        for (const std::string &id :
+             {std::string("other-room"), longest, longest + 'a', std::string("a b"),
+              std::string("\u00e9"), std::string("room-1")}) {
             for (auto &line : messages())
                 found += line.find(id) != std::string::npos;
             for (const auto &cells : r.history())
@@ -384,7 +386,7 @@ void mismatched() {
         QVERIFY(!r.statusOf(1).contains("refusal") &&
                 !r.statusOf(1).contains("reported_channel_id"));
         const auto audit = r.history();
-        const int closes = r.closes, sends = r.sends;
+        const int closes = r.closes, sends = r.sends, calls = r.calls;
         const auto loads = r.consoles->status().loads;
         named(id);
         QCOMPARE(r.closes - closes, 1);
@@ -410,6 +412,7 @@ void mismatched() {
         QVERIFY(row(masked, 1)["linked"].isNull() && !row(masked, 1).contains("refusal") &&
                 !row(masked, 1).contains("reported_channel_id"));
         QCOMPARE(r.sends - sends, 1); // the close
+        QCOMPARE(r.calls, calls);
         QCOMPARE(r.consoles->status().loads, loads);
         QVERIFY(!audit.isEmpty() && r.history() == audit);
         // The same token once more: a new attempt.
@@ -421,6 +424,51 @@ void mismatched() {
     QCOMPARE(r.statusOf(1)["health"], QJsonValue("connected"));
     QVERIFY(!r.statusOf(1).contains("refusal") && !r.statusOf(1).contains("reported_channel_id"));
     QCOMPARE(traces(), 0);
+}
+// #1813: which refusals outlast a rebuild of intake that the owner did not ask for.
+void rebuilt(const std::string &rest, const QString &word, bool kept) {
+    Consoles r;
+    r.answer = false;
+    QVERIFY(r.listen() && r.linkUser() &&
+            r.client("streamelements-jwt", r.jwt + "\n") == "stored\n" && r.startTimer());
+    QTRY_VERIFY_WITH_TIMEOUT(r.asked && r.statusOf(0)["health"] == "connected", 10000);
+    const auto to = *std::exchange(r.asked, {});
+    r.se.receive(
+        ws978::Text{to.id, R"({"type":"response","nonce":")" + to.nonce + R"(",)" + rest + "}"});
+    const auto before = r.statusOf(1);
+    QCOMPARE(before["health"], QJsonValue("disconnected"));
+    QCOMPARE(before["refusal"], QJsonValue(word));
+    QCOMPARE(before.contains("reported_channel_id"), word == "channel_mismatch");
+    // Every read on the way to a fact of Twitch.
+    bool same = true;
+    auto twitch = [&](const char *key, const QJsonValue &value) {
+        return QTest::qWaitFor(
+            [&] {
+                same = same && r.statusOf(1) == before;
+                return r.statusOf(0)[key] == value;
+            },
+            10000);
+    };
+    // The grant ends by itself and is linked again: two rebuilds. The StreamElements driver starts
+    // before the Twitch driver, so an attempt would be here once Twitch is connected.
+    r.tick = 3600000;
+    QVERIFY(twitch("linked", false));
+    QVERIFY(r.linkUser(false) && twitch("health", "connected"));
+    QCOMPARE(r.asked.has_value(), !kept);
+    if (!kept) {
+        QVERIFY(!r.statusOf(1).contains("refusal"));
+        return;
+    }
+    QCOMPARE(r.statusOf(1), before);
+    QVERIFY(same);
+    QVERIFY(!r.se.id);
+    // The same token once more: one attempt, that is one Open and one subscription.
+    const int sends = r.sends;
+    QVERIFY(r.client("streamelements-jwt", r.jwt + "\n") == "stored\n");
+    QTRY_VERIFY_WITH_TIMEOUT(r.asked, 10000);
+    QCOMPARE(r.sends - sends, 2);
+    QCOMPARE(r.statusOf(1)["health"], QJsonValue("connecting"));
+    QVERIFY(!r.statusOf(1).contains("refusal") && !r.statusOf(1).contains("reported_channel_id"));
 }
 } // namespace
 class ProviderTests final : public QObject {
@@ -672,6 +720,19 @@ class ProviderTests final : public QObject {
     }
     void C08() { refused(); }
     void C09() { mismatched(); }
+    void C10_data() {
+        QTest::addColumn<QByteArray>("rest");
+        QTest::addColumn<bool>("kept");
+        QTest::newRow("internal") << QByteArray(R"("error":"err_internal_error")") << false;
+        QTest::newRow("channel_mismatch")
+            << QByteArray(R"("data":{"topic":"channel.tips","room":"other-room"})") << true;
+        QTest::newRow("unauthorized") << QByteArray(R"("error":"err_unauthorized")") << true;
+    }
+    void C10() {
+        QFETCH(QByteArray, rest);
+        QFETCH(bool, kept);
+        rebuilt(rest.toStdString(), QTest::currentDataTag(), kept);
+    }
     void H06() {
         Consoles r;
         QVERIFY(r.listen() && r.linkUser() &&
