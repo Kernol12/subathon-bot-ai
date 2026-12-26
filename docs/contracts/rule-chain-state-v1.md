@@ -1,4 +1,4 @@
-# Durable rule-chain state and host recovery — draft revision 5
+# Durable rule-chain state and host recovery — draft revision 6
 
 Task: [RULES-007 #776](https://github.com/Kernol12/subathon-bot-ai/issues/776), tier A. Protected pin `26dc092e`. Authority:
 [specification](../specification.md) v0.45 §3.2, §3.4, §6 with RULE-03, §8 with MILE-01 and MILE-03 to MILE-07, §16 with OPS-02 and
@@ -171,8 +171,13 @@ readers below are therefore routed by this step at vN; the fixture list and cont
   crossing writes one audited notice, again after usage falls below. They enforce nothing: no refusal, delay or drop,
   and new roots never consult them. Closure rows grow by one per automatic attempt: after a conflict at most one per
   restart or operator action (776.7); a 153B retry only after the owner reports capacity. An action owner's
-  `RulePassFailure::numeric_hold` is writer-rollback-class, not 153B: one automatic retry, then
-  `automatic_attempts_stopped` (cause `writer_rollback`) until Resume (advisor 1121.2).
+  `RulePassFailure::numeric_hold` follows the writer rollback policy. It gets one automatic retry, then
+  `automatic_attempts_stopped` (cause `writer_rollback`) until Resume (advisor 1121.2), with one exception (#1783,
+  revision 6). If a pause at application stopped a previously eligible phase-2 intake first unit, the end of the last
+  pause reason wakes intake. At the next unpaused turn, release those stops in receipt order for one further attempt each
+  under the original rules and current checks. A new pause can hold them again. Keep prior closures. This makes no operator
+  decision. Every way in which the last pause reason ends gives this signal; a later producer, such as a scheduled end,
+  must give it too (C44–C48).
 - **Tests-stage proposals [6]:** the pending_events, owned_bytes, active_roots, held and closure ceilings, F and the pass bound.
 - **Reads:** preflighted before allocation. An oversized chain gives `capacity_hold` and is never truncated.
 
@@ -297,6 +302,11 @@ r3 G1–G10 names are reused; D/N is the limit and d/n the observed value. Each 
 | C41 · Pending, commit witness | C40, X1's unit row is present after restart | Kind 2 void; X1's pass and effects kept [60] |
 | C42 · Pending, rollback witness | C40, closure kind 0 for X1's attempt | Cancellation unit and kind 0; X1 never runs [60] |
 | C43 · Pending, no witness | C40 with neither; then the operator applies the cancellation | Held, Resume not offered; after the decision closure kind 2, cancellation unit and kind 0; the chain proceeds [60] |
+| C44 · Pause before the credit | Receipts 1, 2 and 3 captured while the timer runs (phase 2, +5000 ms each, 80000 ms left); a pause stops each after U1 and U2; the last pause reason ends | No restart and no decision: U3 of each commits in receipt order, 85000, 90000, 95000 ms; one claim and one effect each; the kind 0 closures stay |
+| C45 · Second pause | As C44 with receipt 1, but a new pause begins before the next turn; later it ends too | During the second pause still stopped at 80000 ms with two closures; then U3 commits once, 85000 ms |
+| C46 · Restart while paused | As C44 with receipt 1; restart during the pause; the pause ends | The new host closes U3 and U4 and stops again; then U5 commits once, 85000 ms |
+| C47 · Another cause | Receipt 1's award overflows int64 while the timer runs, so it stops after U1 and U2; then a pause begins and ends | Still stopped until Resume; no further attempt |
+| C48 · Received during the pause | Receipt 1 arrives during the pause (phase 3); the pause ends | Still waits for its review; no attempt and no credit |
 
 ## 8. Boundary and questions
 
