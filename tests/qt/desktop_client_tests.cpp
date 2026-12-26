@@ -3250,6 +3250,60 @@ class DesktopClientTests : public QObject {
         QCOMPARE(peer.tries.size(), 0);
         r.model.detach(); // before the other rig and its peer go
     }
+
+    // The answer comes when the rules are too old, but before the wake that ends them.
+    void RulesCM9_late() {
+        const auto late = [](RulesRig &r, const QString &answer) {
+            if (const auto why = firstAttempt(r); !why.isEmpty())
+                return why;
+            r.poll.advance(ms(1000));
+            r.poll.cancel();
+            r.poll.advance(ms(2001));
+            return r.tryAnswer(triedReply(answer)) ? tryAt(r) : "no trial is out";
+        };
+        RulesRig r, other;
+        const QString denied = "offered | guided.trial_denied / 100 /  / ";
+        QCOMPARE(late(r, "403"), denied);
+        QCOMPARE(r.rulesLate.size(), 1);
+        r.rulesLate.first()(rulesReply("G"));
+        QCOMPARE(tryAt(r), denied);
+        QCOMPARE(r.rulesReads, 2);
+        QCOMPARE(r.next(rulesReply("G")), kShownG);
+        QCOMPARE(r.rulesReads, 3);
+        QCOMPARE(r.tries.size(), 1);
+        QVERIFY(r.rulesValid);
+        QCOMPARE(late(other, "Z"), "offered | time.unavailable / 100 /  / ");
+    }
+
+    // That the settings changed is said while the new rules load and with them, not without them.
+    void RulesCM10_notice_data() {
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("refused") << "offered | time.denied / 100 /  / ";
+        QTest::newRow("failed") << "offered | time.unavailable / 100 /  / ";
+        QTest::newRow("expired") << "offered | time.unavailable / 100 /  / ";
+    }
+    void RulesCM10_notice() {
+        QFETCH(QString, expected);
+        const QString name = QTest::currentDataTag();
+        RulesRig r;
+        QCOMPARE(firstAttempt(r), "");
+        QVERIFY(r.tryAnswer(triedReply("moved")));
+        QCOMPARE(tryAt(r), "offered | time.loading / 100 / rules.changed / ");
+        if (name != u"failed") {
+            QCOMPARE(r.next(rulesReply("G")), kShownG);
+            QCOMPARE(tryAt(r), kShownG + " / 100 / rules.changed / ");
+        }
+        if (name == u"expired") {
+            r.poll.advance(ms(1000));
+            r.poll.advance(ms(2001));
+        } else {
+            r.next(rulesReply(name == u"refused" ? "403" : "503"));
+        }
+        QCOMPARE(tryAt(r), expected);
+        QCOMPARE(r.next(rulesReply("G")), kShownG);
+        QCOMPARE(tryAt(r), kShownG + " / 100 /  / ");
+        QVERIFY(r.rulesValid);
+    }
 };
 
 QTEST_GUILESS_MAIN(DesktopClientTests)

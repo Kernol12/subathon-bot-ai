@@ -1924,7 +1924,8 @@ TestCase {
             settle()
             const seen = orbit.survey(win.contentItem)
             compare([seen.problems, trialTexts([row.tag, y].join("-"))], ["", expected])
-            drawn = drawn.concat(seen.drawn)
+            // In the card alone, since the list draws the same names.
+            drawn = drawn.concat(orbit.survey(item("rulesTrial")).drawn)
         }
         compare(expected.filter(text => !drawn.includes(text)), [], "every text was drawn")
         verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
@@ -1964,7 +1965,11 @@ TestCase {
         const send = () => { type("rulesBits", "100"); press("rulesRun"); verify(orbit.tryPending()) }
         // Nothing of the trial before is there, not even by undoing.
         const anew = () => {
+            const reads = orbit.rulesReads()
+            orbit.rules("hold")
             press("menuRules")
+            compare([orbit.rulesReads(), orbit.rulesPending()], [reads + 1, true], "a read of its own")
+            answerRules("G")
             compare(orbit.triesLate("Z"), 1, "cancelled once")
             settle()
             compare([trialTexts(), item("rulesBits").text], [trialOf(trialWords.en), ""])
@@ -1992,7 +1997,11 @@ TestCase {
         type("rulesBits", "100")
         press("rulesRun")
         holdRules()
+        const reads = orbit.rulesReads()
         verify(orbit.tryAnswer(row.tag))
+        settle()
+        // Only these two end the read that is out, and its answer comes too late.
+        const late = orbit.rulesLate("G")
         settle()
         for (const language of ["de", "en"]) {
             const words = trialWords[language]
@@ -2002,6 +2011,7 @@ TestCase {
         }
         compare([hidden("rulesBits"), item("menuRules").activeFocus], [denied || moved, denied || moved])
         tryVerify(orbit.rulesPending, 3000)
+        compare([orbit.rulesReads(), late], denied || moved ? [reads + 1, 1] : [reads, 0])
         answerRules("G")
         compare([rulesTexts(), trialTexts()], [exampleOf(ruleWords.en), trialOf(trialWords.en, denied ? [] : moved ? trialWords.en.changed : trialWords.en[row.tag])])
         compare([item("rulesBits").text, orbit.tries()], ["100", ["100"]])

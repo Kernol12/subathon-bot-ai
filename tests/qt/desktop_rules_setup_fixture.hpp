@@ -175,8 +175,8 @@ inline std::optional<HttpReply> conditionsReply(const QString &name) {
 }
 
 // #418: the settings of the rows about a trial. "K" is one group of four rules: Alpha also excludes
-// Beta, and Delta is off. The others have only Alpha; "milliseconds" and "micro_points" give it two
-// changes of this unit.
+// Beta, and Delta is off; its first change is the example's own. The others have only Alpha;
+// "milliseconds" and "micro_points" give it two changes of this unit.
 inline std::optional<HttpReply> settingsToTry(const QString &name) {
     const auto change = [](const char *ref, const QString &unit, const char *fixed) {
         const QJsonObject delta{{"unit", unit}, {"target_ref", "70"}, {"fixed", fixed}};
@@ -200,8 +200,8 @@ inline std::optional<HttpReply> settingsToTry(const QString &name) {
     if (name != u"K")
         return {};
     alpha["excluded_rule_refs"] = QJsonArray{"62"};
-    alpha["actions"] = QJsonArray{change("616464", "milliseconds", "60000"),
-                                  change("63", "micro_points", "1200000")};
+    alpha["actions"] =
+        QJsonArray{alpha["actions"].toArray()[0], change("63", "micro_points", "1200000")};
     QJsonArray four{alpha, ruleLike("62", "Beta"), ruleLike("63", "Gamma"),
                     ruleLike("64", "Delta")};
     for (QJsonValueRef rule : four) {

@@ -424,6 +424,9 @@ class DesktopTransportTests : public QObject {
         for (auto key : {"idempotency-key", "x-subathon-operation-id"})
             QVERIFY(!r.fields.contains(key));
         QCOMPARE(desktop.guidedSetup()->property("result").toMap(), QVariantMap());
+        // Still the only one once the next read of the rules is out.
+        QVERIFY(QTest::qWaitFor([&] { return peer.requests.size() > 4; }, 2000));
+        QCOMPARE(std::ranges::count(peer.requests, r.line, &Request::line), 1);
     }
 
     void RulesCX2_size_data() { RulesX2_size_data(); }
