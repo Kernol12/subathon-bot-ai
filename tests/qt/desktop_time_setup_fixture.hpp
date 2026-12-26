@@ -170,6 +170,11 @@ struct TimeRig : TimerRig, TimePeer {
         said.removeAll("");
         return said.join(" | ");
     }
+    // Answers the next read, and only then says all.
+    QString after(const TransportResult &read) {
+        const auto known = next(read);
+        return known + " / " + draft();
+    }
     // Opens the draft unless it is open, and types both texts.
     QString type(const QString &initial, const QString &maximum) {
         model.edit();

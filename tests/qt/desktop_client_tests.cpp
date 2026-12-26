@@ -1489,8 +1489,8 @@ class DesktopClientTests : public QObject {
         TimeRig r;
         QCOMPARE(r.begin(), kTimeOpen);
         r.session.advance(std::chrono::minutes(5));
-        QCOMPARE(r.next(timeReply("G")) + " / " + r.type("0:00:01", "0:00:01.500"),
-                 kTimeG + " / save | " + kTyped);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        QCOMPARE(r.type("0:00:01", "0:00:01.500"), "save | " + kTyped);
         r.poll.advance(ms(1000));
         QCOMPARE(r.timeReads, 2);
         r.model.save();
@@ -1508,7 +1508,7 @@ class DesktopClientTests : public QObject {
 
         QCOMPARE(r.saved(timeSaved("1")), "offered | time.loading / none | time.saved");
         QCOMPARE(r.timeReads, 3);
-        QCOMPARE(r.next(timeReply("D at 1")) + " / " + r.draft(), kTimeD + " / none | time.saved");
+        QCOMPARE(r.after(timeReply("D at 1")), kTimeD + " / none | time.saved");
         QCOMPARE(r.type("0:00:01", ""), "save | [0:00:01][]");
         r.model.save();
         QCOMPARE(r.timeSaves.size(), 2);
@@ -1544,8 +1544,7 @@ class DesktopClientTests : public QObject {
         const auto kept = "frozen | " + kTyped + " | " + message;
         QCOMPARE(r.saved(code.isEmpty() ? reply(status, {}) : timeRefused(status, code)),
                  "offered | time.loading / " + kept);
-        QCOMPARE(r.next(timeReply("503")) + " / " + r.draft(),
-                 "offered | time.unavailable / " + kept);
+        QCOMPARE(r.after(timeReply("503")), "offered | time.unavailable / " + kept);
         QCOMPARE(r.timeSaves.size(), 1);
         QCOMPARE(logins(r.server), 1);
     }
@@ -1566,8 +1565,7 @@ class DesktopClientTests : public QObject {
         r.model.save();
         QCOMPARE(r.saved(timeRefused(409, "conflict")),
                  "offered | time.loading / frozen | " + kTyped + " | time.conflict");
-        QCOMPARE(r.next(timeReply(answer)) + " / " + r.draft(),
-                 facts + " / compare | " + kTyped + message);
+        QCOMPARE(r.after(timeReply(answer)), facts + " / compare | " + kTyped + message);
         r.model.save();
         r.model.discard();
         QCOMPARE(r.at() + " / " + r.draft(), facts + " / none");
@@ -1597,15 +1595,14 @@ class DesktopClientTests : public QObject {
             r.reconnect.advance(ms(2000));
             QCOMPARE(r.at() + " / " + r.draft(), "offered | time.loading / " + unsure);
         }
-        QCOMPARE(r.next(timeReply("G")) + " / " + r.draft(),
-                 kTimeG + " / save | " + kTyped + " | time.unsure");
+        QCOMPARE(r.after(timeReply("G")), kTimeG + " / save | " + kTyped + " | time.unsure");
         QCOMPARE(r.timeSaves.size(), 1);
         r.model.save();
         QCOMPARE(r.timeSaves.size(), 2);
         QVERIFY2(!timeSaveId(r.timeSaves[0], kSaveD).isEmpty(), "not the exact save");
         QVERIFY2(r.timeSaves[1] == r.timeSaves[0], "not the same save again");
         QCOMPARE(r.saved(unavailable()), "offered | time.loading / " + unsure);
-        QCOMPARE(r.next(timeReply("D at 1")) + " / " + r.draft(),
+        QCOMPARE(r.after(timeReply("D at 1")),
                  kTimeD + " / compare | " + kTyped + " | time.unsure | time.changed");
         r.model.save();
         QCOMPARE(r.timeSaves.size(), 2);
@@ -1649,12 +1646,12 @@ class DesktopClientTests : public QObject {
             r.model.save();
             QCOMPARE(r.saved(reply(401, {})), "absent / none");
         } else if (request == u"poll") {
-            QCOMPARE(r.next(reply(401, {})) + " / " + r.draft(), "absent / none");
+            QCOMPARE(r.after(reply(401, {})), "absent / none");
         } else {
             r.poll.advance(ms(1000));
             denyLate(r, peer, r.timePending, r.timeBearer);
             QCOMPARE(r.at() + " / " + r.draft(), kTimeG + " / save | " + kTyped);
-            QCOMPARE(r.next(timeReply("G")) + " / " + r.draft(), kTimeG + " / save | " + kTyped);
+            QCOMPARE(r.after(timeReply("G")), kTimeG + " / save | " + kTyped);
             QCOMPARE(r.timeSaves.size(), 0);
             return;
         }
@@ -1776,7 +1773,7 @@ class DesktopClientTests : public QObject {
         QCOMPARE(heard, QStringList("offered | " + reason));
         r.model.save();
         QCOMPARE(r.draft(), "frozen | " + kTyped);
-        QCOMPARE(r.next(timeReply("G")) + " / " + r.draft(), kTimeG + " / save | " + kTyped);
+        QCOMPARE(r.after(timeReply("G")), kTimeG + " / save | " + kTyped);
         QCOMPARE(r.timeSaves.size(), 0);
     }
 
@@ -1788,8 +1785,7 @@ class DesktopClientTests : public QObject {
         denyLate(r, peer, r.timeSavePending, r.timeBearer);
         QCOMPARE(r.at() + " / " + r.draft(),
                  "offered | time.loading / frozen | " + kTyped + " | time.unsure");
-        QCOMPARE(r.next(timeReply("G")) + " / " + r.draft(),
-                 kTimeG + " / save | " + kTyped + " | time.unsure");
+        QCOMPARE(r.after(timeReply("G")), kTimeG + " / save | " + kTyped + " | time.unsure");
         QCOMPARE(r.timeSaves.size(), 1);
     }
 
