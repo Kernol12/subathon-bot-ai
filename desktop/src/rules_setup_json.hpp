@@ -93,13 +93,13 @@ struct Attempt {
 Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits);
 
 // The request that tries `rules` with the one at `place` switched on or off (§6.1), or the catalog
-// ID that says why it cannot be sent. `authorization` only counts for its size.
+// ID that says why it cannot be sent. `authorization` and `host` only count for its size.
 struct Request {
     QByteArray body;
     QString problem;
 };
 Request switchRequest(const Rules &rules, int place, const QString &bits,
-                      const QByteArray &authorization);
+                      const QByteArray &authorization, const QByteArray &host = {});
 // The same as tryOut for the answer to it.
 Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const QString &bits);
 

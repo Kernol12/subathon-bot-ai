@@ -382,7 +382,7 @@ void RulesSetupModel::submit() {
         request.problem = "guided.bad_bits";
     else if (draft_)
         request = rules_json::switchRequest(draft_->base, draft_->place, bits_,
-                                            login_->authorizationValue());
+                                            login_->authorizationValue(), transport_->host());
     trying_ = request.problem.isEmpty();
     trialId_ = trying_ ? "guided.running" : request.problem;
     const auto generation = ++tryGeneration_;
@@ -393,6 +393,11 @@ void RulesSetupModel::submit() {
     const auto authorization = login_->authorizationValue();
     if (authorization.isEmpty())
         return login_->invalidateSession();
+    // What says that the event has not started can be too old by now.
+    if (draft_ && !ready()) {
+        dropTrial();
+        return update(true);
+    }
     auto completion = [self, generation](TransportResult result) {
         if (self && self->tryGeneration_ == generation && self->trying_)
             self->completeTry(result);
@@ -420,6 +425,10 @@ void RulesSetupModel::completeTry(const TransportResult &result) {
     auto [trial, problem] =
         draft_ ? rules_json::trySwitched(*reply, draft_->base, draft_->place, bits_)
                : rules_json::tryOut(*reply, *rules_, bits_);
+    if (draft_ && !denied && problem != kConflict && !ready()) {
+        dropTrial();
+        return update(true);
+    }
     trial_ = trial ? std::make_unique<rules_json::Trial>(*std::move(trial)) : nullptr;
     trialId_ = trial_ ? trial_->reason : problem;
     // The rules on the page are not for this account, or no longer those in force.

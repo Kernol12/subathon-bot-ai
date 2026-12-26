@@ -395,9 +395,10 @@ bool read(const QJsonObject &from, const Known &known, qsizetype place, bool cou
     counted = counted && decision == u"selected";
     if (!hasExactMembers(from, {"rule_ref", "decision", "blocked_by", "actions"}) ||
         !names.contains(decision) || !isReference(ref) || (rule && ref != rule->ref) ||
-        !(isReference(blocker) || (blocker.isNull() && !blocked)) ||
-        (blocked && !known.holds(blocker)) || !from["actions"].isArray() ||
-        (rule && counted && actions.size() != rule->changes.size()))
+        !(blocked ? isReference(blocker) : blocker.isNull()) ||
+        (rule && rule->enabled == (decision == u"disabled")) ||
+        (decision != u"selected" && !actions.isEmpty()) || (blocked && !known.holds(blocker)) ||
+        !from["actions"].isArray() || (rule && counted && actions.size() != rule->changes.size()))
         return false;
     out.nameId = names[decision];
     if (blocked)
@@ -455,13 +456,15 @@ QString read(const QJsonObject &body, const Rules &rules, const QString &bits, T
         }
     }
     for (const auto &tie : ties.toArray()) {
-        if (!tie.isArray() || tie.toArray().size() > 4096)
+        if (tie.toArray().size() < 2 || tie.toArray().size() > 4096 || !decisions.isArray())
             return kMalformed;
         auto &members = out.ties.emplace_back();
         for (const auto &member : tie.toArray()) {
             if (!isReference(member) || !known.holds(member))
                 return kMalformed;
             members << known.places.value(member.toString(), -1);
+            if (known.rules && !known.rules->definitions[members.last()].enabled)
+                return kMalformed;
         }
     }
     return known.rules ? QString() : kChanged;
@@ -469,8 +472,21 @@ QString read(const QJsonObject &body, const Rules &rules, const QString &bits, T
 const QStringList kTrial{"simulated", "bits",  "configuration_ref", "reason",
                          "totals",    "rules", "priority_ties",     "not_covered"};
 
-// Why the server would not save the switched rule at `switched` (§6.3). A right that is missing is
-// one for a change of this rule.
+// Whether `rule` has the part that `path` names, as ".actions[0].delta". The versions are not sent.
+bool holds(const QJsonObject &rule, const QString &path) {
+    static const QRegularExpression step(R"(\.([a-z_]+)(?:\[([0-9]+)\])?)");
+    QJsonValue part = rule;
+    for (const auto &at : step.globalMatch(path)) {
+        part = part[at.captured(1)];
+        if (at.hasCaptured(2))
+            part = part[at.captured(2).toInt()];
+    }
+    return !part.isUndefined() && !path.endsWith(u"version_ref");
+}
+
+// Why the server would not save the switched rule at `switched` (§6.3). The place is in this rule
+// or the whole list, and a right that is missing is one for a change of this rule. Its exclusions
+// stay as they are, so that there is never a detail about them.
 QString read(const QJsonObject &body, const Rules &rules, int switched, Refusal &out) {
     static const QStringList codes{"invalid_syntax", "unknown_key",       "missing_key",
                                    "invalid_value",  "unsupported_value", "resource_limit",
@@ -478,27 +494,21 @@ QString read(const QJsonObject &body, const Rules &rules, int switched, Refusal 
     static const QRegularExpression places(QRegularExpression::anchoredPattern(
         R"(index|definition|rules(?:\.definitions(?:\[([0-9]{1,4})\](?:\.actions\[([0-9]{1,4})\])?)"
         R"(((?:\.[a-z_]+(?:\[[0-9]{1,4}\])?)*))?)?)"));
-    static const QRegularExpression details(QRegularExpression::anchoredPattern(
-        R"(no such rule|rules\.definitions\[[0-9]{1,4}\] does not rank lower)"));
     const auto code = body["code"].toString(), place = body["place"].toString();
-    const auto detail = body["detail"];
     const auto parts = places.match(place);
-    if (!codes.contains(code) || !parts.hasMatch() ||
-        !(detail.isNull() || details.match(detail.toString()).hasMatch()))
+    if (!codes.contains(code) || !parts.hasMatch() || !body["detail"].isNull())
         return kMalformed;
     out.nameId = "rules." + code;
     if (parts.hasCaptured(1))
         out.rule = parts.captured(1).toInt();
     else if (!place.startsWith(u"rules"))
         out.rule = switched;
-    if (out.rule >= rules.definitions.size())
+    if ((out.rule != -1 && out.rule != switched) ||
+        !holds(rules.definitions[switched].wire, place.section(']', 1)))
         return kMalformed;
     if (parts.hasCaptured(2))
         out.action = parts.captured(2).toInt() + 1;
-    if (out.action && out.action > rules.definitions[out.rule].changes.size())
-        return kMalformed;
-    const bool right =
-        out.rule == switched && out.action && parts.captured(3) == u".delta" && detail.isNull();
+    const bool right = out.action && parts.captured(3) == u".delta";
     return right || !code.startsWith(u"author") ? QString() : kMalformed;
 }
 
@@ -568,7 +578,7 @@ Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits) 
 }
 
 Request switchRequest(const Rules &rules, int place, const QString &bits,
-                      const QByteArray &authorization) {
+                      const QByteArray &authorization, const QByteArray &host) {
     if (rules.configuration.size() > 512 || !isReference(rules.configuration))
         return {{}, "guided.trial_invalid"};
     // The server gives the versions; everything else goes back as it came.
@@ -590,12 +600,18 @@ Request switchRequest(const Rules &rules, int place, const QString &bits,
                               {"definition", QString::fromUtf8(text)}};
     const auto body = QJsonDocument(request).toJson(QJsonDocument::Compact);
     // What is certain of the size that the server counts (reference HTTP §4). A proxy adds fields.
+    const auto length = QByteArray::number(body.size());
     auto size = QByteArrayView("POST/api/v1/setup/rules/draft").size() + 12 + 2 + body.size();
     for (const auto &[name, value] :
          {std::pair<QByteArrayView, QByteArrayView>("Authorization", authorization),
           {"Accept", "application/json"},
           {"Accept-Encoding", "identity"},
-          {"Content-Type", "application/json"}})
+          {"Content-Type", "application/json"},
+          {"Accept-Language", "*"},
+          {"User-Agent", "Mozilla/5.0"},
+          {"Connection", "Keep-Alive"},
+          {"Host", host},
+          {"Content-Length", length}})
         size += name.size() + value.size() + 4;
     return size > 4096 ? Request{{}, "time.large"} : Request{body, {}};
 }
@@ -615,6 +631,7 @@ Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const
         // These are the rules of other settings: those with the change.
         auto changed = rules;
         changed.configuration = body["configuration_ref"].toString();
+        changed.definitions[place].enabled = !rules.definitions[place].enabled;
         if (revision && *revision >= 0 && isReference(accepted["version_ref"]) &&
             changed.configuration != rules.configuration && hasExactMembers(body, kTrial))
             why = read(body, changed, bits, trial);
