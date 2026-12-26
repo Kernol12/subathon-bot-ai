@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "combined_permissions_internal.hpp"
 #include "permission_graph_codec.hpp"
+#include "rate_sync.hpp"
 #include "sqlite_rate_override_codec.hpp"
 #include "sqlite_rate_sync_codec.hpp"
 #include "sqlite_successor_readers.hpp"
@@ -1396,7 +1397,7 @@ RateSyncKeyLookup rate_sync::sync_key_lookup(const SqliteWorkSession &session,
                                              std::string_view installation,
                                              std::string_view work_ref) {
     return rate_result<RateSyncKeyLookup>(
-        Refusal::invalid_retained_data, [&]() -> RateSyncKeyLookup {
+        RateStoreRefusal::invalid_retained_data, [&]() -> RateSyncKeyLookup {
             const auto key = encode_key(work_ref);
             const RateRows rows(session);
             auto keys = RateRows::key(installation);
@@ -1411,6 +1412,17 @@ RateSyncKeyLookup rate_sync::sync_key_lookup(const SqliteWorkSession &session,
             return std::holds_alternative<StoredSync>(record) ? RateSyncKeyOutcome::sync
                                                               : RateSyncKeyOutcome::other_kind;
         });
+}
+
+std::variant<rate_sync::Published, RateStoreRefusal>
+rate_sync::store_newest_rates(const SqliteWorkSession &, const NewestRates &) {
+    return RateStoreRefusal::unavailable;
+}
+
+rate_sync::Publisher rate_sync::make_publisher(PublisherPorts) {
+    return {[](const SqliteWorkSession &, const Proposal &)
+                -> std::optional<std::variant<Published, Unfit>> { return std::nullopt; },
+            [](const SqliteWorkSession &, const Proposal &, const Published &) { return false; }};
 }
 
 RateRevisionResult SqliteRateOverrideUnit::head() const {

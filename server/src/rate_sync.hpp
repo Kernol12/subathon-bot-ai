@@ -10,8 +10,8 @@
 // the source, reserves, releases and settles the requests for past days and for the newest rates,
 // and it keeps every provider wait, the grid and the repeats after a failure. Every change is one
 // writer turn on the state of sqlite-rate-sync-state-v1.md. #1617 adds the manual request for the
-// newest rates and the full status. The real publishing step follows in part 1b, the timer and the
-// real request in part 2.
+// newest rates and the full status. #1791 adds the real publishing step. The timer and the real
+// request follow in part 2.
 namespace subathon::server::rate_sync {
 enum class Action { configure_provider, manual_sync, view_usage_cache, internal_sync };
 // What the transport can prove. A complete reply proves `yes` by itself.
@@ -73,6 +73,33 @@ struct Publisher {
         publish;
     std::function<bool(const SqliteWorkSession &, const Proposal &, const Published &)> verify;
 };
+
+// #1791, the real step: correction 02 of rate-sync-publication-logic-v1.md.
+struct NewRefs { // Fresh references, for one changed publication.
+    Ref revision, decision;
+};
+struct PublisherPorts {
+    QByteArray installation;
+    std::function<bool()> allowed; // The current right for `internal_sync`.
+    Ref policy;                    // The one versioned Frankfurter policy.
+    std::function<NewRefs()> refs; // Asked at most once in each settlement.
+    // Bound here, because not every program that contains the rate store links the adapter.
+    decltype(&propose_frankfurter_latest) propose{&propose_frankfurter_latest};
+};
+[[nodiscard]] Publisher make_publisher(PublisherPorts);
+
+// The facts of one publication, as the step derives them from the reply and the verified head.
+struct NewestRates {
+    Ref installation, work, evidence;
+    std::optional<Ms> receipt; // UTC, if it is known.
+    core::EffectiveRateSnapshot base;
+    RateSourceBasis previous, basis; // Of the base and new. The accepted observation comes first.
+    NewRefs refs;
+};
+// Stores the observation, and a successor of the base unless its rates stay in force unchanged. It
+// never commits. A refusal means that nothing was written, a failed write throws.
+[[nodiscard]] std::variant<Published, RateStoreRefusal>
+store_newest_rates(const SqliteWorkSession &, const NewestRates &);
 
 struct Ports {
     // Runs the work at once: SqliteWriter::run_idle_owner_work.
