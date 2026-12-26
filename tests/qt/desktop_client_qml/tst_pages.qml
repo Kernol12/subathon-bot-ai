@@ -627,14 +627,14 @@ TestCase {
              inactive: "These settings apply only with a grace period.", loading: "Loading settings…",
              open: "The timer has not started yet. These settings are not fixed yet.", locked: "The timer has started. These settings are fixed.",
              403: "Access denied. Only the owner can view these settings.", 503: "Settings unavailable.", unusable: "Invalid settings reply.",
-             edit: "Edit time limits"},
+             edit: "Edit time limits", editZero: "Edit what happens at zero"},
         de: {time: "Zeit", limits: "Zeitgrenzen", zero: "Bei null", initial: "Anfangszeit", maximum: "Höchstzeit", unlimited: "Keine Begrenzung",
              end: "Festes Ende (Ortszeit)", none: "Kein festes Ende", day: "Datum", grace: "Nachfrist gilt", immediate: "Sofortiges Ende",
              period: "Nachfrist", again: "Beim nächsten Ablauf", fresh: "Volle Nachfrist", shared: "Nur Rest der Nachfrist",
              inactive: "Diese Einstellungen gelten nur mit Nachfrist.", loading: "Einstellungen werden geladen…",
              open: "Der Timer wurde noch nicht gestartet. Diese Einstellungen stehen noch nicht fest.", locked: "Der Timer wurde gestartet. Diese Einstellungen stehen fest.",
              403: "Zugriff verweigert. Nur der Inhaber kann diese Einstellungen sehen.", 503: "Einstellungen nicht verfügbar.", unusable: "Ungültige Antwort zu den Einstellungen.",
-             edit: "Zeitgrenzen bearbeiten"}})
+             edit: "Zeitgrenzen bearbeiten", editZero: "Verhalten bei null bearbeiten"}})
     // All that the page says: the choices, the lock and one group. `picture` names a review picture.
     function timeTexts(picture) {
         verify(!picture || orbit.capture("time-" + picture), "picture")
@@ -647,7 +647,7 @@ TestCase {
     }
     function zeroOf(words, lock, mode, period, reuse) {
         return [words.limits, words.zero, words[lock], words.zero, words[mode], words.period, period, words.again, words[reuse]]
-            .concat(mode === "immediate" ? words.inactive : [])
+            .concat(mode === "immediate" ? words.inactive : [], lock === "open" ? words.editZero : [])
     }
     // Both groups of the example N.
     function checkN(lock, picture) {
@@ -846,25 +846,40 @@ TestCase {
         en: {current: "On the server", draft: "Your edits", save: "Save", discard: "Discard edits", saving: "Saving…", saved: "Changes saved.",
              format: "Enter H:MM, H:MM:SS or H:MM:SS.mmm. Leave the maximum blank for no limit.",
              duration: "Check the duration. Initial time must be positive.",
+             endFormat: "Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm. Leave both blank for no hard end.",
+             date: "Enter a valid date from 1970 to 9999 and a local time, or clear both fields.",
+             graceFormat: "Enter H:MM, H:MM:SS or H:MM:SS.mmm.", graceError: "Enter a valid grace period. Zero is allowed.",
              invalid: "The server rejected the request or its values.", conflict: "Save refused. Check the current settings.",
              changed: "Settings changed. Compare before discarding your edits.",
              unsure: "Save unconfirmed. Check the server values before trying again."},
         de: {current: "Auf dem Server", draft: "Ihre Eingaben", save: "Speichern", discard: "Eingaben verwerfen", saving: "Wird gespeichert…", saved: "Änderungen gespeichert.",
              format: "H:MM, H:MM:SS oder H:MM:SS.mmm eingeben. Ohne Höchstzeit bleibt das Feld leer.",
              duration: "Prüfen Sie die Dauer. Die Anfangszeit muss positiv sein.",
+             endFormat: "JJJJ-MM-TT und HH:MM eingeben, wahlweise mit :SS oder :SS.mmm. Für kein festes Ende beide Felder leer lassen.",
+             date: "Geben Sie ein gültiges Datum von 1970 bis 9999 und die Ortszeit ein oder leeren Sie beide Felder.",
+             graceFormat: "H:MM, H:MM:SS oder H:MM:SS.mmm eingeben.", graceError: "Geben Sie eine gültige Nachfrist ein. Null ist erlaubt.",
              invalid: "Der Server hat die Anfrage oder ihre Werte abgelehnt.", conflict: "Speichern abgelehnt. Prüfen Sie die aktuellen Einstellungen.",
              changed: "Einstellungen geändert. Vergleichen Sie die Werte, bevor Sie Ihre Eingaben verwerfen.",
              unsure: "Speichern nicht bestätigt. Prüfen Sie vor einem neuen Versuch die Serverwerte."}})
     readonly property string savedD: "1000 1500 null grace 120000 fresh 0"
-    readonly property var draftStops: timeStops.concat("timeInitial", "timeMaximum", "timeSave", "timeDiscard")
+    readonly property var draftStops: timeStops.concat("timeInitial", "timeMaximum", "timeDate", "timeClock", "timeSave", "timeDiscard")
     function allWords(language) { return Object.assign({}, timeWords[language], draftWords[language]) }
-    // The limits of the server while there is a draft, then what stands below them.
+    // One group of the server while there is a draft, then what stands below it.
     function besideOf(words, limits, ...below) {
-        const all = limits.filter(text => text !== words.edit)
+        const all = limits.filter(text => ![words.edit, words.editZero].includes(text))
         return [...all.slice(0, 4), words.current, ...all.slice(4), words.draft, ...below]
     }
-    // The fields while they can be used; what they hold is no text of the page, see typed().
-    function fieldsOf(words) { return [words.initial, words.maximum, words.format, words.save, words.discard] }
+    // The fields while they can be used; what they hold is no text of the page, see typed(). The hard
+    // end is blank or means `moment`.
+    function fieldsOf(words, moment) {
+        return [words.initial, words.maximum, words.format, words.end, words.day]
+            .concat(moment ? [words.time, moment] : [words.none, words.time, words.none], words.endFormat, words.save, words.discard)
+    }
+    // The draft over G without the server's values: with no hard end, and with nothing changed at zero.
+    function frozenOf(words) {
+        return [words.draft, words.initial, words.maximum, words.end, words.day, words.none, words.time, words.none,
+                words.grace, words.period, "0:02", words.again, words.fresh]
+    }
     // What became of the draft stands right below the line on all settings, where it stays in sight.
     function noted(all, ...notes) {
         const at = [timeWords.en.limits, timeWords.de.limits].includes(all[0]) ? 3 : 1
@@ -911,11 +926,11 @@ TestCase {
                 compare(typed(), ["0:00:01", "0:00:01.500"])
             }
         }
-        both("reason", words => [words.loading, words[row.tag], words.draft, words.initial, words.maximum, words.discard])
+        both("reason", words => [words.loading, words[row.tag], ...frozenOf(words), words.discard])
         answerTime(row.locked ? "G locked" : "G")
         orbit.time(row.locked ? "G locked" : "G")
         both("reason-read", words => row.locked
-            ? besideOf(words, limitsOf(words, "locked", "1:00", words.unlimited), words.initial, "0:00:01", words.maximum, "0:00:01.500", words.discard)
+            ? besideOf(words, limitsOf(words, "locked", "1:00", words.unlimited), words.initial, "0:00:01", words.maximum, "0:00:01.500", words.end, words.none, words.discard)
             : noted(besideOf(words, limitsOf(words, "open", "1:00", words.unlimited), ...fieldsOf(words)), words.invalid))
         compare([hidden("timeSave"), orbit.timeSent([savedD])], [!!row.locked, true])
         verify(orbit.inView(item("timeNotice")), "the read leaves the reason in sight")
@@ -940,7 +955,7 @@ TestCase {
         const again = capabilities => {
             orbit.loseServer()
             settle()
-            compare(timeTexts("draft-lost-" + capabilities.length), [words[503], words.unsure, words.draft, words.initial, words.maximum, words.discard])
+            compare(timeTexts("draft-lost-" + capabilities.length), [words[503], words.unsure, ...frozenOf(words), words.discard])
             compare(typed(), ["0:00:01", "0:00:01.500"])
             verify(texts(view().contentItem).includes("Disconnected"))
             orbit.serve(capabilities)
@@ -949,9 +964,9 @@ TestCase {
         }
         draftD()
         saveD()
-        compare(timeTexts("draft-saving"), [words.saving, words.draft, words.initial, words.maximum])
+        compare(timeTexts("draft-saving"), [words.saving, ...frozenOf(words)])
         again(withTime)
-        compare(timeTexts(), [words.loading, words.unsure, words.draft, words.initial, words.maximum, words.discard])
+        compare(timeTexts(), [words.loading, words.unsure, ...frozenOf(words), words.discard])
         answerTime("G")
         compare(timeTexts("draft-unsure"), noted(besideOf(words, limitsOf(words, "open", "1:00", words.unlimited), ...fieldsOf(words)), words.unsure))
         verify(shown("timeSave").enabled && orbit.timeSent([savedD]), "nothing is sent by itself")
@@ -1002,7 +1017,8 @@ TestCase {
         for (const [language, words] of [["de", de], ["en", en]]) {
             choose(language)
             maximum.forceActiveFocus(Qt.TabFocusReason)
-            compare(timeTexts("draft-blank-" + language), besideOf(words, open(words), words.initial, words.maximum, words.unlimited, words.format, words.save, words.discard))
+            compare(timeTexts("draft-blank-" + language), besideOf(words, open(words), words.initial, words.maximum, words.unlimited, words.format,
+                                                                       words.end, words.day, words.none, words.time, words.none, words.endFormat, words.save, words.discard))
             compare([initial, maximum, item("timeSave"), item("timeDiscard")].map(field => orbit.nameOf(field)), [words.initial, words.maximum, words.save, words.discard])
         }
         initial.forceActiveFocus(Qt.TabFocusReason)
@@ -1013,7 +1029,8 @@ TestCase {
         verify(!texts().includes(en.duration), "Return sends nothing")
         press("timeZero")
         press("timeSave")
-        compare(timeTexts("draft-duration"), besideOf(en, open(en), en.initial, en.duration, en.maximum, en.unlimited, en.format, en.save, en.discard))
+        compare(timeTexts("draft-duration"), besideOf(en, open(en), en.initial, en.duration, en.maximum, en.unlimited, en.format,
+                                                       en.end, en.day, en.none, en.time, en.none, en.endFormat, en.save, en.discard))
         compare([typed(), initial.activeFocus, orbit.timeSent([])], [["12", ""], true, true])
 
         type("timeInitial", "0:00:01")
@@ -1025,10 +1042,13 @@ TestCase {
         compare([maximum.cursorPosition, maximum.activeFocus], [3, true], "a read leaves the typing alone")
         compare(stops(), draftStops)
         item("timeSave").forceActiveFocus(Qt.TabFocusReason)
-        keyClick(Qt.Key_Backtab)
-        verify(maximum.activeFocus)
+        for (const before of ["timeClock", "timeDate", "timeMaximum"]) {
+            keyClick(Qt.Key_Backtab)
+            verify(item(before).activeFocus, before)
+        }
         press("timeZero")
-        compare(timeTexts("draft-zero"), zeroOf(en, "open", "grace", "0:02", "fresh").concat(en.save, en.discard))
+        compare(timeTexts("draft-zero"), besideOf(en, zeroOf(en, "open", "grace", "0:02", "fresh"), en.immediate, en.grace, en.period, en.graceFormat,
+                                                   en.again, en.fresh, en.shared, en.save, en.discard))
         press("timeLimits")
         go("Timer")
         press("menuTimeSettings")
@@ -1045,7 +1065,7 @@ TestCase {
         verify(orbit.timeSent([savedD]) && orbit.timeLate("G") === 1)
         go("Timer")
         press("menuTimeSettings")
-        compare(timeTexts(), [en.saving, en.draft, en.initial, en.maximum])
+        compare(timeTexts(), [en.saving, ...frozenOf(en)])
         compare([initial.readOnly, maximum.readOnly, orbit.timePending(), orbit.timeSent([savedD])], [true, true, false, true])
         verify(orbit.timeSaveAnswer("200 1"))
         settle()
@@ -1064,7 +1084,8 @@ TestCase {
                  excludes: "The trial excludes other events, live state including the hard end, permissions, milestones and providers.",
                  gone: ["The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.",
                         "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."],
-                 deadline: "The hard end has been reached. Before the first Start you can change it in the server file."},
+                 deadline: "The hard end has been reached. Change it on the page Time before the first Start.",
+                 oldDeadline: "The hard end has been reached. Before the first Start you can change it in the server file."},
                 {tag: "de", lock: "Sie können die Serverdatei nur vor dem ersten Timerstart ändern. Halten Sie den Server vor dem Bearbeiten an und starten Sie ihn danach neu, um die Änderungen zu laden. Lassen Sie die Datei nach dem ersten Start unverändert.",
                  file: "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern.",
                  timer: "Timer-Einstellungen", source: "Gespeicherte Zeiteinstellungen haben Vorrang vor der Serverdatei.", old: "In der Serverdatei festgelegt.",
@@ -1072,7 +1093,8 @@ TestCase {
                  excludes: "Der Test berücksichtigt keine anderen Ereignisse, keinen Livezustand einschließlich des festen Endes, keine Berechtigungen, Meilensteine oder Anbieter.",
                  gone: ["Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.",
                         "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."],
-                 deadline: "Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern."}]
+                 deadline: "Das feste Ende ist erreicht. Ändern Sie es vor dem ersten Start auf der Seite „Zeit“.",
+                 oldDeadline: "Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern."}]
     }
     function test_TimeU11_hints(row) {
         enter({capabilities: withTime, setup: 2, timer: "ready", language: row.tag})
@@ -1090,6 +1112,7 @@ TestCase {
         }
         go("Timer")
         compare(texts().filter(text => text === row.deadline).length, 1)
+        verify(!texts().includes(row.oldDeadline))
     }
 
     // U12. The longest texts beside the longest numbers, as for Z9.
@@ -1120,23 +1143,306 @@ TestCase {
             verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
             fuzzyCompare(panel.mapToItem(flick, 0, 0).x + panel.width / 2, flick.width / 2, 1, "centred")
         }
-        const limits = lock => limitsOf(words, lock, most, most, "292278994-08-17", "12:57:55.807",
-                                        (language === "de" ? "17. August" : "17 August") + " 292278994, 12:57:55.807 (UTC+5:45)")
+        const date = "292278994-08-17", clock = "12:57:55.807"
+        const moment = (language === "de" ? "17. August" : "17 August") + " 292278994, 12:57:55.807 (UTC+5:45)"
+        const limits = lock => limitsOf(words, lock, most, most, date, clock, moment)
         press("timeEdit")
+        compare([item("timeDate").text, item("timeClock").text], [date, clock])
         type("timeMaximum", "")
-        check("blank", besideOf(words, limits("open"), words.initial, words.maximum, words.unlimited, words.format, words.save, words.discard), most)
+        check("blank", besideOf(words, limits("open"), words.initial, words.maximum, words.unlimited, words.format,
+                                words.end, words.day, words.time, moment, words.endFormat, words.save, words.discard), most, date, clock)
         type("timeMaximum", most)
         type("timeInitial", less)
         for (const field of ["timeInitial", "timeMaximum"].map(item))
             verify(field.contentWidth + field.leftPadding + field.rightPadding <= field.width, "every digit fits")
-        check("typed", besideOf(words, limits("open"), ...fieldsOf(words)), less, most)
+        check("typed", besideOf(words, limits("open"), ...fieldsOf(words, moment)), less, most, date, clock)
         compare(stops(), draftStops)
         orbit.time("hold")
         press("timeSave")
         verify(orbit.timeSaveAnswer("503 unavailable"))
         orbit.time("largest at 1")
         settle()
-        check("changed", noted(besideOf(words, limits("open"), words.initial, less, words.maximum, most, words.discard), words.unsure, words.changed))
+        check("changed", noted(besideOf(words, limits("open"), words.initial, less, words.maximum, most,
+                                        words.end, words.day, date, words.time, clock, moment, words.discard), words.unsure, words.changed))
         compare(stops(), timeStops.concat("timeDiscard"))
+    }
+
+    // #1679: the hard end and the settings at zero in the same draft. Rows U2, U8, U9, U13 and U14
+    // are the brief's table.
+    readonly property var zeroChoices: ["timeImmediate", "timeGrace", "timeFresh", "timeShared"]
+    readonly property var zeroStops: timeStops.concat("timeImmediate", "timeGrace", "timePeriod", "timeFresh", "timeShared", "timeSave", "timeDiscard")
+    // The inputs of the group while they can be used. What does not apply is said below them.
+    function zeroFieldsOf(words, mode) {
+        return [words.immediate, words.grace, words.period, words.graceFormat, words.again, words.fresh, words.shared]
+            .concat(mode === "immediate" ? words.inactive : [], words.save, words.discard)
+    }
+    function chosen() { return zeroChoices.filter(name => orbit.checkedOf(shown(name))) }
+    function typedEnd() { return [item("timeDate").text, item("timeClock").text, item("timePeriod").text] }
+    // Opens the page with this answer in Berlin or at UTC+5:45.
+    function enterZone(answer, berlin, options) {
+        enterTime("hold", options)
+        orbit.timeZone(berlin)
+        orbit.time(answer)
+        settle()
+    }
+
+    // U2. All six settings by mouse and keyboard, with a slip, in one save.
+    function test_TimeU2_all() {
+        const en = allWords("en"), de = allWords("de")
+        enterZone("G", true)
+        press("timeEdit")
+        type("timeInitial", "0:00:01")
+        type("timeMaximum", "0:00:01.500")
+        type("timeClock", "02:30")
+        type("timeDate", "2023-02-29")
+        const date = item("timeDate"), clock = item("timeClock")
+        date.select(2, 6)
+        holdTime()
+        answerTime("G")
+        orbit.time("G")
+        compare([date.selectedText, date.activeFocus, date.text, clock.text], ["23-0", true, "2023-02-29", "02:30"], "a read leaves the typing alone")
+        compare([orbit.nameOf(date), orbit.nameOf(clock)], [en.day, en.time])
+
+        mouseClick(shown("timeZero"))
+        settle()
+        for (const [language, words] of [["de", de], ["en", en]]) {
+            choose(language)
+            compare(zeroChoices.map(name => orbit.nameOf(shown(name))), [words.immediate, words.grace, words.fresh, words.shared])
+            verify(zeroChoices.every(name => orbit.roleOf(item(name)) === Accessible.RadioButton))
+            compare(orbit.nameOf(item("timePeriod")), words.period)
+        }
+        compare(chosen(), ["timeGrace", "timeFresh"])
+        mouseClick(item("timeShared"))
+        settle()
+        compare(chosen(), ["timeGrace", "timeShared"])
+        item("timeGrace").forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Backtab)
+        compare([item("timeImmediate").activeFocus, chosen()], [true, ["timeGrace", "timeShared"]], "Tab alone chooses nothing")
+        keyClick(Qt.Key_Space)
+        settle()
+        compare(chosen(), ["timeImmediate", "timeShared"])
+        verify(texts(item("timePanel")).includes(en.inactive))
+        press("timeGrace")
+        type("timePeriod", "0:00:07")
+        keyClick(Qt.Key_Return)
+        compare(stops(), zeroStops)
+        go("Timer")
+        press("menuTimeSettings")
+        choose("de")
+        press("timeZero")
+        compare([chosen(), typedEnd()], [["timeGrace", "timeShared"], ["2023-02-29", "02:30", "0:00:07"]])
+        compare(timeTexts("all-zero"), besideOf(de, zeroOf(de, "open", "grace", "0:02", "fresh"), ...zeroFieldsOf(de, "grace")))
+        mouseClick(shown("timeSave"))
+        settle()
+        compare(timeTexts("all-date"), besideOf(de, limitsOf(de, "open", "1:00", de.unlimited), de.initial, de.maximum, de.format,
+                                                de.end, de.day, de.date, de.time, de.endFormat, de.save, de.discard))
+        compare([date.activeFocus, typed(), typedEnd(), orbit.timeSent([])],
+                [true, ["0:00:01", "0:00:01.500"], ["2023-02-29", "02:30", "0:00:07"], true])
+
+        type("timeDate", "2024-03-31")
+        compare(timeTexts("all-skipped-de"), besideOf(de, limitsOf(de, "open", "1:00", de.unlimited), ...fieldsOf(de, "31. März 2024, 03:30 (UTC+2)")))
+        choose("en")
+        compare(timeTexts("all-skipped-en"), besideOf(en, limitsOf(en, "open", "1:00", en.unlimited), ...fieldsOf(en, "31 March 2024, 03:30 (UTC+2)")))
+        compare(clock.text, "02:30")
+        type("timeDate", "")
+        type("timeClock", "")
+        orbit.time("hold")
+        press("timeSave")
+        verify(orbit.timeSent(["1000 1500 null grace 7000 shared 0"]), "one exact save")
+        compare(timeTexts("all-saving"), [en.saving, en.draft, en.initial, en.maximum, en.end, en.day, en.none, en.time, en.none,
+                                          en.grace, en.period, "0:00:07", en.again, en.shared])
+        verify([date, clock].every(field => field.readOnly))
+        verify(orbit.timeSaveAnswer("200 1"))
+        settle()
+        answerTime("N at 1")
+        compare(timeTexts("all-saved"), noted(limitsOf(en, "open", "0:00:01", "0:00:01.500"), en.saved))
+        press("timeZero")
+        compare(timeTexts(), noted(zeroOf(en, "open", "grace", "0:00:07", "shared"), en.saved))
+        compare([typed(), typedEnd(), hidden("password"), orbit.posts("login")], [["", ""], ["", "", ""], true, 1])
+    }
+
+    // U8. Where a hard end that has passed is changed, now that this page can do it.
+    readonly property var blockerWords: ({
+        en: ["Start blockers", "The server does not allow this account to start the timer. This app cannot change that."],
+        de: ["Starthindernisse", "Der Server erlaubt diesem Konto nicht, den Timer zu starten. Diese App kann das nicht ändern."]})
+    // Opens the page with a hard end at the start of 1970, then the page Server with its hints.
+    function enterPast(row, answer, options = {}) {
+        const words = timeWords[row.tag]
+        enterZone(answer, false, Object.assign({setup: 2, language: row.tag}, options))
+        compare(timeTexts(), limitsOf(words, "open", "1:00", words.unlimited, "1970-01-01", "05:45",
+                                      (row.tag === "de" ? "1. Januar" : "1 January") + " 1970, 05:45 (UTC+5:45)"))
+        go("Server")
+        const said = texts(item("guidedSetup")), at = text => said.indexOf(text)
+        compare([said[at(row.lock) + 1], said[at(row.timer) + 2], said[at(row.excludes) - 1]], [row.file, row.source, row.trial])
+        compare(row.gone.concat(row.oldDeadline).filter(text => texts().includes(text)), [])
+    }
+    function test_TimeU8_file_data() { return test_TimeU11_hints_data() }
+    function test_TimeU8_file(row) {
+        enterPast(row, "past")
+        go("Timer")
+        const said = own("Timer"), [heading, permission] = blockerWords[row.tag]
+        compare(said.slice(said.indexOf(heading), said.indexOf(heading) + 3), [heading, row.deadline, permission])
+        compare([texts().filter(text => text === row.deadline).length, texts().includes(row.oldDeadline)], [1, false])
+        item("timerStart").forceActiveFocus(Qt.TabFocusReason)
+        settle()
+        verify(orbit.capture("time-past-file-" + row.tag), "picture")
+    }
+    function test_TimeU8_saved_data() { return test_TimeU11_hints_data() }
+    function test_TimeU8_saved(row) {
+        enterPast(row, "past at 1", {capabilities: withTime.filter(id => id !== "api.timer-lifecycle.v1")})
+        const [heading, permission] = blockerWords[row.tag], blockers = shown("setupBlockers")
+        compare(texts(blockers), [heading, row.deadline, permission])
+        compare([texts().filter(text => text === row.deadline).length, hidden("menuTimer")], [1, true])
+        view().contentY = Math.max(0, view().contentHeight - view().height)
+        settle()
+        verify(orbit.capture("time-past-saved-" + row.tag), "picture")
+    }
+    function test_TimeU8_cleared_data() { return test_TimeU11_hints_data() }
+    function test_TimeU8_cleared(row) {
+        enterZone("G at 1", false, {setup: 0, language: row.tag})
+        verify(texts(item("timePanel")).includes(timeWords[row.tag].none))
+        for (const page of ["Server", "Timer"]) {
+            go(page)
+            compare(texts().filter(text => [row.deadline, row.oldDeadline].includes(text)), [], page)
+        }
+    }
+
+    // U9. The longest numbers in every field and beside them, as for U12.
+    function test_TimeU9_numbers_data() { return test_TimeZ9_look_data() }
+    function test_TimeU9_numbers(row) {
+        const language = row.look.slice(0, 2), words = allWords(language), most = "2562047788015:12:55.807", less = "2562047788015:12:55.806"
+        const date = "292278994-08-17", clock = "12:57:55.807", all = "9223372036854775807"
+        const moment = (language === "de" ? "17. August" : "17 August") + " 292278994, 12:57:55.807 (UTC+5:45)"
+        enterZone("largest at 0", false, {timer: "awaiting", setup: 1, language, darkTheme: row.look.endsWith("dark")})
+        win.width = row.size[0]
+        win.height = row.size[1]
+        signOut(503)
+        const flick = view(), panel = item("timePanel")
+        const foot = timeStops.slice(0, 6).concat("menuTime", "menuTimeState", "signOut", "signOutMessage", "appearanceSystem", "languageChoice").map(shown)
+        verify(foot.every((part, i) => orbit.inView(part) && (!i || upper(part) >= upper(foot[i - 1]) + foot[i - 1].height)), "one below the other")
+        // What the page says and `held`, all legible and drawn whole somewhere on the way down.
+        const check = (part, expected, ...held) => {
+            let drawn = []
+            for (let y = 0; !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+                flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+                settle()
+                const seen = orbit.survey(win.contentItem)
+                compare([seen.problems, timeTexts(["numbers", row.tag, part, y].join("-"))], ["", expected])
+                drawn = drawn.concat(seen.drawn)
+            }
+            compare(expected.concat(held).filter(text => !drawn.includes(text)), [], part + ": every text was drawn")
+            verify(flick.contentWidth <= flick.width + 0.5, "nothing sideways")
+            fuzzyCompare(panel.mapToItem(flick, 0, 0).x + panel.width / 2, flick.width / 2, 1, "centred")
+        }
+        const fits = name => item(name).contentWidth + item(name).leftPadding + item(name).rightPadding <= item(name).width
+        const limits = lock => limitsOf(words, lock, most, most, date, clock, moment), zero = lock => zeroOf(words, lock, "immediate", most, "shared")
+        const compared = [words.immediate, words.period, less, words.again, words.shared, words.inactive, words.discard]
+
+        press("timeEdit")
+        type("timeDate", "")
+        type("timeClock", "")
+        check("blank", besideOf(words, limits("open"), ...fieldsOf(words)), most)
+        press("timeDiscard")
+        press("timeZero")
+        press("timeEditZero")
+        compare([chosen(), typed(), typedEnd()], [["timeImmediate", "timeShared"], [most, most], [date, clock, most]])
+        type("timePeriod", less)
+        verify(fits("timePeriod"), "every digit fits")
+        check("zero", besideOf(words, zero("open"), ...zeroFieldsOf(words, "immediate")), less)
+        compare(stops(), zeroStops)
+        press("timeLimits")
+        verify(["timeInitial", "timeMaximum", "timeDate", "timeClock"].every(fits), "every digit fits")
+        orbit.time("hold")
+        press("timeSave")
+        verify(orbit.timeSent([[all, all, all, "immediate", "9223372036854775806", "shared", 0].join(" ")]), "one exact save")
+        verify(orbit.timeSaveAnswer("503 unavailable"))
+        orbit.time("largest at 1")
+        settle()
+        const limitsCompared = [words.initial, most, words.maximum, most, words.end, words.day, date, words.time, clock, moment, words.discard]
+        check("changed", noted(besideOf(words, limits("open"), ...limitsCompared), words.unsure, words.changed))
+        press("timeZero")
+        check("changed-zero", noted(besideOf(words, zero("open"), ...compared), words.unsure, words.changed))
+        compare(stops(), timeStops.concat("timeDiscard"))
+        orbit.time("largest locked")
+        tryVerify(() => timeTexts().includes(words.locked), 3000)
+        settle()
+        check("locked", noted(besideOf(words, zero("locked"), ...compared), words.unsure))
+        press("timeLimits")
+        compare(timeTexts(), noted(besideOf(words, limits("locked"), ...limitsCompared), words.unsure))
+    }
+
+    // Changes everything at zero and the hard end, from the second button on.
+    function draftZero(period) {
+        enterZone("G", true)
+        press("timeZero")
+        compare(stops(), timeStops.concat("timeEditZero"))
+        press("timeEditZero")
+        verify(item("timeGrace").activeFocus, "the choice that is made")
+        press("timeImmediate")
+        press("timeShared")
+        type("timePeriod", period)
+        press("timeLimits")
+        type("timeDate", "2024-10-27")
+        type("timeClock", "02:30")
+    }
+
+    // U13. A refusal, a loss and a start elsewhere leave the whole draft to be compared.
+    function test_TimeU13_lost() {
+        const words = allWords("en"), moment = "27 October 2024, 02:30 (UTC+2)"
+        const zero = [words.immediate, words.period, "0:00", words.again, words.shared, words.inactive]
+        draftZero("0:00")
+        orbit.time("hold")
+        press("timeSave")
+        verify(orbit.timeSent(["3600000 null 1729989000000 immediate 0 shared 0"]), "one exact save")
+        verify(orbit.timeSaveAnswer("400 invalid_primitive"))
+        answerTime("G")
+        orbit.time("hold")
+        compare(timeTexts("refused-limits"), noted(besideOf(words, limitsOf(words, "open", "1:00", words.unlimited), ...[words.initial, words.maximum, words.unlimited].concat(
+                                                            fieldsOf(words, moment).slice(2))), words.invalid))
+        press("timeZero")
+        compare(timeTexts("refused-zero"), noted(besideOf(words, zeroOf(words, "open", "grace", "0:02", "fresh"), ...zeroFieldsOf(words, "immediate")), words.invalid))
+        compare([chosen(), typedEnd()], [["timeImmediate", "timeShared"], ["2024-10-27", "02:30", "0:00"]])
+        orbit.loseServer()
+        settle()
+        const frozen = [words.draft, words.initial, words.maximum, words.unlimited, words.end, words.day, words.time, moment, ...zero, words.discard]
+        compare(timeTexts("lost-all"), [words[503], words.invalid, ...frozen])
+        verify(texts(view().contentItem).includes("Disconnected") && hidden("timeSave", "timeLimits", "timeZero"))
+        orbit.serve(withTime)
+        orbit.nextAttempt()
+        settle()
+        compare([timeTexts(), typedEnd()], [[words.loading, words.invalid, ...frozen], ["2024-10-27", "02:30", "0:00"]])
+        answerTime("G locked")
+        orbit.time("G locked")
+        compare(timeTexts("locked-zero"), noted(besideOf(words, zeroOf(words, "locked", "grace", "0:02", "fresh"), ...zero, words.discard), words.invalid))
+        press("timeLimits")
+        compare(timeTexts("locked-limits"), noted(besideOf(words, limitsOf(words, "locked", "1:00", words.unlimited), words.initial, "1:00", words.maximum, words.unlimited,
+                                                           words.end, words.day, "2024-10-27", words.time, "02:30", moment, words.discard), words.invalid))
+        verify(hidden("timeSave", "timeEdit", "timeEditZero") && orbit.timeSent(["3600000 null 1729989000000 immediate 0 shared 0"]))
+        press("timeDiscard")
+        compare([timeTexts(), typedEnd()], [limitsOf(words, "locked", "1:00", words.unlimited), ["", "", ""]])
+    }
+
+    // U14. A wrong period is shown where it stands; the end of the session leaves nothing.
+    function test_TimeU14_signOut() {
+        const words = allWords("en")
+        draftZero("12")
+        press("timeSave")
+        compare(timeTexts("wrong-period"), besideOf(words, zeroOf(words, "open", "grace", "0:02", "fresh"), words.immediate, words.grace, words.period, words.graceError,
+                                                    ...zeroFieldsOf(words, "immediate").slice(3)))
+        compare([item("timeZero").checked, item("timePeriod").activeFocus, orbit.timeSent([])], [true, true, true])
+        type("timePeriod", "0:00")
+        holdTime()
+        signOut(503)
+        compare([typed(), typedEnd(), chosen()], [["1:00", ""], ["2024-10-27", "02:30", "0:00"], ["timeImmediate", "timeShared"]])
+        signOut(200)
+        compare(["timeInitial", "timeMaximum", "timeDate", "timeClock", "timePeriod"].map(item).filter(field => field.text || field.canUndo), [])
+        verify(hidden("timePanel") && orbit.timeSent([]))
+        signIn()
+        press("menuTimeSettings")
+        orbit.time("G")
+        settle()
+        press("timeZero")
+        press("timeEditZero")
+        compare([chosen(), typed(), typedEnd()], [["timeGrace", "timeFresh"], ["1:00", ""], ["", "", "0:02"]])
     }
 }

@@ -44,6 +44,8 @@ class TimeSetupModel final : public QObject {
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)    // matching, and the draft differs
     Q_PROPERTY(QString initial READ initial NOTIFY changed) // as typed
     Q_PROPERTY(QString maximum READ maximum NOTIFY changed)
+    // The rest of the draft, under the names of display: the hard end and the period as typed.
+    Q_PROPERTY(QVariantMap entries READ entries NOTIFY changed)
     // What became of the draft, apart from what statusId says about the reads.
     Q_PROPERTY(QStringList messageIds READ messageIds NOTIFY changed)
     // The input that is wrong, "timeInitial" or "timeMaximum", and why.
@@ -72,6 +74,7 @@ class TimeSetupModel final : public QObject {
     bool canSave() const;
     QString initial() const { return initial_; }
     QString maximum() const { return maximum_; }
+    QVariantMap entries() const { return {}; }
     QStringList messageIds() const;
     QString errorField() const { return errorField_; }
     QString errorId() const { return errorId_; }
@@ -80,6 +83,8 @@ class TimeSetupModel final : public QObject {
     Q_INVOKABLE void edit();
     // Takes over what the two inputs hold.
     Q_INVOKABLE void change(const QString &initial, const QString &maximum);
+    Q_INVOKABLE void changeEnd(const QString &, const QString &) {}
+    Q_INVOKABLE void changeZero(bool, const QString &, bool) {}
     // Checks the draft and sends it once, never again by itself.
     Q_INVOKABLE void save();
     Q_INVOKABLE void discard();

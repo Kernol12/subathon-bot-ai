@@ -23,7 +23,7 @@ inline QTimeZone quarterToSix() { return QTimeZone::fromSecondsAheadOfUtc(20700)
 
 // The contract's examples G, "G end" with a hard end, and N, "largest" with every number at its
 // limit, each also as "N locked"; "unusable" or a status. #1763: D is G with the limits of N, and
-// "G at 1" is G with that revision.
+// "G at 1" is G with that revision. #1679: "past" is G with a hard end that has passed.
 inline HttpReply timeReply(const QString &name) {
     if (const int status = name.toInt())
         return status == 503 ? unavailable() : reply(status, {});
@@ -34,6 +34,8 @@ inline HttpReply timeReply(const QString &name) {
     };
     if (name == u"G end")
         set({"hard_end_utc_ms"}, "1805137200000");
+    if (name.startsWith(u"past"))
+        set({"hard_end_utc_ms"}, "0");
     if (name.startsWith(u'N') || name.startsWith(u'D')) {
         set({"initial_main_ms"}, "1000");
         set({"maximum_main_ms"}, "1500");
@@ -52,6 +54,13 @@ inline HttpReply timeReply(const QString &name) {
         set({"revision"}, name.section(' ', -1));
     body["editable"] = !name.endsWith(" locked");
     return reply(200, name == u"unusable" ? "{}" : QJsonDocument(body).toJson());
+}
+// #1679: the example G with other values of these members.
+inline HttpReply timeWith(const QJsonObject &changes) {
+    auto body = QJsonDocument::fromJson(example("setup-time.json")).object();
+    for (auto change = changes.begin(); change != changes.end(); ++change)
+        body[change.key()] = change.value();
+    return reply(200, QJsonDocument(body).toJson());
 }
 
 // #1763: the answers to a save, and what one says.
@@ -191,6 +200,31 @@ struct TimeRig : TimerRig, TimePeer {
     // Answers the save that is out.
     QString saved(const TransportResult &result) {
         return timeSaveAnswer(result) ? at() + " / " + draft() : "no save";
+    }
+    // #1679: the rest of the draft in one line: both texts of the hard end as typed and the moment
+    // they mean, then the settings at zero.
+    QString rest() const {
+        const auto said = model.entries();
+        const auto text = [&said](const char *key) { return '[' + said[key].toString() + ']'; };
+        const auto moment = said["moment"].toString();
+        return text("date") + text("time") + (moment.isEmpty() ? "" : " " + moment) + " | " +
+               (said["graceApplies"].toBool() ? "grace " : "immediate ") + text("grace") +
+               (said["shared"].toBool() ? " shared" : " fresh");
+    }
+    // Open the draft unless it is open, and enter this.
+    QString typeEnd(const QString &date, const QString &clock) {
+        model.edit();
+        model.changeEnd(date, clock);
+        return rest();
+    }
+    QString typeZero(bool graceApplies, const QString &period, bool shared) {
+        model.edit();
+        model.changeZero(graceApplies, period, shared);
+        return rest();
+    }
+    // True once the last of `count` saves had exactly these members.
+    bool sent(int count, const QString &members) const {
+        return timeSaves.size() == count && !timeSaveId(timeSaves.last(), members).isEmpty();
     }
 };
 

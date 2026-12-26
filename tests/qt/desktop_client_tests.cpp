@@ -1829,6 +1829,329 @@ class DesktopClientTests : public QObject {
         r.model.detach();
         QCOMPARE(offers.size(), 2);
     }
+
+    // #1679: the hard end and the settings at zero, in the same draft. The rows are the brief's
+    // table. Members of a save stand in the order of the contract, its revision last.
+    void TimeM5_largest() {
+        const QString most = "2562047788015:12:55.807", limits = '[' + most + "][" + most + ']';
+        const QString moment = "17 August 292278994, 07:12:55.807 (UTC+0)";
+        const QString end = "[292278994-08-17][07:12:55.807] " + moment + " | ";
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeWith({{"hard_end_utc_ms", "9223372036854775807"},
+                                  {"revision", "9223372036854775806"}})),
+                 "offered | 1:00 | 292278994-08-17 | 07:12:55.807 | " + moment +
+                     " | true | 0:02 | false | true");
+        QCOMPARE(r.type(most, most), "save | " + limits);
+        QCOMPARE(r.typeZero(false, most, true), end + "immediate [" + most + "] shared");
+        r.model.save();
+        QVERIFY(r.sent(1, "9223372036854775807 9223372036854775807 9223372036854775807 immediate "
+                          "9223372036854775807 shared 9223372036854775806"));
+        QCOMPARE(r.saved(timeSaved("9223372036854775807")),
+                 "offered | time.loading / none | time.saved");
+        QCOMPARE(r.next(timeReply("largest")), "offered | " + most + " | " + most +
+                                                   " | 292278994-08-17 | 07:12:55.807 | " + moment +
+                                                   " | false | " + most + " | true | true");
+        QCOMPARE(r.typeZero(false, most, false), end + "immediate [" + most + "] fresh");
+        r.model.save();
+        QVERIFY(r.sent(2, "9223372036854775807 9223372036854775807 9223372036854775807 immediate "
+                          "9223372036854775807 fresh 9223372036854775807"));
+        QCOMPARE(r.saved(unavailable()),
+                 "offered | time.unavailable / frozen | " + limits + " | time.unsure");
+        QVERIFY(r.timePending);
+    }
+
+    void TimeM6_limits_data() {
+        QTest::addColumn<QString>("initial");
+        QTest::addColumn<QString>("maximum");
+        QTest::addColumn<QString>("wrong");
+        for (const char *text : {"0:00", "-1:00", "1:60", "2562047788015:12:55.808"})
+            QTest::newRow(text) << text << "0:00:01.500" << "timeInitial | time.duration";
+        QTest::newRow("maximum below") << "0:00:01" << "0:00:00.001"
+                                       << "timeMaximum | time.minimum";
+    }
+    void TimeM6_limits() {
+        QFETCH(QString, initial);
+        QFETCH(QString, maximum);
+        QFETCH(QString, wrong);
+        TimeRig r;
+        const auto kept = kTimeN + " / save | [" + initial + "][" + maximum + ']';
+        QCOMPARE(r.drafted(timeReply("N"), initial, maximum), kept);
+        r.model.save();
+        QCOMPARE(r.at() + " / " + r.draft(), kept + " | " + wrong);
+        QCOMPARE(r.timeSaves.size(), 0);
+    }
+
+    void TimeM7_smallest() {
+        const QString first = "[1970-01-01][00:00] 1 January 1970, 00:00 (UTC+0) | ";
+        TimeRig r;
+        QCOMPARE(r.drafted(timeReply("N"), "0:00:00,001", "0:00:00,001"),
+                 kTimeN + " / save | [0:00:00,001][0:00:00,001]");
+        QCOMPARE(r.typeEnd("1970-01-01", "00:00"), first + "grace [0:00:07] shared");
+        QCOMPARE(r.typeZero(false, "0:00", true), first + "immediate [0:00] shared");
+        r.model.save();
+        QVERIFY(r.sent(1, "1 1 0 immediate 0 shared 0"));
+        QCOMPARE(r.saved(timeSaved("1")), "offered | time.loading / none | time.saved");
+        QCOMPARE(r.next(timeWith({{"initial_main_ms", "1"},
+                                  {"maximum_main_ms", "1"},
+                                  {"hard_end_utc_ms", "0"},
+                                  {"end_mode", "immediate"},
+                                  {"grace_duration_ms", "0"},
+                                  {"grace_reuse", "shared"},
+                                  {"revision", "1"}})),
+                 "offered | 0:00:00.001 | 0:00:00.001 | 1970-01-01 | 00:00 | 1 January 1970, 00:00 "
+                 "(UTC+0) | false | 0:00 | true | true");
+        QCOMPARE(r.type("0:00:00.001", ""), "save | [0:00:00.001][]");
+        QCOMPARE(r.typeEnd("", ""), "[][] | immediate [0:00] shared");
+        r.model.save();
+        QVERIFY(r.sent(2, "1 null null immediate 0 shared 1"));
+        QVERIFY(timeSaveId(r.timeSaves[0], "1 1 0 immediate 0 shared 0") !=
+                timeSaveId(r.timeSaves[1], "1 null null immediate 0 shared 1"));
+    }
+
+    // A new hard end: what is typed, the moment that is shown and the one that is sent.
+    void TimeE_entered_data() {
+        QTest::addColumn<QTimeZone>("zone");
+        QTest::addColumn<QString>("date");
+        QTest::addColumn<QString>("clock");
+        QTest::addColumn<QString>("moment");
+        QTest::addColumn<QString>("utc");
+        const auto row = [](const char *name, const QTimeZone &zone, const char *date,
+                            const char *clock, const char *moment, const char *utc) {
+            QTest::newRow(name) << zone << QString(date) << QString(clock) << QString(moment)
+                                << QString(utc);
+        };
+        row("E1 repeated hour", berlin(), "2024-10-27", "02:30", "27 October 2024, 02:30 (UTC+2)",
+            "1729989000000");
+        row("E2 skipped hour", berlin(), "2024-03-31", "02:30", "31 March 2024, 03:30 (UTC+2)",
+            "1711848600000");
+        row("E3 local date and UTC apart", quarterToSix(), "1970-01-01", "05:45:00.123",
+            "1 January 1970, 05:45:00.123 (UTC+5:45)", "123");
+        row("E8 earliest", QTimeZone::UTC, "1970-01-01", "00:00", "1 January 1970, 00:00 (UTC+0)",
+            "0");
+        row("E9 latest", QTimeZone::UTC, "9999-12-31", "23:59:59.999",
+            "31 December 9999, 23:59:59.999 (UTC+0)", "253402300799999");
+    }
+    void TimeE_entered() {
+        QFETCH(QTimeZone, zone);
+        QFETCH(QString, date);
+        QFETCH(QString, clock);
+        QFETCH(QString, moment);
+        QFETCH(QString, utc);
+        TimeRig r;
+        r.zone = zone;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        QCOMPARE(r.typeEnd(date, clock),
+                 '[' + date + "][" + clock + "] " + moment + " | grace [0:02] fresh");
+        QCOMPARE(r.draft(), "save | [1:00][]");
+        r.model.save();
+        QVERIFY(r.sent(1, "3600000 null " + utc + " grace 120000 fresh 0"));
+    }
+
+    void TimeE_refused_data() {
+        QTest::addColumn<QTimeZone>("zone");
+        QTest::addColumn<QString>("date");
+        QTest::addColumn<QString>("clock");
+        QTest::addColumn<QString>("wrong");
+        const auto row = [](const char *name, const char *date, const char *clock,
+                            const char *wrong, const QTimeZone &zone = QTimeZone::UTC) {
+            QTest::newRow(name) << zone << QString(date) << QString(clock) << QString(wrong);
+        };
+        row("M6 no such day", "2023-02-29", "12:00", "timeDate | time.date");
+        row("M6 before 1970", "1969-12-31", "23:59:59.999", "timeDate | time.date");
+        row("M6 after 9999", "292278994-08-17", "07:12:55.808", "timeDate | time.date");
+        row("E5 date alone", "2027-03-15", "", "timeClock | time.date");
+        row("E5 time alone", "", "20:00", "timeDate | time.date");
+        row("E12 24:00", "1970-01-01", "24:00", "timeClock | time.date");
+        row("E12 one digit after the point", "1970-01-01", "00:00:00.1", "timeClock | time.date");
+        row("E12 one ms before 1970 in UTC", "1970-01-01", "05:44:59.999", "timeClock | time.date",
+            quarterToSix());
+        row("E13 no zone", "2027-03-15", "20:00", "timeClock | time.zone_error", QTimeZone());
+    }
+    void TimeE_refused() {
+        QFETCH(QTimeZone, zone);
+        QFETCH(QString, date);
+        QFETCH(QString, clock);
+        QFETCH(QString, wrong);
+        TimeRig r;
+        r.zone = zone;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        const auto kept = '[' + date + "][" + clock + "] | grace [0:02] fresh";
+        QCOMPARE(r.typeEnd(date, clock), kept);
+        r.model.save();
+        QCOMPARE(r.at() + " / " + r.draft(), kTimeG + " / save | [1:00][] | " + wrong);
+        QCOMPARE(r.rest(), kept);
+        QCOMPARE(r.timeSaves.size(), 0);
+    }
+
+    void TimeE4_cleared() {
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        const QString moment = "15 March 2027, 19:00 (UTC+0)";
+        QCOMPARE(r.next(timeReply("G end")), "offered | 1:00 | 2027-03-15 | 19:00 | " + moment +
+                                                 " | true | 0:02 | false | true");
+        r.model.edit();
+        QCOMPARE(r.rest(), "[2027-03-15][19:00] " + moment + " | grace [0:02] fresh");
+        QCOMPARE(r.typeEnd("", ""), "[][] | grace [0:02] fresh");
+        r.model.save();
+        QVERIFY(r.sent(1, "3600000 null null grace 120000 fresh 0"));
+    }
+
+    // E6, E7: a hard end that nobody edits goes back to the millisecond, also from the second of
+    // two equal hours and from beyond the years that can be entered.
+    void TimeE6_untouched() {
+        const QString moment = "27 October 2024, 02:30:00.123 (UTC+1)";
+        TimeRig r;
+        r.zone = berlin();
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeWith({{"hard_end_utc_ms", "1729992600123"}})),
+                 "offered | 1:00 | 2024-10-27 | 02:30:00.123 | " + moment +
+                     " | true | 0:02 | false | true");
+        QCOMPARE(r.typeZero(true, "0:02", true),
+                 "[2024-10-27][02:30:00.123] " + moment + " | grace [0:02] shared");
+        r.model.save();
+        QVERIFY(r.sent(1, "3600000 null 1729992600123 grace 120000 shared 0"));
+    }
+    void TimeE7_untouched() {
+        const QString most = "2562047788015:12:55.807";
+        const QString moment = "17 August 292278994, 12:57:55.807 (UTC+5:45)";
+        TimeRig r;
+        r.zone = quarterToSix();
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("largest at 0")),
+                 "offered | " + most + " | " + most + " | 292278994-08-17 | 12:57:55.807 | " +
+                     moment + " | false | " + most + " | true | true");
+        QCOMPARE(r.typeZero(true, most, true),
+                 "[292278994-08-17][12:57:55.807] " + moment + " | grace [" + most + "] shared");
+        r.model.save();
+        QVERIFY(r.sent(1, "9223372036854775807 9223372036854775807 9223372036854775807 grace "
+                          "9223372036854775807 shared 0"));
+    }
+
+    // The draft keeps the zone it began with, and says so; the next one has the new zone.
+    void TimeE10_zoneChanged() {
+        const QString typed =
+            "[2027-03-15][20:01] 15 March 2027, 20:01 (UTC+1) | grace [0:02] fresh";
+        const QString moved = "offered | 1:00 | 2027-03-16 | 00:45 | 16 March 2027, 00:45 "
+                              "(UTC+5:45) | true | 0:02 | false | true";
+        TimeRig r;
+        r.zone = berlin();
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G end")),
+                 "offered | 1:00 | 2027-03-15 | 20:00 | 15 March 2027, 20:00 (UTC+1) | true | 0:02 "
+                 "| false | true");
+        QCOMPARE(r.typeEnd("2027-03-15", "20:01"), typed);
+        r.zone = quarterToSix();
+        QCOMPARE(r.after(timeReply("G end")), moved + " / save | [1:00][] | time.zone_changed");
+        QCOMPARE(r.rest(), typed);
+        r.model.save();
+        QVERIFY(r.sent(1, "3600000 null 1805137260000 grace 120000 fresh 0"));
+        r.saved(timeRefused(400, "invalid_primitive"));
+        r.next(timeReply("G end"));
+        r.model.discard();
+        r.model.edit();
+        QCOMPARE(r.draft(), "same | [1:00][]");
+        QCOMPARE(r.rest(),
+                 "[2027-03-16][00:45] 16 March 2027, 00:45 (UTC+5:45) | grace [0:02] fresh");
+    }
+
+    void TimeE11_retyped() {
+        const QString zero = " | grace [0:02] fresh";
+        TimeRig r;
+        r.zone = berlin();
+        QCOMPARE(r.begin(), kTimeOpen);
+        r.next(timeWith({{"hard_end_utc_ms", "1729992600000"}}));
+        r.model.edit();
+        QCOMPARE(r.rest(), "[2024-10-27][02:30] 27 October 2024, 02:30 (UTC+1)" + zero);
+        QCOMPARE(r.typeEnd("2024-10-27", "02:31"),
+                 "[2024-10-27][02:31] 27 October 2024, 02:31 (UTC+2)" + zero);
+        QCOMPARE(r.typeEnd("2024-10-27", "02:30"),
+                 "[2024-10-27][02:30] 27 October 2024, 02:30 (UTC+2)" + zero);
+        QCOMPARE(r.draft(), "save | [1:00][]");
+        r.model.save();
+        QVERIFY(r.sent(1, "3600000 null 1729989000000 grace 120000 fresh 0"));
+    }
+
+    void TimeC1_period_data() {
+        QTest::addColumn<QString>("period");
+        for (const char *text : {"", "12", "-1:00", "2562047788015:12:55.808"})
+            QTest::addRow("period '%s'", text) << text;
+    }
+    void TimeC1_period() {
+        QFETCH(QString, period);
+        const QString facts = "offered | 1:00 | false | 0:02 | false | true";
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeWith({{"end_mode", "immediate"}})), facts);
+        const auto kept = "[][] | immediate [" + period + "] fresh";
+        QCOMPARE(r.typeZero(false, period, false), kept);
+        r.model.save();
+        QCOMPARE(r.at() + " / " + r.draft(),
+                 facts + " / save | [1:00][] | timePeriod | time.grace_error");
+        QCOMPARE(r.rest(), kept);
+        QCOMPARE(r.timeSaves.size(), 0);
+    }
+
+    void TimeC2_noPeriod() {
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        QCOMPARE(r.typeZero(false, "0:00", true), "[][] | immediate [0:00] shared");
+        r.model.save();
+        QVERIFY(r.sent(1, "3600000 null null immediate 0 shared 0"));
+        QCOMPARE(r.saved(timeSaved("1")), "offered | time.loading / none | time.saved");
+        QCOMPARE(r.next(timeWith({{"end_mode", "immediate"},
+                                  {"grace_duration_ms", "0"},
+                                  {"grace_reuse", "shared"},
+                                  {"revision", "1"}})),
+                 "offered | 1:00 | false | 0:00 | true | true");
+        QCOMPARE(r.typeZero(true, "0:00", true), "[][] | grace [0:00] shared");
+        r.model.save();
+        QVERIFY(r.sent(2, "3600000 null null grace 0 shared 1"));
+    }
+
+    void TimeC3_retry() {
+        const QString fresh = "3600000 null null grace 7001 fresh 0";
+        const QString again = kTimeG + " / save | [1:00][] | time.unsure";
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        QCOMPARE(r.typeZero(true, "0:02:00", false), "[][] | grace [0:02:00] fresh");
+        QCOMPARE(r.draft(), "same | [1:00][]");
+        r.model.save();
+        QCOMPARE(r.timeSaves.size(), 0);
+        QCOMPARE(r.typeZero(true, "0:00:07,001", false), "[][] | grace [0:00:07,001] fresh");
+        r.model.save();
+        QVERIFY(r.sent(1, fresh));
+        r.saved(unavailable());
+        QCOMPARE(r.after(timeReply("G")), again);
+        r.model.save();
+        QVERIFY2(r.sent(2, fresh) && r.timeSaves[1] == r.timeSaves[0], "not the same save again");
+        r.saved(unavailable());
+        QCOMPARE(r.after(timeReply("G")), again);
+        QCOMPARE(r.typeZero(true, "0:00:07,001", true), "[][] | grace [0:00:07,001] shared");
+        r.model.save();
+        const QString other = "3600000 null null grace 7001 shared 0";
+        QVERIFY(r.sent(3, other));
+        QVERIFY(timeSaveId(r.timeSaves[2], other) != timeSaveId(r.timeSaves[1], fresh));
+    }
+
+    void TimeC4_elsewhere() {
+        const QString facts = "offered | 1:00 | true | 0:00 | false | true";
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        QCOMPARE(r.typeZero(true, "0:02", true), "[][] | grace [0:02] shared");
+        QCOMPARE(r.after(timeWith({{"grace_duration_ms", "0"}})),
+                 facts + " / compare | [1:00][] | time.changed");
+        QCOMPARE(r.typeZero(false, "0:03", false), "[][] | grace [0:02] shared");
+        r.model.save();
+        r.model.discard();
+        QCOMPARE(r.at() + " / " + r.draft(), facts + " / none");
+        QCOMPARE(r.timeSaves.size(), 0);
+    }
 };
 
 QTEST_GUILESS_MAIN(DesktopClientTests)
