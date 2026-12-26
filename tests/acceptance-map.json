@@ -375,9 +375,11 @@
         "https://github.com/Kernol12/subathon-bot-ai/issues/400",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
         "https://github.com/Kernol12/subathon-bot-ai/issues/408",
-        "https://github.com/Kernol12/subathon-bot-ai/issues/1647"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1647",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1583",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1608"
       ],
-      "scope": "Frankfurter historical normalization records exact rates, requested and returned dates, and match facts through fake HTTP. RATES-008 authors 26 pure cases for eligibility, exact display conversion and visible gaps; storage, retrieval and wire use stay with later tasks. RATES-003 verifies matched date-only history, typed profile admission and exact quote evidence through synthetic replies. RATES-004 verifies closed-day history and exact date-matched timestamps with qualified synthetic profile evidence. A requested past day is asked for once, stored once and counted once through a fake transport on the real store, also after a restart or an unknown commit (#1635). After an unknown commit, the day counts as not saved only if it is missing (#1647)."
+      "scope": "Frankfurter historical normalization records exact rates, requested and returned dates, and match facts through fake HTTP. RATES-008 covers eligibility, exact conversion and visible gaps in 36 pure cases (#1583). Twelve more real-SQL cases check past-day batch bounds and ignored writes (#1608). RATES-003 verifies matched date-only history, typed profile admission and exact quote evidence through synthetic replies. RATES-004 verifies closed-day history and exact date-matched timestamps with qualified synthetic profile evidence. A requested past day is asked for once, stored once and counted once through a fake transport on the real store, also after a restart or an unknown commit (#1635). After an unknown commit, the day counts as not saved only if it is missing (#1647)."
     },
     {
       "id": "FX-04",
