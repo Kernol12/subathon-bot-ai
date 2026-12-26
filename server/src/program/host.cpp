@@ -14,6 +14,7 @@
 #include "overlay_transport.hpp"
 #include "protected_post.hpp"
 #include "public_reply.hpp"
+#include "rule_draft.hpp"
 #include "session_host.hpp"
 #include "setup_rules.hpp"
 #include "setup_status.hpp"
@@ -831,8 +832,11 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         const setup_time::Routes time_routes{setup_time_index, link_routes.revoke + 1};
         composition.posts.push_back(
             {std::string(setup_time::save_target), false, setup_time::check_body});
-        const setup_rules::Routes rules_routes{setup_rules_index, time_routes.save + 1};
+        const setup_rules::Routes rules_routes{setup_rules_index, time_routes.save + 1,
+                                               time_routes.save + 2};
         composition.posts.push_back({std::string(setup_rules::try_target), false, check_trial});
+        composition.posts.push_back(
+            {std::string(setup_rules::draft_target), false, rule_draft::check_body});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
 
         session_access::Composition access;
@@ -849,7 +853,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             if (pin) {
                 i.timer->policy = i.policy.get();
                 i.timer->pin = pin;
-                i.timer->review_index = rules_routes.dry_run + 1;
+                i.timer->review_index = rules_routes.draft + 1;
                 i.timer->logout.emplace(logout_index,
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),

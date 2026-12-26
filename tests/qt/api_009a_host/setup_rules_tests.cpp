@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// http-api-setup-rules-v1, examples Y01–Y14 of the read (#1729) and Z01–Z19 of the dry run (#1730).
+// http-api-setup-rules-v1, examples Y01–Y14 of the read (#1729), Z01–Z19 of the dry run (#1730) and
+// RD01–RD18 of one change that is not saved (#1760).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 #include "program/setup_rules.hpp"
@@ -8,7 +9,8 @@
 
 using namespace assembly;
 namespace {
-constexpr auto rulesPath = "/api/v1/setup/rules"sv, tryPath = "/api/v1/setup/rules/try"sv;
+constexpr auto rulesPath = "/api/v1/setup/rules"sv, tryPath = "/api/v1/setup/rules/try"sv,
+               draftPath = "/api/v1/setup/rules/draft"sv;
 constexpr auto hundred = R"({"bits":"100"})"sv;
 
 QByteArray readFile(const QString &path) {
@@ -241,7 +243,153 @@ auto settings(const ServerFileConfiguration &f) {
                       targets, f.streamelements_channel_id, f.twitch_installation_callback_url);
 }
 
+// One change that is not saved, contract §6. A definition has the marks of text(). Its versions 1
+// and 2 are left out of a request, because the server gives them; a version 3 is a pasted one.
+const QByteArray sub =
+    R"({"rule_ref":@sub@,"version_ref":@1@,"name":"Subscription or cheer",)"
+    R"("description":"One minute per qualifying event","enabled":true,"priority":#0#,)"
+    R"("exclusive_group_ref":null,"excluded_rule_refs":[],"common_condition":[],"triggers":[)"
+    R"({"kind":"subscription","condition":[{"text":{"field":"subscription_tier","op":"equal","value":"1000"}}]},)"
+    R"({"kind":"cheer","condition":[{"count":{"field":"bits","op":"at_least","value":#100#}}]}],)"
+    R"("actions":[{"action_ref":@add@,"version_ref":@1@,)"
+    R"("delta":{"unit":"milliseconds","target_ref":@main@,"fixed":"60000"}}]})";
+// The package example: `sub` with 1500 ms and 100 Bits.
+const QByteArray shorter = edit(sub, "60000", "1500");
+const QByteArray drafted = readFile(SETUP_EXAMPLES "/setup-rules-draft-result.json").trimmed();
+
+QByteArray bare(QByteArray rule) {
+    return rule.replace(R"("version_ref":@1@,)", "").replace(R"("version_ref":@2@,)", "");
+}
+// The rule in the changed settings: a new version last in each object, or in place after a move.
+QByteArray stamped(const QByteArray &rule) {
+    static const QRegularExpression action("(\"fixed\":\"[^\"]*\"\\})\\}");
+    auto out =
+        QString::fromUtf8(bare(rule)).replace(action, R"(\1,"version_ref":@setup/1/0@})").toUtf8();
+    out.chop(1);
+    return out + R"(,"version_ref":@setup/1/0@})";
+}
+QByteArray moved(QByteArray rule) {
+    const auto at = rule.indexOf(R"("version_ref":@)") + 15;
+    return rule.replace(at, rule.indexOf('@', at) - at, "setup/1/0");
+}
+QByteArray excluding(const QByteArray &rule, const QByteArray &refs) {
+    return edit(rule, R"("excluded_rule_refs":[])", R"("excluded_rule_refs":[)" + refs + ']');
+}
+// `file` with other rules: only the value of its last key is new.
+QByteArray changed(const QByteArray &file, const QByteArray &rules) {
+    return file.first(file.indexOf("\"rules\": ") + 9) +
+           R"({"maximum_chain_depth":32,"maximum_generated_events":256,"definitions":[)" +
+           text(rules, false) + "]}" +
+           file.sliced(file.lastIndexOf('}', file.lastIndexOf('}') - 1) + 1);
+}
+// `last` is the definition or, for a move, `to`.
+QByteArray draft(const QByteArray &file, const QByteArray &kind, const QByteArray &index,
+                 const QByteArray &last = "", const QByteArray &bits = "100") {
+    // A raw string with an odd number of quotes can hide the test class from moc.
+    const auto quoted = [](const QByteArray &value) -> QByteArray { return '"' + value + '"'; };
+    QByteArray member;
+    if (last.startsWith('{'))
+        member = R"(,"definition":)" +
+                 quoted(text(bare(last), true).replace('\\', "\\\\").replace('"', "\\\""));
+    else if (!last.isEmpty())
+        member = R"(,"to":)" + quoted(last);
+    return R"({"bits":)" + quoted(bits) + R"(,"configuration_ref":)" + quoted(version(file)) +
+           R"(,"kind":)" + quoted(kind) + R"(,"index":)" + quoted(index) + member + '}';
+}
+std::string accepted(const Try &run, bool versioned = true) {
+    const auto tag = versioned ? '"' + QByteArray("setup/1/0").toHex() + '"' : QByteArray("null");
+    return ok_reply((R"({"accepted":true,"revision":"0","version_ref":)" + tag + R"(,"trial":)" +
+                     run.body() + '}')
+                        .toStdString());
+}
+std::string refusal(const std::string &code, const std::string &place,
+                    const std::string &detail = "") {
+    return ok_reply(R"({"accepted":false,"code":")" + code + R"(","place":")" + place +
+                    R"(","detail":)" + (detail.empty() ? "null" : '"' + detail + '"') + '}');
+}
+std::string in(int rule, const std::string &rest = "") {
+    return "rules.definitions[" + std::to_string(rule) + ']' + rest;
+}
+const std::string conflict = failure("HTTP/1.1 409 Conflict", "conflict");
+struct Draft {
+    const char *name;
+    QByteArray body;
+    std::string reply;
+};
+// A saved timer that cuts 60000 ms to 10000 ms.
+constexpr auto cutTimer =
+    R"({"initial_main_ms":"3500000","maximum_main_ms":"3510000","hard_end_utc_ms":null,)"
+    R"("end_mode":"grace","grace_duration_ms":"120000","grace_reuse":"fresh",)"
+    R"("operation_id":"0a01","expected_revision":"0"})"sv;
+
 struct RulesRig : AssemblyRig {
+    std::string draftRequest(const QByteArray &body) {
+        return post_json(draftPath, body.toStdString(), auth());
+    }
+    // Every reply first, then each wrong one.
+    bool drafts(const std::vector<Draft> &cases) {
+        std::vector<std::string> replies;
+        for (const auto &one : cases)
+            replies.push_back(wire(draftRequest(one.body)).bytes);
+        bool good = true;
+        for (std::size_t i = 0; i < cases.size(); ++i)
+            good &= same(cases[i].name, replies[i], cases[i].reply);
+        return good;
+    }
+    // The scripted server on a file of its own, as in setup_status_tests.cpp.
+    void openFile(const QByteArray &bytes) {
+        writeOnce(file, bytes);
+        auto d = deployment(true);
+        auto limits = d.host.writer_limits;
+        limits.pending_batches += 8;
+        program = std::make_unique<pg::Program>(static_cast<ReferenceClockSampler &>(*this),
+                                                entropy, static_cast<sd::LiveScheduler &>(*this));
+        serving = std::make_unique<pg::Serving>(std::move(d));
+        program->start(
+            launchArgs(), limits,
+            [this](const pg::Program::Bound &bound, auto proceed) {
+                serving->start(bound, [this, proceed](Serve s, std::string reason) {
+                    served.emplace(s, std::move(reason));
+                    proceed(s == Serve::serving);
+                });
+            },
+            [this](pg::Startup s) { startup = std::move(s); });
+        require(QTest::qWaitFor([this] { return startup.has_value(); }, 60000) && ready() &&
+                    owner(),
+                "signed-in owner with an own file");
+    }
+    // Takes one right of the owner away in one channel. The other channel must still have it.
+    bool revoke(const std::string &operation, bool grant) {
+        auto done = std::make_shared<std::optional<bool>>();
+        const auto admitted = program->enqueue(
+            [operation, grant](SqliteWorkContext context) -> QVariant {
+                auto s = context.begin();
+                const auto trust = combined_permission_graph_trust();
+                SqlitePermissionGraphUnit graph(s, "I", trust);
+                auto stored = std::get<StoredPermissionGraph>(graph.load());
+                const auto entries = [&](auto &channel) -> auto & {
+                    return std::ranges::find(channel.accounts, stored.owner.account,
+                                             &subathon::core::PermissionEditableAccount::account)
+                        ->individual_entries;
+                };
+                const auto named = [&](const auto &e) { return e.operation == operation; };
+                const auto removed =
+                    std::erase_if(entries(grant ? stored.grant : stored.use), named);
+                if (removed != 1 ||
+                    std::ranges::count_if(entries(grant ? stored.use : stored.grant), named) != 1 ||
+                    (grant ? graph.replace_grant_from_owner(stored.revision, stored.grant)
+                           : graph.replace_use(stored.revision, stored.use)) !=
+                        PermissionGraphWrite::staged)
+                    return {};
+                s.commit();
+                return 1;
+            },
+            [done](SqliteWorkResult w) {
+                *done = w.transaction == TransactionOutcome::committed && w.value;
+            });
+        return admitted == StorageError::none &&
+               QTest::qWaitFor([done] { return done->has_value(); }, 10000) && **done;
+    }
     void open() {
         launch_scripted(deployment(true));
         require(ready() && owner(), "signed-in owner");
@@ -269,6 +417,12 @@ struct RulesRig : AssemblyRig {
                 "signed-in owner of the shipped server");
     }
 };
+// The replies of a server on `file`, by default the scripted one.
+bool drafts(const std::vector<Draft> &cases, const QByteArray &file = sample) {
+    RulesRig r;
+    file == sample ? r.open() : r.first(file);
+    return r.drafts(cases);
+}
 } // namespace
 
 #define REPLY(actual, expected) QCOMPARE(bytes_of(actual), bytes_of(expected))
@@ -776,6 +930,362 @@ class SetupRulesTests final : public QObject {
         const auto named = edit(edit(tried, version(sample), version(file)), "737562",
                                 QByteArray("SecretRef").toHex());
         QVERIFY(same("names", reply, ok_reply(named.toStdString())));
+    }
+
+    void RD01() {
+        const auto next = changed(sample, stamped(shorter));
+        const auto request = draft(sample, "replace", "0", shorter);
+        const auto reply =
+            accepted({next, ran("sub", got("add", "1500", "1500")), sums("1", "1500", "3601500")});
+        QCOMPARE(request, readFile(SETUP_EXAMPLES "/setup-rules-draft.json").trimmed());
+        REPLY(reply, ok_reply(drafted.toStdString()));
+        QVERIFY(drafts({{"100 Bits", request, reply},
+                        {"99 Bits", draft(sample, "replace", "0", shorter, "99"),
+                         accepted({next, decided("sub", "condition_no_match"),
+                                   sums("0", "0", "3600000"), "null", "", "99"})}}));
+    }
+    void RD02() {
+        const auto b = plain("b", "0", action("t", "17"));
+        const auto one = ran("b", got("t", "17", "17")),
+                   other = ran("sub", got("add", "60000", "60000"));
+        const auto both = sums("2", "60017", "3660017");
+        QVERIFY(drafts(
+            {{"first", draft(sample, "new", "0", b),
+              accepted({changed(sample, stamped(b) + ',' + sub), one + ',' + other, both})},
+             {"last", draft(sample, "new", "1", b),
+              accepted({changed(sample, sub + ',' + stamped(b)), other + ',' + one, both})}}));
+    }
+    void RD03() {
+        QVERIFY(drafts({{"no rule", draft(sample, "remove", "0"),
+                         accepted({changed(sample, ""), "", sums("0", "0", "3600000")}, false)}}));
+    }
+    void RD04() {
+        const auto a = grouped("a"), b = grouped("b"), file = withRules('[' + a + ',' + b + ']');
+        QVERIFY(drafts({{"moved", draft(file, "move", "1", "0"),
+                         accepted({changed(file, moved(b) + ',' + a),
+                                   ran("b") + ',' + decided("a", "exclusive_group", "b"),
+                                   sums("1", "60000", "3660000"), "null", "[@b@,@a@]"})}},
+                       file));
+    }
+    void RD05() {
+        const auto file = withRules('[' + excluding(plain("a"), "@b@") + ',' + plain("b") + ']');
+        const auto edge = ".excluded_rule_refs[0]";
+        QVERIFY(drafts({{"removed", draft(file, "remove", "1"),
+                         refusal("invalid_value", in(0, edge), "no such rule")},
+                        {"moved", draft(file, "move", "1", "0"),
+                         refusal("invalid_value", in(1, edge), in(0, " does not rank lower"))},
+                        {"raised", draft(file, "replace", "1", plain("b", "1")),
+                         refusal("invalid_value", in(0, edge), in(1, " does not rank lower"))}},
+                       file));
+    }
+    void RD06() {
+        const auto edge = in(1, ".excluded_rule_refs[0]");
+        const auto b = excluding(plain("b"), "@sub@");
+        QVERIFY(drafts({{"itself", draft(sample, "new", "1", off(excluding(plain("b"), "@b@"))),
+                         refusal("invalid_value", edge, in(1, " does not rank lower"))},
+                        {"absent", draft(sample, "new", "1", off(excluding(plain("b"), "@c@"))),
+                         refusal("invalid_value", edge, "no such rule")},
+                        {"valid", draft(sample, "new", "0", b),
+                         accepted({changed(sample, stamped(b) + ',' + sub),
+                                   ran("b") + ',' + decided("sub", "excluded", "b"),
+                                   sums("1", "60000", "3660000")})}}));
+    }
+    void RD07() {
+        QVERIFY(drafts(
+            {{"twice", draft(sample, "new", "1", sub),
+              refusal("invalid_value", in(1, ".rule_ref"))},
+             {"renamed", draft(sample, "replace", "0", plain("b")),
+              refusal("invalid_value", in(0, ".rule_ref"))},
+             {"past the end", draft(sample, "remove", "1"), refusal("invalid_value", "index")},
+             {"not moved", draft(sample, "move", "0", "0"), refusal("invalid_value", "to")}}));
+    }
+    void RD08() {
+        const auto row = [](const char *name, const QByteArray &rule, const char *code,
+                            const std::string &rest) {
+            return Draft{name, draft(sample, "replace", "0", rule), refusal(code, in(0, rest))};
+        };
+        const std::string delta = ".actions[0].delta";
+        const auto points = edit(edit(sub, R"("unit":"milliseconds","target_ref":@main@)",
+                                      R"("unit":"micro_points","target_ref":@track@)"),
+                                 "60000", "-1");
+        const QByteArray name = R"("name":"Subscription or cheer",)",
+                         action = R"("action_ref":@add@,)", version = R"("version_ref":@3@,)";
+        // An index of a node is 1 to 4095 (§2), and that is step 7.
+        const auto common = [](const QByteArray &node) {
+            return edit(shorter, R"("common_condition":[])",
+                        R"("common_condition":[)" + node + ']');
+        };
+        const std::string first = ".common_condition[0]";
+        const auto zero = common(R"({"not":#0#})");
+        QVERIFY(drafts(
+            {row("unknown key", edit(sub, "\"unit\"", R"("pasted":"x","unit")"), "unknown_key",
+                 delta),
+             row("no name", edit(sub, name, ""), "missing_key", ".name"),
+             row("target", edit(sub, "@main@", "@other@"), "invalid_value", delta + ".target_ref"),
+             row("negative points", points, "unsupported_value", delta + ".fixed"),
+             row("rule version", edit(sub, name, version + name), "unknown_key", ""),
+             row("action version", edit(sub, action, action + version), "unknown_key",
+                 ".actions[0]"),
+             row("the root", zero, "invalid_value", first + ".not"),
+             row("past 4095", common(R"({"not":#4096#})"), "invalid_value", first + ".not"),
+             row("in all", common(R"({"all":[#1#,#0#]})"), "invalid_value", first + ".all[1]"),
+             row("in any", edit(shorter, R"([{"text")", R"([{"any":[#1#,#2#,#4096#]},{"text")"),
+                 "invalid_value", ".triggers[0].condition[0].any[2]"),
+             row("before the identity", edit(zero, "@sub@", "@other@"), "invalid_value",
+                 first + ".not"),
+             row("no such node", common(R"({"not":#4095#})"), "invalid_value", "")}));
+    }
+    void RD09() {
+        const auto unknown = edit(
+            sub, R"("common_condition":[])",
+            R"("common_condition":[{"not":#1#},{"text":{"field":"actor_display_name","op":"equal","value":"v"}}])");
+        auto ends =
+            edit(edit(sub, "#0#", "#-9223372036854775808#"), "#100#", "#18446744073709551615#");
+        ends = edit(ends, "\"Subscription", "\"\ufeffSubscription");
+        QVERIFY(
+            drafts({{"unknown fact", draft(sample, "replace", "0", unknown),
+                     accepted({changed(sample, stamped(unknown)),
+                               decided("sub", "condition_unknown"), "null", R"("missing_fact")"})},
+                    {"ends", draft(sample, "replace", "0", ends),
+                     accepted({changed(sample, stamped(ends)), decided("sub", "condition_no_match"),
+                               sums("0", "0", "3600000")})}}));
+    }
+    void RD10() {
+        RulesRig r;
+        r.first(sample);
+        REPLY(r.wire(RulesRig::post_json("/api/v1/setup/time/save", cutTimer, r.auth())).bytes,
+              ok_reply(R"({"revision":"1"})"));
+        const auto timer =
+            r.value("SELECT document FROM subathon_setup_sections").toString().toUtf8();
+        const auto begin = sample.indexOf("\"timer\": ") + 9;
+        const auto saved =
+            sample.first(begin) + timer + sample.sliced(sample.indexOf('}', begin) + 1);
+        QVERIFY(r.drafts(
+            {{"old", draft(sample, "replace", "0", sub), conflict},
+             {"fresh", draft(saved, "replace", "0", sub),
+              accepted({changed(saved, stamped(sub)), ran("sub", got("add", "60000", "10000")),
+                        sums("1", "10000", "3510000", true)})}}));
+        QCOMPARE(r.count("subathon_setup_sections WHERE section='rules'"), 0);
+    }
+    void RD11() {
+        const auto told = [](const QByteArray &ref, qsizetype size) {
+            return edit(plain(ref, "0", ""), "\"\"", '"' + QByteArray(size, 'x') + '"');
+        };
+        const auto edges = QByteArray("@b@,").repeated(4092).chopped(1);
+        QByteArray eight = told("0", 3800);
+        for (int i = 1; i < 8; ++i)
+            eight += ',' + told(QByteArray::number(i), 3800);
+        bool good = true;
+        for (const auto &[rules, index, rule, place] :
+             std::vector<std::tuple<QByteArray, const char *, QByteArray, const char *>>{
+                 {excluding(plain("a", "0", ""), edges) + ',' + plain("b", "0", ""), "2",
+                  plain("c", "0", ""), "rules.definitions"},
+                 {eight, "8", told("8", 2500), "rules"}}) {
+            const auto file = withRules('[' + rules + ']');
+            RulesRig r;
+            r.first(file);
+            RULES(r.rules(), expected('[' + rules + ']'));
+            good &= r.drafts(
+                {{place, draft(file, "new", index, rule), refusal("resource_limit", place)}});
+        }
+        QVERIFY(good);
+    }
+    void RD12() {
+        const auto b = edit(plain("b", "0", ""), "\"\"", '"' + QByteArray(2500, 'x') + '"');
+        const auto full = sample + QByteArray(262144 - sample.size(), ' ');
+        bool good = true;
+        for (const auto &file : {full, sample}) {
+            RulesRig r;
+            r.first(file);
+            const auto body = draft(file, "new", "1", b);
+            QVERIFY(r.draftRequest(body).size() <= 4096);
+            good &= r.drafts({{"room", body,
+                               file == full ? refusal("resource_limit", "rules")
+                                            : accepted({changed(file, sub + ',' + stamped(b)),
+                                                        ran("sub", got("add", "60000", "60000")) +
+                                                            ',' + ran("b", ""),
+                                                        sums("2", "60000", "3660000")})}});
+        }
+        // Without whitespace of its own a request has method + target + 12 + H + body bytes.
+        RulesRig r;
+        r.open();
+        auto body = draft(sample, "replace", "0", edit(sub, "One minute", QByteArray(500, 'x')));
+        const auto pad = [&](qsizetype size) {
+            body += QByteArray(size - qsizetype(r.draftRequest(body).size()), ' ');
+            QCOMPARE(qsizetype(r.draftRequest(body).size()), size);
+            QVERIFY(body.size() < 4096);
+        };
+        pad(4096);
+        good &= same("4096", r.wire(r.draftRequest(body)).bytes.substr(0, 15), "HTTP/1.1 200 OK");
+        pad(4097);
+        good &= same("4097", r.wire(r.draftRequest(body)).bytes, header_limit);
+        QVERIFY(good);
+    }
+    void RD13() {
+        RulesRig r;
+        r.open();
+        // A second signed-in account B, as in Y09.
+        const std::string token(64, 'b');
+        const auto digest = std::get<AccountSessionDigest>(prepare_account_session(token));
+        const auto hex = QByteArray(reinterpret_cast<const char *>(digest.data()), 32).toHex();
+        r.exec("INSERT INTO subathon_accounts VALUES(X'49',X'42',1,X'45',X'52')");
+        r.exec("INSERT INTO subathon_account_sessions SELECT installation_ref,X'42',X'5342',"
+               "installation_epoch_ref,X'45',X'52',digest_format,X'" +
+               hex +
+               "',state,retention,lifetime_started_utc_ms,authenticated_utc_ms,expires_utc_ms "
+               "FROM subathon_account_sessions LIMIT 1");
+        const auto body = draft(sample, "remove", "0").toStdString();
+        const auto run = [&](std::string_view lines) {
+            return r.wire(RulesRig::post_json(draftPath, body, lines)).bytes;
+        };
+        bool good = same("no session", run(""), unauthorized);
+        good &= same("another account", run(bearer(token)), forbidden);
+        good &= same("an origin", run(r.auth() + origin_line), forbidden);
+        r.exec("UPDATE subathon_account_sessions SET lifetime_started_utc_ms=1,"
+               "authenticated_utc_ms=1");
+        good &= same("an old sign-in", run(r.auth()),
+                     accepted({changed(sample, ""), "", sums("0", "0", "3600000")}, false));
+        REPLY(r.logout(r.auth()), ok_reply("{}"));
+        good &= same("after logout", run(r.auth()), unauthorized);
+        QVERIFY(good);
+    }
+    void RD14() {
+        RulesRig r;
+        r.open();
+        const auto bad = [](const char *code) { return failure("HTTP/1.1 400 Bad Request", code); };
+        const auto removal = draft(sample, "remove", "0");
+        const auto primitive = bad("invalid_primitive");
+        const std::vector<Draft> bodies{
+            {"extra", edit(removal, "{", R"({"operation_id":"01",)"), primitive},
+            {"no definition", draft(sample, "replace", "0"), primitive},
+            {"to on remove", draft(sample, "remove", "0", "1"), primitive},
+            {"odd hex", edit(removal, version(sample), "5"), primitive},
+            {"a number", edit(removal, R"("index":"0")", R"("index":0)"), primitive},
+            {"no Bits", draft(sample, "remove", "0", "", "0"), primitive},
+            {"cut", removal.chopped(1), bad("invalid_json")},
+            {"surrogate", draft(sample, "remove", "0", "", R"(\ud800)"), bad("invalid_encoding")},
+            {"too long", draft(sample, "remove", "0", "", QByteArray(513, '1')),
+             failure("HTTP/1.1 413 Payload Too Large", "resource_limit")}};
+        bool good = r.drafts(bodies);
+        for (const auto &[name, body, reply] : bodies) // before the credentials
+            good &= same(name, r.wire(RulesRig::post_json(draftPath, body.toStdString(), "")).bytes,
+                         reply);
+        const auto twice = edit(sub, R"("enabled":true)", R"("enabled":true,"enabled":true)");
+        // The rule is level 1. The file has three levels above it and allows 16.
+        const auto nested = [](qsizetype levels) {
+            const auto arrays = QByteArray(levels - 1, '[') + QByteArray(levels - 1, ']');
+            return draft(sample, "replace", "0",
+                         edit(sub, R"("common_condition":[])", R"("common_condition":)" + arrays));
+        };
+        good &= r.drafts(
+            {{"a key twice", draft(sample, "replace", "0", twice),
+              refusal("invalid_syntax", "definition")},
+             {"13 levels", nested(13), refusal("invalid_value", in(0, ".common_condition[0]"))},
+             {"14 levels", nested(14), refusal("resource_limit", "definition")}});
+        QVERIFY(good);
+    }
+    void RD15() {
+        const auto p = plain("p", "0", action("s", "1", true)),
+                   b = plain("b", "0", action("t", "1", true)),
+                   file = withRules('[' + sub + ',' + p + ']');
+        RulesRig r;
+        r.openFile(file);
+        const auto tried = [&](const std::vector<Draft> &cases) {
+            const auto head = r.head();
+            const auto history = r.history();
+            bool good = true;
+            for (const auto &one : cases) {
+                good &= r.drafts({one});
+                good &= r.head() == head && r.history() == history;
+            }
+            return good;
+        };
+        const auto time = ran("sub", got("add", "60000", "60000")),
+                   score = ran("p", points("s", "1"));
+        const auto use = refusal("author_use", in(1, ".actions[0].delta")),
+                   grant = refusal("author_grant", in(0, ".actions[0].delta"));
+        QVERIFY(r.revoke("rule.delta.micro_points", false));
+        bool good = tried(
+            {{"new", draft(file, "new", "1", b), use},
+             {"new and off", draft(file, "new", "1", off(b)), use},
+             {"move", draft(file, "move", "0", "1"),
+              accepted({changed(file, p + ',' + moved(sub)), score + ',' + time,
+                        sums("2", "60000", "3660000", false, "1")})},
+             {"remove sub", draft(file, "remove", "0"),
+              accepted({changed(file, p), score, sums("1", "0", "3600000", false, "1")}, false)},
+             {"remove p", draft(file, "remove", "1"),
+              accepted({changed(file, sub), time, sums("1", "60000", "3660000")}, false)}});
+        QVERIFY(r.revoke("rule.delta.milliseconds", true));
+        good &= tried({{"replace", draft(file, "replace", "0", shorter), grant},
+                       {"replace and off", draft(file, "replace", "0", off(shorter)), grant}});
+        QVERIFY(good);
+    }
+    void RD16() {
+        RulesRig r;
+        r.open();
+        const auto state = [&] {
+            const auto *file = r.program->configuration();
+            return std::tuple(r.image("subathon_app_head"), r.count("subathon_app_jobs"),
+                              r.count("subathon_receipts"), file, file->configuration_ref,
+                              readFile(r.db), readFile(r.db + "-wal"));
+        };
+        const auto request = draft(sample, "replace", "0", shorter);
+        const auto reply = ok_reply(drafted.toStdString());
+        bool good = true;
+        const auto unchanged = [&](const std::vector<Draft> &cases, std::string_view timer) {
+            const auto before = state();
+            good &= r.drafts(cases);
+            QVERIFY(state() == before);
+            REPLY(r.exchange(RulesRig::get(r.auth())), ok_reply(timer));
+            RULES(r.rules(), example);
+            QVERIFY(r.runs("dry run"));
+        };
+        unchanged({{"1", request, reply}, {"2", request, reply}, {"3", request, reply}}, l01);
+        QVERIFY(r.startTimer());
+        unchanged({{"running", request, conflict}}, l02);
+        r.now = {2000, 3000};
+        QVERIFY(r.manual(true, "02"));
+        unchanged({{"paused", request, conflict}}, l04);
+        QVERIFY(good);
+    }
+    void RD17() {
+        RulesRig r;
+        r.first(sample);
+        auto named = edit(edit(sub, "Subscription or cheer", "SecretRule"), "@add@", "@SecretRef@");
+        const auto next = changed(sample, stamped(named));
+        const auto request = draft(sample, "replace", "0", named);
+        bool good = r.drafts(
+            {{"names", request,
+              accepted({next, ran("sub", got("SecretRef", "60000", "60000")),
+                        sums("1", "60000", "3660000")})},
+             {"unknown key",
+              draft(sample, "replace", "0", edit(named, "\"unit\"", R"("SecretKey":"x","unit")")),
+              refusal("unknown_key", in(0, ".actions[0].delta"))}});
+        r.exec("INSERT INTO subathon_setup_sections VALUES(X'49','timer',1,'{}',X'41',500)");
+        good &= r.drafts({{"damaged timer", request, unavailable}});
+        QVERIFY(r.shutdown());
+        const auto log = r.diagnostics + r.server.process.readAllStandardError() +
+                         r.server.process.readAllStandardOutput();
+        QVERIFY(log.contains("listening "));
+        for (const auto &marker :
+             {QByteArray("Secret"), QByteArray("Secret").toHex(), version(next),
+              QByteArray::fromHex(version(next)), version(sample), bytes_of(r.token)})
+            QVERIFY(!log.contains(marker));
+        QVERIFY(good);
+    }
+    void RD18() {
+        RulesRig r;
+        r.open();
+        const auto run = [&] {
+            return r.ending(r.draftRequest(draft(sample, "remove", "0"))).toStdString();
+        };
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        bool good = same("a full queue", run(), refused_at_once.toStdString());
+        QVERIFY(queue.drain());
+        r.lose_next_commit();
+        good &= same("a lost commit", run(), closed_at_once.toStdString());
+        QVERIFY(good);
     }
 };
 QTEST_GUILESS_MAIN(SetupRulesTests)
