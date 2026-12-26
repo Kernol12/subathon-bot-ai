@@ -265,25 +265,36 @@ class RulesSetupHttp final : public RulesSetupTransport {
     explicit RulesSetupHttp(const QUrl &origin) : origin_(origin) {
         configureNetwork(origin_, network_);
     }
-    ~RulesSetupHttp() override { cancelRules(); }
+    ~RulesSetupHttp() override {
+        cancelRules();
+        cancelTry();
+    }
 
     void readRules(const QByteArray &authorization, Completion completion) override {
-        if (pending_ || authorization.isEmpty())
+        if (read_ || authorization.isEmpty())
             return completion(TransportFailure{});
         auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "GET",
                                    "/api/v1/setup/rules", {{"Authorization", authorization}}, {});
-        finishProtected(pending_, reply, std::move(completion));
+        finishProtected(read_, reply, std::move(completion));
     }
 
-    void cancelRules() override { cancelProtected(pending_); }
-    void tryRules(const QByteArray &, const QString &, Completion completion) override {
-        completion(TransportFailure{});
+    void tryRules(const QByteArray &authorization, const QString &bits,
+                  Completion completion) override {
+        if (trial_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        const auto body = QJsonDocument(QJsonObject{{"bits", bits}}).toJson(QJsonDocument::Compact);
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                         "/api/v1/setup/rules/try", {{"Authorization", authorization}}, body);
+        finishProtected(trial_, reply, std::move(completion));
     }
-    void cancelTry() override {}
+
+    void cancelRules() override { cancelProtected(read_); }
+    void cancelTry() override { cancelProtected(trial_); }
 
   private:
     QUrl origin_;
-    QPointer<QNetworkReply> pending_;
+    QPointer<QNetworkReply> read_, trial_;
     QNetworkAccessManager network_;
 };
 

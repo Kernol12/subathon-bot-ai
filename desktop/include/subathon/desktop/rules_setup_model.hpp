@@ -93,12 +93,16 @@ class RulesSetupModel final : public QObject {
     bool fresh() const; // there are rules, and they are young enough to be shown
     int place() const;  // of the selected rule, or -1
     void sessionChanged();
-    // Ends the read and the wake, and forgets all but whether the page is offered and open.
+    // Ends the requests and the wake, and forgets all but whether the page is offered and open.
     void clear();
+    // Ends the trial and forgets its outcome. If there was one, `changed` settings are the reason.
+    void dropTrial(bool changed = false);
+    void beginTrial(); // drops it and what was typed
     void start();
     void update(bool news = false);
     void request();
     void complete(const TransportResult &result);
+    void completeTry(const TransportResult &result);
 
     Clock &wake_;
     std::function<Time()> now_;
@@ -113,6 +117,8 @@ class RulesSetupModel final : public QObject {
     QString status_, selected_; // the selected rule by its reference, which never leaves the model
     std::unique_ptr<rules_json::Rules> rules_;
 
+    quint64 tryGeneration_ = 0; // apart from the reads, which go on during a trial
+    quint64 trySession_ = 0;    // the present one; a trial ends with it
     int entry_ = 0;
     bool trying_ = false;
     QString bits_, trialId_;

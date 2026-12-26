@@ -71,11 +71,15 @@ sends the owner to the server file for these settings.
 
 Rules (#1784) shows the rules in force, when the server advertises `api.setup-rules.v1`: the list in
 the order of the server and, for the selected rule, its state, priority, group, the rules it excludes,
-when it applies (#1785) and what it changes. It only shows. When a rule applies stands as text: what
+when it applies (#1785) and what it changes. The list only shows. When a rule applies stands as text: what
 every event needs, then the events with "or" between them, each with its own conditions. Conditions in
 groups are numbered by their place, "1.2.1". Names, descriptions and texts to compare with are plain
 text. The page shows a whole reply or, if this program does not know a kind of event, condition or
 change in it, says so and shows none of it. Leaving the page, a refused read and a loss clear it.
+Below the list the owner can try all of the rules with a number of Bits (#418): the server says what
+they would do with such a cheer, and nothing live changes. Each press sends one trial, which is never
+repeated by itself. Its result, or why there is none, goes with the rules it was made with: once the
+settings change it is gone, and the page says so.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,

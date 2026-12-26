@@ -111,6 +111,7 @@ Window {
     function arrange() {
         timePage.arrange()
         timePage.arrange(rulesPage)
+        timePage.arrange(trialCard)
         for (const part of [access, setup, setupCard, timer, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
                             serviceLines, services, servicesCard, providers, providerCard, links, linkCard, panels])
@@ -648,6 +649,13 @@ Window {
                 model: window.rulesSetup
                 onAbandoned: if (scroll.focus) Qt.callLater(() => rulesPage.takeFocus() || window.passFocus())
                 onAnnounced: item => Qt.callLater(window.reveal, item)
+            }
+            RulesSetupView.Trial {
+                id: trialCard
+                visible: window.page === "rules" && offered
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                panel: rulesPage
             }
         }
     }

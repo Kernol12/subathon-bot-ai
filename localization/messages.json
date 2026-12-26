@@ -3695,6 +3695,16 @@
       }
     },
     {
+      "id": "rules.applied",
+      "description": "What a change of a rule did in a trial, before the amount.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Applied"},
+        "de": {"text": "Angewendet"}
+      }
+    },
+    {
       "id": "rules.arrival_utc_ms",
       "description": "Name of what a rule compares: when an event arrived, followed by date and time.",
       "parameters": {},
@@ -3732,6 +3742,16 @@
       "translations": {
         "en": {"text": "at most"},
         "de": {"text": "höchstens"}
+      }
+    },
+    {
+      "id": "rules.changed",
+      "description": "Trial of the rules, the settings on the server changed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Settings changed. Try again."},
+        "de": {"text": "Einstellungen geändert. Bitte erneut testen."}
       }
     },
     {
@@ -3825,6 +3845,26 @@
       }
     },
     {
+      "id": "rules.condition_no_match",
+      "description": "Outcome of a rule in a trial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Condition not met"},
+        "de": {"text": "Bedingung nicht erfüllt"}
+      }
+    },
+    {
+      "id": "rules.condition_unknown",
+      "description": "Outcome of a rule in a trial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Missing information"},
+        "de": {"text": "Angaben fehlen"}
+      }
+    },
+    {
       "id": "rules.confirmation_required",
       "description": "What a rule compares with: a change of the timer.",
       "parameters": {},
@@ -3895,6 +3935,16 @@
       }
     },
     {
+      "id": "rules.excluded",
+      "description": "Outcome of a rule in a trial, before the name of the rule that excludes it.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Excluded by"},
+        "de": {"text": "Ausgeschlossen durch"}
+      }
+    },
+    {
       "id": "rules.excludes",
       "description": "Heading above the rules that the selected rule excludes.",
       "parameters": {},
@@ -3902,6 +3952,16 @@
       "translations": {
         "en": {"text": "Excludes"},
         "de": {"text": "Schließt aus"}
+      }
+    },
+    {
+      "id": "rules.exclusive_group",
+      "description": "Outcome of a rule in a trial, before the name of the rule that won.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Group won by"},
+        "de": {"text": "Gewinner der Gruppe"}
       }
     },
     {
@@ -4125,6 +4185,16 @@
       }
     },
     {
+      "id": "rules.no_selection",
+      "description": "Trial of the rules that ended before any rule was selected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No selection available"},
+        "de": {"text": "Keine Auswahl verfügbar"}
+      }
+    },
+    {
       "id": "rules.no_text",
       "description": "In place of a text that a rule compares with and that is empty.",
       "parameters": {},
@@ -4295,6 +4365,16 @@
       }
     },
     {
+      "id": "rules.requested",
+      "description": "What a change of a rule wanted in a trial, before the amount.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Requested"},
+        "de": {"text": "Angefordert"}
+      }
+    },
+    {
       "id": "rules.schedule",
       "description": "Kind of event that a rule waits for, and the name of the schedule that it compares.",
       "parameters": {},
@@ -4302,6 +4382,16 @@
       "translations": {
         "en": {"text": "Schedule"},
         "de": {"text": "Zeitplan"}
+      }
+    },
+    {
+      "id": "rules.selected",
+      "description": "Outcome of a rule in a trial.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Selected"},
+        "de": {"text": "Ausgewählt"}
       }
     },
     {
@@ -4392,6 +4482,16 @@
       "translations": {
         "en": {"text": "“{text}”"},
         "de": {"text": "„{text}“"}
+      }
+    },
+    {
+      "id": "rules.ties",
+      "description": "Trial of the rules, above the names of rules that have the same priority.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Equal priority"},
+        "de": {"text": "Gleiche Priorität"}
       }
     },
     {
