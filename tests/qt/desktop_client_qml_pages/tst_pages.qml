@@ -2159,7 +2159,7 @@ TestCase {
     function checkDraft(picture, edits, said) {
         for (const language of ["de", "en"]) {
             choose(language)
-            const words = saveWords[language], lines = draftOf(language, "1. Subscription or cheer", "off", said.map(id => words[id]))
+            const words = saveWords[language], lines = draftOf(language, "1. Subscription or cheer", "off", [].concat(...said.map(id => words[id])))
             compare(trialTexts(picture + "-" + language), edits ? [words.edits, ...lines.slice(1)] : lines)
             compare([item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], ["100", true, ""])
         }
