@@ -241,10 +241,16 @@ class TimeSetupHttp final : public TimeSetupTransport {
         finishProtected(pending_, reply, std::move(completion));
     }
 
-    // #1763: not there yet.
-    void saveTime(const QByteArray &, const QByteArray &, Completion completion) override {
-        completion(TransportFailure{});
+    void saveTime(const QByteArray &authorization, const QByteArray &body,
+                  Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                         "/api/v1/setup/time/save", {{"Authorization", authorization}}, body);
+        finishProtected(pending_, reply, std::move(completion));
     }
+
     void cancelTime() override { cancelProtected(pending_); }
 
   private:

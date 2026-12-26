@@ -351,6 +351,7 @@ Window {
                     timerVisible: !!window.timerView?.visible
                     canStart: !!window.timerView?.canStart
                     providerFacts: providers.hasFacts
+                    timeOffered: !!window.timeSetup?.offered
                     guide: providers.guide
                     onShowGuide: {
                         window.picked = "connections"
@@ -621,6 +622,7 @@ Window {
                 model: window.timeSetup
                 // As for a line of the milestones.
                 onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+                onAnnounced: item => Qt.callLater(window.reveal, item)
             }
         }
     }

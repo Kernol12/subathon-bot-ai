@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 
 // A labelled input. `secret` masks it; `revealable` adds the button that shows the entry on
 // purpose, beside the input or below it when a whole code would not fit. Object names: `name`
-// for the input, `name` + "Label" for its label.
+// for the input, `name` + "Label" for its label. `problem` marks the input and says below it why.
 Column {
     id: entry
     property string name
@@ -21,6 +21,9 @@ Column {
     property alias text: input.text
     property alias readOnly: input.readOnly
     property alias font: input.font
+    property alias placeholderText: input.placeholderText
+    property alias input: input
+    property string problem
     signal accepted()
     signal edited()
 
@@ -64,13 +67,15 @@ Column {
             font.pixelSize: 16
             echoMode: entry.secret && !entry.revealed ? TextInput.Password : TextInput.Normal
             Accessible.name: entry.label
+            Accessible.description: entry.problem
             onAccepted: entry.accepted()
             onTextEdited: entry.edited()
             background: Rectangle {
                 radius: 6
                 color: input.palette.base
                 border.width: input.activeFocus ? 2 : 1
-                border.color: input.activeFocus ? input.palette.highlight : input.palette.mid
+                border.color: input.activeFocus ? input.palette.highlight
+                    : entry.problem ? input.palette.linkVisited : input.palette.mid
             }
         }
         OrbitButton {
@@ -83,5 +88,13 @@ Column {
             text: entry.revealed ? qsTrId("owner_setup.code_hide") : qsTrId("owner_setup.code_show")
             onClicked: entry.revealed = !entry.revealed
         }
+    }
+    Label {
+        visible: text.length > 0
+        width: entry.width
+        wrapMode: Text.Wrap
+        text: entry.problem
+        color: palette.linkVisited
+        font.pixelSize: 14
     }
 }
