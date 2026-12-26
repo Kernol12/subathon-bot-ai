@@ -921,6 +921,53 @@ std::optional<ServerFileUnresolved> wrong_exclusion(const RuleConfiguration &con
     return refused(Refusal::invalid_value, path); // unreachable: one of them is wrong alone
 }
 
+// A stored section (sqlite-setup-sections-v1.md §3): one object, no deeper than inside the file.
+// The reader allows whitespace around a document, but nothing may surround this object.
+std::optional<Value> saved_object(QByteArrayView document) {
+    auto parsed = json::parse(document, maximum_depth - 1);
+    auto *value = std::get_if<Value>(&parsed);
+    if (!value || !document.startsWith('{') || !document.endsWith('}'))
+        return std::nullopt;
+    return std::move(*value);
+}
+
+std::optional<ServerFileTimer> saved_timer(QByteArrayView document) {
+    const auto value = saved_object(document);
+    if (!value)
+        return std::nullopt;
+    Findings findings;
+    auto timer = Decoder(findings).timer(&*value, "timer");
+    return findings.first() ? std::nullopt : std::move(timer);
+}
+
+// Whether some server file could hold these saved rules. Every reference R has the same length,
+// so the limits are those of `reference`. Only the names of the timer and the track stay open.
+bool sound_rules(QByteArrayView document, const std::string &reference) {
+    const auto value = saved_object(document);
+    if (!value)
+        return false;
+    Findings findings;
+    const auto rules = Decoder(findings).rules(&*value, "rules", Targets{});
+    if (!rules || findings.first())
+        return false;
+    const auto validated = validate_rules(reference, *rules);
+    const auto *valid = std::get_if<std::pair<RuleConfiguration, QByteArray>>(&validated);
+    if (!valid || wrong_exclusion(valid->first))
+        return false;
+    // One file has one timer and one track, each named by 1-256 bytes.
+    Targets named;
+    for (const auto &rule : rules->definitions)
+        for (const auto &action : rule.actions) {
+            const auto &[unit, target, fixed] = std::get<RuleDeltaAction>(action.payload);
+            auto &one = unit == RuleDeltaUnit::milliseconds ? named.timer_ref : named.track_ref;
+            if (target.empty() || target.size() > maximum_ref_bytes ||
+                one.value_or(target) != target)
+                return false;
+            one = target;
+        }
+    return true;
+}
+
 // The rules reply (http-api-setup-rules-v1.md §2). It writes the values of a validated file, so
 // every enum value is in its table and every action is a fixed delta.
 template <class Enum, std::size_t N>
@@ -1132,29 +1179,57 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
                                    std::move(providers->callback_url)};
 }
 
-SavedTimerResolution apply_saved_timer(const ServerFileConfiguration &file, QByteArrayView timer) {
-    if (timer.isEmpty())
+SavedSectionsResolution apply_saved_sections(const ServerFileConfiguration &file,
+                                             QByteArrayView timer, QByteArrayView rules) {
+    if (timer.isEmpty() && rules.isEmpty())
         return file;
-    // The reader allows whitespace around a document, but nothing may surround this object.
-    const auto parsed = json::parse(timer, maximum_depth);
-    const auto *value = std::get_if<Value>(&parsed);
-    if (!value || !timer.startsWith('{') || !timer.endsWith('}'))
-        return SavedTimerDamaged{};
-    Findings findings;
-    const auto saved = Decoder(findings).timer(value, "timer");
-    if (!saved || findings.first())
-        return SavedTimerDamaged{};
-    if (saved->timer_ref != file.timer.timer_ref)
-        return refused(Refusal::invalid_value, "timer.timer_ref");
+    // Damage of either section comes before a section that does not fit.
+    std::optional<ServerFileTimer> saved;
+    if (!timer.isEmpty() && !(saved = saved_timer(timer)))
+        return SavedSectionDamaged{};
+    if (!rules.isEmpty() && !sound_rules(rules, file.configuration_ref))
+        return SavedSectionDamaged{};
+    if (saved && saved->timer_ref != file.timer.timer_ref)
+        return SavedSectionsUnfit{"saved timer",
+                                  refused(Refusal::invalid_value, "timer.timer_ref")};
 
-    // A validated file holds the key exactly once.
+    // A validated file holds each key exactly once. Both are found in the original.
     const QByteArrayView bytes = file.file_document;
-    json::Source source{"timer"};
-    (void)json::parse(bytes, maximum_depth, source);
+    std::array<std::pair<json::Source, QByteArrayView>, 2> places{
+        {{{"timer"}, timer}, {{"rules"}, rules}}};
+    for (auto &[source, document] : places)
+        (void)json::parse(bytes, maximum_depth, source);
+    if (places[1].first.begin < places[0].first.begin)
+        std::swap(places[0], places[1]);
     QByteArray effective;
-    effective.append(bytes.first(source.begin)).append(timer).append(bytes.sliced(source.end));
-    return std::visit([](auto &&result) -> SavedTimerResolution { return std::move(result); },
-                      decode_server_file(effective));
+    qsizetype copied = 0;
+    for (const auto &[source, document] : places) {
+        if (document.isEmpty())
+            continue;
+        effective.append(bytes.sliced(copied, source.begin - copied)).append(document);
+        copied = source.end;
+    }
+    effective.append(bytes.sliced(copied));
+
+    auto result = decode_server_file(effective);
+    if (auto *resolved = std::get_if<ServerFileConfiguration>(&result))
+        return std::move(*resolved);
+    // Each section is sound and the timer has the file's name. So with saved rules only their
+    // targets or the size are left, and with a timer alone only the size.
+    const bool both = !timer.isEmpty() && !rules.isEmpty();
+    return SavedSectionsUnfit{both && effective.size() > maximum_file_bytes ? "saved sections"
+                              : rules.isEmpty()                             ? "saved timer"
+                                                                            : "saved rules",
+                              std::get<ServerFileUnresolved>(std::move(result))};
+}
+
+SavedTimerResolution apply_saved_timer(const ServerFileConfiguration &file, QByteArrayView timer) {
+    auto result = apply_saved_sections(file, timer, {});
+    if (auto *unfit = std::get_if<SavedSectionsUnfit>(&result))
+        return std::move(unfit->fault);
+    if (auto *effective = std::get_if<ServerFileConfiguration>(&result))
+        return std::move(*effective);
+    return SavedTimerDamaged{};
 }
 
 ServerFileResolution read_server_file(const QString &path) {

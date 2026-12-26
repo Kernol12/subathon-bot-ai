@@ -158,14 +158,16 @@ void Program::bind(bool fresh) {
         if (auto *failure = std::get_if<AccountSessionReadFailure>(&identity)) {
             if (!fresh && *failure == AccountSessionReadFailure::missing)
                 status = Status::installation_missing;
-        } else if (const auto saved = read_saved_timer(session, installation_)) {
-            // #1682: a damaged section keeps store_refused. A sound timer that does not fit the
-            // file is the file's fault.
-            auto applied = apply_saved_timer(*file_, saved->document);
-            if (auto *unfit = std::get_if<ServerFileUnresolved>(&applied)) {
+        } else if (const auto saved = read_saved_sections(session, installation_)) {
+            // #1682, #1774: a damaged section keeps store_refused. Sound sections that do not fit
+            // the file are the file's fault.
+            auto applied =
+                apply_saved_sections(*file_, saved->timer.document, saved->rules.document);
+            if (auto *unfit = std::get_if<SavedSectionsUnfit>(&applied)) {
                 status = Status::invalid_file;
-                startup_.file_error = unfit->refusal;
-                startup_.file_fault = "saved timer: " + server_file_fault(*unfit);
+                startup_.file_error = unfit->fault.refusal;
+                startup_.file_fault =
+                    std::string(unfit->section) + ": " + server_file_fault(unfit->fault);
             } else if (auto *file = std::get_if<ServerFileConfiguration>(&applied)) {
                 status = Status::ready;
                 effective.emplace(std::move(*file));
