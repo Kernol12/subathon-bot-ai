@@ -178,7 +178,7 @@ bool product_fits(const cpp_int &value, const cpp_int &factor, const cpp_int &ma
 }
 
 bool add_to_subtotal(Exact &subtotal, const Exact &value) {
-    // Form the 16384 one-bits without first constructing a 16385-bit integer.
+    // The subtotal ceiling is 2^16384 − 1.
     static const cpp_int high = cpp_int(1) << 16383;
     static const cpp_int maximum = high + cpp_int(high - 1);
 

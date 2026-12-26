@@ -79,7 +79,9 @@ struct DisplayRow {
     std::variant<std::monostate, RatePairProvenance, HistoricalEvidence, ManualDisplayRate>
         evidence;
     std::optional<RejectedHistory> rejected_history; // Retained even on manual success.
-    std::optional<DisplayGap> unresolved;            // Last failed offer, or no_rate if none.
+    // Last failed offer, or no_rate if none. A missing captured pair is no offer. An observation
+    // without quotes gives no_common_base.
+    std::optional<DisplayGap> unresolved;
 };
 
 enum class SubtotalAbsence { no_converted_rows, arithmetic_limit };

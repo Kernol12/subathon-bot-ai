@@ -107,8 +107,7 @@ QByteArray encode(const HistoryDayKey &key, const HistoryDayBatch &batch) {
            blob(requested) + listed(codes) + listed(omitted) + groups;
 }
 
-// Reads the layout only. Encoding the result again with the wanted key proves every rule, the
-// key and the canonical bytes, so nothing here has to be checked twice.
+// Check counts before reading elements. Re-encode to prove the key, content and canonical bytes.
 class Reader {
   public:
     explicit Reader(const QByteArray &bytes) : rest_(rate_sql::view(bytes)) {}
@@ -117,8 +116,8 @@ class Reader {
         (void)sized(reference_bytes);
         (void)sized(reference_bytes);
         (void)take(10);
-        HistoryDayBatch batch{codes(), codes(), {}};
-        for (auto left = count(); left > 0; --left) {
+        HistoryDayBatch batch{codes(1), codes(0), {}};
+        for (auto left = count(1, rate_sql::observation_count); left > 0; --left) {
             const auto date = QDate::fromString(QString::fromLatin1(blob(take(10))), Qt::ISODate);
             need(date.isValid());
             const std::chrono::days since_1970{QDate(1970, 1, 1).daysTo(date)};
@@ -139,20 +138,26 @@ class Reader {
         rest_.remove_prefix(size);
         return bytes;
     }
-    std::size_t count() {
+    std::size_t u32() {
         std::size_t value = 0;
         for (const unsigned char byte : take(4))
             value = value << 8 | byte;
         return value;
     }
+    std::size_t count(std::size_t least, std::size_t most) {
+        const auto value = u32();
+        need(value >= least);
+        need(value <= most, Refusal::limit);
+        return value;
+    }
     std::string_view sized(std::size_t maximum) {
-        const auto size = count();
+        const auto size = u32();
         need(size <= maximum);
         return take(size);
     }
-    std::vector<std::string> codes() {
+    std::vector<std::string> codes(std::size_t least) {
         std::vector<std::string> result;
-        for (auto left = count(); left > 0; --left)
+        for (auto left = count(least, 256); left > 0; --left)
             result.emplace_back(take(3));
         return result;
     }
@@ -172,6 +177,8 @@ auto checked(auto step) {
 }
 
 void require_store(const SqliteWorkSession &session, const HistoryDayKey &key) {
+    need(key.installation.size() <= 4096, Refusal::limit);
+    need(!key.installation.isEmpty());
     need((detail::CatalogWriterAccess::verified_v33(session) ||
           detail::CatalogWriterAccess::verified_v34(session) ||
           detail::CatalogWriterAccess::verified_v35(session)) &&
@@ -245,7 +252,7 @@ HistoryDayStoreResult store_history_day(const SqliteWorkSession &session, const 
                            "configuration,requested_day,batch) VALUES(?,?,?,?,?)",
                            values});
     if (session.execute({"SELECT changes()", {}}).front().front().toLongLong() != 1)
-        throw SqliteWorkFailure(WorkError::sql_failure);
+        detail::CatalogWriterAccess::refuse_closure(session);
     return HistoryDayStored::staged;
 } catch (Refusal refusal) {
     return refusal;

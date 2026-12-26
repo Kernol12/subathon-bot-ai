@@ -719,7 +719,7 @@ class Storage003HeadWritersTests final : public QObject {
         s3::check([this] {
             auto store = copy_of(*family_.u23);
             setup_sections_v35::upgrade(*store);
-            follows(store, true, "H1 from v31");
+            follows(store, true, "H1 from v34");
         });
     }
     void h1d25LiveCallerFollowsAtV25() {
@@ -850,7 +850,7 @@ class Storage003HeadWritersTests final : public QObject {
         s3::check([this] {
             auto store = copy_of(*refunds_.u23);
             setup_sections_v35::upgrade(*store);
-            accepts(store, true, "H2 from v31");
+            accepts(store, true, "H2 from v34");
         });
     }
     void h2d25LiveCallerFollowsAtV25() {
