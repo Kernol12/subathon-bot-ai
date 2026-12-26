@@ -844,9 +844,10 @@ RateOverrideEdit eur_usd(const char *rate, bool pinned) {
 }
 // Saved by the shipped preview and save.
 void save_manual(World &w, const RateOverrideEdit &edit,
-                 const RateSourceBasis &basis = r16::manual_basis) {
+                 const RateSourceBasis &basis = r16::manual_basis,
+                 const RateAuthorityFacts &authority = rate_fixture::authorized()) {
     w.in([&](const auto &s) {
-        rate_fixture::Authority source;
+        rate_fixture::Authority source(authority);
         const SqliteRateOverrideUnit unit(s);
         const auto trust = rate_fixture::literal_rate_trust();
         const auto preview = unit.preview(source, trust, edit, basis);
@@ -855,6 +856,28 @@ void save_manual(World &w, const RateOverrideEdit &edit,
                                      [] { return std::optional<std::int64_t>(0); });
         check(std::holds_alternative<RateReceiptSelection>(saved), "The manual save");
     });
+}
+// Pins EUR against one currency after the other at 1, each with a reason of this many bytes. The
+// references have three bytes, and the head is the last "B0n".
+void save_pins(World &w, std::initializer_list<std::size_t> reasons) {
+    const std::vector<std::string> quoted{"USD", "GBP", "JPY", "NOK", "PLN", "SEK"};
+    std::vector<std::string> pairs;
+    for (const auto &code : quoted)
+        pairs.push_back("0000000345555200000003" +
+                        QByteArray::fromStdString(code).toHex().toStdString());
+    std::ranges::sort(pairs);
+    auto authority = rate_fixture::authorized();
+    authority.graph.use.accounts.front().individual_entries = {rate_fixture::grant(pairs)};
+    std::string base = "E";
+    for (std::size_t i = 0; const auto size : reasons) {
+        const auto n = "0" + std::to_string(i + 1);
+        auto edit = r16::manual("K" + n, base, "B" + n, "V" + n, "M" + n, true);
+        edit.override_input.to_currency = quoted.at(i++);
+        edit.override_input.original_decimal = "1";
+        edit.override_input.reason.assign(size, 'r');
+        save_manual(w, edit, r16::manual_basis, authority);
+        base = "B" + n;
+    }
 }
 core::EffectiveRateSnapshot revision(World &w, std::optional<std::string> ref = {}) {
     std::optional<RateRevisionResult> found;
@@ -3669,6 +3692,64 @@ class RateRequestTests final : public QObject {
             w.asks(1);
             if (!index)
                 settled(w, "1/0/0", 1, "revision-1", "decision-1");
+        });
+    }
+    // R1791-1. The same reply again, on a revision near the limit of 24,576 parsed bytes. Six pins
+    // with their constraints take 6 x 21 bytes and the reasons 5 x 4,096 + 3,911, seven currencies
+    // 7 x 5. With both names and the time the successor has 24,552 + 10 + 3 + 8 = 24,573 bytes. The
+    // plan of the second settlement has 24,552 + 10 + 10 = 24,572. Named by the 36 bytes of the
+    // observation it would have 24,598.
+    void provesUnchanged() {
+        row([this] {
+            Newest w(fresh_);
+            save_pins(w, {4096, 4096, 4096, 4096, 4096, 3911});
+            (void)ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            w.at(on(1, 9));
+            same(w.press(), "accepted 2");
+            lose_next(w, subathon::server::testing::WorkControlFault::lose_next_commit_ack);
+            same(w.reply(1, usd()), "rejected unresolved");
+            w.writer.reset();
+            w.reopen(true);
+            const auto rates = rates_in(w.file);
+            const auto image = w.image();
+            check(rates.at(observations).size() == 2, "The second reply is stored");
+            same(say(w.service->resolve()), "accepted 2");
+            same(rates_in(w.file), rates);
+            check(w.image() == image, "Nothing is repaired or counted again");
+            settled(w, "2/0/0", 2, "revision-1", {});
+            w.asks(2);
+        });
+    }
+    // R1791-2. A writer that allows 65 statements in one turn. Each of the four pins costs five to
+    // verify. The settlement takes 34 + 5 x 4 = 54. The proof takes 37 + 5 x 4 = 57 if both
+    // revisions share one pass, and 34 + 2 x 5 x 4 = 74 with one pass each.
+    void provesInOnePass() {
+        row([this] {
+            Newest w(fresh_);
+            save_pins(w, {1, 1, 1, 1});
+            (void)ask_first(w);
+            const auto open = [&w] {
+                auto limits = profile;
+                limits.statements_per_batch = 65;
+                w.writer.emplace();
+                check(w.writer->open(w.file.path(), limits) == StorageError::none, "Open");
+            };
+            s3::shutdown_writer(*w.writer);
+            open();
+            lose_next(w, subathon::server::testing::WorkControlFault::lose_next_commit_ack);
+            same(w.reply(0, usd()), "rejected unresolved");
+            w.writer.reset();
+            w.file.restart();
+            open();
+            const auto rates = rates_in(w.file);
+            const auto image = w.image();
+            check(rates.at(heads).contains({"H", "revision-1"}), "The publication is stored");
+            same(say(w.service->resolve()), "accepted 1");
+            same(rates_in(w.file), rates);
+            check(w.image() == image, "Nothing is repaired or counted again");
+            settled(w, "1/0/0", 1, "revision-1", "decision-1");
+            w.asks(1);
         });
     }
     // The rates are written, then the state cannot be saved, and the answer to the rollback is
