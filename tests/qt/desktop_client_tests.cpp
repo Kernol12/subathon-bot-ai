@@ -2267,18 +2267,20 @@ class DesktopClientTests : public QObject {
              {"D6 milliseconds 60000 | Time +0:01:00 | Zeit +0:01:00",
               "D6 milliseconds -60000 | Time -0:01:00 | Zeit -0:01:00",
               "D6 milliseconds 0 | Time 0:00:00 | Zeit 0:00:00",
+              "D6 milliseconds -0 | Time 0:00:00 | Zeit 0:00:00",
               "D6 milliseconds 9223372036854775807 | Time +2562047788015:12:55.807 | "
               "Zeit +2562047788015:12:55,807",
               "D6 milliseconds 9223372036854775808 | Time 9223372036854775808 ms | "
               "Zeit 9223372036854775808 ms",
               "D7 micro_points 1000000 | Points +1 | Punkte +1",
               "D7 micro_points -1000000 | Points -1 | Punkte -1",
-              "D7 micro_points 0 | Points 0 | Punkte 0",
+              "D7 micro_points 0 | Points 0 | Punkte 0", "D7 micro_points -0 | Points 0 | Punkte 0",
               "D7 micro_points 9223372036854775807 | Points +9223372036854.775807 | "
               "Punkte +9223372036854,775807",
               "D7 micro_points 9223372036854775808 | Points 9223372036854775808 millionths of a "
               "point | Punkte 9223372036854775808 Millionstel eines Punkts",
               "D8 milliseconds -0.40 | Time -0.40 ms | Zeit -0.40 ms",
+              "D8 milliseconds -0e0 | Time -0e0 ms | Zeit -0e0 ms",
               "D8 micro_points 1.20e+03 | Points 1.20e+03 millionths of a point | "
               "Punkte 1.20e+03 Millionstel eines Punkts"})
             QTest::newRow(row) << QString(row);

@@ -1462,12 +1462,12 @@ TestCase {
     readonly property var rulesStops: timeStops.slice(0, 5).concat("menuRules", timeStops.slice(5, -2))
     readonly property var ruleWords: ({
         en: {title: "Rules", on: "On", off: "Off", none: "None", previous: "Previous rules", next: "Next rules",
-             priority: "Priority", group: "Group", excludes: "Excludes", actions: "Changes when selected",
+             priority: "Priority", group: "Group", excludes: "Excludes", actions: "What this rule changes",
              order: "Only one eligible rule per group can run. Higher priority wins, then list order.",
              minute: "Time: +0:01:00", both: "Time: -0.40 ms\nPoints: 1.20e+03 millionths of a point",
              empty: "No rules are in use.", future: "This app cannot display these rules."},
         de: {title: "Regeln", on: "Ein", off: "Aus", none: "Keine", previous: "Vorherige Regeln", next: "Weitere Regeln",
-             priority: "Priorität", group: "Gruppe", excludes: "Schließt aus", actions: "Änderungen bei Auswahl",
+             priority: "Priorität", group: "Gruppe", excludes: "Schließt aus", actions: "Was diese Regel ändert",
              order: "Je Gruppe kann nur eine zulässige Regel gelten. Die höhere Priorität entscheidet, dann die Reihenfolge.",
              minute: "Zeit: +0:01:00", both: "Zeit: -0.40 ms\nPunkte: 1.20e+03 Millionstel eines Punkts",
              empty: "Es sind keine Regeln eingerichtet.", future: "Diese App kann diese Regeln nicht anzeigen."}})
