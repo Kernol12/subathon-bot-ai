@@ -4,14 +4,15 @@ import QtQuick.Controls.Basic
 
 // The time settings: beside the choice of a group whether they are fixed, and that group. It only
 // shows what the model has of the server. Without that it says why, and there is no choice.
-// Below the limits stands the owner's draft of two of them, as long as there is one, and above
-// both groups what became of it.
+// Below each group stands the owner's draft of it, as long as there is one, and above both what
+// became of the draft.
 Row {
     id: panel
     objectName: "timePanel"
     // TimeSetupModel.
     required property var model
     readonly property var facts: model?.display ?? ({})
+    readonly property var entries: model?.entries ?? ({})
     readonly property bool known: facts.initial !== undefined
     readonly property bool editing: !!model?.editing
     readonly property bool compared: !!model?.compared
@@ -29,11 +30,14 @@ Row {
 
     // Wiping also drops what could be undone.
     onEditingChanged: {
-        initial.wipe()
-        maximum.wipe()
+        for (const entry of [initial, maximum, date, clock, period])
+            entry.wipe()
         if (editing) {
             initial.text = model.initial
             maximum.text = model.maximum
+            date.text = model.entries.date
+            clock.text = model.entries.time
+            period.text = model.entries.grace
         }
     }
     // As in the menu: hiding alone leaves `control` the focus and the keys.
@@ -47,9 +51,23 @@ Row {
         group = "timeLimits"
         model.enter()
     }
-    function arrange() {
-        for (const part of [choices, choiceCard, end, limits, zero, initial, maximum, draft, notice, actions, settings, card, panel])
-            part.forceLayout()
+    // From the inside out.
+    function arrange(part = panel) {
+        for (const child of part.children)
+            arrange(child)
+        part.forceLayout?.()
+    }
+    // Opens the draft and goes to its first input in the group.
+    function begin(button) {
+        // Lets go first, since a focus that is passed on comes later than the input's.
+        button.focus = false
+        model.edit()
+        if (!editing)
+            abandoned()
+        else if (group === "timeLimits")
+            initial.focusInput()
+        else
+            (entries.graceApplies ? grace : immediate).forceActiveFocus(Qt.TabFocusReason)
     }
 
     component Line: Label {
@@ -77,7 +95,53 @@ Row {
         readOnly: !panel.matching
         problem: panel.model?.errorField === name ? qsTrId(panel.model.errorId) : ""
         onEnabledChanged: panel.release(input)
-        onEdited: panel.model.change(initial.text, maximum.text)
+    }
+    // The hard end of the server or of the draft.
+    component HardEnd: Column {
+        id: end
+        required property var said
+        width: parent.width
+        spacing: 14
+        Fact { name: qsTrId("time.end"); value: end.said.date || end.said.time ? "" : qsTrId("time.none") }
+        Row {
+            id: pair
+            visible: !!end.said.date || !!end.said.time
+            width: parent.width
+            spacing: 12
+            Fact { width: (pair.width - pair.spacing) / 2; name: qsTrId("time.day"); value: end.said.date ?? "" }
+            Fact { width: (pair.width - pair.spacing) / 2; name: qsTrId("page.time"); value: end.said.time ?? "" }
+        }
+        Line { text: end.said.moment ?? "" }
+    }
+    // The settings at zero, likewise.
+    component AtZero: Column {
+        id: atZero
+        required property var said
+        width: parent.width
+        spacing: 14
+        Line { text: qsTrId(atZero.said.graceApplies ? "time.grace" : "time.immediate"); font.weight: Font.DemiBold }
+        Fact { name: qsTrId("timer.phase.grace"); value: atZero.said.grace ?? "" }
+        Fact { name: qsTrId("time.again"); value: qsTrId(atZero.said.shared ? "time.shared" : "time.fresh") }
+        Line { visible: !atZero.said.graceApplies; text: qsTrId("time.inactive") }
+    }
+    // One of two, side by side.
+    component Choice: OrbitButton {
+        id: choice
+        width: (parent.width - parent.spacing) / 2
+        compact: true
+        checkable: true
+        autoExclusive: true
+        Accessible.role: Accessible.RadioButton
+        onEnabledChanged: panel.release(choice)
+    }
+    component EditButton: OrbitButton {
+        id: opener
+        compact: true
+        primary: false
+        visible: !!panel.facts.editable && !panel.editing
+        enabled: !!panel.model?.canEdit
+        onEnabledChanged: panel.release(opener)
+        onClicked: panel.begin(opener)
     }
 
     OrbitCard {
@@ -137,7 +201,6 @@ Row {
                 }
             }
             Column {
-                id: limits
                 visible: panel.known && panel.group === "timeLimits"
                 width: parent.width
                 spacing: 14
@@ -145,64 +208,123 @@ Row {
                 Line { visible: panel.editing; text: qsTrId("time.current"); font.bold: true }
                 Fact { name: qsTrId("guided.initial"); value: panel.facts.initial ?? "" }
                 Fact { name: qsTrId("guided.maximum"); value: panel.facts.maximum || qsTrId("guided.unlimited") }
-                Fact { name: qsTrId("time.end"); value: panel.facts.date ? "" : qsTrId("time.none") }
-                Row {
-                    id: end
-                    visible: !!panel.facts.date
-                    width: parent.width
-                    spacing: 12
-                    Fact { width: (end.width - end.spacing) / 2; name: qsTrId("time.day"); value: panel.facts.date ?? "" }
-                    Fact { width: (end.width - end.spacing) / 2; name: qsTrId("page.time"); value: panel.facts.time ?? "" }
-                }
-                Line { text: panel.facts.moment ?? "" }
-                OrbitButton {
-                    id: edit
-                    objectName: "timeEdit"
-                    compact: true
-                    primary: false
-                    visible: !!panel.facts.editable && !panel.editing
-                    enabled: !!panel.model?.canEdit
-                    text: qsTrId("time.edit")
-                    onEnabledChanged: panel.release(edit)
-                    // Lets go first, since a focus that is passed on comes later than the input's.
-                    onClicked: {
-                        focus = false
-                        panel.model.edit()
-                        if (panel.editing)
-                            initial.focusInput()
-                        else
-                            panel.abandoned()
-                    }
-                }
+                HardEnd { said: panel.facts }
+                EditButton { objectName: "timeEdit"; text: qsTrId("time.edit") }
             }
             Column {
-                id: zero
                 visible: panel.known && panel.group === "timeZero"
                 width: parent.width
                 spacing: 14
                 Heading { text: qsTrId("time.zero") }
-                Line { text: qsTrId(panel.facts.graceApplies ? "time.grace" : "time.immediate"); font.weight: Font.DemiBold }
-                Fact { name: qsTrId("timer.phase.grace"); value: panel.facts.grace ?? "" }
-                Fact { name: qsTrId("time.again"); value: qsTrId(panel.facts.shared ? "time.shared" : "time.fresh") }
-                Line { visible: !panel.facts.graceApplies; text: qsTrId("time.inactive") }
+                Line { visible: panel.editing; text: qsTrId("time.current"); font.bold: true }
+                AtZero { said: panel.facts }
+                EditButton { objectName: "timeEditZero"; text: qsTrId("time.edit_zero") }
             }
-            // The entries. Once the settings are changed or fixed elsewhere only as plain text.
+            // The entries of the group, or of both while no settings are shown. Once the settings
+            // are changed or fixed elsewhere only as plain text.
+            Line { visible: panel.editing; text: qsTrId("time.draft"); font.bold: true }
             Column {
-                id: draft
                 visible: panel.editing && (!panel.known || panel.group === "timeLimits")
                 width: parent.width
                 spacing: 14
-                Line { text: qsTrId("time.draft"); font.bold: true }
-                Entry { id: initial; name: "timeInitial"; label: qsTrId("guided.initial") }
+                Entry {
+                    id: initial
+                    name: "timeInitial"
+                    label: qsTrId("guided.initial")
+                    onEdited: panel.model.change(text, maximum.text)
+                }
                 Entry {
                     id: maximum
                     name: "timeMaximum"
                     label: qsTrId("guided.maximum")
                     placeholderText: qsTrId("guided.unlimited")
+                    onEdited: panel.model.change(initial.text, text)
                 }
                 Line { visible: panel.matching; text: qsTrId("time.format"); font.pixelSize: 14 }
                 Fact { visible: panel.compared; name: qsTrId("guided.initial"); value: panel.model?.initial ?? "" }
                 Fact { visible: panel.compared; name: qsTrId("guided.maximum"); value: panel.model?.maximum || qsTrId("guided.unlimited") }
+
+                Line { visible: !panel.compared; text: qsTrId("time.end"); font.weight: Font.DemiBold }
+                Row {
+                    id: when
+                    visible: !panel.compared
+                    width: parent.width
+                    spacing: 12
+                    Entry {
+                        id: date
+                        width: (when.width - when.spacing) / 2
+                        name: "timeDate"
+                        label: qsTrId("time.day")
+                        placeholderText: qsTrId("time.none")
+                        onEdited: panel.model.changeEnd(text, clock.text)
+                    }
+                    Entry {
+                        id: clock
+                        width: (when.width - when.spacing) / 2
+                        name: "timeClock"
+                        label: qsTrId("page.time")
+                        placeholderText: qsTrId("time.none")
+                        onEdited: panel.model.changeEnd(date.text, text)
+                    }
+                }
+                Line { visible: !panel.compared && text.length > 0; text: panel.entries.moment ?? "" }
+                Line { visible: panel.matching; text: qsTrId("time.end_format"); font.pixelSize: 14 }
+                HardEnd { visible: panel.compared; said: panel.entries }
+            }
+            Column {
+                id: zeroInputs
+                visible: panel.matching && panel.group === "timeZero"
+                enabled: panel.matching
+                width: parent.width
+                spacing: 14
+                function change(graceApplies, shared) { panel.model.changeZero(graceApplies, period.text, shared) }
+                Row {
+                    width: parent.width
+                    spacing: 12
+                    Choice {
+                        id: immediate
+                        objectName: "timeImmediate"
+                        text: qsTrId("time.immediate")
+                        checked: !panel.entries.graceApplies
+                        onClicked: zeroInputs.change(false, panel.entries.shared)
+                    }
+                    Choice {
+                        id: grace
+                        objectName: "timeGrace"
+                        text: qsTrId("time.grace")
+                        checked: !!panel.entries.graceApplies
+                        onClicked: zeroInputs.change(true, panel.entries.shared)
+                    }
+                }
+                Entry {
+                    id: period
+                    name: "timePeriod"
+                    label: qsTrId("timer.phase.grace")
+                    onEdited: zeroInputs.change(panel.entries.graceApplies, panel.entries.shared)
+                }
+                Line { text: qsTrId("time.grace_format"); font.pixelSize: 14 }
+                Line { text: qsTrId("time.again"); font.pixelSize: 14; font.weight: Font.DemiBold }
+                Row {
+                    width: parent.width
+                    spacing: 12
+                    Choice {
+                        objectName: "timeFresh"
+                        text: qsTrId("time.fresh")
+                        checked: !panel.entries.shared
+                        onClicked: zeroInputs.change(panel.entries.graceApplies, false)
+                    }
+                    Choice {
+                        objectName: "timeShared"
+                        text: qsTrId("time.shared")
+                        checked: !!panel.entries.shared
+                        onClicked: zeroInputs.change(panel.entries.graceApplies, true)
+                    }
+                }
+                Line { visible: !panel.entries.graceApplies; text: qsTrId("time.inactive") }
+            }
+            AtZero {
+                visible: panel.editing && !panel.matching && (!panel.known || panel.group === "timeZero")
+                said: panel.entries
             }
             Flow {
                 id: actions
@@ -218,10 +340,11 @@ Row {
                     onEnabledChanged: panel.release(save)
                     onClicked: {
                         panel.model.save()
-                        if (!panel.model.errorField)
+                        const wrong = [initial, maximum, date, clock, period].find(entry => entry.name === panel.model.errorField)
+                        if (!wrong)
                             return
-                        panel.group = "timeLimits"
-                        ;[initial, maximum].find(entry => entry.name === panel.model.errorField).focusInput()
+                        panel.group = wrong === period ? "timeZero" : "timeLimits"
+                        wrong.focusInput()
                     }
                 }
                 OrbitButton {

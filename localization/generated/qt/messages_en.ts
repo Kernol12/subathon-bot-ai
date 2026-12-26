@@ -1938,10 +1938,20 @@
       <extracomment>Heading of the settings as last read, above the entries of the owner.</extracomment>
       <translation>On the server</translation>
     </message>
+    <message id="time.date">
+      <source>Enter a valid date from 1970 to 9999 and a local time, or clear both fields.</source>
+      <extracomment>Below the date or the time of the hard end that cannot be used.</extracomment>
+      <translation>Enter a valid date from 1970 to 9999 and a local time, or clear both fields.</translation>
+    </message>
     <message id="time.day">
       <source>Date</source>
       <extracomment>Name of the date of the hard end.</extracomment>
       <translation>Date</translation>
+    </message>
+    <message id="time.deadline">
+      <source>The hard end has been reached. Change it on the page Time before the first Start.</source>
+      <extracomment>Start blocker, in place of guided.deadline while the page Time is offered.</extracomment>
+      <translation>The hard end has been reached. Change it on the page Time before the first Start.</translation>
     </message>
     <message id="time.denied">
       <source>Access denied. Only the owner can view these settings.</source>
@@ -1965,8 +1975,13 @@
     </message>
     <message id="time.edit">
       <source>Edit time limits</source>
-      <extracomment>Button that opens the two inputs for the initial and the maximum time.</extracomment>
+      <extracomment>Button that opens the inputs in the group of the time limits.</extracomment>
       <translation>Edit time limits</translation>
+    </message>
+    <message id="time.edit_zero">
+      <source>Edit what happens at zero</source>
+      <extracomment>Button that opens the inputs in the group of the settings at zero.</extracomment>
+      <translation>Edit what happens at zero</translation>
     </message>
     <message id="time.encoding">
       <source>The server could not read the request.</source>
@@ -1977,6 +1992,11 @@
       <source>Hard end (local time)</source>
       <extracomment>Name of the time at which the subathon ends in any case, in the time zone of this computer.</extracomment>
       <translation>Hard end (local time)</translation>
+    </message>
+    <message id="time.end_format">
+      <source>Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm. Leave both blank for no hard end.</source>
+      <extracomment>Below the two inputs of the hard end.</extracomment>
+      <translation>Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm. Leave both blank for no hard end.</translation>
     </message>
     <message id="time.file">
       <source>The console steps explain how to edit the file for rules and targets.</source>
@@ -2002,6 +2022,16 @@
       <source>Grace period applies</source>
       <extracomment>At zero a grace period begins.</extracomment>
       <translation>Grace period applies</translation>
+    </message>
+    <message id="time.grace_error">
+      <source>Enter a valid grace period. Zero is allowed.</source>
+      <extracomment>Below the input of the grace period that holds no usable duration.</extracomment>
+      <translation>Enter a valid grace period. Zero is allowed.</translation>
+    </message>
+    <message id="time.grace_format">
+      <source>Enter H:MM, H:MM:SS or H:MM:SS.mmm.</source>
+      <extracomment>Below the input of the grace period.</extracomment>
+      <translation>Enter H:MM, H:MM:SS or H:MM:SS.mmm.</translation>
     </message>
     <message id="time.immediate">
       <source>Ends immediately</source>
@@ -2102,6 +2132,16 @@
       <source>At zero</source>
       <extracomment>Group of time settings: what happens when the timer reaches zero.</extracomment>
       <translation>At zero</translation>
+    </message>
+    <message id="time.zone_changed">
+      <source>Your edits still use the previous time zone. Discard them to use the new one.</source>
+      <extracomment>The time zone of this computer changed after the owner began to edit.</extracomment>
+      <translation>Your edits still use the previous time zone. Discard them to use the new one.</translation>
+    </message>
+    <message id="time.zone_error">
+      <source>Local time zone unavailable.</source>
+      <extracomment>A hard end cannot be entered, since this computer has no usable time zone.</extracomment>
+      <translation>Local time zone unavailable.</translation>
     </message>
     <message id="timer.action.pause">
       <source>Pause</source>

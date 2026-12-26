@@ -14,6 +14,8 @@ namespace subathon::desktop {
 using namespace std::chrono_literals;
 
 namespace {
+constexpr qint64 kDay = 86400000;
+
 // A canonical decimal string from 0 to the largest signed 64-bit number.
 std::optional<qint64> number(const QJsonValue &value) {
     const auto text = value.toString();
@@ -107,11 +109,71 @@ QString offsetText(int seconds) {
         text.chop(3);
     return (seconds < 0 ? "UTC-" : "UTC+") + text;
 }
+
+// A moment on the calendar of a zone, or nothing if that is not known.
+struct LocalTime {
+    QDate date;
+    QString clock, offset;
+};
+std::optional<LocalTime> localTime(qint64 utc, const QTimeZone &zone) {
+    const auto at = zone.offsetData(QDateTime::fromMSecsSinceEpoch(utc, QTimeZone::UTC));
+    if (!at.atUtc.isValid())
+        return std::nullopt;
+    // The offset goes to the time of day alone, since the whole count can be at its limit.
+    const qint64 ofDay = utc % kDay + at.offsetFromUtc * 1000LL + kDay;
+    return LocalTime{QDate(1970, 1, 1).addDays(utc / kDay + ofDay / kDay - 1),
+                     clockText(ofDay % kDay, 2), offsetText(at.offsetFromUtc)};
+}
+
+// "15 March 2027, 20:00 (UTC+1)", in German with a point after the day. Empty without a moment.
+QString inWords(const QJsonValue &utc, const QTimeZone &zone, const QLocale &locale) {
+    const auto ms = number(utc);
+    const auto at = ms ? localTime(*ms, zone) : std::nullopt;
+    if (!at)
+        return {};
+    return QString("%1%2 %3 %4, %5 (%6)")
+        .arg(QString::number(at->date.day()), locale.language() == QLocale::German ? "." : "",
+             locale.monthName(at->date.month()), QString::number(at->date.year()), at->clock,
+             at->offset);
+}
+
+// What the two inputs of the hard end stand for, or which of them is wrong and why.
+struct EndEntry {
+    QJsonValue utc;
+    const char *field = nullptr, *why = nullptr;
+};
+EndEntry endEntry(const QString &date, const QString &clock, const QTimeZone &zone) {
+    if (date.isEmpty() && clock.isEmpty())
+        return {QJsonValue()};
+    const auto wrong = [](const char *field, const char *why) {
+        return EndEntry{QJsonValue(QJsonValue::Undefined), field, why};
+    };
+    static const QRegularExpression form(
+        QRegularExpression::anchoredPattern("([0-9]{4})-([0-9]{2})-([0-9]{2})"));
+    const auto match = form.match(date);
+    const QDate day(match.captured(1).toInt(), match.captured(2).toInt(),
+                    match.captured(3).toInt());
+    if (!day.isValid() || day.year() < 1970)
+        return wrong("timeDate", "time.date");
+    // A duration of less than a day with two digits for the hours.
+    const auto ofDay = clock.indexOf(u':') == 2 ? duration(clock) : std::nullopt;
+    if (!ofDay || *ofDay >= kDay)
+        return wrong("timeClock", "time.date");
+    // With the offset from before a clock change a time that comes twice is the first one, and one
+    // that is skipped moves forward by the gap.
+    const QDateTime at(day, QTime::fromMSecsSinceStartOfDay(int(*ofDay)), zone,
+                       QDateTime::TransitionResolution::RelativeToBefore);
+    if (!at.isValid() || !localTime(at.toMSecsSinceEpoch(), zone))
+        return wrong("timeClock", "time.zone_error");
+    if (at.toMSecsSinceEpoch() < 0)
+        return wrong("timeClock", "time.date");
+    return {QString::number(at.toMSecsSinceEpoch())};
+}
 } // namespace
 
 TimeSetupModel::TimeSetupModel(Clock &wake, std::function<Time()> now,
                                std::function<QTimeZone()> zone)
-    : wake_(wake), now_(std::move(now)), zone_(std::move(zone)) {}
+    : wake_(wake), now_(std::move(now)), askZone_(std::move(zone)) {}
 
 TimeSetupModel::~TimeSetupModel() { cancel(); }
 
@@ -143,7 +205,10 @@ void TimeSetupModel::forget(const QString &status) {
 void TimeSetupModel::clearDraft() {
     base_ = {};
     unsure_.clear();
-    for (auto *text : {&initial_, &maximum_, &moved_, &refusal_, &errorField_, &errorId_, &saved_})
+    draftZone_ = {};
+    endEdited_ = graceApplies_ = shared_ = false;
+    for (auto *text : {&initial_, &maximum_, &date_, &clock_, &period_, &moved_, &refusal_,
+                       &errorField_, &errorId_, &saved_})
         text->clear();
 }
 
@@ -340,9 +405,17 @@ QString TimeSetupModel::decode(const HttpReply &reply) {
         {"initial", clockText(*initial)},   {"maximum", maximum ? clockText(*maximum) : QString()},
         {"graceApplies", mode == u"grace"}, {"grace", clockText(*grace)},
         {"shared", reuse == u"shared"},     {"editable", body["editable"].toBool()}};
-    if (end && !addEnd(facts, *end))
-        return "time.unavailable";
+    const auto zone = askZone_();
+    if (end) {
+        const auto at = localTime(*end, zone);
+        if (!at)
+            return "time.unavailable";
+        facts["date"] = padded(at->date.year(), 4) + "-" + padded(at->date.month(), 2) + "-" +
+                        padded(at->date.day(), 2);
+        facts["time"] = at->clock;
+    }
     facts_ = facts;
+    zone_ = zone;
     wire_ = body;
     if (saved_ != body["revision"].toString())
         saved_.clear();
@@ -357,52 +430,53 @@ QString TimeSetupModel::decode(const HttpReply &reply) {
     return {};
 }
 
-// The hard end on the calendar of the zone, or false if that is not known.
-bool TimeSetupModel::addEnd(QVariantMap &facts, qint64 utc) {
-    const auto at = zone_().offsetData(QDateTime::fromMSecsSinceEpoch(utc, QTimeZone::UTC));
-    if (!at.atUtc.isValid())
-        return false;
-    // The offset goes to the time of day alone, since the whole count can be at its limit.
-    constexpr qint64 day = 86400000;
-    const qint64 ofDay = utc % day + at.offsetFromUtc * 1000LL + day;
-    end_ = QDate(1970, 1, 1).addDays(utc / day + ofDay / day - 1);
-    facts["date"] =
-        padded(end_.year(), 4) + "-" + padded(end_.month(), 2) + "-" + padded(end_.day(), 2);
-    facts["time"] = clockText(ofDay % day, 2);
-    facts["offset"] = offsetText(at.offsetFromUtc);
-    return true;
-}
-
 QString TimeSetupModel::statusId() const {
     return !facts_.isEmpty() && now_() >= expires_ ? QStringLiteral("time.unavailable") : status_;
 }
 
 QVariantMap TimeSetupModel::display() const {
     auto facts = now_() < expires_ ? facts_ : QVariantMap();
-    // "15 March 2027, 20:00 (UTC+1)", in German with a point after the day.
     if (facts.contains("date"))
-        facts["moment"] =
-            QString("%1%2 %3 %4, %5 (%6)")
-                .arg(QString::number(end_.day()), locale_.language() == QLocale::German ? "." : "",
-                     locale_.monthName(end_.month()), QString::number(end_.year()),
-                     facts["time"].toString(), facts["offset"].toString());
+        facts["moment"] = inWords(wire_["hard_end_utc_ms"], zone_, locale_);
     return facts;
+}
+
+QVariantMap TimeSetupModel::entries() const {
+    if (!editing())
+        return {};
+    return {{"date", date_},
+            {"time", clock_},
+            {"moment", inWords(candidate()["hard_end_utc_ms"], draftZone_, locale_)},
+            {"graceApplies", graceApplies_},
+            {"grace", period_},
+            {"shared", shared_}};
+}
+
+// Whatever was not edited stays exactly as it was read.
+QJsonObject TimeSetupModel::candidate() const {
+    auto body = base_;
+    body.insert("initial_main_ms", member(initial_, base_["initial_main_ms"]));
+    body.insert("maximum_main_ms", maximumMember(maximum_, base_["maximum_main_ms"]));
+    if (endEdited_)
+        body.insert("hard_end_utc_ms", endEntry(date_, clock_, draftZone_).utc);
+    body.insert("end_mode", graceApplies_ ? "grace" : "immediate");
+    body.insert("grace_duration_ms", member(period_, base_["grace_duration_ms"]));
+    body.insert("grace_reuse", shared_ ? "shared" : "fresh");
+    return body;
 }
 
 bool TimeSetupModel::canEdit() const {
     return !editing() && present() && wire_["editable"].toBool();
 }
 
-bool TimeSetupModel::canSave() const {
-    return matching() &&
-           (member(initial_, base_["initial_main_ms"]) != base_["initial_main_ms"] ||
-            maximumMember(maximum_, base_["maximum_main_ms"]) != base_["maximum_main_ms"]);
-}
+bool TimeSetupModel::canSave() const { return matching() && candidate() != base_; }
 
 // A lock is said in place of the settings' status, see display().
 QStringList TimeSetupModel::messageIds() const {
     QStringList ids{unsure_.isEmpty() ? "" : "time.unsure", refusal_,
-                    moved_ == u"time.changed" ? moved_ : "", saved_.isEmpty() ? "" : "time.saved"};
+                    moved_ == u"time.changed" ? moved_ : "",
+                    editing() && zone_ != draftZone_ ? "time.zone_changed" : "",
+                    saved_.isEmpty() ? "" : "time.saved"};
     ids.removeAll("");
     return ids;
 }
@@ -414,15 +488,45 @@ void TimeSetupModel::edit() {
     base_ = wire_;
     initial_ = facts_["initial"].toString();
     maximum_ = facts_["maximum"].toString();
+    draftZone_ = zone_;
+    date_ = facts_["date"].toString();
+    clock_ = facts_["time"].toString();
+    graceApplies_ = facts_["graceApplies"].toBool();
+    period_ = facts_["grace"].toString();
+    shared_ = facts_["shared"].toBool();
     emit changed();
 }
 
 // Also taken while no settings are shown, so that nothing typed is lost before the inputs lock.
 void TimeSetupModel::change(const QString &initial, const QString &maximum) {
-    if (!editing() || saving() || compared() || (initial == initial_ && maximum == maximum_))
+    if (!changeable() || (initial == initial_ && maximum == maximum_))
         return;
     initial_ = initial;
     maximum_ = maximum;
+    corrected();
+}
+
+// The same two texts typed anew are an entry too. They mean the first of two equal hours, whichever
+// the server's value stands in.
+void TimeSetupModel::changeEnd(const QString &date, const QString &clock) {
+    if (!changeable() || (endEdited_ && date == date_ && clock == clock_))
+        return;
+    endEdited_ = true;
+    date_ = date;
+    clock_ = clock;
+    corrected();
+}
+
+void TimeSetupModel::changeZero(bool graceApplies, const QString &period, bool shared) {
+    if (!changeable() || (graceApplies == graceApplies_ && period == period_ && shared == shared_))
+        return;
+    graceApplies_ = graceApplies;
+    period_ = period;
+    shared_ = shared;
+    corrected();
+}
+
+void TimeSetupModel::corrected() {
     for (auto *text : {&refusal_, &errorField_, &errorId_})
         text->clear();
     emit changed();
@@ -438,9 +542,8 @@ void TimeSetupModel::discard() {
 void TimeSetupModel::save() {
     if (!canSave())
         return;
-    const auto initial = member(initial_, base_["initial_main_ms"]);
-    const auto maximum = maximumMember(maximum_, base_["maximum_main_ms"]);
-    const auto least = number(initial), most = number(maximum);
+    auto body = candidate();
+    const auto least = number(body["initial_main_ms"]), most = number(body["maximum_main_ms"]);
     const auto refuse = [this](const char *field, const char *why) {
         errorField_ = field;
         errorId_ = why;
@@ -448,17 +551,19 @@ void TimeSetupModel::save() {
     };
     if (!least || *least == 0)
         return refuse("timeInitial", "time.duration");
-    if (!most && !maximum.isNull())
+    if (!body.contains("maximum_main_ms"))
         return refuse("timeMaximum", "time.duration");
     if (most && *most < *least)
         return refuse("timeMaximum", "time.minimum");
+    if (!body.contains("hard_end_utc_ms")) {
+        const auto end = endEntry(date_, clock_, draftZone_);
+        return refuse(end.field, end.why);
+    }
+    if (!body.contains("grace_duration_ms"))
+        return refuse("timePeriod", "time.grace_error");
 
-    // All that was not edited goes back exactly as it was read.
-    auto body = base_;
     body.remove("editable");
     body["expected_revision"] = body.take("revision");
-    body["initial_main_ms"] = initial;
-    body["maximum_main_ms"] = maximum;
     // The same save after an unconfirmed one is sent as it was, with its ID.
     auto last = QJsonDocument::fromJson(unsure_).object();
     last.remove("operation_id");

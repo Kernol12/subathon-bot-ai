@@ -3865,6 +3865,16 @@
       }
     },
     {
+      "id": "time.date",
+      "description": "Below the date or the time of the hard end that cannot be used.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a valid date from 1970 to 9999 and a local time, or clear both fields."},
+        "de": {"text": "Geben Sie ein gültiges Datum von 1970 bis 9999 und die Ortszeit ein oder leeren Sie beide Felder."}
+      }
+    },
+    {
       "id": "time.day",
       "description": "Name of the date of the hard end.",
       "parameters": {},
@@ -3872,6 +3882,16 @@
       "translations": {
         "en": {"text": "Date"},
         "de": {"text": "Datum"}
+      }
+    },
+    {
+      "id": "time.deadline",
+      "description": "Start blocker, in place of guided.deadline while the page Time is offered.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The hard end has been reached. Change it on the page Time before the first Start."},
+        "de": {"text": "Das feste Ende ist erreicht. Ändern Sie es vor dem ersten Start auf der Seite „Zeit“."}
       }
     },
     {
@@ -3916,12 +3936,22 @@
     },
     {
       "id": "time.edit",
-      "description": "Button that opens the two inputs for the initial and the maximum time.",
+      "description": "Button that opens the inputs in the group of the time limits.",
       "parameters": {},
       "plural": null,
       "translations": {
         "en": {"text": "Edit time limits"},
         "de": {"text": "Zeitgrenzen bearbeiten"}
+      }
+    },
+    {
+      "id": "time.edit_zero",
+      "description": "Button that opens the inputs in the group of the settings at zero.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Edit what happens at zero"},
+        "de": {"text": "Verhalten bei null bearbeiten"}
       }
     },
     {
@@ -3942,6 +3972,16 @@
       "translations": {
         "en": {"text": "Hard end (local time)"},
         "de": {"text": "Festes Ende (Ortszeit)"}
+      }
+    },
+    {
+      "id": "time.end_format",
+      "description": "Below the two inputs of the hard end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm. Leave both blank for no hard end."},
+        "de": {"text": "JJJJ-MM-TT und HH:MM eingeben, wahlweise mit :SS oder :SS.mmm. Für kein festes Ende beide Felder leer lassen."}
       }
     },
     {
@@ -3992,6 +4032,26 @@
       "translations": {
         "en": {"text": "Grace period applies"},
         "de": {"text": "Nachfrist gilt"}
+      }
+    },
+    {
+      "id": "time.grace_error",
+      "description": "Below the input of the grace period that holds no usable duration.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a valid grace period. Zero is allowed."},
+        "de": {"text": "Geben Sie eine gültige Nachfrist ein. Null ist erlaubt."}
+      }
+    },
+    {
+      "id": "time.grace_format",
+      "description": "Below the input of the grace period.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter H:MM, H:MM:SS or H:MM:SS.mmm."},
+        "de": {"text": "H:MM, H:MM:SS oder H:MM:SS.mmm eingeben."}
       }
     },
     {
@@ -4192,6 +4252,26 @@
       "translations": {
         "en": {"text": "At zero"},
         "de": {"text": "Bei null"}
+      }
+    },
+    {
+      "id": "time.zone_changed",
+      "description": "The time zone of this computer changed after the owner began to edit.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Your edits still use the previous time zone. Discard them to use the new one."},
+        "de": {"text": "Ihre Eingaben verwenden noch die bisherige Zeitzone. Verwerfen Sie sie, um die neue zu verwenden."}
+      }
+    },
+    {
+      "id": "time.zone_error",
+      "description": "A hard end cannot be entered, since this computer has no usable time zone.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Local time zone unavailable."},
+        "de": {"text": "Lokale Zeitzone nicht verfügbar."}
       }
     },
     {
