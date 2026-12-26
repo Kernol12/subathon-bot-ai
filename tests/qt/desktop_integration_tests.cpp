@@ -181,6 +181,27 @@ HttpReply sample(const QJsonArray &rows) {
     return test::reply(200, QJsonDocument(QJsonObject{{"providers", rows}}).toJson());
 }
 
+// #1801: an example whose provider at `at` has these members instead.
+HttpReply changed(const QJsonObject &members, int at = 1, bool known = true) {
+    auto pair = QJsonDocument::fromJson(test::providers(known).body)["providers"].toArray();
+    auto row = pair[at].toObject();
+    for (const auto &key : members.keys())
+        row[key] = members[key];
+    pair[at] = row;
+    return sample(pair);
+}
+const QJsonObject refused{{"linked", true}, {"health", "disconnected"}, {"refusal", "internal"}};
+
+// The rows that name a refusal: position and text ID.
+QStringList refusals(const ProviderStatusModel &model) {
+    QStringList found;
+    const auto rows = model.rows();
+    for (qsizetype i = 0; i < rows.size(); ++i)
+        if (const auto id = rows[i].toMap().value("refusalId"); id.isValid())
+            found << QString::number(i) + ' ' + id.toString();
+    return found;
+}
+
 class DesktopIntegrationTests : public QObject {
     Q_OBJECT
 
@@ -351,6 +372,78 @@ class DesktopIntegrationTests : public QObject {
         QVERIFY(rig.next(test::reply(200, body)));
         QVERIFY(rig.model.rows().isEmpty() && rig.model.showSteps());
         QCOMPARE(rig.model.statusId(), "provider.protocol");
+    }
+
+    // #1801 M1: the reason stands on the row of the connection, and the other rows stay.
+    void M1_refusal() {
+        test::ProviderRig rig;
+        rig.signIn();
+        QVERIFY(rig.peer.deliver(changed(refused)));
+        QCOMPARE(refusals(rig.model), QStringList{"22 provider.refusal.internal"});
+        QCOMPARE(rig.values().mid(21, 2),
+                 QStringList({"provider.yes", "connection.status.disconnected"}));
+        QVERIFY(rig.values().size() == 35 && rig.model.showSteps());
+        QVERIFY(rig.next(changed({{"linked", QJsonValue::Null}, {"health", "disconnected"}})));
+        QCOMPARE(refusals(rig.model), QStringList{});
+        QCOMPARE(rig.values().mid(21, 2),
+                 QStringList({"provider.unknown", "connection.status.disconnected"}));
+        QVERIFY(rig.values().size() == 35 && rig.model.showSteps());
+    }
+
+    void M2_invalidRefusal_data() {
+        QTest::addColumn<QByteArray>("body");
+        const auto change = [](const char *name, const char *key, QJsonValue value) {
+            auto members = refused;
+            members[key] = value;
+            QTest::newRow(name) << changed(members).body;
+        };
+        for (auto word : {"future", "Internal", ""})
+            change(qPrintable(QString("word-%1").arg(word)), "refusal", word);
+        change("null", "refusal", QJsonValue::Null);
+        change("number", "refusal", 1);
+        change("boolean", "refusal", false);
+        change("array", "refusal", QJsonArray{});
+        change("object", "refusal", QJsonObject{});
+        change("not-configured", "configured", false);
+        change("link-unknown", "linked", QJsonValue::Null);
+        change("not-linked", "linked", false);
+        for (auto health : {"unknown", "setup_required", "connecting", "connected"})
+            change(health, "health", health);
+        change("extra", "private", "internal");
+        QTest::newRow("twitch") << changed(refused, 0).body;
+        // Valid without the reason: no stored token, and no entry in the server file.
+        const QJsonObject alone{{"refusal", "internal"}};
+        QTest::newRow("no-token") << changed(alone).body;
+        QTest::newRow("no-entry") << changed(alone, 1, false).body;
+        const QByteArray member = R"("refusal": "internal")", list = R"("providers")";
+        QTest::newRow("root") << changed(refused).body.replace(list, member + "," + list);
+        QTest::newRow("twice") << changed(refused).body.replace(member, member + "," + member);
+    }
+    void M2_invalidRefusal() { F_invalidProvider(); }
+
+    // M3: the reason goes with the facts it came with.
+    void M3_refusalEnds() {
+        using namespace std::chrono_literals;
+        for (auto [status, id] : {std::pair{0, "provider.unavailable"},
+                                  {403, "provider.denied"},
+                                  {401, ""},
+                                  {503, "provider.unavailable"}}) {
+            test::ProviderRig rig;
+            rig.signIn();
+            QVERIFY(rig.peer.deliver(changed(refused)));
+            if (!status) {
+                rig.poll.advance(1s);
+                rig.poll.advance(2s);
+            }
+            QCOMPARE(refusals(rig.model), QStringList{"22 provider.refusal.internal"});
+            if (!status)
+                rig.poll.advance(1ms);
+            else
+                QVERIFY(rig.next(status == 503 ? test::unavailable() : test::reply(status, {})));
+            QVERIFY(rig.model.rows().isEmpty());
+            QCOMPARE(rig.model.statusId(), id);
+            QCOMPARE(rig.login.state() == LoginModel::State::SignedOut, status == 401);
+        }
     }
 
     void G_providerAccess() {

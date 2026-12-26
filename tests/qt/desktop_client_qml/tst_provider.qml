@@ -123,7 +123,7 @@ TestCase {
         const expected = ["sudo cat /etc/subathon/server/server.json", "sudo systemctl stop subathon.target",
             "systemctl is-active subathon-edge.service subathon-server.service", "sudoedit /etc/subathon/server/server.json",
             '"twitch": { "installation_callback_url": "https://YOUR-SERVER/twitch-return" }',
-            '"streamelements": { "channel_id": "YOUR-CHANNEL-ID", "settlement_policy": "accept_provider_settlement" }',
+            '"streamelements": { "channel_id": "YOUR-ACCOUNT-ID", "settlement_policy": "accept_provider_settlement" }',
             "sudo systemctl start subathon.target", "sudo journalctl -u subathon-server.service -n 20 --no-pager",
             "sudo -u subathon-server /bin/bash", "id -un", "export LD_LIBRARY_PATH=/opt/subathon/lib:/opt/subathon/qt",
             "export QT_PLUGIN_PATH=/opt/subathon/plugins",

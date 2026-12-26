@@ -1300,6 +1300,59 @@ class DesktopClientTests : public QObject {
         QCOMPARE(QLocale().name(), before.name());
     }
 
+    // #1801: the whole texts about the Account ID (C1) and about a refused connection (C3).
+    void accountTexts_data() {
+        QTest::addColumn<QString>("en");
+        QTest::addColumn<QString>("de");
+        QTest::newRow("configuration.changed_after_start")
+            << R"(The server file changed after the first Start, so the application is unavailable. The StreamElements Account ID and the Twitch callback URL must both be entered in the server file before the first Start.)"
+            << R"(Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Konto-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein.)";
+        QTest::newRow("elements.channel")
+            << R"(The server has no StreamElements Account ID yet. Enter it in the server file first.)"
+            << R"(Auf dem Server fehlt die StreamElements-Konto-ID. Tragen Sie sie zuerst in die Serverdatei ein.)";
+        QTest::newRow("provider.guide.elements1.expected")
+            << R"(The Account ID (channel_id) that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.)"
+            << R"(Die Konto-ID (channel_id) aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen.)";
+        QTest::newRow("provider.guide.shared6.instruction")
+            << R"(6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your Account ID.)"
+            << R"(6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Konto-ID.)";
+        QTest::newRow("provider.guide.shared6.expected")
+            << R"(The entry holds your exact StreamElements Account ID. Keep the settlement_policy that is already in your file.)"
+            << R"(Der Eintrag enthält Ihre genaue StreamElements-Konto-ID. Behalten Sie den bisherigen Wert von settlement_policy bei.)";
+        QTest::newRow("provider.guide.shared6.help")
+            << R"(The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file.)"
+            << R"(Die Konto-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Konto-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei.)";
+        QTest::newRow("provider.refusal.unauthorized")
+            << R"(StreamElements denied access. Check that the JWT belongs to the account whose Account ID is in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
+            << R"(StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT zu dem Konto gehört, dessen Konto-ID in der Serverdatei steht. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
+        QTest::newRow("provider.refusal.bad_request")
+            << R"(StreamElements rejected the request as invalid. Check the Account ID in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
+            << R"(StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie die Konto-ID in der Serverdatei. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
+        QTest::newRow("provider.refusal.message_type")
+            << R"(StreamElements rejected the message type. Check for a server update. The server does not try again by itself.)"
+            << R"(StreamElements hat den Nachrichtentyp abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut.)";
+        QTest::newRow("provider.refusal.internal")
+            << R"(StreamElements refused the connection and reported an internal error. The server tries again by itself.)"
+            << R"(StreamElements hat die Verbindung abgelehnt und meldet einen internen Fehler. Der Server versucht es von selbst erneut.)";
+        QTest::newRow("provider.refusal.deadline")
+            << R"(StreamElements refused the connection because authorization timed out. Check the server’s internet connection. The server tries again by itself.)"
+            << R"(StreamElements hat die Verbindung abgelehnt. Die Frist für die Autorisierung ist abgelaufen. Prüfen Sie die Internetverbindung des Servers. Der Server versucht es von selbst erneut.)";
+        QTest::newRow("provider.refusal.rate_limit")
+            << R"(StreamElements refused the connection and reported too many requests. Check whether several servers are trying to connect. The server tries again by itself.)"
+            << R"(StreamElements hat die Verbindung abgelehnt und meldet zu viele Anfragen. Prüfen Sie, ob mehrere Server versuchen, sich zu verbinden. Der Server versucht es von selbst erneut.)";
+        QTest::newRow("provider.refusal.other")
+            << R"(StreamElements refused the connection. The reason is unclear. Check the Account ID and JWT. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
+            << R"(StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie die Konto-ID und das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
+    }
+    void accountTexts() {
+        QFETCH(QString, en);
+        QFETCH(QString, de);
+        LanguageModel model("en_US", std::nullopt);
+        QCOMPARE(qtTrId(QTest::currentDataTag()), en);
+        QVERIFY(model.setLanguage("de"));
+        QCOMPARE(qtTrId(QTest::currentDataTag()), de);
+    }
+
     void languageRefusesUnsupported() {
         LanguageModel model("en_US", std::nullopt);
         QCOMPARE(model.language(), QStringLiteral("en"));

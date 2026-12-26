@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1653: the card for the StreamElements token in the shipped window. Rows E01-E08 are the examples
-// table of the pull request. Every server answer is scripted and every token made up.
+// table of the pull request, E09-E10 those of #1801, why StreamElements refused. Every server answer is scripted and every token made up.
 import QtQuick
 import QtTest
 import Subathon.Desktop
@@ -12,12 +12,14 @@ TestCase {
     property var win
     // What the next reads answer: a state, a status or nothing.
     property string now: ""
+    // What the next reads of the services answer, as serviceReply reads it; null: the known example.
+    property var services: null
     readonly property string token: "x".repeat(64)
     readonly property var served: ["api.login.v1", "api.provider-status.v1", "api.streamelements-setup.v1"]
     // English and German.
     readonly property var words: ({
-        channel: ["The server has no StreamElements channel yet. Enter the channel ID in the server file first.",
-                  "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein."],
+        channel: ["The server has no StreamElements Account ID yet. Enter it in the server file first.",
+                  "Auf dem Server fehlt die StreamElements-Konto-ID. Tragen Sie sie zuerst in die Serverdatei ein."],
         403: ["Only the signed-in owner can see and change this.", "Nur der angemeldete Inhaber kann das sehen und ändern."],
         503: ["The StreamElements state is temporarily unavailable.", "Der StreamElements-Stand ist vorübergehend nicht verfügbar."],
         404: ["The server sent an invalid StreamElements state.", "Der Server hat einen ungültigen StreamElements-Stand gesendet."],
@@ -59,6 +61,7 @@ TestCase {
 
     function cleanup() {
         win = null
+        services = null
         orbit.close()
     }
     function enter(state, capabilities = served) {
@@ -77,7 +80,7 @@ TestCase {
     function settle() {
         wait(0)
         if (orbit.providersPending())
-            orbit.answerProviders(true)
+            verify(services ? orbit.serviceReply(...services) : orbit.answerProviders(true))
         if (now && orbit.elementsPending())
             verify(orbit.elementsRead(now))
         verify(waitForPolish(win))
@@ -325,5 +328,64 @@ TestCase {
     function test_E08_noButton(row) {
         enter(row.state)
         verify(says(en[row.tag]) && hidden("elementsEnter", "elementsToken", "elementsSave"))
+    }
+
+    // Delivers one read of the services with this answer.
+    function served1801(...answer) {
+        services = answer
+        tryVerify(() => orbit.providersPending())
+        settle()
+        verify(!orbit.providersPending(), "delivered")
+    }
+    // The texts on the page that speak of a refusal.
+    function refusals() { return texts(win.contentItem).filter(text => /^StreamElements (denied|refused|hat )/.test(text)) }
+
+    // E09. The longest reason: whole, legible and read out as it stands.
+    function test_E09_refusal_data() { return test_E01_look_data() }
+    function test_E09_refusal(row) {
+        const [start, length] = row.tag.startsWith("de") ? ["StreamElements hat den Zugriff verweigert.", 249]
+                                                         : ["StreamElements denied access.", 208]
+        services = ["connected", "disconnected", "unauthorized"]
+        enter("stored 7")
+        choose(row.tag.slice(0, 2), row.tag.endsWith("dark"))
+        const label = shown("elementsRefusal")
+        win.reveal(label)
+        settle()
+        compare([label.text.startsWith(start), label.text.length, refusals()], [true, length, [label.text]])
+        compare([orbit.nameOf(label), label.lineCount > 1, orbit.look(label)], [label.text, true, ""])
+    }
+
+    // E10. A repeated read touches nothing, also while the owner types; every other one replaces or
+    // clears the reason.
+    function test_E10_polls() {
+        const refused = word => served1801("connected", "disconnected", word)
+        const gone = () => { compare([hidden("elementsRefusal"), refusals()], [true, []]) }
+        services = ["connected", "disconnected", "unauthorized"]
+        enter("stored 7")
+        type()
+        const label = shown("elementsRefusal"), first = label.text
+        verify(first.startsWith("StreamElements denied access."))
+        let changes = 0
+        for (const signal of [label.textChanged, label.visibleChanged, label.Accessible.nameChanged])
+            signal.connect(() => ++changes)
+        for (let i = 0; i < 2; ++i) {
+            refused("unauthorized")
+            compare([shown("elementsRefusal") === label, label.text, changes, refusals(), focused()],
+                    [true, first, 0, [first], "elementsToken"])
+        }
+        refused("other")
+        verify(label.text.startsWith("StreamElements refused the connection. The reason is unclear."))
+        compare([label.text.length, orbit.nameOf(label), refusals()], [188, label.text, [label.text]])
+        served1801("connected", "connecting")
+        gone()
+        refused("unauthorized")
+        compare(refusals(), [first])
+        served1801("connected", "connected")
+        gone()
+        refused("unauthorized")
+        compare(refusals(), [first])
+        refused("future")
+        gone()
+        verify(texts(win.contentItem).includes("The server sent an invalid provider status."))
     }
 }
