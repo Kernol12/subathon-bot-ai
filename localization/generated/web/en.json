@@ -2606,6 +2606,13 @@
         "text": "At least one"
       }
     },
+    "rules.applied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Applied"
+      }
+    },
     "rules.arrival_utc_ms": {
       "parameters": {},
       "plural": null,
@@ -2632,6 +2639,13 @@
       "plural": null,
       "forms": {
         "text": "at most"
+      }
+    },
+    "rules.changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Settings changed. Try again."
       }
     },
     "rules.chat_broadcaster": {
@@ -2697,6 +2711,20 @@
         "text": "Required for every event"
       }
     },
+    "rules.condition_no_match": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Condition not met"
+      }
+    },
+    "rules.condition_unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Missing information"
+      }
+    },
     "rules.confirmation_required": {
       "parameters": {},
       "plural": null,
@@ -2746,11 +2774,25 @@
         "text": "And at least one of these events"
       }
     },
+    "rules.excluded": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Excluded by"
+      }
+    },
     "rules.excludes": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Excludes"
+      }
+    },
+    "rules.exclusive_group": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Group won by"
       }
     },
     "rules.gift_bundle": {
@@ -2907,6 +2949,13 @@
         "text": "Next rules"
       }
     },
+    "rules.no_selection": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No selection available"
+      }
+    },
     "rules.no_text": {
       "parameters": {},
       "plural": null,
@@ -3026,11 +3075,25 @@
         "text": "Refund"
       }
     },
+    "rules.requested": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Requested"
+      }
+    },
     "rules.schedule": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Schedule"
+      }
+    },
+    "rules.selected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Selected"
       }
     },
     "rules.source_account": {
@@ -3096,6 +3159,13 @@
       "plural": null,
       "forms": {
         "text": "“{text}”"
+      }
+    },
+    "rules.ties": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Equal priority"
       }
     },
     "rules.timer_expiry": {

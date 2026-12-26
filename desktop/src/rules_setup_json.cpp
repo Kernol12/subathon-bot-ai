@@ -82,7 +82,9 @@ QString check(const QJsonValue &value, const QStringList &words) {
     if (words.contains(word))
         return {};
     const auto has = [&word](const QStringList &list) { return list.contains(word); };
-    const bool known = has(kOrder) || has(kKinds) || std::ranges::any_of(kFields, has) ||
+    const bool known = has(kOrder) || has(kKinds) ||
+                       has({"all", "any", "not", "actor", "actor_id"}) || kFields.contains(word) ||
+                       kStates.contains(word) || std::ranges::any_of(kFields, has) ||
                        std::ranges::any_of(kStates, has);
     return value.isString() && !known ? kUnknown : kMalformed;
 }
@@ -338,6 +340,131 @@ QString signedAmount(bool time, qint64 whole, const QLocale &locale) {
     return time ? guided::duration(whole, locale, true)
                 : (whole > 0 ? "+" : "") + milestone_json::signedPoints(whole, locale);
 }
+
+const QString kChanged = QStringLiteral("rules.changed");
+
+// OpaqueBytes: even lowercase hex.
+bool isReference(const QJsonValue &value) {
+    static const QRegularExpression hex(QRegularExpression::anchoredPattern("(?:[0-9a-f]{2})+"));
+    const auto text = value.toString();
+    return text.size() <= 8192 && hex.match(text).hasMatch();
+}
+
+// The rules a trial was sent for. Without them, when the answer belongs to other settings, only its
+// form counts.
+struct Known {
+    const Rules *rules;
+    QHash<QString, int> places;
+    bool holds(const QJsonValue &ref) const { return !rules || places.contains(ref.toString()); }
+};
+
+// Each reads one object of the answer to a trial into `out`, or says that it is malformed.
+bool read(const QJsonObject &figures, guided::Trial &out) {
+    const auto matched = number(figures["matched_rules"].toString()),
+               change = number(figures["main_delta_ms"].toString()),
+               after = number(figures["main_after_ms"].toString()),
+               score = number(figures["score_delta_micro_points"].toString());
+    if (!hasExactMembers(figures, {"matched_rules", "main_delta_ms", "main_after_ms",
+                                   "score_delta_micro_points", "limited"}) ||
+        !matched || *matched < 0 || *matched > 4096 || !change || !after || !score ||
+        !figures["limited"].isBool())
+        return false;
+    out.matched = figures["matched_rules"].toString();
+    out.change = *change;
+    out.after = *after;
+    out.score = *score;
+    out.limited = figures["limited"].toBool();
+    return true;
+}
+
+// What rule `place` does. The changes are only taken from a rule that takes effect, thus `counted`.
+bool read(const QJsonObject &from, const Known &known, qsizetype place, bool counted,
+          Decision &out) {
+    static const QHash<QString, QString> names{{"selected", "rules.selected"},
+                                               {"disabled", "rules.off"},
+                                               {"condition_no_match", "rules.condition_no_match"},
+                                               {"condition_unknown", "rules.condition_unknown"},
+                                               {"excluded", "rules.excluded"},
+                                               {"exclusive_group", "rules.exclusive_group"}};
+    const auto decision = from["decision"].toString();
+    const auto ref = from["rule_ref"], blocker = from["blocked_by"];
+    const auto actions = from["actions"].toArray();
+    const auto *rule = known.rules ? &known.rules->definitions[place] : nullptr;
+    const bool blocked = decision == u"excluded" || decision == u"exclusive_group";
+    counted = counted && decision == u"selected";
+    if (!hasExactMembers(from, {"rule_ref", "decision", "blocked_by", "actions"}) ||
+        !names.contains(decision) || !isReference(ref) || (rule && ref != rule->ref) ||
+        !(isReference(blocker) || (blocker.isNull() && !blocked)) ||
+        (blocked && !known.holds(blocker)) || !from["actions"].isArray() ||
+        (rule && counted && actions.size() != rule->changes.size()))
+        return false;
+    out.nameId = names[decision];
+    if (blocked)
+        out.blocker = known.places.value(blocker.toString(), -1);
+    for (qsizetype i = 0; i < actions.size(); ++i) {
+        const auto action = actions[i].toObject();
+        const auto action_ref = action["action_ref"], unit = action["unit"];
+        const auto requested = number(action["requested"].toString()),
+                   applied = number(action["applied"].toString());
+        if (!hasExactMembers(action, {"action_ref", "unit", "requested", "applied", "limited"}) ||
+            !isReference(action_ref) || (unit != "milliseconds" && unit != "micro_points") ||
+            !requested || !applied || !action["limited"].isBool() ||
+            (rule && counted &&
+             (action_ref != rule->changes[i].ref || unit != rule->changes[i].unit)))
+            return false;
+        if (counted)
+            out.effects << Effect{unit == "milliseconds", action["limited"].toBool(), *requested,
+                                  *applied};
+    }
+    return true;
+}
+
+QString read(const QJsonObject &body, const Rules &rules, const QString &bits, Trial &out) {
+    static const QStringList reasons{"limit_reached", "missing_fact", "unsupported_rule"};
+    static const QJsonArray elsewhere{"other_events", "live_state", "permissions", "milestones",
+                                      "providers"};
+    const auto reason = body["reason"], totals = body["totals"], decisions = body["rules"];
+    const auto ties = body["priority_ties"];
+    const bool counted = reason.isNull();
+    if (!body["simulated"].toBool() || body["bits"] != bits ||
+        !isReference(body["configuration_ref"]) || body["not_covered"] != elsewhere ||
+        !(decisions.isArray() || (decisions.isNull() && !counted)) || !ties.isArray() ||
+        ties.toArray().size() > 2048 ||
+        (counted ? !read(totals.toObject(), out.totals.emplace())
+                 : !totals.isNull() || !reasons.contains(reason.toString())))
+        return kMalformed;
+    if (counted)
+        out.totals->bits = bits;
+    else
+        out.reason = "guided." + reason.toString();
+
+    Known known{body["configuration_ref"] == rules.configuration ? &rules : nullptr, {}};
+    for (int i = 0; known.rules && i < rules.definitions.size(); ++i)
+        known.places[rules.definitions[i].ref] = i;
+    if (decisions.isArray()) {
+        const auto list = decisions.toArray();
+        if (known.rules && list.size() != rules.definitions.size())
+            return kMalformed;
+        auto &all = out.decisions.emplace();
+        for (qsizetype i = 0; i < list.size(); ++i) {
+            const auto one = list[i].toObject();
+            if (!read(one, known, i, counted, all.emplace_back()) ||
+                (!counted && !one["actions"].toArray().isEmpty()))
+                return kMalformed;
+        }
+    }
+    for (const auto &tie : ties.toArray()) {
+        if (!tie.isArray() || tie.toArray().size() > 4096)
+            return kMalformed;
+        auto &members = out.ties.emplace_back();
+        for (const auto &member : tie.toArray()) {
+            if (!isReference(member) || !known.holds(member))
+                return kMalformed;
+            members << known.places.value(member.toString(), -1);
+        }
+    }
+    return known.rules ? QString() : kChanged;
+}
 } // namespace
 
 Reading decode(const HttpReply &reply) {
@@ -379,6 +506,57 @@ QVariantList display(const QList<Line> &condition, const QLocale &locale) {
         }
         shown << QVariantMap{{"path", line.path}, {"person", line.person}, {"parts", parts}};
     }
+    return shown;
+}
+
+Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits) {
+    // What is said otherwise of a trial than of the read.
+    static const QHash<QString, QString> own{{"time.denied", "guided.trial_denied"},
+                                             {"time.unavailable", "guided.trial_unavailable"},
+                                             {"time.invalid", "guided.refused"},
+                                             {kMalformed, "guided.trial_invalid"}};
+    Trial trial;
+    // The answer is all ASCII; Qt would drop a U+FEFF at the start of a text.
+    const auto why = reply.status != 200 ? refusal(reply)
+                     : reply.body.size() > 65536 || reply.body.contains("\xEF\xBB\xBF")
+                         ? kMalformed
+                         : read(http_json::successObject(
+                                    reply, {"simulated", "bits", "configuration_ref", "reason",
+                                            "totals", "rules", "priority_ties", "not_covered"}),
+                                rules, bits, trial);
+    return why.isEmpty() ? Attempt{trial, {}} : Attempt{{}, own.value(why, why)};
+}
+
+QVariantMap display(const Trial &trial, const QLocale &locale) {
+    const auto yes = [](bool limited) { return limited ? "provider.yes" : "provider.no"; };
+    QVariantMap shown;
+    if (trial.totals) {
+        auto totals = trial.totals->display(locale);
+        totals["score"] = signedAmount(false, trial.totals->score, locale);
+        shown["totals"] = totals;
+    }
+    if (trial.decisions) {
+        QVariantList rules;
+        for (const auto &decision : *trial.decisions) {
+            QVariantList changes;
+            for (const auto &effect : decision.effects) {
+                QVariantMap change{
+                    {"nameId", effect.time ? "page.time" : "rules.points"},
+                    {"requested", signedAmount(effect.time, effect.requested, locale)},
+                    {"applied", signedAmount(effect.time, effect.applied, locale)}};
+                if (effect.time)
+                    change["limitedId"] = yes(effect.limited);
+                changes << change;
+            }
+            rules << QVariantMap{
+                {"nameId", decision.nameId}, {"blocker", decision.blocker}, {"changes", changes}};
+        }
+        shown["rules"] = rules;
+    }
+    QVariantList ties;
+    for (const auto &tie : trial.ties)
+        ties << QVariant(QVariantList(tie.begin(), tie.end()));
+    shown["ties"] = ties;
     return shown;
 }
 

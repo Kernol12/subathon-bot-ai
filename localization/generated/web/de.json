@@ -2606,6 +2606,13 @@
         "text": "Mindestens eine"
       }
     },
+    "rules.applied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Angewendet"
+      }
+    },
     "rules.arrival_utc_ms": {
       "parameters": {},
       "plural": null,
@@ -2632,6 +2639,13 @@
       "plural": null,
       "forms": {
         "text": "höchstens"
+      }
+    },
+    "rules.changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einstellungen geändert. Bitte erneut testen."
       }
     },
     "rules.chat_broadcaster": {
@@ -2697,6 +2711,20 @@
         "text": "Für jedes Ereignis erforderlich"
       }
     },
+    "rules.condition_no_match": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bedingung nicht erfüllt"
+      }
+    },
+    "rules.condition_unknown": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Angaben fehlen"
+      }
+    },
     "rules.confirmation_required": {
       "parameters": {},
       "plural": null,
@@ -2746,11 +2774,25 @@
         "text": "Und mindestens eines dieser Ereignisse"
       }
     },
+    "rules.excluded": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ausgeschlossen durch"
+      }
+    },
     "rules.excludes": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Schließt aus"
+      }
+    },
+    "rules.exclusive_group": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gewinner der Gruppe"
       }
     },
     "rules.gift_bundle": {
@@ -2907,6 +2949,13 @@
         "text": "Weitere Regeln"
       }
     },
+    "rules.no_selection": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Keine Auswahl verfügbar"
+      }
+    },
     "rules.no_text": {
       "parameters": {},
       "plural": null,
@@ -3026,11 +3075,25 @@
         "text": "Erstattung"
       }
     },
+    "rules.requested": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Angefordert"
+      }
+    },
     "rules.schedule": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Zeitplan"
+      }
+    },
+    "rules.selected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ausgewählt"
       }
     },
     "rules.source_account": {
@@ -3096,6 +3159,13 @@
       "plural": null,
       "forms": {
         "text": "„{text}“"
+      }
+    },
+    "rules.ties": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gleiche Priorität"
       }
     },
     "rules.timer_expiry": {

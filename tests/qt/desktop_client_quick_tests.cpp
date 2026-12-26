@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // DESKTOP-001A (#1154): Qt Quick Test runner for the Subathon.Desktop shell module. The tests
-// live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml. Two more CTest
-// entries run desktop_client_qml_main/ and desktop_client_qml_connections/ instead, see main().
+// live in desktop_client_qml/tst_*.qml; the examples table is in tst_shell.qml. That folder is run
+// by the CTest entry quick; quick-pages, quick-main, quick-connections and quick-password run
+// desktop_client_qml_pages/, _main/, _connections/ and _password/ instead, see main().
 #include "desktop_client_fake_server.hpp"
 #include "desktop_elements_fixture.hpp"
 #include "desktop_guided_setup_fixture.hpp"
@@ -470,7 +471,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1785/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/418/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -481,7 +482,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1785/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/418/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -603,6 +604,21 @@ class OrbitScenario final : public MilestoneScenario {
         const auto late = std::exchange(shell->server.rulesLate, {});
         for (const auto &completion : late)
             completion(test::rulesReply(name));
+        return int(late.size());
+    }
+    // #418: the trial of the rules: the Bits sent so far, and its answers, named as triedReply
+    // reads them.
+    Q_INVOKABLE QStringList tries() const {
+        return shell->server.rulesValid ? shell->server.tries : QStringList{"invalid"};
+    }
+    Q_INVOKABLE bool tryPending() const { return bool(shell->server.tryPending); }
+    Q_INVOKABLE bool tryAnswer(const QString &name) {
+        return shell->server.tryAnswer(test::triedReply(name));
+    }
+    Q_INVOKABLE int triesLate(const QString &name) {
+        const auto late = std::exchange(shell->server.triesLate, {});
+        for (const auto &completion : late)
+            completion(test::triedReply(name));
         return int(late.size());
     }
     Q_INVOKABLE void timeZone(bool berlin) {

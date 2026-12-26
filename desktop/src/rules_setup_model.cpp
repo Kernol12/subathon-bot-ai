@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "subathon/desktop/rules_setup_model.hpp"
+#include "guided_setup_json.hpp"
 #include "rules_setup_json.hpp"
 
 #include <QPointer>
 
 namespace subathon::desktop {
 using namespace std::chrono_literals;
+
+namespace {
+const QString kChanged = QStringLiteral("rules.changed");
+}
 
 RulesSetupModel::RulesSetupModel(Clock &wake, std::function<Time()> now)
     : wake_(wake), now_(std::move(now)) {}
@@ -39,8 +44,33 @@ void RulesSetupModel::clear() {
     rules_.reset();
     status_.clear();
     selected_.clear();
+    beginTrial();
     if (std::exchange(pending_, false))
         transport_->cancelRules();
+}
+
+void RulesSetupModel::dropTrial(bool changed) {
+    ++tryGeneration_;
+    const bool said = trial_ || trying_ || trialId_ == kChanged;
+    trialId_ = changed && said ? kChanged : QString();
+    trial_.reset();
+    if (std::exchange(trying_, false))
+        transport_->cancelTry();
+}
+
+bool RulesSetupModel::expire() {
+    if (!rules_ || fresh())
+        return false;
+    rules_.reset();
+    status_ = "time.unavailable";
+    dropTrial();
+    return true;
+}
+
+void RulesSetupModel::beginTrial() {
+    ++entry_;
+    bits_.clear();
+    dropTrial();
 }
 
 void RulesSetupModel::detach() {
@@ -61,8 +91,16 @@ bool RulesSetupModel::available() const {
 
 void RulesSetupModel::sessionChanged() {
     const bool connected = available();
-    if (std::exchange(connected_, connected) && connected)
+    const auto session = login_ ? login_->session() : 0;
+    const bool renewed = std::exchange(trySession_, session) != session;
+    if (std::exchange(connected_, connected) && connected) {
+        // The same owner signed in again: the rules stay, but a trial does not go on.
+        if (renewed) {
+            beginTrial();
+            emit changed();
+        }
         return;
+    }
     // Without the server the page stays as long as the same session can come back.
     const bool offered =
         connected || (offered_ && login_ && login_->state() == LoginModel::State::SignedIn &&
@@ -102,11 +140,7 @@ void RulesSetupModel::start() {
 // Drops what is too old, tells the page, sends the read that is due and sets the next wake.
 void RulesSetupModel::update(bool news) {
     const auto now = now_();
-    if (rules_ && !fresh()) {
-        rules_.reset();
-        status_ = "time.unavailable";
-        news = true;
-    }
+    news |= expire();
     const bool active = open_ && connected_;
     const bool dispatch = active && !pending_ && now >= nextPoll_;
     if (dispatch) {
@@ -162,9 +196,11 @@ void RulesSetupModel::complete(const TransportResult &result) {
         nextPoll_ = received + 1s;
     auto [rules, problem] = rules_json::decode(*reply);
     // An equal read is only younger, so that nothing on the page moves.
-    const bool equal = rules && fresh() && *rules == *rules_;
+    expire();
+    const bool equal = rules && rules_ && *rules == *rules_;
     expires_ = received + 3001ms;
     if (!equal) {
+        dropTrial(rules.has_value());
         status_ = problem;
         rules_ = rules ? std::make_unique<rules_json::Rules>(*std::move(rules)) : nullptr;
         if (rules_ && !rules_->definitions.isEmpty() && place() < 0)
@@ -223,6 +259,75 @@ QVariantList RulesSetupModel::rules() const {
         shown << all;
     }
     return shown;
+}
+
+QString RulesSetupModel::trialId() const {
+    return fresh() || (!rules_ && trialId_ == kChanged) ? trialId_ : QString();
+}
+
+QVariantMap RulesSetupModel::trial() const {
+    return fresh() && trial_ ? rules_json::display(*trial_, locale_) : QVariantMap();
+}
+
+void RulesSetupModel::edit(const QString &bits) {
+    if (!rules_ || trying_)
+        return;
+    bits_ = bits;
+    trial_.reset();
+    trialId_.clear();
+    emit changed();
+}
+
+void RulesSetupModel::submit() {
+    if (!rules_ || trying_)
+        return;
+    if (!fresh())
+        return update();
+    trial_.reset();
+    trying_ = guided::validBits(bits_);
+    trialId_ = trying_ ? "guided.running" : "guided.bad_bits";
+    const auto generation = ++tryGeneration_;
+    const QPointer self(this);
+    emit changed();
+    if (!self || generation != tryGeneration_ || !trying_)
+        return;
+    const auto authorization = login_->authorizationValue();
+    if (authorization.isEmpty())
+        return login_->invalidateSession();
+    transport_->tryRules(authorization, bits_, [self, generation](TransportResult result) {
+        if (self && self->tryGeneration_ == generation && self->trying_)
+            self->completeTry(result);
+    });
+}
+
+void RulesSetupModel::completeTry(const TransportResult &result) {
+    if (trySession_ != login_->session())
+        return; // about to be dropped
+    trying_ = false;
+    const auto *reply = std::get_if<HttpReply>(&result);
+    if (!reply || reply->status == 0)
+        return connection_->transportLost();
+    if (reply->status == 401 && login_->denied(trySession_))
+        return;
+    // A refusal is said also when the rules are too old by now, since a read from before it could
+    // bring them back.
+    const bool denied = reply->status == 403;
+    if (!denied && !fresh())
+        return update();
+    auto [trial, problem] = rules_json::tryOut(*reply, *rules_, bits_);
+    trial_ = trial ? std::make_unique<rules_json::Trial>(*std::move(trial)) : nullptr;
+    trialId_ = trial_ ? trial_->reason : problem;
+    // The rules on the page are not for this account, or no longer those in force.
+    if (denied || problem == kChanged) {
+        rules_.reset();
+        status_ = denied ? std::exchange(trialId_, {}) : "time.loading";
+        const auto now = now_();
+        nextPoll_ = denied ? std::max(nextPoll_, now + 1s) : now;
+        ++generation_;
+        if (std::exchange(pending_, false))
+            transport_->cancelRules();
+    }
+    update(true);
 }
 
 } // namespace subathon::desktop

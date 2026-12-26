@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 
 // The rules in force, only to be read: on the left five of them at a time, beside them all about
 // the selected one. Without rules it says why. Names and descriptions are the owner's own text.
+// The page has a Trial of them below.
 Row {
     id: panel
     objectName: "rulesPanel"
@@ -72,6 +73,125 @@ Row {
         primary: false
         visible: enabled
         onEnabledChanged: panel.release(turn)
+    }
+
+    component Figure: TimeSetupView.Fact { width: (parent.width - parent.spacing) / 2 }
+    // All the rules tried with a number of Bits, and what the server says came of it.
+    component Trial: OrbitCard {
+        id: card
+        objectName: "rulesTrial"
+        required property var panel // the RulesSetupView
+        readonly property var model: panel.model
+        readonly property bool ready: !!model?.canTry
+        readonly property bool trying: !!model?.trying
+        readonly property int entry: model?.entry ?? 0
+        readonly property bool wrong: model?.trialId === "guided.bad_bits"
+        readonly property string notice: wrong ? "" : model?.trialId ?? ""
+        readonly property var outcome: model?.trial ?? ({})
+        readonly property bool offered: ready || !!notice
+        // What the rules do, line by line, then those of equal priority. Only a trial that ended
+        // early can come without a selection.
+        readonly property var lines: {
+            if (!outcome.ties)
+                return []
+            const lines = outcome.rules ? [] : [{text: qsTrId("rules.no_selection")}]
+            outcome.rules?.forEach((rule, i) => {
+                lines.push({text: panel.titleOf(i), bold: true},
+                           {text: qsTrId(rule.nameId) + (rule.blocker < 0 ? "" : ": " + panel.titleOf(rule.blocker))})
+                for (const change of rule.changes)
+                    lines.push({text: qsTrId(change.nameId) + ": " + qsTrId("rules.requested") + " " + change.requested
+                                      + ", " + qsTrId("rules.applied") + " " + change.applied
+                                      + (change.limitedId ? ", " + qsTrId("guided.limited") + ": " + qsTrId(change.limitedId) : "")})
+            })
+            for (const tie of outcome.ties)
+                lines.push({text: qsTrId("rules.ties"), bold: true}, {text: tie.map(panel.titleOf).join("\n")})
+            return lines
+        }
+        side: 24
+        rim: 24
+        // Also drops what could be undone.
+        onEntryChanged: bits.wipe()
+        onTryingChanged: panel.announced(said)
+
+        function run() {
+            model.submit()
+            if (wrong) {
+                bits.focusInput()
+                panel.announced(bits)
+            }
+        }
+
+        Column {
+            visible: card.ready
+            width: parent.width
+            spacing: 14
+            TimeSetupView.Heading { text: qsTrId("guided.trial") }
+            TimeSetupView.Line { text: qsTrId("time.trial") }
+            TimeSetupView.Line { text: qsTrId("guided.excludes") }
+            OrbitField {
+                id: bits
+                width: Math.min(parent.width, 420)
+                name: "rulesBits"
+                label: qsTrId("guided.bits")
+                problem: card.wrong ? qsTrId("guided.bad_bits") : ""
+                input.maximumLength: 2147483647
+                enabled: card.ready
+                readOnly: card.trying
+                onEdited: card.model.edit(text)
+                onAccepted: card.run()
+                onEnabledChanged: card.panel.release(input)
+            }
+            OrbitButton {
+                id: start
+                objectName: "rulesRun"
+                text: qsTrId("guided.run")
+                enabled: card.ready && !card.trying
+                onClicked: card.run()
+                // During the trial the field has the focus instead.
+                onEnabledChanged: {
+                    if (focus && card.ready && !enabled)
+                        bits.focusInput()
+                    else
+                        card.panel.release(start)
+                }
+            }
+        }
+        Column {
+            id: said
+            visible: !!card.notice || !!card.outcome.ties
+            width: parent.width
+            spacing: 14
+            TimeSetupView.Line { text: card.notice ? qsTrId(card.notice) : "" }
+            TimeSetupView.Line { visible: !!card.outcome.totals; text: qsTrId("guided.result"); font.bold: true }
+            Grid {
+                id: figures
+                readonly property var totals: card.outcome.totals ?? ({})
+                visible: !!card.outcome.totals
+                width: parent.width
+                columns: 2
+                spacing: 12
+                Figure { name: qsTrId("guided.bits"); value: figures.totals.bits ?? "" }
+                Figure { name: qsTrId("guided.matched"); value: figures.totals.matched ?? "" }
+                Figure { name: qsTrId("guided.change"); value: figures.totals.change ?? "" }
+                Figure { name: qsTrId("guided.after"); value: figures.totals.after ?? "" }
+                Figure { name: qsTrId("guided.score"); value: figures.totals.score ?? "" }
+                Figure { name: qsTrId("guided.limited"); value: figures.totals.limited ? qsTrId(figures.totals.limited) : "" }
+            }
+            Column {
+                visible: card.lines.length > 0
+                width: parent.width
+                spacing: 4
+                Repeater {
+                    model: card.lines.length // by number, as above
+                    TimeSetupView.Line {
+                        required property int index
+                        text: card.lines[index]?.text ?? ""
+                        topPadding: index && card.lines[index]?.bold ? 8 : 0
+                        font.weight: card.lines[index]?.bold ? Font.DemiBold : Font.Normal
+                    }
+                }
+            }
+        }
     }
 
     OrbitCard {

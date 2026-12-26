@@ -398,6 +398,57 @@ class DesktopTransportTests : public QObject {
         QCOMPARE(peer.requests.size(), 1);
     }
 
+    // #418: the program sends the trial of the rules on its own route.
+    void RulesCX1_try() {
+        Peer peer;
+        QVERIFY(peer.start());
+        peer.answers = {negotiatedWith({"api.login.v1", kRules}), loginSuccess(), rulesReply("G"),
+                        triedReply("Z")};
+        DesktopApplication desktop;
+        QVERIFY(desktop.connectToServer(peer.origin().toString()));
+        desktop.login()->signIn(QString(8, 'u'), QString(8, 'p'));
+        QCOMPARE(desktop.login()->state(), LoginModel::State::SignedIn);
+        auto *rules = desktop.rulesSetup();
+        rules->enter();
+        QVERIFY(QTest::qWaitFor([&] { return !rules->rules().isEmpty(); }, 2000));
+        QCOMPARE(peer.requests.size(), 3);
+        rules->edit("100");
+        rules->submit();
+        QVERIFY(rules->trying());
+        QVERIFY(QTest::qWaitFor([&] { return !rules->trying(); }, 2000));
+        QCOMPARE(rules->trial()["totals"].toMap()["after"].toString(), "1:01:00");
+        const auto r = peer.requests.at(3);
+        QVERIFY(protectedEnvelope(r, "POST /api/v1/setup/rules/try HTTP/1.1", peer.serverPort()));
+        QVERIFY(r.body == compactExample("setup-trial-request.json"));
+        QVERIFY(r.fields.values("accept") == QByteArrayList{"application/json"});
+        for (auto key : {"idempotency-key", "x-subathon-operation-id"})
+            QVERIFY(!r.fields.contains(key));
+        QCOMPARE(desktop.guidedSetup()->property("result").toMap(), QVariantMap());
+        // Still the only one once the next read of the rules is out.
+        QVERIFY(QTest::qWaitFor([&] { return peer.requests.size() > 4; }, 2000));
+        QCOMPARE(std::ranges::count(peer.requests, r.line, &Request::line), 1);
+    }
+
+    void RulesCX2_size_data() { RulesX2_size_data(); }
+    void RulesCX2_size() {
+        QFETCH(int, size);
+        QFETCH(int, status);
+        Peer peer;
+        QVERIFY(peer.start());
+        const auto answer = reply(200, triedBody("Z").leftJustified(size, ' '));
+        QCOMPARE(answer.body.size(), size);
+        peer.answers = {answer};
+        const auto http = makeRulesSetupHttp(peer.origin());
+        std::optional<TransportResult> result;
+        http->tryRules(timerAuthorization(), "100", [&](TransportResult value) { result = value; });
+        QTRY_VERIFY_WITH_TIMEOUT(result.has_value(), 2000);
+        const auto *received = std::get_if<HttpReply>(&*result);
+        QVERIFY(received);
+        QCOMPARE(received->status, status);
+        QVERIFY(received->body == (status ? answer.body : QByteArray()));
+        QCOMPARE(peer.requests.size(), 1);
+    }
+
     // #1763 W1: the read of the program, then the save on its own port.
     void TimeW1_save() {
         Peer peer, other;

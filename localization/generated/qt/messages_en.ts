@@ -1857,6 +1857,11 @@
       <extracomment>Above conditions of which one is enough.</extracomment>
       <translation>At least one</translation>
     </message>
+    <message id="rules.applied">
+      <source>Applied</source>
+      <extracomment>What a change of a rule did in a trial, before the amount.</extracomment>
+      <translation>Applied</translation>
+    </message>
     <message id="rules.arrival_utc_ms">
       <source>Arrival time</source>
       <extracomment>Name of what a rule compares: when an event arrived, followed by date and time.</extracomment>
@@ -1876,6 +1881,11 @@
       <source>at most</source>
       <extracomment>Comparison inside a line, after the name of what is compared and before the value.</extracomment>
       <translation>at most</translation>
+    </message>
+    <message id="rules.changed">
+      <source>Settings changed. Try again.</source>
+      <extracomment>Trial of the rules, the settings on the server changed.</extracomment>
+      <translation>Settings changed. Try again.</translation>
     </message>
     <message id="rules.chat_broadcaster">
       <source>Broadcaster</source>
@@ -1922,6 +1932,16 @@
       <extracomment>Above the conditions that must hold whatever the event is.</extracomment>
       <translation>Required for every event</translation>
     </message>
+    <message id="rules.condition_no_match">
+      <source>Condition not met</source>
+      <extracomment>Outcome of a rule in a trial.</extracomment>
+      <translation>Condition not met</translation>
+    </message>
+    <message id="rules.condition_unknown">
+      <source>Missing information</source>
+      <extracomment>Outcome of a rule in a trial.</extracomment>
+      <translation>Missing information</translation>
+    </message>
     <message id="rules.confirmation_required">
       <source>Confirmation required</source>
       <extracomment>What a rule compares with: a change of the timer.</extracomment>
@@ -1957,10 +1977,20 @@
       <extracomment>Below those conditions and above the events, of which one is enough.</extracomment>
       <translation>And at least one of these events</translation>
     </message>
+    <message id="rules.excluded">
+      <source>Excluded by</source>
+      <extracomment>Outcome of a rule in a trial, before the name of the rule that excludes it.</extracomment>
+      <translation>Excluded by</translation>
+    </message>
     <message id="rules.excludes">
       <source>Excludes</source>
       <extracomment>Heading above the rules that the selected rule excludes.</extracomment>
       <translation>Excludes</translation>
+    </message>
+    <message id="rules.exclusive_group">
+      <source>Group won by</source>
+      <extracomment>Outcome of a rule in a trial, before the name of the rule that won.</extracomment>
+      <translation>Group won by</translation>
     </message>
     <message id="rules.gift_bundle">
       <source>Gift bundle</source>
@@ -2072,6 +2102,11 @@
       <extracomment>Button: shows the next five rules.</extracomment>
       <translation>Next rules</translation>
     </message>
+    <message id="rules.no_selection">
+      <source>No selection available</source>
+      <extracomment>Trial of the rules that ended before any rule was selected.</extracomment>
+      <translation>No selection available</translation>
+    </message>
     <message id="rules.no_text">
       <source>Empty text</source>
       <extracomment>In place of a text that a rule compares with and that is empty.</extracomment>
@@ -2157,10 +2192,20 @@
       <extracomment>Kind of event that a rule waits for.</extracomment>
       <translation>Refund</translation>
     </message>
+    <message id="rules.requested">
+      <source>Requested</source>
+      <extracomment>What a change of a rule wanted in a trial, before the amount.</extracomment>
+      <translation>Requested</translation>
+    </message>
     <message id="rules.schedule">
       <source>Schedule</source>
       <extracomment>Kind of event that a rule waits for, and the name of the schedule that it compares.</extracomment>
       <translation>Schedule</translation>
+    </message>
+    <message id="rules.selected">
+      <source>Selected</source>
+      <extracomment>Outcome of a rule in a trial.</extracomment>
+      <translation>Selected</translation>
     </message>
     <message id="rules.source_account">
       <source>Source account</source>
@@ -2206,6 +2251,11 @@
       <source>“{text}”</source>
       <extracomment>Quotation marks around a text exactly as it is in the settings.</extracomment>
       <translation>“{text}”</translation>
+    </message>
+    <message id="rules.ties">
+      <source>Equal priority</source>
+      <extracomment>Trial of the rules, above the names of rules that have the same priority.</extracomment>
+      <translation>Equal priority</translation>
     </message>
     <message id="rules.timer_expiry">
       <source>Timer expired</source>

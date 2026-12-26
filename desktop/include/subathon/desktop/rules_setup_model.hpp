@@ -12,20 +12,25 @@ namespace subathon::desktop {
 
 namespace rules_json {
 struct Rules;
-}
+struct Trial;
+} // namespace rules_json
 
 class RulesSetupTransport {
   public:
     using Completion = std::function<void(TransportResult)>;
     virtual ~RulesSetupTransport() = default;
-    // One read at a time.
+    // One read and one trial at a time, which do not wait for each other.
     virtual void readRules(const QByteArray &authorization, Completion completion) = 0;
     virtual void cancelRules() = 0;
+    virtual void tryRules(const QByteArray &authorization, const QString &bits,
+                          Completion completion) = 0;
+    virtual void cancelTry() = 0;
 };
 
 // The rules in force (http-api-setup-rules-v1), only to be shown. They are read once a second, but
-// only while their page is open, since every read is work for the server's one writer. Detach
-// before replacing a borrowed session or port.
+// only while their page is open, since every read is work for the server's one writer. The owner
+// can try them with a number of Bits (#418): each trial is sent once, and its outcome goes with the
+// rules it was made with. Detach before replacing a borrowed session or port.
 class RulesSetupModel final : public QObject {
     Q_OBJECT
     // With a signal of its own: the menu is built from it, also while a page is being entered.
@@ -39,6 +44,18 @@ class RulesSetupModel final : public QObject {
     // condition).
     Q_PROPERTY(QVariantList rules READ rules NOTIFY changed)
     Q_PROPERTY(int selected READ selected NOTIFY changed) // an index, or -1
+    Q_PROPERTY(bool canTry READ canTry NOTIFY changed)    // there are rules, or none are in use
+    Q_PROPERTY(QString bits READ bits NOTIFY changed)     // as typed
+    // Another number each time the input begins anew, also without what could be undone.
+    Q_PROPERTY(int entry READ entry NOTIFY changed)
+    Q_PROPERTY(bool trying READ trying NOTIFY changed)
+    // What is said of the trial: a wrong input, that it runs, why it has no figures or no outcome,
+    // or that the settings changed. Only the last one also stands while new rules load.
+    Q_PROPERTY(QString trialId READ trialId NOTIFY changed)
+    // The outcome, or empty: totals (as the setup's trial has them) unless there is a reason, rules
+    // in the order of the list (nameId, blocker as an index or -1, changes with nameId, requested,
+    // applied and for a time limitedId) unless none were selected, and ties (lists of indices).
+    Q_PROPERTY(QVariantMap trial READ trial NOTIFY changed)
 
   public:
     using Time = std::chrono::milliseconds;
@@ -51,12 +68,21 @@ class RulesSetupModel final : public QObject {
     QString statusId() const;
     QVariantList rules() const;
     int selected() const;
+    bool canTry() const { return fresh(); }
+    QString bits() const { return bits_; }
+    int entry() const { return entry_; }
+    bool trying() const { return trying_; }
+    QString trialId() const;
+    QVariantMap trial() const;
 
     // The page was opened: reads at once and then every second. Nothing if it is open already.
     Q_INVOKABLE void enter();
     // The page was left: ends the read that is out and forgets everything.
     Q_INVOKABLE void leave();
     Q_INVOKABLE void select(int index);
+    // Not while a trial is out.
+    Q_INVOKABLE void edit(const QString &bits);
+    Q_INVOKABLE void submit();
 
   signals:
     void changed();
@@ -67,12 +93,18 @@ class RulesSetupModel final : public QObject {
     bool fresh() const; // there are rules, and they are young enough to be shown
     int place() const;  // of the selected rule, or -1
     void sessionChanged();
-    // Ends the read and the wake, and forgets all but whether the page is offered and open.
+    // Ends the requests and the wake, and forgets all but whether the page is offered and open.
     void clear();
+    // Ends the trial and forgets what was said of it. With `changed` settings the page says so, if
+    // there was a trial or it says so already.
+    void dropTrial(bool changed = false);
+    bool expire();     // drops the rules once they are too old, and says whether it did
+    void beginTrial(); // drops it and what was typed
     void start();
     void update(bool news = false);
     void request();
     void complete(const TransportResult &result);
+    void completeTry(const TransportResult &result);
 
     Clock &wake_;
     std::function<Time()> now_;
@@ -86,6 +118,13 @@ class RulesSetupModel final : public QObject {
     Time nextPoll_{0}, expires_{0};
     QString status_, selected_; // the selected rule by its reference, which never leaves the model
     std::unique_ptr<rules_json::Rules> rules_;
+
+    quint64 tryGeneration_ = 0; // apart from the reads, which go on during a trial
+    quint64 trySession_ = 0;    // the present one; a trial ends with it
+    int entry_ = 0;
+    bool trying_ = false;
+    QString bits_, trialId_;
+    std::unique_ptr<rules_json::Trial> trial_;
 };
 
 } // namespace subathon::desktop
