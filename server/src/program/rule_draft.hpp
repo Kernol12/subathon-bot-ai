@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1760: one change of the rules (docs/contracts/http-api-setup-rules-v1.md §6): its body, the
-// settings with the change, and the owner's rights for its credit. Nothing here stores anything.
+// #1760, #1761: one change of the rules (docs/contracts/http-api-setup-rules-v1.md §§6–7): its
+// body, the settings with the change, and the owner's rights for its credit. Nothing here stores
+// anything.
 #include "auth_json_scan.hpp"
 
 #include <QByteArray>
@@ -18,15 +19,19 @@ namespace subathon::server::program::rule_draft {
 enum class Kind { insert, replace, remove, move };
 
 struct Request {
-    std::uint32_t bits{0};
-    std::string configuration_ref; // the hex of the request
+    std::uint32_t bits{0}; // only of a trial
+    std::string configuration_ref;
     Kind kind{Kind::remove};
-    std::size_t index{0}, to{0}; // `to` only with a move
-    std::string definition;      // only with insert and replace, not yet read
+    std::size_t index{0}, to{0};       // `to` only with a move
+    std::string definition;            // only with insert and replace, not yet read
+    std::int64_t expected_revision{0}; // only of a save
 };
-// The closed body of §6.1. The check runs before the credentials and keeps nothing.
+// The closed body of §6.1, or of §7.1 for a save. The checks run before the credentials and keep
+// nothing. The id of a save is checked and dropped.
 std::optional<auth_body::BodyCause> check_body(std::span<const std::byte> body) noexcept;
-std::optional<auth_body::BodyCause> decode(std::span<const std::byte> body, Request &out);
+std::optional<auth_body::BodyCause> check_save_body(std::span<const std::byte> body) noexcept;
+std::optional<auth_body::BodyCause> decode(std::span<const std::byte> body, bool saves,
+                                           Request &out);
 
 // The first problem of a change (§6.3). It holds no text of the request.
 struct Refusal {
@@ -35,7 +40,7 @@ struct Refusal {
 struct Candidate {
     ServerFileConfiguration settings;
     std::string version_ref; // empty for a removal
-    QByteArray section;      // the exact bytes of the changed `rules` value, for a later save
+    QByteArray section;      // the exact bytes of the changed `rules` value, for a save
 };
 // Steps 4 to 10 of §6.4 on the settings in force, with the revision of the saved rules.
 std::variant<Candidate, Refusal> build(const ServerFileConfiguration &current,

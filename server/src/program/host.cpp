@@ -832,10 +832,12 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
         composition.posts.push_back(
             {std::string(setup_time::save_target), false, setup_time::check_body});
         const setup_rules::Routes rules_routes{setup_rules_index, time_routes.save + 1,
-                                               time_routes.save + 2};
+                                               time_routes.save + 2, time_routes.save + 3};
         composition.posts.push_back({std::string(setup_rules::try_target), false, check_trial});
         composition.posts.push_back(
             {std::string(setup_rules::draft_target), false, rule_draft::check_body});
+        composition.posts.push_back(
+            {std::string(setup_rules::save_target), false, rule_draft::check_save_body});
         std::ranges::copy(review::routes(), std::back_inserter(composition.posts));
 
         session_access::Composition access;
@@ -852,7 +854,7 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             if (pin) {
                 i.timer->policy = i.policy.get();
                 i.timer->pin = pin;
-                i.timer->review_index = rules_routes.draft + 1;
+                i.timer->review_index = rules_routes.save + 1;
                 i.timer->logout.emplace(logout_index,
                                         logout_route::Ports{i.installation, pin->reference,
                                                             SessionLifecycleLimits{}, i.clock.get(),
@@ -875,20 +877,19 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
                     overlay_links::Ports{i.grants.get(),
                                          f.origin == i.deployment.origin ? f.origin : std::string{},
                                          current, owner});
+                const auto configuration = [program = i.timer->program] {
+                    return program->configuration();
+                };
+                const auto publish = [program = i.timer->program](const SqliteWorkResult &work,
+                                                                  auto next) {
+                    program->publish(work, std::move(next));
+                };
                 i.timer->time_route.emplace(
-                    time_routes,
-                    setup_time::Ports{
-                        i.installation,
-                        [program = i.timer->program] { return program->configuration(); },
-                        [program = i.timer->program](const SqliteWorkResult &work, auto next) {
-                            program->publish(work, std::move(next));
-                        },
-                        utc_clock(i.grant_clock), current, owner});
+                    time_routes, setup_time::Ports{i.installation, configuration, publish,
+                                                   utc_clock(i.grant_clock), current, owner});
                 i.timer->rules_route.emplace(rules_routes,
-                                             setup_rules::Ports{i.installation,
-                                                                [program = i.timer->program] {
-                                                                    return program->configuration();
-                                                                },
+                                             setup_rules::Ports{i.installation, configuration,
+                                                                publish, utc_clock(i.grant_clock),
                                                                 current, owner, trial_body});
             }
             return pin;

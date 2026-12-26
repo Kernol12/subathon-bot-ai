@@ -1,4 +1,4 @@
-# HTTP API — setup rules v1, revision 5
+# HTTP API — setup rules v1, revision 6
 
 [#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), specification v0.45 §§6
 and 16, decisions board.315, board.320, board.339 and board.340. Identity
@@ -10,7 +10,8 @@ says what an exclusion names, revision 4
 ([#1760](https://github.com/Kernol12/subathon-bot-ai/issues/1760), decision board.352) adds the
 trial of one change in §6, revision 5
 ([#1774](https://github.com/Kernol12/subathon-bot-ai/issues/1774), decision 1761.1) uses saved
-rules.
+rules, revision 6 ([#1761](https://github.com/Kernol12/subathon-bot-ai/issues/1761), decision
+1761.2) saves one change (§7).
 
 ## 1. Route and access
 
@@ -19,6 +20,7 @@ rules.
 | GET `/api/v1/setup/rules` | The rules in force |
 | POST `/api/v1/setup/rules/try` | What each rule does with a number of Bits (§5) |
 | POST `/api/v1/setup/rules/draft` | The same after one change that is not saved, or why it cannot be saved (§6) |
+| POST `/api/v1/setup/rules/save` | Saves one change before the first Start, or says why it cannot (§7) |
 
 Import [HTTP API v1](http-api-v1.md) §§1–6. Append `api.setup-rules.v1` last in registry
 order and advertise it only with the verified edge. Headers and listener limits are those of
@@ -27,7 +29,7 @@ order and advertise it only with the verified edge. Headers and listener limits 
 Access is that of [setup time](http-api-setup-time-v1.md) §1: DesktopAccountSession or
 BrowserAccountSession, only the current enrolled owner, no permission key and no fresh
 authentication. The request is one writer unit. It checks the pinned policy, the current
-session and the owner, then the saved sections, and writes nothing. No log line holds a name
+session and the owner, then the saved sections. Only a save may write. No log line holds a name
 or a reference.
 
 The read takes no time sample. It answers before and after the Start, while the clock stands
@@ -48,7 +50,8 @@ These are the rules that the server uses: before the Start those of the next Sta
 those that the event began with. Each
 [saved section](sqlite-setup-sections-v1.md#3-effective-configuration) replaces that whole value
 in the validated file from its commit on. A save of the
-[time settings](http-api-setup-time-v1.md) needs no restart and changes no rule.
+[time settings](http-api-setup-time-v1.md) needs no restart and changes no rule. A save of the
+rules (§7) needs none either and changes no time setting.
 `configuration_ref` stands for the exact text of the settings in force,
 not only for their values. The first save can change it even with unchanged values, because
 the server writes them in its own format. Saving the same time values again keeps it. A replaced
@@ -290,3 +293,83 @@ S is the sample server file. Rules answer every cheer unless stated otherwise.
 | RD18 | A full queue, a lost acknowledgement | 503 at once, no reply |
 | RS01 | S with compact rules and the action version `setup/2/0`, the same rules saved as revision 1, `replace` | `revision` "1" and the version `setup/2/1`. The time settings keep revision "0" |
 | RS02 | The same rules saved with the largest revision, then read, dry run, `remove` and `replace` | 200, 200, 503, 503 |
+
+## 7. Save one change
+
+Before the first Start the owner saves one change of §6. The server repeats the whole check, so the
+request needs no proof of a trial. It gives nobody a right. The command is one writer unit with the
+access of §1 and without fresh authentication. No log line holds a body, a name, a value, a
+reference, an id or the session token.
+
+### 7.1 Request
+
+The body is the closed
+[SetupRuleSaveRequest](../../schemas/http/api-v1/examples/setup-rules-save.json): the request of
+§6.1 without `bits` and with two more members, both required. The forms and all bounds stay.
+
+| Member | Value |
+| --- | --- |
+| `operation_id` | The command id, 1 to 256 bytes as lowercase hex. It is checked, but neither stored nor recognised again |
+| `expected_revision` | The `revision` of the saved rules that the trial returned, canonical "0" to "9223372036854775807" |
+
+### 7.2 Reply
+
+The 200 [SetupRuleSaveResult](../../schemas/http/api-v1/examples/setup-rules-saved.json) is closed and
+every member is required. It is sent only after the known commit.
+
+| Member | Value if the change is saved |
+| --- | --- |
+| `accepted` | true |
+| `revision` | The new revision of the saved rules, from "1" |
+| `configuration_ref` | The version of the settings now in force, as in the read |
+| `version_ref` | The version of the inserted, replaced or moved rule, OpaqueBytes. Null for `remove` |
+
+If the change cannot be saved, the 200 has the four members of a refusal in §6.3 and nothing is
+stored.
+
+### 7.3 Order and effect
+
+The first failure wins.
+
+| Step | Condition | Reply |
+| --- | --- | --- |
+| 1 Body, before the credentials | As step 1 of §6.4, for the members of §7.1 | 400, 413 as there |
+| 2 Access and facts | As there | 401, 403, 503 |
+| 3 State | A timer state is stored, `configuration_ref` is not the one in force, or `expected_revision` is not the revision of the saved rules | 409 `conflict` |
+| 4 Room | The revision is at its maximum, for every `kind`, or there is no current time | 503 `unavailable` |
+| 5 Change | Steps 4 to 11 of §6.4 for the settings in force | 200 with `accepted` false, or 503 for unreadable rights |
+| 6 Write | The commit failed and is known not to be stored | 503 `unavailable` |
+
+A full queue gives 503 at once. If the outcome is unknown, there is no reply and the connection
+closes at once. A 503 does not prove that nothing is stored, because the pin can change after the
+commit. A save runs no simulation, so no `reason` of a trial prevents it.
+
+The unit appends one row to the [saved sections](sqlite-setup-sections-v1.md): `rules`, the next
+revision V, the complete compact value of §6.2, the account and the UTC time. It writes nothing
+else. From the known commit on, before any later work and before the reply, the changed settings
+are in force without a restart for the read, the trials, the setup status, the Start and the
+intake. A Start that the writer runs first uses the old rules and refuses the save.
+
+Of two saves from the same base one is stored and the other gets 409, also a repeat with the same
+`operation_id`. The same values from a fresh base are a new revision. After a 409, a 503 or no
+answer the client reads the state and tries the change again before another save. It keeps the
+`operation_id` for the same operation and never repeats a save by itself.
+
+### 7.4 Examples
+
+| ID | Given | Result |
+| --- | --- | --- |
+| RS03 | The change of RD01 | The package example. One row, and read, dry run and trial use it |
+| RS04 | A second rule before `sub` | Both count. The status shows two rules |
+| RS05 | The change of RD04, then a removed, without a right to use time | Both saved. Only the moved rule gets a version |
+| RS06 | `sub` removed, then inserted again | No rules, then the version `setup/2/0` |
+| RS07 | A save of the time and one of the rules, in both orders, then a restart | The same settings each time |
+| RS08 | The same save twice, an old `expected_revision`, a fresh base | 200, 409, 409, 200 |
+| RS09 | No session, another account, an Origin, an old sign-in, after logout | 401, 403, 403, 200, 401 |
+| RS10 | Wrong bodies with and without credentials. A request of 4096 bytes and of 4097 | 400 or 413. 200, 431 |
+| RS11 | Wrong exclusions, an unknown key, wrong JSON text | The code and place of each, nothing in the log |
+| RS12 | A missing right, also when the rule is off | `author_use`, `author_grant`. `remove` is saved |
+| RS13 | After the Start and while paused | 409 |
+| RS14 | A full queue, a lost acknowledgement | 503 at once, then no reply and one row |
+| RS15 | Damaged or other saved sections, the largest revision | 503, there also before a wrong `index` |
+| RS16 | A save of the time while saved rules are in force, up to the size limit | Both sections in force, one byte more 503 |

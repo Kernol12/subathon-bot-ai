@@ -39,12 +39,17 @@ bool hex(std::string_view text) noexcept {
 }
 
 // Allocates only for `out`.
-std::optional<BodyCause> read(std::span<const std::byte> body, Request *out) {
+std::optional<BodyCause> read(std::span<const std::byte> body, bool saves, Request *out) {
     using namespace auth_body;
-    enum Member { bits, reference, kind, index, to, definition, all };
-    constexpr MemberRule rules[all]{{"bits", 1024, 512}, {"configuration_ref", 1024, 512},
-                                    {"kind", 1024, 512}, {"index", 1024, 512},
-                                    {"to", 1024, 512},   {"definition", 4096, 4096}};
+    enum Member { bits, reference, kind, index, to, operation, expected, definition, all };
+    constexpr MemberRule rules[all]{{"bits", 1024, 512},
+                                    {"configuration_ref", 1024, 512},
+                                    {"kind", 1024, 512},
+                                    {"index", 1024, 512},
+                                    {"to", 1024, 512},
+                                    {"operation_id", 1024, 512},
+                                    {"expected_revision", 1024, 512},
+                                    {"definition", 4096, 4096}};
     MemberSlot slots[all];
     RootShape root;
     if (auto cause = scan_body(body, rules, slots, root))
@@ -59,28 +64,34 @@ std::optional<BodyCause> read(std::span<const std::byte> body, Request *out) {
     };
     char buffers[definition][512];
     std::string_view values[definition];
-    for (const auto member : {bits, reference, kind, index, to})
-        if (text(member, buffers[member]))
+    for (const auto member : {bits, reference, kind, index, to, operation, expected}) {
+        const bool known = saves ? member != bits : member != operation && member != expected;
+        if (known && text(member, buffers[member]))
             values[member] = {buffers[member], slots[member].decoded_size};
-        else if (member != to || slots[to].present)
+        else if (slots[member].present || (known && member != to))
             return BodyCause::invalid_primitive;
+    }
 
     constexpr std::array<std::string_view, 4> kinds{"new", "replace", "remove", "move"};
     const auto form = std::ranges::find(kinds, values[kind]) - kinds.begin();
     const bool moves = form == 3, defines = form < 2;
     const auto &rule = slots[definition];
-    const auto count = number<std::uint32_t>(values[bits]);
+    const auto count = saves ? std::uint32_t{1} : number<std::uint32_t>(values[bits]);
+    const auto revision = saves ? number<std::int64_t>(values[expected]) : std::int64_t{0};
     const auto from = number<std::uint32_t>(values[index]);
     const auto target = moves ? number<std::uint32_t>(values[to]) : std::uint32_t{0};
     if (form == 4 || slots[to].present != moves || rule.present != defines ||
         (defines && rule.kind != ValueKind::string) || !hex(values[reference]) || !count ||
-        *count < 1 || *count > 1'000'000 || !from || *from > 4096 || !target || *target > 4096)
+        *count < 1 || *count > 1'000'000 || !from || *from > 4096 || !target || *target > 4096 ||
+        !revision || *revision < 0 || (saves && !hex(values[operation])))
         return BodyCause::invalid_primitive;
     if (!out)
         return {};
-    *out = {*count,     std::string(values[reference]),
-            Kind(form), *from,
-            *target,    std::string(defines ? rule.decoded_size : 0, '\0')};
+    const auto ref =
+        QByteArray::fromHex({values[reference].data(), qsizetype(values[reference].size())});
+    *out = {*count,   ref.toStdString(), Kind(form),
+            *from,    *target,           std::string(defines ? rule.decoded_size : 0, '\0'),
+            *revision};
     if (defines)
         (void)text(definition, out->definition);
     return {};
@@ -204,10 +215,13 @@ void stamp(Value &object, const std::string &version) {
 } // namespace
 
 std::optional<BodyCause> check_body(std::span<const std::byte> body) noexcept {
-    return read(body, nullptr);
+    return read(body, false, nullptr);
 }
-std::optional<BodyCause> decode(std::span<const std::byte> body, Request &out) {
-    return read(body, &out);
+std::optional<BodyCause> check_save_body(std::span<const std::byte> body) noexcept {
+    return read(body, true, nullptr);
+}
+std::optional<BodyCause> decode(std::span<const std::byte> body, bool saves, Request &out) {
+    return read(body, saves, &out);
 }
 
 std::variant<Candidate, Refusal> build(const ServerFileConfiguration &current,

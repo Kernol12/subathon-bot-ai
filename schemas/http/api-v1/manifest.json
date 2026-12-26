@@ -308,6 +308,16 @@
       "schema_pointer": "/components/schemas/SetupRuleDraftResult"
     },
     {
+      "path": "examples/setup-rules-save.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupRuleSaveRequest"
+    },
+    {
+      "path": "examples/setup-rules-saved.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SetupRuleSaveResult"
+    },
+    {
       "path": "examples/setup-status-before.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SetupStatus"

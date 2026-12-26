@@ -171,7 +171,7 @@ if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS)
     set(assembly_rows F01_restart F03_logout F04_missing_bearer F05_owner_exists
         F06_unavailable F08_unqualified F09_public)
     set(assembly_credit_rows F02_simulated_providers F10_drain F11_overlay_links
-        F12_saved_maximum)
+        F12_saved_maximum F13_saved_rule)
     set(assembly_rollback_rows F07_simulated_fault_real_host_and_transaction)
     foreach(part assembly assembly_credit assembly_rollback)
         set(target server_api_009a_host_${part})
@@ -335,7 +335,7 @@ if(SUBATHON_BUILD_API_1678_HOST_TESTS)
 endif()
 
 # #1729 reads the rules in force (Y rows), #1730 is their dry run (Z rows) and #1760 tries one change (RD rows).
-# #1774 does all three with saved rules (RS rows).
+# #1774 does all three with saved rules (RS01, RS02) and #1761 saves one change (the other RS rows).
 if(SUBATHON_BUILD_API_1729_HOST_TESTS)
     set(target server_api_009a_host_setup_rules)
     add_executable(${target} setup_rules_tests.cpp)
@@ -352,7 +352,7 @@ if(SUBATHON_BUILD_API_1729_HOST_TESTS)
     foreach(row Y01 Y02 Y03 Y04 Y05 Y06 Y07 Y08 Y09 Y10 Y11 Y12 Y13 Y14
             Z01 Z02 Z03 Z04 Z05 Z06 Z07 Z08 Z09 Z10 Z11 Z12 Z13 Z14 Z15 Z16 Z17 Z18 Z19
             RD01 RD02 RD03 RD04 RD05 RD06 RD07 RD08 RD09 RD10 RD11 RD12 RD13 RD14 RD15 RD16 RD17 RD18
-            RS01 RS02)
+            RS01 RS02 RS03 RS04 RS05 RS06 RS07 RS08 RS09 RS10 RS11 RS12 RS13 RS14 RS15 RS16)
         add_test(NAME api-1729-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1729-host.${row} PROPERTIES
             LABELS "api-1729-host;acceptance;qt;server;loopback" TIMEOUT 240

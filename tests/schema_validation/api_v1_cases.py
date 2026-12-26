@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent structural cases for the api.v1 package (http-api-v1 revision 23 to 24,
+"""Independent structural cases for the api.v1 package (http-api-v1 revision 24 to 25,
 http-api-timer-commands-v1 revision 1, http-api-milestone-progress-v1 revision 2,
 http-api-timer-lifecycle-v1 revision 3, http-api-owner-setup-v1 revision 1 and
 http-api-login-v1 revision 1, http-api-setup-status-v1 revision 3,
 http-api-setup-trial-v1 revision 2, http-api-provider-status-v1 revision 1,
 http-api-setup-time-v1 revision 3,
-http-api-setup-rules-v1 revision 3 to 5 (#1760, #1774),
+http-api-setup-rules-v1 revision 3 to 6 (#1760, #1774, #1761),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
 http-api-streamelements-setup-v1 revision 3,
@@ -72,6 +72,10 @@ _DEFINITION = json.loads(_DRAFT["definition"])
 _AT = {key: _DRAFT[key] for key in ("bits", "configuration_ref", "index")}
 _DRAFTED = {"accepted": True, "revision": "0", "version_ref": "31", "trial": _TRY}
 _NOT_DRAFTED = {"accepted": False, "code": "author_use", "place": "rules.definitions[1].actions[0].delta", "detail": None}
+_COMMAND = {"operation_id": "01", "expected_revision": "0"}
+_KEEP = {**{key: value for key, value in _DRAFT.items() if key != "bits"}, **_COMMAND}
+_KEEP_AT = {**{key: value for key, value in _AT.items() if key != "bits"}, **_COMMAND}
+_KEPT = {"accepted": True, "revision": "1", "configuration_ref": "52", "version_ref": "31"}
 _LINK_COMMAND = {"overlay": "timer", "operation_id": "01", "expected_revision": "0"}
 _LINK = {"overlay": "timer", "generation": "1",
          "link": "https://timer.example/overlay/timer#credential=ov1." + "0" * 64}
@@ -484,6 +488,22 @@ API_V1_CASES = (
           (_NOT_DRAFTED, {"place": "rules.definitions[0].Pasted key"}), (_NOT_DRAFTED, {"place": ""}),
           (_NOT_DRAFTED, {"detail": "other"}), (_DRAFTED, {"revision": 0}), (_DRAFTED, {"trial": None}),
           (_DRAFTED, {"detail": None})))),
+    *((f"save.{kind}", "SetupRuleSaveRequest", {**_KEEP_AT, "kind": kind, **more}, True) for kind, more in (
+        ("new", {"definition": ""}), ("replace", {"definition": _KEEP["definition"]}), ("remove", {}), ("move", {"to": "4096"}))),
+    ("save.largest", "SetupRuleSaveRequest", {**_KEEP, "operation_id": "ff" * 256, "expected_revision": _MAXIMUM}, True),
+    *((f"save.missing_{name}", "SetupRuleSaveRequest",
+       {key: value for key, value in _KEEP.items() if key != name}, False) for name in _KEEP),
+    *((f"save.{index}", "SetupRuleSaveRequest", {**request, **change}, False)
+      for index, (request, change) in enumerate((
+          (_KEEP, {"bits": "100"}), (_KEEP, {"to": "0"}), (_KEEP, {"kind": "remove"}), (_KEEP_AT, {"kind": "move"}),
+          *((_KEEP, {"operation_id": value}) for value in ("", "0", "0A", "ff" * 257)),
+          *((_KEEP, {"expected_revision": value}) for value in (0, "01", "-1", "9223372036854775808"))))),
+    ("saved.changed", "SetupRuleSaveResult", _KEPT, True),
+    ("saved.removed", "SetupRuleSaveResult", {**_KEPT, "version_ref": None}, True),
+    ("saved.refused", "SetupRuleSaveResult", _NOT_DRAFTED, True),
+    *((f"saved.{index}", "SetupRuleSaveResult", {**result, **change}, False) for index, (result, change) in enumerate((
+        (_KEPT, {"revision": "0"}), (_KEPT, {"trial": _TRY}), (_NOT_DRAFTED, {"revision": "1"}),
+        (_NOT_DRAFTED, {"trial": _TRY})))),
     ("rule.smallest", "SetupRule", _RULE, True),
     ("rule.full", "SetupRule",
      {**_RULE, "enabled": True, "priority": "-9223372036854775808", "exclusive_group_ref": "67",

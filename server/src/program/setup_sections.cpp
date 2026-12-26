@@ -32,6 +32,16 @@ QByteArray encode(const ServerFileTimer &timer, const std::string &timer_ref) {
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
 
+// One new row of a checked save.
+void append(const SqliteWorkSession &session, const std::string &installation,
+            const QString &section, std::int64_t revision, const QByteArray &document,
+            const std::string &account_ref, std::int64_t utc_ms) {
+    (void)session.execute({"INSERT INTO main.subathon_setup_sections "
+                           "VALUES(?,?,?,CAST(? AS TEXT),?,?)",
+                           {QByteArray::fromStdString(installation), section, qlonglong(revision),
+                            document, QByteArray::fromStdString(account_ref), qlonglong(utc_ms)}});
+}
+
 // The newest row of one section. nullopt: it is damaged.
 std::optional<SavedSection> newest(const SqliteWorkSession &session, const QByteArray &installation,
                                    const QString &section) {
@@ -118,13 +128,44 @@ TimerSave save_timer(const SqliteWorkSession &session, const std::string &instal
         return TimerSave::unavailable;
     // Allocated before the write, so that the publication after the commit cannot fail.
     auto settings = std::make_unique<const ServerFileConfiguration>(std::move(*effective));
-    (void)session.execute(
-        {"INSERT INTO main.subathon_setup_sections "
-         "VALUES(?,'timer',?,CAST(? AS TEXT),?,?)",
-         {QByteArray::fromStdString(installation), qlonglong(revision + 1), document,
-          QByteArray::fromStdString(change.account_ref), qlonglong(*change.utc_ms)}});
+    append(session, installation, "timer", revision + 1, document, change.account_ref,
+           *change.utc_ms);
     next = std::move(settings);
     return TimerSave::staged;
+}
+
+std::optional<RulesSave> refused_base(const SqliteWorkSession &session,
+                                      const ServerFileConfiguration &current,
+                                      const std::string &configuration_ref,
+                                      std::int64_t expected_revision, std::int64_t revision) {
+    if (SqliteApplicationBundleStore(session).read_state() ||
+        configuration_ref != current.configuration_ref || expected_revision != revision)
+        return RulesSave::conflict;
+    if (revision == std::numeric_limits<std::int64_t>::max()) // no revision is left
+        return RulesSave::unavailable;
+    return {};
+}
+
+RulesSave save_rules(const SqliteWorkSession &session, const std::string &installation,
+                     const ServerFileConfiguration &current, const RulesChange &change,
+                     const RulesCheck &check,
+                     std::unique_ptr<const ServerFileConfiguration> &next) {
+    const auto revisions = revisions_in_force(session, installation, current);
+    if (!revisions)
+        return RulesSave::unavailable;
+    if (const auto refused = refused_base(session, current, change.configuration_ref,
+                                          change.expected_revision, revisions->rules))
+        return *refused;
+    if (!change.utc_ms || *change.utc_ms < 0)
+        return RulesSave::unavailable;
+    // Allocated before the write, as in save_timer.
+    RulesCandidate candidate;
+    if (const auto checked = check(candidate); checked != RulesSave::staged)
+        return checked;
+    append(session, installation, "rules", revisions->rules + 1, candidate.document,
+           change.account_ref, *change.utc_ms);
+    next = std::move(candidate.settings);
+    return RulesSave::staged;
 }
 
 } // namespace subathon::server::program
