@@ -1198,8 +1198,8 @@ class StartTests final : public QObject {
             file = edit(file, "  \"milestones\": " + file_goals + ",\n", "");
             file = edit(file, "  \"timer\": ",
                         "  \"mil\\u0065stones\" : " + file_goals + ",\n  \"timer\": ");
-            const QByteArray last = "\n  },\n  \"\\u0072evision\": ";
-            file = edit(file, "\n  }\n}\n", last + "1\n}\n");
+            const QByteArray last = "\"\\u0072evision\": ";
+            file = edit(file, "\n  }\n}\n", "\n  },\n  " + last + "1\n}\n");
             const auto wanted =
                 edit(edit(with_rules(effective(file, older), no_rules), file_goals, goals),
                      last + "1", last + "3");
