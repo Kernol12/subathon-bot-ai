@@ -89,11 +89,12 @@ PermissionPolicyEntry delta(std::string unit, std::string target) {
     return e;
 }
 struct Grants {
-    Entries grant{delta("milliseconds", "main"), delta("micro_points", "track")};
-    Entries use{allow("timer.state.read", {only("timer", "main")}),
-                allow("timer.start", {only("timer", "main")}),
-                allow("timer.manual_pause", {only("timer", "main")}),
-                allow("milestone.progress.read", {only("track", "track")}),
+    std::string timer = "main", track = "track";
+    Entries grant{delta("milliseconds", timer), delta("micro_points", track)};
+    Entries use{allow("timer.state.read", {only("timer", timer)}),
+                allow("timer.start", {only("timer", timer)}),
+                allow("timer.manual_pause", {only("timer", timer)}),
+                allow("milestone.progress.read", {only("track", track)}),
                 grant[0],
                 grant[1]};
 };
@@ -173,6 +174,28 @@ struct Store {
                  {blob(ref)}});
         });
     }
+    // #1792: the grant is staged, then its transaction ends without a commit. No process crash.
+    void interrupted(const std::function<OwnerSetup(Session)> &grant) {
+        epoch::Image before, inside;
+        auto result = OwnerSetup::unavailable;
+        {
+            SqliteWriter writer;
+            open(writer);
+            epoch::rolled_back(account_sessions_fixture::outcome(writer, [&](auto c) -> QVariant {
+                auto s = c.begin();
+                Cleanup clean{s};
+                before = epoch::active_image(s, tables);
+                result = grant(s);
+                inside = epoch::active_image(s, tables);
+                s.rollback();
+                return 1;
+            }));
+        }
+        require(result == OwnerSetup::staged && inside != before, "Staged before the rollback");
+        work([&](Session s) {
+            require(epoch::active_image(s, tables) == before, "Rollback keeps the exact image");
+        });
+    }
 };
 
 ServerFileConfiguration config(bool score = true) {
@@ -181,6 +204,21 @@ ServerFileConfiguration config(bool score = true) {
         bytes = config_1305::edit(bytes, "\"actions\": [",
                                   R"("actions": [{"action_ref":"points","version_ref":"1",
         "delta":{"unit":"micro_points","target_ref":"track","fixed":"25"}},)");
+    return config_1305::resolved(decode_server_file(bytes));
+}
+// #1792: the only action gives points in place of time.
+ServerFileConfiguration pointsOnly() {
+    return config_1305::resolved(decode_server_file(config_1305::edit(
+        config_1305::f(), R"("unit": "milliseconds", "target_ref": "main", "fixed": "60000")",
+        R"("unit": "micro_points", "target_ref": "track", "fixed": "25")")));
+}
+// #1792: no rules and no milestones, with another timer and another track.
+ServerFileConfiguration emptyLists() {
+    auto bytes =
+        config_1305::edit(config_1305::f(), R"("timer_ref": "main")", R"("timer_ref": "t2")");
+    bytes = bytes.first(bytes.indexOf("\"milestones\"")) +
+            R"("milestones": {"track_ref": "p2", "targets": []}, "rules": {
+            "maximum_chain_depth": 32, "maximum_generated_events": 256, "definitions": []}})";
     return config_1305::resolved(decode_server_file(bytes));
 }
 
@@ -256,9 +294,13 @@ class Permissions final : public QObject {
     }
     void setup_data() {
         QTest::addColumn<OwnerSetup>("expected");
-        // P01 EU-pending (1465.2): any fixed amount, exact configured kinds and targets.
+        // P01 (1465.4, #1792): any fixed amount of both kinds on the exact configured targets,
+        // whatever the rules of the file give.
         QTest::newRow("P01") << OwnerSetup::staged;
         QTest::newRow("P01-time") << OwnerSetup::staged;
+        QTest::newRow("P01-points") << OwnerSetup::staged;
+        QTest::newRow("P01-empty") << OwnerSetup::staged;
+        QTest::newRow("P08") << OwnerSetup::staged;
         QTest::newRow("P02") << OwnerSetup::unauthenticated;
         QTest::newRow("P03") << OwnerSetup::not_owner;
         QTest::newRow("P04") << OwnerSetup::stale;
@@ -272,16 +314,18 @@ class Permissions final : public QObject {
             std::string_view id = QTest::currentDataTag();
             auto account = id == "P02" ? 'Z' : (id == "P03" ? 'B' : 'A');
             auto revision = id == "P04" ? 2 : (id == "P05" ? 4 : 1);
-            auto file = config(id != "P01-time");
-            Grants g;
-            if (id == "P01-time") {
-                g.use.pop_back();
-                g.grant.pop_back();
-            }
+            auto file = id == "P01-points"  ? pointsOnly()
+                        : id == "P01-empty" ? emptyLists()
+                                            : config(id != "P01-time" && id != "P08");
+            const auto g = id == "P01-empty" ? Grants{"t2", "p2"} : Grants{};
             if (id == "P05")
                 db.provisioned(g, file.configuration_ref);
             else if (id != "P06")
                 db.seed(trust());
+            if (id == "P08")
+                db.interrupted([&](Session s) {
+                    return provision_owner_permissions(s, active, {}, db.clock, file, "P0", 1);
+                });
             epoch::Image before;
             db.work([&](Session s) {
                 before = epoch::active_image(s, tables);
@@ -304,6 +348,32 @@ class Permissions final : public QObject {
                             after.mid(0, 4) == before.mid(0, 4),
                         "Exact audit append, identity and enrollment preserved");
             });
+        });
+    }
+    // #1792: an installation from before keeps its rights for time only, also with a file that
+    // now gives both kinds.
+    void P07_earlierInstallation() {
+        scenario([] {
+            Store db;
+            Grants old;
+            old.use.pop_back();
+            old.grant.pop_back();
+            db.provisioned(old, config(false).configuration_ref);
+            const auto file = config();
+            epoch::Image before;
+            db.work([&](Session s) { before = epoch::active_image(s, tables); });
+            for (auto operation : {"P2", "P3"}) {
+                db.work([&](Session s) {
+                    require(provision_owner_permissions(s, active, {}, db.clock, file, operation,
+                                                        1) == OwnerSetup::already_provisioned,
+                            "The earlier sign-in stays the only grant");
+                });
+                db.work([&](Session s) {
+                    exact(Graph(s, "I", combined).load(), combined, 4, old.use, old.grant);
+                    require(epoch::active_image(s, tables) == before,
+                            "Graph and audit stay as they were");
+                });
+            }
         });
     }
     void execution_data() {

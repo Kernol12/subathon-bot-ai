@@ -171,7 +171,7 @@ if(SUBATHON_BUILD_API_009A_FINAL_HOST_TESTS)
     set(assembly_rows F01_restart F03_logout F04_missing_bearer F05_owner_exists
         F06_unavailable F08_unqualified F09_public)
     set(assembly_credit_rows F02_simulated_providers F10_drain F11_overlay_links
-        F12_saved_maximum F13_saved_rule)
+        F12_saved_maximum F13_saved_rule F14_saved_points)
     set(assembly_rollback_rows F07_simulated_fault_real_host_and_transaction)
     foreach(part assembly assembly_credit assembly_rollback)
         set(target server_api_009a_host_${part})

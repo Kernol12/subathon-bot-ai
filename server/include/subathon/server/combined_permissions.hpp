@@ -42,9 +42,10 @@ enum class OwnerSetup {
 // on this work and require the enrolled owner, closed T2, matching M1 audit and
 // pristine reference head 1 with empty channels. A prior provisioning refuses even
 // after revocation. No second bootstrap. Sync to 2, USE to 3, owner GRANT to 4.
-// USE: the three timer operations and track read in catalog order, then configured
-// fixed delta kinds (milliseconds on timer, micro_points on track). GRANT: only
-// those deltas. Individual allow, source = operation, grant "1", singleton allowed_set.
+// USE covers the three timer operations and track read in catalog order, then both fixed
+// delta kinds, milliseconds on timer.timer_ref and micro_points on milestones.track_ref,
+// even with no rules. GRANT covers only those two deltas (#1792).
+// Individual allow, source = operation, grant "1", singleton allowed_set.
 // EU = B (1465.4) allows any fixed amount for that exact kind and target.
 // Append T5 at next ordinal: owner_permissions_provisioned, operation, owner as actor
 // and target, configuration_ref as subject, stage UTC. Never mint rate or credential

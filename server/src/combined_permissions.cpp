@@ -112,19 +112,14 @@ bool configure(StoredPermissionGraph &graph, const ServerFileConfiguration &file
         u.push_back(allow(op, "timer", timer));
     u.push_back(allow("milestone.progress.read", "track", track));
 
-    // CONFIG-1305 binds every fixed delta of a given kind to one target. Emit once
-    // per kind in catalog order, independently of rule and action order.
-    bool time = false, points = false;
+    // CONFIG-1305 binds every fixed delta of a given kind to one target. Refuse any other.
     for (const auto &rule : file.rules.data().rules)
         for (const auto &action : rule.actions) {
             const auto *delta = std::get_if<RuleDeltaAction>(&action.payload);
             if (!delta || !std::holds_alternative<RuleFixedDelta>(delta->delta))
                 return false;
-            if (delta->unit == RuleDeltaUnit::milliseconds && delta->target_ref == timer)
-                time = true;
-            else if (delta->unit == RuleDeltaUnit::micro_points && delta->target_ref == track)
-                points = true;
-            else
+            if (!(delta->unit == RuleDeltaUnit::milliseconds && delta->target_ref == timer) &&
+                !(delta->unit == RuleDeltaUnit::micro_points && delta->target_ref == track))
                 return false;
         }
     const auto add = [&](std::string unit, const std::string &target) {
@@ -133,10 +128,9 @@ bool configure(StoredPermissionGraph &graph, const ServerFileConfiguration &file
         u.push_back(entry);
         g.push_back(std::move(entry));
     };
-    if (time)
-        add("milliseconds", timer);
-    if (points)
-        add("micro_points", track);
+    // Both kinds in catalog order, whatever the rules give now: the owner can save others (#1792).
+    add("milliseconds", timer);
+    add("micro_points", track);
     return true;
 }
 } // namespace
