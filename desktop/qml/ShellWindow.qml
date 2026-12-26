@@ -588,14 +588,16 @@ Window {
                         width: parent.width
                         connectionOf: window.connectionOf
                     }
-                    // Why StreamElements refused the connection. One lasting item, so that a repeated
-                    // read moves nothing.
+                    // Why StreamElements refused the connection, and the channel it named instead of
+                    // the configured one. One lasting item, so that a repeated read moves nothing.
                     Label {
                         objectName: "elementsRefusal"
-                        readonly property string refusal: (window.providerStatus?.rows ?? []).find(row => row.refusalId)?.refusalId ?? ""
+                        readonly property var fact: (window.providerStatus?.rows ?? []).find(row => row.refusalId)
+                        readonly property string channel: fact?.reportedChannelId ?? ""
                         width: parent.width
                         visible: text.length > 0
-                        text: refusal ? qsTrId(refusal) : ""
+                        text: (fact ? qsTrId(fact.refusalId) : "")
+                              + (channel ? "\n" + qsTrId("provider.reported_channel").replace("{id}", () => channel) : "")
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         font.pixelSize: 14

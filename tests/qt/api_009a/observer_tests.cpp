@@ -88,17 +88,20 @@ struct Harness {
     Trace log;
     struct Socket : ws::Port {
         QList<int> &actions;
-        explicit Socket(QList<int> &a) : actions(a) {}
+        int &sends;
+        Socket(QList<int> &a, int &s) : actions(a), sends(s) {}
         void execute(const ws::Command &cmd) override {
             if (auto o = std::get_if<ws::Open>(&cmd))
                 actions << int(o->id);
             if (auto c = std::get_if<ws::Close>(&cmd))
                 actions << -int(c->id);
+            sends += std::holds_alternative<ws::Send>(cmd);
         }
     };
     Recovery http;
     twitch_eventsub_session::Now now{0, 1000};
     QList<int> actions;
+    int sends{};
     std::vector<se::DeliveryCompletion> pending;
     bool refuse{};
     std::optional<StreamElementsObserver> observer;
@@ -107,7 +110,7 @@ struct Harness {
         if (observe)
             observer.emplace("EUR");
         StreamElementsObserver::Scope scope(observe ? &*observer : nullptr);
-        ProviderIO io{[this](auto) { return std::make_unique<Socket>(actions); }, http,
+        ProviderIO io{[this](auto) { return std::make_unique<Socket>(actions, sends); }, http,
                       [this] { return now; }, [](auto, auto) {}};
         se::DeliveryContext context{};
         context.source.scope = astroScope;
@@ -467,6 +470,40 @@ class ObserverTests final : public QObject {
         QCOMPARE(h.actions, QList<int>({1, -1, 2}));
         if (!observe)
             h.log.check({});
+    }
+    void D11_data() { D10_data(); }
+    // #1813: another channel ID in the answer appears in no message and no report.
+    void D11() {
+        QFETCH(bool, observe);
+        Harness h(observe, false);
+        h.greet();
+        const auto name = [&] {
+            h.send(R"({"type":"response","nonce":"1","message":"medlar",)"
+                   R"("data":{"topic":"channel.tips","room":"other-room"}})");
+        };
+        name();
+        QCOMPARE(h.actions, QList<int>({1, -1}));
+        name();
+        h.send();
+        for (auto marker : {"other-room", "medlar", "xxxxxxxxxxxxx"})
+            QVERIFY2(messages.filter(marker).isEmpty(), "channel, provider text or JWT");
+        QCOMPARE(h.actions, QList<int>({1, -1}));
+        QCOMPARE(h.sends, 1);
+        const auto report = std::get<AstroReport>(h.driver->report());
+        QCOMPARE(report.connector.connection, ConnectorConnection::disconnected);
+        QVERIFY(report.refusal);
+        QCOMPARE(streamelements_astro_session::refusal_words.at(size_t(*report.refusal)),
+                 "channel_mismatch");
+        QVERIFY(report.gaps.empty() && !report.item_gaps && !report.completions);
+        QVERIFY(!report.admission && !report.terminal && h.pending.empty());
+        if (!observe)
+            return h.log.check({});
+        h.log.check(Lines{"ready", first, connecting} + welcome() +
+                    Lines{"ack connection=1 outcome=unmatched channel=other "
+                          "refusal=channel_mismatch",
+                          closeOne, QString(connecting).replace("=connecting", "=disconnected"),
+                          "ack connection=1 outcome=late channel=other",
+                          arrival(1, fields, 1, "retired"), refusal(1)});
     }
 };
 QTEST_GUILESS_MAIN(ObserverTests)

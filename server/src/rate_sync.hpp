@@ -70,7 +70,9 @@ struct Published { // The fields of `Success` that the step decides.
 struct Unfit {}; // The proposal is refused and nothing was written: `invalid_proposal`.
 // Both run in the owner's active session and never commit, like `SettingsLog`. `publish` writes in
 // the change of the settlement. Without an answer the whole change is undone, and the same reply
-// may settle again. `verify` tells whether exactly this answer is stored.
+// may settle again. For an applied publication, `verify` checks the exact stored answer. When the
+// earlier state proves the settlement was unapplied, recovery does not check for leftover
+// newest-rate publication rows.
 struct Publisher {
     std::function<std::optional<std::variant<Published, Unfit>>(const SqliteWorkSession &,
                                                                 const Proposal &)>

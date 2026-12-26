@@ -178,4 +178,7 @@ std::variant<Inert, AstroReport> AstroDriver::report() const {
         report.item_gaps += s.item_gaps(reason);
     return report;
 }
+const std::string &AstroDriver::reported_channel() const {
+    return state_->session.reported_channel();
+}
 } // namespace subathon::server::program

@@ -119,9 +119,10 @@ Qt's copy of the request until the reply is released, Qt's network and TLS buffe
 and its history, swap and crash files.
 
 When StreamElements refuses the connection (#1801), the summary on Connections says why and what
-to do, also without the form for the token. The program knows only the seven fixed words of
-`http-api-provider-status-v1` and shows no text of StreamElements. The reason goes with the facts
-it came with; after a token is saved, the next read replaces it.
+to do, also without the form for the token. The program knows only the eight fixed words of
+`http-api-provider-status-v1` and shows no text of StreamElements. The one exception is the channel
+ID beside `channel_mismatch` (#1813), shown as plain data on a second line. The reason goes with the
+facts it came with; after a token is saved, the next read replaces it.
 
 The Twitch application (#1698): when the server advertises `api.twitch-setup.v1`, Connections shows
 the return address and the owner enters or replaces client ID and client secret there. The program

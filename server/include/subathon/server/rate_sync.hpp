@@ -99,8 +99,25 @@ struct Hold {
     std::optional<std::int64_t> left_ms, until_utc;
     std::optional<bool> met;
 };
-// The age of the last success against its threshold, due at equality. `no_fetch`: none so far.
+// Fetch and publication warn at equality. Only a known lack of success gives `no_fetch`. A
+// Frankfurter date warns strictly after the threshold from the following UTC midnight.
 enum class Warning { unknown, no_fetch, clear, due };
+enum class FetchHistory { unknown, never_succeeded, succeeded };
+// One source of the rates in force, with both warnings on their own. A time that is missing, in the
+// future or too far away to count gives no age, and without its age a publication warns `unknown`.
+// No time replaces another one.
+struct BasisAge {
+    std::string observation;
+    // Only from a known publication time. Frankfurter gives none, so there both stay unknown.
+    std::optional<std::int64_t> publication_age_ms;
+    Warning publication{};
+    // Only for Frankfurter: the day that it names for its rates.
+    std::optional<std::chrono::year_month_day> rate_date;
+    Warning date_warning{};
+    // When this source was fetched. A reply with a part of the rates leaves the others older than
+    // the last success. They have no warning of their own.
+    std::optional<std::int64_t> fetched_at_utc_ms, fetch_age_ms;
+};
 struct FailedFetch {
     std::uint64_t attempt{};
     std::optional<std::int64_t> utc;
@@ -135,6 +152,10 @@ struct View {
     std::optional<Hold> retry; // The repeat after them, named by the failed attempt.
     // This server's usage: requests sent or possibly sent, and the possibly sent ones among them.
     std::uint64_t requests{}, uncertain{};
+    FetchHistory history{}; // `unknown` is stored as such and never guessed from a missing success.
+    // Each source of the head in force once, in its order there. One that a manual rate hides
+    // completely is not among them. All ages of a view count to the same time.
+    std::vector<BasisAge> basis;
 };
 
 // Call on the authoritative Qt command thread only. Every call checks its own current right first.

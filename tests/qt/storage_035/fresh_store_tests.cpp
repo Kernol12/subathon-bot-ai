@@ -456,7 +456,8 @@ class Storage035FreshStoreTests final : public QObject {
             Raw db(s.path());
             db.run("PRAGMA foreign_keys=ON");
             db.run("INSERT INTO subathon_account_installation VALUES(1,X'49',X'45',X'52')");
-            // The three tables share the operation reference X'4F' without a conflict.
+            // Only reporting currency and manual history share operation X'4F'. Past-day batches
+            // have no operation column.
             db.run(
                 "INSERT INTO subathon_reporting_currency VALUES(X'49',1,X'455552',X'41',5,X'4F')");
             db.run("INSERT INTO subathon_manual_history VALUES(X'49',20806,X'41',X'42',1,X'302E38',"

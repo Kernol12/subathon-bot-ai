@@ -116,6 +116,16 @@ Cause cause_of(Refusal refusal) {
     }
     return Cause::feature_not_implemented;
 }
+// The head in force with its whole proof, or the reason why there is none.
+core::EffectiveRateSnapshot head_of(const SqliteWorkSession &session) {
+    auto head = SqliteRateOverrideUnit(session).head();
+    if (const auto *refusal = std::get_if<RateStoreRefusal>(&head))
+        throw *refusal == RateStoreRefusal::resource_limit        ? Cause::limit
+        : *refusal == RateStoreRefusal::unavailable               ? Cause::unavailable
+        : *refusal == RateStoreRefusal::unsupported_retained_data ? Cause::unsupported
+                                                                  : Cause::corrupt;
+    return std::get<core::EffectiveRateSnapshot>(std::move(head));
+}
 // Empty or too long, before anything is copied or stored.
 Cause fault(const Command &c) {
     for (const auto *text : {&c.actor, &c.producer, &c.key}) {
@@ -430,6 +440,56 @@ bool same_times(const std::optional<Clock> &a, const std::optional<Clock> &b) {
     };
     return a.has_value() == b.has_value() && (!a || a->utc == b->utc) && tick(a) == tick(b);
 }
+// The time since then. Absent without both, for a time in the future and beyond the numbers.
+std::optional<Ms> since(std::optional<Ms> then, std::optional<Ms> now) {
+    if (!then || !now || *then > *now || (*then < 0 && *now > last_ms + *then))
+        return {};
+    return *now - *then;
+}
+Warning shown(FrankfurterWarning warning) {
+    return warning == FrankfurterWarning::due     ? Warning::due
+           : warning == FrankfurterWarning::clear ? Warning::clear
+                                                  : Warning::unknown;
+}
+// The history, the age of the last success and those of the sources, in their order. The adapter
+// judges the last success and its own sources. The others have a publication time instead of a
+// date.
+void show_ages(View &v, const State &s, const std::vector<core::FetchedRateObservation> &sources,
+               const Clock &now) {
+    auto asked = FrankfurterHistory::unknown;
+    if (s.history == History::never_succeeded)
+        v.history = FetchHistory::never_succeeded, asked = FrankfurterHistory::never_succeeded;
+    else if (s.history == History::succeeded)
+        v.history = FetchHistory::succeeded, asked = FrankfurterHistory::accepted;
+    v.success_utc = s.success ? checked(s.success->at).utc : std::nullopt;
+    std::vector<core::FetchedRateObservation> own;
+    std::ranges::copy_if(sources, std::back_inserter(own), [](const auto &source) {
+        return source.data().context.provider_ref == provider;
+    });
+    const auto fresh = assess_frankfurter_freshness(
+        {asked, v.success_utc, own, now.utc, std::chrono::milliseconds{s.fetch_threshold},
+         std::chrono::milliseconds{s.publication_threshold}});
+    v.fetch_age_ms = fresh.fetch_age_ms;
+    v.fetch_warning =
+        v.history == FetchHistory::never_succeeded ? Warning::no_fetch : shown(fresh.fetch_warning);
+    for (const auto &source : sources) {
+        const auto &context = source.data().context;
+        BasisAge row;
+        row.observation = context.observation_ref;
+        const auto judged = std::ranges::find(fresh.observations, row.observation,
+                                              &FrankfurterObservationFreshness::observation_ref);
+        if (judged != fresh.observations.end()) {
+            const auto date = judged->rate_date ? day_of(*judged->rate_date) : Day{};
+            row.rate_date = date.ok() ? std::optional(date) : std::nullopt;
+            row.date_warning = shown(judged->rate_date_warning);
+        } else if ((row.publication_age_ms = since(context.publication_time.utc_ms, now.utc)))
+            row.publication =
+                *row.publication_age_ms >= s.publication_threshold ? Warning::due : Warning::clear;
+        row.fetched_at_utc_ms = context.fetched_at_utc_ms;
+        row.fetch_age_ms = since(row.fetched_at_utc_ms, now.utc);
+        v.basis.push_back(std::move(row));
+    }
+}
 qlonglong total_changes(const SqliteWorkSession &session) {
     return session.execute({"SELECT total_changes()", {}}).front().front().toLongLong();
 }
@@ -656,12 +716,7 @@ struct Service::Impl {
         const bool whole = key(job) == key(job_for(s, job.past_day, {}));
         need(whole || (!job.past_day && key(job) == key(press_of(s))), Cause::corrupt);
         need(s.issued < last_number, Cause::limit);
-        const auto head = SqliteRateOverrideUnit(session).head();
-        if (const auto *refusal = std::get_if<RateStoreRefusal>(&head))
-            throw *refusal == RateStoreRefusal::resource_limit        ? Cause::limit
-            : *refusal == RateStoreRefusal::unavailable               ? Cause::unavailable
-            : *refusal == RateStoreRefusal::unsupported_retained_data ? Cause::unsupported
-                                                                      : Cause::corrupt;
+        const auto head = head_of(session);
         if (const auto at = waiting_for(s, job); at != s.pending.end())
             s.pending.erase(at);
         if (whole && !job.past_day) {
@@ -672,8 +727,7 @@ struct Service::Impl {
         }
         job.reason = Reason::none;
         ++s.issued, ++s.uncertain;
-        const OpenJob open{std::move(job), s.issued,
-                           std::get<core::EffectiveRateSnapshot>(head).data().snapshot_ref};
+        const OpenJob open{std::move(job), s.issued, head.data().snapshot_ref};
         (void)request_for(open.job, open.attempt); // The adapter admits it.
         s.open.push_back(open);
         std::ranges::sort(s.open, {}, [](const OpenJob &o) { return key(o.job); });
@@ -1121,7 +1175,8 @@ struct Service::Impl {
         const auto now = clock();
         View v;
         Change c;
-        turn(c, [&](const SqliteWorkSession &) {
+        std::optional<core::EffectiveRateSnapshot> head;
+        turn(c, [&](const SqliteWorkSession &session) {
             need(c.prior.has_value(), Cause::not_chosen);
             need(c.prior->last_failure || !c.prior->retry, Cause::corrupt);
             const auto latest = named(c.prior->status_reason);
@@ -1134,6 +1189,7 @@ struct Service::Impl {
                     if (const auto held = hold_press(*c.prior, now))
                         v.press = held->cause; // What a new press would be told now.
                 }
+            head = head_of(session);
             return unchanged();
         });
         if (c.reply.outcome != Outcome::unchanged)
@@ -1154,13 +1210,7 @@ struct Service::Impl {
         v.eligible = eligible(all);
         v.next_slot = s.next;
         v.permitted_utc = permitted(s, now);
-        v.success_utc = s.success ? checked(s.success->at).utc : std::nullopt;
-        if (v.success_utc && now.utc && *now.utc >= *v.success_utc)
-            v.fetch_age_ms = *now.utc - *v.success_utc;
-        if (s.history == History::never_succeeded)
-            v.fetch_warning = Warning::no_fetch;
-        else if (v.fetch_age_ms)
-            v.fetch_warning = *v.fetch_age_ms >= s.fetch_threshold ? Warning::due : Warning::clear;
+        show_ages(v, s, head->data().sources, now);
         for (const auto &open : s.open)
             if (open.job.past_day)
                 v.open = open.job.past_day;

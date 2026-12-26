@@ -946,6 +946,70 @@ int scripted_suffix(World &w) {
     return n;
 }
 
+// #1814, the age of the rates in use. All ages are counted by hand in UTC.
+constexpr auto clear = Warning::clear, due = Warning::due;
+// The clock at this time. Its ticks count from 1 November, so they also fit the dates before D1.
+void read_at(World &w, Ms utc) { w.now = {utc, Tick{"E", utc - on(-29, 0)}}; }
+void reply_with(Newest &w, std::size_t index,
+                std::initializer_list<std::array<const char *, 3>> rows,
+                std::source_location at = std::source_location::current()) {
+    const auto n = QByteArray::number(qulonglong(index + 1));
+    same(w.reply(index, quotes(rows)), "accepted " + n, at);
+}
+// A pin on EUR/USD and EUR/GBP 0.90 from the synthetic source F, which has a publication time and
+// no fetch time. Then the first reply from Frankfurter brings EUR/CHF 1.20.
+Ref mixed(Newest &w, Ms published, const char *date, Ms then,
+          const Settings &settings = wanted_settings()) {
+    save_manual(w, eur_usd("1.50", true),
+                {"P",
+                 {{{"F", "p", "c", "q", "e", {}, {}, {"T", {}}, {"", published}},
+                   {{"EUR", "GBP", "0.90"}}}},
+                 {{0, 1}}});
+    read_at(w, then);
+    w.store();
+    same(w.choose(settings, w.command()), "accepted");
+    same(w.wake(), "accepted 1");
+    reply_with(w, 0, {{date, "CHF", "1.20"}});
+    return w.state().success->observation;
+}
+// What the view has to say about F and about a source from Frankfurter.
+BasisAge from_f(std::optional<Ms> age, Warning warning) {
+    return {"F", age, warning, {}, Warning::unknown, {}, {}};
+}
+BasisAge from_ecb(const Ref &source, Day date, Warning warning, std::optional<Ms> fetched,
+                  std::optional<Ms> age) {
+    return {source, {}, Warning::unknown, date, warning, fetched, age};
+}
+// One view, from one look at the clock, with exactly these sources in any order.
+View in_use(Newest &w, const std::vector<BasisAge> &wanted,
+            std::source_location at = std::source_location::current()) {
+    int looks = 0;
+    const auto clock = std::exchange(w.clock, [&] { return ++looks, w.now; });
+    const auto v = w.shown();
+    w.clock = clock;
+    check(looks == 1, "One look at the clock", at);
+    same("sources " + QByteArray::number(v.basis.size()),
+         "sources " + QByteArray::number(wanted.size()), at);
+    for (const auto &source : wanted) {
+        const auto found = std::ranges::find(v.basis, source.observation, &BasisAge::observation);
+        check(found != v.basis.end(), "The source is there", at);
+        check(found->publication_age_ms == source.publication_age_ms, "Publication age", at);
+        check(found->publication == source.publication, "Publication warning", at);
+        check(found->rate_date == source.rate_date, "Date of the rates", at);
+        check(found->date_warning == source.date_warning, "Date warning", at);
+        check(found->fetched_at_utc_ms == source.fetched_at_utc_ms, "Fetched at", at);
+        check(found->fetch_age_ms == source.fetch_age_ms, "Age of the fetch", at);
+    }
+    return v;
+}
+// The last success of the same view.
+void fetched(const View &v, std::optional<Ms> success, std::optional<Ms> age, Warning warning,
+             std::source_location at = std::source_location::current()) {
+    check(v.success_utc == success, "Last success", at);
+    check(v.fetch_age_ms == age, "Its age", at);
+    check(v.fetch_warning == warning, "Its warning", at);
+}
+
 // The interval sweep of refusal_sweep_tests.cpp: at the edit at 13:00 and as the first choice.
 struct SweepCase {
     const char *name;
@@ -989,9 +1053,16 @@ QString other_entry(int ordinal) {
 QString add(const QString &values) {
     return "INSERT INTO subathon_identity_security_audit VALUES(" + values + ")";
 }
-// Every entry, with the types of its values, in the order of the log.
+// Every entry, with the types of its values, in the order of the log. quote() ends a text at its
+// first NUL, so all bytes of the category are compared with the two names that the rows write.
+QString category_is(const QByteArray &name) {
+    return "WHEN typeof(category)='text' AND hex(category)='" + name.toHex().toUpper() +
+           "' THEN '''" + name + "''' ";
+}
 const QString all_entries =
-    "SELECT quote(installation_ref)||','||quote(ordinal)||','||quote(category)||','||"
+    "SELECT quote(installation_ref)||','||quote(ordinal)||','||CASE " +
+    category_is("rate_configure_provider_accepted") + category_is("streamelements_token_entered") +
+    "ELSE 'another category' END||','||"
     "quote(operation_ref)||','||quote(actor_ref)||','||quote(target_ref)||','||"
     "quote(subject_ref)||','||quote(utc_ms) FROM subathon_identity_security_audit ORDER BY ordinal";
 QByteArray lines(const SqlRows &rows) {
@@ -1805,9 +1876,8 @@ class RateRequestTests final : public QObject {
                           .arg(index == 5 ? "ABORT,'x'" : "IGNORE"));
                 const auto reserved = w.image();
                 same(w.settle(0, frame(200, {}, partial)), "rejected not_saved");
-                check(w.last.transaction == Tx::rolled_back &&
-                          w.last.error ==
-                              (index == 5 ? WorkError::sql_failure : WorkError::work_exception),
+                check(w.last.transaction == Tx::rolled_back && !w.last.value &&
+                          w.last.error == WorkError::sql_failure,
                       "The writer's own error");
                 check(w.image() == reserved && w.counts() == "7/3/1", "Still reserved");
                 w.sql("DROP TRIGGER fault");
@@ -4149,6 +4219,256 @@ class RateRequestTests final : public QObject {
             check(s.pending[0].reason == Reason::provider_wait, "Its reason stays");
             check(after.size() == 1 && w.image() == after[0] && s.revision == 7,
                   "The state of the send is the last one");
+        });
+    }
+
+    // #1814 A01, F1. Each age against its own threshold, and no warning changes a rate.
+    void agesOfBothSources() {
+        row([this] {
+            Newest w(fresh_);
+            const auto then = on(1, 12);
+            const auto chf = mixed(w, on(0, 12), dec1, then);
+            const struct {
+                Ms now, fetch, published;
+                Warning fetch_warning, publication;
+            } reads[]{
+                {on(2, 11, 59), 24 * hour - minute, 48 * hour - minute, clear, clear},
+                {on(2, 12), 24 * hour, 48 * hour, due, clear},
+                {on(3, 12) - 1, 48 * hour - 1, 72 * hour - 1, due, clear},
+                {on(3, 12), 48 * hour, 72 * hour, due, due},
+                {on(3, 12) + 1, 48 * hour + 1, 72 * hour + 1, due, due},
+            };
+            for (const auto &r : reads) {
+                read_at(w, r.now);
+                const auto v = in_use(w, {from_f(r.published, r.publication),
+                                          from_ecb(chf, 2026y / 12 / 1, clear, then, r.fetch)});
+                check(v.history == FetchHistory::succeeded, "The history");
+                fetched(v, then, r.fetch, r.fetch_warning);
+                same(rates_of(w, {"EURGBP", "EURCHF"}), "EURGBP=9/10 EURCHF=6/5");
+            }
+        });
+    }
+    // A02, F2. A refresh with the same rates renews only the fetch. A failure renews nothing.
+    void agesAfterRefresh() {
+        row([this] {
+            Newest w(fresh_);
+            const auto then = on(35, 23) + 1000, midnight = on(36, 0), again = midnight + 1000;
+            const auto chf = mixed(w, on(32, 23) + 1000, "2027-01-01", then);
+            const auto expect = [&](Ms published, Warning date, Ms age) {
+                return in_use(
+                    w, {from_f(published, due), from_ecb(chf, 2027y / 1 / 1, date, then, age)});
+            };
+            read_at(w, midnight);
+            fetched(expect(73 * hour - 1000, clear, hour - 1000), then, hour - 1000, clear);
+            read_at(w, midnight + 1);
+            fetched(expect(73 * hour - 999, due, hour - 999), then, hour - 999, clear);
+            read_at(w, again);
+            same(w.press(), "accepted 2");
+            reply_with(w, 1, {{"2027-01-01", "CHF", "1.20"}});
+            fetched(expect(73 * hour, due, hour), again, 0, clear);
+            same(w.press(), "accepted 3");
+            same(w.reply(2, timed_out), "rejected transient 3");
+            const auto v = expect(73 * hour, due, hour);
+            fetched(v, again, 0, clear);
+            check(v.result == Cause::transient && v.failed && v.failed->attempt == 3,
+                  "The failure is shown");
+            same(rates_of(w, {"EURGBP", "EURCHF"}), "EURGBP=9/10 EURCHF=6/5");
+        });
+    }
+    // A03 and A04, F3. Never asked is known at once. An unknown history stays unknown.
+    void neverFetched() {
+        row([this] {
+            Newest w(fresh_);
+            w.store();
+            same(w.choose(), "accepted");
+            const auto v = in_use(w, {});
+            check(v.history == FetchHistory::never_succeeded, "The history");
+            fetched(v, {}, {}, Warning::no_fetch);
+        });
+    }
+    void unknownHistory() {
+        row([this] {
+            auto seed = chosen();
+            seed.history = History::unknown;
+            Newest w(fresh_, seed);
+            w.store();
+            check(w.state().history == History::unknown, "Stored as unknown");
+            const auto v = in_use(w, {});
+            check(v.history == FetchHistory::unknown, "The history");
+            fetched(v, {}, {}, Warning::unknown);
+        });
+    }
+    // A05, F3. A success in the future, and one whose time is no time.
+    void unusableSuccess() {
+        row([this] {
+            Newest w(fresh_);
+            const auto then = on(-14, 12);
+            read_at(w, then);
+            (void)ask_first(w);
+            reply_with(w, 0, {{"2026-11-16", "USD", "1.10"}});
+            const auto usd = w.state().success->observation;
+            w.now = {then - 1, Tick{"E", w.now.tick->ms + 1}};
+            check(w.shown().history == FetchHistory::succeeded, "The history");
+            fetched(in_use(w, {from_ecb(usd, 2026y / 11 / 16, clear, then, {})}), then, {},
+                    Warning::unknown);
+            auto seed = anchored();
+            seed.success->at.utc = std::numeric_limits<Ms>::min();
+            Newest other(fresh_, seed);
+            other.now.utc = tick_end;
+            const auto v = in_use(other, {});
+            check(v.history == FetchHistory::succeeded, "The history without a time");
+            fetched(v, {}, {}, Warning::unknown);
+        });
+    }
+    // A06. A reply without a valid UTC time. Only its date can be judged.
+    void fetchedWithoutUtc() {
+        row([this] {
+            Newest w(fresh_);
+            read_at(w, on(-10, 12));
+            (void)ask_first(w);
+            w.now.utc.reset();
+            reply_with(w, 0, {{"2026-11-19", "USD", "1.25"}});
+            const auto usd = w.state().success->observation;
+            read_at(w, on(-10, 13));
+            const auto v = in_use(w, {from_ecb(usd, 2026y / 11 / 19, clear, {}, {})});
+            check(v.history == FetchHistory::succeeded, "The history");
+            fetched(v, {}, {}, Warning::unknown);
+        });
+    }
+    // A07, F11. A reply with a part of the rates leaves the other source with its own ages.
+    void agesOfRetainedRates() {
+        row([this] {
+            Newest w(fresh_);
+            const auto first = on(-14, 12), second = on(-10, 12), midnight = on(-7, 0);
+            const Day old_day = 2026y / 11 / 16, new_day = 2026y / 11 / 19;
+            read_at(w, first);
+            (void)ask_first(w);
+            reply_with(w, 0, {{"2026-11-16", "USD", "1.10"}, {"2026-11-16", "GBP", "0.80"}});
+            const auto old_ref = w.state().success->observation;
+            for (const auto &[age, warning] : {std::pair{24 * hour - 1, clear}, {24 * hour, due}}) {
+                read_at(w, first + age);
+                const auto v = in_use(w, {from_ecb(old_ref, old_day, clear, first, age)});
+                check(v.history == FetchHistory::succeeded, "The history");
+                fetched(v, first, age, warning);
+            }
+            read_at(w, second);
+            same(w.press(), "accepted 2");
+            reply_with(w, 1, {{"2026-11-19", "USD", "1.20"}});
+            const auto new_ref = w.state().success->observation;
+            check(new_ref != old_ref, "Two sources");
+            const auto both = [&](Warning old_date, Warning new_date, std::optional<Ms> old_age,
+                                  std::optional<Ms> new_age) {
+                return in_use(w, {from_ecb(old_ref, old_day, old_date, first, old_age),
+                                  from_ecb(new_ref, new_day, new_date, second, new_age)});
+            };
+            read_at(w, second + hour);
+            fetched(both(due, clear, 97 * hour, hour), second, hour, clear);
+            read_at(w, midnight);
+            fetched(both(due, clear, 156 * hour, 60 * hour), second, 60 * hour, due);
+            read_at(w, midnight + 1);
+            fetched(both(due, due, 156 * hour + 1, 60 * hour + 1), second, 60 * hour + 1, due);
+            w.now.utc.reset();
+            fetched(both(Warning::unknown, Warning::unknown, {}, {}), second, {}, Warning::unknown);
+        });
+    }
+    // A08. The thresholds that were chosen: 25 hours for the fetch, 48 for the publication.
+    void chosenThresholds() {
+        row([this] {
+            Newest w(fresh_);
+            auto settings = wanted_settings();
+            settings.fetch_threshold = 25h, settings.publication_threshold = 48h;
+            const auto then = on(34, 0);
+            const auto chf = mixed(w, on(33, 0), "2027-01-01", then, settings);
+            const struct {
+                Ms after;
+                Warning fetch, publication, date;
+            } reads[]{{24 * hour - 1, clear, clear, clear},
+                      {24 * hour, clear, due, clear},
+                      {24 * hour + 1, clear, due, due},
+                      {25 * hour - 1, clear, due, due},
+                      {25 * hour, due, due, due}};
+            for (const auto &r : reads) {
+                read_at(w, then + r.after);
+                fetched(in_use(w, {from_f(24 * hour + r.after, r.publication),
+                                   from_ecb(chf, 2027y / 1 / 1, r.date, then, r.after)}),
+                        then, r.after, r.fetch);
+            }
+        });
+    }
+    // A09. A source that a pin hides completely is not in use and gives no warning.
+    void hiddenByPin() {
+        row([this] {
+            Newest w(fresh_);
+            (void)ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
+            save_manual(w, r16::manual("K3", "revision-1", "B3", "V3", "M3", true),
+                        only_usd(o, "work-" + std::to_string(w.works)).basis);
+            read_at(w, on(5, 12));
+            fetched(in_use(w, {}), on(1, 8), 100 * hour, due);
+            same(rates_of(w, {"EURUSD"}), "EURUSD=5/4");
+        });
+    }
+    // A10. Two warnings, and nothing else happens.
+    void warningChangesNothing() {
+        row([this] {
+            Newest w(fresh_);
+            (void)ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            const auto source = w.state().success->observation;
+            const auto image = w.image();
+            const auto plan = w.plan();
+            const auto rates = rates_in(w.file);
+            const auto arms = w.arms.size();
+            read_at(w, on(5, 0) + 1);
+            const auto v =
+                in_use(w, {from_ecb(source, 2026y / 12 / 1, due, on(1, 8), 88 * hour + 1)});
+            fetched(v, on(1, 8), 88 * hour + 1, due);
+            check(v.result == Cause::none && v.requests == 1 && v.uncertain == 0 && !v.press &&
+                      !v.newest,
+                  "No failure and no other request");
+            check(w.image() == image && w.arms.size() == arms, "Nothing is saved or armed");
+            same(w.plan(), plan);
+            check(w.state().status == Status::changed, "The stored status");
+            same(rates_in(w.file), rates);
+            same(rates_of(w, {"EURUSD"}), "EURUSD=13/10");
+            w.asks(1);
+        });
+    }
+    // A11. Rates that cannot be verified give no part of a view.
+    void damagedRates() {
+        row([this] {
+            Newest w(fresh_);
+            (void)ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            w.sql("DELETE FROM subathon_rate_sync_publication_occurrences");
+            const auto image = w.image();
+            const auto rates = rates_in(w.file);
+            same(look(w), "corrupt");
+            check(w.image() == image, "Nothing is repaired");
+            same(rates_in(w.file), rates);
+            w.asks(1);
+        });
+    }
+    // A12. A publication in the future, no clock, and a difference that no age can hold.
+    void unusablePublication() {
+        row([this] {
+            const Day date = 2026y / 12 / 1;
+            const auto then = on(1, 13);
+            Newest w(fresh_);
+            const auto chf = mixed(w, on(1, 12), dec1, then);
+            w.now = {on(1, 12) - 1, Tick{"E", w.now.tick->ms + 1}};
+            fetched(in_use(w, {from_f({}, Warning::unknown), from_ecb(chf, date, clear, then, {})}),
+                    then, {}, Warning::unknown);
+            w.now.utc.reset();
+            fetched(in_use(w, {from_f({}, Warning::unknown),
+                               from_ecb(chf, date, Warning::unknown, then, {})}),
+                    then, {}, Warning::unknown);
+            Newest other(fresh_);
+            const auto source = mixed(other, std::numeric_limits<Ms>::min(), dec1, then);
+            fetched(in_use(other,
+                           {from_f({}, Warning::unknown), from_ecb(source, date, clear, then, 0)}),
+                    then, 0, clear);
         });
     }
 

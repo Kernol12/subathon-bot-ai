@@ -2349,7 +2349,14 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "StreamElements rejected the request as invalid. Check the Account ID in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server."
+        "text": "StreamElements rejected the request as invalid. Check for a server update. The server does not try again by itself. To try again, save the JWT again or restart the server."
+      }
+    },
+    "provider.refusal.channel_mismatch": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start."
       }
     },
     "provider.refusal.deadline": {
@@ -2377,7 +2384,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "StreamElements refused the connection. The reason is unclear. Check the Account ID and JWT. The server does not try again by itself. To try again, save the JWT again or restart the server."
+        "text": "StreamElements refused the connection. The reason is unclear. Check the JWT. The server does not try again by itself. To try again, save the JWT again or restart the server."
       }
     },
     "provider.refusal.rate_limit": {
@@ -2391,7 +2398,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "StreamElements denied access. Check that the JWT belongs to the account whose Account ID is in the server file. The server does not try again by itself. To try again, save the JWT again or restart the server."
+        "text": "StreamElements denied access. Check that the JWT is complete and still valid. The server does not try again by itself. To try again, save the JWT again or restart the server."
       }
     },
     "provider.removal": {
@@ -2399,6 +2406,15 @@
       "plural": null,
       "forms": {
         "text": "Removal and recovery reset are unavailable. This server offers neither action to the desktop."
+      }
+    },
+    "provider.reported_channel": {
+      "parameters": {
+        "id": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Channel ID from StreamElements: {id}"
       }
     },
     "provider.restart": {

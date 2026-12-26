@@ -2738,7 +2738,8 @@
                 "linked": {"type": ["boolean", "null"]},
                 "health": {"enum": ["unknown", "setup_required", "disconnected", "connecting", "connected"]},
                 "refusal": {"type": "string", "enum": ["unauthorized", "bad_request", "message_type", "internal",
-                                                       "deadline", "rate_limit", "other"]},
+                                                       "deadline", "rate_limit", "other", "channel_mismatch"]},
+                "reported_channel_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}(?![\\s\\S])"},
                 "missing_grants": {"enum": [null, [], ["bits:read"], ["channel:read:subscriptions"],
                                             ["bits:read", "channel:read:subscriptions"]]},
                 "capabilities": {
@@ -2779,6 +2780,8 @@
                 {"properties": {"gap": {"enum": ["open", "unrecoverable", "recovered"]},
                                 "gap_count": {"type": "string", "not": {"const": "0"}}}}
               ],
+              "dependentSchemas": {"reported_channel_id": {"required": ["refusal"],
+                                                           "properties": {"refusal": {"const": "channel_mismatch"}}}},
               "if": {"required": ["refusal"]},
               "then": {"properties": {"provider": {"const": "streamelements"}, "configured": {"const": true},
                                       "linked": {"const": true}, "health": {"const": "disconnected"}}}
