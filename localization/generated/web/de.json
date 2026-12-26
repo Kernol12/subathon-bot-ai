@@ -1393,6 +1393,13 @@
         "text": "Die geführte Einrichtung ist noch offen."
       }
     },
+    "page.time": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeit"
+      }
+    },
     "page.time_unknown": {
       "parameters": {},
       "plural": null,
@@ -2680,6 +2687,125 @@
       "plural": null,
       "forms": {
         "text": "Bitte eine gültige Serveradresse eingeben. Für entfernte Server HTTPS verwenden."
+      }
+    },
+    "time.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Beim nächsten Ablauf"
+      }
+    },
+    "time.day": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Datum"
+      }
+    },
+    "time.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zugriff verweigert. Nur der Inhaber kann diese Einstellungen sehen."
+      }
+    },
+    "time.end": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Festes Ende (Ortszeit)"
+      }
+    },
+    "time.fresh": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Volle Nachfrist"
+      }
+    },
+    "time.grace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nachfrist gilt"
+      }
+    },
+    "time.immediate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Sofortiges Ende"
+      }
+    },
+    "time.inactive": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Einstellungen gelten nur mit Nachfrist."
+      }
+    },
+    "time.limits": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeitgrenzen"
+      }
+    },
+    "time.loading": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einstellungen werden geladen…"
+      }
+    },
+    "time.locked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Timer wurde gestartet. Diese Einstellungen stehen fest."
+      }
+    },
+    "time.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Kein festes Ende"
+      }
+    },
+    "time.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Timer wurde noch nicht gestartet. Diese Einstellungen stehen noch nicht fest."
+      }
+    },
+    "time.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ungültige Antwort zu den Einstellungen."
+      }
+    },
+    "time.shared": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nur Rest der Nachfrist"
+      }
+    },
+    "time.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einstellungen nicht verfügbar."
+      }
+    },
+    "time.zero": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bei null"
       }
     },
     "timer.action.pause": {

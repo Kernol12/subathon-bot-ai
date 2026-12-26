@@ -47,6 +47,8 @@ class TimeSetupModel final : public QObject {
   private:
     QString decode(const HttpReply &reply);
     bool addEnd(QVariantMap &facts, qint64 utc);
+    // Forgets the settings and says why there are none.
+    void forget(const QString &status);
     void cancel();
     void sessionChanged();
     void update();

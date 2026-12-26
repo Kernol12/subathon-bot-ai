@@ -8,6 +8,7 @@
 #include "overlay_links_http.hpp"
 #include "provider_http.hpp"
 #include "sign_out_http.hpp"
+#include "time_setup_http.hpp"
 #include "twitch_setup_http.hpp"
 
 #include <QDesktopServices>
@@ -60,6 +61,9 @@ struct DesktopApplication::Models {
     std::unique_ptr<MilestoneTransport> progressHttp;
     QTimerClock progressWake;
     MilestoneViewModel milestones{progressWake, monotonicNow};
+    std::unique_ptr<TimeSetupTransport> timeHttp;
+    QTimerClock timeWake;
+    TimeSetupModel time{timeWake, monotonicNow, [this] { return zone(); }};
     std::unique_ptr<QTimerClock> wake;
     std::unique_ptr<TimerViewModel> timerView;
     std::unique_ptr<OwnerSetupModel> setup; // destroyed before login and connection
@@ -92,6 +96,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
     models_->language = std::make_unique<LanguageModel>(QLocale::system().name(), std::nullopt);
     models_->guided.setLanguageModel(*models_->language);
     models_->overlays.setLanguageModel(*models_->language);
+    models_->time.setLanguageModel(*models_->language);
     engine.setInitialProperties({{"desktop", QVariant::fromValue(this)},
                                  {"appearance", QVariant::fromValue(appearance)},
                                  {"guidedSetup", QVariant::fromValue(guidedSetup())},
@@ -100,6 +105,7 @@ bool DesktopApplication::loadShell(QQmlApplicationEngine &engine, const QString 
                                  {"twitchSetup", QVariant::fromValue(&models_->twitch)},
                                  {"elementsSetup", QVariant::fromValue(&models_->elements)},
                                  {"milestoneView", QVariant::fromValue(&models_->milestones)},
+                                 {"timeSetup", QVariant::fromValue(&models_->time)},
                                  {"language", QVariant::fromValue(models_->language.get())},
                                  {"visible", true}});
     engine.loadFromModule("Subathon.Desktop", "ShellWindow");
@@ -130,6 +136,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->elementsHttp.reset();
         models_->milestones.detach();
         models_->progressHttp.reset();
+        models_->time.detach();
+        models_->timeHttp.reset();
         models_->timerView.reset();
         models_->setup.reset();
         models_->login.reset();
@@ -140,6 +148,7 @@ bool DesktopApplication::connectToServer(const QString &address) {
     auto *transport = models_->injected;
     auto *guided = dynamic_cast<GuidedSetupTransport *>(transport);
     auto *progress = dynamic_cast<MilestoneTransport *>(transport);
+    auto *time = dynamic_cast<TimeSetupTransport *>(transport);
     auto *providers = dynamic_cast<ProviderTransport *>(transport);
     auto *overlays = dynamic_cast<OverlayLinksTransport *>(transport);
     auto *twitch = dynamic_cast<TwitchSetupTransport *>(transport);
@@ -153,6 +162,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         guided = models_->guidedHttp.get();
         models_->progressHttp = makeMilestoneHttp(origin);
         progress = models_->progressHttp.get();
+        models_->timeHttp = makeTimeSetupHttp(origin);
+        time = models_->timeHttp.get();
         models_->providerHttp = makeProviderHttp(origin);
         providers = models_->providerHttp.get();
         models_->overlayHttp = makeOverlayLinksHttp(origin);
@@ -189,6 +200,8 @@ bool DesktopApplication::connectToServer(const QString &address) {
         models_->elements.bind(*connection(), *login(), *elements);
     if (progress)
         models_->milestones.bind(*connection(), *login(), *progress);
+    if (time)
+        models_->time.bind(*connection(), *login(), *time);
     emit modelsChanged();
     connection()->start();
     return true;
