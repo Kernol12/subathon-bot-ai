@@ -864,7 +864,12 @@ TestCase {
         return [...all.slice(0, 4), words.current, ...all.slice(4), words.draft, ...below]
     }
     // The fields while they can be used; what they hold is no text of the page, see typed().
-    function fieldsOf(words, ...below) { return [words.initial, words.maximum, words.format, ...below, words.save, words.discard] }
+    function fieldsOf(words) { return [words.initial, words.maximum, words.format, words.save, words.discard] }
+    // What became of the draft stands right below the line on all settings, where it stays in sight.
+    function noted(all, ...notes) {
+        const at = [timeWords.en.limits, timeWords.de.limits].includes(all[0]) ? 3 : 1
+        return [...all.slice(0, at), ...notes, ...all.slice(at)]
+    }
     function typed() { return [item("timeInitial").text, item("timeMaximum").text] }
     // Replaces what a field holds, as a person does.
     function type(name, text) {
@@ -906,13 +911,23 @@ TestCase {
                 compare(typed(), ["0:00:01", "0:00:01.500"])
             }
         }
-        both("reason", words => [words.loading, words.draft, words.initial, words.maximum, words[row.tag], words.discard])
+        both("reason", words => [words.loading, words[row.tag], words.draft, words.initial, words.maximum, words.discard])
         answerTime(row.locked ? "G locked" : "G")
         orbit.time(row.locked ? "G locked" : "G")
         both("reason-read", words => row.locked
             ? besideOf(words, limitsOf(words, "locked", "1:00", words.unlimited), words.initial, "0:00:01", words.maximum, "0:00:01.500", words.discard)
-            : besideOf(words, limitsOf(words, "open", "1:00", words.unlimited), ...fieldsOf(words, words.invalid)))
+            : noted(besideOf(words, limitsOf(words, "open", "1:00", words.unlimited), ...fieldsOf(words)), words.invalid))
         compare([hidden("timeSave"), orbit.timeSent([savedD])], [!!row.locked, true])
+        verify(orbit.inView(item("timeNotice")), "the read leaves the reason in sight")
+        if (!row.locked) {
+            shown("timeMaximum").forceActiveFocus(Qt.TabFocusReason)
+            settle()
+            verify(!orbit.inView(item("timeNotice")))
+            orbit.time("G at 1")
+            tryVerify(() => hidden("timeSave"), 3000)
+            settle()
+            verify(orbit.inView(item("timeNotice")), "the change comes into sight")
+        }
         press("timeDiscard")
         compare(timeTexts(), limitsOf(timeWords.en, row.locked ? "locked" : "open", "1:00", "No limit"))
         verify(item("menuTimeSettings").activeFocus)
@@ -924,7 +939,7 @@ TestCase {
         const again = capabilities => {
             orbit.loseServer()
             settle()
-            compare(timeTexts("draft-lost-" + capabilities.length), [words[503], words.draft, words.initial, words.maximum, words.unsure, words.discard])
+            compare(timeTexts("draft-lost-" + capabilities.length), [words[503], words.unsure, words.draft, words.initial, words.maximum, words.discard])
             compare(typed(), ["0:00:01", "0:00:01.500"])
             verify(texts(view().contentItem).includes("Disconnected"))
             orbit.serve(capabilities)
@@ -935,9 +950,9 @@ TestCase {
         saveD()
         compare(timeTexts("draft-saving"), [words.saving, words.draft, words.initial, words.maximum])
         again(withTime)
-        compare(timeTexts(), [words.loading, words.draft, words.initial, words.maximum, words.unsure, words.discard])
+        compare(timeTexts(), [words.loading, words.unsure, words.draft, words.initial, words.maximum, words.discard])
         answerTime("G")
-        compare(timeTexts("draft-unsure"), besideOf(words, limitsOf(words, "open", "1:00", words.unlimited), ...fieldsOf(words, words.unsure)))
+        compare(timeTexts("draft-unsure"), noted(besideOf(words, limitsOf(words, "open", "1:00", words.unlimited), ...fieldsOf(words)), words.unsure))
         verify(shown("timeSave").enabled && orbit.timeSent([savedD]), "nothing is sent by itself")
         item("timeMaximum").forceActiveFocus(Qt.TabFocusReason)
         again(everything)
@@ -1034,7 +1049,7 @@ TestCase {
         settle()
         compare(timeTexts(), [en.loading, en.saved])
         answerTime("D at 1")
-        compare(timeTexts("saved"), limitsOf(en, "open", "0:00:01", "0:00:01.500").concat(en.saved))
+        compare(timeTexts("saved"), noted(limitsOf(en, "open", "0:00:01", "0:00:01.500"), en.saved))
         compare([typed(), hidden("password", "timeSave", "timeDiscard"), orbit.posts("login")], [["", ""], true, 1])
     }
 
@@ -1114,7 +1129,7 @@ TestCase {
         verify(orbit.timeSaveAnswer("503 unavailable"))
         orbit.time("largest at 1")
         settle()
-        check("changed", besideOf(words, limits("open"), words.initial, less, words.maximum, most, words.unsure, words.changed, words.discard))
+        check("changed", noted(besideOf(words, limits("open"), words.initial, less, words.maximum, most, words.discard), words.unsure, words.changed))
         compare(stops(), timeStops.concat("timeDiscard"))
     }
 }
