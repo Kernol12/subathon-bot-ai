@@ -21,8 +21,11 @@ using Groups = std::vector<chain_state::StagedGroup>;
 using OperationReader = std::function<std::optional<Groups>(
     const SqliteWorkSession &, const std::string &, const std::string &)>;
 
-// S7. No group creation or dispatch. Read all groups of this exact operation
+// S7. No group to release and no dispatch. Read all groups of this exact operation
 // in queue order, including decided ones. A missing reader holds the chain.
+// #1771: stage() records the milestones that the unit reached (sqlite-milestone-target-edits-v1
+// revision 3) and returns no group. Damage throws and fails the work. staged() and
+// uncertified_roots() leave out exactly these released groups without actions.
 class ProgramMilestones final : public chain_state::MilestonePort {
   public:
     ProgramMilestones();
@@ -37,8 +40,8 @@ class ProgramMilestones final : public chain_state::MilestonePort {
     // missing one cannot tell, so each chain is then asked through staged().
     std::optional<std::vector<std::string>> uncertified_roots(const SqliteWorkSession &,
                                                               const std::string &) override;
-    // Internal G2 projection only. Verify the immutable Start R and targets,
-    // one score, <=64 targets and no lowering path in the same read.
+    // Verify the immutable Start R and targets, one score and <=64 targets in the same read.
+    // The prefix is the stored history. Only without any does G2 derive it.
     Answer<core::MilestoneProgressionData>
     progress(const SqliteWorkSession &, const ServerFileConfiguration &,
              std::string_view started_configuration_ref) const;

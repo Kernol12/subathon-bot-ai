@@ -594,6 +594,52 @@ inline void unnamed(D status, const Edit &refusal, const Checks &second) {
     require(a.unit.empty(), "no unit in a refused result");
 }
 
+// #1771. What an Accept of example A reaches: 1 and 2 of the targets 1, 2 and 4, at 2.5 points.
+inline const Targets three{point, 2 * point, 4 * point};
+inline void acceptReaches() {
+    Accept x;
+    x.r.q.previous = x.q.basis;
+    x.r.expect(S::ready, 2); // Two previews of the crossings change no table.
+    x.apply(exampleA);
+    reached(x.c, three, {{1, 2500000, 2}});
+    x.repeat();
+    reached(x.c, three, {{1, 2500000, 2}});
+    require(std::get<sd::LiveCut>(x.c.r.program->project(x.c.head())).paused, "still paused");
+}
+// The write of the members fails. All of the work rolls back, and U2 earns both once.
+inline void reachRolledBack() {
+    Accept x;
+    auto kept = x.tables();
+    x.on[Step::between] = [&](auto *) {
+        sql::corrupt(
+            x.c.r.db,
+            {"CREATE TRIGGER interrupted AFTER INSERT ON subathon_milestone_prefix_members "
+             "BEGIN SELECT RAISE(ABORT,'interrupted'); END"});
+    };
+    x.on[Step::closing] = [&](auto *) { sql::corrupt(x.c.r.db, {"DROP TRIGGER interrupted"}); };
+    const auto a = x.ask(D::write_failed);
+    require(Stage{a.transaction, a.error} == Stage{Tx::rolled_back, WorkError::sql_failure},
+            "the armed write failed and the work rolled back");
+    auto after = x.tables();
+    for (const auto &name : {attempts, closures})
+        after[name] = kept[name];
+    require(after == kept, "nothing but the attempt and its closure");
+    x.chain({{1, 0}});
+    x.apply(exampleA, 2);
+    reached(x.c, three, {{1, 2500000, 2, 2}});
+}
+// The acknowledgement of the work's COMMIT is lost. The copy has the credit and both milestones.
+inline void reachUncertain() {
+    Accept x;
+    x.want = exampleA;
+    x.live = x.c.head().token;
+    x.on[Step::between] = [&](auto *) { x.lost(Fault::lose_next_commit_ack); };
+    unknownEnd(x);
+    x.credited();
+    x.repeat();
+    reached(x.c, three, {{1, 2500000, 2}});
+}
+
 // One row per example and variant of the contract and the #1619 brief.
 inline const std::vector<attempt::Row> rows = [] {
     std::vector<attempt::Row> out;
@@ -778,6 +824,9 @@ inline const std::vector<attempt::Row> rows = [] {
                 Checks(all.begin(), all.begin() + int(step) + 1));
         });
     };
+    row("MR05_reached", acceptReaches);
+    row("MR06_rolled_back", reachRolledBack);
+    row("MR07_uncertain", reachUncertain);
     refusedUnit("U_admission", C::admission);
     refusedUnit("U_authorize", C::authorize);
     refusedUnit("U_disclose", C::disclose);

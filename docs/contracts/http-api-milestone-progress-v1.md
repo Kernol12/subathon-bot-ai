@@ -1,4 +1,4 @@
-# HTTP API — milestone progress read v1, revision 1
+# HTTP API — milestone progress read v1, revision 2
 
 CONTRACT-006g ([#980](https://github.com/Kernol12/subathon-bot-ai/issues/980)), class
 normal, narrowed under advisor decision board.139 and the #1303 line l.53; design
@@ -123,9 +123,15 @@ route. No successful partial body exists; after publication begins, failure clos
   the trusted permission catalog, and the owner's grants cover it
   (sqlite-permission-graph-v1 l.27–45). Until then the request is
   `invalid_request` (effective-permissions-api l.239), which is 503.
-- **G2 completion source.** The host reports the committed completion prefix. It may
-  instead derive the prefix from the score (an empty supplied prefix) only while
-  both hold; otherwise, or without either source, step 5 is 503:
+- **G2 completion source.** The host reports the committed completion prefix (revision
+  2, #1771: [application origin](sqlite-milestone-target-edits-v1.md)). It checks the
+  retained R and server file, the targets, the selected definition, the ordered prefix
+  and the origin of each member in the same read. Partial, contradictory or excess
+  facts, or a prefix that misses a reached target, are 503. Only a store without any
+  milestone history, from an event that an older version started, may instead derive
+  the prefix from the score (an empty supplied prefix), and only while both conditions
+  below hold. They do not apply to a stored history. Otherwise, or without either
+  source, step 5 is 503:
   - nothing can lower the score: no negative micro-points delta is applied, and no
     reversal, edit, manual-completion or reset owner is composed. The guard is
     #1331's server-file loader refusal: a negative `micro_points` delta is
@@ -147,7 +153,7 @@ micro-points. `example-token` stands for a well-formed account token.
 | M01 | Score 250000000, no completion | 200; `completed_count` `0`, deficit `0`, remaining `750000000`, interval null |
 | M02 | Score 1500000000 | 200; count `1`, deficit `0`, remaining `500000000`, interval earned `500000000`, span `1000000000` |
 | M03 | Score 2000000000 (exact threshold) | 200; count `2`, deficit `0`, remaining null, interval null |
-| M04 | Committed prefix [`61`], score 800000000 (spec l.294) | 200; count `1`, deficit `200000000`, remaining `1200000000`, interval earned `0`, span `1000000000`. Not reachable under the G2 derivation |
+| M04 | Committed prefix [`61`], score 800000000 (spec l.294) | 200; count `1`, deficit `200000000`, remaining `1200000000`, interval earned `0`, span `1000000000`. Not reachable under the G2 derivation, reachable with a stored history |
 | M05 | Server file `targets` [] | 200; `milestones` [], count `0`, deficit `0`, remaining null, interval null |
 | M06 | No credential | 401 with the Bearer challenge; no head read |
 | M07 | Bearer with an Origin; cookie without the marker | 403 before token crypto or account lookup |
@@ -175,7 +181,7 @@ minimum valid; a missing `interval` or an extra member invalid.
 No running route, implementation, permission grant, completion recording, client
 conformance or platform result follows from this document or a passing schema
 check. Milestone editing, completion, reset and actions stay with #1330 and their
-owners. Also cut to #1330: durable completion recording, negative `micro_points`
+owners. Also cut to #1330: negative `micro_points`
 deltas, a sample server file of at most 64 milestones and a loader refusal above
 64. All seven integrations, all three exchange-rate providers and the full release
 scope remain required.

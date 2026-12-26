@@ -1,4 +1,4 @@
-# SQLite milestone target edits, draft revision 2
+# SQLite milestone target edits, draft revision 3
 
 MILESTONE-002 [#230](https://github.com/Kernol12/subathon-bot-ai/issues/230), Tier A,
 contract correction round 2. Authority is specification v0.45
@@ -91,6 +91,15 @@ facts the edit service is unavailable. Component acceptance supplies explicit
 synthetic configuration, completion and lifecycle facts to this boundary.
 #294 owns live producers, wiring and publication.
 
+**First Start (revision 3, #1771).** The server's successful first Start of 0 to 64
+targets calls this initializer before its COMMIT. Definition revision and
+configuration are both R, the retained rule configuration. The targets are those of
+the server file in their order. The known empty prefix has the revision `start`. Only
+this Start proves that nothing was reached before, because it also sets the score to
+zero. An empty track gets both heads too, since a later refund needs them. A refusal
+rolls the whole Start back. A restart, a preview or a read never initializes. Above 64
+targets nothing is recorded, as before, and no list is shortened.
+
 The **milestone definition head** is keyed by installation/track and selects
 one **immutable milestone definition version** of that track. Each version owns
 the full ordered identity/target list, with a unique scoped revision and a
@@ -119,6 +128,33 @@ under the same writer serialization before live use. MILE-07 later owns
 authorized reset by changing active membership in a new revision while retaining
 old revisions, occurrences and effects. It also owns unstarted group
 cancellation and any replay authorization on re-earning.
+
+**Application origin (revision 3, #1771).** A live or accepted unit of the rule chain
+records what it reached in its own COMMIT, after its operation and unit row exist:
+
+1. Check definition, track, prefix and origins. The score before the unit must not
+   reach a target that the prefix lacks. Damage fails the whole work.
+2. Advance the progression once, at the final score of the unit in micro-points.
+   Without a crossing nothing is written.
+3. Otherwise enroll one released group per new milestone in target order
+   ([group store](sqlite-milestone-groups-v1.md)). Its occurrence reference is
+   `rule-chain.achieved:<operation_ref>:<track position>`, with the one-based position
+   in canonical decimal form. The completion context is the head token after the unit.
+4. Write one new prefix revision, named by that token: all earlier members unchanged,
+   then the new ones with the origin 0 of this operation and occurrence. Compare and
+   advance the prefix head once.
+
+A store without any milestone history belongs to an event that an older version
+started. There the unit writes nothing here and nothing is made up from the score. A
+history that is only partly there is damage, not absence.
+
+| Example | Before | Unit | Stored |
+| --- | --- | --- | --- |
+| Two at once | 0, targets 1, 2, 4 | +2.5 | Members 1 and 2, both at 2.5, one revision of length 2 |
+| No crossing | 2.5, two members | +1 | Nothing |
+| Next one | 3.5, two members | +1 | Length 3. The first two stay at 2.5, the third is at 4.5 |
+| After a refund | 40, one member at target 45 | +10 | Nothing. The member keeps its first score |
+| Older event | 1.5, no history | +2.5 | Nothing |
 
 Read writer-held facts on the same active session. Bind owner-held facts to
 that unit under the same serialization and revision/conditional-write boundary

@@ -8,7 +8,7 @@
 
 namespace subathon::server {
 
-// Revision 1. See docs/contracts/sqlite-milestone-groups-v1.md.
+// Revision 2. See docs/contracts/sqlite-milestone-groups-v1.md.
 class MilestoneGroupsNotImplemented final : public std::logic_error {
   public:
     explicit MilestoneGroupsNotImplemented(const char *entry)

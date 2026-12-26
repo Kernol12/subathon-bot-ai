@@ -5,9 +5,11 @@
 #include "clock_head_move_p.hpp"
 #include "program/intake.hpp"
 #include "start_fixture.hpp"
+#include <QCryptographicHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QtEndian>
 #include <subathon/server/connector_history_profile.hpp>
 #include <subathon/server/rule_action_authority.hpp>
 #include <subathon/server/twitch_intake_profile.hpp>
@@ -135,6 +137,131 @@ struct Credit {
                 "manual pause change");
     }
 };
+
+// #1771. The stored milestone history of a store, written here from
+// sqlite-milestone-target-edits-v1 revision 3 and sqlite-milestone-groups-v1 revision 2, never from
+// a product result. `targets` are micro-points of "m1", "m2" and so on. Every table is compared
+// whole.
+constexpr qint64 point = 1000000;
+using Targets = std::vector<qint64>;
+// One credited unit that reached milestones: its receipt, the score after it and how many.
+struct Reached {
+    int receipt;
+    qint64 score;
+    int count, unit = 1;
+};
+inline QByteArray framed(const QByteArray &text) {
+    QByteArray size(4, '\0');
+    qToBigEndian(quint32(text.size()), size.data());
+    return size + text;
+}
+// [63] of rule-chain-state-v1: the SHA-256 of the framed namespace, root and unit.
+inline QByteArray unitOperation(int receipt, int unit) {
+    return QCryptographicHash::hash(framed("rule-chain.operation") +
+                                        framed("rule-intake:" + QByteArray::number(receipt)) +
+                                        framed("U" + QByteArray::number(unit)),
+                                    QCryptographicHash::Sha256)
+        .toHex();
+}
+inline void stored(Credit &c, const char *what, const QString &sql, const SqlRows &expected) {
+    SqliteReader reader;
+    require(reader.open(c.r.db) == StorageError::none, "milestone reader");
+    const auto result = reader.read({sql, {}}, 4096);
+    require(result.error == StorageError::none, "milestone rows read");
+    require(result.rows == expected, "milestones: " + std::string(what) + ", rows " +
+                                         std::to_string(result.rows.size()) + ", expected " +
+                                         std::to_string(expected.size()));
+}
+// What the first Start writes for the targets.
+inline void definition(Credit &c, const Targets &targets) {
+    const QByteArray I = "I", R = QByteArray::fromStdString(c.file.configuration_ref),
+                     track = QByteArray::fromStdString(c.file.milestones.track_ref);
+    const QString name = "FROM subathon_milestone_definition_";
+    stored(c, "definition",
+           "SELECT installation_ref,track_ref,definition_revision,configuration_ref,"
+           "typeof(predecessor_revision) " +
+               name + "versions",
+           {{I, track, R, R, QString("null")}});
+    SqlRows rows;
+    for (std::size_t i = 0; i < targets.size(); ++i)
+        rows.append({I, track, R, qint64(i) + 1, "m" + QByteArray::number(i + 1), targets[i]});
+    stored(c, "targets", "SELECT * " + name + "targets ORDER BY ordinal", rows);
+    stored(c, "definition head", "SELECT * " + name + "heads", {{I, track, R}});
+}
+// The empty prefix of the Start and what each of `credits` added, in this order.
+inline void reached(Credit &c, const Targets &targets, const std::vector<Reached> &credits) {
+    const QByteArray I = "I", R = QByteArray::fromStdString(c.file.configuration_ref),
+                     track = QByteArray::fromStdString(c.file.milestones.track_ref);
+    const QString null = "null";
+    QByteArray head = "start";
+    SqlRows members, groups, revisions{{I, track, head, 0}};
+    QList<SqlRow> kept;
+    for (const auto &credit : credits) {
+        const auto operation = unitOperation(credit.receipt, credit.unit);
+        head = "rule-chain.state:" + operation;
+        for (int i = 0; i < credit.count; ++i) {
+            const auto position = kept.size() + 1;
+            const auto number = QByteArray::number(position);
+            const auto occurrence = "rule-chain.achieved:" + operation + ":" + number;
+            const SqlRow facts{"m" + number, R, targets.at(std::size_t(position - 1)), credit.score,
+                               head};
+            groups.append(SqlRow{occurrence, I, operation, position} + facts +
+                          SqlRow{null, null, 1});
+            kept.append(SqlRow{position} + facts + SqlRow{0, I, operation, occurrence, null, null});
+        }
+        for (const auto &member : kept)
+            members.append(SqlRow{I, track, head} + member);
+        revisions.append({I, track, head, kept.size()});
+    }
+    const QString prefix = "subathon_milestone_prefix_";
+    stored(c, "members",
+           "SELECT installation_ref,track_ref,prefix_revision,ordinal,milestone_ref,"
+           "definition_revision,target_micro_points,score_micro_points,completion_context_ref,"
+           "origin,operation_scope,operation_ref,application_occurrence_ref,typeof(edit_ref),"
+           "typeof(edit_occurrence_ref) FROM " +
+               prefix + "members JOIN " + prefix +
+               "revisions USING(installation_ref,track_ref,prefix_revision) "
+               "ORDER BY prefix_length,ordinal",
+           members);
+    stored(c, "groups",
+           "SELECT occurrence_ref,operation_scope,operation_ref,queue_order,milestone_ref,"
+           "definition_revision_ref,target_micro_points,score_micro_points,"
+           "completion_context_ref,typeof(presentation_ms),typeof(gap_ms),released "
+           "FROM subathon_milestone_groups ORDER BY queue_order",
+           groups);
+    stored(c, "revisions", "SELECT * FROM " + prefix + "revisions ORDER BY prefix_length",
+           revisions);
+    stored(c, "prefix head", "SELECT * FROM " + prefix + "heads", {{I, track, head}});
+    stored(c, "actions, edits and jobs",
+           "SELECT (SELECT count(*) FROM subathon_milestone_actions),"
+           "(SELECT count(*) FROM subathon_milestone_edit_operations),"
+           "(SELECT count(*) FROM subathon_app_jobs)",
+           {{0, 0, 0}});
+}
+// A store of an older version, or one before its first Start.
+inline void noHistory(Credit &c) {
+    for (const auto *table : {"definition_versions", "definition_targets", "definition_heads",
+                              "prefix_revisions", "prefix_members", "prefix_heads", "groups"})
+        require(!c.r.count(QString("subathon_milestone_") + table),
+                std::string("no milestone row in ") + table);
+}
+// Count, deficit, remaining, earned and span as the writer reads them. -1 is null. Empty without
+// an answer.
+inline std::vector<qint64> figures(Credit &c) {
+    std::vector<qint64> out;
+    c.work([&](auto &s) {
+        const auto read = ProgramMilestones{}.progress(s, c.file, c.file.configuration_ref);
+        const auto &data = std::get<std::optional<core::MilestoneProgressionData>>(read);
+        if (!data)
+            return;
+        const auto &p = data->projection;
+        out = {qint64(data->completed_prefix.size()), qint64(p.track_deficit_micro_points),
+               p.remaining_micro_points ? qint64(*p.remaining_micro_points) : -1,
+               p.interval ? qint64(p.interval->earned_micro_points) : -1,
+               p.interval ? qint64(p.interval->span_micro_points) : -1};
+    });
+    return out;
+}
 
 // #811 controlled fixture only. Grant this single synthetic lane on the
 // disposable store. No program provider startup, key or deployment policy.
@@ -407,12 +534,21 @@ struct Payment final : LiveFinancialRefundInputs, FinancialRefundAuthority {
     Payment(Credit &credit, bool deficit)
         : c(credit), debt(deficit),
           support(receipt(c, "support", "support", core::ReceiptMoney{"20.0000", "EUR"})) {
+        // A Start of this version has written the complete track (#1771).
+        const bool recorded = !debt && c.r.count("subathon_milestone_definition_versions");
+        if (recorded) {
+            Targets targets;
+            for (const auto &target : c.file.milestones.targets)
+                targets.push_back(target.target_micro_points);
+            definition(c, targets);
+            reached(c, targets, {});
+        }
         c.work([&](auto &s) {
             require(SqliteRetainedContextStore(s).retain(
                         {{RetainedKind::configuration, "payment-policy"}, "confirmed", {}}) ==
                         RetainDisposition::inserted,
                     "payment policy");
-            if (!debt)
+            if (!debt && !recorded)
                 require(initialize_milestone_track(s, {{"I", "track"},
                                                        c.file.configuration_ref,
                                                        "definition",
@@ -590,10 +726,11 @@ inline rs::chain::ChainKey precredit(Credit &c) {
                          std::vector<std::string>(c.file.rules.data().rules.size(), "A")};
     rule_intake::Arrivals arrivals("I", root, 1);
     SetupPorts ports(c);
+    ProgramMilestones milestones; // The shipped port, so that its history grows (#1771).
     ServerFileResolution file = c.file;
     ServerFileRuleActions actions(file, ports);
     PermissionGraphRuleAuthority authority("I", combined_permission_graph_trust());
-    rs::RuleChainHost host(*c.r.writer, "I", {arrivals, actions, ports, &authority});
+    rs::RuleChainHost host(*c.r.writer, "I", {arrivals, actions, milestones, &authority});
     require(host.start() == rs::ChainRefusal::none, "fixture host");
     auto t = host.step();
     require(t.outcome == Outcome::committed && t.chain, "fixture credit");
