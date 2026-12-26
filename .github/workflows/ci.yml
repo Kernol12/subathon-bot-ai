@@ -2986,7 +2986,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-978-host$' "$@"
           }
           count="$(run_provider_status -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 15 || { echo "Expected 15 provider status tests, found $count"; exit 1; }
+          test "$count" = 16 || { echo "Expected 16 provider status tests, found $count"; exit 1; }
           run_provider_status --no-tests=error --output-on-failure
       - name: Run owner Twitch setup (#1573)
         if: github.event_name != 'pull_request'
