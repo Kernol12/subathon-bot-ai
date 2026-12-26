@@ -46,7 +46,12 @@
 //   milestones.targets[]      at most 4096 of { "milestone_ref": string 1-256 bytes,
 //                             "target_points": decimal string whose value times 1,000,000 is
 //                             a whole number in 1 .. 2^63-1 (the micro-points) };
-//                             strictly ascending, unique refs; [] is valid
+//                             strictly ascending, unique refs; [] is valid. Both revisions
+//                             decode up to 4,096 targets. Before the first Start the server
+//                             accepts at most 64 targets, including those still unreached. An
+//                             empty list is valid. The server never shortens the list. With a
+//                             stored application head the existing configuration binding
+//                             applies. (#1781, sqlite-setup-sections-v1.md §4)
 //   rules.maximum_chain_depth         integer 1 .. 2^32-1
 //   rules.maximum_generated_events    integer 1 .. 2^32-1
 //   rules.definitions[]       core::RuleDefinition, mapped as below

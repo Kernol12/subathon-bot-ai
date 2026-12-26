@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "credit_fixture.hpp"
+#include "program/milestone_read.hpp"
 #include <algorithm>
 #include <subathon/server/sqlite_contributions.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
@@ -299,14 +300,48 @@ inline void paused(I intent) {
     review.expect(S::stale);
 }
 
+// #1781: the event runs on exactly the file with 65 milestones, valid but for their number.
+inline void startedOver(Credit &c) {
+    const auto bytes = goals(65);
+    const auto ref =
+        "server-file/1/" +
+        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString();
+    for (const auto &file : {c.file, *c.r.program->configuration()})
+        require(file.file_document == bytes && file.configuration_ref == ref &&
+                    file.file_ref == ref + "/file" &&
+                    file.rules_document == c.file.rules_document &&
+                    file.milestones.targets.size() == 65 &&
+                    file.milestones.targets.back().target_micro_points == 65000000,
+                "all 65 milestones in both settings");
+    const auto h = c.head();
+    require(h.configuration_ref == ref && h.balances.size() == 1 &&
+                h.balances[0].kind == ApplicationBalanceKind::score &&
+                h.balances[0].target_ref == "goals" && h.balances[0].units == 0,
+            "one zero balance");
+    c.work([&](auto &s) {
+        const auto retained = [&](const std::string &key, const QByteArray &document) {
+            const auto r = SqliteRetainedContextStore(s).find({RetainedKind::configuration, key});
+            return r && !r->configuration && r->document == document;
+        };
+        require(retained(ref, c.file.rules_document) && retained(ref + "/file", bytes) &&
+                    std::holds_alternative<milestone::Derive>(milestone::stored(s, c.file)),
+                "retained rules and file, no milestone history");
+    });
+}
+
 inline void targetLimit(int count) {
-    Credit c(goals(count));
+    Credit c = count == 65 ? Credit(StartedOver{}, goals(65), goals(64)) : Credit(goals(count));
+    if (count == 65)
+        startedOver(c);
     Cheer lane(c, true);
     Review review(c);
     review.held(lane);
     if (count == 65) {
         auto p = review.expect(S::unsupported);
         require(!p.details || !p.details->award, "no partial crossings");
+        require(review.checks ==
+                    Checks{rc::Check::admission, rc::Check::authorize, rc::Check::disclose},
+                "every check before unsupported");
         return;
     }
     auto a = review.award();

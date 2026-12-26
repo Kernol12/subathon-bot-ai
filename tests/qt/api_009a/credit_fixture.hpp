@@ -51,6 +51,8 @@ template <class T> T awaitResult(auto submit) {
     require(QTest::qWaitFor([reply] { return reply->has_value(); }, 10000), "completion");
     return std::move(**reply);
 }
+// #1781: the tag of a Credit whose event runs with more milestones than the start allows.
+struct StartedOver {};
 struct Credit {
     StartRig r;
     ServerFileConfiguration file;
@@ -64,6 +66,21 @@ struct Credit {
         launch(initial);
         if (start)
             begin();
+    }
+    // The grant and the file are those of `bytes`. Only the launch uses `few`, the same file with
+    // fewer milestones. The settings of `bytes` are then published before the first Start.
+    Credit(StartedOver, const QByteArray &bytes, const QByteArray &few)
+        : file(resolved(decode_server_file(bytes))) {
+        r.bytes = bytes;
+        r.prepare();
+        r.bytes = few;
+        require(r.launch(limits).status == Status::ready, "program ready");
+        r.bytes = bytes;
+        Rig::write(r.file, bytes);
+        r.program->publish(work([](auto &) {}),
+                           std::make_unique<const ServerFileConfiguration>(file));
+        rules = std::make_unique<RulePorts>(*r.program, "I", "A");
+        begin();
     }
     void launch(const StorageLimits &writer = limits) {
         require(r.launch(writer).status == Status::ready, "program ready");

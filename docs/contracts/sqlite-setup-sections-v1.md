@@ -44,9 +44,9 @@ at v35. Each gate adds the exact `verified_v35`, never a range.
 
 ## 3. Effective configuration
 
-The server file is read once and checked completely before any database is opened. An invalid file is refused as
-before, even with saved sections. A stored section is one JSON object with nothing before or after it. Valid
-whitespace inside it stays.
+The server file is read once and checked completely before any database is opened, except for the number of milestones
+that an event can start with (§4). An invalid file is refused as before, even with saved sections. A stored section is
+one JSON object with nothing before or after it. Valid whitespace inside it stays.
 
 | Section | Document |
 | --- | --- |
@@ -81,8 +81,12 @@ passes through, and no log holds a stored value.
 `configuration.invalid (saved timer: resource_limit, no key)`. `saved timer:` and `saved rules:` name the section that
 does not fit, the timer first. A size over the limit with both sections saved is `saved sections:`.
 
-A refusal activates nothing, writes nothing and contacts no provider. An older server program that knows only `timer`
-refuses a store with saved rules as `store_refused`.
+A refusal for a saved section activates nothing, writes nothing and contacts no provider. An older server program that
+knows only `timer` refuses a store with saved rules as `store_refused`.
+
+The 64-milestone startup limit (#1781) is a separate check after the installation and saved sections are verified and
+applied. It runs only when the application state read succeeds with no head. A new store can already have its schema
+and installation identity. No event, clock, Host or provider connection starts on this refusal.
 
 The [time](http-api-setup-time-v1.md) and [rules](http-api-setup-rules-v1.md) routes read in the same way inside their
 own unit. They put the newest documents into the settings in force and go on only if every byte stays the same. A

@@ -28,7 +28,9 @@ enum class Status {
 struct Startup {
     Status status{Status::unavailable};
     std::optional<ServerFileRefusal> file_error;
-    std::string file_fault; // with file_error: server_file_fault, safe to show
+    // With file_error: server_file_fault, safe to show. The application head check can also return
+    // invalid_file after initialization. Its file_fault is a fixed message (#1781).
+    std::string file_fault;
     // Admission refusals have no transaction. Preserve the actual outcome on completion.
     MigrationReason reason{MigrationReason::none};
     TransactionOutcome transaction{TransactionOutcome::not_started};
