@@ -551,11 +551,15 @@ class BackupMakeTests final : public QObject {
     }
     void Y_damaged_history() {
         ready([](Site &s) {
+            const QByteArray damaged = "backups/key-history is damaged or not safe. Nothing was "
+                                       "saved. Inspect the file.\n";
             (void)saved(s, s.make());
+            const auto sound = content(s.history);
             require(QFile::resize(s.history, QFileInfo(s.history).size() - 1), "One byte is lost");
             next_second();
-            s.refused(s.make(), "backups/key-history is damaged or not safe. Nothing was saved. "
-                                "Inspect the file.\n");
+            s.refused(s.make(), damaged);
+            Rig::write(s.history, "20260231" + sound.sliced(8)); // A date that does not exist.
+            s.refused(s.make(), damaged);
         });
     }
 };
