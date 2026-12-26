@@ -594,6 +594,12 @@ class SetupRulesTests final : public QObject {
         t.bits = "1000";
         good &=
             same("over", plainly(t.run()), R"(503 {"code":"unavailable","correlation_id":null})");
+        // One long reference that blocks 200 rules, so the reply would have 1.6 MB.
+        auto blocked = grouped(QByteArray(4096, 'x'), "1");
+        for (int i = 0; i < 200; ++i)
+            blocked += ',' + grouped(QByteArray::number(i));
+        good &= same("blocked", plainly(Try{withRules('[' + blocked + ']'), "", ""}.run()),
+                     R"(503 {"code":"unavailable","correlation_id":null})");
         QVERIFY(good);
     }
     void Z10() {
