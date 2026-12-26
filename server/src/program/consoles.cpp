@@ -320,6 +320,7 @@ struct ProviderConsoles::State : QObject {
                                     snapshot.astro = {};
                                     snapshot.item_gaps = 0;
                                     snapshot.astro_restart = false;
+                                    snapshot.refusal.reset();
                                     grantChanged = true;
                                     update();
                                 }
@@ -455,6 +456,7 @@ struct ProviderConsoles::State : QObject {
         ++report.replacements;
         snapshot.token.reset();
         snapshot.astro.connection = ConnectorConnection::unknown;
+        snapshot.refusal.reset();
         if (intake)
             intake->credential({});
         reload = true;
@@ -535,6 +537,7 @@ struct ProviderConsoles::State : QObject {
             const auto &astro = *current.astro;
             collect(snapshot.astro, astro);
             snapshot.item_gaps = astro.item_gaps;
+            snapshot.refusal = astro.refusal;
             // The first interval can be evicted before the first GET.
             if (!astro.gaps.empty() &&
                 astro.gaps.front().reason == streamelements_astro_session::GapReason::restart)

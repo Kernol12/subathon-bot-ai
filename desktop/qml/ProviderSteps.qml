@@ -20,7 +20,7 @@ Column {
         step("provider.guide.shared3", "systemctl is-active subathon-edge.service subathon-server.service"),
         step("provider.guide.shared4", "sudoedit /etc/subathon/server/server.json"),
         step("provider.guide.shared5", "\"twitch\": { \"installation_callback_url\": \"https://YOUR-SERVER/twitch-return\" }"),
-        step("provider.guide.shared6", "\"streamelements\": { \"channel_id\": \"YOUR-CHANNEL-ID\", \"settlement_policy\": \"accept_provider_settlement\" }"),
+        step("provider.guide.shared6", "\"streamelements\": { \"channel_id\": \"YOUR-ACCOUNT-ID\", \"settlement_policy\": \"accept_provider_settlement\" }"),
         step("provider.guide.shared7"),
         step("provider.guide.shared8", "sudo systemctl start subathon.target"),
         step("provider.guide.shared9", "sudo journalctl -u subathon-server.service -n 20 --no-pager"),

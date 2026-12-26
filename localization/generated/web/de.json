@@ -49,7 +49,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Kanal-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein."
+        "text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Konto-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein."
       }
     },
     "confirm.attempt": {
@@ -168,7 +168,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Auf dem Server ist noch kein StreamElements-Kanal eingetragen. Tragen Sie zuerst die Kanal-ID in die Serverdatei ein."
+        "text": "Auf dem Server fehlt die StreamElements-Konto-ID. Tragen Sie sie zuerst in die Serverdatei ein."
       }
     },
     "elements.denied": {
@@ -1586,7 +1586,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Die channel_id aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen."
+        "text": "Die Konto-ID (channel_id) aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen."
       }
     },
     "provider.guide.elements1.help": {
@@ -1922,21 +1922,21 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Der Eintrag enthält Ihre genaue StreamElements-Kanal-ID. Behalten Sie den bisherigen Wert von settlement_policy bei."
+        "text": "Der Eintrag enthält Ihre genaue StreamElements-Konto-ID. Behalten Sie den bisherigen Wert von settlement_policy bei."
       }
     },
     "provider.guide.shared6.help": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Die Kanal-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Kanal-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei."
+        "text": "Die Konto-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Konto-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei."
       }
     },
     "provider.guide.shared6.instruction": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Kanal-ID."
+        "text": "6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Konto-ID."
       }
     },
     "provider.guide.shared7.expected": {
@@ -2343,6 +2343,55 @@
       "plural": null,
       "forms": {
         "text": "Rückerstattungen"
+      }
+    },
+    "provider.refusal.bad_request": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements hat die Anfrage als ungültig abgelehnt. Prüfen Sie die Konto-ID in der Serverdatei. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."
+      }
+    },
+    "provider.refusal.deadline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements hat die Verbindung abgelehnt. Die Frist für die Autorisierung ist abgelaufen. Prüfen Sie die Internetverbindung des Servers. Der Server versucht es von selbst erneut."
+      }
+    },
+    "provider.refusal.internal": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements hat die Verbindung abgelehnt und meldet einen internen Fehler. Der Server versucht es von selbst erneut."
+      }
+    },
+    "provider.refusal.message_type": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements hat den Nachrichtentyp abgelehnt. Prüfen Sie, ob ein Serverupdate verfügbar ist. Der Server versucht es nicht von selbst erneut."
+      }
+    },
+    "provider.refusal.other": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie die Konto-ID und das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."
+      }
+    },
+    "provider.refusal.rate_limit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements hat die Verbindung abgelehnt und meldet zu viele Anfragen. Prüfen Sie, ob mehrere Server versuchen, sich zu verbinden. Der Server versucht es von selbst erneut."
+      }
+    },
+    "provider.refusal.unauthorized": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT zu dem Konto gehört, dessen Konto-ID in der Serverdatei steht. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu."
       }
     },
     "provider.removal": {

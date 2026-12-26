@@ -587,6 +587,19 @@ Window {
                         width: parent.width
                         connectionOf: window.connectionOf
                     }
+                    // Why StreamElements refused the connection. One lasting item, so that a repeated
+                    // read moves nothing.
+                    Label {
+                        objectName: "elementsRefusal"
+                        readonly property string refusal: (window.providerStatus?.rows ?? []).find(row => row.refusalId)?.refusalId ?? ""
+                        width: parent.width
+                        visible: text.length > 0
+                        text: refusal ? qsTrId(refusal) : ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 14
+                        Accessible.name: text
+                    }
                 }
             }
             OrbitCard {

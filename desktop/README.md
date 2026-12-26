@@ -112,6 +112,11 @@ built, and the request body after the call. Not wiped are short-lived copies in 
 Qt's copy of the request until the reply is released, Qt's network and TLS buffers, the clipboard
 and its history, swap and crash files.
 
+When StreamElements refuses the connection (#1801), the summary on Connections says why and what
+to do, also without the form for the token. The program knows only the seven fixed words of
+`http-api-provider-status-v1` and shows no text of StreamElements. The reason goes with the facts
+it came with; after a token is saved, the next read replaces it.
+
 The Twitch application (#1698): when the server advertises `api.twitch-setup.v1`, Connections shows
 the return address and the owner enters or replaces client ID and client secret there. The program
 never sends them twice by itself, and it names a result only for the revision its own entry got.
