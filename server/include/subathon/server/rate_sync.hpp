@@ -39,11 +39,15 @@ struct SettingsEntry {
     std::uint64_t revision{};
     bool operator==(const SettingsEntry &) const = default;
 };
+// What the change log holds for one entry. `missing`: no row has its revision or its work. `exact`:
+// one row has either of them, and it is this entry. Anything else is `inconsistent`.
+enum class EntryProof { inconsistent, missing, exact };
 // The caller's change log. Both run in the owner's active session and never commit. `append` writes
-// exactly one row, last, with session.execute. False undoes the whole change. `verify` tells
-// whether exactly this entry is stored.
+// exactly one row, last, with session.execute. False undoes the whole change. After an unknown
+// commit only `exact` proves that the change was saved, and only `missing` that it was not.
 struct SettingsLog {
-    std::function<bool(const SqliteWorkSession &, const SettingsEntry &)> append, verify;
+    std::function<bool(const SqliteWorkSession &, const SettingsEntry &)> append;
+    std::function<EntryProof(const SqliteWorkSession &, const SettingsEntry &)> verify;
 };
 
 enum class Outcome {

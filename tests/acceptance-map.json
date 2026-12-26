@@ -345,9 +345,11 @@
         "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1731",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1617",
-        "https://github.com/Kernol12/subathon-bot-ai/issues/1791"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1791",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1647",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1748"
       ],
-      "scope": "The stored choice of the exchange-rate source (version of the currency list, interval, warning thresholds) and its change-log entry are saved in one change or not at all, with a synthetic log and synthetic rights. The server asks for the newest rates at once after the first choice and then on the stored interval, counted from the first success with a valid time (#1731), and a request by hand leaves the plan alone (#1617), with fake transport, clocks and publishing step. The real publishing step stores the newest usable rates and one success in the same change, or nothing (#1791). No caller in the product, no real request and no server route yet."
+      "scope": "The stored choice of the exchange-rate source (version of the currency list, interval, warning thresholds) and its change-log entry are saved in one change or not at all, with a synthetic log and synthetic rights. The server asks for the newest rates at once after the first choice and then on the stored interval, counted from the first success with a valid time (#1731), and a request by hand leaves the plan alone (#1617), with fake transport, clocks and publishing step. The real publishing step stores the newest usable rates and one success in the same change, or nothing (#1791). After an unknown commit, a change counts as not saved only if its log entry is missing as well (#1647). A request by hand uses up a repeat that is due and needs its own right (#1748). No caller in the product, no real request and no server route yet."
     },
     {
       "id": "FX-02",
@@ -371,9 +373,10 @@
         "https://github.com/Kernol12/subathon-bot-ai/issues/398",
         "https://github.com/Kernol12/subathon-bot-ai/issues/400",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
-        "https://github.com/Kernol12/subathon-bot-ai/issues/408"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/408",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1647"
       ],
-      "scope": "Frankfurter historical normalization records exact rates, requested and returned dates, and match facts through fake HTTP. RATES-008 authors 26 pure cases for eligibility, exact display conversion and visible gaps; storage, retrieval and wire use stay with later tasks. RATES-003 verifies matched date-only history, typed profile admission and exact quote evidence through synthetic replies. RATES-004 verifies closed-day history and exact date-matched timestamps with qualified synthetic profile evidence. A requested past day is asked for once, stored once and counted once through a fake transport on the real store, also after a restart or an unknown commit (#1635)."
+      "scope": "Frankfurter historical normalization records exact rates, requested and returned dates, and match facts through fake HTTP. RATES-008 authors 26 pure cases for eligibility, exact display conversion and visible gaps; storage, retrieval and wire use stay with later tasks. RATES-003 verifies matched date-only history, typed profile admission and exact quote evidence through synthetic replies. RATES-004 verifies closed-day history and exact date-matched timestamps with qualified synthetic profile evidence. A requested past day is asked for once, stored once and counted once through a fake transport on the real store, also after a restart or an unknown commit (#1635). After an unknown commit, the day counts as not saved only if it is missing (#1647)."
     },
     {
       "id": "FX-04",
@@ -410,9 +413,11 @@
         "https://github.com/Kernol12/subathon-bot-ai/issues/1635",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1616",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1731",
-        "https://github.com/Kernol12/subathon-bot-ai/issues/1617"
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1617",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1647",
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1748"
       ],
-      "scope": "Frankfurter classifies provider wait evidence with fake HTTP and receipt clocks. RATES-005 owns retry scheduling, clock reconciliation, dispatch gating and request accounting. RATES-003 verifies ExchangeRate-API quota, retry and hold behavior through synthetic transport, scope and clocks. The stored state of the rate requests (catalog version 34) is checked, saved on condition and read back; the schedule uses it (#1731, #1617). Live qualification and shared scheduling remain outside this slice. RATES-004 verifies route waits, holds and requalification over synthetic selection, clock and reply evidence. RATES-012 covers a guarded synthetic attempt that refuses an oversized target with zero dispatch and preserves adapter backoff. The stored waiting times (relative, UTC, short-year date, unreadable) hold across restart and edits, one request to Frankfurter is open at a time and each is counted once, with fake transport and clocks (#1635). A failed request for the newest rates, planned or by hand, is repeated at the earliest after 1, 5 and 15 minutes, then every 60 minutes, without moving the plan, and the status shows the step and the next repeat (#1731, #1617)."
+      "scope": "Frankfurter classifies provider wait evidence with fake HTTP and receipt clocks. RATES-005 owns retry scheduling, clock reconciliation, dispatch gating and request accounting. RATES-003 verifies ExchangeRate-API quota, retry and hold behavior through synthetic transport, scope and clocks. The stored state of the rate requests (catalog version 34) is checked, saved on condition and read back; the schedule uses it (#1731, #1617). Live qualification and shared scheduling remain outside this slice. RATES-004 verifies route waits, holds and requalification over synthetic selection, clock and reply evidence. RATES-012 covers a guarded synthetic attempt that refuses an oversized target with zero dispatch and preserves adapter backoff. The stored waiting times (relative, UTC, short-year date, unreadable) hold across restart and edits, one request to Frankfurter is open at a time and each is counted once, with fake transport and clocks (#1635). A failed request for the newest rates, planned or by hand, is repeated at the earliest after 1, 5 and 15 minutes, then every 60 minutes, without moving the plan, and the status shows the step and the next repeat (#1731, #1617). A request that is stopped before it leaves does not count as uncertain, also when two other days wait (#1647), and a look that finds every place taken changes nothing (#1748)."
     },
     {
       "id": "FX-06",

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1635, #1731 and #1617, rate-sync-schedules-logic-v1.md with corrections 05-10 and decisions
-// 402.50 to 402.60. Every row drives the real owner on a real store. The clock, the rights, the
-// change log, the publishing step, the timer and the transport are fakes, and no request leaves the
-// process.
+// 402.50 to 402.60. Rows of #1647, #1748 and #1791 stand with their number. The owner and its
+// SQLite store are real. The clock, the rights, the change log, the timer and the transport are
+// fakes, and no request leaves the process. The publishing step is absent (World), a fake (Newest)
+// or the real one of #1791 (World::store and fixtureBytes).
 #include "../rates_016/fixture.hpp"
 #include "../storage_035/v35_entry.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
@@ -297,11 +298,18 @@ struct World {
                     return true;
                 },
                 [this](const SqliteWorkSession &s, const SettingsEntry &e) {
-                    return s.execute({"SELECT 1 FROM subathon_reporting_currency WHERE revision=? "
-                                      "AND actor=? AND operation=?",
-                                      {qlonglong(e.revision), QByteArray::fromStdString(e.actor),
-                                       QByteArray::fromStdString(e.work)}})
-                               .size() == 1;
+                    const auto actor = QByteArray::fromStdString(e.actor),
+                               operation = QByteArray::fromStdString(e.work);
+                    const auto rows =
+                        s.execute({"SELECT revision=? AND actor=? AND operation=? "
+                                   "FROM subathon_reporting_currency "
+                                   "WHERE installation_ref=? AND (revision=? OR operation=?)",
+                                   {qlonglong(e.revision), actor, operation, installation,
+                                    qlonglong(e.revision), operation}});
+                    return rows.empty() ? EntryProof::missing
+                           : rows.size() == 1 && rows[0][0].toLongLong() == 1
+                               ? EntryProof::exact
+                               : EntryProof::inconsistent;
                 }};
     }
     // The current revision and a new key, unless the row names them.
@@ -928,6 +936,15 @@ void settled(World &w, const char *counts, Number n, const Ref &head,
     check(s.status == (decision ? Status::changed : Status::unchanged), "Its status", at);
 }
 
+// #1802. The number of the references that the script gave last. The success has to carry it.
+int scripted_suffix(World &w) {
+    const int n = w.refs;
+    const auto s = w.state();
+    check((n == 1 || n == 2) && s.success && s.success->head == "revision-" + std::to_string(n),
+          "The scripted revision");
+    return n;
+}
+
 // The interval sweep of refusal_sweep_tests.cpp: at the edit at 13:00 and as the first choice.
 struct SweepCase {
     const char *name;
@@ -1261,6 +1278,7 @@ class RateRequestTests final : public QObject {
                 same(w.day(day19), index == 3 ? "held denied 10" : "held provider_wait 10");
                 check(w.counts() == "7/2/0" && w.sent.empty() && w.state().pending.size() == 1,
                       "Proved not sent, and the day still waits");
+                check(w.state().pending[0].past_day == day19, "The day that was asked for");
                 return;
             }
             w.leave();
@@ -1433,6 +1451,7 @@ class RateRequestTests final : public QObject {
                  index == 3 ? "held provider_wait 10" : "held clock_unknown 10");
             check(w.counts() == "7/2/0" && w.sent.empty() && w.state().pending.size() == 1,
                   "Not sent, and the day still waits");
+            check(w.state().pending[0].past_day == day19, "The day that was asked for");
         });
     }
 
@@ -3600,7 +3619,7 @@ class RateRequestTests final : public QObject {
             check(w.image() == before, "The request is still open");
             same(w.reply(0, usd()), "accepted 1");
             const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
-            const auto n = w.state().success->head == "revision-1" ? 1 : 2;
+            const auto n = scripted_suffix(w);
             auto change = only_usd(o, "W2", n, "B2");
             change.expired = {0};
             add(rates, change);
@@ -3628,12 +3647,13 @@ class RateRequestTests final : public QObject {
             same(w.reply(0, usd()), "accepted 1");
             const auto o = accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}});
             const auto stored = rates_in(w.file);
-            const auto n = w.state().success->head == "revision-1" ? 1 : 2;
+            const auto n = scripted_suffix(w);
             add(rates, only_usd(o, sound, n));
             same(stored, rates);
             check(stored.at(decisions).begin()->at(2).size() == (index == 1 ? 256 : 9),
                   "The whole key");
             check(w.state().success->work == sound, "The same Work in the success");
+            check(w.state().last_work.work == sound, "The same Work as the last one");
         });
     }
     // Without the right nothing is stored, and a restart counts the request as interrupted.
@@ -3824,6 +3844,193 @@ class RateRequestTests final : public QObject {
             const auto head = r16::call<RateRevisionResult>(
                 *store, [](const auto &s) { return SqliteRateOverrideUnit(s).head(); });
             check(std::holds_alternative<core::EffectiveRateSnapshot>(head), "A verified head");
+        });
+    }
+
+    // #1647 point 1. The earlier document alone does not prove that nothing was saved. The day and
+    // the entry of the change have to be missing.
+    void unapplied_data() { rows({"day-left", "day-gone", "other-entry"}); }
+    void unapplied() {
+        QFETCH(int, index);
+        row([this, index] {
+            const QString document = "SELECT document FROM subathon_rate_sync_state",
+                          days = "SELECT * FROM subathon_history_days",
+                          entries = "SELECT * FROM subathon_reporting_currency";
+            const bool edit = index == 2;
+            World w(fresh_, counted());
+            if (!edit)
+                w.leave();
+            const auto earlier = w.sql(document);
+            w.fault = World::withheld;
+            same(edit ? w.choose(24h) : w.settle(0, frame(200, {}, partial)),
+                 "rejected unresolved");
+            const auto day = w.sql(days);
+            check(w.last.transaction == Tx::committed && w.sql(document) != earlier &&
+                      day.size() == (edit ? 0 : 1),
+                  "Saved, but the answer is lost");
+            rewrite(w, [&](QByteArray &b) { b = earlier[0][0].toByteArray(); });
+            if (index == 1)
+                w.sql("DELETE FROM subathon_history_days");
+            if (edit)
+                w.sql("UPDATE subathon_reporting_currency SET actor=X'626F62'");
+            check(w.sql(document) == earlier && w.sql(days) == (index == 1 ? SqlRows{} : day),
+                  "The earlier document and the day of this row");
+            const auto log = w.sql(entries);
+            check(edit ? log.size() == 1 && log[0][1].toLongLong() == 2 &&
+                             log[0][3].toByteArray() == "bob" &&
+                             log[0][5].toByteArray() == QByteArray::fromStdString(w.logged[0].work)
+                       : log.empty(),
+                  "Only the actor of the entry differs");
+            const auto stored = w.sql(document) + w.sql(days) + log;
+            const auto sent = w.sent.size();
+            same(say(w.service->resolve()),
+                 index == 1 ? "rejected not_saved" : "rejected unresolved");
+            check(w.sql(document) + w.sql(days) + w.sql(entries) == stored && w.sent.size() == sent,
+                  "The proof changes nothing");
+            if (index != 1)
+                return same(w.wake(), "rejected unresolved");
+            check(w.counts() == "7/3/1" && sent == 1, "Still reserved, and sent once");
+            same(w.settle(0, frame(200, {}, partial)), "accepted 10");
+            // Only the key is compared, because each reply gets a new observation id.
+            const auto again = w.sql(days);
+            check(w.counts() == "8/2/0" && w.sent.size() == 1 && again.size() == 1 &&
+                      again[0].first(4) == day[0].first(4),
+                  "Settled once, with one day");
+        });
+    }
+    // #1647 point 2. The log writes exactly its one row, whose missing parent fails the COMMIT.
+    void failedCommit() {
+        row([this] {
+            World w(fresh_);
+            same(w.choose(), "accepted");
+            const auto before = w.image();
+            const auto works = w.logged.size();
+            const QString children = "SELECT 1 FROM subathon_scene_revisions";
+            const auto changes = [](const SqliteWorkSession &s) {
+                return s.execute({"SELECT total_changes()", {}})[0][0].toLongLong();
+            };
+            auto log = w.log();
+            int appended = 0;
+            log.append = [&](const SqliteWorkSession &s, const SettingsEntry &) {
+                const auto start_at = changes(s);
+                (void)s.execute({"INSERT INTO subathon_scene_revisions "
+                                 "VALUES(X'49',X'53',X'41',X'44',NULL,X'01')",
+                                 {}});
+                check(changes(s) == start_at + 1 && s.execute({children, {}}).size() == 1 &&
+                          s.execute({"SELECT 1 FROM subathon_scene_drafts", {}}).empty(),
+                      "One row without its parent");
+                ++appended;
+                return true;
+            };
+            same(say(w.service->choose(w.command(), wanted_settings(24h), log)),
+                 "rejected not_saved");
+            check(appended == 1 && w.last.transaction == Tx::rolled_back &&
+                      w.last.error == WorkError::sql_failure && !w.last.value,
+                  "The log was complete, and the COMMIT failed");
+            check(w.image() == before && w.state().revision == 1 && w.sql(children).empty() &&
+                      w.logged.size() == works && w.sent.empty(),
+                  "As before");
+            same(w.choose(24h), "accepted");
+            check(w.image().size() == before.size() + 1 && w.state().revision == 2,
+                  "Saved once afterwards");
+        });
+    }
+    // #1647 point 3. Stopped before the send while two other days wait: there is no room for it.
+    void stoppedWithoutRoom() {
+        row([this] {
+            auto seed = counted();
+            seed.pending = {queued(day17), queued(day18)};
+            World w(fresh_, seed);
+            bool reserved = false;
+            w.right = [&](Action, const Ref &) {
+                reserved = reserved || (w.last.value && w.counts() == "7/3/1");
+                return !reserved;
+            };
+            same(w.day(day19), "rejected denied 10");
+            const auto s = w.state();
+            check(reserved && s.issued == 10 && w.counts() == "7/2/0" && w.sent.empty(),
+                  "Taken back, and nothing is sent");
+            const auto parts = [](const Job &j) {
+                return std::tuple(j.generation, j.configuration, j.list, j.past_day, j.quotes,
+                                  j.origin, j.reason);
+            };
+            check(std::ranges::equal(s.pending, seed.pending, {}, parts, parts),
+                  "The two days wait as before");
+        });
+    }
+    // #1647 point 5. Damage comes before the used-up numbers.
+    void damagedAtLimit() {
+        row([this] {
+            auto seed = counted();
+            seed.issued = most;
+            seed.pending = {queued(day19)};
+            seed.pending[0].quotes = {"USD"};
+            World w(fresh_, seed);
+            const auto c = w.command();
+            const auto before = w.image();
+            const auto woken = w.wake(), asked = w.day(day19, c);
+            same("wake " + woken + ", day " + asked, "wake rejected corrupt, day rejected corrupt");
+            check(w.image() == before && w.counts() == "7/2/0" && w.sent.empty(), "As before");
+        });
+    }
+
+    // #1748, R1617-6. A press uses up the repeat that is due and that the server has not sent yet.
+    void pressServesRepeat() {
+        row([this] {
+            Newest w(fresh_);
+            w.failed_slot();
+            w.at(on(1, 20, 1));
+            same(w.press(), "accepted 3");
+            const auto s = w.state();
+            check(s.open.size() == 1 && s.open[0].job.origin == Origin::manual && !s.retry,
+                  "One request by hand, and no repeat is left");
+            same(w.wake(), "unchanged");
+            same(w.good(2), "accepted 3");
+            same(w.wake(), "unchanged");
+            w.asks(3);
+            w.next("D2 08:00");
+        });
+    }
+    // #1748. A press needs `manual_sync`, and the server's own request needs `internal_sync`.
+    void rightsApart_data() { rows({"no-manual-sync", "no-internal-sync"}); }
+    void rightsApart() {
+        QFETCH(int, index);
+        row([this, index] {
+            Newest w(fresh_, chosen());
+            const auto missing = index ? Action::internal_sync : Action::manual_sync;
+            w.right = [missing](Action action, const Ref &) { return action != missing; };
+            const auto before = w.image();
+            same(index ? w.wake() : w.press(), "rejected denied");
+            check(w.image() == before && w.sent.empty(), "Nothing is saved or sent");
+            same(index ? w.press() : w.wake(), "accepted 1");
+            w.asks(1);
+            check(w.state().open.at(0).job.origin == (index ? Origin::manual : Origin::activation),
+                  "The request whose right is there");
+        });
+    }
+    // #1748, R1617-8. The look after a request that left finds every place taken.
+    void fullAfterSend() {
+        row([this] {
+            Newest w(fresh_, anchored());
+            w.two_places();
+            w.at(on(1, 9));
+            same(w.day(past), "accepted 2");
+            same(w.day(past2), "accepted 3");
+            same(w.settle(1, frame(429, {"7200"})), "rejected provider_wait 3");
+            same(w.press(), held);
+            same(w.day(past3), held);
+            std::vector<SqlRows> after;
+            w.after_send = [&] { after.push_back(w.image()); };
+            w.at(on(1, 11));
+            same(w.wake(), "accepted 4");
+            w.asks(1, 2);
+            const auto s = w.state();
+            check(s.open.size() == 2 && s.open[0].attempt == 4 && s.open[1].attempt == 2,
+                  "The press and the first day are open");
+            check(s.pending.size() == 1 && s.pending[0].past_day == past3, "The third day waits");
+            check(s.pending[0].reason == Reason::provider_wait, "Its reason stays");
+            check(after.size() == 1 && w.image() == after[0] && s.revision == 7,
+                  "The state of the send is the last one");
         });
     }
 };
