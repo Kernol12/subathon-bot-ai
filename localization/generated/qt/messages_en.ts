@@ -313,9 +313,9 @@
       <translation>Set in the server file.</translation>
     </message>
     <message id="guided.file_help">
-      <source>The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</source>
+      <source>The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</source>
       <extracomment>Guided setup, file help.</extracomment>
-      <translation>The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</translation>
+      <translation>The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.</translation>
     </message>
     <message id="guided.hide">
       <source>Hide setup</source>
@@ -498,9 +498,9 @@
       <translation>Guided setup · The timer has already started</translation>
     </message>
     <message id="guided.synthetic">
-      <source>Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.</source>
+      <source>Try one synthetic cheer with the current rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.</source>
       <extracomment>Guided setup, synthetic.</extracomment>
-      <translation>Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.</translation>
+      <translation>Try one synthetic cheer with the current rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.</translation>
     </message>
     <message id="guided.targets">
       <source>Targets</source>
@@ -2077,6 +2077,11 @@
       <extracomment>Between an event and its own conditions.</extracomment>
       <translation>If</translation>
     </message>
+    <message id="rules.in_force">
+      <source>The current rules match this change. You can discard the draft.</source>
+      <extracomment>After an unconfirmed save of a rule, when the read shows its settings.</extracomment>
+      <translation>The current rules match this change. You can discard the draft.</translation>
+    </message>
     <message id="rules.invalid_syntax">
       <source>Invalid rule format.</source>
       <extracomment>Why the server would not save a switched rule.</extracomment>
@@ -2257,6 +2262,11 @@
       <extracomment>Why the server would not save a switched rule.</extracomment>
       <translation>The change exceeds a server limit.</translation>
     </message>
+    <message id="rules.save_conflict">
+      <source>Save refused. Check the current rules and try your change again before saving.</source>
+      <extracomment>Save of a rule, refused because of other settings or a Start.</extracomment>
+      <translation>Save refused. Check the current rules and try your change again before saving.</translation>
+    </message>
     <message id="rules.schedule">
       <source>Schedule</source>
       <extracomment>Kind of event that a rule waits for, and the name of the schedule that it compares.</extracomment>
@@ -2266,6 +2276,11 @@
       <source>Selected</source>
       <extracomment>Outcome of a rule in a trial.</extracomment>
       <translation>Selected</translation>
+    </message>
+    <message id="rules.source">
+      <source>Once saved, rules override the server file.</source>
+      <extracomment>In the setup, where the rules come from.</extracomment>
+      <translation>Once saved, rules override the server file.</translation>
     </message>
     <message id="rules.source_account">
       <source>Source account</source>
@@ -2599,9 +2614,9 @@
       <translation>Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm. Leave both blank for no hard end.</translation>
     </message>
     <message id="time.file">
-      <source>The console steps explain how to edit the file for rules and targets.</source>
+      <source>The console steps explain how to edit the file for targets.</source>
       <extracomment>In the setup, in place of guided.file_help while the page Time is offered.</extracomment>
-      <translation>The console steps explain how to edit the file for rules and targets.</translation>
+      <translation>The console steps explain how to edit the file for targets.</translation>
     </message>
     <message id="time.forbidden">
       <source>Access denied. Only the owner can save these settings.</source>

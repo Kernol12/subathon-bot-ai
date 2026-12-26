@@ -268,6 +268,7 @@ class RulesSetupHttp final : public RulesSetupTransport {
     ~RulesSetupHttp() override {
         cancelRules();
         cancelTry();
+        cancelSave();
     }
 
     void readRules(const QByteArray &authorization, Completion completion) override {
@@ -293,28 +294,33 @@ class RulesSetupHttp final : public RulesSetupTransport {
 
     void tryDraft(const QByteArray &authorization, const QByteArray &body,
                   Completion completion) override {
-        if (trial_ || authorization.isEmpty())
-            return completion(TransportFailure{});
-        // Qt would choose a language, and the size of this request is counted before
-        // (switchRequest).
-        auto *reply =
-            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
-                         "/api/v1/setup/rules/draft",
-                         {{"Authorization", authorization}, {"Accept-Language", "*"}}, body);
-        finishProtected(trial_, reply, std::move(completion));
+        change("/api/v1/setup/rules/draft", trial_, authorization, body, std::move(completion));
     }
 
     void cancelRules() override { cancelProtected(read_); }
     void cancelTry() override { cancelProtected(trial_); }
 
-    void saveDraft(const QByteArray &, const QByteArray &, Completion completion) override {
-        completion(TransportFailure{});
+    void saveDraft(const QByteArray &authorization, const QByteArray &body,
+                   Completion completion) override {
+        change("/api/v1/setup/rules/save", save_, authorization, body, std::move(completion));
     }
-    void cancelSave() override {}
+    void cancelSave() override { cancelProtected(save_); }
 
   private:
+    void change(const QString &path, QPointer<QNetworkReply> &pending,
+                const QByteArray &authorization, const QByteArray &body, Completion completion) {
+        if (pending || authorization.isEmpty())
+            return completion(TransportFailure{});
+        // Qt would choose a language, and the size of these requests is counted before
+        // (rules_json::Request).
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST", path,
+                         {{"Authorization", authorization}, {"Accept-Language", "*"}}, body);
+        finishProtected(pending, reply, std::move(completion));
+    }
+
     QUrl origin_;
-    QPointer<QNetworkReply> read_, trial_;
+    QPointer<QNetworkReply> read_, trial_, save_;
     QNetworkAccessManager network_;
 };
 

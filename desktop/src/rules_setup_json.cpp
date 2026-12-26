@@ -12,6 +12,8 @@
 #include <QSet>
 #include <QTimeZone>
 
+#include <limits>
+
 namespace subathon::desktop::rules_json {
 namespace {
 using http_json::hasExactMembers;
@@ -458,9 +460,10 @@ QString read(const QJsonObject &body, const Rules &rules, const QString &bits, T
             if (all[i].blocker < 0)
                 continue;
             const auto &rule = rules.definitions[i], &by = rules.definitions[all[i].blocker];
+            // A rule that blocks in both ways excludes.
             if (all[all[i].blocker].nameId != u"rules.selected" ||
-                !(all[i].nameId == u"rules.excluded" ? by.excludes.contains(i)
-                                                     : rule.group && rule.group == by.group))
+                by.excludes.contains(i) != (all[i].nameId == u"rules.excluded") ||
+                (all[i].nameId != u"rules.excluded" && (!rule.group || rule.group != by.group)))
                 return kMalformed;
         }
     }
@@ -593,10 +596,10 @@ Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits) 
                          : Attempt{{}, why == u"time.invalid" ? "guided.refused" : ofTrial(why)};
 }
 
-Request switchRequest(const Rules &rules, int place, const QString &bits,
-                      const QByteArray &authorization, const QByteArray &host) {
+// The members that the trial and the save of a switched rule have in common, or nothing.
+static QJsonObject switchOf(const Rules &rules, int place) {
     if (rules.configuration.size() > 512 || !isReference(rules.configuration))
-        return {{}, "guided.trial_invalid"};
+        return {};
     // The server gives the versions; everything else goes back as it came.
     auto rule = rules.definitions[place].wire;
     rule["enabled"] = !rules.definitions[place].enabled;
@@ -609,15 +612,21 @@ Request switchRequest(const Rules &rules, int place, const QString &bits,
     }
     rule["actions"] = actions;
     const auto text = QJsonDocument(rule).toJson(QJsonDocument::Compact);
-    const QJsonObject request{{"bits", bits},
-                              {"configuration_ref", rules.configuration},
-                              {"kind", "replace"},
-                              {"index", QString::number(place)},
-                              {"definition", QString::fromUtf8(text)}};
+    return {{"configuration_ref", rules.configuration},
+            {"kind", "replace"},
+            {"index", QString::number(place)},
+            {"definition", QString::fromUtf8(text)}};
+}
+
+// `request` for this path, unless it is empty or the server would not read all of it.
+static Request sized(const QJsonObject &request, QByteArrayView path,
+                     const QByteArray &authorization, const QByteArray &host) {
+    if (!request.contains("definition"))
+        return {{}, "guided.trial_invalid"};
     const auto body = QJsonDocument(request).toJson(QJsonDocument::Compact);
     // What is certain of the size that the server counts (reference HTTP §4). A proxy adds fields.
     const auto length = QByteArray::number(body.size());
-    auto size = QByteArrayView("POST/api/v1/setup/rules/draft").size() + 12 + 2 + body.size();
+    auto size = QByteArrayView("POST").size() + path.size() + 12 + 2 + body.size();
     for (const auto &[name, value] :
          {std::pair<QByteArrayView, QByteArrayView>("Authorization", authorization),
           {"Accept", "application/json"},
@@ -630,6 +639,21 @@ Request switchRequest(const Rules &rules, int place, const QString &bits,
           {"Content-Length", length}})
         size += name.size() + value.size() + 4;
     return size > 4096 ? Request{{}, "time.large"} : Request{body, {}};
+}
+
+Request switchRequest(const Rules &rules, int place, const QString &bits,
+                      const QByteArray &authorization, const QByteArray &host) {
+    auto request = switchOf(rules, place);
+    request["bits"] = bits;
+    return sized(request, "/api/v1/setup/rules/draft", authorization, host);
+}
+
+// Why the server would not save the switch, as the answer to both requests.
+static QString refused(const HttpReply &reply, const Rules &rules, int place, Trial &out) {
+    const auto body = http_json::successObject(reply, {"accepted", "code", "place", "detail"});
+    return isPlain(reply) && body["accepted"] == false
+               ? read(body, rules, place, out.refusal.emplace())
+               : kMalformed;
 }
 
 Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const QString &bits) {
@@ -652,20 +676,45 @@ Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const
             changed.configuration != rules.configuration && hasExactMembers(body, kTrial))
             why = read(body, changed, bits, trial);
         trial.revision = accepted["revision"].toString();
-    } else if (isPlain(reply)) {
-        const auto refused =
-            http_json::successObject(reply, {"accepted", "code", "place", "detail"});
-        if (refused["accepted"] == false)
-            why = read(refused, rules, place, trial.refusal.emplace());
+        trial.configuration = changed.configuration;
+        trial.version = accepted["version_ref"].toString();
+    } else {
+        why = refused(reply, rules, place, trial);
     }
     return why.isEmpty() ? Attempt{trial, {}} : Attempt{{}, ofTrial(why)};
 }
 
-Request saveRequest(const Rules &, int, const Trial &, const QString &, const QByteArray &,
-                    const QByteArray &) {
-    return {};
+Request saveRequest(const Rules &rules, int place, const Trial &accepted, const QString &operation,
+                    const QByteArray &authorization, const QByteArray &host) {
+    auto request = switchOf(rules, place);
+    request["operation_id"] = operation;
+    request["expected_revision"] = accepted.revision;
+    return sized(request, "/api/v1/setup/rules/save", authorization, host);
 }
-Attempt trySaved(const HttpReply &, const Rules &, int, const Trial &) { return {}; }
+
+Attempt trySaved(const HttpReply &reply, const Rules &rules, int place, const Trial &accepted) {
+    if (guided::failure(reply, 409, "conflict"))
+        return {{}, "rules.save_conflict"};
+    if (reply.status == 403)
+        return {{}, "time.forbidden"};
+    if (reply.status != 200) {
+        // Neither a full queue nor an answer that says nothing proves that nothing is stored.
+        const auto why = refusal(reply);
+        return {{}, why == u"time.unavailable" || why == kMalformed ? "time.unsure" : why};
+    }
+    const auto saved = http_json::successObject(
+        reply, {"accepted", "revision", "configuration_ref", "version_ref"});
+    const auto revision = number(accepted.revision);
+    if (isPlain(reply) && saved["accepted"] == true && revision &&
+        *revision < std::numeric_limits<qint64>::max() &&
+        saved["revision"] == QString::number(*revision + 1) &&
+        saved["configuration_ref"] == accepted.configuration &&
+        saved["version_ref"] == accepted.version)
+        return {{}, "time.saved"};
+    Trial trial;
+    return refused(reply, rules, place, trial).isEmpty() ? Attempt{trial, {}}
+                                                         : Attempt{{}, "time.unsure"};
+}
 
 QVariantMap display(const Trial &trial, const QLocale &locale) {
     if (trial.refusal)
