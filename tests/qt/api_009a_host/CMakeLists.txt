@@ -335,6 +335,7 @@ if(SUBATHON_BUILD_API_1678_HOST_TESTS)
 endif()
 
 # #1729 reads the rules in force (Y rows), #1730 is their dry run (Z rows) and #1760 tries one change (RD rows).
+# #1774 does all three with saved rules (RS rows).
 if(SUBATHON_BUILD_API_1729_HOST_TESTS)
     set(target server_api_009a_host_setup_rules)
     add_executable(${target} setup_rules_tests.cpp)
@@ -350,7 +351,8 @@ if(SUBATHON_BUILD_API_1729_HOST_TESTS)
     subathon_target_options(${target})
     foreach(row Y01 Y02 Y03 Y04 Y05 Y06 Y07 Y08 Y09 Y10 Y11 Y12 Y13 Y14
             Z01 Z02 Z03 Z04 Z05 Z06 Z07 Z08 Z09 Z10 Z11 Z12 Z13 Z14 Z15 Z16 Z17 Z18 Z19
-            RD01 RD02 RD03 RD04 RD05 RD06 RD07 RD08 RD09 RD10 RD11 RD12 RD13 RD14 RD15 RD16 RD17 RD18)
+            RD01 RD02 RD03 RD04 RD05 RD06 RD07 RD08 RD09 RD10 RD11 RD12 RD13 RD14 RD15 RD16 RD17 RD18
+            RS01 RS02)
         add_test(NAME api-1729-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1729-host.${row} PROPERTIES
             LABELS "api-1729-host;acceptance;qt;server;loopback" TIMEOUT 240

@@ -1,10 +1,11 @@
-# HTTP API — setup time v1, revision 2
+# HTTP API — setup time v1, revision 3
 
 [#1716](https://github.com/Kernol12/subathon-bot-ai/issues/1716) and
 [#1678](https://github.com/Kernol12/subathon-bot-ai/issues/1678), specification v0.45
 §§4 and 16, decisions board.320 and 1678.3. Identity `subathon.http-api.setup-time.v1`
 in the [api.v1 package](../../schemas/http/api-v1/manifest.json). Revision 2 (#1678) adds
-the save to the read.
+the save to the read, revision 3 ([#1774](https://github.com/Kernol12/subathon-bot-ai/issues/1774))
+checks saved rules as well.
 
 ## 1. Routes and access
 
@@ -83,7 +84,7 @@ A save is refused in this order. The read uses steps 2 and 3.
 | | A wrong, missing or extra member, a wrong range, a maximum below the initial value, `confirmation`. The reply names no member | 400 `invalid_primitive` |
 | 2 Access | Session absent, invalid, expired or revoked | 401 `not_authorized` with the Bearer challenge |
 | | Origin or CSRF refused, or another account, also with an old revision and after the Start | 403 `not_authorized` |
-| 3 Facts | Changed pin, unreadable session or permission graph, damaged or unknown saved section, a newest saved timer other than the one in force, failed read | 503 `unavailable` |
+| 3 Facts | Changed pin, unreadable session or permission graph, damaged or unknown saved section, a newest saved section other than the one in force, failed read | 503 `unavailable` |
 | 4 State | A timer state is stored, also paused or finished, or `expected_revision` is not the current revision | 409 `conflict` without detail. The read shows which |
 | 5 Room | The revision is at its maximum, there is no current time, or the server file and the timer together exceed 262,144 bytes | 503 `unavailable` |
 | 6 Write | The commit failed and is known not to be stored | 503 `unavailable` |
@@ -111,7 +112,7 @@ N is start "1000", maximum "1500", no hard end, `grace`, "7000", `shared`.
 | V03 | Two saved revisions, other valid values in the file | Values and revision of the second |
 | V04 | After the Start and while paused | The same values, `editable` false |
 | V05 | No session, another account, an old sign-in of the owner, after logout | 401, 403, 200, 401 |
-| V06 | A stored section with an unknown name, a damaged newest timer, or a sound timer other than the one in force | 503 each |
+| V06 | Stored sections with unknown names, damaged rules, a damaged newest timer, or a sound timer other than the one in force | 503 each |
 | V07 | Repeated reads before and after the Start | The store stays byte for byte |
 | V08 | Private names in the server file | None in reply or log |
 | V09 | Negotiation with and without the edge, and a pending review | Last or absent, and 200 with `editable` false |
@@ -124,5 +125,5 @@ N is start "1000", maximum "1500", no hard end, `grace`, "7000", `shared`.
 | V16 | Every value at an end of its range, then the largest `expected_revision` | 200 with every digit, 409 |
 | V17 | No session, another account, a bearer with an Origin | 401, 403, 403, nothing stored |
 | V18 | A hard end that has passed, Start, no hard end, Start | 200, `deadline_reached`, 200, `started` |
-| V19 | The largest revision, an unknown section, no room | 503 each, nothing stored |
+| V19 | The largest revision, unknown sections and damaged rules, no room | 503 each, nothing stored |
 | V20 | A full queue, then a lost acknowledgement | 503 at once and no row, then no reply and one row |

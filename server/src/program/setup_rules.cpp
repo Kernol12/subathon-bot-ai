@@ -7,12 +7,11 @@
 #include "setup_sections.hpp"
 #include "setup_trial.hpp"
 
+#include <limits>
 #include <subathon/server/protected_route.hpp>
 
 namespace subathon::server::program::setup_rules {
 namespace {
-// No rules are saved yet, so every change starts from this revision (§6.2).
-constexpr std::int64_t saved_revision = 0;
 
 api_negotiation::Reply ok(std::string body) {
     if (body.size() > setup::maximum_body_bytes)
@@ -28,12 +27,13 @@ api_negotiation::Reply refused(const rule_draft::Refusal &why) {
     return ok(R"({"accepted":false,"code":)" + quote(why.code) + R"(,"place":)" + quote(why.place) +
               R"(,"detail":)" + (why.detail.empty() ? "null" : quote(why.detail)) + '}');
 }
-api_negotiation::Reply accepted(const rule_draft::Candidate &candidate, std::uint32_t bits) {
+api_negotiation::Reply accepted(const rule_draft::Candidate &candidate, std::uint32_t bits,
+                                std::int64_t revision) {
     auto trial = setup::try_rules(candidate.settings, bits);
     if (trial.status != 200)
         return trial;
     const auto &version = candidate.version_ref;
-    return ok(R"({"accepted":true,"revision":)" + quote(std::to_string(saved_revision)) +
+    return ok(R"({"accepted":true,"revision":)" + quote(std::to_string(revision)) +
               R"(,"version_ref":)" + (version.empty() ? "null" : quote(hex(version))) +
               R"(,"trial":)" + trial.body + '}');
 }
@@ -48,6 +48,7 @@ struct Dispatcher::Operation {
     std::optional<std::uint32_t> bits{};            // a dry run
     std::optional<rule_draft::Request> draft{};     // one change, and with it either
     std::optional<rule_draft::Candidate> changed{}; // the settings to run, or `reply`
+    std::int64_t revision = 0;                      // of the saved rules that `changed` starts from
     milestone::Access access = milestone::Access::unavailable;
     api_negotiation::Reply reply{};
 };
@@ -70,7 +71,9 @@ milestone::Access Dispatcher::change(Operation &op, const SqliteWorkSession &ses
         op.reply = public_reply::failure(409, "conflict");
         return milestone::Access::permit;
     }
-    auto built = rule_draft::build(file, request, saved_revision);
+    if (op.revision == std::numeric_limits<std::int64_t>::max()) // no revision is left (§6.4)
+        return milestone::Access::unavailable;
+    auto built = rule_draft::build(file, request, op.revision);
     auto *candidate = std::get_if<rule_draft::Candidate>(&built);
     std::optional<rule_draft::Refusal> missing;
     if (!candidate)
@@ -113,8 +116,11 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
             op->access = ports_.owner(context, session, op->command.lookup, [&](const auto &actor) {
                 // One turn: no save can come between the check and the rules.
                 const auto *file = ports_.configuration();
-                if (!file || !revision_in_force(session, ports_.installation, *file))
+                const auto saved =
+                    file ? revisions_in_force(session, ports_.installation, *file) : std::nullopt;
+                if (!saved)
                     return milestone::Access::unavailable;
+                op->revision = saved->rules;
                 if (op->draft)
                     return change(*op, session, actor.account_ref, *file);
                 if (!op->bits)
@@ -130,7 +136,7 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
                 work, op->access, ports_.current(), [] { return true; },
                 [&] {
                     if (op->changed)
-                        return accepted(*op->changed, op->draft->bits);
+                        return accepted(*op->changed, op->draft->bits, op->revision);
                     return op->bits ? setup::try_rules(*ports_.configuration(), *op->bits)
                                     : std::move(op->reply);
                 });

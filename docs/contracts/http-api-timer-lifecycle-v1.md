@@ -1,4 +1,4 @@
-# HTTP API — timer lifecycle v1, revision 2
+# HTTP API — timer lifecycle v1, revision 3
 
 CONTRACT-006n ([#988](https://github.com/Kernol12/subathon-bot-ai/issues/988)), class
 normal, narrowed under #1303 (S5) and advisor decision board.143; design decisions
@@ -105,7 +105,7 @@ nulls are producer invariants the schema does not express.
 lowercase hex, 1..256 decoded bytes (the K4 TimerReference profile). There is no
 `expected_revision`: before the first Start the timer has no head. The client
 cannot supply Main, configuration, deadline, observation, actor or lineage; they
-come from the server file (#1305), with a saved timer in place of its timer value
+come from the server file (#1305), with each saved section in place of its value there
 ([setup sections §3](sqlite-setup-sections-v1.md#3-effective-configuration)), also one that was saved
 while this server runs ([setup time](http-api-setup-time-v1.md)), and the live clock.
 

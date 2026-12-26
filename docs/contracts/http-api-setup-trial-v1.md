@@ -1,4 +1,4 @@
-# HTTP API — setup trial v1, revision 1
+# HTTP API — setup trial v1, revision 2
 
 [API-042](https://github.com/Kernol12/subathon-bot-ai/issues/1527), specification
 v0.45 §16 SETUP-01, decisions 290.2, 290.3 and 1527.1–2.
@@ -36,8 +36,8 @@ credentials, names, references or URLs in a reply or request log.
 
 ## 2. Disposable state
 
-Use all rules from the validated server file for this process, with a
-[saved timer](sqlite-setup-sections-v1.md) in place of its timer value from the commit
+Use all rules from the validated server file for this process, with each
+[saved section](sqlite-setup-sections-v1.md) in place of its value there from the commit
 of that save on. In the copy,
 map each milliseconds target equal byte for byte to `timer_ref` to `Main`.
 Refuse any other milliseconds target. Keep micro-points on the file's own

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // http-api-setup-rules-v1, examples Y01–Y14 of the read (#1729), Z01–Z19 of the dry run (#1730) and
-// RD01–RD18 of one change that is not saved (#1760).
+// RD01–RD18 of one change that is not saved (#1760), RS01 and RS02 with saved rules (#1774).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 #include "program/setup_rules.hpp"
@@ -394,6 +394,11 @@ struct RulesRig : AssemblyRig {
         launch_scripted(deployment(true));
         require(ready() && owner(), "signed-in owner");
     }
+    // The rules of the file, saved once more as they are.
+    void saveRules(const QByteArray &document, qint64 revision) {
+        exec("INSERT INTO subathon_setup_sections VALUES(X'49','rules'," +
+             QString::number(revision) + ",CAST(X'" + document.toHex() + "' AS TEXT),X'41',500)");
+    }
     std::string rules(std::string_view lines) {
         return wire(request("GET", rulesPath, lines)).bytes;
     }
@@ -417,6 +422,15 @@ struct RulesRig : AssemblyRig {
                 "signed-in owner of the shipped server");
     }
 };
+// #1774: the sample with compact rules, whose action already has a version of saved revision 2.
+const QByteArray numbered = edit(sub, R"("action_ref":@add@,"version_ref":@1@)",
+                                 R"("action_ref":@add@,"version_ref":@setup/2/0@)");
+const QByteArray compactRules =
+    R"({"maximum_chain_depth":32,"maximum_generated_events":256,"definitions":[)" +
+    text(numbered, false) + "]}";
+const QByteArray compactFile = changed(sample, numbered);
+const QByteArray compactReply = edit(
+    expected('[' + numbered + ']'), version(withRules('[' + numbered + ']')), version(compactFile));
 // The replies of a server on `file`, by default the scripted one.
 bool drafts(const std::vector<Draft> &cases, const QByteArray &file = sample) {
     RulesRig r;
@@ -607,9 +621,12 @@ class SetupRulesTests final : public QObject {
         REPLY(r.rules(), unauthorized);
     }
     void Y10() {
-        // Every reply is collected first, so that one run shows all three.
+        // Every reply is collected first, so that one run shows all six.
         std::string replies;
         for (const auto &[section, document] : std::vector<std::pair<QString, QByteArray>>{
+                 {"a", "{}"},
+                 {"s", "{}"},
+                 {"z", "{}"},
                  {"rules", "{}"},
                  {"timer", "{}"},
                  {"timer", R"({"timer_ref":"main","initial_main_ms":9000,"maximum_main_ms":null,)"
@@ -622,7 +639,8 @@ class SetupRulesTests final : public QObject {
                    document.toHex() + "' AS TEXT),X'41',500)");
             replies += r.rules();
         }
-        REPLY(replies, unavailable + unavailable + unavailable);
+        REPLY(replies,
+              unavailable + unavailable + unavailable + unavailable + unavailable + unavailable);
     }
     void Y11() {
         RulesRig r;
@@ -877,6 +895,9 @@ class SetupRulesTests final : public QObject {
     void Z16() {
         bool good = true;
         for (const auto &[section, document] : std::vector<std::pair<QString, QByteArray>>{
+                 {"a", "{}"},
+                 {"s", "{}"},
+                 {"z", "{}"},
                  {"rules", "{}"},
                  {"timer", "{}"},
                  {"timer", R"({"timer_ref":"main","initial_main_ms":9000,"maximum_main_ms":null,)"
@@ -1286,6 +1307,36 @@ class SetupRulesTests final : public QObject {
         r.lose_next_commit();
         good &= same("a lost commit", run(), closed_at_once.toStdString());
         QVERIFY(good);
+    }
+    // Saved rules with the bytes of the file are in force, so only their revision counts.
+    void RS01() {
+        RulesRig r;
+        r.openFile(compactFile);
+        r.saveRules(compactRules, 1);
+        RULES(r.rules(), compactReply);
+        // Revision 2 comes next, and the list already has its first version.
+        const auto next = changed(sample, stamped(shorter).replace("setup/1/0", "setup/2/1"));
+        auto reply = bytes_of(
+            accepted({next, ran("sub", got("add", "1500", "1500")), sums("1", "1500", "3601500")}));
+        reply = edit(reply, R"("revision":"0")", R"("revision":"1")");
+        reply = edit(reply, QByteArray("setup/1/0").toHex(), QByteArray("setup/2/1").toHex());
+        QVERIFY(r.drafts(
+            {{"replaced", draft(compactFile, "replace", "0", shorter), reply.toStdString()}}));
+        REPLY(r.wire(request("GET", "/api/v1/setup/time", r.auth())).bytes,
+              ok_reply(readFile(SETUP_EXAMPLES "/setup-time.json").trimmed().toStdString()));
+    }
+    void RS02() {
+        RulesRig r;
+        r.openFile(compactFile);
+        r.saveRules(compactRules, std::numeric_limits<qint64>::max());
+        const auto rows = r.image("subathon_setup_sections");
+        RULES(r.rules(), compactReply);
+        bool good = r.runs("dry run", edit(tried, version(sample), version(compactFile)));
+        good &= r.drafts({{"remove", draft(compactFile, "remove", "0"), unavailable},
+                          {"replace", draft(compactFile, "replace", "0", shorter), unavailable}});
+        QVERIFY(good);
+        QVERIFY(r.image("subathon_setup_sections") == rows);
+        QCOMPARE(r.program->configuration()->file_document, compactFile);
     }
 };
 QTEST_GUILESS_MAIN(SetupRulesTests)
