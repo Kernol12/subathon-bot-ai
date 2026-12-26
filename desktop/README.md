@@ -84,9 +84,13 @@ they would do with such a cheer, and nothing live changes. Each press sends one 
 repeated by itself. Its result, or why there is none, goes with the rules it was made with: once the
 settings change it is gone, and the page says so. Before the first Start the owner can also try the
 selected rule switched on or off (#1826): the server says whether it would take this change and what
-all of the rules would then do. Nothing is saved, and only this one switch can be changed. The change
-stays while another rule is read; other settings or a Start end the trial of it until the owner
-discards it. A seen Start holds for the whole session.
+all of the rules would then do. The trial saves nothing, and only this one switch can be changed. The
+change stays while another rule is read; other settings or a Start end the trial of it until the
+owner discards it. A seen Start holds for the whole session. A change that the server has just
+accepted in a trial can be saved (#1827). Each press sends one save, which is never repeated by
+itself. Only the server's confirmation counts as saved, and only a new read shows what is in force.
+Without a clear answer the page says so and keeps the change: tried and saved again it goes out with
+the same ID, unless the settings are others by then.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,
