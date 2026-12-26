@@ -3442,6 +3442,33 @@ class RateRequestTests final : public QObject {
                  "EURUSD=3/2 USDEUR=2/3 EURGBP=4/5 USDGBP=8/15");
         });
     }
+    // 1791.3. A pin that hides the fetched pair makes one successor, and none for the same reply.
+    void pinSameAgain() {
+        row([this] {
+            Newest w(fresh_);
+            const auto pin = eur_usd("1.50", true);
+            save_manual(w, pin);
+            auto rates = ask_first(w);
+            same(w.reply(0, usd()), "accepted 1");
+            auto change = only_usd(accepted_by(w, 1, on(1, 8), {{"EUR", "USD", "1.30"}}),
+                                   "work-" + std::to_string(w.works), 1, "B2");
+            change.successor.sources.clear();
+            change.successor.overrides = {pin.override_input};
+            change.successor.constraints = {core::ManualRateConstraint{"V2"}};
+            change.successor.components = {{{{"EUR", "1", "1"}, {"USD", "3", "2"}}}};
+            add(rates, change);
+            same(rates_in(w.file), rates);
+            settled(w, "1/0/0", 1, "revision-1", "decision-1");
+            w.at(on(1, 9));
+            same(w.press(), "accepted 2");
+            same(w.reply(1, usd()), "accepted 2");
+            const auto o = accepted_by(w, 2, on(1, 9), {{"EUR", "USD", "1.30"}});
+            rates[observations].insert({QByteArray::fromStdString(o.context.observation_ref),
+                                        rate_fixture::rob_format, rob1(o)});
+            same(rates_in(w.file), rates);
+            settled(w, "2/0/0", 2, "revision-1", {});
+        });
+    }
     // The fetched pair ends a temporary rate. G872-1: its rows stay readable after a restart.
     void endsTemporary_data() { rows({"active", "reopened"}); }
     void endsTemporary() {
