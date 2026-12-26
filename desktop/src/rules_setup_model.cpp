@@ -20,7 +20,10 @@ struct RulesSetupModel::Draft {
 };
 
 RulesSetupModel::RulesSetupModel(Clock &wake, std::function<Time()> now)
-    : wake_(wake), now_(std::move(now)) {}
+    : wake_(wake), now_(std::move(now)) {
+    // The first connection, so that the page hears it after this.
+    connect(this, &RulesSetupModel::changed, this, &RulesSetupModel::recordStart);
+}
 
 RulesSetupModel::~RulesSetupModel() { clear(); }
 
@@ -126,17 +129,20 @@ bool RulesSetupModel::unstarted() const {
 
 bool RulesSetupModel::ready() const { return draft_ && fresh() && !draft_->stale && unstarted(); }
 
+void RulesSetupModel::recordStart() {
+    noStart_ = unstarted();
+    if (draft_ && !noStart_)
+        dropTrial();
+}
+
 // Both pages read on their own and say it more often than it changes.
 void RulesSetupModel::startChanged() {
     const auto editable = time_ ? time_->display().value("editable") : QVariant();
     const bool started = started_ || (editable.isValid() && !editable.toBool()) ||
                          (guided_ && guided_->status().value("start") == "guided.done");
-    const bool before = std::exchange(started_, started), noStart = unstarted();
-    if (std::exchange(noStart_, noStart) == noStart && before == started)
-        return;
-    if (draft_ && !noStart)
-        dropTrial();
-    emit changed();
+    const bool before = std::exchange(started_, started);
+    if (noStart_ != unstarted() || before != started)
+        emit changed();
 }
 
 void RulesSetupModel::sessionChanged() {

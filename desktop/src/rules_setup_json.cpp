@@ -454,6 +454,15 @@ QString read(const QJsonObject &body, const Rules &rules, const QString &bits, T
                 (!counted && !one["actions"].toArray().isEmpty()))
                 return kMalformed;
         }
+        for (int i = 0; known.rules && i < all.size(); ++i) {
+            if (all[i].blocker < 0)
+                continue;
+            const auto &rule = rules.definitions[i], &by = rules.definitions[all[i].blocker];
+            if (all[all[i].blocker].nameId != u"rules.selected" ||
+                !(all[i].nameId == u"rules.excluded" ? by.excludes.contains(i)
+                                                     : rule.group && rule.group == by.group))
+                return kMalformed;
+        }
     }
     for (const auto &tie : ties.toArray()) {
         if (tie.toArray().size() < 2 || tie.toArray().size() > 4096 || !decisions.isArray())
@@ -464,6 +473,13 @@ QString read(const QJsonObject &body, const Rules &rules, const QString &bits, T
                 return kMalformed;
             members << known.places.value(member.toString(), -1);
             if (known.rules && !known.rules->definitions[members.last()].enabled)
+                return kMalformed;
+        }
+        for (int i = 1; known.rules && i < members.size(); ++i) {
+            const auto &one = rules.definitions[members[i - 1]],
+                       &next = rules.definitions[members[i]];
+            if (members[i] <= members[i - 1] || !next.group || next.group != one.group ||
+                next.priority != one.priority)
                 return kMalformed;
         }
     }

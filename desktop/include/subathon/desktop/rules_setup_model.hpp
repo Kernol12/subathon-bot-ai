@@ -119,6 +119,9 @@ class RulesSetupModel final : public QObject {
     // The server says that the event has not started, as far as is known now.
     bool unstarted() const;
     bool ready() const; // the draft can be tried
+    // Whenever the page is told: keeps what it hears of the Start. An outcome of the draft from
+    // before that was unknown does not come back.
+    void recordStart();
     void startChanged();
     void sessionChanged();
     // Ends the requests and the wake, and forgets all but whether the page is offered and open.
@@ -159,7 +162,7 @@ class RulesSetupModel final : public QObject {
     QPointer<TimeSetupModel> time_;
     QPointer<GuidedSetupModel> guided_;
     bool started_ = false; // seen once, it stays so for the session
-    bool noStart_ = false; // what unstarted() said last
+    bool noStart_ = false; // what the page heard last of unstarted()
     struct Draft;          // the settings it was begun with, and the place of its rule
     std::unique_ptr<Draft> draft_;
 };
