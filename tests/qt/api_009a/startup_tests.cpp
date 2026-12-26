@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "fixture.hpp"
+#include "program/timer_ports.hpp"
 #include "start_program.hpp"
+#include "start_seed.hpp"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QSqlDatabase>
@@ -103,6 +105,88 @@ QMap<QString, QByteArray> contents(const Rig &r) {
         found.insert(entry.fileName(), file.readAll());
     }
     return found;
+}
+
+// #1781: the fault for more milestones than an event can start with.
+const std::string over = "resource_limit at milestones.targets, at most 64 milestones";
+
+// `file` holds exactly `bytes`, whose milestones are m1 to m`count` at 1 to `count` points.
+void has_targets(const ServerFileConfiguration *file, const QByteArray &bytes, int revision,
+                 int count) {
+    const auto ref =
+        "server-file/" + std::to_string(revision) + "/" +
+        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex().toStdString();
+    require(file && file->file_document == bytes && file->configuration_ref == ref &&
+                file->file_ref == ref + "/file" && file->milestones.targets.size() == size_t(count),
+            "The exact file and its references");
+    for (int i = 0; i < count; ++i)
+        require(file->milestones.targets[i].milestone_ref == "m" + std::to_string(i + 1) &&
+                    file->milestones.targets[i].target_micro_points == (i + 1) * 1000000,
+                "Every milestone in order");
+}
+// Gives a Rig that file. The decoder and the reader accept it.
+void give(Rig &r, int revision, int count) {
+    QByteArrayList targets;
+    for (int i = 1; i <= count; ++i)
+        targets << QString(R"({"milestone_ref":"m%1","target_points":"%1"})").arg(i).toUtf8();
+    r.bytes = revision == 1 ? f() : Rig{}.bytes;
+    const auto begin = r.bytes.indexOf('[', r.bytes.indexOf(R"("targets")")) + 1;
+    r.bytes.replace(begin, r.bytes.indexOf(']', begin) - begin, targets.join(','));
+    r.write(r.file, r.bytes);
+    for (const auto &read : {decode_server_file(r.bytes), read_server_file(r.file)})
+        has_targets(&resolved(read), r.bytes, revision, count);
+}
+// One start as it ended, then its ordered stop. `store` is the identity and the number of all rows
+// of an account, a configuration, an event or a clock.
+struct Seen {
+    Startup result;
+    std::optional<Off> clock;
+    bool open, armed;
+    SqlRows store{};
+};
+Seen seen(Rig &r, Startup result) {
+    auto &p = *r.program;
+    Seen s{std::move(result), p.unavailable(), p.providers().is_open(), bool(r.wake)};
+    r.stop();
+    s.store = r.inspect("SELECT installation_ref,session_epoch_ref,revision_ref,"
+                        "(SELECT count(*) FROM subathon_accounts)+"
+                        "(SELECT count(*) FROM subathon_retained_configurations)+"
+                        "(SELECT count(*) FROM subathon_app_head)+"
+                        "(SELECT count(*) FROM subathon_app_states)+"
+                        "(SELECT count(*) FROM subathon_clock_checkpoint) "
+                        "FROM subathon_account_installation");
+    return s;
+}
+Seen seen(Rig &r) { return seen(r, r.launch()); }
+// Ready with 64 milestones and without an event.
+void starts(Rig &r, const Seen &s, int revision) {
+    require(s.result.status == Status::ready && s.clock == Off::not_started && !s.open, "Ready");
+    has_targets(r.program->configuration(), r.bytes, revision, 64);
+    require(s.store.size() == 1 && s.store[0][0] == QByteArray("I") &&
+                !s.store[0][1].toByteArray().isEmpty() && !s.store[0][2].toByteArray().isEmpty() &&
+                s.store[0][3] == 0,
+            "Only an installation");
+}
+// Refused for the 65 milestones after `applied` steps made or verified the store.
+void refused(Rig &r, const Seen &s, int applied) {
+    const auto &a = s.result;
+    require(a.status == Status::invalid_file,
+            "65 milestones, status " + QString::number(int(a.status)));
+    require(a.file_error == ServerFileRefusal::resource_limit && a.file_fault == over, "The fault");
+    require(a.transaction == Tx::committed && a.reason == Why::none && a.report &&
+                a.report->state == CatalogState::current && a.report->version == head &&
+                a.report->applied == applied,
+            "The store was made or verified before");
+    require(!s.open && s.clock == Off::stopped && !s.armed && r.reads == 0 && s.store.size() == 1 &&
+                s.store[0][3] == 0,
+            "No clock, provider or event");
+    QFile file(r.file);
+    require(file.open(QIODevice::ReadOnly) && file.readAll() == r.bytes, "The file is unchanged");
+}
+void revisions() {
+    QTest::addColumn<int>("revision");
+    QTest::newRow("v1") << 1;
+    QTest::newRow("v2") << 2;
 }
 
 class ProgramTests final : public QObject {
@@ -539,6 +623,142 @@ class ProgramTests final : public QObject {
                 QCOMPARE(again.status, Status::ready);
                 QCOMPARE(r.inspect(slotSql), (SqlRows{{2, 2, 3600000, 120000}}));
             }
+        });
+    }
+    // #1781: before the first Start 64 milestones are the most, in both revisions of the file.
+    void A18_mostMilestones_data() { revisions(); }
+    void A18_mostMilestones() {
+        QFETCH(int, revision);
+        row([&] {
+            Rig r;
+            give(r, revision, 64);
+            starts(r, seen(r), revision);
+        });
+    }
+    // 65 are refused at every start. With 64 the same installation starts.
+    void A19_tooManyMilestones_data() { revisions(); }
+    void A19_tooManyMilestones() {
+        QFETCH(int, revision);
+        row([&] {
+            Rig r;
+            give(r, revision, 65);
+            const auto first = seen(r), again = seen(r);
+            refused(r, first, head);
+            refused(r, again, 0);
+            give(r, revision, 64);
+            const auto corrected = seen(r);
+            starts(r, corrected, revision);
+            QCOMPARE(first.store, corrected.store);
+            QCOMPARE(again.store, corrected.store);
+
+            // What the operator sees, on a store of its own.
+            Rig shown;
+            give(shown, revision, 65);
+            for (int i = 0; i != 2; ++i)
+                refused_start(shown.file, shown.db, shown.dir.path(),
+                              "configuration.invalid (" + QByteArray::fromStdString(over) + ")",
+                              {"m64", "m65", "track", "Subscription"});
+        });
+    }
+    // The refusal comes before the activation of the production entry.
+    void A20_tooManyBeforeActivation() {
+        row([] {
+            Rig r;
+            give(r, 2, 64);
+            starts(r, seen(r), 2);
+            const auto identity = r.inspect(identitySql);
+            give(r, 2, 65);
+            int activations = 0;
+            std::optional<Startup> result;
+            r.program = std::make_unique<Program>(r, r, r);
+            r.program->start(
+                {"--configuration", r.file, "--database", r.db, "--installation", "I",
+                 "--runtime-directory", r.dir.path()},
+                {},
+                [&](const Program::Bound &, auto proceed) {
+                    ++activations;
+                    proceed(true);
+                },
+                [&](Startup s) { result = std::move(s); });
+            QVERIFY(QTest::qWaitFor([&] { return result.has_value(); }, 10000));
+            refused(r, seen(r, std::move(*result)), 0);
+            QCOMPARE(activations, 0);
+            QCOMPARE(r.inspect(identitySql), identity);
+        });
+    }
+    // An event that an older server started with 65 milestones keeps every earlier rule.
+    void startedWithTooMany_data() {
+        QTest::addColumn<Status>("status");
+        QTest::newRow("A21-same-file") << Status::ready;
+        QTest::newRow("A22-shortened") << Status::configuration_changed;
+        QTest::newRow("A24-no-R2") << Status::clock_unavailable;
+    }
+    void startedWithTooMany() {
+        QFETCH(Status, status);
+        row([&] {
+            Rig r;
+            give(r, 2, 64);
+            starts(r, seen(r), 2);
+            give(r, 2, 65);
+            const auto file = resolved(decode_server_file(r.bytes));
+            api009a_seed::started(r.db, file, 0, "\x01", status != Status::clock_unavailable);
+            if (status == Status::configuration_changed)
+                give(r, 2, 64);
+            const auto s = seen(r);
+            const bool ready = status == Status::ready;
+            const bool changed = status == Status::configuration_changed;
+            QCOMPARE(s.result.status, status);
+            QVERIFY(s.open == ready && s.armed == ready && !s.result.file_error);
+            QVERIFY(ready ? !s.clock : s.clock == (changed ? Off::stopped : Off::configuration));
+            if (ready)
+                has_targets(r.program->configuration(), r.bytes, 2, 65);
+            QCOMPARE(s.result.operator_reason, changed ? "configuration.changed-after-start" : "");
+            QCOMPARE(s.result.message_id, changed ? "configuration.changed_after_start" : "");
+            const int n = ready ? 2 : 1;
+            QCOMPARE(r.inspect(slotSql), (SqlRows{{n, n, 3600000, 120000}}));
+            QCOMPARE(r.inspect("SELECT s.configuration_ref,b.target_ref,b.units,"
+                               "(SELECT count(*) FROM subathon_milestone_definition_heads)+"
+                               "(SELECT count(*) FROM subathon_milestone_prefix_heads) "
+                               "FROM subathon_app_head h JOIN subathon_app_states s USING(token) "
+                               "LEFT JOIN subathon_app_balances b USING(token)"),
+                     (SqlRows{{QByteArray::fromStdString(file.configuration_ref),
+                               QByteArray("track"), 0, 0}}));
+        });
+    }
+    // A damaged store is named before the 65 milestones.
+    void A23_damageBeforeCount_data() {
+        QTest::addColumn<bool>("rules");
+        QTest::newRow("catalog") << false;
+        QTest::newRow("rules") << true;
+    }
+    void A23_damageBeforeCount() {
+        QFETCH(bool, rules);
+        row([&] {
+            Rig r;
+            if (rules) {
+                give(r, 2, 64);
+                starts(r, seen(r), 2);
+            } else { // the corrupt store of A06
+                SqliteWriter w;
+                require(w.open(r.db, sql::limits()) == StorageError::none, "Setup store");
+                sql::Data{}.schema(w);
+            }
+            const QString damage =
+                rules ? "INSERT INTO subathon_setup_sections VALUES(X'49','rules',1,'{',X'41',500)"
+                      : "UPDATE subathon_migration_history SET content_sha256=zeroblob(32) "
+                        "WHERE version=1";
+            api009a_seed::commit(r.db, [&](const auto &s) { (void)s.execute({damage, {}}); });
+            give(r, 2, 65);
+            const auto result = r.launch();
+            const bool armed = bool(r.wake);
+            r.stop();
+            QCOMPARE(result.status, Status::store_refused);
+            QVERIFY(!result.file_error && result.file_fault.empty() && !armed && r.reads == 0);
+            QCOMPARE(result.reason, rules ? Why::none : Why::catalog_mismatch);
+            QCOMPARE(result.report.has_value(), rules);
+            if (rules)
+                QCOMPARE(r.inspect("SELECT * FROM subathon_setup_sections"),
+                         (SqlRows{{QByteArray("I"), "rules", 1, "{", QByteArray("A"), 500}}));
         });
     }
     void B10_lostRollbackAck() {
