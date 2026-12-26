@@ -1,4 +1,4 @@
-# Durable rule-chain state and host recovery — draft revision 4
+# Durable rule-chain state and host recovery — draft revision 5
 
 Task: [RULES-007 #776](https://github.com/Kernol12/subathon-bot-ai/issues/776), tier A. Protected pin `26dc092e`. Authority:
 [specification](../specification.md) v0.45 §3.2, §3.4, §6 with RULE-03, §8 with MILE-01 and MILE-03 to MILE-07, §16 with OPS-02 and
@@ -191,7 +191,11 @@ guarantees. Existing signatures, callers and frozen assertions are unchanged. In
    closure kind 0 and, for a conflict, the audit [8]. If that transaction is lost, the attempt stays open (C17).
 3. Write all rows derived from the `Publication` (pass document, children with internal receipts, occurrences, cutoff,
    cutoff audit, and the notice job keyed by the digest [52, 63] of the stable cutoff identity, chain and last-child ordinal [34]) with the
-   operation, effects and jobs; then COMMIT.
+   operation, effects and jobs; then COMMIT. Before it, `MilestonePort::stage()` records the milestones that an event pass
+   reached, also in the first pass of an accepted contribution (#1771, revision 5;
+   [application origin](sqlite-milestone-target-edits-v1.md)). `staged()` and `uncertified_roots()` leave out exactly the groups
+   named `rule-chain.achieved:<operation_ref>:<track position>` of their own operation that are released and have no action.
+   Every other group counts as before. The result of the unit stays `rule-chain.unit-result.v1` with an empty document.
 4. Run `finish_unit` with the writer outcome. `committed` returns the same `Publication`. A writer-reported `rolled_back` is the positive
    witness [54]: call `finish_unit(rolled_back)` and write closure kind 0 in its own transaction. Call `reconcile_unit(UnitIdentity)`
    only if `finish_unit` returned a latch (`Unresolved` or `Conflict`); after `RolledBack` the core has cleared the unit
@@ -208,8 +212,9 @@ Startup finishes before any queue turn:
    each root's first unit (its own credit) continue; children are admitted but not run (C19). Recovery review lists
    the held chains and their pending work; after clearance they run once, in committed unit order [36].
 3. Only non-terminal chains with runnable work are opened [13]. A chain is terminal when it has an `_ends` kind 0 row, or when every event
-   has its pass unit or a cancellation, no attempt is open, and every group of its source units has an occurrence row (not required with
-   an `_ends` row) [45]. Held chains stay closed [19]. Open first-unit attempts are also selected by receipt, with no roots row [24].
+   has its pass unit or a cancellation, no attempt is open, and every group of its source units has an occurrence row (the groups that §5
+   step 3 leaves out do not count; not required with an `_ends` row) [45]. Held chains stay closed [19]. Open first-unit
+   attempts are also selected by receipt, with no roots row [24].
 
 Selection reads one chain in one read transaction into `ModeledHistory`. An attempt with no unit row and no closure row gives
 `blocked = unresolved`: uncertain, never rolled back [12, 20]. Decode, contiguity or FK failures give `Unavailable`. The operator

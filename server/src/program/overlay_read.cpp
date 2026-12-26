@@ -58,7 +58,7 @@ class Read final : public std::enable_shared_from_this<Read> {
             observation_ =
                 program_.unavailable()
                     ? failure(503, "unavailable")
-                    : milestone::observe(reader_, program_.configuration(), milestone::Derive{});
+                    : milestone::observe(reader_, program_.configuration(), milestone::Stored{});
             return check();
         }
         TimerPorts::read_overlay(program_,

@@ -126,6 +126,30 @@ struct MilestoneEditReply {
 // All results are provisional until the caller receives normal committed work.
 [[nodiscard]] bool initialize_milestone_track(const SqliteWorkSession &,
                                               const MilestoneTrackSeed &);
+
+// Revision 3, "Application origin". The occurrence of the milestone at this one-based position
+// of the track is this stem, the operation, ':' and the position in decimal.
+inline constexpr std::string_view milestone_achieved_stem = "rule-chain.achieved:";
+// SQL number of the groups under this stem that meet `condition`, by default damaged ones too.
+[[nodiscard]] QString milestone_achieved_count(const QString &condition = "1");
+// SQL condition: the store has any row of a milestone history. Without one, an older version
+// started the event.
+[[nodiscard]] QString milestone_history_present();
+
+struct MilestoneUnitCredit {
+    MilestoneTrackKey track;
+    ApplicationOperationKey operation;
+    std::string configuration_ref;
+    std::int64_t before_score, after_score;
+    std::string after_token;
+};
+enum class MilestoneAppend { no_history, unchanged, appended };
+// Records what one unit reached, before its COMMIT: a released group for each new milestone, the
+// new prefix and its head. Call it in the unit's work after its operation and unit row. The
+// damage that step 1 of the application origin names (sqlite-milestone-target-edits-v1), or a
+// missing earlier milestone, throws and fails that work.
+[[nodiscard]] MilestoneAppend append_milestone_achievements(const SqliteWorkSession &,
+                                                            const MilestoneUnitCredit &);
 [[nodiscard]] MilestoneEditPreview preview_milestone_target_edit(const SqliteWorkSession &,
                                                                  MilestoneEditAuthority &,
                                                                  const MilestoneEditActor &,

@@ -89,7 +89,8 @@ class ProviderGate final {
 //   admit_timer_start{session_clock, ProgramTimerPermission, MemoryStartSource} ->
 //   stage_timer_start{admitted, observation, R, policy_revision_ref R, balances
 //   {score, file.milestones.track_ref, 0}} -> retain_server_file (R already present, R2
-//   inserted) -> COMMIT acknowledged -> LiveClock::started(), then the ProviderGate opens and
+//   inserted) -> initialize_milestone_track{R, targets, empty prefix `start`} for 0 to 64 targets
+//   (#1771) -> COMMIT acknowledged -> LiveClock::started(), then the ProviderGate opens and
 //   `done` gets StartCommitted. A refusal or failure writes nothing and keeps the gate closed.
 // - clock_unavailable / set_manual_pause: the program's LiveClock (TL §4).
 class TimerPorts final : public timer_lifecycle::Ports {

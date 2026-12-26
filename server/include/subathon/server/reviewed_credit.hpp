@@ -32,7 +32,8 @@ namespace subathon::server::reviewed_credit {
 // H | Finished even unmatched, evidence, valuation, settlement, recovery or ordinary hold
 //   | block Accept. Reject remains possible. Repeated payment or financial hold blocks both.
 // I | wrong pair/installation, live, rejected, claimed or withheld cell | no details.
-// J | group, unknown group plan or generation | Unsupported before writes.
+// J | group, unknown group plan or generation | Unsupported before writes. A reached milestone is
+//   | none of them: it has nothing to release (#1771).
 // K | interrupted first attempt, reopen | NeedsResume. Kind 1 permits fresh preview only.
 // L | >1024 previews even after credit | live credit and heartbeat work. Bad sample
 //   | gives no estimate, latches unqualified and cancels the wake.
@@ -103,7 +104,9 @@ namespace subathon::server::reviewed_credit {
 //    as the last of a contiguous history. A match publishes exactly what this check computed, in
 //    one COMMIT and this order: review pending to accepted. Root capture, root and event. Chain
 //    plan, operation, claim of the CID, effects, application 1, head and checkpoint. Custody
-//    phase 3 to 4 and the unit with its pass. Work, the entry linked to the operation, cursor.
+//    phase 3 to 4 and the unit with its pass. The milestones it reached, if any: a released group
+//    without actions for each, the new prefix and its head (#1771,
+//    sqlite-milestone-target-edits-v1 revision 3). Work, the entry linked to the operation, cursor.
 //    The intake entry keeps phase 3, every pause reason stays.
 //    The private attempt of the server program runs the same steps without this publication. Its
 //    work always rolls back: write_failed. Only tests call it.

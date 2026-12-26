@@ -49,6 +49,49 @@ class RefundTests final : public QObject {
                     !c.r.count("subathon_app_jobs"));
         });
     }
+    // #1771, specification v0.45 section 8: a refund keeps what was reached.
+    void MR04_refund_keeps_milestone() {
+        row([] {
+            auto file = fileFor(3600000, false, "10000000", true);
+            file = edit(edit(file, "\"1000\"", "\"45\""), "\"2000\"", "\"60\"");
+            const Targets targets{45 * point, 60 * point};
+            Credit c(file);
+            c.enter();
+            Payment payment(c, false); // Receipt 1. The refund is receipt 3.
+            QVERIFY(payment.original() && c.follows(3900000, 40 * point));
+            Cheer lane(c, true);
+            lane.ready();
+            QVERIFY(c.turn(Outcome::committed) && c.follows(3900000, 50 * point));
+            const std::vector<Reached> first{{2, 50 * point, 1}};
+            reached(c, targets, first);
+            QCOMPARE(figures(c), (std::vector<qint64>{1, 0, 10 * point, 5 * point, 15 * point}));
+
+            const auto cmd = payment.command();
+            const auto proposal =
+                fin::quote(0, 50, 200, false, fin::time(0, {}, {75000, 0}, 75000, -75000, 0),
+                           {fin::link(fin::CK::score, 2, 2, 0, 0, 10000000, fin::fraction(1, 4),
+                                      10000000, false)});
+            const auto record = fin::accepted(payment.refund(cmd, proposal));
+            QVERIFY(!record.hold && c.follows(3825000, 40 * point));
+            const std::vector<qint64> deficit{1, 5 * point, 20 * point, 0, 15 * point};
+            reached(c, targets, first);
+            QCOMPARE(figures(c), deficit);
+            c.work([](auto &s) {
+                require(SqliteMilestoneGroupStore(s).pending().empty(), "no pending action");
+            });
+            QVERIFY(!c.r.count("subathon_milestone_refund_decisions"));
+
+            const auto image = c.r.image();
+            (void)fin::accepted(payment.refund(cmd, proposal), FinancialDisposition::existing);
+            QVERIFY(c.r.image() == image);
+            QCOMPARE(figures(c), deficit);
+
+            lane.ready(2);
+            QVERIFY(c.turn(Outcome::committed) && c.follows(3825000, 50 * point));
+            reached(c, targets, first);
+            QCOMPARE(figures(c), (std::vector<qint64>{1, 0, 10 * point, 5 * point, 15 * point}));
+        });
+    }
 };
 QTEST_GUILESS_MAIN(RefundTests)
 #include "refund_tests.moc"

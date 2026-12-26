@@ -2,8 +2,8 @@
 #include <subathon/server/sqlite_milestone_interruption.hpp>
 #include <subathon/server/sqlite_milestone_target_edits.hpp>
 
-#include "sqlite_milestone_track_read.hpp"
 #include "sqlite_milestone_edit_schema.hpp"
+#include "sqlite_milestone_track_read.hpp"
 
 #include <QDataStream>
 #include <QIODevice>
@@ -859,6 +859,83 @@ bool initialize_milestone_track(const SqliteWorkSession &s, const MilestoneTrack
     });
 }
 
+QString milestone_achieved_count(const QString &condition) {
+    return QString("(SELECT count(*) FROM main.subathon_milestone_groups g WHERE "
+                   "substr(occurrence_ref,1,%1)=CAST('%2' AS BLOB) AND %3)")
+        .arg(milestone_achieved_stem.size())
+        .arg(QString::fromStdString(std::string(milestone_achieved_stem)), condition);
+}
+
+QString milestone_history_present() {
+    QStringList any;
+    for (const auto *table : {"definition_versions", "definition_targets", "definition_heads",
+                              "prefix_revisions", "prefix_members", "prefix_heads"})
+        any << QString("EXISTS(SELECT 1 FROM main.subathon_milestone_%1)").arg(table);
+    any << milestone_achieved_count() + ">0";
+    return "(" + any.join(" OR ") + ")";
+}
+
+MilestoneAppend append_milestone_achievements(const SqliteWorkSession &s,
+                                              const MilestoneUnitCredit &unit) {
+    return guarded(s, [&] {
+        if (catalog(s) != Catalog::edits)
+            invalid();
+        const auto intact = milestone_achieved_count(
+            "released=1 AND presentation_ms IS NULL AND gap_ms IS NULL AND NOT EXISTS(SELECT 1 "
+            "FROM main.subathon_milestone_actions a WHERE a.occurrence_ref=g.occurrence_ref)");
+        const auto facts = s.execute({"SELECT " + milestone_history_present() + "," +
+                                          milestone_achieved_count() + "," + intact,
+                                      {}});
+        if (!unique(facts))
+            corrupt();
+        if (!integer(facts.front()[0]))
+            return MilestoneAppend::no_history;
+        const auto current = definition(s, unit.track);
+        auto earned = prefix(s, unit.track);
+        if (!current || !earned || current->revision != unit.configuration_ref ||
+            current->configuration != unit.configuration_ref ||
+            integer(facts.front()[1]) != qint64(earned->members.size()) ||
+            facts.front()[1] != facts.front()[2])
+            corrupt();
+        const auto advance = [&](std::int64_t score) {
+            try {
+                return core::advance_milestone_progression({unit.track.track_ref, current->revision,
+                                                            unit.after_token, score,
+                                                            current->targets, earned->members})
+                    .data();
+            } catch (const core::MilestoneProgressionFailure &) {
+                corrupt();
+            }
+        };
+        if (advance(unit.before_score).newly_completed_count)
+            corrupt();
+        const auto after = advance(unit.after_score);
+        if (!after.newly_completed_count)
+            return MilestoneAppend::unchanged;
+
+        const auto prior = earned->revision;
+        std::vector<CapturedMilestoneGroup> groups;
+        for (auto i = earned->members.size(); i < after.completed_prefix.size(); ++i) {
+            const auto name = std::string(milestone_achieved_stem) + unit.operation.operation_ref +
+                              ":" + std::to_string(i + 1);
+            groups.push_back(
+                {{after.completed_prefix[i], {}, {}, MilestoneOccurrenceKey{name}}, {}});
+            earned->origins.push_back({0,
+                                       blob(unit.operation.operation_scope),
+                                       blob(unit.operation.operation_ref),
+                                       blob(name),
+                                       {},
+                                       {}});
+        }
+        SqliteMilestoneGroupStore(s).stage_released(unit.operation, groups);
+        earned->revision = unit.after_token;
+        earned->members = after.completed_prefix;
+        insert_prefix(s, unit.track, *earned);
+        advance_head(s, unit.track, false, earned->revision, prior);
+        return MilestoneAppend::appended;
+    });
+}
+
 milestone_interruption::Disposition
 milestone_interruption::publish_milestone_definitions(const SqliteWorkSession &s,
                                                       const MilestoneDefinitionAuthority &authority,
@@ -1103,16 +1180,19 @@ MilestoneEditJobResult claim_milestone_edit_job(const SqliteWorkSession &s,
                                                 std::int64_t revision,
                                                 MilestoneEditDispatchAuthority &authority) {
     bool interruptions = false;
-    return change(s, key, revision, State::queued, [&](MilestoneEditJob job) {
-        const auto selected = occurrence(s, blob(key.occurrence.ref));
-        if (!selected || !selected->released ||
-            (interruptions && fenced(s, true, blob(key.occurrence.ref),
-                                     original_start_fenced(true, "?"),
-                                     {qint64(key.action_ordinal)})) ||
-            !authority.allows(job))
-            return MilestoneEditJobResult{Disposition::refused, {}};
-        return transition(s, std::move(job), State::sending);
-    }, &interruptions);
+    return change(
+        s, key, revision, State::queued,
+        [&](MilestoneEditJob job) {
+            const auto selected = occurrence(s, blob(key.occurrence.ref));
+            if (!selected || !selected->released ||
+                (interruptions &&
+                 fenced(s, true, blob(key.occurrence.ref), original_start_fenced(true, "?"),
+                        {qint64(key.action_ordinal)})) ||
+                !authority.allows(job))
+                return MilestoneEditJobResult{Disposition::refused, {}};
+            return transition(s, std::move(job), State::sending);
+        },
+        &interruptions);
 }
 
 MilestoneEditJobResult finish_milestone_edit_job(const SqliteWorkSession &s,
@@ -1145,16 +1225,19 @@ MilestoneEditJobResult retry_milestone_edit_job(const SqliteWorkSession &s,
                                                 std::int64_t revision,
                                                 MilestoneEditDispatchAuthority &authority) {
     bool interruptions = false;
-    return change(s, key, revision, State::failed, [&](MilestoneEditJob job) {
-        if (interruptions && fenced(s, true, blob(key.occurrence.ref),
-                                   original_start_fenced(true, "?"),
-                                   {qint64(key.action_ordinal)}))
-            return MilestoneEditJobResult{Disposition::refused, {}};
-        auto policy = authority.retry_policy(job);
-        if (!policy)
-            return MilestoneEditJobResult{Disposition::refused, {}};
-        return transition(s, std::move(job), State::queued, policy);
-    }, &interruptions);
+    return change(
+        s, key, revision, State::failed,
+        [&](MilestoneEditJob job) {
+            if (interruptions &&
+                fenced(s, true, blob(key.occurrence.ref), original_start_fenced(true, "?"),
+                       {qint64(key.action_ordinal)}))
+                return MilestoneEditJobResult{Disposition::refused, {}};
+            auto policy = authority.retry_policy(job);
+            if (!policy)
+                return MilestoneEditJobResult{Disposition::refused, {}};
+            return transition(s, std::move(job), State::queued, policy);
+        },
+        &interruptions);
 }
 
 MilestoneStrandedPage stranded_milestone_delivery(const SqliteWorkSession &s,

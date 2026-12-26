@@ -90,7 +90,8 @@ void validate_membership(const ApplicationOperationKey &origin,
 }
 
 void insert_group(const SqliteWorkSession &session, const CapturedMilestoneGroup &capture,
-                  const QByteArray &scope, const QByteArray &operation, qint64 order) {
+                  const QByteArray &scope, const QByteArray &operation, qint64 order,
+                  bool released) {
     const auto &group = capture.group;
     if (!group.occurrence)
         invalid();
@@ -100,11 +101,12 @@ void insert_group(const SqliteWorkSession &session, const CapturedMilestoneGroup
         {"INSERT INTO main.subathon_milestone_groups("
          "occurrence_ref,operation_scope,operation_ref,queue_order,milestone_ref,"
          "definition_revision_ref,target_micro_points,score_micro_points,completion_context_ref,"
-         "presentation_ms,gap_ms,released) VALUES(?,?,?,?,?,?,?,?,?,?,?,0)",
+         "presentation_ms,gap_ms,released) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
          {occurrence, scope, operation, order, blob(achievement.milestone_ref),
           blob(achievement.definition_revision_ref), qint64(achievement.target_micro_points),
           qint64(achievement.score_micro_points), blob(achievement.completion_context_ref),
-          bound_timing(group.timing.presentation, 1), bound_timing(group.timing.gap, 0)}});
+          bound_timing(group.timing.presentation, 1), bound_timing(group.timing.gap, 0),
+          int(released)}});
 
     for (std::size_t i = 0; i < group.actions.size(); ++i) {
         const auto &action = group.actions[i];
@@ -329,7 +331,8 @@ QString interruption_pending(bool edit, bool enabled) {
                        "WHERE d.occurrence_ref=g.occurrence_ref AND d.choice=1 AND ") +
                    active +
                    ") OR EXISTS(SELECT 1 FROM main.subathon_milestone_edit_refund_decisions d "
-                   "WHERE d.occurrence_ref=g.occurrence_ref AND d.policy=1 AND " + active + "))"
+                   "WHERE d.occurrence_ref=g.occurrence_ref AND d.policy=1 AND " +
+                   active + "))"
              : held();
     return " AND (NOT " + stopped(edit) + " OR " + independent_holds + ")";
 }
@@ -366,7 +369,8 @@ void verify_omitted_application_origins(const SqliteWorkSession &s,
     }
 }
 
-std::optional<std::pair<QByteArray, bool>> pending_head(const SqliteWorkSession &s, bool interruptions) {
+std::optional<std::pair<QByteArray, bool>> pending_head(const SqliteWorkSession &s,
+                                                        bool interruptions) {
     auto p = bare(3);
     const auto occurrence_cell = ref_entry(p, "occurrence_ref");
     const auto order = p.scalar("queue_order");
@@ -436,11 +440,13 @@ GroupResultSize pending_result_size(const SqliteWorkSession &s, bool interruptio
             std::size_t(integer(row[2]))};
 }
 
-std::vector<std::pair<qint64, CapturedMilestoneGroup>> pending(const SqliteWorkSession &s, bool interruptions) {
+std::vector<std::pair<qint64, CapturedMilestoneGroup>> pending(const SqliteWorkSession &s,
+                                                               bool interruptions) {
     const auto rows = s.execute(
         {"SELECT " + ref_column("g.occurrence_ref") +
              " FROM main.subathon_milestone_edit_occurrences g WHERE g.released=0 AND NOT " +
-             edit_skipped + interruption_pending(true, interruptions) + " ORDER BY g.queue_order LIMIT ?",
+             edit_skipped + interruption_pending(true, interruptions) +
+             " ORDER BY g.queue_order LIMIT ?",
          {collection_limit + 1}});
     if (rows.size() > collection_limit)
         throw SqliteBundleStorageFailure(SqliteBundleStorageReason::result_limit);
@@ -599,6 +605,24 @@ MigrationManifest milestone_groups_repository_manifest() {
 
 void SqliteMilestoneGroupStore::stage(const ApplicationOperationKey &origin,
                                       const std::vector<CapturedMilestoneGroup> &groups) const {
+    enroll(origin, groups, false);
+}
+
+void SqliteMilestoneGroupStore::stage_released(
+    const ApplicationOperationKey &origin,
+    const std::vector<CapturedMilestoneGroup> &groups) const {
+    guarded(session_, [&] {
+        for (const auto &[group, jobs] : groups)
+            if (!group.actions.empty() || !jobs.empty() || group.timing.presentation ||
+                group.timing.gap)
+                invalid();
+        enroll(origin, groups, true);
+    });
+}
+
+void SqliteMilestoneGroupStore::enroll(const ApplicationOperationKey &origin,
+                                       const std::vector<CapturedMilestoneGroup> &groups,
+                                       bool released) const {
     guarded(session_, [&] {
         const auto scope = blob(origin.operation_scope);
         const auto operation = blob(origin.operation_ref);
@@ -625,7 +649,7 @@ void SqliteMilestoneGroupStore::stage(const ApplicationOperationKey &origin,
             if (edits && capture.group.occurrence)
                 ed::check_application_identity(session_, blob(capture.group.occurrence->ref),
                                                order);
-            insert_group(session_, capture, scope, operation, order);
+            insert_group(session_, capture, scope, operation, order, released);
         }
     });
 }
@@ -636,7 +660,8 @@ std::vector<CapturedMilestoneGroup> SqliteMilestoneGroupStore::pending() const {
         const auto current = catalog(session_, &interruptions);
         if (interruptions)
             ed::verify_omitted_application_origins(session_);
-        const auto filter = pending_filter(current) + ed::interruption_pending(false, interruptions);
+        const auto filter =
+            pending_filter(current) + ed::interruption_pending(false, interruptions);
         const auto review_catalog =
             current == Catalog::edits && terminal_partition::selected(session_);
         // Read groups independently of action rows so empty occurrences are
@@ -793,8 +818,8 @@ SqliteMilestoneGroupStore::apply_bonus(const MilestoneBonusKey &key,
             return Bonus::already_applied;
         }
         if (interruptions &&
-            fenced(session_, false, args.front().toByteArray(),
-                   original_start_fenced(false, "?"), {qint64(key.action_ordinal)}))
+            fenced(session_, false, args.front().toByteArray(), original_start_fenced(false, "?"),
+                   {qint64(key.action_ordinal)}))
             return Bonus::refused;
         if (!authority.allows(key, action))
             return Bonus::refused;

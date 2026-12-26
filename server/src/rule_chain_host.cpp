@@ -1870,6 +1870,7 @@ void RuleChainHost::publish_first(const SqliteWorkSession &s, const FirstCredit 
     write_operation(s, actions, key, credit.unit_ref, root, receipt, {}, 3);
     write_unit(s, limits, key, credit.unit_ref, chain::UnitPurpose::event_pass, root.event, receipt,
                std::get<chain::Publication>(*credit.prepared));
+    (void)state_->ports.milestones.stage(s, root); // As in run_unit (#1771).
 }
 
 ChainRefusal RuleChainHost::stored_answer(const SqliteWorkSession &s,
