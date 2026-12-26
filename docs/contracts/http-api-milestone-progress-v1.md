@@ -1,4 +1,4 @@
-# HTTP API — milestone progress read v1, revision 2
+# HTTP API — milestone progress read v1, revision 3
 
 CONTRACT-006g ([#980](https://github.com/Kernol12/subathon-bot-ai/issues/980)), class
 normal, narrowed under advisor decision board.139 and the #1303 line l.53; design
@@ -189,6 +189,7 @@ No running route, implementation, permission grant, completion recording, client
 conformance or platform result follows from this document or a passing schema
 check. Milestone editing, completion, reset and actions stay with #1330 and their
 owners. Also cut to #1330: negative `micro_points`
-deltas, a sample server file of at most 64 milestones and a loader refusal above
-64. All seven integrations, all three exchange-rate providers and the full release
-scope remain required.
+deltas. The sample has two targets. Startup without a stored application head
+refuses more than 64 (#1781). For an event already started above 64, progress still
+gives 503 unavailable, never the first 64. All seven integrations, all three
+exchange-rate providers and the full release scope remain required.
