@@ -21,7 +21,7 @@ using namespace credential_detail;
 constexpr std::size_t max_path_size = 4095;
 constexpr std::array<unsigned char, 4> key_magic{'S', 'K', 'P', '1'};
 constexpr std::size_t key_size = key_magic.size() + KeyIdView::extent + KeyView::extent;
-static_assert(key_size == 52);
+static_assert(key_size == RepositoryAccess::file_size);
 
 class FileDescriptor final {
   public:
@@ -185,6 +185,15 @@ EncodedBytes RepositoryAccess::seal_guarded(const CredentialKey &key,
                                            std::span<const unsigned char> scope,
                                            const GuardedBytes &input) {
     return seal_guarded_record(scope, input, key.storage_->id(), key.storage_->key());
+}
+
+std::size_t RepositoryAccess::copy_file(const CredentialKey &key, std::size_t offset,
+                                        std::span<unsigned char> into) noexcept {
+    // The storage has one byte more, which only finds a file that is too long.
+    const auto file = key.storage_->file.bytes().first(key_size).subspan(offset);
+    const auto count = std::min(file.size(), into.size());
+    std::ranges::copy(file.first(count), into.begin());
+    return count;
 }
 
 CredentialKey::CredentialKey(std::unique_ptr<Storage> storage) noexcept

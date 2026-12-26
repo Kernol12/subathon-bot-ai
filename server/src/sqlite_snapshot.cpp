@@ -178,7 +178,18 @@ QSet<QByteArray> credential_ids(Connection &db) {
     return ids;
 }
 
-void inspect(const QString &path, Image &image) {
+void visit_credentials(Connection &db, const CredentialVisitor &visit) {
+    const QString good = "CASE WHEN typeof(scope)='blob' AND length(scope) BETWEEN 11 AND 16394 "
+                         "AND typeof(record)='blob' AND length(record) BETWEEN 65 AND 65600 THEN ";
+    auto query = execute(db, "SELECT " + good + "scope END," + good +
+                                 "record END FROM subathon_provider_credentials");
+    while (query.next())
+        visit(query.value(0).toByteArray(), query.value(1).toByteArray());
+    if (query.lastError().isValid())
+        sql_failure(query.lastError());
+}
+
+void inspect(const QString &path, Image &image, const CredentialVisitor &visit) {
     Connection db;
     if (!db.open_immutable(path))
         throw Error::io_failure;
@@ -196,7 +207,10 @@ void inspect(const QString &path, Image &image) {
             "WHERE singleton=1 AND typeof(installation_ref)='blob' AND length(installation_ref)>0")
             .toByteArray();
     image.configuration = configuration(db);
-    image.key_ids = credential_ids(db);
+    if (visit)
+        visit_credentials(db, visit);
+    else
+        image.key_ids = credential_ids(db);
 }
 
 [[noreturn]] void system_failure() {
@@ -352,7 +366,7 @@ Status check_image(const QString &path, int fd) {
 
 Image produce(const QString &database, const QString &path, int dir, qint64 maximum,
               const std::atomic_bool &stop, const Controls &controls,
-              std::optional<Status> &created) {
+              const CredentialVisitor &visit, std::optional<Status> &created) {
     Fd fd(openat(dir, filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0600));
     created = status(fd.value);
     if ((created->st_mode & 0777) != 0600 && fchmod(fd.value, 0600) < 0)
@@ -373,7 +387,7 @@ Image produce(const QString &database, const QString &path, int dir, qint64 maxi
     if (!image.file)
         system_failure();
     fd.value = -1;
-    inspect(path, image);
+    inspect(path, image, visit);
     if (check_image(path, fileno(image.file.get())).st_size != bytes)
         throw Error::unsafe;
     check_stop(stop);
@@ -381,7 +395,7 @@ Image produce(const QString &database, const QString &path, int dir, qint64 maxi
 }
 
 Image run(const QString &database, const QString &staging, qint64 maximum,
-          const std::atomic_bool &stop, const Controls &controls) {
+          const std::atomic_bool &stop, const Controls &controls, const CredentialVisitor &visit) {
     const auto directory = absolute(staging);
     const auto encoded = QFile::encodeName(directory);
     Fd root(open(encoded.constData(), directory_flags));
@@ -441,7 +455,7 @@ Image run(const QString &database, const QString &staging, qint64 maximum,
     Fd dir(openat(root.value, name.constData(), directory_flags));
     if (!same(status(dir.value), *attempt))
         throw Error::unsafe;
-    auto image = produce(database, path, dir.value, maximum, stop, controls, created);
+    auto image = produce(database, path, dir.value, maximum, stop, controls, visit, created);
     on_error.dismiss();
     cleanup();
     if (status(fileno(image.file.get())).st_nlink != 0)
@@ -451,15 +465,16 @@ Image run(const QString &database, const QString &staging, qint64 maximum,
 } // namespace
 
 Result capture(const QString &database, const QString &staging, qint64 maximum,
-               const std::atomic_bool &stop) {
-    return testing::capture(database, staging, maximum, stop, {});
+               const std::atomic_bool &stop, const CredentialVisitor &visit) {
+    return testing::capture(database, staging, maximum, stop, {}, visit);
 }
 
 Result testing::capture(const QString &database, const QString &staging, qint64 maximum,
-                        const std::atomic_bool &stop, const Controls &controls) {
+                        const std::atomic_bool &stop, const Controls &controls,
+                        const CredentialVisitor &visit) {
     try {
         check_stop(stop);
-        return run(absolute(database), staging, maximum, stop, controls);
+        return run(absolute(database), staging, maximum, stop, controls, visit);
     } catch (Error error) {
         return error;
     } catch (const MigrationFailure &) {

@@ -508,9 +508,10 @@
     },
     {
       "id": "OPS-01",
-      "status": "planned",
-      "tests": [],
-      "evidence": []
+      "status": "partial",
+      "tests": ["tests/qt/api_009a/backup_make_tests.cpp"],
+      "evidence": ["https://github.com/Kernol12/subathon-bot-ai/issues/1831"],
+      "scope": "One console command makes one complete encrypted backup by hand from a running or stopped store. The schedule, retention, the backup before an update, asset files and restore stay with later tasks."
     },
     {
       "id": "OPS-02",
@@ -1226,14 +1227,16 @@
       "tests": [
         "tests/acceptance/backup_envelope_tests.cpp",
         "tests/qt/api_009a/backup_public_key_tests.cpp",
-        "tests/qt/api_009a/backup_key_tests.cpp"
+        "tests/qt/api_009a/backup_key_tests.cpp",
+        "tests/qt/api_009a/backup_make_tests.cpp"
       ],
       "evidence": [
+        "https://github.com/Kernol12/subathon-bot-ai/issues/1831",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1593",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1646",
         "https://github.com/Kernol12/subathon-bot-ai/issues/1609"
       ],
-      "scope": "The first part of STORAGE-005 covers the format of the encrypted backup file, sealing it to a public key and opening it with the recovery pair, with synthetic content. A console command creates the recovery key: one new file with restricted rights, its two printed lines, every refusal and simulated disk faults. A second command saves the public half beside the server's configuration file, replaces it only when the present key is named, and refuses unsafe files; a reader for later parts gives the key, none or the reason. The content of a backup, safe publication, the schedule and restore stay with later tasks."
+      "scope": "The first part of STORAGE-005 covers the format of the encrypted backup file, sealing it to a public key and opening it with the recovery pair, with synthetic content. A console command creates the recovery key: one new file with restricted rights, its two printed lines, every refusal and simulated disk faults. A second command saves the public half beside the server's configuration file, replaces it only when the present key is named, and refuses unsafe files; a reader for later parts gives the key, none or the reason. #1831 adds the content of a backup and its safe publication. The schedule and restore stay with later tasks."
     },
     {
       "id": "AUTH-13",
@@ -1255,9 +1258,10 @@
     },
     {
       "id": "CRYPTO-03",
-      "status": "planned",
-      "tests": [],
-      "evidence": []
+      "status": "partial",
+      "tests": ["tests/qt/api_009a/backup_make_tests.cpp"],
+      "evidence": ["https://github.com/Kernol12/subathon-bot-ai/issues/1831"],
+      "scope": "After a change of the backup key later backups are for the new key, older ones still need the older private key, and a small file keeps both identifiers. Rotation of the credential key and the audit in the server stay with later tasks."
     },
     {
       "id": "API-02",
