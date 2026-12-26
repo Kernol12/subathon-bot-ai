@@ -921,6 +921,7 @@ TestCase {
         verify(orbit.inView(item("timeNotice")), "the read leaves the reason in sight")
         if (!row.locked) {
             shown("timeMaximum").forceActiveFocus(Qt.TabFocusReason)
+            keyClick(Qt.Key_PageDown)
             settle()
             verify(!orbit.inView(item("timeNotice")))
             orbit.time("G at 1")
