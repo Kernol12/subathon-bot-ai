@@ -369,7 +369,7 @@ void TimeSetupModel::complete(const TransportResult &result) {
 // Takes what the answer proves about the save. After a renewal it proves nothing: it is about the
 // earlier session.
 void TimeSetupModel::settle(const QByteArray &sent, const HttpReply &reply) {
-    const auto revision = number(base_["revision"]).value_or(0);
+    const auto revision = number(base_.value("revision")).value_or(0);
     const bool present = session_ == login_->session();
     if (present && http_json::nextRevision(reply, revision)) {
         clearDraft();
@@ -446,7 +446,7 @@ QVariantMap TimeSetupModel::entries() const {
         return {};
     return {{"date", date_},
             {"time", clock_},
-            {"moment", inWords(candidate()["hard_end_utc_ms"], draftZone_, locale_)},
+            {"moment", inWords(candidate().value("hard_end_utc_ms"), draftZone_, locale_)},
             {"graceApplies", graceApplies_},
             {"grace", period_},
             {"shared", shared_}};
@@ -486,14 +486,15 @@ void TimeSetupModel::edit() {
         return;
     clearDraft();
     base_ = wire_;
-    initial_ = facts_["initial"].toString();
-    maximum_ = facts_["maximum"].toString();
+    const auto facts = facts_; // constant, as in save()
+    initial_ = facts["initial"].toString();
+    maximum_ = facts["maximum"].toString();
     draftZone_ = zone_;
-    date_ = facts_["date"].toString();
-    clock_ = facts_["time"].toString();
-    graceApplies_ = facts_["graceApplies"].toBool();
-    period_ = facts_["grace"].toString();
-    shared_ = facts_["shared"].toBool();
+    date_ = facts["date"].toString();
+    clock_ = facts["time"].toString();
+    graceApplies_ = facts["graceApplies"].toBool();
+    period_ = facts["grace"].toString();
+    shared_ = facts["shared"].toBool();
     emit changed();
 }
 
@@ -542,8 +543,11 @@ void TimeSetupModel::discard() {
 void TimeSetupModel::save() {
     if (!canSave())
         return;
-    auto body = candidate();
-    const auto least = number(body["initial_main_ms"]), most = number(body["maximum_main_ms"]);
+    // Constant, since reading a missing member of a changeable object adds it as null, and a null
+    // maximum means that there is none.
+    const auto entered = candidate();
+    const auto least = number(entered["initial_main_ms"]),
+               most = number(entered["maximum_main_ms"]);
     const auto refuse = [this](const char *field, const char *why) {
         errorField_ = field;
         errorId_ = why;
@@ -551,17 +555,18 @@ void TimeSetupModel::save() {
     };
     if (!least || *least == 0)
         return refuse("timeInitial", "time.duration");
-    if (!body.contains("maximum_main_ms"))
+    if (!entered.contains("maximum_main_ms"))
         return refuse("timeMaximum", "time.duration");
     if (most && *most < *least)
         return refuse("timeMaximum", "time.minimum");
-    if (!body.contains("hard_end_utc_ms")) {
+    if (!entered.contains("hard_end_utc_ms")) {
         const auto end = endEntry(date_, clock_, draftZone_);
         return refuse(end.field, end.why);
     }
-    if (!body.contains("grace_duration_ms"))
+    if (!entered.contains("grace_duration_ms"))
         return refuse("timePeriod", "time.grace_error");
 
+    auto body = entered;
     body.remove("editable");
     body["expected_revision"] = body.take("revision");
     // The same save after an unconfirmed one is sent as it was, with its ID.
