@@ -2126,6 +2126,7 @@ TestCase {
         compare([trialTexts(), rulesTexts(), orbit.rulesPending()], [[words.saved], [timeWords[language].loading], true])
         verify(item("menuRules").activeFocus, "the focus goes on")
         answerRules("K saved")
+        outcomeInView()
         compare(rulesTexts().slice(0, 4), ["1. Alpha", on, "2. Beta", on])
         compare(trialTexts("save-done-" + row.tag), [...switchOf(language, "off"), words.saved])
         compare([field.text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], ["100", true, ""])
@@ -2155,6 +2156,8 @@ TestCase {
         press("rulesSave")
         compare(orbit.ruleSaves(), Array(nth).fill("1. Subscription or cheer off from 0"))
     }
+    // The last line of the Trial, also when the list has come back and moved it down.
+    function outcomeInView() { verify(orbit.inView(labels(item("rulesTrial")).pop()), "the outcome is in view") }
     // In both languages the draft of G with this said below it, `edits` as its title.
     function checkDraft(picture, edits, said) {
         for (const language of ["de", "en"]) {
@@ -2192,11 +2195,13 @@ TestCase {
         }
         alone("503 unavailable", "unsure")
         answerRules("G")
+        outcomeInView()
         checkDraft("save-unsure", true, ["unsure"])
         compare(orbit.ruleSaves().length, 1, "nothing is sent again by itself")
         saveG(2)
         alone("409 conflict", "conflict")
         answerRules("Pair")
+        outcomeInView()
         checkDraft("save-conflict", false, ["conflict", "stale"])
         compare([shown("rulesRun").enabled, shown("rulesDiscard").enabled, orbit.ruleSaves().length], [false, true, 2])
     }
