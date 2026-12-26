@@ -62,6 +62,7 @@ struct Published { // The fields of `Success` that the step decides.
     Ref observation, head;
     std::optional<Ref> decision;
     bool changed{};
+    bool operator==(const Published &) const = default;
 };
 struct Unfit {}; // The proposal is refused and nothing was written: `invalid_proposal`.
 // Both run in the owner's active session and never commit, like `SettingsLog`. `publish` writes in
