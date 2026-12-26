@@ -158,6 +158,7 @@ QVariantMap Status::display(const QLocale &locale) const {
     auto view = fields;
     view["initial"] = duration(initial, locale);
     view["maximum"] = maximum ? duration(*maximum, locale) : QString{};
+    view["maximumMs"] = maximum ? QString::number(*maximum) : QString{};
     return view;
 }
 

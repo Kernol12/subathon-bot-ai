@@ -3855,6 +3855,15 @@
         "text": "Timer nicht verfügbar."
       }
     },
+    "timer.maximum": {
+      "parameters": {
+        "duration": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "von höchstens {duration} Stunden"
+      }
+    },
     "timer.phase.grace": {
       "parameters": {},
       "plural": null,

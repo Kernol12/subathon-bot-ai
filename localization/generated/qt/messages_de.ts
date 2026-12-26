@@ -2748,6 +2748,11 @@
       <extracomment>A fresh timer reading is unavailable.</extracomment>
       <translation>Timer nicht verfügbar.</translation>
     </message>
+    <message id="timer.maximum">
+      <source>of at most {duration} hours</source>
+      <extracomment>Below the time left on the dial. The longest possible time in hours and minutes, formatted already.</extracomment>
+      <translation>von höchstens {duration} Stunden</translation>
+    </message>
     <message id="timer.phase.grace">
       <source>Grace period</source>
       <extracomment>Grace phase, including when the timer is paused.</extracomment>

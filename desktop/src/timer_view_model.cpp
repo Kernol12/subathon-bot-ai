@@ -233,6 +233,23 @@ QString TimerViewModel::countdownText() const {
         .arg(seconds % 60, 2, 10, QChar('0'));
 }
 
+int TimerViewModel::sweepOf(const QString &maximumMs) const {
+    const auto main = view().displayedMain;
+    const qint64 maximum = maximumMs.toLongLong(); // 0 if it is not a number
+    if (!main || maximum <= 0)
+        return -1;
+    // 270 * part / whole by addition, since the product can overflow and `rest + part` cannot.
+    const quint64 whole = maximum, part = std::min<qint64>(main->count(), maximum);
+    quint64 rest = 0;
+    int degrees = 0;
+    for (int i = 0; i < 270; ++i) {
+        rest += part;
+        degrees += rest >= whole;
+        rest %= whole;
+    }
+    return part ? std::max(1, degrees) : 0;
+}
+
 QString TimerViewModel::readErrorId() const {
     if ((lastGood_ && !fresh()) || (visible_ && !connected_ && !lastGood_))
         return QStringLiteral("timer.error.unavailable");

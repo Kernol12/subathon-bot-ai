@@ -666,6 +666,48 @@ class DesktopTimerTests : public QObject {
         QCOMPARE(f.wire.calls.size(), 4);
     }
 
+    // #1666, M1-M3: Main as its share of a maximum, on the dial's 270 degrees.
+    void M1_shareOfTheLongestTimes() {
+        TimerRig f;
+        const QString twice = "9223372036854775806";
+        QVERIFY(f.observe(test::active({{"main_ms", "4611686018427387903"}})));
+        for (const auto &[wait, degrees] :
+             {std::pair(0ms, 135), {1ms, 134}, {2999ms, 134}, {1ms, -1}}) {
+            f.wake.advance(wait);
+            QCOMPARE(f.timer.sweepOf(twice), degrees);
+        }
+    }
+
+    void M2_shareAtItsEnds() {
+        for (const auto &[main, degrees] :
+             {std::pair(0, 0), {1, 1}, {3599999, 269}, {3600000, 270}, {3600001, 270}}) {
+            TimerRig f;
+            QVERIFY(f.observe(test::active({{"main_ms", QString::number(main)}})));
+            QCOMPARE(f.timer.sweepOf("3600000"), degrees);
+            QCOMPARE(f.timer.view().displayedMain, TimerDuration(main));
+        }
+    }
+
+    void M3_shareOfEveryState() {
+        const QJsonObject half{{"main_ms", "1800000"}, {"pause_reasons", QJsonArray{"schedule"}}};
+        const QJsonObject ended{{"main_ms", "1800000"}, {"lifecycle", "finished"}};
+        QJsonObject grace{{"main_ms", "0"}, {"phase", "grace"}};
+        const auto running = test::active(grace);
+        grace.insert("pause_reasons", QJsonArray{"schedule"});
+        const auto waiting = test::active({{"main_ms", "0"}, {"awaiting_confirmation", true}});
+        using Row = std::pair<HttpReply, int>;
+        for (const auto &[sample, degrees] :
+             {Row(test::ready(), -1), Row(test::active(half), 135), Row(running, 0),
+              Row(test::active(grace), 0), Row(test::finished(), 0), Row(waiting, 0),
+              Row(test::active(ended), 135)}) {
+            TimerRig f;
+            QVERIFY(f.observe(sample));
+            QCOMPARE(f.timer.sweepOf("3600000"), degrees);
+            f.wake.advance(500ms);
+            QCOMPARE(f.timer.sweepOf("3600000"), degrees);
+        }
+    }
+
     void status_data() {
         using enum TimerStatus;
         statusRows();

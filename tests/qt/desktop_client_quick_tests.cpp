@@ -210,6 +210,7 @@ class MilestoneScenario : public QObject {
         Server server;
         test::FakeClock reconnect;
         QTimeZone zone = QTimeZone::systemTimeZone();
+        QByteArray maximum = "\"timer_maximum_ms\": null,"; // in setupReply 0 and 1
         DesktopApplication desktop{server, reconnect, nullptr, [this] { return zone; }};
         QQmlApplicationEngine engine;
     };
@@ -238,8 +239,11 @@ class MilestoneScenario : public QObject {
     Q_INVOKABLE bool setupPending() const { return bool(shell->server.get.pending); }
     Q_INVOKABLE bool setupReply(int code) {
         auto &read = shell->server.get;
-        if (code == 0 || code == 1)
-            return read.deliver(test::setupSample(code == 1));
+        if (code == 0 || code == 1) {
+            auto sample = test::setupSample(code == 1);
+            sample.body.replace("\"timer_maximum_ms\": null,", shell->maximum);
+            return read.deliver(std::move(sample));
+        }
         if (code == 2)
             return read.deliver(test::blockedSetup());
         if (code == 3) // The timer has started, and Twitch is configured.
@@ -504,6 +508,7 @@ class OrbitScenario final : public MilestoneScenario {
                                  {"awaiting_confirmation", true},
                                  {"pause_reasons", QJsonArray{"manual", "stream_offline"}}})},
             {"finished", test::finished()},
+            {"ended", active({{"lifecycle", "finished"}, {"main_ms", "0"}})},
             {"long", active({{"main_ms", "3600000000"}, {"pause_reasons", QJsonArray{"manual"}}})},
             {"400", reply(400, {})},
             {"403", reply(403, {})},
@@ -517,6 +522,10 @@ class OrbitScenario final : public MilestoneScenario {
         peer.timerReply = replies.value(state);
         if (peer.timerRead)
             std::exchange(peer.timerRead, {})(peer.timerReply);
+    }
+    // #1666: the maximum in every later setupReply 0 and 1 as JSON; empty leaves the member out.
+    Q_INVOKABLE void limit(const QString &json) {
+        shell->maximum = json.isEmpty() ? "" : "\"timer_maximum_ms\": " + json.toLatin1() + ',';
     }
     // Settles the open timer command with a disposition, a refusal or "unknown".
     Q_INVOKABLE bool command(const QString &answer) {

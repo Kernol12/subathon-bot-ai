@@ -1624,4 +1624,133 @@ TestCase {
         scrollTo(item("milestoneTarget32"), 100)
         picture("list-long-next")
     }
+
+    // Q. #1666: the ring's line is the share of the maximum, and a caption names the maximum. Without a
+    // present pair of reads the ring is whole and nothing is said. The expected values are by hand.
+    function tone(degrees) {
+        const seen = ringPixel(item("timerDial"), degrees)
+        return seen.hslSaturation > 0.3 ? "bright" : String(seen) === light.panel ? "none" : "track"
+    }
+    // Answers reads until the ring at 180 and at 360 degrees and the caption, seen and spoken, are these.
+    function share(at180, at360, text) {
+        const line = item("timerMaximum"), wanted = JSON.stringify([at180, at360, text !== "", text, text])
+        tryVerify(() => { feed(); return JSON.stringify([tone(180), tone(360), line.visible, line.text, orbit.nameOf(line)]) === wanted }, 5000, wanted)
+    }
+    function whole() { share("bright", "bright", "") }
+    function half() { share("bright", "track", "of at most 2:00 hours") }
+    function limit(maximum, setup = 1) { orbit.limit(JSON.stringify(maximum) ?? ""); tell({setup}) }
+    function enterHalf() { enter({timer: "scheduled"}); limit("7200000"); half() }
+
+    function test_Q1_share() {
+        const one = "of at most 1:00 hours"
+        enterHalf()
+        limit("3600000")
+        share("bright", "bright", one)
+        for (const [state, word, ring, text] of [["long", "1000:00:00", "bright", one], ["ended", "Finished", "track", one],
+                ["grace", "In grace period", "track", ""], ["finished", "Grace period", "track", ""]]) {
+            orbit.timer(state)
+            tryVerify(() => texts(item("timerPanel")).includes(word), 2000, word)
+            share(ring, ring, text)
+        }
+    }
+
+    // Q2. Seconds and equal reads never draw the ring again, another degree does.
+    function test_Q2_still() {
+        enter({timer: "running"})
+        limit("43200000")
+        const dial = shown("timerDial"), time = shown("timerCountdown")
+        share("track", "track", "of at most 12:00 hours")
+        const print = orbit.ringPrint(dial, face)
+        paints.target = dial
+        paints.clear()
+        for (let i = 0; i < 2; ++i) {
+            const last = time.text
+            tell({setup: 1})
+            tryVerify(() => { feed(); return time.text !== last }, 2000)
+        }
+        compare([paints.count, dial.sweep, orbit.ringPrint(dial, face) === print], [0, 22, true])
+        limit("7200000")
+        half()
+        verify(paints.count > 0 && orbit.ringPrint(dial, face) !== print, "drawn again")
+    }
+
+    // Q3. No maximum, an unusable read, and one read from before the first Start with one from after it.
+    function test_Q3_unknown() {
+        enterHalf()
+        for (const [maximum, setup] of [[null, 1], [undefined, 1], ["7200000", 0]]) {
+            limit(maximum, setup)
+            whole()
+            limit("7200000")
+            half()
+        }
+        orbit.timer("ready")
+        tryCompare(item("timerStatus"), "text", "Ready")
+        whole()
+    }
+
+    // Q4. Each of the two reads counts for three seconds, a refused one not at all.
+    function test_Q4_expiry() {
+        enterHalf()
+        now = Object.assign({}, now, {setup: null})
+        whole()
+        verify(shown("timerCountdown"), "only the setup is too old")
+        tell({setup: 1})
+        half()
+        for (const state of ["hold", "403"]) {
+            orbit.timer(state)
+            tryVerify(() => { feed(); return hidden("timerCountdown") }, 5000, state)
+            compare([item("timerDial").sweep, item("timerMaximum").text], [-1, ""], "at once")
+            whole()
+            orbit.timer("scheduled")
+            half()
+        }
+    }
+
+    // Q5. After a loss or a new sign-in only a new read of the setup brings the maximum back.
+    function test_Q5_session_data() { return [{tag: "lost"}, {tag: "signed-out", out: true}] }
+
+    function test_Q5_session(row) {
+        enterHalf()
+        now = Object.assign({}, now, {setup: null})
+        tryVerify(() => orbit.setupPending())
+        if (row.out) {
+            press("signOut")
+            take(orbit.signOutReply(200))
+        } else {
+            orbit.loseServer()
+            settle()
+            verify(shown("timerCountdown"), "recent digits stay")
+        }
+        compare([item("timerDial").sweep, item("timerMaximum").text], [-1, ""], "at once")
+        if (row.out) {
+            item("username").text = item("password").text = "u".repeat(8)
+            press("signIn")
+        } else {
+            orbit.serve(everything)
+            orbit.nextAttempt()
+        }
+        tryVerify(() => !hidden("timerCountdown"))
+        whole()
+        limit("7200000")
+        half()
+    }
+
+    // Q6. Hours without days, and the longest number, inside the ring in both languages and themes.
+    function test_Q6_fit_data() { return [{tag: "small", width: 940, height: 600}, {tag: "wide", width: 1300, height: 800}] }
+
+    function test_Q6_fit(row) {
+        enter({width: row.width, height: row.height, timer: "scheduled"})
+        const line = item("timerMaximum"), longest = row.tag === "small" ? [["9223372036854775807", "2562047788015:12:55,807"]] : []
+        for (const [maximum, hours] of [["43200000", "12:00"], ["129600000", "36:00"], ...longest]) {
+            limit(maximum)
+            for (const language of hours.includes(",") ? ["de"] : ["en", "de"]) {
+                const german = language === "de", text = german ? "von höchstens " + hours + " Stunden" : "of at most " + hours + " hours"
+                choose(language, german)
+                compare([line.text, orbit.nameOf(line), String(line.color)], [text, text, german ? "#b7b5bd" : light.soft])
+                onFace(shown("timerDial"), line)
+                compare(orbit.look(line), "", text)
+                frame("maximum-" + maximum, null, language, german)
+            }
+        }
+    }
 }
