@@ -64,6 +64,14 @@ QJsonValue maximumMember(const QString &text, const QJsonValue &read) {
     return text.isEmpty() ? QJsonValue() : member(text, read);
 }
 
+// The server says itself that it is unavailable.
+bool isUnavailable(const HttpReply &reply) {
+    return reply.status == 503 &&
+           http_json::hasExactlyOne(reply, "content-type", "application/json",
+                                    Qt::CaseInsensitive) &&
+           http_json::failureCode(reply) == u"unavailable";
+}
+
 // What a refusal of a save says, or empty if the answer leaves open what became of it. The real
 // port passes a 403 on without its body.
 QString refusalOf(const HttpReply &reply) {
@@ -274,7 +282,10 @@ void TimeSetupModel::complete(const TransportResult &result) {
     const auto received = now_();
     if (!sent.isEmpty()) {
         settle(sent, *reply);
-        forget("time.loading"); // only a read tells what the settings are now
+        // Only a read tells what the settings are now. Until then an answer to the present session
+        // can say that the server is unavailable.
+        forget(session_ == login_->session() && isUnavailable(*reply) ? "time.unavailable"
+                                                                      : "time.loading");
         nextPoll_ = received;
         return update();
     }
@@ -310,9 +321,7 @@ void TimeSetupModel::settle(const QByteArray &sent, const HttpReply &reply) {
 QString TimeSetupModel::decode(const HttpReply &reply) {
     if (reply.status == 403)
         return "time.denied";
-    if (reply.status == 503 &&
-        http_json::hasExactlyOne(reply, "content-type", "application/json", Qt::CaseInsensitive) &&
-        http_json::failureCode(reply) == u"unavailable")
+    if (isUnavailable(reply))
         return "time.unavailable";
 
     const auto body = http_json::successObject(
