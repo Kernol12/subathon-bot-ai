@@ -2717,11 +2717,25 @@
         "text": "On the server"
       }
     },
+    "time.date": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a valid date from 1970 to 9999 and a local time, or clear both fields."
+      }
+    },
     "time.day": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Date"
+      }
+    },
+    "time.deadline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The hard end has been reached. Change it on the page Time before the first Start."
       }
     },
     "time.denied": {
@@ -2759,6 +2773,13 @@
         "text": "Edit time limits"
       }
     },
+    "time.edit_zero": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Edit what happens at zero"
+      }
+    },
     "time.encoding": {
       "parameters": {},
       "plural": null,
@@ -2771,6 +2792,13 @@
       "plural": null,
       "forms": {
         "text": "Hard end (local time)"
+      }
+    },
+    "time.end_format": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter YYYY-MM-DD and HH:MM, optionally with :SS or :SS.mmm. Leave both blank for no hard end."
       }
     },
     "time.file": {
@@ -2806,6 +2834,20 @@
       "plural": null,
       "forms": {
         "text": "Grace period applies"
+      }
+    },
+    "time.grace_error": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a valid grace period. Zero is allowed."
+      }
+    },
+    "time.grace_format": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter H:MM, H:MM:SS or H:MM:SS.mmm."
       }
     },
     "time.immediate": {
@@ -2946,6 +2988,20 @@
       "plural": null,
       "forms": {
         "text": "At zero"
+      }
+    },
+    "time.zone_changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Your edits still use the previous time zone. Discard them to use the new one."
+      }
+    },
+    "time.zone_error": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Local time zone unavailable."
       }
     },
     "timer.action.pause": {

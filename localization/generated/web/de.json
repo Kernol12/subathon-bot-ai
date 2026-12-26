@@ -2717,11 +2717,25 @@
         "text": "Auf dem Server"
       }
     },
+    "time.date": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie ein gültiges Datum von 1970 bis 9999 und die Ortszeit ein oder leeren Sie beide Felder."
+      }
+    },
     "time.day": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Datum"
+      }
+    },
+    "time.deadline": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Das feste Ende ist erreicht. Ändern Sie es vor dem ersten Start auf der Seite „Zeit“."
       }
     },
     "time.denied": {
@@ -2759,6 +2773,13 @@
         "text": "Zeitgrenzen bearbeiten"
       }
     },
+    "time.edit_zero": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verhalten bei null bearbeiten"
+      }
+    },
     "time.encoding": {
       "parameters": {},
       "plural": null,
@@ -2771,6 +2792,13 @@
       "plural": null,
       "forms": {
         "text": "Festes Ende (Ortszeit)"
+      }
+    },
+    "time.end_format": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "JJJJ-MM-TT und HH:MM eingeben, wahlweise mit :SS oder :SS.mmm. Für kein festes Ende beide Felder leer lassen."
       }
     },
     "time.file": {
@@ -2806,6 +2834,20 @@
       "plural": null,
       "forms": {
         "text": "Nachfrist gilt"
+      }
+    },
+    "time.grace_error": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie eine gültige Nachfrist ein. Null ist erlaubt."
+      }
+    },
+    "time.grace_format": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "H:MM, H:MM:SS oder H:MM:SS.mmm eingeben."
       }
     },
     "time.immediate": {
@@ -2946,6 +2988,20 @@
       "plural": null,
       "forms": {
         "text": "Bei null"
+      }
+    },
+    "time.zone_changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ihre Eingaben verwenden noch die bisherige Zeitzone. Verwerfen Sie sie, um die neue zu verwenden."
+      }
+    },
+    "time.zone_error": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Lokale Zeitzone nicht verfügbar."
       }
     },
     "timer.action.pause": {
