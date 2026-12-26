@@ -1019,6 +1019,22 @@ class SetupRulesTests final : public QObject {
              row("rule version", edit(sub, name, version + name), "unknown_key", ""),
              row("action version", edit(sub, action, action + version), "unknown_key",
                  ".actions[0]")}));
+        // An index of a node is 1 to 4095 (§2), and that is step 7.
+        const auto common = [](const QByteArray &node) {
+            return edit(shorter, R"("common_condition":[])",
+                        R"("common_condition":[)" + node + ']');
+        };
+        const std::string first = ".common_condition[0]";
+        const auto zero = common(R"({"not":#0#})");
+        QVERIFY(drafts(
+            {row("the root", zero, "invalid_value", first + ".not"),
+             row("past 4095", common(R"({"not":#4096#})"), "invalid_value", first + ".not"),
+             row("in all", common(R"({"all":[#1#,#0#]})"), "invalid_value", first + ".all[1]"),
+             row("in any", edit(shorter, R"([{"text")", R"([{"any":[#1#,#2#,#4096#]},{"text")"),
+                 "invalid_value", ".triggers[0].condition[0].any[2]"),
+             row("before the identity", edit(zero, "@sub@", "@other@"), "invalid_value",
+                 first + ".not"),
+             row("no such node", common(R"({"not":#4095#})"), "invalid_value", "")}));
     }
     void RD09() {
         const auto unknown = edit(
