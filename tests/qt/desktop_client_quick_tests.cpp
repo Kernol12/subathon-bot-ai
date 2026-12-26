@@ -468,7 +468,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1762/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1763/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -479,7 +479,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1762/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1763/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -564,6 +564,23 @@ class OrbitScenario final : public MilestoneScenario {
         for (const auto &completion : late)
             completion(test::timeReply(name));
         return int(late.size());
+    }
+    // #1763: answers the save that is out, "200 1" as stored with revision 1, otherwise with a
+    // status and its code.
+    Q_INVOKABLE bool timeSaveAnswer(const QString &answer) {
+        const int status = answer.section(' ', 0, 0).toInt();
+        const auto rest = answer.section(' ', 1).toLatin1();
+        return shell->server.timeSaveAnswer(status == 200 ? test::timeSaved(rest)
+                                                          : test::timeRefused(status, rest));
+    }
+    // True if exactly these saves were sent, each with an ID of its own.
+    Q_INVOKABLE bool timeSent(const QStringList &saves) const {
+        const auto &bodies = shell->server.timeSaves;
+        QSet<QString> ids;
+        for (qsizetype i = 0; i < std::min(bodies.size(), saves.size()); ++i)
+            ids << test::timeSaveId(bodies[i], saves[i]);
+        return bodies.size() == saves.size() && ids.size() == saves.size() &&
+               !ids.contains(QString());
     }
     Q_INVOKABLE void timeZone(bool berlin) {
         shell->zone = berlin ? test::berlin() : test::quarterToSix();

@@ -2696,6 +2696,27 @@
         "text": "Beim nächsten Ablauf"
       }
     },
+    "time.changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Einstellungen geändert. Vergleichen Sie die Werte, bevor Sie Ihre Eingaben verwerfen."
+      }
+    },
+    "time.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Speichern abgelehnt. Prüfen Sie die aktuellen Einstellungen."
+      }
+    },
+    "time.current": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Auf dem Server"
+      }
+    },
     "time.day": {
       "parameters": {},
       "plural": null,
@@ -2710,11 +2731,67 @@
         "text": "Zugriff verweigert. Nur der Inhaber kann diese Einstellungen sehen."
       }
     },
+    "time.discard": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eingaben verwerfen"
+      }
+    },
+    "time.draft": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ihre Eingaben"
+      }
+    },
+    "time.duration": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Prüfen Sie die Dauer. Die Anfangszeit muss positiv sein."
+      }
+    },
+    "time.edit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeitgrenzen bearbeiten"
+      }
+    },
+    "time.encoding": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server konnte die Anfrage nicht lesen."
+      }
+    },
     "time.end": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Festes Ende (Ortszeit)"
+      }
+    },
+    "time.file": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern."
+      }
+    },
+    "time.forbidden": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zugriff verweigert. Nur der Inhaber kann diese Einstellungen speichern."
+      }
+    },
+    "time.format": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "H:MM, H:MM:SS oder H:MM:SS.mmm eingeben. Ohne Höchstzeit bleibt das Feld leer."
       }
     },
     "time.fresh": {
@@ -2745,6 +2822,20 @@
         "text": "Diese Einstellungen gelten nur mit Nachfrist."
       }
     },
+    "time.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Der Server hat die Anfrage oder ihre Werte abgelehnt."
+      }
+    },
+    "time.large": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anfrage zu groß."
+      }
+    },
     "time.limits": {
       "parameters": {},
       "plural": null,
@@ -2764,6 +2855,13 @@
       "plural": null,
       "forms": {
         "text": "Der Timer wurde gestartet. Diese Einstellungen stehen fest."
+      }
+    },
+    "time.minimum": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Höchstzeit darf die Anfangszeit nicht unterschreiten."
       }
     },
     "time.none": {
@@ -2787,6 +2885,20 @@
         "text": "Ungültige Antwort zu den Einstellungen."
       }
     },
+    "time.saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Änderungen gespeichert."
+      }
+    },
+    "time.saving": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wird gespeichert…"
+      }
+    },
     "time.shared": {
       "parameters": {},
       "plural": null,
@@ -2794,11 +2906,39 @@
         "text": "Nur Rest der Nachfrist"
       }
     },
+    "time.source": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Gespeicherte Zeiteinstellungen haben Vorrang vor der Serverdatei."
+      }
+    },
+    "time.trial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test startet bei null Punkten und ändert keine Live-Daten. Nichts geht an Twitch oder den Chat."
+      }
+    },
     "time.unavailable": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Einstellungen nicht verfügbar."
+      }
+    },
+    "time.unsupported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Anfrage nicht unterstützt."
+      }
+    },
+    "time.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Speichern nicht bestätigt. Prüfen Sie vor einem neuen Versuch die Serverwerte."
       }
     },
     "time.zero": {

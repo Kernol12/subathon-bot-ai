@@ -59,6 +59,11 @@ says so at the top.
 Time (#1762) shows the six time settings of the first Start and whether they are fixed, when the
 server advertises `api.setup-time.v1`. The server alone says that they are fixed. No refused, lost or
 older read leaves a setting on the page. The hard end stands in the time zone of this computer.
+Until then the owner can edit and save the initial time and the maximum there (#1763). The entries
+stay beside the server's values until the server confirms them, the owner discards them or the
+session ends. The program sends them once and never by itself again. If the settings change
+meanwhile, it only lets the owner compare and discard. While the page is offered, the setup on Server
+no longer sends the owner to the server file for these times.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,
