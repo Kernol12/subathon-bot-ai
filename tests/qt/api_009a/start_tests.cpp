@@ -37,6 +37,20 @@ const QByteArray file_timer = R"({
 QByteArray effective(const QByteArray &file = f(), const QByteArray &timer = saved) {
     return edit(file, file_timer, timer);
 }
+// #1774: the whole value of F's last key `rules`, and saved rules without any rule.
+const QByteArray file_rules = [] {
+    const auto file = f();
+    const auto begin = file.indexOf("\"rules\": ") + 9;
+    return file.sliced(begin, file.lastIndexOf('}') - 1 - begin);
+}();
+const QByteArray no_rules =
+    R"({"maximum_chain_depth":32,"maximum_generated_events":256,"definitions":[]})";
+const auto target_place = "rules.definitions[0].actions[0].delta.target_ref";
+QByteArray with_rules(const QByteArray &file, const QByteArray &rules) {
+    return edit(file, file_rules, rules);
+}
+// Spaces at the end up to the largest size of a file.
+QByteArray filled(const QByteArray &file) { return file + QByteArray(262144 - file.size(), ' '); }
 // Other valid values under the same reference.
 QByteArray other_values(const QByteArray &file, const QByteArray &initial) {
     return edit(edit(file, "3600000", initial), R"("maximum_main_ms": null)",
@@ -609,6 +623,8 @@ class StartTests final : public QObject {
         QTest::newRow("metadata") << QByteArray() << QByteArray("timer");
         QTest::newRow("unknown-before") << saved << QByteArray("rules");
         QTest::newRow("unknown-after") << saved << QByteArray("timer2");
+        QTest::newRow("unknown-first") << saved << QByteArray("a");
+        QTest::newRow("unknown-between") << saved << QByteArray("s");
     }
     void S05_damaged_section() {
         QFETCH(QByteArray, document);
@@ -844,6 +860,144 @@ class StartTests final : public QObject {
             r.stop();
             QCOMPARE(r.launch().status, Status::ready);
             runs_on(r, wanted);
+        });
+    }
+    // #1774. The newest rules and the newest timer replace their two values together. Older rows
+    // are never read, and other valid values under both keys stay without effect.
+    void S15_saved_rules_and_timer() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            save(r, 1, "{}", "rules");
+            save(r, 1, "{}");
+            save(r, 2, no_rules, "rules");
+            save(r, 2, older);
+            const auto file = edit(f(), "\"rules\": {", "\"\\u0072ules\": {");
+            const auto wanted = with_rules(effective(file, older), no_rules);
+            r.bytes = file;
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted);
+            QVERIFY(r.program->configuration()->rules.data().rules.empty());
+            QCOMPARE(r.program->configuration()->timer.initial_main_ms, 9000);
+            r.now = {0, 1000};
+            QCOMPARE(r.call(Route::start, start_01), disposition("started"));
+            QVERIFY(r.call(Route::state).find(R"("main_ms":"9000")") != std::string::npos);
+            r.stop();
+            r.bytes = edit(file, "\"Subscription\"", "\"Other\"");
+            QCOMPARE(r.launch().status, Status::ready);
+            runs_on(r, wanted);
+            QCOMPARE(r.connects, 1);
+            r.stop();
+            r.bytes = file + '\n';
+            const auto before = r.image();
+            const auto changed = r.launch();
+            QCOMPARE(changed.status, Status::configuration_changed);
+            QCOMPARE(changed.operator_reason, "configuration.changed-after-start");
+            untouched(r, before);
+        });
+    }
+    // Only the size with both sections counts: each of them alone would be one byte too large.
+    void S16_combined_size() {
+        row([] {
+            const auto wide = padded(saved, file_timer.size() - saved.size() + 1);
+            const auto deeper = edit(no_rules, "32", "132");
+            const auto large = filled(f()), empty = filled(with_rules(f(), no_rules));
+            const struct {
+                QByteArray file, timer, rules, wanted;
+            } cases[]{{large, wide, no_rules, with_rules(effective(large, wide), no_rules)},
+                      {empty, saved, deeper, edit(effective(empty), no_rules, deeper)}};
+            for (const auto &c : cases) {
+                StartRig r;
+                r.prepare();
+                save(r, 1, c.timer);
+                save(r, 1, c.rules, "rules");
+                r.bytes = c.file;
+                QCOMPARE(r.launch().status, Status::ready);
+                runs_on(r, c.wanted);
+            }
+        });
+    }
+    // Sound rules for another timer than the one of this file.
+    void S17_rules_do_not_fit() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            save(r, 1, file_rules, "rules");
+            r.bytes = f().replace("\"main\"", "\"other\"");
+            (void)resolved(decode_server_file(r.bytes));
+            const auto before = r.image();
+            const auto refused = r.launch();
+            QCOMPARE(refused.status, Status::invalid_file);
+            QCOMPARE(refused.file_error, ServerFileRefusal::invalid_value);
+            QCOMPARE(refused.file_fault,
+                     "saved rules: invalid_value at " + std::string(target_place));
+            untouched(r, before);
+        });
+    }
+    // One byte too large, with saved rules alone and with a timer of the same size as the file's.
+    void S18_rules_too_large() {
+        row([] {
+            for (const bool both : {false, true}) {
+                StartRig r;
+                r.prepare();
+                save(r, 1, edit(no_rules, "32", "132"), "rules");
+                if (both)
+                    save(r, 1, padded(saved, file_timer.size() - saved.size()));
+                r.bytes = filled(with_rules(f(), no_rules));
+                const auto before = r.image();
+                const auto refused = r.launch();
+                QCOMPARE(refused.status, Status::invalid_file);
+                QCOMPARE(refused.file_error, ServerFileRefusal::resource_limit);
+                QCOMPARE(refused.file_fault, both ? "saved sections: resource_limit, no key"
+                                                  : "saved rules: resource_limit, no key");
+                untouched(r, before);
+            }
+        });
+    }
+    // Damaged newest rules. Neither the older rules nor those of the file step in.
+    void S19_damaged_rules() {
+        row([] {
+            const QByteArray second =
+                R"({"action_ref":"b","version_ref":"1","delta":{"unit":"milliseconds",)"
+                R"("target_ref":"other","fixed":"1"}},)";
+            const Damage cases[]{
+                {"broken-json", no_rules.chopped(1)},
+                {"leading-space", " " + no_rules},
+                {"duplicate-key", edit(no_rules, "{", R"({"definitions":[],)")},
+                {"exclusion", edit(file_rules, R"("excluded_rule_refs": [])",
+                                   R"("excluded_rule_refs": ["sub"])")},
+                {"two-targets", edit(file_rules, "\"actions\": [", "\"actions\": [" + second)},
+                {"metadata", {}}};
+            for (const auto &c : cases) {
+                StartRig r;
+                r.prepare();
+                save(r, 1, no_rules, "rules");
+                save(r, 2, c.document.isEmpty() ? no_rules : c.document, "rules");
+                if (c.document.isEmpty())
+                    account_sessions_fixture::corrupt(
+                        r.db,
+                        {"UPDATE subathon_setup_sections SET saved_utc_ms=-1 WHERE revision=2"});
+                const auto before = r.image();
+                QVERIFY2(r.launch().status == Status::store_refused, c.name);
+                untouched(r, before);
+            }
+        });
+    }
+    // An invalid file is refused at its own fault before the database opens, although the saved
+    // rules would replace that place.
+    void S20_invalid_file_despite_saved_rules() {
+        row([] {
+            StartRig r;
+            r.prepare();
+            save(r, 1, no_rules, "rules");
+            const auto before = r.image();
+            r.bytes = edit(f(), R"("target_ref": "main")", R"("target_ref": "other")");
+            const auto refused = r.launch();
+            QCOMPARE(refused.status, Status::invalid_file);
+            QCOMPARE(refused.file_error, ServerFileRefusal::invalid_value);
+            QCOMPARE(refused.file_fault, "invalid_value at " + std::string(target_place));
+            QVERIFY(!refused.report && refused.transaction == Tx::not_started);
+            untouched(r, before);
         });
     }
 };

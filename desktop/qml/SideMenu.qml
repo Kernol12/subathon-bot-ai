@@ -25,7 +25,7 @@ Rectangle {
 
     readonly property var titles: ({timer: qsTrId("page.timer"), milestones: qsTrId("milestone.title"),
                                     connections: qsTrId("page.connections"), links: qsTrId("page.links"),
-                                    server: qsTrId("page.server")})
+                                    timeSettings: qsTrId("page.time"), server: qsTrId("page.server")})
     readonly property string title: titles[page] ?? ""
 
     function focusEntry(page) {
@@ -68,6 +68,11 @@ Rectangle {
                 c.rect(3, 4.5, 18, 12.5)
                 path([8.5, 21], [15.5, 21])
                 path([9.5, 8], [14.5, 10.8], [9.5, 13.5])
+            } else if (shape === "timeSettings") {
+                path([4, 7.5], [12.5, 7.5])
+                ring(15.5, 7.5, 2.8)
+                path([20, 16.5], [11.5, 16.5])
+                ring(8.5, 16.5, 2.8)
             } else {
                 c.rect(4, 3.5, 16, 7)
                 c.rect(4, 13.5, 16, 7)
@@ -88,7 +93,7 @@ Rectangle {
         Accessible.name: qsTrId("page.menu")
         Repeater {
             id: entries
-            model: ["timer", "milestones", "connections", "links", "server"]
+            model: ["timer", "milestones", "connections", "links", "timeSettings", "server"]
             T.AbstractButton {
                 id: entry
                 required property string modelData

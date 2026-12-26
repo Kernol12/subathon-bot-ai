@@ -6,6 +6,7 @@
 #include "overlay_links_http.hpp"
 #include "provider_http.hpp"
 #include "sign_out_http.hpp"
+#include "time_setup_http.hpp"
 #include "twitch_setup_http.hpp"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -225,6 +226,39 @@ class MilestoneHttp final : public MilestoneTransport {
     QNetworkAccessManager network_;
 };
 
+class TimeSetupHttp final : public TimeSetupTransport {
+  public:
+    explicit TimeSetupHttp(const QUrl &origin) : origin_(origin) {
+        configureNetwork(origin_, network_);
+    }
+    ~TimeSetupHttp() override { cancelTime(); }
+
+    void readTime(const QByteArray &authorization, Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply = beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "GET",
+                                   "/api/v1/setup/time", {{"Authorization", authorization}}, {});
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void saveTime(const QByteArray &authorization, const QByteArray &body,
+                  Completion completion) override {
+        if (pending_ || authorization.isEmpty())
+            return completion(TransportFailure{});
+        auto *reply =
+            beginRequest(network_, origin_, QtHttpTransport::kRequestTimeout, "POST",
+                         "/api/v1/setup/time/save", {{"Authorization", authorization}}, body);
+        finishProtected(pending_, reply, std::move(completion));
+    }
+
+    void cancelTime() override { cancelProtected(pending_); }
+
+  private:
+    QUrl origin_;
+    QPointer<QNetworkReply> pending_;
+    QNetworkAccessManager network_;
+};
+
 class OverlayLinksHttp final : public OverlayLinksTransport {
   public:
     explicit OverlayLinksHttp(const QUrl &origin) : origin_(origin) {
@@ -354,6 +388,10 @@ std::unique_ptr<OverlayLinksTransport> makeOverlayLinksHttp(const QUrl &origin) 
 
 std::unique_ptr<MilestoneTransport> makeMilestoneHttp(const QUrl &origin) {
     return std::make_unique<MilestoneHttp>(origin);
+}
+
+std::unique_ptr<TimeSetupTransport> makeTimeSetupHttp(const QUrl &origin) {
+    return std::make_unique<TimeSetupHttp>(origin);
 }
 
 std::unique_ptr<SignOutTransport> makeSignOutHttp(const QUrl &origin,

@@ -9,6 +9,7 @@ Column {
     required property bool timerVisible
     required property bool canStart
     required property bool providerFacts
+    property bool timeOffered: false // the page Time is
     required property Item guide
     signal showGuide()
 
@@ -95,7 +96,7 @@ Column {
             spacing: 6
             Caption { visible: !setup.started; text: qsTrId("guided.reminders") }
             Caption { text: qsTrId("guided.lock") }
-            Caption { text: qsTrId("guided.file_help") }
+            Caption { text: qsTrId(setup.timeOffered ? "time.file" : "guided.file_help") }
             OrbitButton {
                 objectName: "consoleJump"
                 compact: true
@@ -127,7 +128,7 @@ Column {
             Pair { titleId: "provider.stored"; valueId: setup.facts.stored ?? "" }
             Caption { text: qsTrId("guided.token") }
             Step { titleId: "guided.timer"; valueId: "guided.done" }
-            Caption { text: qsTrId("guided.file") }
+            Caption { text: qsTrId(setup.timeOffered ? "time.source" : "guided.file") }
             Pair { titleId: "guided.initial"; literal: setup.facts.initial ?? "" }
             Pair { titleId: "guided.maximum"; literal: setup.facts.maximum || qsTrId("guided.unlimited") }
             Step { titleId: "guided.rules"; valueId: setup.facts.ruleState ?? "" }
@@ -153,7 +154,7 @@ Column {
                 width: parent.width
                 spacing: 6
                 Heading { text: qsTrId("guided.trial") }
-                Caption { text: qsTrId("guided.synthetic") }
+                Caption { text: qsTrId(setup.timeOffered ? "time.trial" : "guided.synthetic") }
                 Caption { text: qsTrId("guided.excludes") }
             }
             Row {

@@ -1985,6 +1985,16 @@
       }
     },
     {
+      "id": "page.time",
+      "description": "Desktop page with the time settings, its menu entry, and the name of the time of day of the hard end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time"},
+        "de": {"text": "Zeit"}
+      }
+    },
+    {
       "id": "page.time_unknown",
       "description": "In the menu in place of the time left.",
       "parameters": {},
@@ -3812,6 +3822,376 @@
       "translations": {
         "en": {"text": "Enter a valid server address. Use HTTPS for remote servers."},
         "de": {"text": "Bitte eine gültige Serveradresse eingeben. Für entfernte Server HTTPS verwenden."}
+      }
+    },
+    {
+      "id": "time.again",
+      "description": "Name of the setting for the grace period when the timer reaches zero once more.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "At the next zero"},
+        "de": {"text": "Beim nächsten Ablauf"}
+      }
+    },
+    {
+      "id": "time.changed",
+      "description": "The settings on the server changed after the owner began to edit them.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Settings changed. Compare before discarding your edits."},
+        "de": {"text": "Einstellungen geändert. Vergleichen Sie die Werte, bevor Sie Ihre Eingaben verwerfen."}
+      }
+    },
+    {
+      "id": "time.conflict",
+      "description": "The server refused to save because its settings are different or fixed by now.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Save refused. Check the current settings."},
+        "de": {"text": "Speichern abgelehnt. Prüfen Sie die aktuellen Einstellungen."}
+      }
+    },
+    {
+      "id": "time.current",
+      "description": "Heading of the settings as last read, above the entries of the owner.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "On the server"},
+        "de": {"text": "Auf dem Server"}
+      }
+    },
+    {
+      "id": "time.day",
+      "description": "Name of the date of the hard end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Date"},
+        "de": {"text": "Datum"}
+      }
+    },
+    {
+      "id": "time.denied",
+      "description": "Only the owner may read the time settings.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Access denied. Only the owner can view these settings."},
+        "de": {"text": "Zugriff verweigert. Nur der Inhaber kann diese Einstellungen sehen."}
+      }
+    },
+    {
+      "id": "time.discard",
+      "description": "Button that drops the entries and sends nothing.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Discard edits"},
+        "de": {"text": "Eingaben verwerfen"}
+      }
+    },
+    {
+      "id": "time.draft",
+      "description": "Heading of what the owner has entered and the server has not confirmed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Your edits"},
+        "de": {"text": "Ihre Eingaben"}
+      }
+    },
+    {
+      "id": "time.duration",
+      "description": "Below an input that holds no usable duration.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Check the duration. Initial time must be positive."},
+        "de": {"text": "Prüfen Sie die Dauer. Die Anfangszeit muss positiv sein."}
+      }
+    },
+    {
+      "id": "time.edit",
+      "description": "Button that opens the two inputs for the initial and the maximum time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Edit time limits"},
+        "de": {"text": "Zeitgrenzen bearbeiten"}
+      }
+    },
+    {
+      "id": "time.encoding",
+      "description": "The server could not decode the request to save.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server could not read the request."},
+        "de": {"text": "Der Server konnte die Anfrage nicht lesen."}
+      }
+    },
+    {
+      "id": "time.end",
+      "description": "Name of the time at which the subathon ends in any case, in the time zone of this computer.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Hard end (local time)"},
+        "de": {"text": "Festes Ende (Ortszeit)"}
+      }
+    },
+    {
+      "id": "time.file",
+      "description": "In the setup, in place of guided.file_help while the page Time is offered.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The console steps explain how to edit the file for rules and targets."},
+        "de": {"text": "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern."}
+      }
+    },
+    {
+      "id": "time.forbidden",
+      "description": "The server refused to save the time settings for this user.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Access denied. Only the owner can save these settings."},
+        "de": {"text": "Zugriff verweigert. Nur der Inhaber kann diese Einstellungen speichern."}
+      }
+    },
+    {
+      "id": "time.format",
+      "description": "How the initial and the maximum time are entered.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter H:MM, H:MM:SS or H:MM:SS.mmm. Leave the maximum blank for no limit."},
+        "de": {"text": "H:MM, H:MM:SS oder H:MM:SS.mmm eingeben. Ohne Höchstzeit bleibt das Feld leer."}
+      }
+    },
+    {
+      "id": "time.fresh",
+      "description": "Every grace period has its full length.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Full period"},
+        "de": {"text": "Volle Nachfrist"}
+      }
+    },
+    {
+      "id": "time.grace",
+      "description": "At zero a grace period begins.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Grace period applies"},
+        "de": {"text": "Nachfrist gilt"}
+      }
+    },
+    {
+      "id": "time.immediate",
+      "description": "At zero the subathon ends.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Ends immediately"},
+        "de": {"text": "Sofortiges Ende"}
+      }
+    },
+    {
+      "id": "time.inactive",
+      "description": "Length and reuse of the grace period are stored but have no effect.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "These settings apply only with a grace period."},
+        "de": {"text": "Diese Einstellungen gelten nur mit Nachfrist."}
+      }
+    },
+    {
+      "id": "time.invalid",
+      "description": "The server refused the request to save, without saying which value is wrong.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server rejected the request or its values."},
+        "de": {"text": "Der Server hat die Anfrage oder ihre Werte abgelehnt."}
+      }
+    },
+    {
+      "id": "time.large",
+      "description": "The request to save is larger than the server takes.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Request too large."},
+        "de": {"text": "Anfrage zu groß."}
+      }
+    },
+    {
+      "id": "time.limits",
+      "description": "Group of time settings: initial time, maximum time and hard end.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Time limits"},
+        "de": {"text": "Zeitgrenzen"}
+      }
+    },
+    {
+      "id": "time.loading",
+      "description": "The time settings are read for the first time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Loading settings…"},
+        "de": {"text": "Einstellungen werden geladen…"}
+      }
+    },
+    {
+      "id": "time.locked",
+      "description": "The time settings are fixed since the first Start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The timer has started. These settings are fixed."},
+        "de": {"text": "Der Timer wurde gestartet. Diese Einstellungen stehen fest."}
+      }
+    },
+    {
+      "id": "time.minimum",
+      "description": "Below the maximum time that is less than the initial time.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Maximum time must cover the initial time."},
+        "de": {"text": "Die Höchstzeit darf die Anfangszeit nicht unterschreiten."}
+      }
+    },
+    {
+      "id": "time.none",
+      "description": "No hard end is set.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "No hard end"},
+        "de": {"text": "Kein festes Ende"}
+      }
+    },
+    {
+      "id": "time.open",
+      "description": "The time settings can still change until the first Start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The timer has not started yet. These settings are not fixed yet."},
+        "de": {"text": "Der Timer wurde noch nicht gestartet. Diese Einstellungen stehen noch nicht fest."}
+      }
+    },
+    {
+      "id": "time.protocol",
+      "description": "The server's answer with the time settings is unusable.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Invalid settings reply."},
+        "de": {"text": "Ungültige Antwort zu den Einstellungen."}
+      }
+    },
+    {
+      "id": "time.saved",
+      "description": "The server has confirmed the entries.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Changes saved."},
+        "de": {"text": "Änderungen gespeichert."}
+      }
+    },
+    {
+      "id": "time.saving",
+      "description": "The entries are being sent.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Saving…"},
+        "de": {"text": "Wird gespeichert…"}
+      }
+    },
+    {
+      "id": "time.shared",
+      "description": "The next grace period has only the time that the earlier ones left.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Unused time only"},
+        "de": {"text": "Nur Rest der Nachfrist"}
+      }
+    },
+    {
+      "id": "time.source",
+      "description": "In the setup, where the two times come from while the page Time is offered.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Once saved, time settings override the server file."},
+        "de": {"text": "Gespeicherte Zeiteinstellungen haben Vorrang vor der Serverdatei."}
+      }
+    },
+    {
+      "id": "time.trial",
+      "description": "In the setup, in place of guided.synthetic while the page Time is offered.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Try a synthetic cheer with the current rules, initial time and maximum. The trial starts at zero points and changes nothing live. Nothing goes to Twitch or chat."},
+        "de": {"text": "Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test startet bei null Punkten und ändert keine Live-Daten. Nichts geht an Twitch oder den Chat."}
+      }
+    },
+    {
+      "id": "time.unavailable",
+      "description": "The time settings are not known now.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Settings unavailable."},
+        "de": {"text": "Einstellungen nicht verfügbar."}
+      }
+    },
+    {
+      "id": "time.unsupported",
+      "description": "The server does not support the request to save.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Request not supported."},
+        "de": {"text": "Anfrage nicht unterstützt."}
+      }
+    },
+    {
+      "id": "time.unsure",
+      "description": "It is unknown whether the server saved the entries.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Save unconfirmed. Check the server values before trying again."},
+        "de": {"text": "Speichern nicht bestätigt. Prüfen Sie vor einem neuen Versuch die Serverwerte."}
+      }
+    },
+    {
+      "id": "time.zero",
+      "description": "Group of time settings: what happens when the timer reaches zero.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "At zero"},
+        "de": {"text": "Bei null"}
       }
     },
     {

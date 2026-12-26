@@ -9,6 +9,7 @@
 #include "desktop_overlay_links_fixture.hpp"
 #include "desktop_provider_fixture.hpp"
 #include "desktop_sign_out_fixture.hpp"
+#include "desktop_time_setup_fixture.hpp"
 #include "desktop_timer_view_fixture.hpp"
 #include "desktop_twitch_setup_fixture.hpp"
 #include <QAccessible>
@@ -175,6 +176,7 @@ class MilestoneScenario : public QObject {
                     test::SignOutPeer,
                     test::ElementsPeer,
                     test::TwitchPeer,
+                    test::TimePeer,
                     TimerTransport {
         // Every timer read gets this at once unless reads are held. Writes wait for the test.
         TransportResult timerReply = test::paused();
@@ -204,7 +206,8 @@ class MilestoneScenario : public QObject {
     struct Shell {
         Server server;
         test::FakeClock reconnect;
-        DesktopApplication desktop{server, reconnect};
+        QTimeZone zone = QTimeZone::systemTimeZone();
+        DesktopApplication desktop{server, reconnect, nullptr, [this] { return zone; }};
         QQmlApplicationEngine engine;
     };
     std::unique_ptr<QTemporaryDir> profile;
@@ -465,7 +468,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1667/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1763/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -476,7 +479,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1667/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1763/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -537,6 +540,53 @@ class OrbitScenario final : public MilestoneScenario {
     Q_INVOKABLE QString operation() const {
         const auto body = shell->server.writes.last().second;
         return QJsonDocument::fromJson(body).object().value("operation_id").toString();
+    }
+
+    // #1762: the time settings, named as timeReply reads them. This one answers the read that is
+    // due and every later one; "hold" leaves them unanswered.
+    Q_INVOKABLE void time(const QString &name) {
+        auto &peer = shell->server;
+        peer.timeAlways.reset();
+        if (name == u"hold")
+            return;
+        peer.timeAlways = test::timeReply(name);
+        if (peer.timePending)
+            peer.timeAnswer(*peer.timeAlways);
+    }
+    Q_INVOKABLE bool timePending() const { return bool(shell->server.timePending); }
+    Q_INVOKABLE bool timeAnswer(const QString &name) {
+        return shell->server.timeAnswer(test::timeReply(name));
+    }
+    Q_INVOKABLE int timeReads() const { return shell->server.timeReads; }
+    // Answers every cancelled read, and counts them.
+    Q_INVOKABLE int timeLate(const QString &name) {
+        const auto late = std::exchange(shell->server.timeLate, {});
+        for (const auto &completion : late)
+            completion(test::timeReply(name));
+        return int(late.size());
+    }
+    // #1763: answers the save that is out, "200 1" as stored with revision 1, otherwise with a
+    // status and its code.
+    Q_INVOKABLE bool timeSaveAnswer(const QString &answer) {
+        const int status = answer.section(' ', 0, 0).toInt();
+        const auto rest = answer.section(' ', 1).toLatin1();
+        return shell->server.timeSaveAnswer(status == 200 ? test::timeSaved(rest)
+                                                          : test::timeRefused(status, rest));
+    }
+    // True if exactly these saves were sent, each with an ID of its own.
+    Q_INVOKABLE bool timeSent(const QStringList &saves) const {
+        const auto &bodies = shell->server.timeSaves;
+        QSet<QString> ids;
+        for (qsizetype i = 0; i < std::min(bodies.size(), saves.size()); ++i)
+            ids << test::timeSaveId(bodies[i], saves[i]);
+        return bodies.size() == saves.size() && ids.size() == saves.size() &&
+               !ids.contains(QString());
+    }
+    Q_INVOKABLE void timeZone(bool berlin) {
+        shell->zone = berlin ? test::berlin() : test::quarterToSix();
+    }
+    Q_INVOKABLE bool checkedOf(QQuickItem *item) const {
+        return QAccessible::queryAccessibleInterface(item)->state().checked;
     }
 
     Q_INVOKABLE QStringList trials() const { return shell->server.submitted; }

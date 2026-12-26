@@ -21,6 +21,7 @@ add_library(subathon_desktop_client STATIC
     include/subathon/desktop/timer_status_model.hpp
     include/subathon/desktop/timer_command_preview_model.hpp
     include/subathon/desktop/milestone_view_model.hpp
+    include/subathon/desktop/time_setup_model.hpp
     include/subathon/desktop/milestone_track_model.hpp
     include/subathon/desktop/milestone_command_preview_model.hpp
     include/subathon/desktop/milestone_action_queue_model.hpp
@@ -64,6 +65,7 @@ add_library(subathon_desktop_client STATIC
     src/milestone_progress_json.hpp
     src/milestone_progress_json.cpp
     src/milestone_view_model.cpp
+    src/time_setup_model.cpp
     src/milestone_track_model.cpp
     src/milestone_command_preview_model.cpp
     src/milestone_action_queue_model.cpp
@@ -105,7 +107,7 @@ qt_add_resources(subathon_desktop_client subathon_desktop_catalogs
 # files are aliased to the module root so they see the module's C++ types (Connection).
 foreach(sbt_qml ShellWindow ConnectionStatus AppearanceSelector LoginView ProviderView ProviderSteps
         OverlayLinksView TwitchSetupView ElementsView PasswordQuestion SideMenu
-        NextMilestone MilestoneBar MilestoneList ServiceLines OrbitButton OrbitCard OrbitDial OrbitField OrbitGlow OrbitTones)
+        NextMilestone MilestoneBar MilestoneList TimeSetupView ServiceLines OrbitButton OrbitCard OrbitDial OrbitField OrbitGlow OrbitTones)
     set_source_files_properties(qml/${sbt_qml}.qml PROPERTIES QT_RESOURCE_ALIAS ${sbt_qml}.qml)
 endforeach()
 set_source_files_properties(qml/GuidedSetup.qml PROPERTIES QT_RESOURCE_ALIAS GuidedSetup.qml)
@@ -124,6 +126,7 @@ qt_add_qml_module(subathon_desktop_shell
               qml/OverlayLinksView.qml qml/TwitchSetupView.qml qml/ElementsView.qml qml/SideMenu.qml
               qml/PasswordQuestion.qml
               qml/NextMilestone.qml qml/MilestoneBar.qml qml/MilestoneList.qml qml/ServiceLines.qml
+              qml/TimeSetupView.qml
               qml/OrbitButton.qml qml/OrbitCard.qml qml/OrbitDial.qml qml/OrbitField.qml
               qml/OrbitGlow.qml qml/OrbitTones.qml
     SOURCES src/qml_registration.hpp src/retranslation.hpp src/retranslation.cpp
@@ -140,6 +143,7 @@ add_library(subathon_desktop_runtime STATIC
     src/desktop_application.cpp
     src/guided_setup_http.hpp
     src/milestone_http.hpp
+    src/time_setup_http.hpp
     src/provider_http.hpp
     src/overlay_links_http.hpp
     src/elements_setup_http.hpp

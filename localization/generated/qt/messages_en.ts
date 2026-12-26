@@ -992,6 +992,11 @@
       <extracomment>Line on the page Timer until the first Start.</extracomment>
       <translation>The guided setup is still open.</translation>
     </message>
+    <message id="page.time">
+      <source>Time</source>
+      <extracomment>Desktop page with the time settings, its menu entry, and the name of the time of day of the hard end.</extracomment>
+      <translation>Time</translation>
+    </message>
     <message id="page.time_unknown">
       <source>Time unknown</source>
       <extracomment>In the menu in place of the time left.</extracomment>
@@ -1912,6 +1917,191 @@
       <source>Enter a valid server address. Use HTTPS for remote servers.</source>
       <extracomment>The entered address is not an allowed server origin.</extracomment>
       <translation>Enter a valid server address. Use HTTPS for remote servers.</translation>
+    </message>
+    <message id="time.again">
+      <source>At the next zero</source>
+      <extracomment>Name of the setting for the grace period when the timer reaches zero once more.</extracomment>
+      <translation>At the next zero</translation>
+    </message>
+    <message id="time.changed">
+      <source>Settings changed. Compare before discarding your edits.</source>
+      <extracomment>The settings on the server changed after the owner began to edit them.</extracomment>
+      <translation>Settings changed. Compare before discarding your edits.</translation>
+    </message>
+    <message id="time.conflict">
+      <source>Save refused. Check the current settings.</source>
+      <extracomment>The server refused to save because its settings are different or fixed by now.</extracomment>
+      <translation>Save refused. Check the current settings.</translation>
+    </message>
+    <message id="time.current">
+      <source>On the server</source>
+      <extracomment>Heading of the settings as last read, above the entries of the owner.</extracomment>
+      <translation>On the server</translation>
+    </message>
+    <message id="time.day">
+      <source>Date</source>
+      <extracomment>Name of the date of the hard end.</extracomment>
+      <translation>Date</translation>
+    </message>
+    <message id="time.denied">
+      <source>Access denied. Only the owner can view these settings.</source>
+      <extracomment>Only the owner may read the time settings.</extracomment>
+      <translation>Access denied. Only the owner can view these settings.</translation>
+    </message>
+    <message id="time.discard">
+      <source>Discard edits</source>
+      <extracomment>Button that drops the entries and sends nothing.</extracomment>
+      <translation>Discard edits</translation>
+    </message>
+    <message id="time.draft">
+      <source>Your edits</source>
+      <extracomment>Heading of what the owner has entered and the server has not confirmed.</extracomment>
+      <translation>Your edits</translation>
+    </message>
+    <message id="time.duration">
+      <source>Check the duration. Initial time must be positive.</source>
+      <extracomment>Below an input that holds no usable duration.</extracomment>
+      <translation>Check the duration. Initial time must be positive.</translation>
+    </message>
+    <message id="time.edit">
+      <source>Edit time limits</source>
+      <extracomment>Button that opens the two inputs for the initial and the maximum time.</extracomment>
+      <translation>Edit time limits</translation>
+    </message>
+    <message id="time.encoding">
+      <source>The server could not read the request.</source>
+      <extracomment>The server could not decode the request to save.</extracomment>
+      <translation>The server could not read the request.</translation>
+    </message>
+    <message id="time.end">
+      <source>Hard end (local time)</source>
+      <extracomment>Name of the time at which the subathon ends in any case, in the time zone of this computer.</extracomment>
+      <translation>Hard end (local time)</translation>
+    </message>
+    <message id="time.file">
+      <source>The console steps explain how to edit the file for rules and targets.</source>
+      <extracomment>In the setup, in place of guided.file_help while the page Time is offered.</extracomment>
+      <translation>The console steps explain how to edit the file for rules and targets.</translation>
+    </message>
+    <message id="time.forbidden">
+      <source>Access denied. Only the owner can save these settings.</source>
+      <extracomment>The server refused to save the time settings for this user.</extracomment>
+      <translation>Access denied. Only the owner can save these settings.</translation>
+    </message>
+    <message id="time.format">
+      <source>Enter H:MM, H:MM:SS or H:MM:SS.mmm. Leave the maximum blank for no limit.</source>
+      <extracomment>How the initial and the maximum time are entered.</extracomment>
+      <translation>Enter H:MM, H:MM:SS or H:MM:SS.mmm. Leave the maximum blank for no limit.</translation>
+    </message>
+    <message id="time.fresh">
+      <source>Full period</source>
+      <extracomment>Every grace period has its full length.</extracomment>
+      <translation>Full period</translation>
+    </message>
+    <message id="time.grace">
+      <source>Grace period applies</source>
+      <extracomment>At zero a grace period begins.</extracomment>
+      <translation>Grace period applies</translation>
+    </message>
+    <message id="time.immediate">
+      <source>Ends immediately</source>
+      <extracomment>At zero the subathon ends.</extracomment>
+      <translation>Ends immediately</translation>
+    </message>
+    <message id="time.inactive">
+      <source>These settings apply only with a grace period.</source>
+      <extracomment>Length and reuse of the grace period are stored but have no effect.</extracomment>
+      <translation>These settings apply only with a grace period.</translation>
+    </message>
+    <message id="time.invalid">
+      <source>The server rejected the request or its values.</source>
+      <extracomment>The server refused the request to save, without saying which value is wrong.</extracomment>
+      <translation>The server rejected the request or its values.</translation>
+    </message>
+    <message id="time.large">
+      <source>Request too large.</source>
+      <extracomment>The request to save is larger than the server takes.</extracomment>
+      <translation>Request too large.</translation>
+    </message>
+    <message id="time.limits">
+      <source>Time limits</source>
+      <extracomment>Group of time settings: initial time, maximum time and hard end.</extracomment>
+      <translation>Time limits</translation>
+    </message>
+    <message id="time.loading">
+      <source>Loading settings…</source>
+      <extracomment>The time settings are read for the first time.</extracomment>
+      <translation>Loading settings…</translation>
+    </message>
+    <message id="time.locked">
+      <source>The timer has started. These settings are fixed.</source>
+      <extracomment>The time settings are fixed since the first Start.</extracomment>
+      <translation>The timer has started. These settings are fixed.</translation>
+    </message>
+    <message id="time.minimum">
+      <source>Maximum time must cover the initial time.</source>
+      <extracomment>Below the maximum time that is less than the initial time.</extracomment>
+      <translation>Maximum time must cover the initial time.</translation>
+    </message>
+    <message id="time.none">
+      <source>No hard end</source>
+      <extracomment>No hard end is set.</extracomment>
+      <translation>No hard end</translation>
+    </message>
+    <message id="time.open">
+      <source>The timer has not started yet. These settings are not fixed yet.</source>
+      <extracomment>The time settings can still change until the first Start.</extracomment>
+      <translation>The timer has not started yet. These settings are not fixed yet.</translation>
+    </message>
+    <message id="time.protocol">
+      <source>Invalid settings reply.</source>
+      <extracomment>The server&apos;s answer with the time settings is unusable.</extracomment>
+      <translation>Invalid settings reply.</translation>
+    </message>
+    <message id="time.saved">
+      <source>Changes saved.</source>
+      <extracomment>The server has confirmed the entries.</extracomment>
+      <translation>Changes saved.</translation>
+    </message>
+    <message id="time.saving">
+      <source>Saving…</source>
+      <extracomment>The entries are being sent.</extracomment>
+      <translation>Saving…</translation>
+    </message>
+    <message id="time.shared">
+      <source>Unused time only</source>
+      <extracomment>The next grace period has only the time that the earlier ones left.</extracomment>
+      <translation>Unused time only</translation>
+    </message>
+    <message id="time.source">
+      <source>Once saved, time settings override the server file.</source>
+      <extracomment>In the setup, where the two times come from while the page Time is offered.</extracomment>
+      <translation>Once saved, time settings override the server file.</translation>
+    </message>
+    <message id="time.trial">
+      <source>Try a synthetic cheer with the current rules, initial time and maximum. The trial starts at zero points and changes nothing live. Nothing goes to Twitch or chat.</source>
+      <extracomment>In the setup, in place of guided.synthetic while the page Time is offered.</extracomment>
+      <translation>Try a synthetic cheer with the current rules, initial time and maximum. The trial starts at zero points and changes nothing live. Nothing goes to Twitch or chat.</translation>
+    </message>
+    <message id="time.unavailable">
+      <source>Settings unavailable.</source>
+      <extracomment>The time settings are not known now.</extracomment>
+      <translation>Settings unavailable.</translation>
+    </message>
+    <message id="time.unsupported">
+      <source>Request not supported.</source>
+      <extracomment>The server does not support the request to save.</extracomment>
+      <translation>Request not supported.</translation>
+    </message>
+    <message id="time.unsure">
+      <source>Save unconfirmed. Check the server values before trying again.</source>
+      <extracomment>It is unknown whether the server saved the entries.</extracomment>
+      <translation>Save unconfirmed. Check the server values before trying again.</translation>
+    </message>
+    <message id="time.zero">
+      <source>At zero</source>
+      <extracomment>Group of time settings: what happens when the timer reaches zero.</extracomment>
+      <translation>At zero</translation>
     </message>
     <message id="timer.action.pause">
       <source>Pause</source>

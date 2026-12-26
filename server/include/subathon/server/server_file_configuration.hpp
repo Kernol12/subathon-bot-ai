@@ -8,8 +8,8 @@
 // currency, the milestone targets and the timer settings. It is read once at server start;
 // a changed file needs a restart. Nothing here edits the file, and no connector supplies or
 // changes any value. A timer that the owner saves before the first Start replaces the file's
-// timer value, at once (#1678) and at every later start (#1682, apply_saved_timer below); the
-// file itself stays as it is.
+// timer value, at once (#1678) and at every later start (#1682); saved rules replace its rules
+// value (#1774, apply_saved_sections below). The file itself stays as it is.
 //
 // FILE (revisions 1 and 2): strict RFC 8259 JSON, UTF-8 without BOM, at most 262,144 bytes,
 // nesting depth at most 16 (the top-level object is depth 1). Every key below is required at
@@ -86,8 +86,8 @@
 // downtime and disconnect policies, refund policies. Their keys are unknown_key.
 //
 // VERSION. digest = lower-case hex SHA-256 of the exact file bytes; n = the file's revision
-// (1 or 2). With a saved timer, "file bytes" here and below are the effective bytes: the file
-// with its timer value replaced.
+// (1 or 2). With saved sections, "file bytes" here and below are the effective bytes: the file
+// with its timer value, its rules value or both replaced.
 //   R  = "server-file/" + n + "/" + digest            the configuration version: retained
 //        kind configuration, document = RCF1 of the rules with configuration_ref R
 //   R2 = "server-file/" + n + "/" + digest + "/file"  retained kind configuration, document =
@@ -196,13 +196,25 @@ using ServerFileResolution = std::variant<ServerFileConfiguration, ServerFileUnr
 // Pure: decode and validate the bytes (no file, no SQL). Never file_unavailable or
 // retention_conflict. std::bad_alloc propagates.
 [[nodiscard]] ServerFileResolution decode_server_file(QByteArrayView bytes);
-// #1682, sqlite-setup-sections-v1.md §3. The effective configuration of a validated file and the
-// stored document of its newest saved timer; an empty view means never saved and returns `file`.
-// The document must be one timer object as in FILE, without outer bytes, else SavedTimerDamaged.
-// It replaces the value of the file's timer key byte for byte, and the result goes through
-// decode_server_file. ServerFileUnresolved: a sound timer does not fit this file, as it has
-// another timer_ref (invalid_value) or both together exceed the size limit (resource_limit).
-struct SavedTimerDamaged {};
+// #1682 and #1774, sqlite-setup-sections-v1.md §3. The effective configuration of a validated file
+// and the stored documents of its newest saved timer and rules; an empty view means never saved,
+// and two of them return `file`. A document must be one timer or rules object as in FILE, without
+// outer bytes and valid in some file, else SavedSectionDamaged. Both replace the values of their
+// keys byte for byte in one step, and the result goes through decode_server_file.
+struct SavedSectionDamaged {};
+// Sound sections do not fit this file: another timer_ref or another target of a rule
+// (invalid_value), or all together exceed the size limit (resource_limit).
+struct SavedSectionsUnfit {
+    std::string_view section; // "saved timer", "saved rules" or, for the size, "saved sections"
+    ServerFileUnresolved fault;
+};
+using SavedSectionsResolution =
+    std::variant<ServerFileConfiguration, SavedSectionDamaged, SavedSectionsUnfit>;
+[[nodiscard]] SavedSectionsResolution apply_saved_sections(const ServerFileConfiguration &file,
+                                                           QByteArrayView timer,
+                                                           QByteArrayView rules);
+// The same for a timer alone (#1682), for the save of a timer.
+using SavedTimerDamaged = SavedSectionDamaged;
 using SavedTimerResolution =
     std::variant<ServerFileConfiguration, SavedTimerDamaged, ServerFileUnresolved>;
 [[nodiscard]] SavedTimerResolution apply_saved_timer(const ServerFileConfiguration &file,

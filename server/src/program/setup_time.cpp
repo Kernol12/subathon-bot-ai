@@ -122,11 +122,11 @@ TimerSave Dispatcher::run(Operation &op, SqliteWorkContext &context,
             op.body = R"({"revision":)" + quoted(op.change.expected_revision + 1) + '}';
         return result;
     }
-    const auto revision = revision_in_force(session, ports_.installation, *file);
-    if (!revision)
+    const auto revisions = revisions_in_force(session, ports_.installation, *file);
+    if (!revisions)
         return TimerSave::unavailable;
     const bool started = SqliteApplicationBundleStore(session).read_state().has_value();
-    op.body = encode(file->timer, *revision, !started);
+    op.body = encode(file->timer, revisions->timer, !started);
     return TimerSave::staged;
 }
 

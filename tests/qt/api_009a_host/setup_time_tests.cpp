@@ -233,6 +233,16 @@ class SetupTimeTests final : public QObject {
         }
         REPLY(lines, "HTTP/1.1 503 Service Unavailable|HTTP/1.1 503 Service Unavailable|"s);
         REPLY(replies, unavailable + unavailable);
+        // Unknown names before, between and after the two known ones.
+        std::string unknown;
+        for (const auto *section : {"a", "s", "z"}) {
+            QSqlDatabase::removeDatabase("api009ahost");
+            TimeRig fresh;
+            fresh.first(readFile(API_009A_SAMPLE));
+            fresh.row(section, 1, "{}");
+            unknown += fresh.time();
+        }
+        REPLY(unknown, unavailable + unavailable + unavailable);
     }
     void V07() {
         TimeRig r;
@@ -519,8 +529,20 @@ class SetupTimeTests final : public QObject {
             reads += r.time();
             QCOMPARE(r.rows(), 0);
         }
+        // Unknown names before, between and after the two known ones.
+        std::string unknown;
+        for (const auto *section : {"a", "s", "z"}) {
+            QSqlDatabase::removeDatabase("api009ahost");
+            TimeRig r;
+            r.first(sample);
+            r.row(section, 1, "{}");
+            unknown += r.save(body("0")) + r.time();
+            QCOMPARE(r.rows(), 1);
+        }
         REPLY(replies, unavailable + unavailable + unavailable);
         REPLY(reads, shown(old, largest) + unavailable + ok_reply(unsaved));
+        const auto both = unavailable + unavailable;
+        REPLY(unknown, both + both + both);
     }
     void V20() {
         TimeRig r;

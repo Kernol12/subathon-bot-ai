@@ -31,10 +31,34 @@ QByteArray encode(const ServerFileTimer &timer, const std::string &timer_ref) {
         {"hard_end_utc_ms", number(config.hard_end_utc_ms)}};
     return QJsonDocument(object).toJson(QJsonDocument::Compact);
 }
+
+// The newest row of one section. nullopt: it is damaged.
+std::optional<SavedSection> newest(const SqliteWorkSession &session, const QByteArray &installation,
+                                   const QString &section) {
+    const QString row = " FROM main.subathon_setup_sections WHERE installation_ref=? AND "
+                        "section=? ORDER BY revision DESC LIMIT 1";
+    // Its types and lengths come first, so that damage and too little capacity stay apart.
+    const auto checked = session.execute(
+        {"SELECT CASE WHEN typeof(revision)='integer' AND revision>0 AND typeof(document)='text' "
+         "AND length(CAST(document AS BLOB)) BETWEEN 1 AND 262144 AND typeof(account_ref)='blob' "
+         "AND length(account_ref) BETWEEN 1 AND 4096 AND typeof(saved_utc_ms)='integer' AND "
+         "saved_utc_ms>=0 THEN revision ELSE 0 END,length(CAST(document AS BLOB))" +
+             row,
+         {installation, section}});
+    if (checked.empty())
+        return SavedSection{};
+    const auto revision = checked.front()[0].toLongLong();
+    if (revision == 0)
+        return {};
+    session.preflight_result(1, 8 + checked.front()[1].toLongLong());
+    const auto rows =
+        session.execute({"SELECT CAST(document AS BLOB)" + row, {installation, section}});
+    return SavedSection{revision, rows.front().front().toByteArray()};
+}
 } // namespace
 
-std::optional<SavedTimer> read_saved_timer(const SqliteWorkSession &session,
-                                           const std::string &installation) {
+std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &session,
+                                                 const std::string &installation) {
     const auto id = QByteArray::fromStdString(installation);
     if (!detail::CatalogWriterAccess::verified_v35(session) ||
         session.execute({"SELECT 1 FROM main.subathon_account_installation WHERE singleton=1 AND "
@@ -42,58 +66,50 @@ std::optional<SavedTimer> read_saved_timer(const SqliteWorkSession &session,
                          {id}})
                 .size() != 1)
         return {};
-    // Every other section name sorts before or after `timer` in the primary key.
+    // In the primary key every other name sorts before, between or after the two known ones.
     const auto unknown = session.execute(
         {"SELECT EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE installation_ref=? AND "
-         "section<'timer') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
-         "installation_ref=? AND section>'timer')",
-         {id, id}});
+         "section<'rules') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
+         "installation_ref=? AND section>'rules' AND section<'timer') OR EXISTS(SELECT 1 FROM "
+         "main.subathon_setup_sections WHERE installation_ref=? AND section>'timer')",
+         {id, id, id}});
     if (unknown.front().front().toLongLong() != 0)
         return {};
-    // Its types and lengths come first, so that damage and too little capacity stay apart.
-    const QString newest = " FROM main.subathon_setup_sections WHERE installation_ref=? AND "
-                           "section='timer' ORDER BY revision DESC LIMIT 1";
-    const auto checked = session.execute(
-        {"SELECT CASE WHEN typeof(revision)='integer' AND revision>0 AND typeof(document)='text' "
-         "AND length(CAST(document AS BLOB)) BETWEEN 1 AND 262144 AND typeof(account_ref)='blob' "
-         "AND length(account_ref) BETWEEN 1 AND 4096 AND typeof(saved_utc_ms)='integer' AND "
-         "saved_utc_ms>=0 THEN revision ELSE 0 END,length(CAST(document AS BLOB))" +
-             newest,
-         {id}});
-    if (checked.empty())
-        return SavedTimer{};
-    const auto revision = checked.front()[0].toLongLong();
-    if (revision == 0)
+    auto timer = newest(session, id, "timer");
+    if (!timer)
         return {};
-    session.preflight_result(1, 8 + checked.front()[1].toLongLong());
-    const auto rows = session.execute({"SELECT CAST(document AS BLOB)" + newest, {id}});
-    return SavedTimer{revision, rows.front().front().toByteArray()};
+    auto rules = newest(session, id, "rules");
+    if (!rules)
+        return {};
+    return SavedSections{std::move(*timer), std::move(*rules)};
 }
 
-std::optional<std::int64_t> revision_in_force(const SqliteWorkSession &session,
-                                              const std::string &installation,
-                                              const ServerFileConfiguration &current) {
-    const auto saved = read_saved_timer(session, installation);
+std::optional<SavedRevisions> revisions_in_force(const SqliteWorkSession &session,
+                                                 const std::string &installation,
+                                                 const ServerFileConfiguration &current) {
+    const auto saved = read_saved_sections(session, installation);
     if (!saved)
         return {};
-    // The timer in force, applied again, gives the same bytes. Without a saved timer the settings
+    // The sections in force, applied again, give the same bytes. Without any the settings
     // themselves come back.
-    const auto applied = apply_saved_timer(current, saved->document);
+    const auto applied =
+        apply_saved_sections(current, saved->timer.document, saved->rules.document);
     const auto *same = std::get_if<ServerFileConfiguration>(&applied);
     if (!same || same->file_document != current.file_document)
         return {};
-    return saved->revision;
+    return SavedRevisions{saved->timer.revision, saved->rules.revision};
 }
 
 TimerSave save_timer(const SqliteWorkSession &session, const std::string &installation,
                      const ServerFileConfiguration &current, const TimerChange &change,
                      std::unique_ptr<const ServerFileConfiguration> &next) {
-    const auto revision = revision_in_force(session, installation, current);
-    if (!revision)
+    const auto revisions = revisions_in_force(session, installation, current);
+    if (!revisions)
         return TimerSave::unavailable;
-    if (SqliteApplicationBundleStore(session).read_state() || *revision != change.expected_revision)
+    const auto revision = revisions->timer;
+    if (SqliteApplicationBundleStore(session).read_state() || revision != change.expected_revision)
         return TimerSave::conflict;
-    if (*revision == std::numeric_limits<std::int64_t>::max() || !change.utc_ms)
+    if (revision == std::numeric_limits<std::int64_t>::max() || !change.utc_ms)
         return TimerSave::unavailable;
     const auto document = encode(change.timer, current.timer.timer_ref);
     auto applied = apply_saved_timer(current, document);
@@ -105,7 +121,7 @@ TimerSave save_timer(const SqliteWorkSession &session, const std::string &instal
     (void)session.execute(
         {"INSERT INTO main.subathon_setup_sections "
          "VALUES(?,'timer',?,CAST(? AS TEXT),?,?)",
-         {QByteArray::fromStdString(installation), qlonglong(*revision + 1), document,
+         {QByteArray::fromStdString(installation), qlonglong(revision + 1), document,
           QByteArray::fromStdString(change.account_ref), qlonglong(*change.utc_ms)}});
     next = std::move(settings);
     return TimerSave::staged;

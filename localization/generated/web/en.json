@@ -1393,6 +1393,13 @@
         "text": "The guided setup is still open."
       }
     },
+    "page.time": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time"
+      }
+    },
     "page.time_unknown": {
       "parameters": {},
       "plural": null,
@@ -2680,6 +2687,265 @@
       "plural": null,
       "forms": {
         "text": "Enter a valid server address. Use HTTPS for remote servers."
+      }
+    },
+    "time.again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "At the next zero"
+      }
+    },
+    "time.changed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Settings changed. Compare before discarding your edits."
+      }
+    },
+    "time.conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Save refused. Check the current settings."
+      }
+    },
+    "time.current": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "On the server"
+      }
+    },
+    "time.day": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Date"
+      }
+    },
+    "time.denied": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Access denied. Only the owner can view these settings."
+      }
+    },
+    "time.discard": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Discard edits"
+      }
+    },
+    "time.draft": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Your edits"
+      }
+    },
+    "time.duration": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Check the duration. Initial time must be positive."
+      }
+    },
+    "time.edit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Edit time limits"
+      }
+    },
+    "time.encoding": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server could not read the request."
+      }
+    },
+    "time.end": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Hard end (local time)"
+      }
+    },
+    "time.file": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The console steps explain how to edit the file for rules and targets."
+      }
+    },
+    "time.forbidden": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Access denied. Only the owner can save these settings."
+      }
+    },
+    "time.format": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter H:MM, H:MM:SS or H:MM:SS.mmm. Leave the maximum blank for no limit."
+      }
+    },
+    "time.fresh": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Full period"
+      }
+    },
+    "time.grace": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Grace period applies"
+      }
+    },
+    "time.immediate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ends immediately"
+      }
+    },
+    "time.inactive": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "These settings apply only with a grace period."
+      }
+    },
+    "time.invalid": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server rejected the request or its values."
+      }
+    },
+    "time.large": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Request too large."
+      }
+    },
+    "time.limits": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Time limits"
+      }
+    },
+    "time.loading": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Loading settings…"
+      }
+    },
+    "time.locked": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The timer has started. These settings are fixed."
+      }
+    },
+    "time.minimum": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Maximum time must cover the initial time."
+      }
+    },
+    "time.none": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "No hard end"
+      }
+    },
+    "time.open": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The timer has not started yet. These settings are not fixed yet."
+      }
+    },
+    "time.protocol": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Invalid settings reply."
+      }
+    },
+    "time.saved": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Changes saved."
+      }
+    },
+    "time.saving": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Saving…"
+      }
+    },
+    "time.shared": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Unused time only"
+      }
+    },
+    "time.source": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Once saved, time settings override the server file."
+      }
+    },
+    "time.trial": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Try a synthetic cheer with the current rules, initial time and maximum. The trial starts at zero points and changes nothing live. Nothing goes to Twitch or chat."
+      }
+    },
+    "time.unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Settings unavailable."
+      }
+    },
+    "time.unsupported": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Request not supported."
+      }
+    },
+    "time.unsure": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Save unconfirmed. Check the server values before trying again."
+      }
+    },
+    "time.zero": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "At zero"
       }
     },
     "timer.action.pause": {

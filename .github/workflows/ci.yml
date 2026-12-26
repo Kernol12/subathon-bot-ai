@@ -1088,7 +1088,7 @@ jobs:
       - name: Run API-009a server startup acceptance
         run: ctest --preset sqlite-reference-capture-debug -L '^api-009a$' --output-on-failure --no-tests=error
       - name: Run API-009a-3 first Start, timer port and provider gate acceptance (#1468)
-        # One suite of 61 rows (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
+        # One suite of 69 rows (start_tests.cpp), built with SUBATHON_BUILD_API_009A_3_TESTS.
         run: |
           count="$(ctest --preset sqlite-reference-capture-debug -N -L '^api-009a-3$' | sed -n 's/^Total Tests: //p')"
           test "$count" = 1 || { echo "Expected exactly 1 API-009a-3 suite, found $count"; exit 1; }
@@ -2962,7 +2962,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1729-host$' "$@"
           }
           count="$(run_setup_rules -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 51 || { echo "Expected 51 setup rules tests, found $count"; exit 1; }
+          test "$count" = 53 || { echo "Expected 53 setup rules tests, found $count"; exit 1; }
           run_setup_rules --no-tests=error --output-on-failure
       - name: Run owner setup trial (#1527)
         if: github.event_name != 'pull_request'

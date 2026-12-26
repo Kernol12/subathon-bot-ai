@@ -10,6 +10,7 @@ Window {
     property var connection: desktop ? desktop.connection : null
     property var login: desktop ? desktop.login : null
     property var milestoneView: null
+    property var timeSetup: null
     property var guidedSetup: null
     property var providerStatus: null
     property var overlayLinks: null
@@ -23,7 +24,8 @@ Window {
     readonly property real pageWidth: Math.min(941, scroll.availableWidth)
     // The pages of the menu: what the server offers, and always Connections and Server.
     readonly property var pages: [timerView?.visible ? "timer" : "", milestoneView?.visible ? "milestones" : "",
-                                  "connections", overlayLinks?.offered ? "links" : "", "server"].filter(id => id)
+                                  "connections", overlayLinks?.offered ? "links" : "",
+                                  timeSetup?.offered ? "timeSettings" : "", "server"].filter(id => id)
     // The page picked in this session; until then, or when it is gone, the first one is open.
     property string picked: ""
     readonly property string page: !access.signedIn ? "" : pages.includes(picked) ? picked : pages[0]
@@ -67,7 +69,11 @@ Window {
     minimumHeight: 600
 
     // Every page starts at its top.
-    onPageChanged: scroll.contentItem.contentY = 0
+    onPageChanged: {
+        scroll.contentItem.contentY = 0
+        if (page === "timeSettings")
+            timePage.enter()
+    }
 
     // The Tab stop with the focus; it keeps its place while the whole window is inactive.
     property Item stop: null
@@ -101,6 +107,7 @@ Window {
 
     // Positions everything now; a Column otherwise waits for the next frame.
     function arrange() {
+        timePage.arrange()
         for (const part of [access, setup, setupCard, timer, timerCard, next, nextCard, timerLines, timerFacts, timerServices,
                             timerBeside, timerPage, targets, targetCard, milestones, milestoneCard, milestonePage, twitch, twitchCard, elements, elementsCard,
                             serviceLines, services, servicesCard, providers, providerCard, links, linkCard, panels])
@@ -344,6 +351,7 @@ Window {
                     timerVisible: !!window.timerView?.visible
                     canStart: !!window.timerView?.canStart
                     providerFacts: providers.hasFacts
+                    timeOffered: !!window.timeSetup?.offered
                     guide: providers.guide
                     onShowGuide: {
                         window.picked = "connections"
@@ -605,6 +613,16 @@ Window {
                     width: parent.width
                     links: window.overlayLinks
                 }
+            }
+            TimeSetupView {
+                id: timePage
+                visible: window.page === "timeSettings"
+                width: window.pageWidth
+                anchors.horizontalCenter: parent.horizontalCenter
+                model: window.timeSetup
+                // As for a line of the milestones.
+                onAbandoned: if (scroll.focus) Qt.callLater(window.passFocus)
+                onAnnounced: item => Qt.callLater(window.reveal, item)
             }
         }
     }
