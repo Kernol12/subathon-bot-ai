@@ -711,12 +711,13 @@ void e34() {
 }
 
 void e35() {
+    int number = 0;
     for (const std::string value :
          {R"("err_internal_error")", R"("err_bad_request")", R"("invalid_message_type")",
           R"("err_synthetic_future")", R"("")", "5"}) {
         Session session;
         welcomed(session);
-        const auto what = "E35 error " + value;
+        const auto what = "E35 case " + std::to_string(++number);
         expect(text(session, 1, error_frame("1", value), at(40)), closes(1), what);
         if (value == R"("err_internal_error")")
             expect_first_retry(session, what);
@@ -988,10 +989,11 @@ const struct {
 };
 
 void e47() {
+    int number = 0;
     for (const auto &[nonce, error, word, retries] : refusals) {
         Session session;
         welcomed(session);
-        const auto what = "E47 " + error_frame(nonce, error);
+        const auto what = "E47 case " + std::to_string(++number);
         expect(text(session, 1, error_frame(nonce, error), at(40)), closes(1), what);
         expect_word(session, word, what);
         retries ? expect_first_retry(session, what) : expect_idle(session, what);
@@ -1007,10 +1009,11 @@ void e48() {
         ignored.push_back(error_frame(std::nullopt, row.error));
         ignored.push_back(error_frame("x", row.error));
     }
+    int number = 0;
     for (const auto &frame : ignored) {
         Session session;
         welcomed(session);
-        const auto what = "E48 " + frame;
+        const auto what = "E48 case " + std::to_string(++number);
         expect(text(session, 1, frame, at(40)), {}, what);
         expect_connection(session, ConnectorConnection::connecting, what);
         expect_word(session, "no word", what);
