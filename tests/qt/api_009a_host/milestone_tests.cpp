@@ -6,6 +6,9 @@ using namespace progress_test;
 namespace {
 constexpr auto path = "/api/v1/milestones/progress"sv;
 std::string progress(std::string_view fields = {}) { return request("GET", path, fields); }
+std::string details(std::string_view fields = {}) {
+    return request("GET", "/api/v1/milestones/details", fields);
+}
 
 // P §6 on the real listener. Only the example track differs from TimerStack's sample.
 struct Track : AssemblyRig {
@@ -131,7 +134,7 @@ class MilestoneTests final : public QObject {
         QVERIFY(
             r.exchange(required) ==
             ok_reply(
-                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1","api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1","api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1"]})"));
+                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1","api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1","api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1"]})"));
     }
     void M02_assembled_paused() {
         Track r;
@@ -210,6 +213,84 @@ class MilestoneTests final : public QObject {
         zero["remaining_micro_points"] = "1000000000";
         QVERIFY(initial == unavailable);
         r.checkRead(QJsonDocument(zero));
+    }
+    // #1793, GET /api/v1/milestones/details.
+    void A1_details_capability() {
+        const auto offer = [](std::string_view required) {
+            return post("/api/v1/negotiate",
+                        R"({"supported_versions":["api.v1"],"required_capabilities":[)" +
+                            std::string(required) + "]}",
+                        false);
+        };
+        const auto required = offer(R"("api.milestone-details.v1")");
+        AssemblyRig noEdge;
+        noEdge.configure();
+        QVERIFY(noEdge.boot(false));
+        QVERIFY(noEdge.wire(offer("")).bytes ==
+                ok_reply(R"({"selected_version":"api.v1","capabilities":[]})"));
+        QVERIFY(noEdge.wire(required).bytes ==
+                failure("HTTP/1.1 422 Unprocessable Content", "unsupported_capability",
+                        "X-Subathon-Upgrade: compatible-client-or-server\r\n"));
+        QVERIFY(noEdge.shutdown());
+        TimerStack r;
+        r.launch_scripted(r.deployment(true));
+        QVERIFY(r.ready());
+        QCOMPARE(
+            bytes_of(r.exchange(required)),
+            bytes_of(ok_reply(
+                R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
+                R"("api.timer-lifecycle.v1","api.owner-setup.v1","api.login.v1",)"
+                R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
+                R"("api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1",)"
+                R"("api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1",)"
+                R"("api.milestone-details.v1"]})")));
+    }
+    void A2_details_missing() {
+        TimerStack r;
+        r.launch_scripted(r.deployment(true));
+        QVERIFY(r.ready() && r.owner());
+        QCOMPARE(bytes_of(r.exchange(details())), bytes_of(unauthorized));
+    }
+    void A3_details_revoked_track() {
+        TimerStack r;
+        r.launch_scripted(r.deployment(true));
+        QVERIFY(r.ready() && r.owner());
+        auto done = std::make_shared<std::optional<bool>>();
+        const auto admitted = r.program->enqueue(
+            [](SqliteWorkContext context) -> QVariant {
+                auto s = context.begin();
+                const auto trust = combined_permission_graph_trust();
+                SqlitePermissionGraphUnit graph(s, "I", trust);
+                auto stored = std::get<StoredPermissionGraph>(graph.load());
+                std::size_t removed = 0;
+                for (auto &account : stored.use.accounts)
+                    removed += std::erase_if(account.individual_entries, [](const auto &entry) {
+                        return entry.operation == "milestone.progress.read";
+                    });
+                if (removed != 1 ||
+                    graph.replace_use(stored.revision, stored.use) != PermissionGraphWrite::staged)
+                    return {};
+                s.commit();
+                return 1;
+            },
+            [done](SqliteWorkResult w) {
+                *done = w.transaction == TransactionOutcome::committed && w.value;
+            });
+        QVERIFY(admitted == StorageError::none &&
+                QTest::qWaitFor([done] { return done->has_value(); }, 10000) && **done);
+        // No head: observing before permission would return 503.
+        QCOMPARE(bytes_of(r.exchange(details(r.auth()))), bytes_of(forbidden));
+    }
+    void A4_details_first_start() {
+        Track r;
+        r.openTrack();
+        const auto before = r.snapshot();
+        QCOMPARE(bytes_of(r.exchange(details(r.auth()))), bytes_of(unavailable));
+        QVERIFY(r.snapshot() == before && r.startTimer());
+        const auto after = r.snapshot();
+        QCOMPARE(bytes_of(r.exchange(details(r.auth()))),
+                 bytes_of(ok_reply(detailsOf(started(), {}))));
+        QVERIFY(r.snapshot() == after);
     }
     void M16_query_shipped_refusal_until_1455_1339() {
         shipped(request("GET", "/api/v1/milestones/progress?", ""));

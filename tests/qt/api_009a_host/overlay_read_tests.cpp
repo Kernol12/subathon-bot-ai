@@ -6,6 +6,43 @@
 
 using namespace overlay_tests;
 
+namespace {
+// #1793. The label route answers with this whole body.
+void labelled(Reads &r, const QJsonDocument &progress, const QString &next = {}) {
+    QCOMPARE(bytes_of(r.read(label)), bytes_of(ok_reply(labelOf(progress, next))));
+}
+void bothProgress(Reads &r) {
+    r.older(1500000000);
+    const auto body = ok_reply(example("between").toJson(QJsonDocument::Compact).toStdString());
+    QCOMPARE(bytes_of(r.read(progress)), bytes_of(body));
+    QCOMPARE(bytes_of(r.exchange(request("GET", "/api/v1/milestones/progress", r.auth()))),
+             bytes_of(body));
+}
+// The progress link is replaced right before the first or the second check of one label read.
+void replacedBefore(unsigned check) {
+    Reads r;
+    r.exampleTrack();
+    unsigned checks = 0;
+    overlay_probe = {};
+    overlay_probe.check = [&](ov::Projection p, ov::Reply) {
+        if (p == ov::Projection::progress && ++checks == check)
+            r.replace(ov::Projection::progress);
+        return false;
+    };
+    QCOMPARE(bytes_of(r.read(label)), bytes_of(forbidden));
+    QCOMPARE(checks, check);
+    QCOMPARE(overlay_probe.observations, check - 1);
+    QCOMPARE(overlay_probe.answers, 1U);
+    QVERIFY(!r.replacement.empty() && r.replacement != r.b);
+    overlay_probe.check = {};
+    r.b = r.replacement;
+    labelled(r, started());
+}
+const QString padded = QStringLiteral(u"\uFEFF  e\u0301 <b>&  "),
+              longest = QStringLiteral(u"\U0001F600").repeated(40);
+QByteArray twoNames() { return named(configuration(), {{"1000", padded}, {"2000", longest}}); }
+} // namespace
+
 class OverlayReadTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -351,7 +388,7 @@ class OverlayReadTests final : public QObject {
                 R"({"selected_version":"api.v1","capabilities":["api.milestone-progress.v1",)"
                 R"("api.timer-lifecycle.v1","api.owner-setup.v1",)"
                 R"("api.login.v1","api.setup-status.v1","api.setup-trial.v1",)"
-                R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1"]})"));
+                R"("api.provider-status.v1","api.overlay-links.v1","api.twitch-setup.v1","api.streamelements-setup.v1","api.contribution-review.v1","api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1"]})"));
     }
 
     void E23() {
@@ -388,6 +425,77 @@ class OverlayReadTests final : public QObject {
         output += r.server.process.readAllStandardOutput();
         for (const auto &value : sensitive)
             QVERIFY(!output.contains(value));
+    }
+
+    // #1793, the names in the details and the label.
+    void O1() {
+        QVERIFY(decodes(twoNames()));
+        Reads r;
+        r.exampleTrack(twoNames());
+        const QStringList names{padded, longest};
+        QCOMPARE(r.details(), bytes_of(ok_reply(detailsOf(started(), names))));
+        labelled(r, started(), padded);
+        r.older(1500000000);
+        QCOMPARE(r.details(), bytes_of(ok_reply(detailsOf(example("between"), names))));
+        labelled(r, example("between"), longest);
+    }
+    void O2() {
+        Reads r;
+        r.exampleTrack();
+        r.older(1500000000);
+        labelled(r, example("between"));
+    }
+    void O3() {
+        Reads r;
+        r.exampleTrack();
+        r.older(2000000000);
+        labelled(r, example("all-completed"));
+    }
+    void O4() {
+        Reads r;
+        r.exampleTrack(configuration(0));
+        auto none = example("empty-track").object();
+        none["score_micro_points"] = "0";
+        labelled(r, QJsonDocument(none));
+    }
+    void O5() { replacedBefore(1); }
+    void O6() { replacedBefore(2); }
+    void O7() {
+        Reads r;
+        r.exampleTrack();
+        bothProgress(r);
+    }
+    void O8() {
+        QVERIFY(decodes(twoNames()));
+        Reads r;
+        r.exampleTrack(twoNames());
+        bothProgress(r);
+    }
+    void O9() {
+        Reads r;
+        r.configure();
+        const QString marker = "Synthetic milestone name 1793";
+        r.config = named(r.config, {{"100", marker}});
+        QVERIFY(decodes(r.config));
+        r.file = r.dir.filePath("named.json");
+        Reads::writeOnce(r.file, r.config);
+        QVERIFY(r.boot());
+        r.links();
+        QVERIFY(r.enrollCode(Stack::code_of(r.issue().output)) && r.signIn() && r.startTimer());
+        // The track and the two milestones of the sample, before any credit.
+        const auto body = QJsonDocument::fromJson(
+            R"({"track_ref":"747261636b","score_micro_points":"0","completed_count":"0",)"
+            R"("milestones":[{"milestone_ref":"6d31","target_micro_points":"100000000"},)"
+            R"({"milestone_ref":"6d32","target_micro_points":"250500000"}],)"
+            R"("deficit_micro_points":"0","remaining_micro_points":"100000000","interval":null})");
+        QCOMPARE(bytes_of(r.wire(request("GET", "/api/v1/milestones/details", r.auth())).bytes),
+                 bytes_of(ok_reply(detailsOf(body, {marker}))));
+        QCOMPARE(bytes_of(r.wire(pollRequest(label, bearer(r.b))).bytes),
+                 bytes_of(ok_reply(labelOf(body, marker))));
+        QVERIFY(r.shutdown());
+        const auto output = r.diagnostics + r.server.process.readAllStandardError() +
+                            r.server.process.readAllStandardOutput();
+        QVERIFY(!output.isEmpty() && !output.contains(marker.toUtf8()));
     }
 
     void E24() {

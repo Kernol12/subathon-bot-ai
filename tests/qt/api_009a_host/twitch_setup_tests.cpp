@@ -1726,6 +1726,7 @@ class TwitchSetup final : public QObject {
             R"({"overlay":"timer","operation_id":"0a01","expected_revision":"0"})"sv;
         const std::vector<std::string> commands{
             get("/api/v1/milestones/progress"),
+            get("/api/v1/milestones/details"),
             get("/api/v1/setup/status"),
             get("/api/v1/setup/time"),
             get("/api/v1/setup/rules"),
@@ -1775,7 +1776,7 @@ class TwitchSetup final : public QObject {
         }
         QVERIFY(queue.drain());
         QCOMPARE(endings, expected);
-        QCOMPARE(endings.size(), 23);
+        QCOMPARE(endings.size(), 24);
         QVERIFY(store() == before);
         QVERIFY(r.wire(get(state_path)).bytes.starts_with("HTTP/1.1 200 "));
     }

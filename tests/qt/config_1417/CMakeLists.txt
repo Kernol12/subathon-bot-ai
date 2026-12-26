@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # CONFIG server-file revision 2 (#1417): one method per row of the #1417 case table (F01-F15,
-# M01-M03). It reuses the #1305 fixture F and, for F14, the SESSION-018 store. The M rows read
+# M01-M03) and the #1793 rows C01-C22. It reuses the #1305 fixture F and, for F14, the SESSION-018 store. The M rows read
 # the catalog source, the contract header and the decoder source.
 subathon_add_qt_suite(server_config_1417
     NAME config-1417 SOURCES revision_tests.cpp

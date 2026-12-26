@@ -810,7 +810,7 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             return respond(p, failure(503, "unavailable"));
         p.gate = gate;
         const auto ticket = reserve_ticket(p);
-        auto dispatch = [life = life_, record = &p, ticket, pin,
+        auto dispatch = [life = life_, record = &p, ticket, pin, route,
                          input = std::move(input)]() mutable {
             auto *s = life->target.load();
             if (!s || s->stopping_)
@@ -833,7 +833,8 @@ class DrogonTransport final : public Transport, public detail::TransportComposit
             if (auto *refusal = std::get_if<ot::Reply>(&input))
                 done(std::move(*refusal));
             else
-                s->overlays_->read(std::get<overlay::Presentation>(input), current, done);
+                s->overlays_->read(ot::routes[route], std::get<overlay::Presentation>(input),
+                                   current, done);
         };
         if (!QMetaObject::invokeMethod(&owner_, std::move(dispatch), Qt::QueuedConnection)) {
             release_gate(p);

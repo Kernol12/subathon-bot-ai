@@ -11,6 +11,8 @@ The server reads one owner-edited JSON server file at start; its format is the c
 - `providers.streamelements.channel_id`: the StreamElements Account ID;
 - `providers.twitch.installation_callback_url`: the Twitch callback URL (`https://...`).
 
+To give milestones a name, use revision 3 (`"revision": 3`) and add `name` after `target_points`, also **before the first Start**. Every name is optional: `{ "milestone_ref": "m1", "target_points": "100", "name": "Karaoke" }`. A name has 1 to 160 bytes of UTF-8 and is shown as plain text. It may not contain control characters or line breaks, or only spaces. Everything else stays as in revision 2, and files of revision 1 or 2 keep working without names.
+
 Once a subathon has started, the server binds the exact file it was started with. Adding or changing either key, or any other byte of the file, after the first Start leaves the application unavailable with the reason `configuration.changed-after-start`. That reason maps to the operator message id `configuration.changed_after_start` (`localization/messages.json`), which says the same thing.
 
 A timer that the owner saves through the server before the first Start is stored in the database and replaces the whole `timer` value of the file, at once and without a restart. From then on the server ignores other valid values inside that `timer` value, before and after the first Start. Rules that the owner saves before the first Start replace the whole `rules` value in the same way. An invalid file is still refused, and every byte outside a replaced value still counts as above.
@@ -25,7 +27,7 @@ A rule may exclude only a rule of the same file that ranks lower: one with a sma
 
 ## Linux startup example
 
-Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Each missing key leaves its own provider setup unavailable. Keep credentials out of this file.
+Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Each missing key leaves its own provider setup unavailable. It is a file of revision 2, so its milestones have no names. Keep credentials out of this file.
 
 Keep `milestones.track_ref` as it was at the owner's first sign-in. The rights for the milestones and for points belong to this name. With another name the program does not show the milestones, and rules that add points are not carried out.
 

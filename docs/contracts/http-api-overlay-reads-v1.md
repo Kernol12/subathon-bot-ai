@@ -1,6 +1,6 @@
-# HTTP API — overlay reads v1, revision 1
+# HTTP API — overlay reads v1, revision 2
 
-CONTRACT-006i (#982), decisions 982.1, 982.3 and FN A. Specification v0.45
+CONTRACT-006i (#982, #1793), decisions 982.1, 982.3 and FN A. Specification v0.45
 §§10, 11 and 13, VIEW-04. The [OpenAPI document](../../schemas/http/api-v1/api.json)
 defines these operations in api.v1.
 
@@ -10,13 +10,21 @@ defines these operations in api.v1.
 | --- | --- | --- |
 | `/api/v1/overlay/timer` | timer | [TimerLifecycleState](http-api-timer-lifecycle-v1.md#2-get-apiv1timer-timerlifecyclestate) |
 | `/api/v1/overlay/progress` | progress | [MilestoneProgress](http-api-milestone-progress-v1.md#2-response-body) |
+| `/api/v1/overlay/progress-label` | progress | OverlayProgressLabel, below |
 
 Import [HTTP API v1](http-api-v1.md) §§1–6 unchanged, including the envelope,
 correlation, limits, failure priority and [reference GET](reference-http-v1.md)
 representation rules. No body, Content-Type, query, conditional or Range.
 No redirect or CORS permission. The account rules in §4.1 still apply to account
-routes only. Neither read registers a capability. Without a verified deployment
+routes only. No read here registers a capability. Without a verified deployment
 origin only the public pages remain available for overlays.
+
+OverlayProgressLabel is MilestoneProgress, every member unchanged, plus the required
+`next_name`: the exact name (milestone details §2.1) of the milestone at index
+`completed_count` in the same observation. It is null when that milestone has no name or
+none is left. No other name, no time, no language and no substitute text is sent. The page
+writes its own text for a milestone without a name and shows a name as plain text. The
+largest body is 38181 bytes. The progress route and its body stay as they are.
 
 **Known limits of the shipped listener**. These GETs lack correlation echo and
 Accept evaluation (#1455). An unmatched path or method receives the listener's
@@ -61,7 +69,7 @@ Scene delivery, assets and configurable expiry remain outside these reads.
 ## 3. Examples
 
 A and B are independently issued timer and progress grants. A2 replaces A.
-Shared rows apply to both routes. D2, D5 and D6 refer to decision 982.3.
+Shared rows apply to all routes. D2, D5 and D6 refer to decision 982.3.
 L and M refer to the respective body contracts. No read means no observation.
 
 | Row | Given and request | Expected | Source |
@@ -90,3 +98,5 @@ L and M refer to the respective body contracts. No read means no observation.
 | E22 | Capability list of the assembled server | Unchanged, exact order | D6 |
 | E23 | Any refusal and any success | The token and its digest appear in no log line and no reply | 982.1 point 1 |
 | E24 | In `api-982-host`, policy and guard: `overlay_read` on a GET route and on a POST route; a POST guarded for that purpose; its success; `desktop_sign_in` and `public_pre_session` on a GET route | The policy accepts the GET route and refuses the POST route; the guard refuses the POST; the success names no account and carries the policy revision; the two other purposes on GET stay refused | FN, 982.3 |
+| E25 | B on the progress label, next milestone named; unnamed; all reached; no targets | 200, the body of the progress route plus `next_name`: the exact name, then null three times | milestone-progress sections 2 and 2.1 |
+| E26 | B replaced before the first check of a label read; replaced while the read is pending | 403 without a challenge, no read; 403, the read value with its name is withheld. The new link gets 200 | overlay-grants section 4 |

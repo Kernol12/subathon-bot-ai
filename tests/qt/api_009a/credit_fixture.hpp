@@ -4,6 +4,7 @@
 #include "../support/sqlite_live_financial_refunds_fixture.hpp"
 #include "clock_head_move_p.hpp"
 #include "program/intake.hpp"
+#include "program/milestone_read.hpp"
 #include "start_fixture.hpp"
 #include <QCryptographicHash>
 #include <QJsonArray>
@@ -278,6 +279,55 @@ inline std::vector<qint64> figures(Credit &c) {
                p.interval ? qint64(p.interval->span_micro_points) : -1};
     });
     return out;
+}
+
+// #1793. The details read, which changes nothing.
+inline milestone::Reply details(Credit &c) {
+    const auto image = c.r.image();
+    SqliteReader reader;
+    require(reader.open(c.r.db) == StorageError::none, "details reader");
+    auto reply = milestone::details(reader, &c.file);
+    require(c.r.image() == image, "details only read");
+    return reply;
+}
+// Its whole body, written here from http-api-milestone-progress-v1 section 2.1: the targets as in
+// definition(), the figures as in figures(), a time for each reached milestone or none at all,
+// and the name of all of them. An empty name is null.
+struct Details {
+    Targets targets;
+    qint64 score;
+    std::vector<qint64> figures, times;
+    QString name = {};
+};
+inline milestone::Reply shows(Credit &c, const Details &expected) {
+    const auto number = [](qint64 n) {
+        return n < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(QString::number(n));
+    };
+    QJsonArray milestones;
+    for (std::size_t i = 0; i < expected.targets.size(); ++i)
+        milestones.append(QJsonObject{
+            {"milestone_ref", QString::fromLatin1(("m" + QByteArray::number(i + 1)).toHex())},
+            {"target_micro_points", number(expected.targets[i])},
+            {"name", expected.name.isEmpty() ? QJsonValue(QJsonValue::Null) : expected.name},
+            {"reached_utc_ms", number(i < expected.times.size() ? expected.times[i] : -1)}});
+    const auto &f = expected.figures;
+    const QJsonObject body{
+        {"track_ref",
+         QString::fromLatin1(QByteArray::fromStdString(c.file.milestones.track_ref).toHex())},
+        {"score_micro_points", number(expected.score)},
+        {"milestones", milestones},
+        {"completed_count", number(f.at(0))},
+        {"deficit_micro_points", number(f.at(1))},
+        {"remaining_micro_points", number(f.at(2))},
+        {"interval", f.at(3) < 0
+                         ? QJsonValue(QJsonValue::Null)
+                         : QJsonValue(QJsonObject{{"earned_micro_points", number(f[3])},
+                                                  {"span_micro_points", number(f.at(4))}})}};
+    auto reply = details(c);
+    require(reply.status == 200 && QJsonDocument::fromJson(QByteArray::fromStdString(reply.body)) ==
+                                       QJsonDocument(body),
+            "details " + std::to_string(reply.status) + ' ' + reply.body.substr(0, 400));
+    return reply;
 }
 
 // #811 controlled fixture only. Grant this single synthetic lane on the

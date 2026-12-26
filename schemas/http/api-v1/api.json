@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 24 to 25 (#1761); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress read, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time and setup rules families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 25 to 26 (#1793); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time and setup rules families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -161,6 +161,56 @@
             "content": {
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/MilestoneProgress"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {
+            "description": "Only GET is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowGet"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/milestones/details": {
+      "get": {
+        "operationId": "readMilestoneDetails",
+        "summary": "Read the committed progress with the name of each milestone and the time it was reached",
+        "description": "Protected read, capability api.milestone-details.v1, ordinary operation milestone.progress.read on resource slot track, no fresh authentication. Rules in docs/contracts/http-api-milestone-progress-v1.md, body in section 2.1: reference GET rules unchanged, one coherent committed observation, every unknown fact 503 after authorization. Authorization per http-api-v1 section 4.1, at execution.",
+        "security": [
+          {"DesktopAccountSession": []},
+          {"BrowserAccountSession": []}
+        ],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "responses": {
+          "200": {
+            "description": "One coherent committed observation projected through advance_milestone_progression unchanged. No partial body, invented zero or shortened list, and no missing or damaged time reported as null.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/MilestoneDetails"}
               }
             }
           },
@@ -873,6 +923,53 @@
             "content": {
               "application/json": {
                 "schema": {"$ref": "#/components/schemas/MilestoneProgress"}
+              }
+            }
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {
+            "description": "Only GET is allowed on this path.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "Allow": {"$ref": "#/components/headers/AllowGet"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}
+              }
+            }
+          },
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/overlay/progress-label": {
+      "get": {
+        "operationId": "readOverlayProgressLabel",
+        "summary": "Read MilestoneProgress and the next milestone name with the progress overlay link",
+        "description": "See http-api-overlay-reads-v1. Only the current progress grant permits this GET. Optional single matching Origin and optional single marker 1. No account cookie or CORS.",
+        "security": [{"OverlayGrant": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "responses": {
+          "200": {
+            "description": "One coherent committed observation projected through advance_milestone_progression unchanged. No partial body, invented zero or shortened list.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/OverlayProgressLabel"}
               }
             }
           },
@@ -3067,6 +3164,97 @@
           }
         },
         "required": ["track_ref", "score_micro_points", "milestones", "completed_count", "deficit_micro_points", "remaining_micro_points", "interval"],
+        "additionalProperties": false
+      },
+      "MilestoneDetailEntry": {
+        "type": "object",
+        "description": "One MilestoneEntry with its name and the time it was reached.",
+        "properties": {
+          "milestone_ref": {"$ref": "#/components/schemas/MilestoneReference"},
+          "target_micro_points": {"$ref": "#/components/schemas/MilestoneMicroPoints"},
+          "name": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+(?![\\s\\S])",
+            "description": "Exact plain text of the server file, 1..160 UTF-8 bytes and not only spaces: producer invariants. Null: unnamed."
+          },
+          "reached_utc_ms": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/TimerSignedMilliseconds"},
+              {"type": "null"}
+            ],
+            "description": "Server observation of the crossing operation. Null: not reached, or reached without a milestone history."
+          }
+        },
+        "required": ["milestone_ref", "target_micro_points", "name", "reached_utc_ms"],
+        "additionalProperties": false
+      },
+      "MilestoneDetails": {
+        "type": "object",
+        "description": "MilestoneProgress whose entries also carry name and time. At most 62373 bytes, a producer limit.",
+        "properties": {
+          "track_ref": {"$ref": "#/components/schemas/MilestoneReference"},
+          "score_micro_points": {"$ref": "#/components/schemas/MilestoneMicroPoints"},
+          "milestones": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 64,
+            "items": {"$ref": "#/components/schemas/MilestoneDetailEntry"}
+          },
+          "completed_count": {"$ref": "#/components/schemas/MilestoneCompletedCount"},
+          "deficit_micro_points": {"$ref": "#/components/schemas/MilestoneDistance"},
+          "remaining_micro_points": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/MilestoneDistance"},
+              {"type": "null"}
+            ]
+          },
+          "interval": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/MilestoneInterval"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": ["track_ref", "score_micro_points", "milestones", "completed_count", "deficit_micro_points", "remaining_micro_points", "interval"],
+        "additionalProperties": false
+      },
+      "OverlayProgressLabel": {
+        "type": "object",
+        "description": "MilestoneProgress with the name of the next milestone. At most 38181 bytes, a producer limit.",
+        "properties": {
+          "track_ref": {"$ref": "#/components/schemas/MilestoneReference"},
+          "score_micro_points": {"$ref": "#/components/schemas/MilestoneMicroPoints"},
+          "milestones": {
+            "type": "array",
+            "minItems": 0,
+            "maxItems": 64,
+            "items": {"$ref": "#/components/schemas/MilestoneEntry"}
+          },
+          "completed_count": {"$ref": "#/components/schemas/MilestoneCompletedCount"},
+          "deficit_micro_points": {"$ref": "#/components/schemas/MilestoneDistance"},
+          "remaining_micro_points": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/MilestoneDistance"},
+              {"type": "null"}
+            ]
+          },
+          "next_name": {
+            "type": ["string", "null"],
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]+(?![\\s\\S])",
+            "description": "Exact name of the milestone at index completed_count, 1..160 UTF-8 bytes. Null: unnamed, or none is left."
+          },
+          "interval": {
+            "oneOf": [
+              {"$ref": "#/components/schemas/MilestoneInterval"},
+              {"type": "null"}
+            ]
+          }
+        },
+        "required": ["track_ref", "score_micro_points", "milestones", "completed_count", "deficit_micro_points", "remaining_micro_points", "next_name", "interval"],
         "additionalProperties": false
       },
       "TimerLifecyclePauseReason": {

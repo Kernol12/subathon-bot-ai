@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // http-api-setup-rules-v1, examples Y01–Y14 of the read (#1729), Z01–Z19 of the dry run (#1730) and
 // RD01–RD18 of one change that is not saved (#1760), RS01 and RS02 with saved rules (#1774) and
-// RS03–RS16 of one change that is saved (#1761).
+// RS03–RS16 of one change that is saved (#1761). S1 is the milestone name (#1793).
 // Expected bytes come from the contract, never from the program.
 #include "assembly_fixture.hpp"
 #include "program/setup_rules.hpp"
@@ -791,7 +791,7 @@ class SetupRulesTests final : public QObject {
                      R"("api.setup-status.v1","api.setup-trial.v1","api.provider-status.v1",)"
                      R"("api.overlay-links.v1","api.twitch-setup.v1",)"
                      R"("api.streamelements-setup.v1","api.contribution-review.v1",)"
-                     R"("api.setup-time.v1","api.setup-rules.v1"]})"));
+                     R"("api.setup-time.v1","api.setup-rules.v1","api.milestone-details.v1"]})"));
     }
     void Y14() {
         RulesRig r;
@@ -1534,6 +1534,49 @@ class SetupRulesTests final : public QObject {
             QVERIFY(inForce());
             QVERIFY(r.shutdown());
         }
+    }
+    // #1793: both saves keep a file of revision 3 with its name, also in the settings of the Start.
+    void S1() {
+        const auto named =
+            edit(edit(sample, "\"revision\": 2", "\"revision\": 3"), R"("target_points": "100")",
+                 R"("target_points": "100", "name": "Karaoke")");
+        QVERIFY(std::holds_alternative<ServerFileConfiguration>(decode_server_file(named)));
+        const auto digest = [](const QByteArray &file) -> QByteArray {
+            return "server-file/3/" +
+                   QCryptographicHash::hash(file, QCryptographicHash::Sha256).toHex();
+        };
+        // version() names revision 2 of the same bytes.
+        const auto third = [&](const QByteArray &text, const QByteArray &file) {
+            return edit(text, version(file), digest(file).toHex());
+        };
+        const auto timed = withTimer(named);
+        auto both = after(timed, {fresh(sub)});
+        both.shown = third(both.shown, both.file);
+        RulesRig r;
+        r.first(named);
+        REPLY(r.saveTime(), ok_reply(R"({"revision":"1"})"));
+        REPLY(r.save(third(keep(timed, "replace", "0", sub), timed)),
+              third(bytes_of(saved(both.file, "1", "setup/1/0")), both.file).toStdString());
+        QVERIFY(r.holds(both, "1") && r.count("subathon_setup_sections") == 2);
+        QVERIFY(r.shutdown());
+        r.closeReader();
+        QVERIFY(r.bootFile(named));
+        QVERIFY(r.holds(both, "1") && r.startTimer());
+        const auto reference = digest(both.file);
+        QCOMPARE(r.value("SELECT configuration_ref FROM subathon_app_states").toByteArray(),
+                 reference);
+        QCOMPARE(r.count("subathon_retained_configurations WHERE reference=CAST('" + reference +
+                         "/file' AS BLOB) AND document=X'" + both.file.toHex() + "'"),
+                 1);
+        REPLY(r.wire(request("GET", "/api/v1/milestones/details", r.auth())).bytes,
+              ok_reply(R"({"completed_count":"0","deficit_micro_points":"0","interval":null,)"
+                       R"("milestones":[{"milestone_ref":"6d31","name":"Karaoke",)"
+                       R"("reached_utc_ms":null,"target_micro_points":"100000000"},)"
+                       R"({"milestone_ref":"6d32","name":null,"reached_utc_ms":null,)"
+                       R"("target_micro_points":"250500000"}],)"
+                       R"("remaining_micro_points":"100000000","score_micro_points":"0",)"
+                       R"("track_ref":"747261636b"})"));
+        QVERIFY(r.shutdown());
     }
     void RS08() {
         RulesRig r;

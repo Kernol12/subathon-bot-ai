@@ -152,7 +152,8 @@ void TimerPorts::start(ApplicationOperationKey operation,
             if (retain_server_file(session, *file)) // retention_conflict: R or R2 differs
                 return refuse(WorkError::invalid_statement);
             // Only here is it certain that nothing was reached before (#1771).
-            const auto &[track, targets] = file->milestones;
+            const auto &track = file->milestones.track_ref;
+            const auto &targets = file->milestones.targets;
             const auto &r = file->configuration_ref;
             if (targets.size() <= 64 &&
                 !initialize_milestone_track(session, {{p->installation_, track},
