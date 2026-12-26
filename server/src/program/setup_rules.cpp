@@ -4,10 +4,8 @@
 #include "json_text.hpp"
 #include "public_reply.hpp"
 #include "rule_draft.hpp"
-#include "setup_sections.hpp"
 #include "setup_trial.hpp"
 
-#include <limits>
 #include <subathon/server/protected_route.hpp>
 
 namespace subathon::server::program::setup_rules {
@@ -27,15 +25,22 @@ api_negotiation::Reply refused(const rule_draft::Refusal &why) {
     return ok(R"({"accepted":false,"code":)" + quote(why.code) + R"(,"place":)" + quote(why.place) +
               R"(,"detail":)" + (why.detail.empty() ? "null" : quote(why.detail)) + '}');
 }
+std::string version(const rule_draft::Candidate &candidate) {
+    return candidate.version_ref.empty() ? "null" : quote(hex(candidate.version_ref));
+}
 api_negotiation::Reply accepted(const rule_draft::Candidate &candidate, std::uint32_t bits,
                                 std::int64_t revision) {
     auto trial = setup::try_rules(candidate.settings, bits);
     if (trial.status != 200)
         return trial;
-    const auto &version = candidate.version_ref;
     return ok(R"({"accepted":true,"revision":)" + quote(std::to_string(revision)) +
-              R"(,"version_ref":)" + (version.empty() ? "null" : quote(hex(version))) +
-              R"(,"trial":)" + trial.body + '}');
+              R"(,"version_ref":)" + version(candidate) + R"(,"trial":)" + trial.body + '}');
+}
+// §7.2.
+api_negotiation::Reply saved(const rule_draft::Candidate &candidate, std::int64_t revision) {
+    return ok(R"({"accepted":true,"revision":)" + quote(std::to_string(revision)) +
+              R"(,"configuration_ref":)" + quote(hex(candidate.settings.configuration_ref)) +
+              R"(,"version_ref":)" + version(candidate) + '}');
 }
 } // namespace
 
@@ -49,6 +54,8 @@ struct Dispatcher::Operation {
     std::optional<rule_draft::Request> draft{};     // one change, and with it either
     std::optional<rule_draft::Candidate> changed{}; // the settings to run, or `reply`
     std::int64_t revision = 0;                      // of the saved rules that `changed` starts from
+    bool saves = false;                             // the change is saved, and `reply` is ready
+    std::unique_ptr<const ServerFileConfiguration> next{}; // of a staged save
     milestone::Access access = milestone::Access::unavailable;
     api_negotiation::Reply reply{};
 };
@@ -57,22 +64,15 @@ bool Dispatcher::handles(api_host::CommandView view) const {
     if (view.route != api_host::RouteId::protected_route)
         return false;
     if (const auto input = protected_post::decode_input(view.bytes))
-        return input->command.route == routes_.dry_run || input->command.route == routes_.draft;
+        return input->command.route == routes_.dry_run || input->command.route == routes_.draft ||
+               input->command.route == routes_.save;
     const auto get = protected_route::decode_command(view.bytes);
     return get && get->route == routes_.read;
 }
 
-milestone::Access Dispatcher::change(Operation &op, const SqliteWorkSession &session,
-                                     const std::string &author,
-                                     const ServerFileConfiguration &file) const {
+RulesSave Dispatcher::check(Operation &op, const SqliteWorkSession &session,
+                            const std::string &author, const ServerFileConfiguration &file) const {
     const auto &request = *op.draft;
-    if (SqliteApplicationBundleStore(session).read_state() ||
-        hex(file.configuration_ref) != request.configuration_ref) {
-        op.reply = public_reply::failure(409, "conflict");
-        return milestone::Access::permit;
-    }
-    if (op.revision == std::numeric_limits<std::int64_t>::max()) // no revision is left (§6.4)
-        return milestone::Access::unavailable;
     auto built = rule_draft::build(file, request, op.revision);
     auto *candidate = std::get_if<rule_draft::Candidate>(&built);
     std::optional<rule_draft::Refusal> missing;
@@ -82,12 +82,48 @@ milestone::Access Dispatcher::change(Operation &op, const SqliteWorkSession &ses
               request.kind == rule_draft::Kind::replace) &&
              !rule_draft::check_rights(session, ports_.installation, author, *candidate,
                                        request.index, missing))
-        return milestone::Access::unavailable;
-    if (missing)
+        return RulesSave::unavailable;
+    if (missing) {
         op.reply = refused(*missing);
-    else
-        op.changed.emplace(std::move(*candidate));
-    return milestone::Access::permit;
+        return RulesSave::refused;
+    }
+    op.changed.emplace(std::move(*candidate));
+    return RulesSave::staged;
+}
+
+milestone::Access Dispatcher::change(Operation &op, SqliteWorkContext &context,
+                                     const SqliteWorkSession &session, const std::string &author,
+                                     const ServerFileConfiguration &file) const {
+    const auto &request = *op.draft;
+    RulesSave result;
+    if (op.saves) {
+        op.revision = request.expected_revision; // save_rules has compared it before the check
+        const auto prepare = [&](RulesCandidate &out) {
+            const auto checked = check(op, session, author, file);
+            if (checked == RulesSave::staged) {
+                // The reply is ready before the write, like the settings.
+                op.reply = saved(*op.changed, op.revision + 1);
+                out = {std::make_unique<const ServerFileConfiguration>(
+                           std::move(op.changed->settings)),
+                       std::move(op.changed->section)};
+                op.changed.reset();
+            }
+            return checked;
+        };
+        result = save_rules(
+            session, ports_.installation, file,
+            {request.configuration_ref, request.expected_revision, author, ports_.utc(context)},
+            prepare, op.next);
+    } else if (const auto base = refused_base(session, file, request.configuration_ref, op.revision,
+                                              op.revision)) {
+        result = *base;
+    } else {
+        result = check(op, session, author, file);
+    }
+    if (result == RulesSave::conflict)
+        op.reply = public_reply::failure(409, "conflict");
+    return result == RulesSave::unavailable ? milestone::Access::unavailable
+                                            : milestone::Access::permit;
 }
 
 void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView view) {
@@ -96,11 +132,14 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
         // The transport accepted this body already. Read it again from the owned command.
         std::uint32_t bits{};
         rule_draft::Request draft;
-        const bool drafts = input->command.route == routes_.draft;
-        if (drafts ? rule_draft::decode(input->body, draft) : ports_.bits(input->body, bits))
+        const bool saves = input->command.route == routes_.save,
+                   changes = saves || input->command.route == routes_.draft;
+        if (changes ? rule_draft::decode(input->body, saves, draft)
+                    : ports_.bits(input->body, bits))
             return (void)handle.finish();
         op = std::make_shared<Operation>(std::move(handle), std::move(input->command));
-        if (drafts)
+        op->saves = saves;
+        if (changes)
             op->draft = std::move(draft);
         else
             op->bits = bits;
@@ -116,13 +155,15 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
             op->access = ports_.owner(context, session, op->command.lookup, [&](const auto &actor) {
                 // One turn: no save can come between the check and the rules.
                 const auto *file = ports_.configuration();
+                if (file && op->saves) // it reads the sections itself
+                    return change(*op, context, session, actor.account_ref, *file);
                 const auto saved =
                     file ? revisions_in_force(session, ports_.installation, *file) : std::nullopt;
                 if (!saved)
                     return milestone::Access::unavailable;
                 op->revision = saved->rules;
                 if (op->draft)
-                    return change(*op, session, actor.account_ref, *file);
+                    return change(*op, context, session, actor.account_ref, *file);
                 if (!op->bits)
                     op->reply = reply(*file);
                 return milestone::Access::permit;
@@ -131,6 +172,8 @@ void Dispatcher::execute(api_host::CommandHandle handle, api_host::CommandView v
             return 1;
         },
         [this, op](SqliteWorkResult work) {
+            // First of all, also when the pin has changed: a committed save is in force.
+            ports_.publish(work, std::move(op->next));
             // Composed only together with its capability.
             const auto answer = milestone::complete(
                 work, op->access, ports_.current(), [] { return true; },

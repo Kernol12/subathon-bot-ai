@@ -72,6 +72,14 @@ enum class RulesSave { unavailable, conflict, refused, staged };
 // Checks the change for revision expected_revision + 1. Only with `staged` it sets the candidate.
 using RulesCheck = std::function<RulesSave(RulesCandidate &)>;
 
+// The state that a trial and a save of a change need, before any check of the change itself (§6.4,
+// step 3): a result other than nullopt refuses it. `revision` is that of the saved rules.
+[[nodiscard]] std::optional<RulesSave> refused_base(const SqliteWorkSession &session,
+                                                    const ServerFileConfiguration &current,
+                                                    const std::string &configuration_ref,
+                                                    std::int64_t expected_revision,
+                                                    std::int64_t revision);
+
 // Steps 3 to 6 of the contract. `check` runs once, inside this call and only if the change starts
 // from the settings in force. Any result of it other than `staged` is returned and nothing is
 // written. `next` as in save_timer. SqliteWorkFailure propagates.

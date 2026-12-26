@@ -82,8 +82,8 @@ class Program final {
     // The settings in force now, on Qt. Ask at the moment of use and keep no reference beyond that
     // turn of the loop (#1716).
     const ServerFileConfiguration *configuration() const;
-    // #1678: the first step of the completion of a unit that ran save_timer. Only its known commit
-    // puts `next` in force; an empty `next` changes nothing.
+    // #1678, #1761: the first step of the completion of a unit that ran save_timer or save_rules.
+    // Only its known commit puts `next` in force; an empty `next` changes nothing.
     void publish(const SqliteWorkResult &work,
                  std::unique_ptr<const ServerFileConfiguration> next) noexcept;
     std::optional<detail::LiveUnavailable> unavailable() const;
