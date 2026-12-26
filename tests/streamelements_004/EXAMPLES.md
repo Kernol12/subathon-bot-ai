@@ -17,6 +17,21 @@ has no close_code, open true and no end unless the row names them. "retry at t" 
 next_deadline_ms() is t and Tick t gives [Open{next, no token}]. Health is
 `read_connector_status` of the report.
 
+Refusal table (375.10, 1799.1). An error is accepted while the subscription of its connection is
+pending and, except for `rate_limit_exceeded`, with its nonce. The decoded top-level `error` is
+compared exactly. The word is the spelling of `refusal()`. Idle means no automatic retry.
+"exact retry at t" = retry at t, and Tick t−1 gives [].
+
+| Accepted error | Word | After Close |
+| --- | --- | --- |
+| `err_unauthorized` | `unauthorized` | idle |
+| `err_bad_request` | `bad_request` | idle |
+| `invalid_message_type` | `message_type` | idle |
+| `err_internal_error` | `internal` | retry |
+| `err_deadline_exceeded` | `deadline` | retry |
+| `rate_limit_exceeded` | `rate_limit` | retry |
+| any other present value, also `""` or not a string | `other` | idle |
+
 | Row | Test | Given → input | Expected effects and state |
 | --- | --- | --- | --- |
 | E1 | `e1-report-no-credential` | new → report({false}) | installation missing, health setup_required; connection unknown; gap unknown; no feature or event declared |
@@ -53,7 +68,7 @@ next_deadline_ms() is t and Tick t gives [Open{next, no token}]. Health is
 | E32 | `history-refusal` (qt suite `streamelements-004-history`) | HistoryRefusal: observe_cut for each CutPurpose; fetch_page for catch-up and import requests, empty and filled | each result is exactly HistoryFailure::temporarily_unavailable (intake shows `unavailable`, connector_intake_start.cpp:342-352) |
 | E33 | `e33-subscribe-frame` | subscribe_frame(Subscribe{1,"1","synthetic-room"}, "synthetic-jwt"); and room `a"b\c` | `{"type":"subscribe","nonce":"1","data":{"topic":"channel.tips","room":"synthetic-room","token":"synthetic-jwt","token_type":"jwt"}}`; the room written `a\"b\\c` |
 | E34 | `e34-control-not-delivered` | Live → on 1: `{"type":"synthetic-kind"}`, W, A("1","synthetic-room"), E("1","err_unauthorized"), E(-,"rate_limit_exceeded"), R(""), `{"type":"reconnect","data":{}}` | [Deliver{1,that frame}], then [] for each control frame; connected; gaps() empty |
-| E35 | `e35-unmapped-error-idle` | E5 → E("1",v) on 1 e40 for v each of err_internal_error, err_bad_request, invalid_message_type, err_synthetic_future, "", and `"error":5` | each: [Close{1}]; no deadline; Tick e100000 []; disconnected, no gap |
+| E35 | `e35-unmapped-error-idle` | E5 → E("1",v) on 1 e40 for v each of err_internal_error, err_bad_request, invalid_message_type, err_synthetic_future, "", and `"error":5` | All close 1, disconnected, consent unknown, no gap. For err_internal_error only, deadline 1040, Tick 1039 [], Tick 1040 [Open{2, no token}]. For the other five, no deadline and Tick 100000 []. |
 | E36 | `e36-connect-url` | connect_url of Open{1, no token}, Open{2,"rt-1"}, Open{3,"a.b_c-d~e"}, Open{4,"a&b=c+d e/f%"} | `wss://astro.streamelements.com/`, `…/?reconnect_token=rt-1`, `…/?reconnect_token=a.b_c-d~e`, `…/?reconnect_token=a%26b%3Dc%2Bd%20e%2Ff%25` |
 | E37 | `e37-retry-after-forms` | E4 → Failed{1, 429, Retry-After v} e5 for each v; and Live → Closed{1,1001, Retry-After "5"} e5000 | "2" → retry at 2005; "0" → 1005; "", "-1", "2.5", "abc", " 2", "+2", "Wed, 21 Oct 2015 07:28:00 GMT" → 1005; "300" → 300005; "301" and "99999999999999999999" → 300005; Closed after Live → retry at 10000 |
 | E38 | `e38-pong-duty` | Live → PingFrame{1,"p-1"} e40; PingFrame{1,""} e41; PingFrame{9,"x"}; E4 → Opened{1}, PingFrame{1,"p-0"} e15; E21 → Opened{2} e110, PingFrame{2,"p-2"} e115 | [Pong{1,"p-1"}], [Pong{1,""}], [], [Pong{1,"p-0"}], [Pong{2,"p-2"}] |
@@ -64,3 +79,7 @@ next_deadline_ms() is t and Tick t gives [Open{next, no token}]. Health is
 | E43 | `e43-invalid-amount-gap` | as E41 with `"amount":"4.2"` (a JSON string) | as E41 with item_gaps(invalid_amount) 1 (#369 l.109) |
 | E44 | `e44-invalid-currency-gap` | as E41 with `"currency":"usd"` | as E41 with item_gaps(invalid_currency) 1 (#369 l.110) |
 | E45 | `e45-interruption-count-gap` | Live → journal().record(reconnect_interruption) | item_gaps(reconnect_interruption) 1, every other count 0; gaps() empty, dropped_gaps() 0; connected, unrecoverable (374.4) |
+| E46 | `e46-internal-backoff` | Start e0; eight times, each connection n opened at t: Opened{n} t+10, W t+20, E(n,"err_internal_error") t+40. Then Opened{9} e183330, W e183340, A("9","synthetic-room") e183350, Closed{9} without code e183360 | each: [], [Subscribe{n,n,"synthetic-room"}], [Close{n}], no gap; exact retries at 1040, 3080, 7120, 15160, 31200, 63240, 123280, 183320. Then [], [Subscribe{9,"9","synthetic-room"}], [] and connected, []; disconnected, gaps() = [{closed, no code, start U+183350}], exact retry at 184360 (Open{10}) |
+| E47 | `e47-refusal-words` | E5 → on 1 e40 each error of the refusal table with nonce "1" (for "any other": err_synthetic_future, "" and `"error":5`), and E(-,"rate_limit_exceeded") | [Close{1}]; the word of the table; disconnected, no gap; exact retry at 1040 for internal, deadline and rate_limit; no deadline and Tick e100000 [] for the others |
+| E48 | `e48-ignored-errors` | E5 → on 1 e40, each separately: every E47 error except rate_limit_exceeded without nonce and with nonce "x"; a success with nonce "1" and topic but no room. Separately E("1","err_internal_error"): Live, on 1 e40; E21 → Opened{2} e110, on 2 e120, W on 2 e130, on 1 e140. Separately E20 | []; connecting; deadline 10020, Tick 10019 [], Tick 10020 [Close{1}], exact retry at 11020; no word, also after the timeout. The next three: [], connected, no word; W on 2 gives [Close{1}]. E20: as E20, no word |
+| E49 | `e49-refusal-lifetime` | E5 → E("1","err_unauthorized") on 1 e40; E("1","err_internal_error") on 1 e41; Tick e100000; Start{"synthetic-room",false} e100001. Separately after that refusal Stop e41. Separately E5 → E("1","err_deadline_exceeded") on 1 e40; Start e41; Tick e1039; Tick e1040; Opened{2} e1050; W e1060; A("2","synthetic-room") e1070 | [Close{1}], [], [] each with unauthorized; [Open{2, no token}] with no word. Stop: [], no deadline, no word. Deadline: [Close{1}], [], [] each with deadline, retry at 1040 with no word; [], [Subscribe{2,"2","synthetic-room"}], [], connected, no word |

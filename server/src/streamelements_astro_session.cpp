@@ -44,6 +44,23 @@ std::string string_member(const wire::JsonFields &fields, std::string_view key) 
     return field ? field->text : std::string{};
 }
 
+// The refusal table of EXAMPLES.md; an error that is not a string arrives here as "".
+Refusal classify(std::string_view error) {
+    if (error == "err_unauthorized")
+        return Refusal::unauthorized;
+    if (error == "err_bad_request")
+        return Refusal::bad_request;
+    if (error == "invalid_message_type")
+        return Refusal::message_type;
+    if (error == "err_internal_error")
+        return Refusal::internal;
+    if (error == "err_deadline_exceeded")
+        return Refusal::deadline;
+    if (error == "rate_limit_exceeded")
+        return Refusal::rate_limit;
+    return Refusal::other;
+}
+
 bool control(const std::optional<wire::JsonFields> &frame) {
     if (!frame)
         return false;
@@ -104,6 +121,7 @@ std::vector<Effect> Session::advance(const Input &input, const Now &now) {
             return {};
         }
         room_missing_ = false;
+        refusal_.reset();
         started_ = true;
         resumed_ = start->resumed;
         transport_.configured_room = start->configured_room;
@@ -161,6 +179,7 @@ std::vector<Effect> Session::advance(const Input &input, const Now &now) {
     current_.reset();
     handoff_.reset();
     retry_at_ms_.reset();
+    refusal_.reset();
     return effects;
 }
 
@@ -213,19 +232,20 @@ std::vector<Effect> Session::receive(Link &link, std::string_view text, const No
                             now);
             return {};
         }
-        // Only these two errors have a meaning; every other value is a refusal (D2).
-        const auto error = string_member(*frame, "error");
+        // Classify only errors accepted by the pending subscription.
+        const auto refusal = classify(string_member(*frame, "error"));
         auto event = TransportEvent::subscribe_refused;
-        if (error == "err_deadline_exceeded")
+        if (refusal == Refusal::deadline)
             event = TransportEvent::authorization_deadline;
-        else if (error == "rate_limit_exceeded")
+        else if (refusal == Refusal::rate_limit)
             event = TransportEvent::rate_limit;
         const auto status = astro::advance(transport_, {event, link.id, nonce}, journal_).status;
-        if (status == TransportStatus::retryable)
-            return lose(std::nullopt, std::nullopt, std::nullopt, After::retry, std::nullopt, now);
-        if (status == TransportStatus::subscription_failed)
-            return lose(std::nullopt, std::nullopt, std::nullopt, After::idle, std::nullopt, now);
-        return {};
+        if (status != TransportStatus::retryable && status != TransportStatus::subscription_failed)
+            return {};
+        refusal_ = refusal;
+        const bool retry = status == TransportStatus::retryable || refusal == Refusal::internal;
+        return lose(std::nullopt, std::nullopt, std::nullopt, retry ? After::retry : After::idle,
+                    std::nullopt, now);
     }
     if (type == "reconnect") {
         const auto data = object_member(*frame, "data");
@@ -284,6 +304,7 @@ std::vector<Effect> Session::tick(const Now &now) {
     }
     if (!current_ && due(retry_at_ms_)) {
         retry_at_ms_.reset();
+        refusal_.reset();
         current_ = Link{++last_connection_, false, false, std::nullopt, std::nullopt, std::nullopt};
         return {Open{current_->id, std::nullopt}};
     }
