@@ -241,6 +241,10 @@ class TimeSetupHttp final : public TimeSetupTransport {
         finishProtected(pending_, reply, std::move(completion));
     }
 
+    // #1763: not there yet.
+    void saveTime(const QByteArray &, const QByteArray &, Completion completion) override {
+        completion(TransportFailure{});
+    }
     void cancelTime() override { cancelProtected(pending_); }
 
   private:

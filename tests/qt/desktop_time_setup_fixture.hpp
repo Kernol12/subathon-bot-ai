@@ -22,7 +22,8 @@ inline QTimeZone berlin() {
 inline QTimeZone quarterToSix() { return QTimeZone::fromSecondsAheadOfUtc(20700); }
 
 // The contract's examples G, "G end" with a hard end, and N, "largest" with every number at its
-// limit, each also as "N locked"; "unusable" or a status.
+// limit, each also as "N locked"; "unusable" or a status. #1763: D is G with the limits of N, and
+// "G at 1" is G with that revision.
 inline HttpReply timeReply(const QString &name) {
     if (const int status = name.toInt())
         return status == 503 ? unavailable() : reply(status, {});
@@ -33,9 +34,11 @@ inline HttpReply timeReply(const QString &name) {
     };
     if (name == u"G end")
         set({"hard_end_utc_ms"}, "1805137200000");
-    if (name.startsWith(u'N')) {
+    if (name.startsWith(u'N') || name.startsWith(u'D')) {
         set({"initial_main_ms"}, "1000");
         set({"maximum_main_ms"}, "1500");
+    }
+    if (name.startsWith(u'N')) {
         set({"grace_duration_ms"}, "7000");
         set({"grace_reuse"}, "shared");
     } else if (name.startsWith(u"largest")) {
@@ -45,11 +48,39 @@ inline HttpReply timeReply(const QString &name) {
         set({"end_mode"}, "immediate");
         set({"grace_reuse"}, "shared");
     }
+    if (name.contains(" at "))
+        set({"revision"}, name.section(' ', -1));
     body["editable"] = !name.endsWith(" locked");
     return reply(200, name == u"unusable" ? "{}" : QJsonDocument(body).toJson());
 }
 
-// Answers a read at once with `timeAlways`, or holds it until the test does. Every name is its own.
+// #1763: the answers to a save, and what one says.
+inline HttpReply timeSaved(const QByteArray &revision) {
+    return reply(200, "{\"revision\":\"" + revision + "\"}");
+}
+inline HttpReply timeRefused(int status, const QByteArray &code) {
+    return reply(status, "{\"code\":\"" + code + "\",\"correlation_id\":null}");
+}
+// The ID of a save with exactly these members, in the order of the contract and the revision last,
+// or empty. No value holds a colon, so a member that is there twice shows as one too many.
+inline QString timeSaveId(const QByteArray &body, const QString &members) {
+    static const QRegularExpression hex(
+        QRegularExpression::anchoredPattern("([0-9a-f]{2}){1,256}"));
+    const QStringList keys{"initial_main_ms",   "maximum_main_ms", "hard_end_utc_ms",  "end_mode",
+                           "grace_duration_ms", "grace_reuse",     "expected_revision"};
+    const auto values = members.split(' ');
+    if (values.size() != keys.size())
+        qFatal("a save has seven members besides its ID");
+    const auto object = QJsonDocument::fromJson(body).object();
+    const auto id = object["operation_id"].toString();
+    QJsonObject expected{{"operation_id", id}};
+    for (int i = 0; i < keys.size(); ++i)
+        expected[keys[i]] = values[i] == u"null" ? QJsonValue() : QJsonValue(values[i]);
+    return body.count(':') == 8 && object == expected && hex.match(id).hasMatch() ? id : QString();
+}
+
+// Answers a read at once with `timeAlways`, or holds it until the test does. A save always waits
+// for the test. Every name is its own.
 struct TimePeer : TimeSetupTransport {
     int timeReads = 0;
     bool timeValid = true;
@@ -57,22 +88,38 @@ struct TimePeer : TimeSetupTransport {
     std::optional<HttpReply> timeAlways;
     Completion timePending;
     QList<Completion> timeLate; // cancelled ones
+    QList<QByteArray> timeSaves;
+    Completion timeSavePending, timeSaveLate;
 
     void readTime(const QByteArray &authorization, Completion completion) override {
         ++timeReads;
-        timeValid &= !timePending && authorization == timeBearer;
+        timeValid &= !timePending && !timeSavePending && authorization == timeBearer;
         if (timeAlways)
             return completion(*timeAlways);
         timePending = std::move(completion);
     }
+    void saveTime(const QByteArray &authorization, const QByteArray &body,
+                  Completion completion) override {
+        timeValid &= !timePending && !timeSavePending && authorization == timeBearer;
+        timeSaves << QByteArray(body.constData(), body.size());
+        timeSavePending = std::move(completion);
+    }
     void cancelTime() override {
         if (timePending)
             timeLate << std::exchange(timePending, {});
+        if (timeSavePending)
+            timeSaveLate = std::exchange(timeSavePending, {});
     }
     bool timeAnswer(TransportResult result) {
         if (!timeValid || !timePending)
             return false;
         std::exchange(timePending, {})(std::move(result));
+        return true;
+    }
+    bool timeSaveAnswer(TransportResult result) {
+        if (!timeValid || !timeSavePending)
+            return false;
+        std::exchange(timeSavePending, {})(std::move(result));
         return true;
     }
 };
@@ -107,6 +154,38 @@ struct TimeRig : TimerRig, TimePeer {
         if (!timePending)
             poll.advance(std::chrono::seconds(1));
         return timeAnswer(result) ? at() : "no read";
+    }
+    // #1763: the draft in one line: what can be done with it, both texts as typed, then every
+    // message and the input that is wrong.
+    QString draft() const {
+        QStringList said{!model.editing()   ? "none"
+                         : model.saving()   ? "saving"
+                         : model.compared() ? "compare"
+                         : model.canSave()  ? "save"
+                         : model.matching() ? "same"
+                                            : "frozen"};
+        if (model.editing())
+            said << '[' + model.initial() + "][" + model.maximum() + ']';
+        said << model.messageIds() << model.errorField() << model.errorId();
+        said.removeAll("");
+        return said.join(" | ");
+    }
+    // Opens the draft unless it is open, and types both texts.
+    QString type(const QString &initial, const QString &maximum) {
+        model.edit();
+        model.change(initial, maximum);
+        return draft();
+    }
+    // Signs in, reads this and types, by default the limits of D.
+    QString drafted(const TransportResult &read = timeReply("G"),
+                    const QString &initial = "0:00:01", const QString &maximum = "0:00:01.500") {
+        begin();
+        const auto known = next(read);
+        return known + " / " + type(initial, maximum);
+    }
+    // Answers the save that is out.
+    QString saved(const TransportResult &result) {
+        return timeSaveAnswer(result) ? at() + " / " + draft() : "no save";
     }
 };
 

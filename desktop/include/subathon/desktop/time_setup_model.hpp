@@ -15,6 +15,8 @@ class TimeSetupTransport {
     using Completion = std::function<void(TransportResult)>;
     virtual ~TimeSetupTransport() = default;
     virtual void readTime(const QByteArray &authorization, Completion completion) = 0;
+    virtual void saveTime(const QByteArray &authorization, const QByteArray &body,
+                          Completion completion) = 0;
     virtual void cancelTime() = 0;
 };
 
@@ -40,6 +42,22 @@ class TimeSetupModel final : public QObject {
     QVariantMap display() const;
     // The page was entered: forgets what is known and reads anew.
     Q_INVOKABLE void enter();
+
+    // #1763: not there yet.
+    bool editing() const { return false; }
+    bool saving() const { return false; }
+    bool compared() const { return false; }
+    bool matching() const { return false; }
+    bool canSave() const { return false; }
+    QString initial() const { return {}; }
+    QString maximum() const { return {}; }
+    QStringList messageIds() const { return {}; }
+    QString errorField() const { return {}; }
+    QString errorId() const { return {}; }
+    void edit() {}
+    void change(const QString &, const QString &) {}
+    void save() {}
+    void discard() {}
 
   signals:
     void changed();

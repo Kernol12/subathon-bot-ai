@@ -165,6 +165,12 @@ QByteArray savedValue(const QByteArray &bytes, const QByteArray &key) {
 const QString kTimeOpen = "in, 1, offered | time.loading";
 const QString kTimeG = "offered | 1:00 | true | 0:02 | false | true";
 const QString kTimeN = "offered | 0:00:01 | 0:00:01.500 | true | 0:00:07 | true | true";
+// #1763: the same for D and for G after the first Start, the limits of D as typed over G, and the
+// members of the save of them.
+const QString kTimeD = "offered | 0:00:01 | 0:00:01.500 | true | 0:02 | false | true";
+const QString kTimeLocked = "offered | 1:00 | true | 0:02 | false | false";
+const QString kTyped = "[0:00:01][0:00:01.500]";
+const QString kSaveD = "1000 1500 null grace 120000 fresh 0";
 
 // #1723 K8: while a request is out, a second sign-in is accepted; then the request gets a 401.
 void denyLate(TimerRig &r, SignOutPeer &peer, TimerTransport::Completion &out, QByteArray &bearer) {
@@ -1476,6 +1482,354 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.begin(), kTimeOpen);
         QCOMPARE(r.next(timeReply("G")), kTimeG);
         QCOMPARE(r.next(timeReply("G end")), "offered | time.unavailable");
+    }
+
+    // #1763: the draft and the save, against the same peer. The rows are the brief's table.
+    void TimeM4_save() {
+        TimeRig r;
+        QCOMPARE(r.begin(), kTimeOpen);
+        r.session.advance(std::chrono::minutes(5));
+        QCOMPARE(r.next(timeReply("G")) + " / " + r.type("0:00:01", "0:00:01.500"),
+                 kTimeG + " / save | " + kTyped);
+        r.poll.advance(ms(1000));
+        QCOMPARE(r.timeReads, 2);
+        r.model.save();
+        r.model.save();
+        const QString saving = "offered | time.saving / saving | " + kTyped;
+        r.model.change("9:00", "");
+        r.model.discard();
+        QCOMPARE(r.at() + " / " + r.draft(), saving);
+        QCOMPARE(r.timeLate.size(), 1);
+        r.timeLate.first()(timeReply("G"));
+        QCOMPARE(r.at() + " / " + r.draft(), saving);
+        QCOMPARE(r.timeSaves.size(), 1);
+        const auto first = timeSaveId(r.timeSaves[0], kSaveD);
+        QVERIFY2(!first.isEmpty(), "not the one exact save");
+
+        QCOMPARE(r.saved(timeSaved("1")), "offered | time.loading / none | time.saved");
+        QCOMPARE(r.timeReads, 3);
+        QCOMPARE(r.next(timeReply("D at 1")) + " / " + r.draft(), kTimeD + " / none | time.saved");
+        QCOMPARE(r.type("0:00:01", ""), "save | [0:00:01][]");
+        r.model.save();
+        QCOMPARE(r.timeSaves.size(), 2);
+        const auto second = timeSaveId(r.timeSaves[1], "1000 null null grace 120000 fresh 1");
+        QVERIFY2(!second.isEmpty() && second != first, "not the next exact save");
+        QCOMPARE(logins(r.server), 1);
+    }
+
+    void TimeM8_refused_data() {
+        QTest::addColumn<int>("status");
+        QTest::addColumn<QByteArray>("code");
+        QTest::addColumn<QString>("message");
+        const auto row = [](int status, const char *code, const char *message) {
+            QTest::addRow("%d %s", status, code) << status << QByteArray(code) << QString(message);
+        };
+        row(400, "invalid_encoding", "time.encoding");
+        row(400, "invalid_json", "time.encoding");
+        row(400, "invalid_primitive", "time.invalid");
+        row(403, "", "time.forbidden"); // the real port passes no body of a 403 on
+        row(405, "invalid_primitive", "time.unsupported");
+        row(406, "invalid_primitive", "time.unsupported");
+        row(415, "invalid_primitive", "time.unsupported");
+        row(413, "resource_limit", "time.large");
+        row(431, "resource_limit", "time.large");
+    }
+    void TimeM8_refused() {
+        QFETCH(int, status);
+        QFETCH(QByteArray, code);
+        QFETCH(QString, message);
+        TimeRig r;
+        QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
+        r.model.save();
+        const auto kept = "frozen | " + kTyped + " | " + message;
+        QCOMPARE(r.saved(code.isEmpty() ? reply(status, {}) : timeRefused(status, code)),
+                 "offered | time.loading / " + kept);
+        QCOMPARE(r.next(timeReply("503")) + " / " + r.draft(),
+                 "offered | time.unavailable / " + kept);
+        QCOMPARE(r.timeSaves.size(), 1);
+        QCOMPARE(logins(r.server), 1);
+    }
+
+    void TimeM9_conflict_data() {
+        QTest::addColumn<QString>("answer");
+        QTest::addColumn<QString>("facts");
+        QTest::addColumn<QString>("message");
+        QTest::newRow("changed") << "G at 1" << kTimeG << " | time.changed";
+        QTest::newRow("locked") << "G locked" << kTimeLocked << "";
+    }
+    void TimeM9_conflict() {
+        QFETCH(QString, answer);
+        QFETCH(QString, facts);
+        QFETCH(QString, message);
+        TimeRig r;
+        QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
+        r.model.save();
+        QCOMPARE(r.saved(timeRefused(409, "conflict")),
+                 "offered | time.loading / frozen | " + kTyped + " | time.conflict");
+        QCOMPARE(r.next(timeReply(answer)) + " / " + r.draft(),
+                 facts + " / compare | " + kTyped + message);
+        r.model.save();
+        r.model.discard();
+        QCOMPARE(r.at() + " / " + r.draft(), facts + " / none");
+        QCOMPARE(r.timeSaves.size(), 1);
+    }
+
+    void TimeM10_unsure_data() {
+        QTest::addColumn<HttpReply>("answer"); // status 0: the connection is lost
+        QTest::newRow("503 unavailable") << unavailable();
+        QTest::newRow("503 outcome_unknown") << unknownOutcome();
+        QTest::newRow("truncated") << reply(200, R"({"revision":"1")");
+        QTest::newRow("revision 2") << timeSaved("2");
+        QTest::newRow("lost") << HttpReply{};
+    }
+    void TimeM10_unsure() {
+        QFETCH(HttpReply, answer);
+        TimeRig r;
+        QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
+        r.model.save();
+        const auto unsure = "frozen | " + kTyped + " | time.unsure";
+        if (answer.status) {
+            QCOMPARE(r.saved(answer), "offered | time.loading / " + unsure);
+        } else {
+            const auto offer = std::exchange(r.server.replies, {});
+            QCOMPARE(r.saved(TransportFailure{}), "offered | time.unavailable / " + unsure);
+            r.server.replies = offer;
+            r.reconnect.advance(ms(2000));
+            QCOMPARE(r.at() + " / " + r.draft(), "offered | time.loading / " + unsure);
+        }
+        QCOMPARE(r.next(timeReply("G")) + " / " + r.draft(),
+                 kTimeG + " / save | " + kTyped + " | time.unsure");
+        QCOMPARE(r.timeSaves.size(), 1);
+        r.model.save();
+        QCOMPARE(r.timeSaves.size(), 2);
+        QVERIFY2(!timeSaveId(r.timeSaves[0], kSaveD).isEmpty(), "not the exact save");
+        QVERIFY2(r.timeSaves[1] == r.timeSaves[0], "not the same save again");
+        QCOMPARE(r.saved(unavailable()), "offered | time.loading / " + unsure);
+        QCOMPARE(r.next(timeReply("D at 1")) + " / " + r.draft(),
+                 kTimeD + " / compare | " + kTyped + " | time.unsure | time.changed");
+        r.model.save();
+        QCOMPARE(r.timeSaves.size(), 2);
+    }
+
+    void TimeM11_elsewhere_data() {
+        QTest::addColumn<QByteArray>("part");
+        QTest::addColumn<QByteArray>("other");
+        QTest::addColumn<QString>("initial");
+        QTest::newRow("revision") << QByteArray(R"("0")") << QByteArray(R"("1")") << "1:00";
+        QTest::newRow("initial") << QByteArray("3600000") << QByteArray("7200000") << "2:00";
+    }
+    void TimeM11_elsewhere() {
+        QFETCH(QByteArray, part);
+        QFETCH(QByteArray, other);
+        QFETCH(QString, initial);
+        auto body = example("setup-time.json");
+        QCOMPARE(body.count(part), 1);
+        TimeRig r;
+        QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
+        r.next(reply(200, body.replace(part, other)));
+        QCOMPARE(r.draft(), "compare | " + kTyped + " | time.changed");
+        r.model.save();
+        QCOMPARE(r.timeSaves.size(), 0);
+        r.model.discard();
+        r.model.edit();
+        QCOMPARE(r.draft(), "same | [" + initial + "][]");
+    }
+
+    void TimeM12_denied_data() {
+        QTest::addColumn<QString>("request");
+        for (const char *request : {"poll", "save", "poll of the earlier session"})
+            QTest::newRow(request) << request;
+    }
+    void TimeM12_denied() {
+        QFETCH(QString, request);
+        SignOutPeer peer;
+        TimeRig r;
+        QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
+        if (request == u"save") {
+            r.model.save();
+            QCOMPARE(r.saved(reply(401, {})), "absent / none");
+        } else if (request == u"poll") {
+            QCOMPARE(r.next(reply(401, {})) + " / " + r.draft(), "absent / none");
+        } else {
+            r.poll.advance(ms(1000));
+            denyLate(r, peer, r.timePending, r.timeBearer);
+            QCOMPARE(r.at() + " / " + r.draft(), kTimeG + " / save | " + kTyped);
+            QCOMPARE(r.next(timeReply("G")) + " / " + r.draft(), kTimeG + " / save | " + kTyped);
+            QCOMPARE(r.timeSaves.size(), 0);
+            return;
+        }
+        QCOMPARE(r.login.state(), LoginModel::State::SignedOut);
+    }
+
+    void TimeM13_late() {
+        TimeRig r;
+        QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
+        r.model.save();
+        const auto unsure = " / frozen | " + kTyped + " | time.unsure";
+        const auto offer = std::exchange(r.server.replies, {});
+        r.connection.transportLost();
+        QCOMPARE(r.at() + " / " + r.draft(), "offered | time.unavailable" + unsure);
+        r.server.replies = offer;
+        r.reconnect.advance(ms(2000));
+        QVERIFY(r.timeSaveLate);
+        r.timeSaveLate(timeSaved("1"));
+        QCOMPARE(r.at() + " / " + r.draft(), "offered | time.loading" + unsure);
+        r.model.detach();
+        QCOMPARE(r.timeLate.size(), 1);
+        r.timeLate.first()(timeReply("G"));
+        QCOMPARE(r.at() + " / " + r.draft(), "absent / none");
+        QCOMPARE(r.timeSaves.size(), 1);
+    }
+
+    void TimeP1_input_data() {
+        QTest::addColumn<QString>("initial");
+        QTest::addColumn<QString>("maximum");
+        QTest::addColumn<QString>("wrong");
+        for (const char *text :
+             {"", "12", "0:00", "-1:00", "1:60", "0:00:60", "0:00:00.1", "2562047788015:12:55.808"})
+            QTest::addRow("initial '%s'", text)
+                << text << "0:00:01.500" << "timeInitial | time.duration";
+        QTest::newRow("maximum too low") << "0:00:01" << "0:00:00.999"
+                                         << "timeMaximum | time.minimum";
+    }
+    void TimeP1_input() {
+        QFETCH(QString, initial);
+        QFETCH(QString, maximum);
+        QFETCH(QString, wrong);
+        TimeRig r;
+        const auto kept = "save | [" + initial + "][" + maximum + ']';
+        QCOMPARE(r.drafted(timeReply("G"), initial, maximum), kTimeG + " / " + kept);
+        r.model.save();
+        QCOMPARE(r.at() + " / " + r.draft(), kTimeG + " / " + kept + " | " + wrong);
+        QCOMPARE(r.timeSaves.size(), 0);
+    }
+
+    // P2: what was not edited goes back as it came, and every digit arrives.
+    void TimeP2_smallest() {
+        TimeRig r;
+        QCOMPARE(r.drafted(timeReply("G"), "0:00:00,001", "0:00:00,001"),
+                 kTimeG + " / save | [0:00:00,001][0:00:00,001]");
+        r.model.save();
+        QVERIFY(!timeSaveId(r.timeSaves.value(0), "1 1 null grace 120000 fresh 0").isEmpty());
+        QCOMPARE(r.saved(timeSaved("1")), "offered | time.loading / none | time.saved");
+        auto body = timeReply("G at 1").body;
+        body.replace(R"("3600000")", R"("1")")
+            .replace(R"("maximum_main_ms": null)", R"("maximum_main_ms": "1")");
+        QCOMPARE(r.next(reply(200, body)),
+                 "offered | 0:00:00.001 | 0:00:00.001 | true | 0:02 | false | true");
+        QCOMPARE(r.type("0:00:00.001", ""), "save | [0:00:00.001][]");
+        r.model.save();
+        QVERIFY(!timeSaveId(r.timeSaves.value(1), "1 null null grace 120000 fresh 1").isEmpty());
+    }
+    void TimeP2_berlin() {
+        TimeRig r;
+        r.zone = berlin();
+        auto body = example("setup-time.json");
+        body.replace(R"(end_utc_ms":null)", R"(end_utc_ms":"1729992600000")");
+        const QString facts =
+            "offered | 1:00 | 2024-10-27 | 02:30 | 27 October 2024, 02:30 (UTC+1) "
+            "| true | 0:02 | false | true";
+        QCOMPARE(r.drafted(reply(200, body), "1:00", "2:00"), facts + " / save | [1:00][2:00]");
+        r.model.save();
+        QCOMPARE(r.timeSaves.size(), 1);
+        QVERIFY(!timeSaveId(r.timeSaves[0], "3600000 7200000 1729992600000 grace 120000 fresh 0")
+                     .isEmpty());
+    }
+    void TimeP2_largest() {
+        const QString most = "2562047788015:12:55.807", less = "2562047788015:12:55.806";
+        const QString both = '[' + less + "][" + most + ']';
+        const QString members = "9223372036854775806 9223372036854775807 9223372036854775807 "
+                                "immediate 9223372036854775807 shared ";
+        TimeRig r;
+        const auto read = r.drafted(timeReply("largest at 9223372036854775806"), less, most);
+        QCOMPARE(read.section(" / ", 1), "save | " + both);
+        r.model.save();
+        QVERIFY(!timeSaveId(r.timeSaves.value(0), members + "9223372036854775806").isEmpty());
+        QCOMPARE(r.saved(timeSaved("9223372036854775807")),
+                 "offered | time.loading / none | time.saved");
+        r.next(timeReply("largest"));
+        QCOMPARE(r.type(less, most), "save | " + both);
+        r.model.save();
+        QVERIFY(!timeSaveId(r.timeSaves.value(1), members + "9223372036854775807").isEmpty());
+        QCOMPARE(r.saved(unavailable()),
+                 "offered | time.loading / frozen | " + both + " | time.unsure");
+    }
+
+    void TimeP3_frozen_data() {
+        QTest::addColumn<QString>("reason");
+        QTest::newRow("too old") << "time.unavailable";
+        QTest::newRow("403") << "time.denied";
+    }
+    void TimeP3_frozen() {
+        QFETCH(QString, reason);
+        TimeRig r;
+        QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
+        r.poll.advance(ms(1000));
+        r.poll.advance(ms(2000));
+        QCOMPARE(r.at() + " / " + r.draft(), kTimeG + " / save | " + kTyped);
+        QStringList heard;
+        connect(&r.model, &TimeSetupModel::changed, this, [&] { heard << r.at(); });
+        if (reason == u"time.denied")
+            r.next(reply(403, {}));
+        else
+            r.poll.advance(ms(1));
+        QCOMPARE(heard, QStringList("offered | " + reason));
+        r.model.save();
+        QCOMPARE(r.draft(), "frozen | " + kTyped);
+        QCOMPARE(r.next(timeReply("G")) + " / " + r.draft(), kTimeG + " / save | " + kTyped);
+        QCOMPARE(r.timeSaves.size(), 0);
+    }
+
+    void TimeP4_renewed() {
+        SignOutPeer peer;
+        TimeRig r;
+        QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
+        r.model.save();
+        denyLate(r, peer, r.timeSavePending, r.timeBearer);
+        QCOMPARE(r.at() + " / " + r.draft(),
+                 "offered | time.loading / frozen | " + kTyped + " | time.unsure");
+        QCOMPARE(r.next(timeReply("G")) + " / " + r.draft(),
+                 kTimeG + " / save | " + kTyped + " | time.unsure");
+        QCOMPARE(r.timeSaves.size(), 1);
+    }
+
+    void TimeP5_corrected() {
+        TimeRig r;
+        QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
+        r.model.save();
+        r.saved(timeRefused(404, "invalid_primitive"));
+        r.next(timeReply("G"));
+        QCOMPARE(r.draft(), "save | " + kTyped + " | time.unsupported");
+        QCOMPARE(r.type("0:00:01.250", "0:00:01.500"), "save | [0:00:01.250][0:00:01.500]");
+        r.model.save();
+        QCOMPARE(r.timeSaves.size(), 2);
+        const auto id = timeSaveId(r.timeSaves[1], "1250 1500 null grace 120000 fresh 0");
+        QVERIFY2(!id.isEmpty() && id != timeSaveId(r.timeSaves[0], kSaveD), "not a new save");
+    }
+
+    void TimeP6_locked() {
+        TimeRig r;
+        QCOMPARE(r.drafted(timeReply("G locked")), kTimeLocked + " / none");
+        r.model.save();
+        QCOMPARE(r.at() + " / " + r.draft(), kTimeLocked + " / none");
+        QCOMPARE(r.timeSaves.size(), 0);
+    }
+
+    // R1762-1: the menu hears of the offer alone, so that a page in the making is left alone.
+    void TimeP7_offer() {
+        TimeRig r;
+        const auto *meta = r.model.metaObject();
+        QSignalSpy offers(&r.model,
+                          meta->property(meta->indexOfProperty("offered")).notifySignal());
+        QVERIFY(offers.isValid());
+        QCOMPARE(r.begin(), kTimeOpen);
+        QCOMPARE(offers.size(), 1);
+        QCOMPARE(r.next(timeReply("G")), kTimeG);
+        r.model.enter();
+        QCOMPARE(r.at(), "offered | time.loading");
+        QCOMPARE(offers.size(), 1);
+        r.model.detach();
+        QCOMPARE(offers.size(), 2);
     }
 };
 
