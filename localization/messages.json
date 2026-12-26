@@ -3540,8 +3540,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Changes when selected"},
-        "de": {"text": "Änderungen bei Auswahl"}
+        "en": {"text": "What this rule changes"},
+        "de": {"text": "Was diese Regel ändert"}
       }
     },
     {

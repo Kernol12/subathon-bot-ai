@@ -2482,7 +2482,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Änderungen bei Auswahl"
+        "text": "Was diese Regel ändert"
       }
     },
     "rules.empty": {

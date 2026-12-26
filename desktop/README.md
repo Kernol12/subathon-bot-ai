@@ -72,8 +72,8 @@ sends the owner to the server file for these settings.
 Rules (#1784) shows the rules in force, when the server advertises `api.setup-rules.v1`: the list in
 the order of the server and, for the selected rule, its state, priority, group, the rules it excludes
 and what it changes. It only shows; when a rule applies is not on the page yet. Names and
-descriptions are plain text. The page shows a whole reply or, if this program does not know a part
-of it, says so and shows none of it. Leaving the page, a refused read and a loss clear it.
+descriptions are plain text. The page shows a whole reply or, if this program does not know a kind
+of change or a unit in it, says so and shows none of it. Leaving the page, a refused read and a loss clear it.
 
 "Sign out" (#1664) at the foot of the menu ends the session on the server too. Only the server's
 confirmation, or its answer that the session is over, leads back to the sign-in and wipes the token,

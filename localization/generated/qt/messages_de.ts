@@ -1768,9 +1768,9 @@
       <translation>Ja</translation>
     </message>
     <message id="rules.actions">
-      <source>Changes when selected</source>
+      <source>What this rule changes</source>
       <extracomment>Heading above what the selected rule adds or takes away.</extracomment>
-      <translation>Änderungen bei Auswahl</translation>
+      <translation>Was diese Regel ändert</translation>
     </message>
     <message id="rules.empty">
       <source>No rules are in use.</source>

@@ -132,7 +132,8 @@ Reading decode(const HttpReply &reply) {
 QVariantMap display(const Change &change, const QLocale &locale) {
     const bool time = change.unit == u"milliseconds";
     QString amount = change.fixed, unit = time ? "rules.ms" : "rules.millionths";
-    if (const auto whole = number(change.fixed)) {
+    // The server may spell zero with a sign.
+    if (const auto whole = number(change.fixed == u"-0" ? "0" : change.fixed)) {
         amount = time ? guided::duration(*whole, locale, true)
                       : (*whole > 0 ? "+" : "") + milestone_json::signedPoints(*whole, locale);
         unit.clear();
