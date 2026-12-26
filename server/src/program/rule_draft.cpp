@@ -101,7 +101,8 @@ bool is_reference(std::string_view shape) {
            shape == ".excluded_rule_refs[]" || shape == ".actions[].action_ref" ||
            shape == ".actions[].delta.target_ref";
 }
-enum class Integer { none, any, natural };
+// A node index names a child in a condition. Node 0 is the root and never a child.
+enum class Integer { none, any, natural, node_index };
 Integer integer(std::string_view shape) {
     if (shape == ".priority")
         return Integer::any;
@@ -110,10 +111,18 @@ Integer integer(std::string_view shape) {
             const auto node = shape.substr(nodes.size());
             if (node == ".integer.value")
                 return Integer::any;
-            if (node == ".count.value" || node == ".not" || node == ".all[]" || node == ".any[]")
+            if (node == ".count.value")
                 return Integer::natural;
+            if (node == ".not" || node == ".all[]" || node == ".any[]")
+                return Integer::node_index;
         }
     return Integer::none;
+}
+bool in_range(Integer type, std::string_view text) {
+    if (type == Integer::any)
+        return number<std::int64_t>(text).has_value();
+    const auto natural = number<std::uint64_t>(text);
+    return natural && (type == Integer::natural || (*natural >= 1 && *natural <= 4095));
 }
 
 // Gives every such value the spelling of the file. Returns the first place, in the order of the
@@ -131,9 +140,7 @@ std::string convert(Value &value, const std::string &path, const std::string &sh
         return std::holds_alternative<Value>(valid) ? "" : path;
     }
     if (const auto type = integer(shape); type != Integer::none) {
-        if (value.kind != Kind::string ||
-            !(type == Integer::any ? number<std::int64_t>(value.text).has_value()
-                                   : number<std::uint64_t>(value.text).has_value()))
+        if (value.kind != Kind::string || !in_range(type, value.text))
             return path;
         value.kind = Kind::number;
         return {};
