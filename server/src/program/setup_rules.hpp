@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1729, #1730: the owner reads the rules in force and tries them with a number of Bits
-// (docs/contracts/http-api-setup-rules-v1.md). An own dispatcher beside the one of the time
-// settings; the composition gives the route numbers.
+// #1729, #1730, #1760: the owner reads the rules in force and tries them with a number of Bits,
+// also after one change that is not saved (docs/contracts/http-api-setup-rules-v1.md). An own
+// dispatcher beside the one of the time settings; the composition gives the route numbers.
 #include "milestone_read.hpp"
 #include "protected_post.hpp"
 
@@ -16,12 +16,13 @@ namespace subathon::server::program::setup_rules {
 inline constexpr std::string_view capability = "api.setup-rules.v1";
 inline constexpr std::string_view target = "/api/v1/setup/rules";
 inline constexpr std::string_view try_target = "/api/v1/setup/rules/try";
+inline constexpr std::string_view draft_target = "/api/v1/setup/rules/draft";
 
 // The reply of §2 for the settings in force, or the 503 of §3 for a body over 65,536 bytes.
 api_negotiation::Reply reply(const ServerFileConfiguration &file);
 
 struct Routes {
-    std::uint32_t read, dry_run;
+    std::uint32_t read, dry_run, draft;
 };
 
 struct Ports {
@@ -44,11 +45,15 @@ class Dispatcher final {
     // Whether `view` is a command of these routes.
     bool handles(api_host::CommandView view) const;
     // Qt owner, one command: one writer unit that writes nothing, whose completion finishes with
-    // the reply. A dry run simulates in that completion, never in the unit.
+    // the reply. A dry run simulates in that completion, never in the unit. For a draft the unit
+    // builds the changed settings, which the command owns from then on.
     void execute(api_host::CommandHandle handle, api_host::CommandView view);
 
   private:
     struct Operation;
+    // Steps 3 to 11 of §6.4 inside the unit, for the current owner only.
+    milestone::Access change(Operation &op, const SqliteWorkSession &session,
+                             const std::string &author, const ServerFileConfiguration &file) const;
     Routes routes_;
     Ports ports_;
 };
