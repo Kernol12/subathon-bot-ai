@@ -16,7 +16,7 @@ No other fields, identifiers, text, hashes, values or timestamps are permitted.
     open connection=C path=first|retry|handoff outcome=requested|opened|failed
     welcome connection=C kind=first|repeat|handoff
     subscribe connection=C credential=available|missing channel=match|other nonce=new|reused topic=not_observable
-    ack connection=C outcome=matched|unmatched|late channel=match|other|missing
+    ack connection=C outcome=matched|unmatched|late channel=match|other|missing[ refusal=W]
     state setup=unknown|missing|validated connection=unknown|connecting|connected|disconnected gap=unknown|none|unrecoverable interval=none|open|closed reason=none|closed|deadline|reconnect_rejected|handoff_lost|restart
     arrival arrival=A connection=C phase=before_ack|after_ack|retired shape=message|other|unreadable topic=M channel=M tip=F payment=F same_tip=R same_payment=R amount=usable|missing|wrong_type|nonpositive|too_large|unknown currency=same|other|missing|wrong_type|bad_form|unknown status=success|other|missing|wrong_type|unknown moderation=allowed|pending|rejected|unknown|missing created=F
     result arrival=A outcome=refused|queued|committed|unknown verdict=recorded|retry|conflict|held|admitted|pending_review|coverage_gap|source_binding_failure|ignored|unknown hold=none|numeric_overflow|repeated_payment_reference|unknown contribution=none|present|unknown time=read|not_read|not_observed start=O ack=O gap=before|inside|after|unknown
@@ -38,6 +38,9 @@ No other fields, identifiers, text, hashes, values or timestamps are permitted.
   subscription and channel to configuration. The fixed topic is absent from the
   effect and the observer never reads the secret frame. A matched response connects
   the session. A response after success or retirement is late, others unmatched.
+  Brackets mean optional. Append one space and refusal=W only for the error that
+  triggered Close on this connection. W is exactly one word of the refusal table in
+  tests/streamelements_004/EXAMPLES.md.
 - H1–H2, R1–R3, R9–R10. State follows the first advance and then only changes,
   after input and effects. Setup is reported installation, not proof of consent.
   Interval and reason describe the latest gap record. A closed interval can still

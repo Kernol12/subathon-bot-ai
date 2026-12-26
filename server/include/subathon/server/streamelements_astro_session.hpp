@@ -9,7 +9,7 @@
 // Durable gap rows belong to #1351 (advisor decision 1348.1 S5); this session keeps in-memory
 // records only. Import and catch-up are cut: streamelements_intake_profile.hpp refuses them.
 // Contract: this header and tests/streamelements_004/EXAMPLES.md (advisor decisions 374.1 to
-// 374.3).
+// 374.3, 375.10 and 1799.1).
 //
 // Documented readings, not observed; #375 verifies. Sources: C = the frozen #369 contract
 // (sha256 cc9eb7ac...), S10 = the public Astro WebSockets page (spec l.796):
@@ -22,9 +22,9 @@
 //     "Server-to-Client Messages", "Error Codes");
 //   error values err_internal_error, err_bad_request, err_unauthorized,
 //     err_deadline_exceeded, rate_limit_exceeded, invalid_message_type (S10 "Error Codes").
-//     Only two have a meaning here: err_deadline_exceeded is the authorization deadline and
-//     rate_limit_exceeded the nonce-less command rate limit, both retryable (C). Every other
-//     value, and any value not listed, means only "refused" (D2);
+//     The authorization deadline and command rate limit retry (C). We also retry
+//     err_internal_error (375.10). Use the fixed refusal table in EXAMPLES.md for every
+//     accepted error;
 //   reconnect {"type":"reconnect","data":{"reconnect_token"}}; the token goes in the query
 //     ?reconnect_token= of a new connection, whose welcome restores the subscription without a
 //     response; a bad token closes the new connection (C; S10 "Reconnection");
@@ -155,6 +155,21 @@ struct GapRecord {
     bool operator==(const GapRecord &) const = default;
 };
 
+// Why StreamElements refused the subscription, by the refusal table in EXAMPLES.md. The session
+// keeps only this value, never the provider's text.
+enum class Refusal {
+    unauthorized,
+    bad_request,
+    message_type,
+    internal,
+    deadline,
+    rate_limit,
+    other
+};
+// The fixed spelling of each Refusal, in its order.
+inline constexpr std::array<std::string_view, 7> refusal_words{
+    "unauthorized", "bad_request", "message_type", "internal", "deadline", "rate_limit", "other"};
+
 struct SetupFacts {
     bool credential_present; // the composer's slot-05 lookup
 };
@@ -166,10 +181,11 @@ struct SetupFacts {
 // - Text frames are read by their top-level "type" (a JSON object of at most 256 KiB):
 //   welcome on the current connection: Subscribe{connection, fresh nonce, room} and the ack
 //   deadline (once per connection); welcome on the handoff connection: it becomes current and
-//   the old one is Closed. response: a matching success acknowledges (connected); an error
-//   err_deadline_exceeded with the matching nonce, or rate_limit_exceeded, Closes and retries;
-//   any other error Closes and goes idle with no retry (Q7, D2); a success with another
-//   canonical room than the bound one Closes and goes idle. reconnect on an acknowledged
+//   the old one is Closed. response: a matching success acknowledges (connected). Only a
+//   pending response counts. Require its nonce except for rate_limit_exceeded. Close and retry
+//   err_deadline_exceeded, rate_limit_exceeded and err_internal_error. Close and stay idle on
+//   every other accepted error. A success with another canonical room than the bound one Closes
+//   and goes idle. reconnect on an acknowledged
 //   connection with a non-empty string token: Open{next, token}, and both connections run
 //   until the new welcome. Control frames are never delivered. Every other frame, readable or
 //   not, is a Deliver on the acknowledged current connection, a retired delivery (counted in
@@ -186,6 +202,8 @@ struct SetupFacts {
 // - The first acknowledgement sets the baseline, and with resumed records a restart gap. Every
 //   acknowledgement closes an open gap.
 // - Stop: Close all, idle, no gap. Inputs for other connections: nothing.
+// - refusal(): the word of an accepted error. Keep the word through backoff or idle until the
+//   next Open, accepted Start or Stop. Ignored inputs leave it unchanged.
 // Close effects come in ascending connection id.
 class Session {
   public:
@@ -206,6 +224,8 @@ class Session {
     [[nodiscard]] std::uint64_t dropped_gaps() const;         // oldest dropped past 256
     // Item gaps that ingest and the retired-delivery rule report, counted per reason.
     [[nodiscard]] std::uint64_t item_gaps(streamelements_astro::Gap) const;
+    // Why the last subscription was refused; absent when it was not.
+    [[nodiscard]] std::optional<Refusal> refusal() const { return std::nullopt; }
     // The journal that ingest reports into for this session.
     [[nodiscard]] streamelements_astro::CoverageJournal &journal();
 

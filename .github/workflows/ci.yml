@@ -480,8 +480,8 @@ jobs:
               raise SystemExit(f"Expected 25 Twitch EventSub cases, got {found['twitch-002']}")
           if found["twitch-005"] != 43:
               raise SystemExit(f"Expected 43 Twitch EventSub session cases, got {found['twitch-005']}")
-          if found["streamelements-004"] != 44:
-              raise SystemExit(f"Expected 44 StreamElements Astro session cases, got {found['streamelements-004']}")
+          if found["streamelements-004"] != 48:
+              raise SystemExit(f"Expected 48 StreamElements Astro session cases, got {found['streamelements-004']}")
           if found["exchange-rate-api"] != 28:
               raise SystemExit(f"Expected 28 ExchangeRate-API cases, got {found['exchange-rate-api']}")
           if found["open-exchange-rates"] != 53:
