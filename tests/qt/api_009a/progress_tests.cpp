@@ -623,7 +623,8 @@ class ProgressTests final : public QObject {
                 std::vector<SqlRows> out;
                 for (const auto *table :
                      {"app_head", "app_effects", "app_claims", "app_operations", "app_results",
-                      "milestone_definition_versions", "milestone_prefix_revisions",
+                      "milestone_definition_versions", "milestone_definition_targets",
+                      "milestone_definition_heads", "milestone_prefix_revisions",
                       "milestone_prefix_heads", "milestone_prefix_members", "milestone_groups"})
                     out.push_back(c.r.inspect(QString("SELECT * FROM subathon_") + table));
                 return out;

@@ -212,8 +212,9 @@ Startup finishes before any queue turn:
    each root's first unit (its own credit) continue; children are admitted but not run (C19). Recovery review lists
    the held chains and their pending work; after clearance they run once, in committed unit order [36].
 3. Only non-terminal chains with runnable work are opened [13]. A chain is terminal when it has an `_ends` kind 0 row, or when every event
-   has its pass unit or a cancellation, no attempt is open, and every group of its source units has an occurrence row (not required with
-   an `_ends` row) [45]. Held chains stay closed [19]. Open first-unit attempts are also selected by receipt, with no roots row [24].
+   has its pass unit or a cancellation, no attempt is open, and every group of its source units has an occurrence row (the groups that §5
+   step 3 leaves out do not count; not required with an `_ends` row) [45]. Held chains stay closed [19]. Open first-unit
+   attempts are also selected by receipt, with no roots row [24].
 
 Selection reads one chain in one read transaction into `ModeledHistory`. An attempt with no unit row and no closure row gives
 `blocked = unresolved`: uncertain, never rolled back [12, 20]. Decode, contiguity or FK failures give `Unavailable`. The operator
