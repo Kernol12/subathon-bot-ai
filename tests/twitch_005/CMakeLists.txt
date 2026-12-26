@@ -9,7 +9,8 @@ foreach(row IN ITEMS e1-start e2-report-before-start e3-welcome-creates e4-all-f
         e12-reconnect-url-prefix e13-revocation e14-token-ended e15-other-generation
         e16-create-unauthorized e17-create-failed e18-create-no-token e19-restart-gap
         e20-utc-unknown e21-stop e22-unknown-type-contact e23-other-connection e24-closed-code
-        e25-start-when-active e26-gap-cap e27-near-miss-type-no-deliver x1-oversized-frame
+        e25-start-when-active e26-gap-cap e27-near-miss-type-no-deliver
+        e28-late-keepalive x1-oversized-frame
         x2-not-strict-object x3-missing-message-type x4-keepalive-out-of-range
         x5-empty-session-id x6-notification-before-welcome x7-second-welcome
         x8-second-reconnect x9-reconnect-before-welcome x10-reconnect-before-enabled
