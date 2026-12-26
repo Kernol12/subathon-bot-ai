@@ -1173,7 +1173,8 @@ VerifiedRateDecision verify_operation(const RateRows &rows, const StoredRateDeci
         stored);
 }
 
-Revision verified_revision(const RateRows &rows, std::string_view ref) {
+// Revisions that share a closure read each manual rate and each observation once.
+Revision verified_revision(const RateRows &rows, std::string_view ref, Closure &closure) {
     auto revision = read_revision(rows, ref);
     // V872C-1/-3: under the witness a revision that no decision introduces, the root included
     // and checked before it returns, is named by no sync occurrence.
@@ -1184,7 +1185,6 @@ Revision verified_revision(const RateRows &rows, std::string_view ref) {
         unnamed();
         return revision;
     }
-    Closure closure(rows);
     auto row = rows.decision(RateRows::key_filter("successor_ref"), RateRows::key(ref));
     if (row) {
         std::visit(
@@ -1208,6 +1208,11 @@ Revision verified_revision(const RateRows &rows, std::string_view ref) {
         closure.occurrences(revision);
     }
     return revision;
+}
+
+Revision verified_revision(const RateRows &rows, std::string_view ref) {
+    Closure closure(rows);
+    return verified_revision(rows, ref, closure);
 }
 
 Revision active_revision(const RateRows &rows) {
@@ -1474,7 +1479,7 @@ NewestPlan plan_newest(const NewestRates &rates) {
     auto expired = expired_overrides(base.overrides, candidate->overrides);
     // The same constraints and manual rates give the same effective rates.
     if (expired.empty() && same_constraints(rates.previous, rates.basis))
-        return {std::move(basis), {accepted, base.snapshot_ref, {}, false}};
+        return {std::move(basis), {accepted, base.snapshot_ref, {}, false, rates.refs.revision}};
 
     const auto &[next, decision] = rates.refs;
     const auto key = rate_sync::encode_key(rates.work);
@@ -1487,7 +1492,7 @@ NewestPlan plan_newest(const NewestRates &rates) {
         rates.installation, intent.operation_key, decision,           base.snapshot_ref, next,
         accepted,           rates.evidence,       std::move(expired), rates.receipt};
     return {std::move(basis),
-            {accepted, next, decision, true},
+            {accepted, next, decision, true, next},
             {blob(next), blob(base.snapshot_ref), blob(core::valuation_snapshot_format_ref),
              snapshot_document(*candidate)},
             {blob(decision), blob(rates.installation), key, blob(base.snapshot_ref), blob(next),
@@ -1576,14 +1581,14 @@ bool newest_stored(const rate_sync::PublisherPorts &ports, const SqliteWorkSessi
         return retained([&] {
             require(answer.changed == answer.decision.has_value());
             const RateRows rows(session);
-            auto base = verified_revision(rows, answer.head).snapshot;
-            // Without a new revision only the plan needs a name for one.
-            rate_sync::NewRefs refs{answer.observation, answer.observation};
+            // One pass over both revisions, so that the proof fits where the publication did.
+            Closure closure(rows);
+            auto base = verified_revision(rows, answer.head, closure).snapshot;
+            const rate_sync::NewRefs refs{answer.candidate, answer.decision.value_or("")};
             if (answer.changed) {
-                refs = {answer.head, *answer.decision};
                 const auto parent = base.data().parent_snapshot_ref;
                 require(parent.has_value());
-                base = verified_revision(rows, *parent).snapshot;
+                base = verified_revision(rows, *parent, closure).snapshot;
             }
             const auto previous = introduced_basis(rows, base.data().snapshot_ref, ports.policy);
             require(previous.has_value());

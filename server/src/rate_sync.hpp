@@ -62,6 +62,9 @@ struct Published { // The fields of `Success` that the step decides.
     Ref observation, head;
     std::optional<Ref> decision;
     bool changed{};
+    // The name that the step planned a new revision with, also if it made none. Only for `verify`,
+    // and never stored: a longer name could exceed a limit that the publication kept.
+    Ref candidate{};
     bool operator==(const Published &) const = default;
 };
 struct Unfit {}; // The proposal is refused and nothing was written: `invalid_proposal`.

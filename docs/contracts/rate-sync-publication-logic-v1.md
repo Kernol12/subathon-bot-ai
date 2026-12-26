@@ -164,7 +164,8 @@ line numbers are those of commit 821180de.
    fresh Work. The ticket closes once. After an unknown commit the owner reads back the exact state.
    For an applied publication, verify the exact linked rows at the saved revision even if the current
    head has moved. Missing or inconsistent proof keeps the outcome unresolved. Proven absence leaves
-   the original request available to settle.
+   the original request available to settle. The proof plans with the candidate name of the
+   settlement, which is kept in memory only. It verifies the saved revision and its base in one pass.
 3. **Key collision** (logic l.127–139, codecs l.153–156). Probe the installation and encoded Work key
    in the writer session. On a manual collision the publisher returns no answer. The settlement rolls
    back with `not_saved`, preserving the manual receipt and open ticket. The same reply settles again
