@@ -1574,23 +1574,25 @@ class DesktopClientTests : public QObject {
 
     void TimeM10_unsure_data() {
         QTest::addColumn<HttpReply>("answer"); // status 0: the connection is lost
-        QTest::newRow("503 unavailable") << unavailable();
-        QTest::newRow("503 outcome_unknown") << unknownOutcome();
-        QTest::newRow("truncated") << reply(200, R"({"revision":"1")");
-        QTest::newRow("revision 2") << timeSaved("2");
-        QTest::newRow("lost") << HttpReply{};
+        QTest::addColumn<QString>("known");    // what is then said about the settings
+        QTest::newRow("503 unavailable") << unavailable() << "time.unavailable";
+        QTest::newRow("503 outcome_unknown") << unknownOutcome() << "time.loading";
+        QTest::newRow("truncated") << reply(200, R"({"revision":"1")") << "time.loading";
+        QTest::newRow("revision 2") << timeSaved("2") << "time.loading";
+        QTest::newRow("lost") << HttpReply{} << "time.unavailable";
     }
     void TimeM10_unsure() {
         QFETCH(HttpReply, answer);
+        QFETCH(QString, known);
         TimeRig r;
         QCOMPARE(r.drafted(), kTimeG + " / save | " + kTyped);
         r.model.save();
         const auto unsure = "frozen | " + kTyped + " | time.unsure";
         if (answer.status) {
-            QCOMPARE(r.saved(answer), "offered | time.loading / " + unsure);
+            QCOMPARE(r.saved(answer), "offered | " + known + " / " + unsure);
         } else {
             const auto offer = std::exchange(r.server.replies, {});
-            QCOMPARE(r.saved(TransportFailure{}), "offered | time.unavailable / " + unsure);
+            QCOMPARE(r.saved(TransportFailure{}), "offered | " + known + " / " + unsure);
             r.server.replies = offer;
             r.reconnect.advance(ms(2000));
             QCOMPARE(r.at() + " / " + r.draft(), "offered | time.loading / " + unsure);
@@ -1601,7 +1603,7 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.timeSaves.size(), 2);
         QVERIFY2(!timeSaveId(r.timeSaves[0], kSaveD).isEmpty(), "not the exact save");
         QVERIFY2(r.timeSaves[1] == r.timeSaves[0], "not the same save again");
-        QCOMPARE(r.saved(unavailable()), "offered | time.loading / " + unsure);
+        QCOMPARE(r.saved(unavailable()), "offered | time.unavailable / " + unsure);
         QCOMPARE(r.after(timeReply("D at 1")),
                  kTimeD + " / compare | " + kTyped + " | time.unsure | time.changed");
         r.model.save();
@@ -1749,7 +1751,7 @@ class DesktopClientTests : public QObject {
         r.model.save();
         QVERIFY(!timeSaveId(r.timeSaves.value(1), members + "9223372036854775807").isEmpty());
         QCOMPARE(r.saved(unavailable()),
-                 "offered | time.loading / frozen | " + both + " | time.unsure");
+                 "offered | time.unavailable / frozen | " + both + " | time.unsure");
     }
 
     void TimeP3_frozen_data() {

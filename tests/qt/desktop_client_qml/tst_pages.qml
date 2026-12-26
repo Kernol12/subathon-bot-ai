@@ -1003,7 +1003,7 @@ TestCase {
             choose(language)
             maximum.forceActiveFocus(Qt.TabFocusReason)
             compare(timeTexts("draft-blank-" + language), besideOf(words, open(words), words.initial, words.maximum, words.unlimited, words.format, words.save, words.discard))
-            compare([initial, maximum, item("timeSave"), item("timeDiscard")].map(orbit.nameOf), [words.initial, words.maximum, words.save, words.discard])
+            compare([initial, maximum, item("timeSave"), item("timeDiscard")].map(field => orbit.nameOf(field)), [words.initial, words.maximum, words.save, words.discard])
         }
         initial.forceActiveFocus(Qt.TabFocusReason)
         keyClick(Qt.Key_A, Qt.ControlModifier)
@@ -1043,6 +1043,7 @@ TestCase {
         mouseClick(item("timeSave"))
         settle()
         verify(orbit.timeSent([savedD]) && orbit.timeLate("G") === 1)
+        go("Timer")
         press("menuTimeSettings")
         compare(timeTexts(), [en.saving, en.draft, en.initial, en.maximum])
         compare([initial.readOnly, maximum.readOnly, orbit.timePending(), orbit.timeSent([savedD])], [true, true, false, true])
@@ -1061,12 +1062,16 @@ TestCase {
                  timer: "Timer settings", source: "Once saved, time settings override the server file.", old: "Set in the server file.",
                  trial: "Try a synthetic cheer with the current rules, initial time and maximum. The trial starts at zero points and changes nothing live. Nothing goes to Twitch or chat.",
                  excludes: "The trial excludes other events, live state including the hard end, permissions, milestones and providers.",
+                 gone: ["The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.",
+                        "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."],
                  deadline: "The hard end has been reached. Before the first Start you can change it in the server file."},
                 {tag: "de", lock: "Sie können die Serverdatei nur vor dem ersten Timerstart ändern. Halten Sie den Server vor dem Bearbeiten an und starten Sie ihn danach neu, um die Änderungen zu laden. Lassen Sie die Datei nach dem ersten Start unverändert.",
                  file: "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern.",
                  timer: "Timer-Einstellungen", source: "Gespeicherte Zeiteinstellungen haben Vorrang vor der Serverdatei.", old: "In der Serverdatei festgelegt.",
                  trial: "Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test startet bei null Punkten und ändert keine Live-Daten. Nichts geht an Twitch oder den Chat.",
                  excludes: "Der Test berücksichtigt keine anderen Ereignisse, keinen Livezustand einschließlich des festen Endes, keine Berechtigungen, Meilensteine oder Anbieter.",
+                 gone: ["Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.",
+                        "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."],
                  deadline: "Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern."}]
     }
     function test_TimeU11_hints(row) {
@@ -1077,6 +1082,7 @@ TestCase {
         compare([said[at(row.timer) + 2], said[at(row.timer) + 3]], [row.source, timeWords[row.tag].initial])
         compare(said[at(row.excludes) - 1], row.trial)
         compare(said.filter(text => text === row.old).length, 2, "the rules and the targets")
+        compare(row.gone.filter(text => said.includes(text)), [], "neither the old general hint nor that of the trial")
         for (const name of ["setupToggle", "runTrial"]) {
             item(name).forceActiveFocus(Qt.TabFocusReason)
             settle()
