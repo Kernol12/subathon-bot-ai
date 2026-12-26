@@ -138,10 +138,10 @@ class Acct012ReaderControlsTests final : public QObject {
 
     void readerUpgradeControl_data() {
         QTest::addColumn<int>("row");
-        QTest::addColumn<bool>("via31");
+        QTest::addColumn<bool>("via34");
         for (bool via : {false, true})
             for (int i = 0; i < int(std::size(routed_rows)); ++i)
-                QTest::newRow((std::string(via ? "v31 " : "v23 ") + routed_rows[i].first + ": " +
+                QTest::newRow((std::string(via ? "v34 " : "v23 ") + routed_rows[i].first + ": " +
                                routed_rows[i].second)
                                   .c_str())
                     << i << via;
@@ -151,16 +151,16 @@ class Acct012ReaderControlsTests final : public QObject {
     // and leaves a read-only entry's file unchanged.
     void readerUpgradeControl() {
         QFETCH(int, row);
-        QFETCH(bool, via31);
+        QFETCH(bool, via34);
         check([&] {
             require(stores_ != nullptr, "The populated stores were built");
             const auto name = routed_rows[row].second;
             const auto entry = std::ranges::find_if(
                 stores_->entries, [&](const ReaderEntry &e) { return e.name == QByteArray(name); });
             require(entry != stores_->entries.end(), "The STORAGE-036 entry exists");
-            const auto file = copy_of(via31 ? *stores_->stores[entry->base].at(st::S23)
+            const auto file = copy_of(via34 ? *stores_->stores[entry->base].at(st::S23)
                                             : *stores_->v26[entry->base]);
-            if (via31)
+            if (via34)
                 setup_sections_v35::upgrade(*file);
             else
                 s3::expect_current(stores_->reports[entry->base], 35, 12);

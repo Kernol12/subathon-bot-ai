@@ -1876,9 +1876,8 @@ class RateRequestTests final : public QObject {
                           .arg(index == 5 ? "ABORT,'x'" : "IGNORE"));
                 const auto reserved = w.image();
                 same(w.settle(0, frame(200, {}, partial)), "rejected not_saved");
-                check(w.last.transaction == Tx::rolled_back &&
-                          w.last.error ==
-                              (index == 5 ? WorkError::sql_failure : WorkError::work_exception),
+                check(w.last.transaction == Tx::rolled_back && !w.last.value &&
+                          w.last.error == WorkError::sql_failure,
                       "The writer's own error");
                 check(w.image() == reserved && w.counts() == "7/3/1", "Still reserved");
                 w.sql("DROP TRIGGER fault");

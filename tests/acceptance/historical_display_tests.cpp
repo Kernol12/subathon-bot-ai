@@ -69,8 +69,9 @@ void resolved(const DisplayRow &row, DisplaySource source, const Exact &rate, co
     ASSERT_TRUE(row.value);
     EXPECT_EQ(*row.rate, rate);
     EXPECT_EQ(*row.value, value);
-    if (source != DisplaySource::manual)
+    if (source != DisplaySource::manual) {
         EXPECT_FALSE(row.rejected_history);
+    }
 }
 
 void identity(const DisplayRow &row, const Exact &value) {
@@ -400,5 +401,140 @@ TEST(HistoricalDisplay, ZSubtotalLimitPreservesAllRowsIncludingLaterIdentity) {
                    {{1, {"EUR", "USD", denominators[i].str()}}}, date, date);
     }
     identity(report.rows.at(20), 1);
+}
+
+// #1583. An offer that no row needs still has to fit every limit of the call.
+DisplayReport convert_beside(const ManualDisplayRate &unused) {
+    return convert("EUR", {{{"1", "EUR"}, d}, {{"2", "EUR"}, d, nullptr, std::nullopt, unused}});
+}
+
+// `call` converts with one identifier of the given spelling, 1 to `most` bytes long.
+void identifier_bounds(std::size_t most, const auto &call) {
+    EXPECT_THROW(call(""), std::invalid_argument);
+    call("X");
+    call(std::string(most, 'X'));
+    EXPECT_THROW(call(std::string(most + 1, 'X')), std::length_error);
+}
+
+TEST(HistoricalDisplay, AAUnusedManualDecimalOverALimitRejectsTheWholeCall) {
+    const std::pair<std::string, std::string> bounds[]{
+        {"1e" + std::string(510, '0'), "1e" + std::string(511, '0')},
+        {std::string(256, '9'), std::string(257, '9')},
+        {"1e256", "1e257"}};
+    for (const auto &[most, over] : bounds) {
+        SCOPED_TRACE(over.size());
+        auto unused = manual;
+        unused.quote.original_decimal = most;
+        const auto report = convert_beside(unused);
+        identity(report.rows.at(0), 1);
+        identity(report.rows.at(1), 2);
+        total(report, 3);
+        unused.quote.original_decimal = over;
+        EXPECT_THROW(convert_beside(unused), std::length_error);
+    }
+}
+
+TEST(HistoricalDisplay, ABInvalidCivilDayRejectsEvenIdentity) {
+    const auto report = convert("EUR", {{{"4", "EUR"}, 2026y / February / 28}});
+    identity(report.rows.at(0), 4);
+    total(report, 4);
+    EXPECT_THROW(convert("EUR", {{{"4", "EUR"}, 2026y / February / 29}}), std::invalid_argument);
+}
+
+TEST(HistoricalDisplay, ACCurrencyIdentifiersHoldOneToSixtyFourBytes) {
+    identifier_bounds(64, [](const std::string &target) { total(convert(target, {}), 0); });
+    for (const auto end : {&RateQuoteInput::from_currency, &RateQuoteInput::to_currency})
+        identifier_bounds(64, [end](const std::string &currency) {
+            auto unused = manual;
+            unused.quote.*end = currency;
+            identity(convert_beside(unused).rows.at(1), 2);
+        });
+}
+
+TEST(HistoricalDisplay, ADManualActorHoldsOneTo256Bytes) {
+    identifier_bounds(256, [](const std::string &actor) {
+        auto unused = manual;
+        unused.actor_ref = actor;
+        identity(convert_beside(unused).rows.at(1), 2);
+    });
+}
+
+TEST(HistoricalDisplay, AEManualRateMustBePositive) {
+    std::vector<DisplayInput> inputs;
+    for (const auto *rate : {"0", "-1", "1"}) {
+        auto needed = manual;
+        needed.quote.original_decimal = rate;
+        inputs.push_back({{"4", "USD"}, d, nullptr, std::nullopt, needed});
+    }
+    const auto report = convert("EUR", inputs);
+    for (std::size_t i = 0; i < 2; ++i) {
+        SCOPED_TRACE(i);
+        unconverted(report.rows.at(i), DisplayGap::malformed_manual);
+        EXPECT_FALSE(report.rows.at(i).rejected_history);
+    }
+    const auto &row = report.rows.at(2);
+    resolved(row, DisplaySource::manual, 1, 4);
+    EXPECT_FALSE(row.rejected_history);
+    const auto &used = std::get<ManualDisplayRate>(row.evidence);
+    quote(used.quote, {"USD", "EUR", "1"});
+    EXPECT_EQ(used.effective_day, d);
+    EXPECT_EQ(used.actor_ref, "operator");
+    EXPECT_EQ(used.recorded_at_utc_ms, 0);
+    total(report, 4, true);
+}
+
+TEST(HistoricalDisplay, AFUnknownAmountDayCannotUseHistory) {
+    const auto h = observation();
+    const auto report =
+        convert("EUR", {{{"4", "USD"}, std::nullopt, nullptr, HistoricalOffer{h, d, d}}});
+    rejected(report.rows.at(0), DisplayGap::unknown_amount_day, d, d);
+    unconverted(report.rows.at(0), DisplayGap::unknown_amount_day);
+    no_total(report);
+}
+
+TEST(HistoricalDisplay, AGUnknownRequestDayCannotBeInferred) {
+    const auto h = observation();
+    const auto report =
+        convert("EUR", {{{"4", "USD"}, d, nullptr, HistoricalOffer{h, std::nullopt, d}}});
+    const auto &history = report.rows.at(0).rejected_history;
+    ASSERT_TRUE(history);
+    EXPECT_EQ(history->reason, DisplayGap::unknown_request_day);
+    EXPECT_FALSE(history->requested_day);
+    EXPECT_EQ(history->returned_day, d);
+    unconverted(report.rows.at(0), DisplayGap::unknown_request_day);
+    no_total(report);
+}
+
+TEST(HistoricalDisplay, AHSnapshotWithoutThePairFallsThroughToHistory) {
+    const auto s = make_effective_rate_snapshot(fixtures::snapshot());
+    const RateQuoteInput cad{"EUR", "CAD", "1.250"};
+    const auto h = observation("history", {cad});
+    const auto report = convert("EUR", {{{"4", "CAD"}, d, &s, HistoricalOffer{h, d, d}}});
+    historical(report.rows.at(0), Exact(4, 5), Exact(16, 5), h.data().context, {{1, cad}});
+    total(report, Exact(16, 5));
+}
+
+TEST(HistoricalDisplay, AISevenDayWindowCrossesMonthAndYear) {
+    const auto asked = 2026y / January / 3;
+    const auto seven = 2025y / December / 27;
+    const auto eight = 2025y / December / 26;
+    const auto h7 = observation("seven", {usd, gbp}, "2025-12-27");
+    const auto h8 = observation("eight", {usd, gbp}, "2025-12-26");
+    const auto report =
+        convert("EUR", {{{"4", "USD"}, asked, nullptr, HistoricalOffer{h7, asked, seven}},
+                        {{"4", "USD"}, asked, nullptr, HistoricalOffer{h8, asked, eight}}});
+    historical(report.rows.at(0), Exact(4, 5), Exact(16, 5), h7.data().context, {{1, usd}}, asked,
+               seven, true);
+    rejected(report.rows.at(1), DisplayGap::too_old, asked, eight);
+    unconverted(report.rows.at(1), DisplayGap::too_old);
+    total(report, Exact(16, 5), true);
+}
+
+TEST(HistoricalDisplay, AJObservationWithoutQuotesHasNoCommonBase) {
+    const auto h = observation("empty", {});
+    const auto report = convert("EUR", {{{"4", "USD"}, d, nullptr, HistoricalOffer{h, d, d}}});
+    rejected(report.rows.at(0), DisplayGap::no_common_base, d, d);
+    unconverted(report.rows.at(0), DisplayGap::no_common_base);
+    no_total(report);
 }
 } // namespace

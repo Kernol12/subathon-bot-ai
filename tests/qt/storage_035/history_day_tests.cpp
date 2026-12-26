@@ -63,6 +63,14 @@ Reply many(int days, int each, int zeros = 0) {
     }
     return r;
 }
+// 256 admitted codes, one of them returned.
+Reply widest() {
+    auto r = many(1, 255);
+    r.quotes.push_back("EUR");
+    r.omitted.assign(r.quotes.begin() + 1, r.quotes.end());
+    r.rates().resize(1);
+    return r;
+}
 
 QByteArray number(quint64 value, int width = 4) {
     QByteArray bytes;
@@ -246,7 +254,34 @@ const Row<QByteArray> damages[]{
     {"observation", [](QByteArray &b) { b.replace("ROB1", "ROB2"); }},
     {"decimal", [](QByteArray &b) { b.replace("1.250", "1.2x0"); }},
     {"truncated", [](QByteArray &b) { b.chop(1); }},
-    {"suffix", [](QByteArray &b) { b += '0'; }}};
+    {"suffix", [](QByteArray &b) { b += '0'; }},
+    // #1608. The bounds are 1-256 admitted, 0-256 omitted and 1-16 groups. Every element is there.
+    {"257-admitted",
+     [](QByteArray &b) {
+         auto r = many(1, 256);
+         r.quotes.push_back("EUR"), r.omitted = {"EUR"}, b = wire(r);
+     }},
+    {"257-omitted",
+     [](QByteArray &b) {
+         auto r = one();
+         r.omitted = many(1, 257).quotes, b = wire(r);
+     }},
+    {"17-groups", [](QByteArray &b) { b = wire(many(17, 1)); }},
+    {"none-admitted",
+     [](QByteArray &b) {
+         auto r = one();
+         r.quotes = {}, b = wire(r);
+     }},
+    {"no-groups",
+     [](QByteArray &b) {
+         auto r = one();
+         r.groups = {}, r.omitted = r.quotes, b = wire(r);
+     }},
+    // 256 omitted codes fit the count, but one of them was returned.
+    {"256-omitted", [](QByteArray &b) {
+         auto r = widest();
+         r.omitted = r.quotes, b = wire(r);
+     }}};
 
 class HistoryDayTests final : public QObject {
     Q_OBJECT
@@ -267,11 +302,15 @@ class HistoryDayTests final : public QObject {
         row([] { same(Db().find(one().key), "missing"); });
     }
     // Cases E, F and I. Every returned day comes back unchanged after a restart.
-    void keeps_data() { rows({"one-day", "two-days", "16-days"}); }
+    void keeps_data() { rows({"one-day", "two-days", "16-days", "one-code", "256-codes"}); }
     void keeps() {
         QFETCH(int, index);
         row([index] {
-            auto reply = index == 0 ? one() : index == 1 ? split() : many(16, 16);
+            auto reply = index == 0   ? one()
+                         : index == 1 ? split()
+                         : index == 2 ? many(16, 16)
+                         : index == 3 ? many(1, 1)
+                                      : widest();
             if (index == 2) // 255 codes besides EUR are the most.
                 reply.quotes.pop_back(), reply.rates().pop_back();
             Db db;
@@ -305,6 +344,9 @@ class HistoryDayTests final : public QObject {
             Db db;
             same(db.store(reply), "staged");
             const auto found = db.found(reply.key);
+            same(say(found, reply.key), wire(reply));
+            require(std::get<HistoryDayBatch>(found).groups.size() == (example == 2 ? 2 : 1),
+                    "The loop below sees every group");
             for (const auto &[day, observation] : std::get<HistoryDayBatch>(found).groups) {
                 const core::DisplayInput input{
                     example ? core::ReceiptMoney{"2", "GBP"} : core::ReceiptMoney{"4", "USD"},
@@ -446,6 +488,57 @@ class HistoryDayTests final : public QObject {
             reply.key.installation = old ? "I" : "J";
             same(db.find(reply.key), "unavailable");
             same(db.store(reply), "unavailable");
+        });
+    }
+    // #1608. The length of the installation, 1-4096 bytes, comes before the bound installation.
+    void installations_data() { rows({"empty", "long", "longest"}); }
+    void installations() {
+        QFETCH(int, index);
+        row([index] {
+            Db db;
+            auto reply = one();
+            reply.key.installation = QByteArray(index == 0 ? 0 : index == 1 ? 4097 : 4096, '\0');
+            const auto bind = [&] {
+                db.sql(QString("UPDATE subathon_account_installation SET installation_ref="
+                               "zeroblob(%1)")
+                           .arg(reply.key.installation.size()));
+            };
+            if (index == 2) {
+                bind();
+                same(db.find(reply.key), "missing");
+                same(db.store(reply), "staged");
+                same(db.find(reply.key), wire(reply));
+                same(db.store(reply), "identical");
+                return;
+            }
+            const auto refused = [&](const char *wanted) {
+                same(db.find(reply.key), wanted);
+                same(db.store(reply), wanted);
+                require(db.rows().empty(), "Nothing was written");
+            };
+            refused(index ? "limit" : "invalid");
+            if (index) { // Also when the store holds the same value.
+                bind();
+                refused("limit");
+            }
+        });
+    }
+    // #1608. A write that changes no row is the writer's own SQL failure and rolls back.
+    void ignored() {
+        row([] {
+            Db db;
+            same(db.store(one("list-0")), "staged");
+            db.sql("CREATE TRIGGER fault BEFORE INSERT ON subathon_history_days BEGIN "
+                   "SELECT RAISE(IGNORE); END");
+            QByteArray staged;
+            const auto done = db.work([&](const auto &s) { staged = Db::stage(s, one()); });
+            same(staged, "");
+            require(!done.value && done.transaction == Tx::rolled_back, "No success is reported");
+            require(done.error == WorkError::sql_failure, "The writer's own error");
+            db.sql("DROP TRIGGER fault");
+            db.reopen();
+            same(db.find(one().key), "missing");
+            same(db.find(one("list-0").key), wire(one("list-0")));
         });
     }
     // Case J beside an earlier success, which every outcome keeps.
