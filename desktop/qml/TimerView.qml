@@ -8,7 +8,11 @@ Column {
     id: panel
     objectName: "timerPanel"
     property var blockerIds: []
+    property var facts: ({}) // of the guided setup, empty without a present read
     required property var model
+    // What the dial shows, from two reads after the first Start. phaseId announces every change of
+    // the timer, and is empty before the Start and without a present read.
+    readonly property int sweep: facts.start === "guided.done" && model?.phaseId ? model.sweepOf(facts.maximumMs) : -1
     required property bool dark
     required property color warn
     property real dialSize: 460
@@ -71,6 +75,7 @@ Column {
             objectName: "timerDial"
             anchors.fill: parent
             dark: panel.dark
+            sweep: panel.sweep
         }
         // Narrow enough for the round face at every size; a long status wraps.
         Column {
@@ -113,6 +118,19 @@ Column {
                 font.weight: Font.DemiBold
                 color: panel.model?.statusId === "timer.status.running" ? palette.link
                      : panel.model?.statusId === "timer.status.paused" ? panel.warn : palette.windowText
+            }
+            // Not in the grace period, when the digits show another time.
+            Line {
+                objectName: "timerMaximum"
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: panel.dialSize * 0.55
+                visible: text.length > 0
+                text: panel.sweep >= 0 && panel.model?.phaseId === "timer.phase.main"
+                      ? qsTrId("timer.maximum").replace("{duration}", panel.facts.maximum.replace(/^(\d+:\d\d):00$/, "$1")) : ""
+                horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: 13
+                color: palette.placeholderText
+                Accessible.name: text
             }
         }
     }

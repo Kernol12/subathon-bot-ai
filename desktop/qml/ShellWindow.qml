@@ -445,6 +445,7 @@ Window {
                         dark: window.dark
                         warn: tones.warn
                         blockerIds: setup.blockers
+                        facts: setup.facts
                         model: window.timerView
                     }
                 }

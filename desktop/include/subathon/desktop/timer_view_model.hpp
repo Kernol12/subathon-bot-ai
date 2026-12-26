@@ -45,6 +45,8 @@ class TimerViewModel final : public QObject {
     QString phaseId() const;
     QStringList reasonIds() const;
     QString countdownText() const;
+    // Main as its share of this maximum, in degrees of the dial's 270; -1 while either is unknown.
+    Q_INVOKABLE int sweepOf(const QString &maximumMs) const;
     QString readErrorId() const;
     QString commandMessageId() const;
     bool busy() const;

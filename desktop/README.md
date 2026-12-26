@@ -50,6 +50,9 @@ Milestones, Connections, Overlay links, Time, Rules and Server; all but Connecti
 the server offers them. Server has the address, the sign-in, the guided setup and the trial. Until the first
 Start a line on Timer leads there. Every session starts on the first page. All pages stay loaded
 and go on reading, except Rules, which reads only while it is open.
+The bright line of the ring (#1666) is the share of the maximum that is left, and a text below names the
+maximum. Without a present read of the timer and of the guided setup, a first Start or a maximum the line
+is whole and the text missing. The grace period has neither, because the main time has run out.
 Beside the dial, Timer repeats the next milestone and the state of the two services
 (#1665) from the same reads as their pages. Without a current read a card says "Unknown"; it is
 missing if the server does not offer the read. The menu shows the dial's time and
