@@ -54,9 +54,13 @@ class Checker final : public QObject {
                                  std::uint64_t revision);
     // Reads or cancels.
     api_negotiation::Reply answer(const twitch::SessionBinding &, const CheckRequest &);
-    // Inside the writer unit of the read `asked`, so without the socket and the alarm: the request
-    // of a match that waits for its storing, once. Else null. The caller must conclude it.
-    std::unique_ptr<CheckRequest> take(const twitch::SessionBinding &, const CheckRequest &asked);
+    // First in the writer unit of the read `asked`, so without the socket and the alarm: the
+    // request of a match that waits for its storing, once, for the session with this digest. Else
+    // null. The caller must conclude it at every end of the unit, and asks began() before it
+    // stores.
+    std::unique_ptr<CheckRequest> take(const AccountSessionDigest &, const CheckRequest &asked);
+    // Whether exactly this session, as the unit resolved it, began the check `asked`.
+    bool began(const twitch::SessionBinding &, const CheckRequest &asked) const;
     // After that unit: the result to show from now on. Without one the check is forgotten.
     void conclude(const CheckRequest &asked, const std::optional<api_negotiation::Reply> &);
     void revoke(const AccountSessionDigest &); // forgets the check of this session

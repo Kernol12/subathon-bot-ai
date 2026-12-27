@@ -137,13 +137,17 @@ api_negotiation::Reply Checker::answer(const twitch::SessionBinding &session,
     return project();
 }
 
-std::unique_ptr<CheckRequest> Checker::take(const twitch::SessionBinding &session,
+std::unique_ptr<CheckRequest> Checker::take(const AccountSessionDigest &digest,
                                             const CheckRequest &asked) {
     if (asked.kind != CheckRequest::Kind::read || !slot_ || slot_->phase != Phase::ended ||
-        slot_->session != session || slot_->id != view(asked.id) ||
+        slot_->session.digest != digest || slot_->id != view(asked.id) ||
         io_.now() >= slot_->began + forget_ms)
         return {};
     return std::move(slot_->request); // only a match that waits has it in this phase
+}
+
+bool Checker::began(const twitch::SessionBinding &session, const CheckRequest &asked) const {
+    return slot_ && slot_->session == session && slot_->id == view(asked.id);
 }
 
 void Checker::conclude(const CheckRequest &asked,

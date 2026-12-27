@@ -293,6 +293,9 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
     (void)command->forward(
         [this, route, check,
          lookup = std::move(request.lookup)](SqliteWorkContext context) -> QVariant {
+            // First, so that every end of this unit uses the token up.
+            if (check && checker)
+                check->held = checker->take(lookup.digest, check->asked);
             auto session = context.begin();
             auto now = clock->bind(context);
             SqliteAccountSessionUnit accounts(session, fresh_scope());
@@ -305,9 +308,6 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                     if (twitch_route(route) || route == token_check_index)
                         result.actor = {actor.installation_ref, lookup.digest, actor.session_ref,
                                         actor.account_ref};
-                    // Every end of this unit uses the token up.
-                    if (check && checker)
-                        check->held = checker->take(result.actor, check->asked);
                     if (access == milestone::Access::permit && route == token_check_index) {
                         result.stale = !actor.fresh;
                         if (!actor.fresh)
@@ -321,7 +321,7 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                         if (check->asked.kind == begin || check->asked.kind == save)
                             result.facts.started =
                                 SqliteApplicationBundleStore(session).read_state().has_value();
-                        if (check->held)
+                        if (check->held && checker->began(result.actor, check->asked))
                             check->entry = streamelements.stage
                                                ? streamelements.stage(
                                                      session, check->held->entry, actor.account_ref,
@@ -333,11 +333,13 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                         return access;
                     return setup_facts(session, lookup, *now, file().timer.timer_ref, result.facts);
                 });
+            // Built first: a failed copy after the COMMIT would hide a stored save.
+            auto value = QVariant::fromValue(result);
             if (check && check->entry == streamelements_setup::Entry::unavailable)
                 session.rollback();
             else
                 session.commit();
-            return QVariant::fromValue(result);
+            return value;
         },
         [this, route, bits, twitch_request = std::move(twitch_request), command,
          check](SqliteWorkResult work) {

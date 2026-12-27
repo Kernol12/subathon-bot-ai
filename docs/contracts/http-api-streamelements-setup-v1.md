@@ -86,8 +86,9 @@ Then the outcome stays open, and the client reads again when the server is avail
 sends the token again by itself with a newly read revision.
 
 While the server is available and the caller is still permitted, repeating a command that was
-staged gives 409, so it never writes a second time or over a newer token. If the command never
-ran, the repeat runs.
+staged gives 409, so it never writes a second time or over a newer token. That includes a save (§6)
+begun again with the old revision. Reading a stored save again instead shows its kept `stored` and
+writes nothing. If the command never ran, the repeat runs.
 
 ## 4. State read
 
@@ -164,11 +165,11 @@ exactly one of these forms with string members. It has no `operation_id`, and no
 The server runs one check at a time, for the session that began it. 409 `conflict` answers a new
 check while one is busy, a save with another revision, and an ID that is unknown, replaced, expired
 or of another session. A new check replaces a finished one. A match that waits for its storing is
-not busy: a new begin replaces it and wipes its token. Cancel discards a save awaiting storage and
-returns `cancelled`. Finished results stay readable. A check is forgotten 60,000 ms after it began,
-and at once when its session signs out, its first reply cannot be handed to the transport or the
-server stops. A later loss of that reply is invisible to the server. After no answer the client
-never sends the token again by itself.
+not busy: a new begin, also a begin by another session, replaces it and wipes its token. Cancel
+discards a save awaiting storage and returns `cancelled`. Finished results stay readable. A check is
+forgotten 60,000 ms after it began, and at once when its session signs out, its first reply cannot
+be handed to the transport or the server stops. A later loss of that reply is invisible to the
+server. After no answer the client never sends the token again by itself.
 
 Every result is 200 with a closed body: `state`, with `check_id` exactly for `pending`. Only
 `accepted` carries `channel_id` and `current_channel_id`. Both `accepted` and `stored` carry
@@ -231,8 +232,9 @@ From the acknowledged commit on, the saved channel is in force without a restart
 work and also if the reply is lost. After a loss the client reads the state (§4), which never says
 whose save was stored.
 
-The server does not touch the connection that receives tips. Whether StreamElements disturbs the
-first connection when a second one opens is unknown. A check promises no continuity.
+Asking StreamElements does not touch the connection that receives tips. A stored save ends it and
+connects again as in §2. Whether StreamElements disturbs the first connection when a second one
+opens is unknown. A check promises no continuity.
 
 Only a matching save keeps its token past verification, until storage or abandonment. The server
 wipes it at every end, and at the latest when the check is forgotten. Not wiped are the copies in the shared WebSocket client and in Qt. Neither token nor ID is
