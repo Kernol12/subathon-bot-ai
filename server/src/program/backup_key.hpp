@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <functional>
 #include <limits>
@@ -64,6 +65,14 @@
 // link count, owner and mode are checked. A crash can leave it behind. No later run touches it.
 namespace subathon::server::program {
 [[nodiscard]] int run_backup_key(int argc);
+
+// The layout of the file above. backup_read.cpp reads it.
+namespace recovery_file {
+inline constexpr std::array<unsigned char, 5> mark{'S', 'B', 'K', 'R', 1};
+inline constexpr std::size_t key_size = 32;
+inline constexpr std::size_t secret_offset = mark.size() + key_size;
+inline constexpr std::size_t file_size = secret_offset + key_size;
+} // namespace recovery_file
 
 // For tests only: makes a chosen call fail and shows when it happens. No product code uses it, and
 // no argument or environment value reaches it.

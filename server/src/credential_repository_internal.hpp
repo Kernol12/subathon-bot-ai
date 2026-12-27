@@ -4,6 +4,7 @@
 #include "credential_internal.hpp"
 
 #include <QByteArray>
+#include <array>
 
 namespace subathon::server::credential_detail {
 // Shared exact-row operations for the connector and FX families.
@@ -26,6 +27,7 @@ struct RepositoryAccess {
     // For the encrypted backup only (#1831): copies the SKP1 file from `offset` on into the
     // caller's locked memory and returns the number of bytes, 0 at its end.
     static constexpr std::size_t file_size = 52;
+    static constexpr std::array<unsigned char, 4> file_magic{'S', 'K', 'P', '1'}; // Its start.
     static std::size_t copy_file(const CredentialKey &, std::size_t offset,
                                  std::span<unsigned char> into) noexcept;
 };
