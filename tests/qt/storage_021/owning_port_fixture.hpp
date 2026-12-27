@@ -622,6 +622,62 @@ const PortCase owning_ports[] = {
     {"reference capture", capture_port, refuse_exact<ReferenceCaptureStorageFailure, ReferenceCaptureStorageReason>},
 };
 
+// RATES-009, SC §6. install_exact links the independently frozen RSV1-02.
+[[maybe_unused]] void check_exact_history(SqliteWriter &writer) {
+    committed_work(writer, [](auto s) {
+        const auto plan = SqliteApplicationPlanStore(s).find("P");
+        require(plan && plan->plan_ref == "P" && plan->revisions.size() == 3 &&
+                    plan->revisions[1].revision == 2,
+                "Complete mixed history includes revision two");
+        const auto &v = plan->revisions[1].captured.valuation;
+        require(v.state == core::PlanValuationState::resolved && !v.historical && v.exact,
+                "Only the exact alternative is present");
+        const auto &d = v.exact->data();
+        const auto *basis = std::get_if<core::SnapshotValuationBasis>(&d.basis);
+        require(d.resolution_ref == "R" && d.original_money == core::ReceiptMoney{"10", "EUR"} &&
+                    d.comparison_currency == "USD" && d.effective_numerator == "6" &&
+                    d.effective_denominator == "5" && basis,
+                "Exact EUR to USD valuation and resolution");
+        const auto &snapshot = basis->snapshot.data();
+        require(snapshot.snapshot_ref == std::string("S\0\xff", 3) &&
+                    snapshot.parent_snapshot_ref == "P" && snapshot.constructed_at_utc_ms == -1 &&
+                    snapshot.sources.size() == 1 && snapshot.overrides.size() == 1 &&
+                    snapshot.constraints.size() == 2 && snapshot.components.size() == 1,
+                "Hydrated RSV1-02 snapshot");
+        const auto &source = snapshot.sources.front().data();
+        const auto &c = source.context;
+        require(c.observation_ref == "o" && c.provider_ref == std::string("p\0\x80", 3) &&
+                    c.configuration_ref == "c" && c.request_ref == "r" &&
+                    c.source_evidence_ref == "e" && c.provider_snapshot_ref == "v" &&
+                    c.fetched_at_utc_ms == 0 &&
+                    c.source_rate_time.original_text == std::string("t\0", 2) &&
+                    !c.source_rate_time.utc_ms && c.publication_time.original_text == "" &&
+                    c.publication_time.utc_ms == -2,
+                "Independent time evidence and provenance");
+        const auto &q = source.quotes;
+        require(q.size() == 2 && q[0].from_currency == "EUR" && q[0].to_currency == "USD" &&
+                    q[0].rate.original() == "9.99" && q[0].rate.value() == core::Exact(999) / 100 &&
+                    q[1].from_currency == "EUR" && q[1].to_currency == "GBP" &&
+                    q[1].rate.original() == "9.0e-1" && q[1].rate.value() == core::Exact(9) / 10,
+                "Fetched quotes retain their order and spellings");
+        const auto &m = snapshot.overrides.front();
+        require(m.override_ref == "m" && m.kind == core::RateOverrideKind::pinned &&
+                    m.from_currency == "EUR" && m.to_currency == "USD" &&
+                    m.rate.original() == "1.2000" && m.rate.value() == core::Exact(6) / 5 &&
+                    m.decision_ref == "d" && m.actor_ref == "a" &&
+                    m.reason == std::string("R\0\xff", 3) && m.recorded_at_utc_ms == -3,
+                "Pinned rate and its audit fields");
+        const auto &f = std::get<core::FetchedRateConstraint>(snapshot.constraints[0]);
+        const auto &a = std::get<core::ManualRateConstraint>(snapshot.constraints[1]);
+        const auto &w = snapshot.components.front().members;
+        require(f.observation_ref == "o" && f.quote_ordinal == 2 && a.override_ref == "m" &&
+                    w.size() == 3 && w[0].currency == "EUR" && w[0].weight == 1 &&
+                    w[1].currency == "GBP" && w[1].weight == core::Exact(9) / 10 &&
+                    w[2].currency == "USD" && w[2].weight == core::Exact(6) / 5,
+                "Ordered constraints and exact component weights");
+    });
+}
+
 // V872T-1: the full find of plan P (three legacy revisions) at an exact result-byte budget,
 // so the {23, 24, 25} gate at sqlite_application_plans.cpp:446 is observable (25: the RULES-007
 // head, K19). With the gate each
