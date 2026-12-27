@@ -3,9 +3,10 @@
 [#1849](https://github.com/Kernol12/subathon-bot-ai/issues/1849), the scene reads of
 [#1521](https://github.com/Kernol12/subathon-bot-ai/issues/1521) and the scene grants of
 [#1517](https://github.com/Kernol12/subathon-bot-ai/issues/1517). Specification v0.45 §§2, 8, 11
-and 13, VIEW-04, decisions 1395.7, 1395.8 and 1395.11. Identity `subathon.http-api.overlay-scenes.v1`
-in the [api.v1 package](../../schemas/http/api-v1/manifest.json). [Scenes](http-api-scenes-v1.md)
-defines how a scene is saved and published.
+and 13, VIEW-04, decisions 1395.7, 1395.8, 1395.11 and 1395.12. Identity
+`subathon.http-api.overlay-scenes.v1` in the
+[api.v1 package](../../schemas/http/api-v1/manifest.json). [Scenes](http-api-scenes-v1.md) defines
+how a scene is saved and published.
 
 ## 1. Routes
 
@@ -36,14 +37,28 @@ and stores stay unchanged. The capability `api.scene-links.v1` is its own. It is
 with the verified edge, when enabled and when the page `/overlay/scene` is built into the same
 release. Otherwise the owner would get a link that shows nothing.
 
-- GET reads the link state of one known scene. Commands and replies have `scene_ref` in place of
+- GET reads the link state of one scene. Commands and replies have `scene_ref` in place of
   `overlay`, and the state has one entry in `overlays`. The header field and `scene_ref` carry the
   1 to 256 bytes of the SceneId as lowercase hex, two digits per byte. Both POSTs take the same
   closed [SceneLinkCommand](../../schemas/http/api-v1/examples/scene-link-command.json).
 - Only the current owner acts. Policy, session, owner and expected generation are checked for a
   change in one writer unit. Each change advances the generation and the audit once. A redundant
   revoke writes nothing. Replacement and revocation take effect at commit. After a conflict, a 503
-  or a lost reply the client reads the state and never repeats a command by itself.
+  or a lost reply the client reads the state and never repeats a command by itself. After a 409 it
+  reads the links and the [heads](http-api-scenes-v1.md) before it offers the action again.
+- A scene is **saved** when it has at least one committed draft or publication. For a scene that was
+  never saved:
+  - GET gives the same 200 as for a saved scene whose link was never made, with `state` `none`,
+    `generation` "0" and `changed_utc_ms` null. It does not say whether the scene exists. GET
+    `/api/v1/scenes/heads` shows the live entry and the draft that the client names.
+  - Issue with "0" gives 409 `conflict` without detail and writes no link, generation or audit row.
+    This check stands directly after the one of the generation (overlay links §3, step 4). Publishing
+    gives the same answer for a missing target. A 409 to a repeated issue therefore does not show
+    that the first one was committed.
+  - Revoke with "0" gives `unchanged`, as for any link that was never made. Another generation gives
+    409.
+- A scene that is saved but not yet published may get a link. Until the first publication its page
+  gets 503 and shows nothing (§6).
 - Only the acknowledged issue success returns the link, once. It is the verified origin plus
   `/overlay/scene#credential=<token>`. Links have no expiry. A configurable expiry remains in #1517
   and will use the same 403.
@@ -252,3 +267,4 @@ bytes. The scene uses no projection, so the last three members are null.
 | OS04 | End. Receive age 9,950 of 10,000 ms at local 2,000. No next answer | Stop at 2,000 + (10,000 − 9,950) = 2,050 ms. Even a later report of 9,990 for that id cannot restart it |
 | OS05 | Replacement. File length 80,000, part 1 admitted under generation 7. The replacement commits before handoff | The generation becomes 7 + 1 = 8. The last check returns 403 and withholds all 80,000 − 65,536 = 14,464 requested bytes. Hide and silence at once |
 | OS06 | A visible, B of OS03 loading since 0 ms with parts 0 and 1 received. C, 65,536 bytes, is published before the request for part 2 at 900 ms | Part 2 gets 503 and A stays. The state at 1,000 ms shows C. The page discards the 131,072 bytes of B, loads the one part of C and replaces A directly, at the latest at 0 + 30,000 ms |
+| OS07 | Scene `99…99` (16 bytes) was never saved. GET with it, then issue and revoke, each with `expected_revision` "0" | GET 200 with the one entry `none`, "0", null. Issue 409 `{"code":"conflict","correlation_id":null}`. Revoke 200 with `generation` "0" and `unchanged`. No link or audit row is written, so a second GET gives the same body |
