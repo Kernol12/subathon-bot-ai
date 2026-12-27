@@ -4328,6 +4328,20 @@
         "text": "The address did not match an attempt in this session."
       }
     },
+    "twitch.before_start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends."
+      }
+    },
+    "twitch.before_start_again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "If you start now, the timer runs, but no subs, bits or tips count until the Twitch channel is linked again."
+      }
+    },
     "twitch.bot": {
       "parameters": {},
       "plural": null,

@@ -9,6 +9,7 @@ Column {
     objectName: "timerPanel"
     property var blockerIds: []
     property var facts: ({}) // of the guided setup, empty without a present read
+    property string twitchHint: "" // what a Start now means for Twitch
     required property var model
     // What the dial shows, from two reads after the first Start. phaseId announces every change of
     // the timer, and is empty before the Start and without a present read.
@@ -149,6 +150,12 @@ Column {
                 text: qsTrId(modelData)
             }
         }
+    }
+    Line {
+        objectName: "timerTwitchHint"
+        visible: text.length > 0
+        text: panel.twitchHint
+        Accessible.name: text
     }
     Row {
         spacing: 6

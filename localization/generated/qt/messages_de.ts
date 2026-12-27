@@ -3083,6 +3083,16 @@
       <extracomment>Twitch link card, attempt.</extracomment>
       <translation>Die Adresse passte zu keinem Versuch dieser Sitzung.</translation>
     </message>
+    <message id="twitch.before_start">
+      <source>Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends.</source>
+      <extracomment>Before the first Start, no Twitch channel is linked.</extracomment>
+      <translation>Verknüpfen Sie Twitch vor dem Start. Sonst kann der Subathon bis zum Ende ohne Twitch laufen.</translation>
+    </message>
+    <message id="twitch.before_start_again">
+      <source>If you start now, the timer runs, but no subs, bits or tips count until the Twitch channel is linked again.</source>
+      <extracomment>Before the first Start, the Twitch link needs a new sign-in.</extracomment>
+      <translation>Nach dem Start läuft der Timer, aber Subs, Bits und Tips zählen erst, wenn der Twitch-Kanal wieder verknüpft ist.</translation>
+    </message>
     <message id="twitch.bot">
       <source>The bot and channel need different accounts.</source>
       <extracomment>Twitch link card, bot.</extracomment>

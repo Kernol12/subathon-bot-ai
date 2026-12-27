@@ -162,6 +162,10 @@ go with the facts, the connection and the session. Copy beside the return addres
 address, and not while an own command runs. Not wiped are the copies named for the token above and
 Qt's own JSON storage.
 
+Until the event has started, the pages Timer and Connections say what a Start with a missing link,
+or with one that needs a new sign-in, means (#1844). Without current facts they say nothing, and
+Start is never locked by it.
+
 Linking the channel (#1702): the same card starts an attempt, opens or copies Twitch's address of
 it, and takes the address that the browser shows after the approval. Each command is sent once and
 only on a press, and needs no recent sign-in. Another account replaces the linked one only after
