@@ -5191,7 +5191,7 @@ class DesktopClientTests : public QObject {
     void RulesO13_noSelection() {
         LanguageModel language("en_US", std::nullopt);
         DraftRig r;
-        const auto alpha = listOf(rulesReply("limit_reached"))[0];
+        const QJsonValue alpha = listOf(rulesReply("limit_reached"))[0];
         const auto rules = rulesOf("89", {alpha, ruleLike("62", "Beta")});
         QCOMPARE(first(r, rules, "rules.remove", 1), "");
         const auto answer = unversioned(acceptedBody(triedBody("limit_reached")));
