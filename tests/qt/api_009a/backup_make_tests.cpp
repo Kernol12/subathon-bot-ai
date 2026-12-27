@@ -739,8 +739,8 @@ class BackupMakeTests final : public QObject {
                 else
                     flip(path, QFileInfo(path).size() / 2);
                 s.answered(s.ask("manual", 1), 1,
-                           "The backup of this request is missing or was changed. Nothing was "
-                           "changed now.\n");
+                           "The backup of this request is missing or was changed later. This "
+                           "command changed nothing. Use a new ID.\n");
             });
     }
     void R04_stopped_before_the_result() {
@@ -814,7 +814,7 @@ class BackupMakeTests final : public QObject {
         });
     }
     void R08_unproven_copies_neither_count_nor_go() {
-        for (const int change : {0, 1, 2})
+        for (const int change : {0, 1, 2, 3, 4}) // The last two on the third copy.
             requested([change](Requests &s) {
                 QStringList paths;
                 for (const int n : {1, 2, 3})
@@ -825,12 +825,16 @@ class BackupMakeTests final : public QObject {
                 else if (change == 1)
                     require(QFile::rename(paths[0], other) && QFile::link(other, paths[0]),
                             "A link in place of the archive");
+                else if (change == 3)
+                    flip(paths[2], QFileInfo(paths[2]).size() / 2);
+                else if (change == 4)
+                    require(QFile::remove(paths[2]), "The third archive is deleted");
                 else
                     require(::link(QFile::encodeName(paths[0]).constData(),
                                    QFile::encodeName(other).constData()) == 0,
                             "A second name of the archive");
                 (void)s.made(s.ask("automatic", 4, {"--keep", "2"}), 4, 4, "automatic", "2", 0,
-                             paths[1]);
+                             change < 3 ? paths[1] : paths[0]);
             });
     }
     void R09_number_and_store_decide() {
@@ -896,7 +900,8 @@ class BackupMakeTests final : public QObject {
                 {"--kind", "automatic", "--request", good, "--keep", "0"},
                 {"--kind", "automatic", "--request", good, "--keep", "366"},
                 {"--kind", "manual", "--request", good, "--keep", "14"},
-                {"--kind", "manual"}};
+                {"--kind", "manual"},
+                {"--kind", "weekly", "--request", good}};
             for (const auto &more : malformed) {
                 s.refused(s.make(more),
                           "Run subathon-server make-backup --configuration FILE --database DB "
