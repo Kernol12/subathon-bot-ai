@@ -698,6 +698,11 @@ struct Joining {
         p.relaunch();
     }
     void connects() { require(p.welcome() && p.ack() && p.opens == 2, "both connect once"); }
+    // The plan of the tip, as in T13. The credit stores further plans.
+    SqlRows plan() {
+        return p.c.r.inspect("SELECT * FROM subathon_plan_revisions WHERE plan_ref="
+                             "CAST('rule-intake:1/plan' AS BLOB)");
+    }
     // The one tip of 4.20 EUR, credited once with its captured identity and one plan.
     void credited() {
         earned(p.c);
@@ -710,8 +715,9 @@ struct Joining {
                             core::ReceiptLinkReference{"streamelements.transaction", "paid-one"},
                     "the captured identity");
         });
-        for (const auto *table : {"receipts", "contributions", "plan_revisions"})
-            require(p.c.r.count(QString("subathon_") + table) == 1, "one of each");
+        require(p.c.r.count("subathon_receipts") == 1 &&
+                    p.c.r.count("subathon_contributions") == 1 && plan().size() == 1,
+                "one of each");
     }
     // The committed steps of T13, with a tip that the join must not overtake.
     void interrupted(int steps) {
@@ -1755,13 +1761,16 @@ class IntakeTests final : public QObject {
             j.credited();
             const QString capture = "SELECT * FROM subathon_intake_entries";
             const auto first = j.p.c.r.inspect(capture);
+            const QString plans =
+                "SELECT * FROM subathon_plan_revisions ORDER BY plan_ref,revision";
+            const auto planned = j.p.c.r.inspect(plans);
             j.p.detach();
             j.commits();
             j.relaunch();
             j.connects();
             QVERIFY(j.p.final(paid(), 1, Verdict::retry));
             j.credited();
-            QVERIFY(j.p.c.r.inspect(capture) == first);
+            QVERIFY(j.p.c.r.inspect(capture) == first && j.p.c.r.inspect(plans) == planned);
         });
     }
     void J09_busy_after_the_receipt() {
@@ -1774,14 +1783,13 @@ class IntakeTests final : public QObject {
         row([] {
             Joining j;
             j.interrupted(2);
-            const QString plans = "SELECT * FROM subathon_plan_revisions";
-            const auto plan = j.p.c.r.inspect(plans);
+            const auto plan = j.plan();
             j.commits();
             std::atomic<int> early{};
             j.p.opening = [&] { early += phase(j.p.c) != 4; };
             j.relaunch();
             j.connects();
-            QVERIFY(!early && j.p.c.r.inspect(plans) == plan);
+            QVERIFY(!early && j.plan() == plan);
             j.credited();
         });
     }
