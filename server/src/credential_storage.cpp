@@ -19,7 +19,7 @@ namespace {
 using namespace credential_detail;
 
 constexpr std::size_t max_path_size = 4095;
-constexpr std::array<unsigned char, 4> key_magic{'S', 'K', 'P', '1'};
+constexpr auto key_magic = RepositoryAccess::file_magic;
 constexpr std::size_t key_size = key_magic.size() + KeyIdView::extent + KeyView::extent;
 static_assert(key_size == RepositoryAccess::file_size);
 

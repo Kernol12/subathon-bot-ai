@@ -831,9 +831,11 @@ class ProgramTests final : public QObject {
 } // namespace
 
 // This suite's rows, then those of #1609 (backup_key_tests.cpp), #1646
-// (backup_public_key_tests.cpp) and #1831 (backup_make_tests.cpp). All parts run.
+// (backup_public_key_tests.cpp), #1850 (backup_check_tests.cpp) and #1831 (backup_make_tests.cpp).
+// All parts run. #1831 changes TMPDIR and is therefore the last one.
 int run_backup_key_tests(int argc, char **argv);
 int run_backup_public_key_tests(int argc, char **argv);
+int run_backup_check_tests(int argc, char **argv);
 int run_backup_make_tests(int argc, char **argv);
 
 int main(int argc, char **argv) {
@@ -842,6 +844,7 @@ int main(int argc, char **argv) {
     int failed = QTest::qExec(&suite, argc, argv);
     failed += run_backup_key_tests(argc, argv);
     failed += run_backup_public_key_tests(argc, argv);
+    failed += run_backup_check_tests(argc, argv);
     return failed + run_backup_make_tests(argc, argv);
 }
 #include "startup_tests.moc"

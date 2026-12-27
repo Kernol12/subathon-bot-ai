@@ -889,7 +889,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
         subathon_sqlite_account_sessions subathon_reference_intake)
     target_sources(subathon_server_program PRIVATE src/program/startup.cpp src/overlay_grants.cpp
         src/program/setup_sections.cpp
-        src/program/backup_key.cpp src/program/backup_make.cpp src/program/backup_public_key.cpp)
+        src/program/backup_key.cpp src/program/backup_make.cpp src/program/backup_public_key.cpp
+        src/program/backup_check.cpp src/program/backup_read.cpp)
     target_link_libraries(subathon_server_program PRIVATE Sodium::Sodium subathon_sqlite_snapshot
         subathon_credential_storage subathon_backup_envelope)
     subathon_target_options(subathon_server_program)

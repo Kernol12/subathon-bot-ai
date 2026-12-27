@@ -16,6 +16,7 @@
 
 namespace subathon::server::program {
 namespace {
+using namespace recovery_file;
 using credential_detail::GuardedBytes;
 using testing::BackupKeyFault;
 using testing::BackupKeySetup;
@@ -23,10 +24,6 @@ using Step = testing::BackupKeyStep;
 using View = std::span<const unsigned char>;
 
 constexpr auto key_name = "backup-recovery.key";
-constexpr std::array<unsigned char, 5> mark{'S', 'B', 'K', 'R', 1};
-constexpr std::size_t key_size = 32;
-constexpr std::size_t secret_offset = mark.size() + key_size;
-constexpr std::size_t file_size = secret_offset + key_size;
 constexpr std::size_t check_size = 4;
 static_assert(crypto_box_PUBLICKEYBYTES == key_size && crypto_box_SECRETKEYBYTES == key_size &&
               file_size == 69);
