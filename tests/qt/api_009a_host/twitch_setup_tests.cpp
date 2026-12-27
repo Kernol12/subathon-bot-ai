@@ -3114,7 +3114,8 @@ class TwitchSetup final : public QObject {
                 over.ends_with(R"({"code":"resource_limit","correlation_id":null})"));
         QVERIFY(checking.sent.empty());
         QCOMPARE(r.begin(std::string(2048, 'j')), "pending");
-        QVERIFY(r.checkPost({{"token", QString(4096, 'j')}}) == header_limit);
+        QVERIFY(r.checkPost({{"token", QString(4000, 'j')}}) == header_limit);
+        QVERIFY(r.checkPost({{"token", QString(4096, 'j')}}).starts_with("HTTP/1.1 413 "));
         QCOMPARE(checking.sent.size(), 1U);
     }
     // The server stops while the connection opens. Its drain ends the consoles first.
