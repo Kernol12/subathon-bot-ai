@@ -2042,7 +2042,7 @@ TestCase {
     // The form of the saved rules with the switch in it, and the form of a rule switched "on" or "off".
     function switchOf(language, to, amounts = amountWords[language].edit) {
         const words = trialWords[language]
-        return [...words.intro.slice(0, 3), switchWords[language][to], amounts, "Bits", words.run]
+        return [...words.intro.slice(0, 3), switchWords[language][to], amounts, ...orderWords[language].tools, "Bits", words.run]
     }
     function draftOf(language, title, to, ...said) {
         const words = switchWords[language]
@@ -2458,5 +2458,134 @@ TestCase {
         }
         press("rulesDiscard")
         compare([trialTexts(), rulesTexts(), orbit.ruleSaves()], [switchOf("en", "off"), pairOf(ruleWords.en, 1), ["1. Alpha on from 0"]])
+    }
+
+    // #1838: one rule inserted, copied, renamed, removed or moved. Rows OV1-OV3 are the brief's table.
+    readonly property var orderWords: ({
+        en: {tools: ["Insert rule", "Duplicate", "Name and description", "Remove rule", "Move up", "Move down"], fields: ["Name", "Description"], missing: "Enter a name.",
+             hint: "Off. Matches every cheer. No actions yet.", action: ", Action 2", ms: ["100", "1", "+0:00:00.017", "1:00:00.017", "0", "No", "1. Beta", "Selected", "Time: Requested +0:00:00.017, Applied +0:00:00.017, Time limited by the cap: No"],
+             minute: ["100", "1", "+0:01:00", "1:01:00", "0", "No", "1. 猫", "Selected", "Time: Requested +0:01:00, Applied +0:01:00, Time limited by the cap: No"], ties: ["Group won by: 1. Beta", "Equal priority", "1. Beta\n2. Alpha"]},
+        de: {tools: ["Regel einfügen", "Duplizieren", "Name und Beschreibung", "Regel entfernen", "Nach oben", "Nach unten"], fields: ["Name", "Beschreibung"], missing: "Geben Sie einen Namen ein.",
+             hint: "Aus. Gilt für jeden Cheer. Noch keine Aktionen.", action: ", Aktion 2", ms: ["100", "1", "+0:00:00,017", "1:00:00,017", "0", "Nein", "1. Beta", "Ausgewählt", "Zeit: Angefordert +0:00:00,017, Angewendet +0:00:00,017, Zeit durch Höchstzeit begrenzt: Nein"],
+             minute: ["100", "1", "+0:01:00", "1:01:00", "0", "Nein", "1. 猫", "Ausgewählt", "Zeit: Angefordert +0:01:00, Angewendet +0:01:00, Zeit durch Höchstzeit begrenzt: Nein"], ties: ["Gewinner der Gruppe: 1. Beta", "Gleiche Priorität", "1. Beta\n2. Alpha"]}})
+    readonly property var orderTools: ["rulesInsert", "rulesDuplicate", "rulesTexts", "rulesRemove", "rulesUp", "rulesDown"]
+    readonly property string ownText: " <b>&</b>\ne\u0301 "
+    // The draft that `tool` begins: what is changed of which rule, then the name and the description if they can be edited.
+    function orderOf(language, tool, title, to, values, ...said) {
+        const words = orderWords[language], [heading, name, state, ...below] = draftOf(language, title, to, ...said)
+        const fields = values ? [].concat(...words.fields.map((label, i) => [label].concat(values[i] || []))) : []
+        return [heading, words.tools[orderTools.indexOf(tool)], name, state].concat(tool === "rulesInsert" ? words.hint : [], below[0], fields, below.slice(1))
+    }
+    function saidOf(language, said) { return outcomeOf(trialWords[language], said).slice(5) }
+    // Tries the draft and gives the answer.
+    function tryOrder(answer) {
+        press("rulesRun")
+        verify(orbit.draftAnswer(answer), "one draft is out")
+        settle()
+    }
+
+    function test_RulesOV1_texts_data() { return [{tag: "en-light"}, {tag: "de-dark"}] }
+    function test_RulesOV1_texts(row) {
+        const language = row.tag.slice(0, 2), dark = row.tag.endsWith("dark"), other = dark ? "en" : "de", words = orderWords[language], about = "One minute per qualifying event"
+        begin("G", "G", {language, darkTheme: dark})
+        compare(trialTexts(), switchOf(language, "off"))
+        compare(orderTools.map(name => orbit.nameOf(shown(name))), words.tools)
+        compare(orderTools.map(name => item(name).enabled), [true, true, true, true, false, false])
+        dark ? click("rulesTexts") : press("rulesTexts")
+        const name = shown("rulesName"), description = shown("rulesDescription")
+        verify(name.activeFocus && orbit.inView(name))
+        compare(trialTexts("order-texts-" + row.tag), orderOf(language, "rulesTexts", "1. Subscription or cheer", "on", ["Subscription or cheer", about]))
+        compare([name, description].map(field => orbit.nameOf(field)).concat([name, description].map(field => orbit.roleOf(field))), [...words.fields, Accessible.EditableText, Accessible.EditableText])
+        type("rulesName", "")
+        type("rulesBits", "100")
+        press("rulesRun")
+        compare([name.activeFocus, orbit.describe(name), orbit.drafts()], [true, words.missing, []])
+        verify(texts(item("rulesTrial")).includes(words.missing) && orbit.inView(name))
+        type("rulesName", "猫")
+        keyClick(Qt.Key_Return)
+        compare([name.text, description.activeFocus, description.text], ["猫", true, about])
+        keyClick(Qt.Key_Backtab)
+        verify(name.activeFocus)
+        keyClick(Qt.Key_Enter)
+        verify(description.activeFocus && name.text === "猫")
+        type("rulesDescription", "a")
+        keyClick(Qt.Key_Return)
+        compare(description.text, "a\n")
+        type("rulesDescription", ownText)
+        for (const next of ["rulesDiscard", "rulesBits", "rulesRun"]) {
+            keyClick(Qt.Key_Tab)
+            verify(item(next).activeFocus, next)
+        }
+        tryOrder("Texts 8a")
+        const formOf = (said, value) => orderOf(said, "rulesTexts", "1. 猫", "on", ["猫", value], saidOf(said, orderWords[said].minute), saveWords[said].save)
+        for (const said of [other, language]) {
+            choose(said, dark)
+            compare([trialTexts("order-tried-" + row.tag + "-" + said), name.text, description.text], [formOf(said, ownText), "猫", ownText])
+            compare(orbit.survey(win.contentItem).problems, "")
+        }
+        type("rulesDescription", "")
+        compare([hidden("rulesSave"), trialTexts()], [true, orderOf(language, "rulesTexts", "1. 猫", "on", ["猫", ""])])
+        tryOrder("Texts 8b")
+        compare(trialTexts(), formOf(language, ""))
+        orbit.rules("hold")
+        press("rulesSave")
+        compare([orbit.drafts(), orbit.ruleSaves()], [Array(2).fill("100 1. 猫 on"), ["1. 猫 on from 0"]])
+        verify(orbit.ruleSaveAnswer("saved 8b"))
+        answerRules("Cat")
+        compare(trialTexts(), [...switchOf(language, "off"), saveWords[language].saved])
+        compare([rulesTexts()[0], rulesTexts().includes(about), hidden("rulesName")], ["1. 猫", false, true])
+    }
+
+    function test_RulesOV2_list() {
+        begin("T", "G")
+        const saved = rulesTexts()
+        press("rulesRemove")
+        verify(item("rulesBits").activeFocus)
+        type("rulesBits", "100")
+        const tryBoth = (picture, answer, expected) => {
+            tryOrder(answer)
+            for (const language of ["de", "en"]) {
+                choose(language)
+                const words = orderWords[language]
+                compare(trialTexts("order-" + picture + "-" + language), expected(language, saidOf(language, words.ms), words))
+                compare(orbit.survey(win.contentItem).problems, "")
+            }
+            compare(rulesTexts(), saved, "the saved rules")
+        }
+        tryBoth("remove", "Alone 8c", (language, said) => orderOf(language, "rulesRemove", "1. Alpha", "on", null, said, saveWords[language].save))
+        press("rulesDiscard")
+        verify(item("rulesRemove").activeFocus)
+        compare(trialTexts(), switchOf("en", "off"))
+        verify(!item("rulesUp").enabled)
+        press("rulesDown")
+        tryBoth("move", "Beta first 86", (language, said, words) => orderOf(language, "rulesDown", "1. Alpha → 2", "on", null, said, "2. Alpha", words.ties, saveWords[language].save))
+        compare([orbit.drafts().length, orbit.ruleSaves()], [2, []])
+    }
+
+    function test_RulesOV3_added() {
+        enterRules("E0")
+        orbit.time("G")
+        settle()
+        verify(shown("rulesInsert").enabled && hidden("rulesSwitch", "rulesAmounts", ...orderTools.slice(1)))
+        press("rulesInsert")
+        verify(item("rulesName").activeFocus)
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare(trialTexts("order-insert-" + language), orderOf(language, "rulesInsert", "1. ", "off", ["", ""]))
+        }
+        press("rulesDiscard")
+        verify(item("rulesInsert").activeFocus && hidden("rulesName"))
+        cleanup()
+        begin("Pair", "G")
+        press("rulesDuplicate")
+        type("rulesBits", "100")
+        tryOrder("author_use rules.definitions[1].actions[1].delta")
+        for (const language of ["de", "en"]) {
+            choose(language)
+            const words = saveWords[language]
+            compare(trialTexts("order-copy-" + language), orderOf(language, "rulesDuplicate", "2. Alpha", "off", ["Alpha", "<b>A</b>\ne\u0301"], words.refused[0], "2. Alpha" + orderWords[language].action))
+            verify(orbit.inView(labels(item("rulesTrial")).pop()), "the warning is in view")
+            compare([win.width, win.height, item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], [940, 600, "100", true, ""])
+        }
     }
 }

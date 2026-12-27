@@ -435,6 +435,9 @@ QVariantMap RulesSetupModel::draft() const {
     return shown;
 }
 
+bool RulesSetupModel::canInsert() const { return false; }
+void RulesSetupModel::beginChange(const QString &) {}
+void RulesSetupModel::editText(int, const QString &) {}
 void RulesSetupModel::switchRule() { begin(false); }
 void RulesSetupModel::editAmounts() { begin(true); }
 

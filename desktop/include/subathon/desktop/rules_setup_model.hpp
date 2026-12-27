@@ -106,6 +106,7 @@ class RulesSetupModel final : public QObject {
     bool trying() const { return trying_; }
     QString trialId() const;
     QVariantMap trial() const;
+    bool canInsert() const;
     bool canSwitch() const;
     QVariantMap draft() const;
     bool canSave() const;
@@ -123,6 +124,8 @@ class RulesSetupModel final : public QObject {
     // as they are.
     Q_INVOKABLE void switchRule();
     Q_INVOKABLE void editAmounts();
+    Q_INVOKABLE void beginChange(const QString &what);
+    Q_INVOKABLE void editText(int index, const QString &text);
     // What the first action changes, and the text of an amount. Both need a draft that is ready.
     Q_INVOKABLE void chooseAction(bool time);
     Q_INVOKABLE void editAmount(int index, const QString &text);
