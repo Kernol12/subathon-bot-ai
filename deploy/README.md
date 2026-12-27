@@ -180,17 +180,18 @@ part of the file name, and `backups/requests/<ID>` records the request and its r
 these records.
 
 - **The same request again** makes no second backup. It checks the saved file and gives the first
-  answer again. The same ID with another request is refused.
+  answer again. If the file is missing or was changed, the request is refused. The same ID with
+  another request is refused too.
 - **A failed or uncertain request keeps its answer for ever, so a new try needs a new ID.**
-  `Backup result uncertain.` means that the command was stopped. A finished file may exist, but
-  nothing confirms it and nothing removes it.
+  `Backup result uncertain.` means that the command was stopped or could not write its result. A
+  finished file may exist, but nothing confirms it and nothing removes it.
 - **`automatic`** keeps the newest 14 complete automatic backups of this database, or as many as
   `--keep K` says, from 1 to 365. It removes older ones only after the new one is safely saved, and
   only files that are still exactly as recorded. Every other backup stays until you delete it.
-- **`pre-upgrade`** needs a stopped server (`Stop the server first.`) and also records the state of
-  the stopped database. The server and this command use the file `<database>.lock` for that. Do not
-  remove it. A server program from before this change does not take this lock, so stop such a server
-  yourself.
+- **`pre-upgrade`** needs a stopped server (`Stop the server first.`). A complete one also records
+  two hashes of the stopped database. The server and this command use the file `<database>.lock` for
+  that. Do not remove it. A server program from before this change does not take this lock, so stop
+  such a server yourself.
 - **Another disk for the backups** can only be mounted at the folder `backups` itself. Let the empty
   folder below the mount belong to root, so that the command refuses when the disk is missing. This
   was not tried on a real mount.

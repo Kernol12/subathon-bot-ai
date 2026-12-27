@@ -148,17 +148,21 @@ std::vector<BackupRecord> read_records(int requests, const QString &path) {
 }
 
 bool proven(int backups, const BackupRecord &record) {
+    const auto same = [](const timespec &a, const timespec &b) {
+        return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
+    };
     QFile file;
     struct stat info{}, now{};
     const auto name = record.name();
     if (!open_private(file, backups, name, info) || quint64(info.st_size) != record.bytes)
         return false;
     const auto hash = hash_file(file.handle());
-    // The name must still lead to the file that was read.
+    // The name must still lead to the file that was read, and nobody wrote to it since.
     return hash && hash->bytes == record.bytes && hash->sha256 == record.archive &&
            ::fstatat(backups, name.constData(), &now, AT_SYMLINK_NOFOLLOW) == 0 &&
            private_file(now) && now.st_dev == info.st_dev && now.st_ino == info.st_ino &&
-           now.st_size == info.st_size;
+           now.st_size == info.st_size && same(now.st_mtim, info.st_mtim) &&
+           same(now.st_ctim, info.st_ctim);
 }
 
 bool remove_surplus(int backups, const std::vector<BackupRecord> &newest_first,

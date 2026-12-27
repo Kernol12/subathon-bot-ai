@@ -334,7 +334,7 @@ QByteArray store_file(const QString &path) {
 // A new request: pending on the disk, the backup, its result on the disk, the output and then the
 // removal of surplus copies.
 Answer make_recorded(const Job &job, const Request &request, BackupRecord record) {
-    StoreLock stopped; // Until the end.
+    StoreLock stopped; // Until the result is on the disk.
     if (request.kind == "pre-upgrade" && !stopped.acquire(job.database.filePath(), LOCK_EX))
         throw Refusal{errno == EWOULDBLOCK ? "Stop the server first.\n"
                                            : "The lock file beside the database cannot be used.\n"};
@@ -350,8 +350,7 @@ Answer make_recorded(const Job &job, const Request &request, BackupRecord record
     // The folders too, because an earlier command may have stopped before their flush.
     if (!entry.save() || ::fsync(job.folder.value) != 0 || ::fsync(job.above.value) != 0)
         throw Refusal{not_saved};
-    records.insert(records.begin(), entry.record); // Room for the result, so that nothing below
-                                                   // allocates once the output is written.
+    records.insert(records.begin(), entry.record); // The result replaces it below.
     Answer answer;
     QByteArray line = unknown;
     try {
@@ -361,7 +360,8 @@ Answer make_recorded(const Job &job, const Request &request, BackupRecord record
         line = refusal.line;
     } catch (const std::exception &) {
     }
-    if (!line.isEmpty()) { // Nothing was published. If this save fails, the record stays pending.
+    // Nothing was published. If this save fails, a repeat finds the record pending or failed.
+    if (!line.isEmpty()) {
         entry.record.result = "failed";
         entry.record.failure = line.chopped(1);
         (void)entry.save();
@@ -496,11 +496,13 @@ Answer publish(const Job &job, Entry *entry) {
         if (complete && record.kind == "pre-upgrade") {
             record.database = store_file(database.filePath());
             record.wal = store_file(database.filePath() + "-wal");
+            if (record.database == "-") // Only the -wal file may be missing or empty.
+                throw Refusal{unknown};
         }
         name = record.name();
     }
-    // All texts are ready before the rename. After it nothing allocates memory, because a failure
-    // there would hide the name of the backup.
+    // All texts are ready before the rename, because a failure to allocate one after it would hide
+    // the name of the backup. The save of the record allocates and reports that as a failed save.
     QByteArray text = "Saved backups/" + name + '.';
     QByteArray warning = text + " The backup may not survive a power failure.\n";
     QByteArray unrecorded = text + " The result of this request could not be saved.\n";
