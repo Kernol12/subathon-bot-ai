@@ -2,6 +2,7 @@
 #pragma once
 
 #include "live_clock.hpp"
+#include "store_lock.hpp"
 #include <QStringList>
 #include <subathon/server/server_file_configuration.hpp>
 #include <subathon/server/sqlite_migrations.hpp>
@@ -120,6 +121,7 @@ class Program final {
     ReferenceEntropy &entropy_;
     detail::LiveScheduler &scheduler_;
     FreshStore fresh_store_;
+    StoreLock store_lock_; // #1872: from before the first open until the writer has closed.
     SqliteWriter writer_;
     QString database_;
     std::string installation_;

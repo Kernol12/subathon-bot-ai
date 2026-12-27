@@ -3,8 +3,10 @@
 
 #include "backup_envelope.hpp"
 #include "backup_public_key.hpp"
+#include "backup_request.hpp"
 #include "credential_repository_internal.hpp"
 #include "sqlite_snapshot.hpp"
+#include "store_lock.hpp"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -23,6 +25,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <limits>
+#include <string_view>
 #include <subathon/server/server_file_configuration.hpp>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -33,18 +37,14 @@ namespace {
 namespace backup = detail::backup;
 namespace snapshot = detail::snapshot;
 using credential_detail::RepositoryAccess;
+using namespace failure;
 
 // One fixed line for standard error. It is thrown, so that every owner on the way cleans up.
 struct Refusal {
     QByteArray line;
 };
-constexpr auto unsafe_backups = "The folder backups beside the database is not safe. It and its "
-                                "folder stage must belong to you with mode 0700.\n";
 constexpr auto bad_history =
     "backups/key-history is damaged or not safe. Nothing was saved. Inspect the file.\n";
-constexpr auto too_large = "The database is too large for one backup.\n";
-constexpr auto no_crypto = "Could not use the encryption library or protected memory.\n";
-constexpr auto not_saved = "Could not save the backup. Check the free space.\n";
 
 constexpr auto history_name = "key-history";
 
@@ -62,8 +62,33 @@ bool own(const struct stat &info, mode_t mode) {
     return info.st_uid == geteuid() && (info.st_mode & (S_IFMT | 07777)) == mode;
 }
 
+// The options after the paths. `keep` is empty unless the kind is automatic.
+struct Request {
+    QByteArray kind, id, keep;
+};
+struct Call {
+    std::array<QString, 3> paths;
+    std::optional<Request> request;
+};
+std::optional<Request> parse_request(int argc, const char *const *argv) {
+    // No argument can hold the zero byte that joins them.
+    static const QRegularExpression pattern(
+        R"(\A--kind\x00(manual|automatic|pre-upgrade)\x00--request\x00([0-9a-f]{32}))"
+        R"((?:\x00--keep\x00([1-9][0-9]{0,2}))?\z)");
+    const auto text = QByteArrayList(argv, argv + argc).join('\0');
+    const auto match = pattern.match(QString::fromLatin1(text));
+    Request request{match.captured(1).toLatin1(), match.captured(2).toLatin1(),
+                    match.captured(3).toLatin1()};
+    const bool automatic = request.kind == "automatic";
+    if (!match.hasMatch() || request.keep.toInt() > 365 || (!automatic && !request.keep.isEmpty()))
+        return {};
+    if (automatic && request.keep.isEmpty())
+        request.keep = "14";
+    return request;
+}
+
 // Configuration file, database and credential key, the last one empty if left out.
-std::optional<std::array<QString, 3>> parse(int argc, const char *const *argv) {
+std::optional<std::array<QString, 3>> parse_paths(int argc, const char *const *argv) {
     constexpr const char *names[]{"--configuration", "--database", "--credential-key"};
     if (argc != 6 && argc != 8)
         return {};
@@ -75,6 +100,20 @@ std::optional<std::array<QString, 3>> parse(int argc, const char *const *argv) {
             return {}; // Qt would look at another path.
     }
     return values;
+}
+
+// The paths alone win, so a file may have the name of an option, as before #1872.
+std::optional<Call> parse(int argc, const char *const *argv) {
+    if (const auto paths = parse_paths(argc, argv))
+        return Call{*paths, {}};
+    for (const int size : {6, 8}) {
+        const auto paths = argc > size ? parse_paths(size, argv) : std::nullopt;
+        const auto request =
+            paths ? parse_request(argc - size, argv + size) : std::optional<Request>{};
+        if (request)
+            return Call{*paths, request};
+    }
+    return {};
 }
 
 // A folder on a path without links. Only root and this user can change where the path leads.
@@ -148,8 +187,8 @@ QByteArray read_history(int folder) {
     return text;
 }
 
-// Replaces the history only after its new text has reached the disk.
-bool save_history(const QString &path, const QByteArray &text) {
+// Replaces the history or a record only after its new text has reached the disk.
+bool save_private(const QString &path, const QByteArray &text) {
     QSaveFile file(path);
     file.setDirectWriteFallback(false);
     return file.open(QIODevice::WriteOnly) &&
@@ -187,8 +226,10 @@ struct Content final : backup::Source {
 };
 struct Part final : backup::Sink {
     int fd;
+    QCryptographicHash *hash; // Of the bytes as written, only for a record.
+    quint64 written = 0;
     bool begun = false;
-    explicit Part(int file) : fd(file) {}
+    Part(int file, QCryptographicHash *sum) : fd(file), hash(sum) {}
     backup::WriteResult write(std::span<const unsigned char> bytes) noexcept override {
         begun = true;
         while (!bytes.empty()) {
@@ -197,6 +238,9 @@ struct Part final : backup::Sink {
                 continue;
             if (count <= 0)
                 return backup::WriteResult::io_failure;
+            if (hash)
+                hash->addData(QByteArrayView(bytes.data(), count));
+            written += quint64(count);
             bytes = bytes.subspan(std::size_t(count));
         }
         return backup::WriteResult::ok;
@@ -210,18 +254,131 @@ snapshot::Image take_image(const QString &database, const QString &stage,
     if (auto *image = std::get_if<snapshot::Image>(&result))
         return std::move(*image);
     const auto error = std::get<snapshot::Error>(result);
-    throw Refusal{error == snapshot::Error::busy ? "The database is busy. Try again.\n"
-                  : error == snapshot::Error::invalid
-                      ? "The database cannot be backed up. It is damaged or belongs to another "
-                        "version of the server.\n"
-                  : error == snapshot::Error::limit  ? too_large
-                  : error == snapshot::Error::unsafe ? unsafe_backups
-                                                     : not_saved};
+    throw Refusal{error == snapshot::Error::busy      ? busy
+                  : error == snapshot::Error::invalid ? bad_database
+                  : error == snapshot::Error::limit   ? too_large
+                  : error == snapshot::Error::unsafe  ? unsafe_backups
+                                                      : not_saved};
 }
 
-// Returns the exit code and its text. With EXIT_FAILURE the text is for standard error.
-std::pair<int, QByteArray> make(const std::array<QString, 3> &paths) {
-    const auto &[configuration, given, credential_file] = paths;
+// The record of the present request and its folder, which are both under the lock of backups.
+struct Entry {
+    const Fd folder;
+    const QString path;
+    BackupRecord record;
+    [[nodiscard]] bool save() noexcept {
+        try {
+            return save_private(path + '/' + QString::fromLatin1(record.id), record.text()) &&
+                   ::fsync(folder.value) == 0;
+        } catch (const std::exception &) {
+            return false;
+        }
+    }
+};
+// Everything that is checked before the capture. All of it is borrowed.
+struct Job {
+    const Fd &above, &folder;
+    const QString &backups, &configuration;
+    const QFileInfo &database;
+    const BackupPublicKey &recipient;
+    const std::optional<CredentialKey> &key;
+    const QByteArray &history, &utc;
+};
+// The exit code and its text. With EXIT_FAILURE the text is for standard error.
+using Answer = std::pair<int, QByteArray>;
+Answer publish(const Job &job, Entry *entry);
+
+// The stored answer to a request that has a record. It changes nothing. Nothing: a new request.
+std::optional<Answer> stored_answer(int folder, const BackupRecord &asked) {
+    const Fd requests(
+        ::openat(folder, "requests", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+    if (requests.value < 0 && errno == ENOENT)
+        return {};
+    struct stat info{};
+    if (requests.value < 0 || ::fstat(requests.value, &info) != 0 || !own(info, S_IFDIR | 0700))
+        throw Refusal{"The folder backups/requests is not safe. It must belong to you with mode "
+                      "0700.\n"};
+    BackupRecord found;
+    const auto read = read_record(requests.value, asked.id, found);
+    if (read == RecordRead::missing)
+        return {};
+    if (read == RecordRead::damaged)
+        throw Refusal{"The record of this request is damaged or not safe. Nothing was changed. "
+                      "Use a new ID.\n"};
+    if (found.request != asked.request)
+        throw Refusal{"This ID belongs to another request. Nothing was changed. Use a new ID.\n"};
+    if (found.result == "pending")
+        throw Refusal{"Backup result uncertain.\n"};
+    if (found.result == "failed")
+        throw Refusal{found.failure + '\n'};
+    if (!proven(folder, found))
+        throw Refusal{"The backup of this request is missing or was changed later. This command "
+                      "changed nothing. Use a new ID.\n"};
+    const bool complete = found.result == "complete";
+    return Answer{complete ? EXIT_SUCCESS : 2,
+                  "Saved backups/" + found.name() +
+                      (complete ? ".\n" : ". This backup is incomplete.\n")};
+}
+
+// The SHA-256 of a file of the stopped store, or a dash if it is missing or empty.
+QByteArray store_file(const QString &path) {
+    const Fd file(::open(QFile::encodeName(path).constData(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+    if (file.value < 0 && errno == ENOENT)
+        return "-";
+    const auto hash = file.value < 0 ? std::nullopt : hash_file(file.value);
+    if (!hash)
+        throw Refusal{unknown};
+    return hash->bytes == 0 ? QByteArray("-") : hash->sha256;
+}
+
+// A new request: pending on the disk, the backup, its result on the disk, the output and then the
+// removal of surplus copies.
+Answer make_recorded(const Job &job, const Request &request, BackupRecord record) {
+    StoreLock stopped; // Until the result is on the disk.
+    if (request.kind == "pre-upgrade" && !stopped.acquire(job.database.filePath(), LOCK_EX))
+        throw Refusal{errno == EWOULDBLOCK ? "Stop the server first.\n"
+                                           : "The lock file beside the database cannot be used.\n"};
+    Entry entry{Fd(private_folder(job.folder.value, "requests")), job.backups + "requests",
+                std::move(record)};
+    auto records = read_records(entry.folder.value, entry.path);
+    const auto last = records.empty() ? 0 : records.front().number;
+    if (last == std::numeric_limits<quint64>::max())
+        throw Refusal{"No number is left for another record in backups/requests.\n"};
+    entry.record.number = last + 1;
+    entry.record.utc = job.utc;
+    entry.record.result = "pending";
+    // The folders too, because an earlier command may have stopped before their flush.
+    if (!entry.save() || ::fsync(job.folder.value) != 0 || ::fsync(job.above.value) != 0)
+        throw Refusal{not_saved};
+    records.insert(records.begin(), entry.record); // The result replaces it below.
+    Answer answer;
+    QByteArray line = unknown;
+    try {
+        answer = publish(job, &entry);
+        line.clear();
+    } catch (const Refusal &refusal) {
+        line = refusal.line;
+    } catch (const std::exception &) {
+    }
+    // Nothing was published. If this save fails, a repeat finds the record pending or failed.
+    if (!line.isEmpty()) {
+        entry.record.result = "failed";
+        entry.record.failure = line.chopped(1);
+        (void)entry.save();
+        throw Refusal{line};
+    }
+    if (request.kind == "automatic" && answer.first == EXIT_SUCCESS &&
+        std::fputs(answer.second.constData(), stdout) >= 0) {
+        answer.second.clear();
+        records.front() = entry.record;
+        if (!remove_surplus(job.folder.value, records, entry.record.store, request.keep.toInt()))
+            std::fputs("Older automatic backups could not all be removed.\n", stderr);
+    }
+    return answer;
+}
+
+Answer make(const Call &call) {
+    const auto &[configuration, given, credential_file] = call.paths;
     const QFileInfo database(QFileInfo(given).canonicalFilePath());
     if (!database.isFile() || !database.isReadable())
         throw Refusal{"Could not open the database.\n"};
@@ -236,6 +393,16 @@ std::pair<int, QByteArray> make(const std::array<QString, 3> &paths) {
         throw Refusal{errno == EWOULDBLOCK ? "Another backup is running. Try again later.\n"
                                            : not_saved};
     const auto backups = database.path() + "/backups/";
+    BackupRecord record;
+    if (const auto &request = call.request) {
+        record.id = request->id;
+        record.kind = request->kind;
+        record.request =
+            hash_values({request->kind, request->keep, QFile::encodeName(database.fileName()),
+                         QFile::encodeName(configuration), QFile::encodeName(credential_file)});
+        if (auto answer = stored_answer(folder.value, record))
+            return *std::move(answer);
+    }
     remove_unfinished(folder.value, backups);
     ::close(private_folder(folder.value, "stage"));
 
@@ -251,6 +418,15 @@ std::pair<int, QByteArray> make(const std::array<QString, 3> &paths) {
     const auto history = read_history(folder.value);
 
     const auto utc = QDateTime::currentDateTimeUtc().toString("yyyyMMdd'T'HHmmss'Z'").toLatin1();
+    const Job job{above, folder, backups, configuration, database, recipient, key, history, utc};
+    return call.request ? make_recorded(job, *call.request, std::move(record))
+                        : publish(job, nullptr);
+}
+
+// Throws only while nothing is published. The entry gets its result here.
+Answer publish(const Job &job, Entry *entry) {
+    const auto &[above, folder, backups, configuration, database, recipient, key, history, utc] =
+        job;
     quint64 unopened = 0;
     const auto image = take_image(database.filePath(), backups + "stage",
                                   [&](const QByteArray &scope, const QByteArray &record) {
@@ -292,12 +468,13 @@ std::pair<int, QByteArray> make(const std::array<QString, 3> &paths) {
         throw Refusal{not_saved};
     auto remove_part = qScopeGuard([&] { ::unlinkat(folder.value, part_name.constData(), 0); });
     Content content(std::move(start), key ? &*key : nullptr, image.file.get());
-    Part sink(part.value);
+    QCryptographicHash archive(QCryptographicHash::Sha256);
+    Part sink(part.value, entry ? &archive : nullptr);
     const auto sealed = backup::seal(content, size, {recipient.bytes}, sink,
                                      backup::max_content_size, std::atomic_bool{false});
     // Only the check of the recipient refuses before the first byte.
     if (sealed == backup::Result::invalid && !sink.begun)
-        throw Refusal{"No backup can be made for the saved public key. Make a new backup key.\n"};
+        throw Refusal{bad_recipient};
     if (sealed == backup::Result::crypto_unavailable)
         throw Refusal{no_crypto};
     if (sealed != backup::Result::ok || ::fchmod(part.value, 0600) != 0 ||
@@ -306,14 +483,29 @@ std::pair<int, QByteArray> make(const std::array<QString, 3> &paths) {
 
     const auto id = QCryptographicHash::hash(recipient.bytes, QCryptographicHash::Sha256).toHex();
     if (!history.endsWith(id + '\n') &&
-        !save_history(backups + history_name, history + utc + ' ' + id + '\n'))
+        !save_private(backups + history_name, history + utc + ' ' + id + '\n'))
         throw Refusal{not_saved};
     const bool complete = unopened == 0 && (image.configuration || !file.isEmpty());
-    const auto name = "backup-" + utc + (complete ? ".sbke" : "-incomplete.sbke");
-    // Both texts are ready before the rename. After it nothing allocates memory, because a failure
-    // there would hide the name of the backup.
+    auto name = "backup-" + utc + (complete ? ".sbke" : "-incomplete.sbke");
+    if (entry) {
+        auto &record = entry->record;
+        record.result = complete ? "complete" : "incomplete";
+        record.bytes = sink.written;
+        record.archive = archive.result().toHex();
+        record.store = hash_values({image.installation, QFile::encodeName(database.fileName())});
+        if (complete && record.kind == "pre-upgrade") {
+            record.database = store_file(database.filePath());
+            record.wal = store_file(database.filePath() + "-wal");
+            if (record.database == "-") // Only the -wal file may be missing or empty.
+                throw Refusal{unknown};
+        }
+        name = record.name();
+    }
+    // All texts are ready before the rename, because a failure to allocate one after it would hide
+    // the name of the backup. The save of the record allocates and reports that as a failed save.
     QByteArray text = "Saved backups/" + name + '.';
     QByteArray warning = text + " The backup may not survive a power failure.\n";
+    QByteArray unrecorded = text + " The result of this request could not be saved.\n";
     text += complete ? "\n" : " This backup is incomplete.\n";
     if (unopened != 0)
         text += "Saved credentials that do not open: " + QByteArray::number(unopened) + ".\n";
@@ -325,6 +517,8 @@ std::pair<int, QByteArray> make(const std::array<QString, 3> &paths) {
     remove_part.dismiss(); // From here on nothing removes the backup.
     if (::fsync(folder.value) != 0 || ::fsync(above.value) != 0)
         return {EXIT_FAILURE, std::move(warning)};
+    if (entry && !entry->save())
+        return {EXIT_FAILURE, std::move(unrecorded)};
     return {complete ? EXIT_SUCCESS : 2, std::move(text)};
 }
 } // namespace
@@ -333,10 +527,17 @@ int run_make_backup(int argc, char **argv) {
     // A closed output or a file-size limit is an ordinary failure and does not end the process.
     std::signal(SIGPIPE, SIG_IGN);
     std::signal(SIGXFSZ, SIG_IGN);
-    QByteArray line = "Could not make the backup.\n";
+    QByteArray line = unknown;
     try {
-        const auto paths = parse(argc, argv);
-        if (!paths)
+        const auto call = parse(argc, argv);
+        if (!call && std::any_of(argv + 2, argv + argc, [](std::string_view name) {
+                return name == "--kind" || name == "--request" || name == "--keep";
+            }))
+            throw Refusal{"Run subathon-server make-backup --configuration FILE --database DB "
+                          "[--credential-key FILE] --kind manual|automatic|pre-upgrade --request "
+                          "ID [--keep K]. ID is 32 lowercase hex digits. K is 1 to 365 and only "
+                          "for automatic.\n"};
+        if (!call)
             throw Refusal{"Run subathon-server make-backup --configuration FILE --database DB "
                           "[--credential-key FILE].\n"};
         if (geteuid() == 0 || geteuid() != getuid())
@@ -346,7 +547,7 @@ int run_make_backup(int argc, char **argv) {
         int count = 1;
         const QCoreApplication app(count, argv);
         std::setvbuf(stdout, nullptr, _IONBF, 0); // No buffer is allocated for the result.
-        const auto [code, text] = make(*paths);
+        const auto [code, text] = make(*call);
         std::fputs(text.constData(), code == EXIT_FAILURE ? stderr : stdout);
         return code;
     } catch (const Refusal &refusal) {
