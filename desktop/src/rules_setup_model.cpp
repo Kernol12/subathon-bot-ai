@@ -20,9 +20,17 @@ const QString kUnsure = QStringLiteral("time.unsure");
 const QString kSaveConflict = QStringLiteral("rules.save_conflict");
 const QString kInForce = QStringLiteral("rules.in_force");
 const QString kSelection = QStringLiteral("rules.edit_selection");
+const QString kTriggers = QStringLiteral("rules.edit_triggers");
 const QString kGroup = QStringLiteral("exclusive_group_ref");
 const QString kExcluded = QStringLiteral("excluded_rule_refs");
+const QString kTriggerList = QStringLiteral("triggers");
 
+// Whether `trigger`, or a new one, can be of this kind.
+bool isChoice(const rules_json::Trigger &trigger, const QString &kind) {
+    return std::ranges::any_of(rules_json::choices(trigger), [&](const auto &one) {
+        return one.kind == kind && one.fieldId.isEmpty();
+    });
+}
 // What is wrong with the name or the description of a rule, a catalog ID.
 QString textProblem(const QString &text, bool name) {
     return !text.isValidUtf16()          ? "rules.invalid_value"
@@ -47,11 +55,13 @@ struct RulesSetupModel::Draft {
         QString problem = {};
     };
     QList<Entry> entries = {};
-    // The one change of their list, a catalog ID, with the old and the new number of the action,
-    // from 1 or 0 for none, and the only entry that can be edited then, or -1.
+    // The one change of their list or of the triggers, a catalog ID, with the old and the new
+    // number of the action or the trigger, from 1 or 0 for none, the only entry that can be edited
+    // then, or -1, and the names of the trigger at both.
     struct ListChange {
         QString id;
         int from = 0, to = 0, editable = -1;
+        QString fromId = {}, toId = {};
     } list = {};
     // The accepted trial that the last save was sent for, with its change and its ID. The same save
     // has the ID again.
@@ -62,13 +72,21 @@ struct RulesSetupModel::Draft {
     std::optional<rules_json::Trial> refused = {}; // why the last save was not stored
 
     bool selects() const { return changeId == kSelection; }
-    bool hasTexts() const { return !changeId.isEmpty() && edit.rule && !selects(); }
+    bool hasTriggers() const { return changeId == kTriggers; }
+    bool hasTexts() const {
+        return !changeId.isEmpty() && edit.rule && !selects() && !hasTriggers();
+    }
     bool hasList() const { return amounts && !base.definitions[edit.index].changes.isEmpty(); }
     // The list can be changed: this was not done yet, and no amount is edited.
     bool listOpen() const {
         return hasList() && list.id.isEmpty() &&
                std::ranges::none_of(entries,
                                     [](const Entry &one) { return one.typed.has_value(); });
+    }
+
+    // Nothing is chosen yet: what the first action changes, or the one change of the triggers.
+    bool isOpen() const {
+        return amounts ? !hasList() && entries.isEmpty() : hasTriggers() && list.id.isEmpty();
     }
 
     // Makes the rule of the amounts typed. Says whether all that is typed is right, and with
@@ -230,6 +248,11 @@ bool RulesSetupModel::unstarted() const {
     if (connection_->hasCapability("api.setup-time.v1"))
         return time_ && time_->display().value("editable").toBool();
     return guided_ && guided_->status().value("start") == "guided.open";
+}
+
+QVariantMap RulesSetupModel::said(const rules_json::Trigger &trigger) const {
+    return {{"nameId", trigger.nameId},
+            {"condition", rules_json::display(trigger.condition, locale_)}};
 }
 
 bool RulesSetupModel::ready() const { return draft_ && fresh() && !draft_->stale && noStart_; }
@@ -420,9 +443,7 @@ QVariantList RulesSetupModel::rules() const {
         if (shown.size() == chosen) {
             QVariantList triggers;
             for (const auto &trigger : rule.triggers)
-                triggers << QVariantMap{
-                    {"nameId", trigger.nameId},
-                    {"condition", rules_json::display(trigger.condition, locale_)}};
+                triggers << said(trigger);
             all["common"] = rules_json::display(rule.common, locale_);
             all["triggers"] = triggers;
         }
@@ -499,6 +520,31 @@ QVariantMap RulesSetupModel::draft() const {
         const QVariantMap priority{{"text", rule.priority}, {"problemId", draft_->problems[0]}};
         shown.insert({{"priority", priority}, {"groups", groups}, {"others", others}});
     }
+    const bool free = ready() && !trying_ && !saving();
+    if (draft_->hasTriggers()) {
+        const auto listed = [](const QList<rules_json::Choice> &choices) {
+            QVariantList all;
+            for (const auto &[kind, nameId, fieldId] : choices)
+                all << QVariantMap{{"kind", kind}, {"nameId", nameId}, {"fieldId", fieldId}};
+            return all;
+        };
+        QVariantList items;
+        for (const auto &trigger : rule.triggers) {
+            const auto choices = rules_json::choices(trigger);
+            auto item = said(trigger);
+            item.insert({{"offered", !choices.isEmpty()}, {"choices", listed(choices)}});
+            items << item;
+        }
+        const auto &done = draft_->list;
+        shown["triggers"] = QVariantMap{{"open", free && draft_->isOpen()},
+                                        {"changeId", done.id},
+                                        {"from", done.from},
+                                        {"to", done.to},
+                                        {"fromId", done.fromId},
+                                        {"toId", done.toId},
+                                        {"items", items},
+                                        {"kinds", listed(rules_json::choices())}};
+    }
     if (!draft_->amounts)
         return shown;
     QVariantList amounts, idle;
@@ -511,13 +557,12 @@ QVariantMap RulesSetupModel::draft() const {
             if (++i; !effect.applied)
                 idle << i;
     shown.insert({{"amounts", amounts}, {"first", !draft_->hasList()}, {"idle", idle}});
-    if (const auto &[id, from, to, editable] = draft_->list; draft_->hasList())
-        shown["list"] =
-            QVariantMap{{"open", ready() && !trying_ && !saving() && draft_->listOpen()},
-                        {"changeId", id},
-                        {"from", from},
-                        {"to", to},
-                        {"editable", editable}};
+    if (const auto &done = draft_->list; draft_->hasList())
+        shown["list"] = QVariantMap{{"open", free && draft_->listOpen()},
+                                    {"changeId", done.id},
+                                    {"from", done.from},
+                                    {"to", done.to},
+                                    {"editable", done.editable}};
     return shown;
 }
 
@@ -541,7 +586,7 @@ void RulesSetupModel::beginChange(const QString &what) {
     const int at = place(), to = what == u"rules.move_up" ? at - 1 : at + 1;
     if (what == u"rules.duplicate")
         begin(Edit(Edit::New, at + 1, -1, rules_json::addedRule(*rules_, at)), what);
-    else if (what == u"rules.edit_text" || what == kSelection)
+    else if (what == u"rules.edit_text" || what == kSelection || what == kTriggers)
         begin(Edit(Edit::Replace, at, -1, rules_->definitions[at]), what);
     else if (what == u"rules.remove")
         begin(Edit(Edit::Remove, at), what);
@@ -631,10 +676,58 @@ void RulesSetupModel::moveAction(int index, int by) {
     listChanged(by < 0 ? "rules.move_up" : "rules.move_down", index + 1, index + by + 1, -1);
 }
 
-void RulesSetupModel::appendTrigger(const QString &) {}
-void RulesSetupModel::changeTrigger(int, const QString &) {}
-void RulesSetupModel::removeTrigger(int) {}
-void RulesSetupModel::moveTrigger(int, int) {}
+bool RulesSetupModel::changesTrigger(int index) {
+    return amending() && draft_->hasTriggers() && draft_->isOpen() && index >= 0 &&
+           index < draft_->edit.rule->triggers.size();
+}
+
+void RulesSetupModel::triggersChanged(const QJsonArray &triggers, const QString &id, int from,
+                                      int to) {
+    auto &rule = *draft_->edit.rule;
+    const auto name = [&rule](int number) {
+        return number ? rule.triggers[number - 1].nameId : QString();
+    };
+    const auto fromId = name(from);
+    rule = rules_json::withTriggers(rule, triggers);
+    draft_->list = {id, from, to, -1, fromId, name(to)};
+    forget();
+}
+
+void RulesSetupModel::appendTrigger(const QString &kind) {
+    if (!changesTrigger(0) || !isChoice({}, kind))
+        return;
+    auto all = draft_->edit.rule->wire[kTriggerList].toArray();
+    all << QJsonObject{{"kind", kind}, {"condition", QJsonArray()}};
+    triggersChanged(all, "rules.append_trigger", 0, int(all.size()));
+}
+
+void RulesSetupModel::changeTrigger(int index, const QString &kind) {
+    if (!changesTrigger(index) || !isChoice(draft_->edit.rule->triggers[index], kind))
+        return;
+    auto all = draft_->edit.rule->wire[kTriggerList].toArray();
+    auto one = all[index].toObject();
+    one["kind"] = kind;
+    all[index] = one;
+    triggersChanged(all, "rules.change_trigger", index + 1, index + 1);
+}
+
+void RulesSetupModel::removeTrigger(int index) {
+    if (!changesTrigger(index) || draft_->edit.rule->triggers.size() == 1)
+        return;
+    auto all = draft_->edit.rule->wire[kTriggerList].toArray();
+    all.removeAt(index);
+    triggersChanged(all, "rules.remove_trigger", index + 1, 0);
+}
+
+void RulesSetupModel::moveTrigger(int index, int by) {
+    if ((by != -1 && by != 1) || !changesTrigger(index) || index + by < 0 ||
+        index + by >= draft_->edit.rule->triggers.size())
+        return;
+    auto all = draft_->edit.rule->wire[kTriggerList].toArray();
+    const auto one = all.takeAt(index);
+    all.insert(index + by, one);
+    triggersChanged(all, by < 0 ? "rules.move_up" : "rules.move_down", index + 1, index + by + 1);
+}
 
 void RulesSetupModel::editAmount(int index, const QString &text) {
     if (!amending() || index < 0 || index >= draft_->entries.size() ||
@@ -738,8 +831,8 @@ void RulesSetupModel::submit() {
         return update();
     if (draft_ && !readyNow())
         return ready() ? lapse() : void();
-    if (draft_ && draft_->amounts && !draft_->hasList() && draft_->entries.isEmpty())
-        return; // what the first action changes is still to be chosen
+    if (draft_ && draft_->isOpen())
+        return; // what to change is still to be chosen
     trial_.reset();
     if (draft_)
         draft_->refused.reset();

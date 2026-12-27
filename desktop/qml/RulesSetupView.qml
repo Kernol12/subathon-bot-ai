@@ -5,8 +5,8 @@ import QtQuick.Controls.Basic
 // The rules in force, only to be read: on the left five of them at a time, beside them all about
 // the selected one. Without rules it says why. Names and descriptions are the owner's own text.
 // The page has a Trial of them below, also with one rule switched on or off, with other amounts,
-// one change of its actions or other texts, inserted, copied, removed or moved, or with another
-// priority, group or exclusions, which it can then save.
+// one change of its actions or its triggers or other texts, inserted, copied, removed or moved, or
+// with another priority, group or exclusions, which it can then save.
 Row {
     id: panel
     objectName: "rulesPanel"
@@ -259,14 +259,14 @@ Row {
         }
     }
 
-    // Changes the list of the actions of a rule.
+    // Changes the list of the actions or the triggers of a rule.
     component Tool: OrbitButton {
         id: tool
         required property Trial trial
         property bool possible: true
         compact: true
         primary: false
-        enabled: !!trial.listed.open && possible
+        enabled: (!!trial.listed.open || !!trial.triggered.open) && possible
         onEnabledChanged: trial.handOver(tool)
     }
 
@@ -292,6 +292,7 @@ Row {
         readonly property var amounts: draft.amounts ?? []
         readonly property var texts: draft.texts ?? []
         readonly property var listed: draft.list ?? ({}) // how the list of the actions can change, or did
+        readonly property var triggered: draft.triggers ?? ({}) // the same of its triggers
         property Item opener // the button that began it
         // The field of the Bits has the focus only until the answer, see enter().
         property bool waiting: false
@@ -307,6 +308,8 @@ Row {
         }
         // A rule by its place in the list that is tried.
         function titleOf(index) { return draft.names ? (index + 1) + ". " + (draft.names[index] ?? "") : panel.titleOf(index) }
+        // A trigger by its number, from 1, and the name of its kind.
+        function triggerOf(number, nameId) { return qsTrId("rules.trigger") + " " + number + (nameId ? " · " + qsTrId(nameId) : "") }
         // What the rules do, line by line, then those of equal priority. Only a trial that ended
         // early can come without a selection.
         readonly property var lines: {
@@ -314,7 +317,8 @@ Row {
             if (refusal)
                 return [{text: qsTrId(refusal.nameId), bold: true},
                         {text: (refusal.rule < 0 ? qsTrId("guided.rules") : titleOf(refusal.rule))
-                               + (refusal.action ? ", " + qsTrId("rules.draft_action") + " " + refusal.action : "")},
+                               + (refusal.action ? ", " + qsTrId("rules.draft_action") + " " + refusal.action : "")
+                               + (refusal.trigger ? ", " + triggerOf(refusal.trigger) : "")},
                         ...(refusal.target === undefined ? [] : [{text: qsTrId("rules.excludes") + ": " + (refusal.target + 1) + ". " + refusal.targetName}])]
             if (!outcome.ties)
                 return []
@@ -402,6 +406,12 @@ Row {
         function begin(button, start) {
             opener = button
             start()
+            // The first thing that can be done with the triggers, together with the hint on them.
+            if (draft.triggers) {
+                hint.nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
+                panel.announced(hint)
+                return
+            }
             const input = fields.itemAt(0) ?? inputs.itemAt(0) ?? selection.itemAt(0)?.field ?? bits
             if (draft.first)
                 units.itemAt(0).forceActiveFocus(Qt.TabFocusReason)
@@ -410,7 +420,7 @@ Row {
             panel.announced(draft.first ? choice : input)
         }
 
-        // Changes the list of the actions with `change`, whose buttons then give way to what was done.
+        // Changes the list of the actions or the triggers with `change`, whose buttons then give way to what was done.
         // Goes on in the blank amount, if there is one.
         function changeList(change) {
             change()
@@ -473,7 +483,7 @@ Row {
                 Repeater {
                     model: [["rulesInsert", "rules.insert"], ["rulesDuplicate", "rules.duplicate"], ["rulesTexts", "rules.edit_text"],
                             ["rulesRemove", "rules.remove"], ["rulesUp", "rules.move_up"], ["rulesDown", "rules.move_down"],
-                            ["rulesSelection", "rules.edit_selection"]]
+                            ["rulesSelection", "rules.edit_selection"], ["rulesTriggers", "rules.edit_triggers"]]
                     OrbitButton {
                         id: tool
                         required property var modelData
@@ -600,6 +610,104 @@ Row {
                     onClicked: card.changeList(() => card.model.appendAction(false))
                 }
             }
+            TimeSetupView.Line { id: hint; text: card.draft.triggers ? qsTrId("rules.trigger_hint") : "" }
+            // What was done to the triggers, with the old number of the one that it was done to.
+            TimeSetupView.Line {
+                readonly property var done: card.triggered
+                text: !done.changeId ? "" : (done.from ? card.triggerOf(done.from, done.fromId) + " · " : "") + qsTrId(done.changeId)
+                      + (!done.to ? "" : !done.from || done.from === done.to ? " · " + qsTrId(done.toId) : " \u2192 " + done.to)
+                font.weight: Font.DemiBold
+            }
+            Repeater {
+                model: card.triggered.items?.length ?? 0 // by number, as above
+                Column {
+                    id: branch
+                    required property int index
+                    readonly property var entry: card.triggered.items?.[index] ?? ({})
+                    readonly property string title: card.triggerOf(index + 1, entry.nameId)
+                    readonly property var lines: card.panel.linesOf(entry.condition ?? [])
+                    // Until the change: the kinds it can have, and those that its condition prevents.
+                    readonly property var choices: card.triggered.changeId ? [] : entry.choices ?? []
+                    readonly property var legal: choices.filter(one => !one.fieldId)
+                    readonly property var blocked: choices.filter(one => one.fieldId)
+                    width: parent.width
+                    spacing: 7
+                    TimeSetupView.Line { text: branch.title; font.weight: Font.DemiBold }
+                    TimeSetupView.Line { text: branch.entry.offered === false ? qsTrId("rules.trigger_unavailable") : "" }
+                    Repeater {
+                        model: branch.lines.length
+                        TimeSetupView.Line {
+                            required property int index
+                            text: branch.lines[index]?.text ?? ""
+                            leftPadding: 16 * (branch.lines[index]?.step ?? 0)
+                        }
+                    }
+                    Flow {
+                        visible: branch.legal.length > 0
+                        width: parent.width
+                        spacing: 8
+                        Repeater {
+                            model: branch.legal.length
+                            Tool {
+                                required property int index
+                                readonly property var choice: branch.legal[index] ?? ({nameId: "", kind: ""})
+                                trial: card
+                                objectName: "rulesTriggerChange" + (branch.index + 1) + choice.kind
+                                text: qsTrId("rules.change_trigger") + " · " + qsTrId(choice.nameId)
+                                Accessible.name: branch.title + " · " + text
+                                onClicked: card.changeList(() => card.model.changeTrigger(branch.index, choice.kind))
+                            }
+                            onItemRemoved: (index, item) => item.enabled = false
+                        }
+                    }
+                    Repeater {
+                        model: branch.blocked.length
+                        TimeSetupView.Line {
+                            required property int index
+                            readonly property var choice: branch.blocked[index] ?? null
+                            text: choice ? [choice.nameId, "rules.trigger_field", choice.fieldId].map(id => qsTrId(id)).join(" · ") : ""
+                            font.pixelSize: 14
+                        }
+                    }
+                    Flow {
+                        visible: !card.triggered.changeId
+                        width: parent.width
+                        spacing: 8
+                        Repeater {
+                            model: ["Remove", "Up", "Down"]
+                            Tool {
+                                required property string modelData
+                                readonly property int last: (card.triggered.items?.length ?? 0) - 1
+                                trial: card
+                                objectName: "rulesTrigger" + modelData + (branch.index + 1)
+                                possible: modelData === "Up" ? branch.index > 0 : modelData === "Down" ? branch.index < last : last > 0
+                                text: qsTrId(({Remove: "rules.remove_trigger", Up: "rules.move_up", Down: "rules.move_down"})[modelData])
+                                Accessible.name: branch.title + " · " + text
+                                onClicked: card.changeList(() => modelData === "Remove" ? card.model.removeTrigger(branch.index)
+                                                          : card.model.moveTrigger(branch.index, modelData === "Up" ? -1 : 1))
+                            }
+                        }
+                    }
+                }
+                onItemRemoved: (index, item) => item.enabled = false
+            }
+            Flow {
+                visible: !!card.draft.triggers && !card.triggered.changeId
+                width: parent.width
+                spacing: 8
+                Repeater {
+                    model: card.triggered.kinds?.length ?? 0
+                    Tool {
+                        required property int index
+                        readonly property var choice: card.triggered.kinds?.[index] ?? ({nameId: "", kind: ""})
+                        trial: card
+                        objectName: "rulesTriggerAppend" + choice.kind
+                        text: qsTrId("rules.append_trigger") + " · " + qsTrId(choice.nameId)
+                        onClicked: card.changeList(() => card.model.appendTrigger(choice.kind))
+                    }
+                    onItemRemoved: (index, item) => item.enabled = false
+                }
+            }
             Repeater {
                 id: fields
                 model: card.texts.length // by number, as above
@@ -648,6 +756,7 @@ Row {
                 objectName: "rulesRun"
                 text: card.switched ? qsTrId("rules.draft_run") : qsTrId("guided.run")
                 enabled: card.ready && !card.busy && (!card.switched || !!card.draft.ready) && (!card.draft.first || card.amounts.length > 0)
+                         && (!card.draft.triggers || !!card.triggered.changeId)
                 onClicked: card.run()
                 onEnabledChanged: card.handOver(start)
             }

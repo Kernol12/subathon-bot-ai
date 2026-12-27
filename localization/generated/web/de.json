@@ -2634,6 +2634,13 @@
         "text": "Zeit am Ende hinzufügen"
       }
     },
+    "rules.append_trigger": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Am Ende hinzufügen"
+      }
+    },
     "rules.applied": {
       "parameters": {},
       "plural": null,
@@ -2702,6 +2709,13 @@
       "plural": null,
       "forms": {
         "text": "H:MM:SS oder H:MM:SS.mmm eingeben."
+      }
+    },
+    "rules.change_trigger": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ändern in"
       }
     },
     "rules.changed": {
@@ -2884,6 +2898,13 @@
       "plural": null,
       "forms": {
         "text": "Name und Beschreibung"
+      }
+    },
+    "rules.edit_triggers": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Auslöser bearbeiten"
       }
     },
     "rules.empty": {
@@ -3348,6 +3369,13 @@
         "text": "Aktion entfernen"
       }
     },
+    "rules.remove_trigger": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Auslöser entfernen"
+      }
+    },
     "rules.requested": {
       "parameters": {},
       "plural": null,
@@ -3509,6 +3537,34 @@
       "plural": null,
       "forms": {
         "text": "In Zeit ändern"
+      }
+    },
+    "rules.trigger": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Auslöser"
+      }
+    },
+    "rules.trigger_field": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nicht möglich wegen der Bedingung"
+      }
+    },
+    "rules.trigger_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ändern Sie jeweils einen Auslöser. Beim Entfernen entfallen auch seine Bedingungen. Mindestens ein Auslöser muss bleiben."
+      }
+    },
+    "rules.trigger_unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Dieser Server empfängt dieses Ereignis noch nicht. Der Auslöser hat keine Wirkung."
       }
     },
     "rules.unconfirmed": {
