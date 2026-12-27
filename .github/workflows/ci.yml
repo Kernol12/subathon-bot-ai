@@ -2962,7 +2962,7 @@ jobs:
               "$ctest_command" --test-dir build/api-host-native-debug/tests/qt/api_009a_host -L '^api-1729-host$' "$@"
           }
           count="$(run_setup_rules -N | sed -n 's/^Total Tests: //p')"
-          test "$count" = 83 || { echo "Expected 83 setup rules and milestones tests, found $count"; exit 1; }
+          test "$count" = 84 || { echo "Expected 84 setup rules and milestones tests, found $count"; exit 1; }
           run_setup_rules --no-tests=error --output-on-failure
       - name: Run owner setup trial (#1527)
         if: github.event_name != 'pull_request'

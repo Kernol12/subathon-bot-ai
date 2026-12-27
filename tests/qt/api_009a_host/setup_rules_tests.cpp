@@ -657,6 +657,19 @@ bool drafts(const std::vector<Draft> &cases, const QByteArray &file = sample) {
 #define REPLY(actual, expected) QCOMPARE(bytes_of(actual), bytes_of(expected))
 #define RULES(actual, body) REPLY(actual, ok_reply((body).toStdString()))
 
+// MS02. One process can start only one Host, so each case is a test of its own.
+void readsTwice(bool pending) {
+    RulesRig r;
+    if (pending)
+        pending_store(r.db);
+    r.open();
+    const auto wanted = Goals{}.shown(!pending);
+    const auto before = r.kept();
+    for (int i = 0; i < 2; ++i)
+        RULES(r.goals(), wanted);
+    QVERIFY(r.kept() == before);
+}
+
 class SetupRulesTests final : public QObject {
     Q_OBJECT
   private Q_SLOTS:
@@ -1999,18 +2012,10 @@ class SetupRulesTests final : public QObject {
     void MS02() {
         const auto example = readFile(SETUP_EXAMPLES "/setup-milestones.json").trimmed();
         QCOMPARE(Goals{}.shown(), example);
-        for (const bool pending : {false, true}) {
-            RulesRig r;
-            if (pending)
-                pending_store(r.db);
-            r.open();
-            const auto wanted = Goals{}.shown(!pending);
-            const auto before = r.kept();
-            for (int i = 0; i < 2; ++i)
-                RULES(r.goals(), wanted);
-            QVERIFY(r.kept() == before);
-        }
+        readsTwice(false);
     }
+    // While a recovery review is pending.
+    void MS02P() { readsTwice(true); }
     // The package examples: one row, in force without a restart.
     void MS03() {
         RulesRig r;
