@@ -3685,6 +3685,16 @@
       }
     },
     {
+      "id": "rules.add_condition",
+      "description": "Button that begins a new condition at one place of a rule, and the name of that change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Add condition"},
+        "de": {"text": "Bedingung hinzufügen"}
+      }
+    },
+    {
       "id": "rules.adjustment_ms",
       "description": "Name of what a rule compares: the time of a manual adjustment.",
       "parameters": {},
@@ -3835,6 +3845,16 @@
       }
     },
     {
+      "id": "rules.bad_count",
+      "description": "What is wrong with the number typed for a condition of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter 0 to 18446744073709551615 using digits only, without leading zeros."},
+        "de": {"text": "Geben Sie 0 bis 18446744073709551615 ein. Verwenden Sie nur Ziffern ohne führende Nullen."}
+      }
+    },
+    {
       "id": "rules.bad_points_amount",
       "description": "Below the points of an action of a rule: what was typed is no such number.",
       "parameters": {},
@@ -3862,6 +3882,16 @@
       "translations": {
         "en": {"text": "Enter H:MM:SS or H:MM:SS.mmm."},
         "de": {"text": "H:MM:SS oder H:MM:SS.mmm eingeben."}
+      }
+    },
+    {
+      "id": "rules.change_condition",
+      "description": "Button that begins to change one condition of a rule, and the name of that change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change condition"},
+        "de": {"text": "Bedingung ändern"}
       }
     },
     {
@@ -3975,6 +4005,36 @@
       }
     },
     {
+      "id": "rules.comparison",
+      "description": "Label of the ways to compare in a condition of a rule, such as \"at least\", also where a change was refused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Comparison"},
+        "de": {"text": "Vergleich"}
+      }
+    },
+    {
+      "id": "rules.condition",
+      "description": "Before the number of a condition of a rule, where a change was refused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Condition"},
+        "de": {"text": "Bedingung"}
+      }
+    },
+    {
+      "id": "rules.condition_hint",
+      "description": "Above the conditions of a rule, how they can be changed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change one condition at a time. When you add a second condition to the first, both must be met."},
+        "de": {"text": "Ändern Sie jeweils eine Bedingung. Wenn Sie zu einer einzelnen Bedingung eine zweite hinzufügen, müssen beide erfüllt sein."}
+      }
+    },
+    {
       "id": "rules.condition_no_match",
       "description": "Outcome of a rule in a trial.",
       "parameters": {},
@@ -3982,6 +4042,16 @@
       "translations": {
         "en": {"text": "Condition not met"},
         "de": {"text": "Bedingung nicht erfüllt"}
+      }
+    },
+    {
+      "id": "rules.condition_readonly",
+      "description": "Below a condition of a rule that the page can only show.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You cannot edit this condition here yet."},
+        "de": {"text": "Diese Bedingung können Sie hier noch nicht bearbeiten."}
       }
     },
     {
@@ -4115,6 +4185,16 @@
       }
     },
     {
+      "id": "rules.edit_conditions",
+      "description": "Button that opens the conditions of the selected rule, and the name of that change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Edit conditions"},
+        "de": {"text": "Bedingungen bearbeiten"}
+      }
+    },
+    {
       "id": "rules.edit_selection",
       "description": "Button that opens the priority, the group and the exclusions of the selected rule, and the name of that change.",
       "parameters": {},
@@ -4242,6 +4322,16 @@
       "translations": {
         "en": {"text": "Group won by"},
         "de": {"text": "Gewinner der Gruppe"}
+      }
+    },
+    {
+      "id": "rules.field",
+      "description": "Label of what a condition of a rule compares, such as Bits, also where a change was refused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Field"},
+        "de": {"text": "Feld"}
       }
     },
     {
@@ -5122,6 +5212,16 @@
       "translations": {
         "en": {"text": "Unsupported value."},
         "de": {"text": "Nicht unterstützter Wert."}
+      }
+    },
+    {
+      "id": "rules.value",
+      "description": "Label of what a condition of a rule compares with, also where a change was refused.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Value"},
+        "de": {"text": "Wert"}
       }
     },
     {

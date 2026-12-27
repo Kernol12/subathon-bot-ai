@@ -2585,6 +2585,13 @@
         "text": "Not equal to"
       }
     },
+    "rules.add_condition": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Add condition"
+      }
+    },
     "rules.adjustment_ms": {
       "parameters": {},
       "plural": null,
@@ -2690,6 +2697,13 @@
         "text": "You do not have the right to this credit."
       }
     },
+    "rules.bad_count": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter 0 to 18446744073709551615 using digits only, without leading zeros."
+      }
+    },
     "rules.bad_points_amount": {
       "parameters": {},
       "plural": null,
@@ -2709,6 +2723,13 @@
       "plural": null,
       "forms": {
         "text": "Enter H:MM:SS or H:MM:SS.mmm."
+      }
+    },
+    "rules.change_condition": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change condition"
       }
     },
     "rules.change_trigger": {
@@ -2788,11 +2809,39 @@
         "text": "Required for every event"
       }
     },
+    "rules.comparison": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Comparison"
+      }
+    },
+    "rules.condition": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Condition"
+      }
+    },
+    "rules.condition_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change one condition at a time. When you add a second condition to the first, both must be met."
+      }
+    },
     "rules.condition_no_match": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Condition not met"
+      }
+    },
+    "rules.condition_readonly": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You cannot edit this condition here yet."
       }
     },
     "rules.condition_unknown": {
@@ -2886,6 +2935,13 @@
         "text": "Edit amounts"
       }
     },
+    "rules.edit_conditions": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Edit conditions"
+      }
+    },
     "rules.edit_selection": {
       "parameters": {},
       "plural": null,
@@ -2975,6 +3031,13 @@
       "plural": null,
       "forms": {
         "text": "Group won by"
+      }
+    },
+    "rules.field": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Field"
       }
     },
     "rules.first_action": {
@@ -3593,6 +3656,13 @@
       "plural": null,
       "forms": {
         "text": "Unsupported value."
+      }
+    },
+    "rules.value": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Value"
       }
     },
     "rules.when": {

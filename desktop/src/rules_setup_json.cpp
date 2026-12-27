@@ -103,6 +103,13 @@ const QHash<QString, QStringList> kOnly{
     {"event_name", {"named_event"}}};
 // The kinds that a new or changed trigger can have, since this server receives them.
 const QStringList kReceived{"subscription", "gift_bundle", "cheer", "payment_received"};
+// The fields that a new or changed condition can have, a number or whether something is so.
+const QStringList kOffered{"bits", "gift_count", "paused"};
+bool isCount(const QString &field) { return kFields["count"].contains(field); }
+bool isRight(const QString &count) { return QString::number(count.toULongLong()) == count; }
+QStringList ordersOf(const QString &field) {
+    return field.isEmpty() ? QStringList() : kOrder.first(isCount(field) ? 6 : 2);
+}
 
 // Why `value` is none of `words`, or nothing. A word that belongs elsewhere is a wrong form, any
 // other one is newer than this program.
@@ -126,6 +133,8 @@ QString nameOf(const QString &word) {
                                                 {"bits", "guided.bits"},
                                                 {"score_micro_points", "milestone.score"},
                                                 {"paused", "timer.status.paused"},
+                                                {"true", "provider.yes"},
+                                                {"false", "provider.no"},
                                                 {"ready", "scene.timer.lifecycle.ready"},
                                                 {"active", "scene.timer.lifecycle.active"},
                                                 {"finished", "scene.timer.lifecycle.finished"},
@@ -206,7 +215,7 @@ QString read(const QString &tag, const QJsonObject &from, Line &out) {
     }
     if (tag == u"count") {
         out.parts << Part{Part::Plain, text};
-        return QString::number(text.toULongLong()) == text ? QString() : kMalformed;
+        return isRight(text) ? QString() : kMalformed;
     }
     const auto whole = number(text);
     if (!whole)
@@ -235,6 +244,7 @@ QString read(const QJsonObject &node, qsizetype size, Node &out) {
     if (children.isEmpty() || children.size() > 4095)
         return kMalformed;
     out.line.parts = {Part{Part::Word, nameOf(tag)}};
+    out.line.group = tag;
     for (const auto &child : children) {
         const auto at = number(child.toString());
         if (!at || *at < 1 || *at >= size)
@@ -253,6 +263,7 @@ bool walk(QList<Node> &nodes, QSet<int> &seen, int node, const QString &path, in
     seen << node;
     out << nodes[node].line;
     out.last().path = path;
+    out.last().node = node;
     int place = 0;
     return std::ranges::all_of(nodes[node].children, [&](int child) {
         return walk(nodes, seen, child, path + '.' + QString::number(++place), level + 1, out);
@@ -311,6 +322,30 @@ QString read(const QJsonObject &rule, Rule &out) {
         if (const auto why = read(action.toObject(), out.changes.emplace_back()); !why.isEmpty())
             return why;
     return {};
+}
+
+// The condition for all events (-1) or that of a trigger, as lines and as sent.
+const QList<Line> &linesOf(const Rule &rule, int tree) {
+    return tree < 0 ? rule.common : rule.triggers[tree].condition;
+}
+QJsonArray nodesOf(const Rule &rule, int tree) {
+    return (tree < 0 ? rule.wire["common_condition"] : rule.wire["triggers"][tree]["condition"])
+        .toArray();
+}
+QString pathOf(const Line &line) { return line.path.isEmpty() ? QString("1") : line.path; }
+
+// The fields offered there: all its events have them, and one that can differ in them arrives. A
+// payment cannot, since it only reaches a rule when it is confirmed and came without a pause.
+QStringList fieldsOf(const Rule &rule, int tree) {
+    QStringList kinds, fields;
+    for (const auto &trigger : tree < 0 ? rule.triggers : rule.triggers.mid(tree, 1))
+        kinds << trigger.kind;
+    if (std::ranges::any_of(kReceived.first(3), [&](auto &kind) { return kinds.contains(kind); }))
+        for (const auto &field : kOffered)
+            if (const auto only = kOnly.value(field, kKinds);
+                std::ranges::all_of(kinds, [&](auto &kind) { return only.contains(kind); }))
+                fields << field;
+    return fields;
 }
 
 // Numbers the groups from 1 by the first rule of each.
@@ -570,6 +605,29 @@ bool isBroken(const QString &detail, const Rules &rules, const Rules &changed, c
     return true;
 }
 
+// What `path` names of the conditions of `rule`. A link names the condition that it leads to.
+void cite(const Rule &rule, const QString &path, Refusal &out) {
+    static const QRegularExpression entry(
+        R"(^\.(?:common_)?condition\[([0-9]+)\](?:\.(all|any|not)(?:\[([0-9]+)\])?)?)");
+    out.common = path.startsWith(u".common_condition");
+    const auto at = entry.match(path);
+    if (!at.hasMatch())
+        return;
+    const int tree = out.common ? -1 : out.trigger - 1, node = at.captured(1).toInt();
+    auto link = nodesOf(rule, tree)[node].toObject().value(at.captured(2));
+    if (at.hasCaptured(3))
+        link = link[at.captured(3).toInt()];
+    const int to = link.isString() ? link.toString().toInt() : node;
+    const auto &lines = linesOf(rule, tree);
+    if (const auto line = std::ranges::find(lines, to, &Line::node); line != lines.end())
+        out.path = pathOf(*line);
+    const auto last = path.section('.', -1);
+    out.entryId = last == u"field"                        ? "rules.field"
+                  : last == u"op"                         ? "rules.comparison"
+                  : last == u"value" || last == u"amount" ? "rules.value"
+                                                          : "";
+}
+
 // Why the server would not save this change of `rules` (§6.3). The place is in the changed rule or
 // the whole list, and a right that is missing is one for a rule that the change defines. A removal,
 // a move or a replacement can break an exclusion, and that of any rule.
@@ -618,6 +676,8 @@ QString read(const QJsonObject &body, const Rules &rules, const Edit &edit, Refu
         out.action = parts.captured(2).toInt() + 1;
     if (parts.hasCaptured(3))
         out.trigger = parts.captured(3).toInt() + 1;
+    if (out.rule >= 0)
+        cite(changed.definitions[out.rule], parts.captured(4), out);
     const bool right = defines && out.action && parts.captured(4) == u".delta";
     return right || !code.startsWith(u"author") ? QString() : kMalformed;
 }
@@ -756,6 +816,73 @@ QList<Choice> choices(const Trigger &trigger) {
             }
     }
     return all;
+}
+
+std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool add) {
+    const auto fields =
+        tree < -1 || tree >= rule.triggers.size() ? QStringList() : fieldsOf(rule, tree);
+    if (fields.isEmpty())
+        return {};
+    const auto nodes = nodesOf(rule, tree);
+    if (nodes.isEmpty() && node == -1 && add)
+        return Condition{tree, node, add, "1"};
+    const auto &lines = linesOf(rule, tree);
+    const auto line = std::ranges::find(lines, node, &Line::node);
+    if (line == lines.end() || (!add && !fields.contains(line->fact)))
+        return {};
+    const QJsonValue one = nodes[node].toObject().constBegin().value();
+    const auto path = pathOf(*line), op = one["op"].toString();
+    if (!add)
+        return Condition{
+            tree, node, add, path, line->fact, op, one["value"].toVariant().toString()};
+    // One alone and the new one become the two of a group. The one below a "not" is no list.
+    const auto size = nodes.size() == 1 ? 1 : one.toArray().size();
+    if (!size || nodes.size() == 4096)
+        return {};
+    return Condition{tree, node, add, path + '.' + QString::number(size + 1)};
+}
+
+bool isPossible(const Rule &rule, const Condition &one) {
+    const bool right = isCount(one.field) || QStringList{"", "true", "false"}.contains(one.value);
+    return fieldsOf(rule, one.tree).contains(one.field) && right &&
+           (one.op.isEmpty() || ordersOf(one.field).contains(one.op));
+}
+
+std::optional<Rule> withCondition(Rule rule, const Condition &one) {
+    const bool count = isCount(one.field);
+    if (one.op.isEmpty() || one.value.isEmpty() || (count && !isRight(one.value)))
+        return {};
+    const auto value = count ? QJsonValue(one.value) : QJsonValue(one.value == u"true");
+    const QJsonObject parts{{"field", one.field}, {"op", one.op}, {"value", value}};
+    const QJsonObject leaf{{count ? "count" : "flag", parts}};
+    auto nodes = nodesOf(rule, one.tree);
+    if (!one.add) {
+        if (nodes[one.node] == leaf)
+            return {};
+        nodes[one.node] = leaf;
+    } else {
+        if (nodes.size() == 1)
+            nodes.prepend(QJsonObject{{"all", QJsonArray{"1"}}});
+        if (!nodes.isEmpty()) {
+            auto group = nodes[one.node].toObject();
+            auto links = group.begin().value().toArray();
+            links << QString::number(nodes.size());
+            group.begin().value() = links;
+            nodes[one.node] = group;
+        }
+        nodes << leaf;
+    }
+    auto triggers = rule.wire["triggers"].toArray();
+    if (one.tree < 0) {
+        rule.wire["common_condition"] = nodes;
+        rule.common.clear();
+        read(nodes, rule.common);
+    } else {
+        auto trigger = triggers[one.tree].toObject();
+        trigger["condition"] = nodes;
+        triggers[one.tree] = trigger;
+    }
+    return withTriggers(rule, triggers);
 }
 
 // `word` with the first number from 1 that is not `taken`, as the server spells a reference.
@@ -968,12 +1095,64 @@ Attempt trySaved(const HttpReply &reply, const Rules &rules, const Edit &edit,
                                                         : Attempt{{}, "time.unsure"};
 }
 
+QVariantMap display(const Rule &rule, const std::optional<Condition> &one, bool done,
+                    const QLocale &locale) {
+    QVariantList trees;
+    for (int tree = -1; tree < rule.triggers.size(); ++tree) {
+        const auto can = [&](int node, bool add) {
+            return !one && conditionAt(rule, tree, node, add);
+        };
+        const auto &lines = linesOf(rule, tree);
+        auto shown = display(lines, locale);
+        for (int i = 0; i < lines.size(); ++i) {
+            auto line = shown[i].toMap();
+            const int node = lines[i].node;
+            const bool change = can(node, false),
+                       fixed = !one && !change && lines[i].group.isEmpty();
+            line.insert({{"path", pathOf(lines[i])},
+                         {"node", node},
+                         {"change", change},
+                         {"add", can(node, true)},
+                         {"readonly", fixed}});
+            shown[i] = line;
+        }
+        trees << QVariantMap{
+            {"nameId", tree < 0 ? QString("rules.common") : rule.triggers[tree].nameId},
+            {"add", can(-1, true)},
+            {"full", nodesOf(rule, tree).size() == 4096},
+            {"lines", shown}};
+    }
+    if (!one)
+        return {{"trees", trees}, {"form", QVariantMap()}};
+    const auto listed = [](const QStringList &words, const QString &chosen) {
+        QVariantList all;
+        for (const auto &word : words)
+            all << QVariantMap{{"word", word}, {"nameId", nameOf(word)}, {"on", word == chosen}};
+        return all;
+    };
+    const auto &[tree, node, add, path, field, op, value] = *one;
+    const bool count = isCount(field), wrong = count && !value.isEmpty() && !isRight(value);
+    const QStringList flags{"true", "false"};
+    const QVariantMap form{{"changeId", add ? "rules.add_condition" : "rules.change_condition"},
+                           {"tree", tree + 1},
+                           {"path", path},
+                           {"fields", listed(fieldsOf(rule, tree), field)},
+                           {"comparisons", listed(ordersOf(field), op)},
+                           {"values", listed(flags.first(count || field.isEmpty() ? 0 : 2), value)},
+                           {"count", count},
+                           {"text", count ? value : QString()},
+                           {"problemId", wrong ? "rules.bad_count" : ""},
+                           {"done", done}};
+    return {{"trees", trees}, {"form", form}};
+}
+
 QVariantMap display(const Trial &trial, const QLocale &locale) {
     if (const auto &why = trial.refusal) {
         QVariantMap refusal{{"nameId", why->nameId},
                             {"rule", why->rule},
                             {"action", why->action},
                             {"trigger", why->trigger}};
+        refusal.insert({{"common", why->common}, {"path", why->path}, {"entryId", why->entryId}});
         if (why->target >= 0)
             refusal.insert({{"target", why->target}, {"targetName", why->targetName}});
         return {{"refusal", refusal}};

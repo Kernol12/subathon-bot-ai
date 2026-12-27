@@ -1842,6 +1842,11 @@
       <extracomment>Comparison at the start of a line, before a person in brackets.</extracomment>
       <translation>Not equal to</translation>
     </message>
+    <message id="rules.add_condition">
+      <source>Add condition</source>
+      <extracomment>Button that begins a new condition at one place of a rule, and the name of that change.</extracomment>
+      <translation>Add condition</translation>
+    </message>
     <message id="rules.adjustment_ms">
       <source>Adjustment</source>
       <extracomment>Name of what a rule compares: the time of a manual adjustment.</extracomment>
@@ -1917,6 +1922,11 @@
       <extracomment>Why the server would not save a switched rule.</extracomment>
       <translation>You do not have the right to this credit.</translation>
     </message>
+    <message id="rules.bad_count">
+      <source>Enter 0 to 18446744073709551615 using digits only, without leading zeros.</source>
+      <extracomment>What is wrong with the number typed for a condition of a rule.</extracomment>
+      <translation>Enter 0 to 18446744073709551615 using digits only, without leading zeros.</translation>
+    </message>
     <message id="rules.bad_points_amount">
       <source>Enter a number such as 1.5.</source>
       <extracomment>Below the points of an action of a rule: what was typed is no such number.</extracomment>
@@ -1931,6 +1941,11 @@
       <source>Enter H:MM:SS or H:MM:SS.mmm.</source>
       <extracomment>Below the time of an action of a rule: what was typed is no such time.</extracomment>
       <translation>Enter H:MM:SS or H:MM:SS.mmm.</translation>
+    </message>
+    <message id="rules.change_condition">
+      <source>Change condition</source>
+      <extracomment>Button that begins to change one condition of a rule, and the name of that change.</extracomment>
+      <translation>Change condition</translation>
     </message>
     <message id="rules.change_trigger">
       <source>Change to</source>
@@ -1987,10 +2002,30 @@
       <extracomment>Above the conditions that must hold whatever the event is.</extracomment>
       <translation>Required for every event</translation>
     </message>
+    <message id="rules.comparison">
+      <source>Comparison</source>
+      <extracomment>Label of the ways to compare in a condition of a rule, such as &quot;at least&quot;, also where a change was refused.</extracomment>
+      <translation>Comparison</translation>
+    </message>
+    <message id="rules.condition">
+      <source>Condition</source>
+      <extracomment>Before the number of a condition of a rule, where a change was refused.</extracomment>
+      <translation>Condition</translation>
+    </message>
+    <message id="rules.condition_hint">
+      <source>Change one condition at a time. When you add a second condition to the first, both must be met.</source>
+      <extracomment>Above the conditions of a rule, how they can be changed.</extracomment>
+      <translation>Change one condition at a time. When you add a second condition to the first, both must be met.</translation>
+    </message>
     <message id="rules.condition_no_match">
       <source>Condition not met</source>
       <extracomment>Outcome of a rule in a trial.</extracomment>
       <translation>Condition not met</translation>
+    </message>
+    <message id="rules.condition_readonly">
+      <source>You cannot edit this condition here yet.</source>
+      <extracomment>Below a condition of a rule that the page can only show.</extracomment>
+      <translation>You cannot edit this condition here yet.</translation>
     </message>
     <message id="rules.condition_unknown">
       <source>Missing information</source>
@@ -2057,6 +2092,11 @@
       <extracomment>Button that opens the time and points of the selected rule, to be tried and then saved.</extracomment>
       <translation>Edit amounts</translation>
     </message>
+    <message id="rules.edit_conditions">
+      <source>Edit conditions</source>
+      <extracomment>Button that opens the conditions of the selected rule, and the name of that change.</extracomment>
+      <translation>Edit conditions</translation>
+    </message>
     <message id="rules.edit_selection">
       <source>Priority, group, exclusions</source>
       <extracomment>Button that opens the priority, the group and the exclusions of the selected rule, and the name of that change.</extracomment>
@@ -2121,6 +2161,11 @@
       <source>Group won by</source>
       <extracomment>Outcome of a rule in a trial, before the name of the rule that won.</extracomment>
       <translation>Group won by</translation>
+    </message>
+    <message id="rules.field">
+      <source>Field</source>
+      <extracomment>Label of what a condition of a rule compares, such as Bits, also where a change was refused.</extracomment>
+      <translation>Field</translation>
     </message>
     <message id="rules.first_action">
       <source>Add first action</source>
@@ -2561,6 +2606,11 @@
       <source>Unsupported value.</source>
       <extracomment>Why the server would not save a switched rule.</extracomment>
       <translation>Unsupported value.</translation>
+    </message>
+    <message id="rules.value">
+      <source>Value</source>
+      <extracomment>Label of what a condition of a rule compares with, also where a change was refused.</extracomment>
+      <translation>Value</translation>
     </message>
     <message id="rules.when">
       <source>When</source>

@@ -27,6 +27,9 @@ struct Line {     // of a condition, read from its root
     QList<Part> parts;
     bool person = false; // a comparison, then three names each with its text
     QString fact = {}; // the field or the state compared, as the server spells it, if not a person
+    // "all", "any" or "not" if it is no comparison, and its index in the condition as sent.
+    QString group = {};
+    int node = 0;
     bool operator==(const Line &) const = default;
 };
 struct Trigger {
@@ -77,6 +80,10 @@ struct Refusal {
     int rule = -1;   // an index into the changed rules, or -1 for all of them
     int action = 0;  // of this rule, from 1, or 0
     int trigger = 0; // as the action
+    // Of a condition, which is the one for all events or that of the trigger: the path of its line
+    // and the name of what is wrong there.
+    bool common = false;
+    QString path, entryId;
     // The rule that `rule` may not exclude any more, unless -1: by its index in the changed rules,
     // or in the saved ones if it was removed.
     int target = -1;
@@ -113,6 +120,21 @@ struct Choice {
 // All that `trigger` could be instead, or what a new one can be. None if its own kind is not
 // received.
 QList<Choice> choices(const Trigger &trigger = {});
+// One condition that is added or changed.
+struct Condition {
+    int tree, node; // the trigger or -1 for all events, and the index there or -1 if it is empty
+    bool add;       // beside or below that one, or else instead of it
+    QString path;   // that it has or gets, "1" for one alone
+    // As the server spells them, a number as typed.
+    QString field = {}, op = {}, value = {};
+    bool operator==(const Condition &) const = default;
+};
+// What can begin at this place of `rule`, with all that a changed condition has.
+std::optional<Condition> conditionAt(const Rule &rule, int tree, int node, bool add);
+// Whether it can have this field, and that this comparison and value, or none yet.
+bool isPossible(const Rule &rule, const Condition &condition);
+// `rule` with it. Nothing while it is not complete or wrong, or leaves the rule as it is.
+std::optional<Rule> withCondition(Rule rule, const Condition &condition);
 // The first reference of "action/1", "action/2" and so on that no action of `rule` has.
 QString newAction(const Rule &rule);
 // What a person types as the time or the points of a change, as the server spells it, or the
@@ -173,6 +195,10 @@ QVariantMap display(const Trial &trial, const QLocale &locale);
 // unit; every other spelling stays exactly as it is and has one.
 QVariantMap display(const Change &change, const QLocale &locale);
 QString amountText(const Change &change, const QLocale &locale); // with its unit
+
+// All conditions of `rule` and what is entered, as RulesSetupModel::draft has them.
+QVariantMap display(const Rule &rule, const std::optional<Condition> &condition, bool done,
+                    const QLocale &locale);
 
 // For each line path, person and parts, each with one of id, text (the owner's own) or value.
 QVariantList display(const QList<Line> &condition, const QLocale &locale);
