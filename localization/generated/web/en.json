@@ -2781,6 +2781,13 @@
         "text": "Phase"
       }
     },
+    "rules.description": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Description"
+      }
+    },
     "rules.draft_action": {
       "parameters": {},
       "plural": null,
@@ -2823,11 +2830,25 @@
         "text": "Unsaved change"
       }
     },
+    "rules.duplicate": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Duplicate"
+      }
+    },
     "rules.edit_amounts": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Edit amounts"
+      }
+    },
+    "rules.edit_text": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Name and description"
       }
     },
     "rules.empty": {
@@ -2863,6 +2884,20 @@
       "plural": null,
       "forms": {
         "text": "Excluded by"
+      }
+    },
+    "rules.excluded_rank": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The excluded rule must rank lower."
+      }
+    },
+    "rules.excluded_removed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This rule excludes the removed rule."
       }
     },
     "rules.excludes": {
@@ -2956,6 +2991,13 @@
         "text": "The current rules match this change. You can discard the draft."
       }
     },
+    "rules.insert": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Insert rule"
+      }
+    },
     "rules.invalid_syntax": {
       "parameters": {},
       "plural": null,
@@ -3047,11 +3089,39 @@
         "text": "Modifier"
       }
     },
+    "rules.move_down": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Move down"
+      }
+    },
+    "rules.move_up": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Move up"
+      }
+    },
     "rules.ms": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "ms"
+      }
+    },
+    "rules.name": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Name"
+      }
+    },
+    "rules.name_required": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a name."
       }
     },
     "rules.named_event": {
@@ -3066,6 +3136,13 @@
       "plural": null,
       "forms": {
         "text": "Points cannot be negative."
+      }
+    },
+    "rules.new_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Off. Matches every cheer. No actions yet."
       }
     },
     "rules.next": {
@@ -3206,6 +3283,13 @@
       "plural": null,
       "forms": {
         "text": "Refund"
+      }
+    },
+    "rules.remove": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove rule"
       }
     },
     "rules.requested": {

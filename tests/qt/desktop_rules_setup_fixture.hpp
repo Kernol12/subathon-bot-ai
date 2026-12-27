@@ -205,6 +205,34 @@ inline HttpReply savedAs(const HttpReply &rules, int index, bool on, const QStri
     return rulesOf(configuration, list);
 }
 
+// #1838: the rules of a reply, to be put together anew.
+inline QJsonArray listOf(const HttpReply &rules) {
+    return QJsonDocument::fromJson(rules.body)["definitions"].toArray();
+}
+// `rule` as the server stores it with revision 1. A move leaves the versions of the `actions`.
+inline QJsonObject stamped(QJsonObject rule, bool actions = true) {
+    const QString version = "73657475702f312f30";
+    rule["version_ref"] = version;
+    QJsonArray all;
+    for (const QJsonValue action : rule["actions"].toArray()) {
+        auto one = action.toObject();
+        if (actions)
+            one["version_ref"] = version;
+        all << one;
+    }
+    rule["actions"] = all;
+    return rule;
+}
+// Alpha and Beta, both on and equal in one group. Beta adds 17 ms.
+inline HttpReply equalRules() {
+    auto alpha = ruleLike("61", "Alpha"), beta = ruleLike("62", "Beta");
+    alpha["exclusive_group_ref"] = beta["exclusive_group_ref"] = "67";
+    beta["actions"] = QJsonDocument::fromJson(R"([{"action_ref": "62", "version_ref": "31",
+        "delta": {"unit": "milliseconds", "target_ref": "6d61696e", "fixed": "17"}}])")
+                          .array();
+    return rulesOf("74", {alpha, beta});
+}
+
 // #418: the settings of the rows about a trial. "K" is one group of four rules: Alpha also excludes
 // Beta, and Delta is off; its first change is the example's own. The others have only Alpha;
 // "milliseconds" and "micro_points" give it two changes of this unit.
@@ -304,6 +332,14 @@ inline HttpReply rulesReply(const QString &name) {
         return rulesPair();
     if (name == u"Empty" || name.startsWith(u"First "))
         return firstReply(name);
+    if (name == u"T")
+        return equalRules();
+    if (name == u"Cat") { // #1838: G as saved with another name and no description
+        auto rule = listOf(rulesReply("G"))[0].toObject();
+        rule["name"] = QString(QChar(0x732B));
+        rule["description"] = "";
+        return rulesOf("8b", {stamped(rule)});
+    }
     if (const auto conditions = conditionsReply(name))
         return *conditions;
     if (const auto settings = settingsToTry(name))
@@ -478,8 +514,33 @@ inline HttpReply amountsReply(const QString &name) {
                                          '[' + decided("61", "selected", effects) +
                                              (pair ? ',' + decided("62", "disabled") : "") + ']')));
 }
-// "G off" and "K on", which is K0 with Alpha on again; one of amountsReply; a code with its place,
-// or a status with its code.
+// #1838: the answers to a change of the list. Only a removal has no version.
+inline QByteArray unversioned(const QByteArray &body) {
+    return changed(body, R"("73657475702f312f30")", "null");
+}
+// Of G with other texts, named "Texts 8a" after the settings; of equalRules() "Alone 8c" without
+// Alpha and "Beta first 85" in the other order.
+inline HttpReply orderReply(const QString &name) {
+    const auto settings = name.section(' ', -1).toLatin1();
+    const auto beta = decided("62", "selected", effect("62", "milliseconds", "17", "17"));
+    const QByteArray totals = "1 17 3600017 0 false";
+    if (name.startsWith(u"Texts "))
+        return reply(200, acceptedBody(tried(
+                              settings, "100", {}, "1 60000 3660000 0 false",
+                              '[' +
+                                  decided("737562", "selected",
+                                          effect("616464", "milliseconds", "60000", "60000")) +
+                                  ']')));
+    if (name.startsWith(u"Alone "))
+        return reply(
+            200, unversioned(acceptedBody(tried(settings, "100", {}, totals, '[' + beta + ']'))));
+    return reply(
+        200, acceptedBody(tried(settings, "100", {}, totals,
+                                '[' + beta + ',' + decided("61", "exclusive_group", {}, "62") + ']',
+                                R"([["62","61"]])")));
+}
+// "G off" and "K on", which is K0 with Alpha on again; one of amountsReply or orderReply; a code
+// with its place, or a status with its code.
 inline HttpReply draftReply(const QString &name) {
     if (name == u"G off")
         return reply(200, acceptedBody(tried("7273", "100", {}, "0 0 3600000 0 false",
@@ -488,6 +549,8 @@ inline HttpReply draftReply(const QString &name) {
         return reply(200, acceptedBody(triedBody("K")));
     if (name.startsWith(u"Pair ") || name.startsWith(u"First "))
         return amountsReply(name);
+    if (name.startsWith(u"Texts ") || name.startsWith(u"Alone ") || name.startsWith(u"Beta "))
+        return orderReply(name);
     const auto first = name.section(' ', 0, 0), second = name.section(' ', 1);
     if (const int status = first.toInt())
         return second.isEmpty() ? reply(status, {}) : timeRefused(status, second.toLatin1());

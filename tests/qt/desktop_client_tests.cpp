@@ -438,6 +438,109 @@ void denyLate(TimerRig &r, SignOutPeer &peer, TimerTransport::Completion &out, Q
     QCOMPARE(peer.signOuts, 0);
 }
 
+// #1838: the list or the texts of one rule changed. The same as saveAt, with the outcome by the
+// names that the change leads to; about the draft also what it is, its texts and these names.
+QString orderAt(const DraftRig &r) {
+    const auto draft = r.model.draft(), refusal = r.model.trial()["refusal"].toMap();
+    const auto names = draft["names"].toStringList();
+    auto said = draftAt(r).split(" / ");
+    said[4] = trialOf(r.model.trial(), names).join(" | ");
+    if (!draft.isEmpty())
+        said[1] = draft["changeId"].toString() + ' ' + said[1];
+    if (draft.contains("to"))
+        said[1] += " > " + QString::number(draft["to"].toInt() + 1);
+    for (const auto &text : draft["texts"].toList())
+        said[1] += " [" + text.toMap()["text"].toString() + ']';
+    for (int i = 0; i < names.size(); ++i)
+        said[1] += QString(" #%1 ").arg(i + 1) + names[i];
+    if (refusal.contains("target"))
+        said.last() += QString(" > %1. ").arg(refusal["target"].toInt() + 1) +
+                       refusal["targetName"].toString();
+    return said.join(" / ") + " // " + r.model.saveId() + (r.model.canSave() ? "[Save]" : "");
+}
+// Begins `what` on the rule at `index`. Says that it cannot, or nothing.
+QString begun(DraftRig &r, const QString &what, int index = 0) {
+    r.model.select(index);
+    r.model.beginChange(what);
+    return r.model.draft()["changeId"] == what ? QString() : "no draft";
+}
+// The same as the first thing after signing in before the first Start with these rules.
+QString first(DraftRig &r, const HttpReply &rules, const QString &what, int index = 0) {
+    return r.begin() == kRulesOpen && r.notStarted() && r.rulesAnswer(rules) ? begun(r, what, index)
+                                                                             : "no rules";
+}
+// A change of `rules` as it is sent, all but the Bits or what only a save has.
+QJsonObject orderOf(const HttpReply &rules, const QString &kind, int index, QJsonObject rule = {}) {
+    const auto settings = QJsonDocument::fromJson(rules.body)["configuration_ref"];
+    QJsonObject change{
+        {"configuration_ref", settings}, {"kind", kind}, {"index", QString::number(index)}};
+    if (rule.isEmpty())
+        return change;
+    QJsonArray actions;
+    for (const QJsonValue action : rule["actions"].toArray())
+        actions << QJsonObject{{"action_ref", action["action_ref"]}, {"delta", action["delta"]}};
+    rule["actions"] = actions;
+    rule.remove("version_ref");
+    change["definition"] = rule;
+    return change;
+}
+// Such a request with the rule read from its text, if it has one.
+QJsonObject orderIn(const QByteArray &body) {
+    const auto sent = QJsonDocument::fromJson(body).object();
+    return sent.contains("definition") ? draftIn(body) : sent;
+}
+// Tries `change` as sendDraft does and answers with `body`. Says what went wrong, or nothing.
+QString triedAs(DraftRig &r, QJsonObject change, const QByteArray &body, int all = 1,
+                int tries = 0) {
+    if (const auto why = sendDraft(r, all, tries); !why.isEmpty())
+        return why;
+    change["bits"] = "100";
+    if (orderIn(r.drafts.last()) != change)
+        return r.drafts.last();
+    return r.draftAnswer(reply(200, body)) ? QString() : "no answer";
+}
+// Saves what was accepted: the ID, if it is `change` with the rule byte for byte as it was tried.
+QString savedOf(DraftRig &r, QJsonObject change, int all = 1) {
+    static const QRegularExpression hex(QRegularExpression::anchoredPattern("[0-9a-f]{32}"));
+    if (const auto why = sendSave(r, all); !why.isEmpty())
+        return why;
+    auto sent = orderIn(r.saves.last());
+    const auto id = sent.take("operation_id").toString();
+    change["expected_revision"] = "0";
+    const bool same = sent == change && ruleIn(r.saves.last()) == ruleIn(r.drafts.last());
+    return same && hex.match(id).hasMatch() ? id : "another save";
+}
+// The same, confirmed with `settings` and with `rules` as the answer to the new read. Says how the
+// page stands then.
+QString stored(DraftRig &r, const QJsonObject &change, const QByteArray &settings,
+               const QJsonArray &rules) {
+    if (const auto id = savedOf(r, change); id.size() != 32)
+        return id;
+    const auto body = savedBody(settings);
+    if (!r.saveAnswer(reply(200, change["kind"] == "remove" ? unversioned(body) : body)) ||
+        orderAt(r) != u"offered | time.loading / saved / 100 /  /  // time.saved")
+        return "not confirmed";
+    return r.rulesAnswer(rulesOf(settings, rules)) ? orderAt(r) : "no read";
+}
+const QString kStored = " / saved / 100 /  /  // time.saved";
+const QString kRule1 = "72756c652f31", kCat = QChar(0x732B); // "rule/1"
+// An inserted rule as a read gives it after its save, and the trial with it alone.
+QJsonObject newRule(const QString &name, const QString &ref = kRule1) {
+    auto rule = QJsonDocument::fromJson(
+                    R"({"description":"","enabled":false,"priority":"0","exclusive_group_ref":null,
+                        "excluded_rule_refs":[],"common_condition":[],
+                        "triggers":[{"kind":"cheer","condition":[]}],"actions":[]})")
+                    .object();
+    rule["rule_ref"] = ref;
+    rule["name"] = name;
+    return stamped(rule);
+}
+QByteArray idle(const QByteArray &settings, const QByteArray &rules) {
+    return acceptedBody(tried(settings, "100", {}, "0 0 3600000 0 false", '[' + rules + ']'));
+}
+const QByteArray kNewOff = decided("72756c652f31", "disabled");
+const QByteArray kMinute = effect("616464", "milliseconds", "60000", "60000");
+
 } // namespace
 
 class DesktopClientTests : public QObject {
@@ -4701,6 +4804,435 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.drafts.size() + r.saves.size(), 6);
         r.model.discard();
         QCOMPARE(saveAt(r), "offered | [Alpha] / saved / 100 /  /  // ");
+    }
+
+    // #1838: the list and the texts of one rule changed, tried and saved. Rows O1-O15 are the
+    // brief's table.
+    void RulesO1_insert() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesReply("E0");
+        QCOMPARE(first(r, rules, "rules.edit_text"), "no draft");
+        for (const char *what : {"rules.duplicate", "rules.remove", "rules.move_up"})
+            QCOMPARE(begun(r, what), "no draft");
+        QCOMPARE(begun(r, "rules.insert"), "");
+        const QString about = "offered | rules.empty / rules.insert 1. ";
+        QCOMPARE(orderAt(r), about + " off [] [] #1  /  /  /  // ");
+        r.model.editText(0, "X");
+        const auto change = orderOf(rules, "new", 0, newRule("X"));
+        QCOMPARE(triedAs(r, change, idle("81", kNewOff)), "");
+        QCOMPARE(orderAt(r), about + "X off [X] [] #1 X / 100 /  / 100 0 0:00:00 1:00:00 0 No | "
+                                     "1. X: Off // [Save]");
+        QCOMPARE(stored(r, change, "81", {newRule("X")}), "offered | [X]" + kStored);
+        r.model.editAmounts();
+        QVERIFY(r.model.draft()["first"].toBool());
+    }
+
+    // The copy is tried with another rule selected, and is selected itself once it is there.
+    void RulesO2_duplicate() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesReply("Pair");
+        QCOMPARE(first(r, rules, "rules.duplicate"), "");
+        r.model.select(1);
+        const auto pair = listOf(rules);
+        auto copy = pair[0].toObject();
+        copy["rule_ref"] = kRule1;
+        copy["enabled"] = false;
+        const auto change = orderOf(rules, "new", 1, copy);
+        const auto both = effect("616464", "milliseconds", "0", "0") + ',' +
+                          effect("63", "micro_points", "1200", "1200");
+        const auto off = decided("62", "disabled");
+        const auto all = '[' + decided("61", "selected", both) + ',' + kNewOff + ',' + off + ']';
+        const auto trial = tried("82", "100", {}, "1 0 3600000 1200 false", all);
+        QCOMPARE(triedAs(r, change, acceptedBody(trial)), "");
+        QCOMPARE(orderAt(r), "offered | Alpha | [Beta] / rules.duplicate 2. Alpha off [Alpha] [" +
+                                 copy["description"].toString() +
+                                 "] #1 Alpha #2 Alpha #3 Beta / 100 /  / 100 1 0:00:00 1:00:00 "
+                                 "+0.0012 No | 1. Alpha: Selected, Time 0:00:00 > 0:00:00 No, "
+                                 "Points +0.0012 > +0.0012 | 2. Alpha: Off | 3. Beta: Off // "
+                                 "[Save]");
+        QCOMPARE(stored(r, change, "82", {pair[0], stamped(copy), pair[1]}),
+                 "offered | Alpha | [Alpha] | Beta" + kStored);
+        for (const int i : {0, 1})
+            QCOMPARE(r.model.rules()[i].toMap()["excludes"].toList(), QVariantList{2});
+    }
+
+    void RulesO3_texts_data() {
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QByteArray>("settings");
+        QTest::newRow("name") << kCat << QByteArray("83");
+        QTest::newRow("description") << ownText() << QByteArray("84");
+    }
+    void RulesO3_texts() {
+        QFETCH(QString, text);
+        QFETCH(QByteArray, settings);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        r.model.setLanguageModel(language);
+        const auto rules = rulesReply("G");
+        QCOMPARE(first(r, rules, "rules.edit_text"), "");
+        r.model.editText(text == kCat ? 0 : 1, text);
+        auto rule = listOf(rules)[0].toObject();
+        rule[QTest::currentDataTag()] = text;
+        const auto change = orderOf(rules, "replace", 0, rule);
+        QCOMPARE(triedAs(r, change, orderReply("Texts " + settings).body), "");
+        const auto name = rule["name"].toString();
+        const auto about = kShownG + " / rules.edit_text 1. " + name + " on [" + name + "] [" +
+                           rule["description"].toString() + "] #1 " + name +
+                           " / 100 /  / 100 1 +0:01:00 1:01:00 0 ";
+        QCOMPARE(orderAt(r),
+                 about + "No | 1. " + name + ": Selected, Time +0:01:00 > +0:01:00 No // [Save]");
+        QVERIFY(language.setLanguage("de"));
+        QCOMPARE(orderAt(r), about + "Nein | 1. " + name +
+                                 ": Ausgewählt, Zeit +0:01:00 > +0:01:00 Nein // [Save]");
+        QCOMPARE(stored(r, change, settings, {stamped(rule)}),
+                 "offered | [" + name + ']' + kStored);
+    }
+
+    void RulesO4_wrong_data() {
+        QTest::addColumn<int>("field");
+        QTest::addColumn<QString>("text");
+        QTest::addColumn<QString>("problem");
+        const QString full(2048, QChar(0xE9));
+        QTest::newRow("no name") << 0 << "" << "rules.name_required";
+        QTest::newRow("4096 bytes") << 0 << full << "";
+        QTest::newRow("4097 bytes") << 0 << full + 'x' << "rules.resource_limit";
+        QTest::newRow("description") << 1 << QString(4097, 'x') << "rules.resource_limit";
+    }
+    void RulesO4_wrong() {
+        QFETCH(int, field);
+        QFETCH(QString, text);
+        QFETCH(QString, problem);
+        DraftRig r;
+        QCOMPARE(first(r, rulesReply("G"), "rules.edit_text"), "");
+        r.model.editText(field, text);
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        const auto texts = r.model.draft()["texts"].toList();
+        const auto wrong = texts[field].toMap();
+        QCOMPARE(wrong["text"].toString(), text);
+        QCOMPARE(wrong["problemId"].toString(), problem);
+        QCOMPARE(texts[1 - field].toMap()["problemId"].toString(), "");
+        QCOMPARE(r.model.trialId(), problem.isEmpty() ? "time.large" : "");
+        QCOMPARE(r.model.bits(), "100");
+        QCOMPARE(r.drafts.size() + r.tries.size() + r.saves.size(), 0);
+    }
+
+    void RulesO5_move_data() {
+        QTest::addColumn<int>("from");
+        QTest::addColumn<QString>("draft");
+        QTest::addColumn<QString>("after");
+        QTest::newRow("85") << 1 << "Alpha | [Beta] / rules.move_up 2. Beta on > 1"
+                            << "[Beta] | Alpha";
+        QTest::newRow("86") << 0 << "[Alpha] | Beta / rules.move_down 1. Alpha on > 2"
+                            << "Beta | [Alpha]";
+    }
+    void RulesO5_move() {
+        QFETCH(int, from);
+        QFETCH(QString, draft);
+        QFETCH(QString, after);
+        const QByteArray settings = QTest::currentDataTag();
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesReply("T");
+        QCOMPARE(first(r, rules, "rules.move_up"), "no draft");
+        QCOMPARE(begun(r, "rules.move_down", 1), "no draft");
+        QCOMPARE(attempt(r), "");
+        const auto behind = decided("62", "exclusive_group", {}, "61");
+        QVERIFY(r.tryAnswer(
+            reply(200, tried("74", "100", {}, "1 60000 3660000 0 false",
+                             '[' + decided("61", "selected", kMinute) + ',' + behind + ']',
+                             R"([["61","62"]])"))));
+        QCOMPARE(tryAt(r).section(" / ", 3),
+                 "100 1 +0:01:00 1:01:00 0 No | 1. Alpha: Selected, Time +0:01:00 > +0:01:00 No | "
+                 "2. Beta: Group won by 1. Alpha | 1. Alpha = 2. Beta");
+        QCOMPARE(begun(r, from ? "rules.move_up" : "rules.move_down", from), "");
+        auto change = orderOf(rules, "move", from);
+        change["to"] = QString::number(1 - from);
+        QCOMPARE(triedAs(r, change, orderReply("Beta first " + settings).body, 1, 1), "");
+        QCOMPARE(orderAt(r), "offered | " + draft +
+                                 " #1 Beta #2 Alpha / 100 /  / 100 1 +0:00:00.017 1:00:00.017 0 No "
+                                 "| 1. Beta: Selected, Time +0:00:00.017 > +0:00:00.017 No | "
+                                 "2. Alpha: Group won by 1. Beta | 1. Beta = 2. Alpha // [Save]");
+        auto all = listOf(rules);
+        all[from] = stamped(all[from].toObject(), false);
+        QCOMPARE(stored(r, change, settings, {all[1], all[0]}), "offered | " + after + kStored);
+    }
+
+    void RulesO6_remove() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesReply("G");
+        QCOMPARE(first(r, rules, "rules.move_up"), "no draft");
+        QCOMPARE(begun(r, "rules.move_down"), "no draft");
+        QCOMPARE(begun(r, "rules.remove"), "");
+        const auto change = orderOf(rules, "remove", 0);
+        QCOMPARE(triedAs(r, change, unversioned(idle("87", {}))), "");
+        QCOMPARE(orderAt(r), kShownG + " / rules.remove 1. Subscription or cheer on / 100 /  / 100 "
+                                       "0 0:00:00 1:00:00 0 No // [Save]");
+        QCOMPARE(stored(r, change, "87", {}), "offered | rules.empty" + kStored);
+        QCOMPARE(r.model.selected(), -1);
+        QVERIFY(r.model.canInsert());
+    }
+
+    // An exclusion that no longer holds names both rules. One that contradicts the change is no
+    // answer to it.
+    void RulesO7_edge_data() {
+        QTest::addColumn<QStringList>("details"); // the wrong one and the right one
+        QTest::addColumn<QString>("en");
+        QTest::addColumn<QString>("de");
+        const QString gone = "no such rule", rank = "rules.definitions[0] does not rank lower";
+        QTest::newRow("rules.remove")
+            << QStringList{rank, gone} << "This rule excludes the removed rule. @0.0 > 2. Beta"
+            << "Diese Regel schließt die entfernte Regel aus. @0.0 > 2. Beta";
+        QTest::newRow("rules.move_up")
+            << QStringList{gone, rank} << "The excluded rule must rank lower. @1.0 > 1. Beta"
+            << "Die ausgeschlossene Regel muss nachrangig sein. @1.0 > 1. Beta";
+    }
+    void RulesO7_edge() {
+        QFETCH(QStringList, details);
+        QFETCH(QString, en);
+        QFETCH(QString, de);
+        const QString what = QTest::currentDataTag();
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(first(r, rulesReply("Pair"), what, 1), "");
+        const QByteArray at = what == u"rules.remove" ? "[0]" : "[1]";
+        const auto answer = [&](const QString &detail) {
+            const auto body =
+                refusedBody("invalid_value", "rules.definitions" + at + ".excluded_rule_refs[0]");
+            return reply(200, changed(body, "null", '"' + detail.toLatin1() + '"'));
+        };
+        QCOMPARE(sendDraft(r), "");
+        const auto about = orderAt(r).section(" / ", 0, 2);
+        QVERIFY(r.draftAnswer(answer(details[0])));
+        QCOMPARE(orderAt(r), about + " / guided.trial_invalid /  // ");
+        QCOMPARE(sendDraft(r, 2), "");
+        QVERIFY(r.draftAnswer(answer(details[1])));
+        QCOMPARE(orderAt(r), about + " /  / no selection / " + en + " // ");
+        QVERIFY(language.setLanguage("de"));
+        QCOMPARE(orderAt(r).section(" / ", 5), de + " // ");
+        QCOMPARE(r.model.bits(), "100");
+    }
+
+    void RulesO8_right_data() {
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("author_use") << "You do not have the right to this credit.";
+        QTest::newRow("author_grant")
+            << "You may use this credit yourself, but not put it into a rule.";
+    }
+    void RulesO8_right() {
+        QFETCH(QString, expected);
+        const QByteArray code = QTest::currentDataTag();
+        const bool saving = code == "author_grant";
+        const auto refusal = reply(200, refusedBody(code, "rules.definitions[1].actions[1].delta"));
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(first(r, rulesReply("Pair"), "rules.duplicate"), "");
+        QCOMPARE(sendDraft(r), "");
+        const auto about = orderAt(r).section(" / ", 0, 2);
+        if (saving) {
+            const auto trial = tried("82", "100", "limit_reached", {}, "null");
+            QVERIFY(r.draftAnswer(reply(200, acceptedBody(trial))));
+            QCOMPARE(sendSave(r), "");
+            QVERIFY(r.saveAnswer(refusal) && r.rulesAnswer(rulesReply("Pair")));
+        } else {
+            QVERIFY(r.draftAnswer(refusal));
+        }
+        QCOMPARE(orderAt(r), about + " /  / no selection / " + expected + " @1.2 // ");
+        r.model.save();
+        QCOMPARE(r.drafts.size(), 1);
+        QCOMPARE(r.saves.size(), saving ? 1 : 0);
+    }
+
+    void RulesO9_start_data() { RulesAM8_start_data(); }
+    void RulesO9_start() {
+        QFETCH(QString, expected); // from the state on
+        const bool locked = QTest::currentDataTag() == QByteArray("locked");
+        DraftRig r;
+        QVERIFY(r.begin() == kRulesOpen && r.rulesAnswer(rulesReply("G")) && r.timePending);
+        QCOMPARE(begun(r, "rules.edit_text"), "no draft");
+        QVERIFY(!r.model.canInsert() && r.timeAnswer(timeReply("G")));
+        QCOMPARE(begun(r, "rules.edit_text"), "");
+        r.model.editText(0, kCat);
+        QCOMPARE(sendDraft(r), "");
+        r.timePoll.advance(ms(1000));
+        QVERIFY(r.timePending);
+        if (locked)
+            QVERIFY(r.timeAnswer(timeReply("G locked")));
+        else
+            r.timePoll.advance(ms(2001));
+        QCOMPARE(r.draftsLate.size(), 1);
+        r.draftsLate.first()(orderReply("Texts 83"));
+        const auto about = [](const QString &state) {
+            return kShownG + " / rules.edit_text 1. " + kCat + " on" + state.section(" / ", 0, 0) +
+                   " [" + kCat + "] [One minute per qualifying event] #1 " + kCat + " / " +
+                   state.section(" / ", 1);
+        };
+        const auto blocked = [&r] {
+            r.model.editText(0, "X");
+            r.model.edit("99");
+            r.model.submit();
+            r.model.save();
+            return orderAt(r);
+        };
+        QCOMPARE(orderAt(r), about(expected));
+        QCOMPARE(blocked(), about(expected));
+        if (locked)
+            r.timePoll.advance(ms(1000));
+        QVERIFY(r.timeAnswer(timeReply("G")));
+        QCOMPARE(locked ? blocked() : orderAt(r), about(locked ? expected : " / 100 /  /  // "));
+        QCOMPARE(r.drafts.size() + r.saves.size(), 1);
+        QVERIFY(locked || sendDraft(r, 2).isEmpty());
+    }
+
+    void RulesO10_changed_data() { RulesAM9_changed_data(); }
+    void RulesO10_changed() {
+        QFETCH(QString, notice);
+        DraftRig r;
+        QCOMPARE(first(r, rulesReply("G"), "rules.edit_text"), "");
+        r.model.editText(0, kCat);
+        QCOMPARE(sendDraft(r), "");
+        QVERIFY(r.draftAnswer(orderReply("Texts 83")) && r.model.canSave());
+        if (notice.isEmpty()) {
+            r.poll.advance(ms(1000));
+        } else {
+            QCOMPARE(sendSave(r), "");
+            QVERIFY(r.saveAnswer(saveReply(QTest::currentDataTag())));
+        }
+        QVERIFY(r.rulesAnswer(rulesReply("Pair")));
+        const auto stale = kShownPair + " / rules.edit_text 1. " + kCat + " on frozen [" + kCat +
+                           "] [One minute per qualifying event] #1 " + kCat +
+                           " / 100 / rules.draft_stale /  // " + notice;
+        QCOMPARE(orderAt(r), stale);
+        r.model.editText(0, "X");
+        r.model.edit("99");
+        r.model.beginChange("rules.insert");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(orderAt(r), stale);
+        QCOMPARE(r.drafts.size(), 1);
+        QCOMPARE(r.saves.size(), notice.isEmpty() ? 0 : 1);
+    }
+
+    void RulesO11_unsure() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesReply("E0");
+        const auto lost = [&r](const HttpReply &next) {
+            const auto offer = r.server.replies;
+            r.server.replies.clear();
+            const bool answered = r.saveAnswer(TransportFailure{});
+            r.server.replies = offer;
+            r.reconnect.advance(ms(2000));
+            return answered && r.timeAnswer(timeReply("G")) && r.rulesAnswer(next);
+        };
+        const auto change = [&](const char *name) {
+            return orderOf(rules, "new", 0, newRule(name));
+        };
+        const auto about = [](const QString &name, const QString &state = {}) {
+            return " / rules.insert 1. " + name + " off" + state + " [" + name + "] [] #1 " + name +
+                   " / 100 /  / ";
+        };
+        QCOMPARE(first(r, rules, "rules.insert"), "");
+        r.model.editText(0, "X");
+        QCOMPARE(triedAs(r, change("X"), idle("81", kNewOff)), "");
+        const auto id = savedOf(r, change("X"));
+        QCOMPARE(id.size(), 32);
+        QVERIFY(lost(rules));
+        const auto unsure = "offered | rules.empty" + about("X") + " // time.unsure";
+        QCOMPARE(orderAt(r), unsure);
+        QCOMPARE(r.saves.size(), 1);
+        QCOMPARE(triedAs(r, change("X"), idle("81", kNewOff), 2), "");
+        QCOMPARE(savedOf(r, change("X"), 2), id);
+        QVERIFY(r.saveAnswer(saveReply("503 unavailable")) && r.rulesAnswer(rules));
+        QCOMPARE(orderAt(r), unsure);
+        r.model.editText(0, "Y");
+        QCOMPARE(triedAs(r, change("Y"), idle("88", kNewOff), 3), "");
+        QCOMPARE(orderAt(r), "offered | rules.empty" + about("Y") +
+                                 "100 0 0:00:00 1:00:00 0 No | 1. Y: Off // [Save]");
+        const auto other = savedOf(r, change("Y"), 3);
+        QVERIFY(other.size() == 32 && other != id);
+        QVERIFY(lost(rulesOf("88", {newRule("Y")})));
+        QCOMPARE(orderAt(r), "offered | [Y]" + about("Y", " frozen") + " // rules.in_force");
+        QCOMPARE(r.drafts.size() + r.saves.size(), 6);
+    }
+
+    void RulesO12_malformed_data() {
+        QTest::addColumn<QString>("what");
+        QTest::newRow("trial") << "rules.remove";
+        QTest::newRow("save") << "rules.remove";
+        QTest::newRow("order") << "rules.move_up";
+    }
+    void RulesO12_malformed() {
+        QFETCH(QString, what);
+        const bool moving = what == u"rules.move_up";
+        const bool saving = QTest::currentDataTag() == QByteArray("save");
+        DraftRig r;
+        QCOMPARE(first(r, rulesReply(moving ? "T" : "G"), what, moving), "");
+        QCOMPARE(sendDraft(r), "");
+        const auto gone = idle("87", {});
+        const auto beta = decided("62", "selected", effect("62", "milliseconds", "17", "17"));
+        const auto alpha = decided("61", "exclusive_group", {}, "62");
+        const auto saved =
+            changed(orderReply("Beta first 85").body, beta + ',' + alpha, alpha + ',' + beta);
+        QVERIFY(r.draftAnswer(reply(200, moving ? saved : saving ? unversioned(gone) : gone)));
+        QCOMPARE(r.model.trialId(), saving ? "" : "guided.trial_invalid");
+        QCOMPARE(r.model.canSave(), saving);
+        if (!saving)
+            return;
+        QCOMPARE(sendSave(r), "");
+        QVERIFY(r.saveAnswer(reply(200, savedBody("87", "1", ""))) && r.rulesPending);
+        QCOMPARE(orderAt(r), "offered | time.loading / saved / 100 /  /  // time.unsure");
+    }
+
+    void RulesO13_noSelection() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const QJsonValue alpha = listOf(rulesReply("limit_reached"))[0];
+        const auto rules = rulesOf("89", {alpha, ruleLike("62", "Beta")});
+        QCOMPARE(first(r, rules, "rules.remove", 1), "");
+        const auto answer = unversioned(acceptedBody(triedBody("limit_reached")));
+        QCOMPARE(triedAs(r, orderOf(rules, "remove", 1), answer), "");
+        QCOMPARE(orderAt(r), "offered | Alpha | [Beta] / rules.remove 2. Beta on #1 Alpha / 100 / "
+                             "guided.limit_reached / no selection // [Save]");
+    }
+
+    // The first free reference, and an exclusion whose rule stands one place lower now.
+    void RulesO14_between() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        auto alpha = ruleLike(kRule1, "Alpha");
+        alpha["excluded_rule_refs"] = QJsonArray{"62"};
+        const auto rules = rulesOf("90", {alpha, ruleLike("62", "Beta")});
+        QCOMPARE(first(r, rules, "rules.insert"), "");
+        r.model.editText(0, "X");
+        const auto all = '[' + decided("72756c652f31", "selected", kMinute) + ',' +
+                         decided("72756c652f32", "disabled") + ',' +
+                         decided("62", "excluded", {}, "72756c652f31") + ']';
+        const auto trial = tried("91", "100", {}, "1 60000 3660000 0 false", all);
+        const auto change = orderOf(rules, "new", 1, newRule("X", "72756c652f32"));
+        QCOMPARE(triedAs(r, change, acceptedBody(trial)), "");
+        QCOMPARE(orderAt(r),
+                 "offered | [Alpha] | Beta / rules.insert 2. X off [X] [] #1 Alpha #2 X "
+                 "#3 Beta / 100 /  / 100 1 +0:01:00 1:01:00 0 No | 1. Alpha: Selected, "
+                 "Time +0:01:00 > +0:01:00 No | 2. X: Off | 3. Beta: Excluded by 1. "
+                 "Alpha // [Save]");
+    }
+
+    // Nothing is added to rules that this program cannot read, also if only one is unknown.
+    void RulesO15_unreadable() {
+        DraftRig r;
+        QCOMPARE(first(r, rulesReply("kind"), "rules.insert"), "no draft");
+        QCOMPARE(begun(r, "rules.duplicate"), "no draft");
+        r.model.submit();
+        QCOMPARE(orderAt(r), "offered | rules.unknown / saved /  /  /  // ");
+        QVERIFY(!r.model.canInsert() && r.drafts.isEmpty() && r.tries.isEmpty());
+        QCOMPARE(r.next(rulesReply("E0")), "offered | rules.empty");
+        QCOMPARE(begun(r, "rules.insert"), "");
+        QCOMPARE(orderAt(r), "offered | rules.empty / rules.insert 1.  off [] [] #1  /  /  /  // ");
     }
 };
 

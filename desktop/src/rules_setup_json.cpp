@@ -503,34 +503,67 @@ bool holds(const QJsonObject &rule, const QString &path) {
     return !part.isUndefined() && !path.endsWith(u"version_ref");
 }
 
-// Why the server would not save the changed rule at `switched` of `rules` (§6.3). The place is in
-// this rule or the whole list, and a right that is missing is one for a change of this rule. Its
-// exclusions stay as they are, so that there is never a detail about them.
-QString read(const QJsonObject &body, const Rules &rules, int switched, Refusal &out) {
+// Whether the exclusion `edge` of the rule at out.rule is wrong in the `changed` rules as `detail`
+// says. The saved ones were right, so that only a rule that is gone or a new order explains it.
+bool isBroken(const QString &detail, const Rules &rules, const Rules &changed, const Edit &edit,
+              int edge, Refusal &out) {
+    if (out.rule < 0 || out.rule >= changed.definitions.size())
+        return false;
+    const auto &from = changed.definitions[out.rule];
+    const int target = from.excludes.value(edge, out.rule);
+    const bool gone = edit.kind == Edit::Remove && target == -1 && detail == u"no such rule";
+    // The first of two rules with the same priority ranks higher.
+    const bool higher = target >= 0 && target < out.rule &&
+                        changed.definitions[target].priority == from.priority &&
+                        detail == QString("rules.definitions[%1] does not rank lower").arg(target);
+    if (!gone && !higher)
+        return false;
+    out.nameId = gone ? "rules.excluded_removed" : "rules.excluded_rank";
+    out.target = gone ? edit.index : target;
+    out.targetName = (gone ? rules : changed).definitions[out.target].name;
+    return true;
+}
+
+// Why the server would not save this change of `rules` (§6.3). The place is in the changed rule or
+// the whole list, and a right that is missing is one for a rule that the change defines. Only a
+// removal or a move can break an exclusion, and that of any rule.
+QString read(const QJsonObject &body, const Rules &rules, const Edit &edit, Refusal &out) {
     static const QStringList codes{"invalid_syntax", "unknown_key",       "missing_key",
                                    "invalid_value",  "unsupported_value", "resource_limit",
                                    "author_use",     "author_grant"};
     static const QRegularExpression places(QRegularExpression::anchoredPattern(
-        R"(index|definition|rules(?:\.definitions(?:\[([0-9]{1,4})\](?:\.actions\[([0-9]{1,4})\])?)"
+        R"(index|to|definition|rules(?:\.definitions(?:\[([0-9]{1,4})\](?:\.actions\[([0-9]{1,4})\])?)"
         R"(((?:\.[a-z_]+(?:\[[0-9]{1,4}\])?)*))?)?)"));
+    static const QRegularExpression exclusion(
+        QRegularExpression::anchoredPattern(R"(\.excluded_rule_refs\[([0-9]+)\])"));
     const auto code = body["code"].toString(), place = body["place"].toString();
     const auto parts = places.match(place);
-    if (!codes.contains(code) || !parts.hasMatch() || !body["detail"].isNull())
+    const bool moves = edit.kind == Edit::Move, defines = !moves && edit.kind != Edit::Remove;
+    if (!codes.contains(code) || !parts.hasMatch() || (place == u"to" && !moves) ||
+        (place == u"definition" && !defines))
         return kMalformed;
+    const auto changed = proposed(rules, edit);
+    const int changedAt = defines ? edit.index : edit.to; // -1 for a rule that is gone
     out.nameId = "rules." + code;
     if (parts.hasCaptured(1))
         out.rule = parts.captured(1).toInt();
     else if (!place.startsWith(u"rules"))
-        out.rule = switched;
+        out.rule = changedAt;
     const auto path = place.section(']', 1);
-    const auto &wire = rules.definitions[switched].wire;
+    if (const auto edge = exclusion.match(path); !defines && edge.hasMatch())
+        return code == u"invalid_value" && isBroken(body["detail"].toString(), rules, changed, edit,
+                                                    edge.captured(1).toInt(), out)
+                   ? QString()
+                   : kMalformed;
+    const auto wire = changedAt < 0 ? QJsonObject() : changed.definitions[changedAt].wire;
     // An older server asks for the target of a first action, which the request leaves out.
     const bool target = code == u"missing_key" && path == u".actions[0].delta.target_ref";
-    if ((out.rule != -1 && out.rule != switched) || !holds(wire, target ? path.chopped(11) : path))
+    if (!body["detail"].isNull() || (out.rule != -1 && out.rule != changedAt) ||
+        !holds(wire, target ? path.chopped(11) : path))
         return kMalformed;
     if (parts.hasCaptured(2))
         out.action = parts.captured(2).toInt() + 1;
-    const bool right = out.action && parts.captured(3) == u".delta";
+    const bool right = defines && out.action && parts.captured(3) == u".delta";
     return right || !code.startsWith(u"author") ? QString() : kMalformed;
 }
 
@@ -642,24 +675,72 @@ Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits) 
                          : Attempt{{}, why == u"time.invalid" ? "guided.refused" : ofTrial(why)};
 }
 
-// `rules` with the one at `place` switched, or with `amended` in its place.
-static Rules changedOf(Rules rules, int place, const std::optional<Rule> &amended) {
-    auto &rule = rules.definitions[place];
-    if (amended) {
-        rule = *amended;
-    } else {
-        rule.enabled = !rule.enabled;
-        rule.wire["enabled"] = rule.enabled;
+Rule addedRule(const Rules &rules, int source) {
+    Rule added;
+    if (source >= 0)
+        added = rules.definitions[source];
+    else
+        read(QJsonDocument::fromJson(R"({"rule_ref": "", "version_ref": "", "name": "",
+            "description": "", "enabled": false, "priority": "0", "exclusive_group_ref": null,
+            "excluded_rule_refs": [], "common_condition": [],
+            "triggers": [{"kind": "cheer", "condition": []}], "actions": []})")
+                 .object(),
+             added);
+    int number = 0;
+    do
+        added.ref = QString::fromLatin1(("rule/" + QByteArray::number(++number)).toHex());
+    while (std::ranges::find(rules.definitions, added.ref, &Rule::ref) != rules.definitions.end());
+    added.enabled = false;
+    added.wire["enabled"] = false;
+    added.wire["rule_ref"] = added.ref;
+    return added;
+}
+
+Rules proposed(Rules rules, const Edit &edit) {
+    auto &all = rules.definitions;
+    switch (edit.kind) {
+    case Edit::Switch:
+        all[edit.index].enabled = !all[edit.index].enabled;
+        all[edit.index].wire["enabled"] = all[edit.index].enabled;
+        break;
+    case Edit::Replace:
+        all[edit.index] = *edit.rule;
+        break;
+    case Edit::New:
+        all.insert(edit.index, *edit.rule);
+        break;
+    case Edit::Move:
+        all.move(edit.index, edit.to);
+        break;
+    case Edit::Remove:
+        all.removeAt(edit.index);
+        break;
+    }
+    QHash<QString, int> places;
+    for (int i = 0; i < all.size(); ++i)
+        places[all[i].ref] = i;
+    for (auto &rule : all) {
+        rule.excludes.clear();
+        for (const auto &excluded : rule.wire["excluded_rule_refs"].toArray())
+            rule.excludes << places.value(excluded.toString(), -1);
     }
     return rules;
 }
 
-// The members that the trial and the save of a changed rule have in common, or nothing.
-static QJsonObject changeOf(const Rules &rules, int place, const std::optional<Rule> &amended) {
+// The members that the trial and the save of a change have in common, or nothing.
+static QJsonObject changeOf(const Rules &rules, const Edit &edit) {
+    static const QStringList kinds{"replace", "replace", "new", "move", "remove"};
     if (rules.configuration.size() > 512 || !isReference(rules.configuration))
         return {};
+    QJsonObject change{{"configuration_ref", rules.configuration},
+                       {"kind", kinds[edit.kind]},
+                       {"index", QString::number(edit.index)}};
+    if (edit.kind == Edit::Move)
+        change["to"] = QString::number(edit.to);
+    if (edit.kind == Edit::Move || edit.kind == Edit::Remove)
+        return change;
     // The server gives the versions; everything else goes back as it came.
-    auto rule = changedOf(rules, place, amended).definitions[place].wire;
+    auto rule = proposed(rules, edit).definitions[edit.index].wire;
     rule.remove("version_ref");
     QJsonArray actions;
     for (const auto &action : rule["actions"].toArray()) {
@@ -669,16 +750,14 @@ static QJsonObject changeOf(const Rules &rules, int place, const std::optional<R
     }
     rule["actions"] = actions;
     const auto text = QJsonDocument(rule).toJson(QJsonDocument::Compact);
-    return {{"configuration_ref", rules.configuration},
-            {"kind", "replace"},
-            {"index", QString::number(place)},
-            {"definition", QString::fromUtf8(text)}};
+    change["definition"] = QString::fromUtf8(text);
+    return change;
 }
 
 // `request` for this path, unless it is empty or the server would not read all of it.
 static Request sized(const QJsonObject &request, QByteArrayView path,
                      const QByteArray &authorization, const QByteArray &host) {
-    if (!request.contains("definition"))
+    if (!request.contains("kind"))
         return {{}, "guided.trial_invalid"};
     const auto body = QJsonDocument(request).toJson(QJsonDocument::Compact);
     // What is certain of the size that the server counts (reference HTTP §4). A proxy adds fields.
@@ -698,61 +777,65 @@ static Request sized(const QJsonObject &request, QByteArrayView path,
     return size > 4096 ? Request{{}, "time.large"} : Request{body, {}};
 }
 
-Request switchRequest(const Rules &rules, int place, const QString &bits,
-                      const QByteArray &authorization, const QByteArray &host,
-                      const std::optional<Rule> &amended) {
-    auto request = changeOf(rules, place, amended);
+Request switchRequest(const Rules &rules, const Edit &edit, const QString &bits,
+                      const QByteArray &authorization, const QByteArray &host) {
+    auto request = changeOf(rules, edit);
     request["bits"] = bits;
     return sized(request, "/api/v1/setup/rules/draft", authorization, host);
 }
 
 // Why the server would not save the change, as the answer to both requests.
-static QString refused(const HttpReply &reply, const Rules &rules, int place, Trial &out) {
+static QString refused(const HttpReply &reply, const Rules &rules, const Edit &edit, Trial &out) {
     const auto body = http_json::successObject(reply, {"accepted", "code", "place", "detail"});
     return isPlain(reply) && body["accepted"] == false
-               ? read(body, rules, place, out.refusal.emplace())
+               ? read(body, rules, edit, out.refusal.emplace())
                : kMalformed;
 }
 
-Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const QString &bits,
-                    const std::optional<Rule> &amended) {
+// Whether an accepted change has the version that it needs: none for a removal.
+static bool isVersion(const QJsonValue &version, const Edit &edit) {
+    return edit.kind == Edit::Remove ? version.isNull() : isReference(version);
+}
+
+Attempt trySwitched(const HttpReply &reply, const Rules &rules, const Edit &edit,
+                    const QString &bits) {
     if (guided::failure(reply, 409, "conflict"))
         return {{}, "rules.draft_conflict"};
     if (reply.status != 200)
         return {{}, ofTrial(refusal(reply))};
     QString why = kMalformed;
     Trial trial;
-    auto changed = changedOf(rules, place, amended);
     const auto accepted =
         http_json::successObject(reply, {"accepted", "revision", "version_ref", "trial"});
     if (isPlain(reply) && accepted["accepted"] == true) {
         const auto body = accepted["trial"].toObject();
         const auto revision = number(accepted["revision"].toString());
         // These are the rules of other settings: those with the change.
+        auto changed = proposed(rules, edit);
         changed.configuration = body["configuration_ref"].toString();
-        if (revision && *revision >= 0 && isReference(accepted["version_ref"]) &&
+        if (revision && *revision >= 0 && isVersion(accepted["version_ref"], edit) &&
             changed.configuration != rules.configuration && hasExactMembers(body, kTrial))
             why = read(body, changed, bits, trial);
         trial.revision = accepted["revision"].toString();
         trial.configuration = changed.configuration;
         trial.version = accepted["version_ref"].toString();
     } else {
-        why = refused(reply, changed, place, trial);
+        why = refused(reply, rules, edit, trial);
     }
     return why.isEmpty() ? Attempt{trial, {}} : Attempt{{}, ofTrial(why)};
 }
 
-Request saveRequest(const Rules &rules, int place, const Trial &accepted, const QString &operation,
-                    const QByteArray &authorization, const QByteArray &host,
-                    const std::optional<Rule> &amended) {
-    auto request = changeOf(rules, place, amended);
+Request saveRequest(const Rules &rules, const Edit &edit, const Trial &accepted,
+                    const QString &operation, const QByteArray &authorization,
+                    const QByteArray &host) {
+    auto request = changeOf(rules, edit);
     request["operation_id"] = operation;
     request["expected_revision"] = accepted.revision;
     return sized(request, "/api/v1/setup/rules/save", authorization, host);
 }
 
-Attempt trySaved(const HttpReply &reply, const Rules &rules, int place, const Trial &accepted,
-                 const std::optional<Rule> &amended) {
+Attempt trySaved(const HttpReply &reply, const Rules &rules, const Edit &edit,
+                 const Trial &accepted) {
     if (guided::failure(reply, 409, "conflict"))
         return {{}, "rules.save_conflict"};
     if (reply.status == 403)
@@ -769,19 +852,21 @@ Attempt trySaved(const HttpReply &reply, const Rules &rules, int place, const Tr
         *revision < std::numeric_limits<qint64>::max() &&
         saved["revision"] == QString::number(*revision + 1) &&
         saved["configuration_ref"] == accepted.configuration &&
-        saved["version_ref"] == accepted.version)
+        isVersion(saved["version_ref"], edit) &&
+        saved["version_ref"].toString() == accepted.version)
         return {{}, "time.saved"};
     Trial trial;
-    return refused(reply, changedOf(rules, place, amended), place, trial).isEmpty()
-               ? Attempt{trial, {}}
-               : Attempt{{}, "time.unsure"};
+    return refused(reply, rules, edit, trial).isEmpty() ? Attempt{trial, {}}
+                                                        : Attempt{{}, "time.unsure"};
 }
 
 QVariantMap display(const Trial &trial, const QLocale &locale) {
-    if (trial.refusal)
-        return {{"refusal", QVariantMap{{"nameId", trial.refusal->nameId},
-                                        {"rule", trial.refusal->rule},
-                                        {"action", trial.refusal->action}}}};
+    if (const auto &why = trial.refusal) {
+        QVariantMap refusal{{"nameId", why->nameId}, {"rule", why->rule}, {"action", why->action}};
+        if (why->target >= 0)
+            refusal.insert({{"target", why->target}, {"targetName", why->targetName}});
+        return {{"refusal", refusal}};
+    }
     const auto yes = [](bool limited) { return limited ? "provider.yes" : "provider.no"; };
     QVariantMap shown;
     if (trial.totals) {

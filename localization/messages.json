@@ -3965,6 +3965,16 @@
       }
     },
     {
+      "id": "rules.description",
+      "description": "Label of the description of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Description"},
+        "de": {"text": "Beschreibung"}
+      }
+    },
+    {
       "id": "rules.draft_action",
       "description": "Before the number of the action of a rule that the server refuses.",
       "parameters": {},
@@ -4025,6 +4035,16 @@
       }
     },
     {
+      "id": "rules.duplicate",
+      "description": "Button that begins a copy of the selected rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Duplicate"},
+        "de": {"text": "Duplizieren"}
+      }
+    },
+    {
       "id": "rules.edit_amounts",
       "description": "Button that opens the time and points of the selected rule, to be tried and then saved.",
       "parameters": {},
@@ -4032,6 +4052,16 @@
       "translations": {
         "en": {"text": "Edit amounts"},
         "de": {"text": "Beträge bearbeiten"}
+      }
+    },
+    {
+      "id": "rules.edit_text",
+      "description": "Button that opens the name and the description of the selected rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Name and description"},
+        "de": {"text": "Name und Beschreibung"}
       }
     },
     {
@@ -4082,6 +4112,26 @@
       "translations": {
         "en": {"text": "Excluded by"},
         "de": {"text": "Ausgeschlossen durch"}
+      }
+    },
+    {
+      "id": "rules.excluded_rank",
+      "description": "Why the server would not save a moved rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The excluded rule must rank lower."},
+        "de": {"text": "Die ausgeschlossene Regel muss nachrangig sein."}
+      }
+    },
+    {
+      "id": "rules.excluded_removed",
+      "description": "Why the server would not save the rules without a removed one.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This rule excludes the removed rule."},
+        "de": {"text": "Diese Regel schließt die entfernte Regel aus."}
       }
     },
     {
@@ -4215,6 +4265,16 @@
       }
     },
     {
+      "id": "rules.insert",
+      "description": "Button that begins a new rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Insert rule"},
+        "de": {"text": "Regel einfügen"}
+      }
+    },
+    {
       "id": "rules.invalid_syntax",
       "description": "Why the server would not save a switched rule.",
       "parameters": {},
@@ -4345,6 +4405,26 @@
       }
     },
     {
+      "id": "rules.move_down",
+      "description": "Button that moves the selected rule one place down.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Move down"},
+        "de": {"text": "Nach unten"}
+      }
+    },
+    {
+      "id": "rules.move_up",
+      "description": "Button that moves the selected rule one place up.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Move up"},
+        "de": {"text": "Nach oben"}
+      }
+    },
+    {
       "id": "rules.ms",
       "description": "Unit after a duration that is shown exactly as in the server file.",
       "parameters": {},
@@ -4352,6 +4432,26 @@
       "translations": {
         "en": {"text": "ms"},
         "de": {"text": "ms"}
+      }
+    },
+    {
+      "id": "rules.name",
+      "description": "Label of the name of a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Name"},
+        "de": {"text": "Name"}
+      }
+    },
+    {
+      "id": "rules.name_required",
+      "description": "Below the name of a rule when it is empty.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Enter a name."},
+        "de": {"text": "Geben Sie einen Namen ein."}
       }
     },
     {
@@ -4372,6 +4472,16 @@
       "translations": {
         "en": {"text": "Points cannot be negative."},
         "de": {"text": "Punkte dürfen nicht negativ sein."}
+      }
+    },
+    {
+      "id": "rules.new_hint",
+      "description": "What a new rule does until it is edited.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Off. Matches every cheer. No actions yet."},
+        "de": {"text": "Aus. Gilt für jeden Cheer. Noch keine Aktionen."}
       }
     },
     {
@@ -4572,6 +4682,16 @@
       "translations": {
         "en": {"text": "Refund"},
         "de": {"text": "Erstattung"}
+      }
+    },
+    {
+      "id": "rules.remove",
+      "description": "Button that begins to remove the selected rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove rule"},
+        "de": {"text": "Regel entfernen"}
       }
     },
     {
