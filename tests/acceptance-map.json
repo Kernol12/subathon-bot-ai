@@ -510,8 +510,8 @@
       "id": "OPS-01",
       "status": "partial",
       "tests": ["tests/qt/api_009a/backup_make_tests.cpp"],
-      "evidence": ["https://github.com/Kernol12/subathon-bot-ai/issues/1831"],
-      "scope": "One console command makes one complete encrypted backup by hand from a running or stopped store. The schedule, retention, the backup before an update, asset files and restore stay with later tasks."
+      "evidence": ["https://github.com/Kernol12/subathon-bot-ai/issues/1831", "https://github.com/Kernol12/subathon-bot-ai/issues/1872"],
+      "scope": "One console command makes one complete encrypted backup by hand from a running or stopped store. With a request ID it makes manual, automatic and pre-upgrade copies, records each result and removes surplus automatic copies. The schedule, the update itself, asset files and restore stay with later tasks."
     },
     {
       "id": "OPS-02",

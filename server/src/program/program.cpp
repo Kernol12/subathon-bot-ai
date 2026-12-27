@@ -105,7 +105,11 @@ void Program::stop(std::function<void()> drained) {
     stopping_ = true;
     clock_.reset();
     // The writer delivers accepted completions and removes its connection before drained.
-    if (writer_.shutdown(std::move(drained)) != StorageError::none)
+    const auto closed = [this, drained = std::move(drained)] {
+        store_lock_.release();
+        drained();
+    };
+    if (writer_.shutdown(closed) != StorageError::none)
         qFatal("Server writer shutdown was not admitted");
 }
 

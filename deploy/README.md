@@ -159,7 +159,7 @@ about twice the size of the database free. A plain copy of the database is not e
 the other parts.
 
 - **No command restores a backup yet** (#326).
-- **Copy every backup to another computer.** Nothing deletes old backups.
+- **Copy every backup to another computer.** Nothing deletes a backup that this command makes.
 - **Exit status 2 and `-incomplete` in the name** mean that a part is missing. The command prints
   which one. Saved credentials may not open: the named credential key does not fit, or you named
   none. Before the first Start the configuration file may also be missing or not valid. Leave out
@@ -171,6 +171,29 @@ the other parts.
   Keep a copy of the file elsewhere, remove it from `backups` by hand and run the command again. A
   new history starts. Nothing you need is lost, because every backup names its public key itself.
 - **A backup does not prove who made it.** Anyone who knows the public key can make one.
+
+### Make a backup with a request ID
+
+Add `--kind manual|automatic|pre-upgrade --request ID` at the end of that command. ID is a new
+random number of 32 lowercase hex digits, for example from `openssl rand -hex 16`. The ID becomes
+part of the file name, and `backups/requests/<ID>` records the request and its result. Do not edit
+these records.
+
+- **The same request again** makes no second backup. It checks the saved file and gives the first
+  answer again. The same ID with another request is refused.
+- **A failed or uncertain request keeps its answer for ever, so a new try needs a new ID.**
+  `Backup result uncertain.` means that the command was stopped. A finished file may exist, but
+  nothing confirms it and nothing removes it.
+- **`automatic`** keeps the newest 14 complete automatic backups of this database, or as many as
+  `--keep K` says, from 1 to 365. It removes older ones only after the new one is safely saved, and
+  only files that are still exactly as recorded. Every other backup stays until you delete it.
+- **`pre-upgrade`** needs a stopped server (`Stop the server first.`) and also records the state of
+  the stopped database. The server and this command use the file `<database>.lock` for that. Do not
+  remove it. A server program from before this change does not take this lock, so stop such a server
+  yourself.
+- **Another disk for the backups** can only be mounted at the folder `backups` itself. Let the empty
+  folder below the mount belong to root, so that the command refuses when the disk is missing. This
+  was not tried on a real mount.
 
 ### Check a backup with the recovery key
 

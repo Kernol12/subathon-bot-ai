@@ -56,7 +56,8 @@
 // Exit code 0: complete. 2: saved, but incomplete. Both print "Saved backups/<name>." and what is
 // missing on standard output. 1: one fixed reason on standard error and no new backup. The only
 // exceptions are a failed flush of the folder after the rename and a failed save of the result in
-// the record. Both name the file that stays, and nothing is removed.
+// the record. Both name the file that stays, and nothing is removed. A failed removal of older
+// copies adds one line on standard error and changes no exit code.
 namespace subathon::server::program {
 [[nodiscard]] int run_make_backup(int argc, char **argv);
 } // namespace subathon::server::program
