@@ -31,6 +31,17 @@ Window {
     property string picked: ""
     readonly property string page: !access.signedIn ? "" : pages.includes(picked) ? picked : pages[0]
     readonly property string statusLabel: access.statusLabel
+    // What a Start without a healthy Twitch link means, for the pages Timer and Connections. Empty unless
+    // current reads say how the link stands and that the event has not started. It never locks Start.
+    readonly property string twitchHint: {
+        const editable = timeSetup?.display?.editable
+        const ahead = timerView?.visible
+            ? timerView.statusId === "timer.status.ready" && (timerView.canStart || timerView.canRetry)
+            : setup.valid || editable === true
+        const link = ahead && !setup.started && editable !== false && twitchSetup?.copyable ? twitchSetup.linkId : ""
+        return link === "twitch.unlinked" ? qsTrId("twitch.before_start")
+             : link === "twitch.link_again" ? qsTrId("twitch.before_start_again") : ""
+    }
 
     OrbitTones { id: tones; dark: window.dark }
 
@@ -446,6 +457,7 @@ Window {
                         warn: tones.warn
                         blockerIds: setup.blockers
                         facts: setup.facts
+                        twitchHint: window.twitchHint
                         model: window.timerView
                     }
                 }
@@ -548,6 +560,7 @@ Window {
                     id: twitch
                     width: parent.width
                     model: window.twitchSetup
+                    startHint: window.twitchHint
                     onAbandoned: Qt.callLater(window.passFocus)
                 }
             }

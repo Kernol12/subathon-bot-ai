@@ -4328,6 +4328,20 @@
         "text": "Die Adresse passte zu keinem Versuch dieser Sitzung."
       }
     },
+    "twitch.before_start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Verknüpfen Sie Twitch vor dem Start. Sonst kann der Subathon bis zum Ende ohne Twitch laufen."
+      }
+    },
+    "twitch.before_start_again": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Nach dem Start läuft der Timer, aber Subs, Bits und Tips zählen erst, wenn der Twitch-Kanal wieder verknüpft ist."
+      }
+    },
     "twitch.bot": {
       "parameters": {},
       "plural": null,

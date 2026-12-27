@@ -12,6 +12,7 @@ Column {
     id: panel
     objectName: "twitchPanel"
     required property var model
+    property string startHint: "" // what a Start now means for Twitch
     readonly property bool offered: !!model?.offered
     readonly property bool open: !!model?.open
     readonly property bool pasting: !!model?.pasting
@@ -121,6 +122,12 @@ Column {
         spacing: 7
         Line { text: qsTrId("twitch.login"); font.pixelSize: 14; font.weight: Font.DemiBold }
         Line { id: login; objectName: "twitchLoginValue"; text: panel.model?.linkLogin ?? "" }
+    }
+    Line {
+        objectName: "twitchStartHint"
+        visible: text.length > 0
+        text: panel.startHint
+        Accessible.name: text
     }
     Repeater {
         model: panel.messages
