@@ -40,6 +40,12 @@ class ElementsSetupModel final : public QObject {
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     // The form is open. It closes by itself when the state it was opened for is gone.
     Q_PROPERTY(bool open READ open NOTIFY changed)
+    // StreamElements named another channel than the one in force: the two IDs, the first one empty
+    // when it is unknown, and the owner decides. The second one is also shown while it is saved
+    // and beside the proof that it was.
+    Q_PROPERTY(bool asking READ asking NOTIFY changed)
+    Q_PROPERTY(QString currentId READ currentId NOTIFY changed)
+    Q_PROPERTY(QString channelId READ channelId NOTIFY changed)
     // The question for the password is open, and what became of the last one.
     Q_PROPERTY(bool confirming READ confirming NOTIFY changed)
     Q_PROPERTY(QString confirmId READ confirmId NOTIFY changed)
@@ -56,6 +62,9 @@ class ElementsSetupModel final : public QObject {
     bool enterable() const { return known() && state_->enterable(); }
     bool ready() const { return enterable() && !busy_; }
     bool open() const { return open_; }
+    bool asking() const { return false; }
+    QString currentId() const { return {}; }
+    QString channelId() const { return {}; }
     bool confirming() const { return confirm_ == Confirm::Open || confirm_ == Confirm::Sent; }
     QString confirmId() const { return confirming() ? confirmId_ : QString(); }
 
@@ -68,6 +77,8 @@ class ElementsSetupModel final : public QObject {
     Q_INVOKABLE void confirm(QString password);
     // Sends the token of the open form once, or says that it cannot be used.
     Q_INVOKABLE void save(QString token);
+    // Answers the question for the channel with yes. dismiss() is the no.
+    Q_INVOKABLE void useChannel() {}
 
   signals:
     void changed();

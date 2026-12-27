@@ -201,10 +201,12 @@ bool connectWithSetup(DesktopApplication &desktop, Peer &peer) {
 }
 
 // #1653: the token's model on the real port, put together as DesktopApplication does it. The peer
-// answers each request by its route, and the token with `answer` or not at all.
+// answers each request by its route, and the commands (#1817) with `checks` in turn, as
+// elementsCheck reads them. A command after the last of these gets no answer.
 struct ElementsProgram {
-    static constexpr auto kRoute = "POST /api/v1/providers/streamelements/token HTTP/1.1";
-    std::optional<HttpReply> answer;
+    static constexpr auto kRoute = "POST /api/v1/providers/streamelements/token/check HTTP/1.1";
+    QStringList checks;
+    std::optional<HttpReply> answer; // of TwitchProgram
     bool closes = false;
     QString state = "none 4096";
     Peer peer;
@@ -225,12 +227,12 @@ struct ElementsProgram {
     bool start(std::chrono::milliseconds timeout = 5000ms) {
         peer.beforeAnswer = [this] {
             const auto &line = peer.requests.last().line;
-            const bool token = line == kRoute;
-            if (token && closes)
+            const bool command = line.startsWith("POST /api/v1/providers/");
+            if (command && checks.isEmpty() && closes)
                 peer.findChildren<QTcpSocket *>().last()->disconnectFromHost();
             peer.answers.clear();
-            if (!token || answer)
-                peer.answers << (token ? *answer
+            if (!command || !checks.isEmpty())
+                peer.answers << (command ? std::get<HttpReply>(elementsCheck(checks.takeFirst()))
                                  : line.contains("/negotiate")
                                      ? negotiatedWith({"api.login.v1", kElements})
                                  : line.contains("/login") ? loginSuccess()
@@ -244,13 +246,21 @@ struct ElementsProgram {
         login.signIn(QString(8, 'u'), QString(8, 'p'));
         return QTest::qWaitFor([this] { return model.ready(); }, 2000);
     }
-    // Sends the token and waits for the messages after it.
+    // Sends the token as the first request, and waits for the messages at the end.
     bool send(const QStringList &messages) {
         model.enter();
         model.save(QString(40, 'x'));
+        if (!QTest::qWaitFor([this] { return posts() != 0; }, 2000) || posts() < 1) {
+            qWarning("The first request does not go to the check");
+            return false;
+        }
         return QTest::qWaitFor([&] { return model.messageIds() == messages; }, 5000);
     }
+    // -1: one went to another route.
     int posts() const {
+        for (const auto &request : peer.requests)
+            if (request.line.startsWith("POST /api/v1/providers/") && request.line != kRoute)
+                return -1;
         return int(std::ranges::count(peer.requests, QByteArray(kRoute), &Request::line));
     }
     bool isRead(Request request, const QByteArray &bearer = timerAuthorization()) const {
@@ -785,25 +795,31 @@ class DesktopTransportTests : public QObject {
         }
     }
 
-    // #1653 W03: the exact token request, then the state, and no trace of the token afterwards.
+    // #1653 W03: the exact requests of a check and a save (#1817), then the state, and the token
+    // only in the two that begin them.
     void W03_elementsToken() {
         const QByteArray token(40, 'x');
         ElementsProgram p;
-        p.answer = elementsStored("4097");
+        p.checks = {"pending a", "accepted A A 4096", "pending b", "stored 4097"};
         QVERIFY2(p.start(), "No state of StreamElements is read");
         p.state = "stored 4097";
         QVERIFY(p.send({"elements.saved"}));
-        QTRY_COMPARE(p.peer.requests.size(), 6);
-        const auto &sent = p.peer.requests[3];
-        QVERIFY(protectedEnvelope(sent, ElementsProgram::kRoute, p.peer.serverPort()));
-        QVERIFY(sent.body == elementsBody("4096", token));
-        QCOMPARE(sent.fields.values("content-length"),
-                 QByteArrayList{QByteArray::number(sent.body.size())});
-        for (int i : {2, 4, 5})
+        QTRY_COMPARE(p.peer.requests.size(), 9);
+        const QStringList said{"token", "check a", "save A 4096", "check b"};
+        for (int i = 0; i < 4; ++i) {
+            const auto &sent = p.peer.requests[3 + i];
+            QVERIFY(protectedEnvelope(sent, ElementsProgram::kRoute, p.peer.serverPort()));
+            QCOMPARE(elementsSaid(sent.body, token), said[i]);
+            QCOMPARE(sent.fields.values("content-length"),
+                     QByteArrayList{QByteArray::number(sent.body.size())});
+        }
+        for (int i : {2, 7, 8})
             QVERIFY(p.isRead(p.peer.requests[i]));
-        for (const auto &request : p.peer.requests)
+        for (int i = 0; i < 9; ++i) {
+            const auto &request = p.peer.requests[i];
             QCOMPARE((request.fields.values().join(' ') + request.body).count(token),
-                     request.line == ElementsProgram::kRoute ? 1 : 0);
+                     i == 3 || i == 5 ? 1 : 0);
+        }
 
         // The program itself reads the state too.
         p.model.detach();
@@ -819,7 +835,7 @@ class DesktopTransportTests : public QObject {
     void W04_elementsTooOld() {
         const QByteArrayList header{"X-Subathon-Reauthenticate: 1"};
         ElementsProgram p;
-        p.answer = elementsFailure(403, "not_authorized", header);
+        p.checks = {"again"};
         QVERIFY2(p.start(), "No state of StreamElements is read");
         QVERIFY(p.send({"elements.refused"}) && p.model.confirming());
         QCOMPARE(p.posts(), 1);
@@ -848,16 +864,18 @@ class DesktopTransportTests : public QObject {
         QCOMPARE(headers[0].first.toLower(), "x-subathon-reauthenticate");
     }
 
-    // #1653 W05: without an answer the token is sent once, and the state tells what is known.
+    // #1653 W05: without an answer to the read that stores nothing is sent again, and the state
+    // tells what is known.
     void W05_elementsUnanswered() {
         for (const bool closes : {true, false}) {
             ElementsProgram p;
+            p.checks = {"pending a", "accepted A A 4096", "pending b"};
             p.closes = closes;
             QVERIFY2(p.start(closes ? 5000ms : 500ms), "No state of StreamElements is read");
             QVERIFY(p.send({"elements.unsure"}));
             const auto count = p.peer.requests.size();
             QTRY_VERIFY(p.peer.requests.size() > count); // one more read
-            QCOMPARE(p.posts(), 1);
+            QCOMPARE(p.posts(), 4);
         }
     }
 
