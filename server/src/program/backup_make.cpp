@@ -17,6 +17,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QScopeGuard>
+#include <QTimeZone>
 #include <QUuid>
 #include <QtEndian>
 #include <algorithm>
@@ -65,6 +66,7 @@ bool own(const struct stat &info, mode_t mode) {
 // The options after the paths. `keep` is empty unless the kind is automatic.
 struct Request {
     QByteArray kind, id, keep;
+    int every = 0; // Hours, 0 without --every.
 };
 struct Call {
     std::array<QString, 3> paths;
@@ -74,13 +76,14 @@ std::optional<Request> parse_request(int argc, const char *const *argv) {
     // No argument can hold the zero byte that joins them.
     static const QRegularExpression pattern(
         R"(\A--kind\x00(manual|automatic|pre-upgrade)\x00--request\x00([0-9a-f]{32}))"
-        R"((?:\x00--keep\x00([1-9][0-9]{0,2}))?\z)");
+        R"((?:\x00--keep\x00([1-9][0-9]{0,2}))?(?:\x00--every\x00([1-9][0-9]{0,3}))?\z)");
     const auto text = QByteArrayList(argv, argv + argc).join('\0');
     const auto match = pattern.match(QString::fromLatin1(text));
     Request request{match.captured(1).toLatin1(), match.captured(2).toLatin1(),
-                    match.captured(3).toLatin1()};
+                    match.captured(3).toLatin1(), match.captured(4).toInt()};
     const bool automatic = request.kind == "automatic";
-    if (!match.hasMatch() || request.keep.toInt() > 365 || (!automatic && !request.keep.isEmpty()))
+    if (!match.hasMatch() || request.keep.toInt() > 365 || request.every > 8760 ||
+        (!automatic && (!request.keep.isEmpty() || request.every != 0)))
         return {};
     if (automatic && request.keep.isEmpty())
         request.keep = "14";
@@ -288,16 +291,33 @@ struct Job {
 using Answer = std::pair<int, QByteArray>;
 Answer publish(const Job &job, Entry *entry);
 
-// The stored answer to a request that has a record. It changes nothing. Nothing: a new request.
-std::optional<Answer> stored_answer(int folder, const BackupRecord &asked) {
-    const Fd requests(
-        ::openat(folder, "requests", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+// Opens the folder of the records without making it, -1 if there is none. The caller closes it.
+int existing_requests(int folder) {
+    Fd requests(::openat(folder, "requests", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
     if (requests.value < 0 && errno == ENOENT)
-        return {};
+        return -1;
     struct stat info{};
     if (requests.value < 0 || ::fstat(requests.value, &info) != 0 || !own(info, S_IFDIR | 0700))
         throw Refusal{"The folder backups/requests is not safe. It must belong to you with mode "
                       "0700.\n"};
+    return std::exchange(requests.value, -1);
+}
+std::vector<BackupRecord> existing_records(int folder, const QString &backups) {
+    const Fd requests(existing_requests(folder));
+    return requests.value < 0 ? std::vector<BackupRecord>()
+                              : read_records(requests.value, backups + "requests");
+}
+QByteArray fact_lines(const QByteArray &complete, const QByteArray &failed, const QByteArray &due) {
+    return "backup.last_complete=" + complete + "\nbackup.last_failure=" + failed +
+           "\nbackup.next_due=" + due + '\n';
+}
+QByteArray stamp(const QDateTime &utc) { return utc.toString("yyyyMMdd'T'HHmmss'Z'").toLatin1(); }
+
+// The stored answer to a request that has a record. It changes nothing. Nothing: a new request.
+std::optional<Answer> stored_answer(int folder, const BackupRecord &asked) {
+    const Fd requests(existing_requests(folder));
+    if (requests.value < 0)
+        return {};
     BackupRecord found;
     const auto read = read_record(requests.value, asked.id, found);
     if (read == RecordRead::missing)
@@ -377,7 +397,8 @@ Answer make_recorded(const Job &job, const Request &request, BackupRecord record
     return answer;
 }
 
-Answer make(const Call &call) {
+// `facts` gets the lines of --every as soon as the records can be read.
+Answer make(const Call &call, QByteArray &facts) {
     const auto &[configuration, given, credential_file] = call.paths;
     const QFileInfo database(QFileInfo(given).canonicalFilePath());
     if (!database.isFile() || !database.isReadable())
@@ -392,8 +413,25 @@ Answer make(const Call &call) {
     if (::flock(folder.value, LOCK_EX | LOCK_NB) != 0)
         throw Refusal{errno == EWOULDBLOCK ? "Another backup is running. Try again later.\n"
                                            : not_saved};
+    const auto now = QDateTime::currentDateTimeUtc(); // The only reading of the clock.
     const auto backups = database.path() + "/backups/";
     BackupRecord record;
+    const int every = call.request ? call.request->every : 0;
+    bool fresh = false;
+    // Still under the lock, on every way out.
+    const auto report = qScopeGuard([&] {
+        try {
+            if (every == 0)
+                return;
+            auto records = existing_records(folder.value, backups);
+            // Only an earlier call can have left its request pending.
+            std::erase_if(records, [&](const BackupRecord &one) {
+                return fresh && one.id == record.id && one.result == "pending";
+            });
+            facts = backup_due(records, record.request, every, now).lines;
+        } catch (...) { // They stay unknown. The backup is what it is.
+        }
+    });
     if (const auto &request = call.request) {
         record.id = request->id;
         record.kind = request->kind;
@@ -402,6 +440,10 @@ Answer make(const Call &call) {
                          QFile::encodeName(configuration), QFile::encodeName(credential_file)});
         if (auto answer = stored_answer(folder.value, record))
             return *std::move(answer);
+        if (every != 0 &&
+            !backup_due(existing_records(folder.value, backups), record.request, every, now).due)
+            return {EXIT_SUCCESS, {}};
+        fresh = true;
     }
     remove_unfinished(folder.value, backups);
     ::close(private_folder(folder.value, "stage"));
@@ -417,10 +459,9 @@ Answer make(const Call &call) {
         key.emplace(credential_key(QFile::encodeName(credential_file)));
     const auto history = read_history(folder.value);
 
-    const auto utc = QDateTime::currentDateTimeUtc().toString("yyyyMMdd'T'HHmmss'Z'").toLatin1();
+    const auto utc = stamp(now);
     const Job job{above, folder, backups, configuration, database, recipient, key, history, utc};
-    return call.request ? make_recorded(job, *call.request, std::move(record))
-                        : publish(job, nullptr);
+    return call.request ? make_recorded(job, *call.request, record) : publish(job, nullptr);
 }
 
 // Throws only while nothing is published. The entry gets its result here.
@@ -523,13 +564,41 @@ Answer publish(const Job &job, Entry *entry) {
 }
 } // namespace
 
+BackupDue backup_due(const std::vector<BackupRecord> &newest_first, const QByteArray &request,
+                     int hours, const QDateTime &now) {
+    QByteArray complete, failed;
+    QDateTime last;
+    for (const auto &record : newest_first) {
+        if (record.kind != "automatic" || record.request != request)
+            continue;
+        const bool whole = record.result == "complete";
+        if (whole && complete.isEmpty())
+            complete = record.utc;
+        if (!whole && failed.isEmpty())
+            failed = record.utc + ' ' + record.result;
+        if (!last.isValid() && (whole || record.result == "incomplete")) {
+            // As a local time a clock change could make a good UTC invalid.
+            const auto text = QString::fromLatin1(record.utc);
+            last = QDateTime(QDate::fromString(text.first(8), "yyyyMMdd"),
+                             QTime::fromString(text.sliced(9, 6), "HHmmss"), QTimeZone::UTC);
+        }
+    }
+    const auto next = last.isValid() && last <= now ? last.addSecs(qint64(hours) * 3600) : now;
+    return {now >= next.addSecs(-300), fact_lines(complete.isEmpty() ? "none" : complete,
+                                                  failed.isEmpty() ? "none" : failed, stamp(next))};
+}
+
 int run_make_backup(int argc, char **argv) {
     // A closed output or a file-size limit is an ordinary failure and does not end the process.
     std::signal(SIGPIPE, SIG_IGN);
     std::signal(SIGXFSZ, SIG_IGN);
-    QByteArray line = unknown;
+    QByteArray line = unknown, facts;
+    // After every other output, whatever the end.
+    const auto report = qScopeGuard([&] { std::fputs(facts.constData(), stdout); });
     try {
         const auto call = parse(argc, argv);
+        if (call && call->request && call->request->every != 0)
+            facts = fact_lines("unknown", "unknown", "unknown");
         if (!call && std::any_of(argv + 2, argv + argc, [](std::string_view name) {
                 return name == "--kind" || name == "--request" || name == "--keep";
             }))
@@ -547,7 +616,7 @@ int run_make_backup(int argc, char **argv) {
         int count = 1;
         const QCoreApplication app(count, argv);
         std::setvbuf(stdout, nullptr, _IONBF, 0); // No buffer is allocated for the result.
-        const auto [code, text] = make(*call);
+        const auto [code, text] = make(*call, facts);
         std::fputs(text.constData(), code == EXIT_FAILURE ? stderr : stdout);
         return code;
     } catch (const Refusal &refusal) {

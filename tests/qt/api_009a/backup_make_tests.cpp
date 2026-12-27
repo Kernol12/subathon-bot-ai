@@ -7,6 +7,9 @@
 #include "backup_envelope.hpp"
 #include "credential_repository_internal.hpp"
 #include "fixture.hpp"
+#include "program/backup_make.hpp"
+#include "program/backup_request.hpp"
+#include "program/backup_schedule.hpp"
 #include "rate_credentials.hpp"
 #include "start_seed.hpp"
 
@@ -16,6 +19,7 @@
 #include <QDirIterator>
 #include <QProcess>
 #include <QScopeGuard>
+#include <QTimeZone>
 #include <QtEndian>
 #include <csignal>
 #include <sodium.h>
@@ -410,6 +414,159 @@ template <class Body> void requested(Body body) {
         body(s);
     });
 }
+
+// #1873, the daily automatic backup.
+constexpr qint64 day = 86400;
+QDateTime at(const QByteArray &stamp) {
+    const auto text = QString::fromLatin1(stamp);
+    return {QDate::fromString(text.left(8), "yyyyMMdd"),
+            QTime::fromString(text.mid(9, 6), "HHmmss"), QTimeZone::UTC};
+}
+QByteArray later(const QByteArray &stamp, qint64 seconds) {
+    return at(stamp).addSecs(seconds).toString("yyyyMMdd'T'HHmmss'Z'").toLatin1();
+}
+QByteArray jan(int date) { return "2027010" + QByteArray::number(date) + "T120000Z"; }
+QByteArray facts(const QByteArray &complete, const QByteArray &failure, const QByteArray &due) {
+    return "backup.last_complete=" + complete + "\nbackup.last_failure=" + failure +
+           "\nbackup.next_due=" + due + '\n';
+}
+// An exclusive lock on a file or folder, without waiting.
+struct Lock {
+    int fd;
+    bool taken;
+    explicit Lock(const QString &path)
+        : fd(::open(QFile::encodeName(path).constData(), O_RDONLY | O_CLOEXEC)),
+          taken(fd >= 0 && ::flock(fd, LOCK_EX | LOCK_NB) == 0) {}
+    Lock(const Lock &) = delete;
+    Lock &operator=(const Lock &) = delete;
+    ~Lock() { ::close(fd); }
+};
+struct Daily : Requests {
+    Run every(int n, int hours = 24) {
+        return ask("automatic", n, {"--every", QString::number(hours)});
+    }
+    [[nodiscard]] QByteArray line(int n, int at) const {
+        return content(record(n)).split('\n').value(at);
+    }
+    [[nodiscard]] QByteArray stamp(int n) const { return line(n, 5); }
+    // One new backup, and no other complete one or failure among the facts.
+    void saves(Run run, int n, int number, int code = 0) {
+        if (run.code != code)
+            ended(run, code, "a new backup", {});
+        const auto u = stamp(n);
+        const auto three = code == 2 ? facts("none", u + " incomplete", later(u, day))
+                                     : facts(u, "none", later(u, day));
+        require(run.out.endsWith(three), "The facts after a backup");
+        run.out.chop(three.size());
+        (void)made(run, n, number, "automatic", "14", code);
+    }
+    void write(int n, const QByteArrayList &lines, mode_t mode = 0600) const {
+        for (const auto &path : {backups, requests})
+            if (!QFileInfo::exists(path))
+                folder(path);
+        keys::KeyFixture::write(QFile::encodeName(record(n)), record_of(lines), mode);
+    }
+    // A complete record without its archive. Its number is its ID.
+    [[nodiscard]] QByteArrayList complete(int n, const QByteArray &kind, const QByteArray &keep,
+                                          const QByteArray &at) const {
+        return head(n, n, kind, keep, at, "complete") +
+               QByteArrayList{"backup-" + at + '-' + id(n).toLatin1() + ".sbke", "1", hash_of({}),
+                              hash_of({"I", "store"})};
+    }
+    // The command's own decision at `now` on the records under the lock.
+    void decides(const QByteArray &now, bool due, const QByteArray &lines) const {
+        const Lock held(backups), list(requests);
+        require(held.taken, "The lock of backups");
+        const auto hash = head(1, 1, "automatic", "14", now, {})[4];
+        const auto made = backup_due(read_records(list.fd, requests), hash, 24, at(now));
+        require(made.due == due && made.lines == lines,
+                QString::fromLatin1("At " + now + ": " + made.lines));
+    }
+};
+template <class Body> void daily(Body body) {
+    row([&] {
+        Daily s;
+        s.fresh();
+        s.set_key();
+        body(s);
+    });
+}
+// Every message of the program, one line each. They are printed as before.
+struct Log {
+    static inline QByteArray text;
+    static inline QtMessageHandler prior;
+    Log() {
+        text.clear();
+        prior = qInstallMessageHandler(
+            [](QtMsgType type, const QMessageLogContext &context, const QString &line) {
+                text += line.toUtf8() + '\n';
+                prior(type, context, line);
+            });
+    }
+    ~Log() { qInstallMessageHandler(prior); }
+};
+// The schedule of a server. The helper notes its arguments, its environment, its standard input
+// and descriptor 200. Then it gives the chosen output and ends with a code, a crash or not at all.
+struct Served {
+    Log log;
+    Rig wake; // Only its wake and its folder.
+    std::unique_ptr<BackupSchedule> schedule;
+    QProcess *child;
+    int started = 0, finished = 0, failed = 0;
+
+    explicit Served(const QStringList &launch = {"--configuration", "C", "--database", "D"},
+                    const QString &program = {}) {
+        const auto path = wake.dir.filePath("helper");
+        keys::KeyFixture::write(QFile::encodeName(path), R"(#!/usr/bin/python3 -I
+import os, pathlib, signal, sys
+here = pathlib.Path(sys.argv[0]).parent
+null = os.path.samestat(os.fstat(0), os.stat("/dev/null"))
+try:
+    os.fstat(200)
+    closed = False
+except OSError:
+    closed = True
+seen = [*sys.argv[1:], *sorted(f"{k}={v}" for k, v in os.environ.items()), null, closed]
+with (here / "seen").open("a") as file:
+    print(*seen, sep="\n", file=file)
+os.write(1, (here / "out").read_bytes())
+os.write(2, (here / "err").read_bytes())
+end = (here / "end").read_text()
+if end == "crash":
+    os.kill(os.getpid(), signal.SIGKILL)
+if end == "pause":
+    signal.pause()
+sys.exit(int(end))
+)",
+                                0700);
+        schedule =
+            std::make_unique<BackupSchedule>(wake, program.isEmpty() ? path : program, launch);
+        require(wake.delay == 300000 && wake.wake, "The first wake comes after five minutes");
+        child = schedule->findChild<QProcess *>();
+        require(child, "One process");
+        QObject::connect(child, &QProcess::started, child, [this] { ++started; });
+        QObject::connect(child, &QProcess::finished, child, [this] { ++finished; });
+        QObject::connect(child, &QProcess::errorOccurred, child,
+                         [this](auto error) { failed += error == QProcess::FailedToStart; });
+    }
+    void helper(const QByteArray &end, const QByteArray &out = {}, const QByteArray &err = {}) {
+        for (const auto &[name, text] :
+             {std::pair{"end", end}, std::pair{"out", out}, std::pair{"err", err}})
+            Rig::write(wake.dir.filePath(name), text);
+    }
+    void fire() {
+        wake.delay = -1;
+        std::exchange(wake.wake, {})();
+    }
+    // The next wake, the end of its child and the wake after it.
+    void settles(int timeout = 10000) {
+        const int before = finished + failed;
+        fire();
+        require(QTest::qWaitFor([&] { return finished + failed > before; }, timeout), "An end");
+        require(finished + failed == before + 1 && wake.delay == 3600000 && wake.wake,
+                "One end and one hourly wake");
+    }
+};
 
 class BackupMakeTests final : public QObject {
     Q_OBJECT
@@ -910,6 +1067,379 @@ class BackupMakeTests final : public QObject {
                           "for automatic.\n");
                 QVERIFY(!QFileInfo::exists(s.backups));
             }
+        });
+    }
+    // #1873: the examples table of the daily automatic backup, first the command.
+    void D01_first_backup_and_a_restart() {
+        daily([](Daily &s) {
+            s.saves(s.every(9), 9, 1);
+            const auto u = s.stamp(9), line = first_line(s.line(9, 7), 0);
+            s.answered(s.every(10), 0, facts(u, "none", later(u, day)));
+            s.answered(s.every(9, 1), 0, line + facts(u, "none", later(u, 3600)));
+            s.answered(s.every(9, 8760), 0, line + facts(u, "none", later(u, 365 * day)));
+        });
+    }
+    void D02_not_due_changes_nothing() {
+        for (const bool bare : {false, true})
+            row([bare] {
+                Daily s;
+                s.fresh();
+                if (bare)
+                    s.key = QStringList{"--credential-key", s.r.dir.filePath("missing.key")};
+                else
+                    s.set_key();
+                const auto t = utc();
+                (void)s.place(1, 1, "14", t);
+                keys::KeyFixture::write(
+                    QFile::encodeName(s.backups + "/.backup-" + QString(32, 'a') + ".part"),
+                    "unfinished");
+                s.answered(s.every(9), 0, facts(t, "none", later(t, day)));
+                QVERIFY(!QFileInfo::exists(s.backups + "/stage"));
+            });
+    }
+    void D03_five_minutes_before() {
+        daily([](Daily &s) {
+            (void)s.place(1, 1, "14", jan(2));
+            (void)s.place(2, 2, "14", jan(1));
+            for (const auto &[early, due] :
+                 {std::pair{301, false}, std::pair{300, true}, std::pair{299, true}})
+                s.decides(later(jan(2), -early), due, facts(jan(1), "none", jan(2)));
+        });
+    }
+    void D04_incomplete_counts_and_failed_does_not() {
+        daily([](Daily &s) {
+            require(QFile::remove(s.r.file), "The configuration file is gone");
+            s.saves(s.every(9), 9, 1, 2);
+            const auto u = s.stamp(9);
+            s.answered(s.every(10), 0, facts("none", u + " incomplete", later(u, day)));
+        });
+        daily([](Daily &s) {
+            (void)s.place(1, 1, "14", jan(1));
+            s.write(2, s.head(2, 2, "automatic", "14", jan(2), "failed") << no_space.chopped(1));
+            s.decides(jan(3), true, facts(jan(1), jan(2) + " failed", jan(2)));
+            (void)s.place(3, 3, "14", jan(3), "pending");
+            s.decides(jan(3), true, facts(jan(1), jan(3) + " pending", jan(2)));
+        });
+    }
+    void D05_clock_set_back_and_missed_days() {
+        for (const auto &[capture, now, next, offset] :
+             {std::tuple{jan(3), jan(2), jan(2), day},
+              std::tuple{jan(1), jan(5), jan(2), -4 * day}}) {
+            daily([&](Daily &s) {
+                (void)s.place(1, 1, "14", capture);
+                s.decides(now, true, facts(capture, "none", next));
+            });
+            daily([&](Daily &s) {
+                (void)s.place(1, 1, "14", later(utc(), offset));
+                s.saves(s.every(9), 9, 2);
+                const auto u = s.stamp(9);
+                s.answered(s.every(10), 0, facts(u, "none", later(u, day)));
+            });
+        }
+    }
+    void D06_records_that_do_not_count() {
+        daily([](Daily &s) {
+            const auto t = utc();
+            auto other = s.complete(1, "automatic", "14", t);
+            other[4] = hash_of({"automatic", "14", "other", QFile::encodeName(s.r.file), {}});
+            other[10] = hash_of({"I", "other"});
+            s.write(1, other);
+            s.write(2, s.complete(2, "manual", {}, t));
+            s.write(3, s.complete(3, "pre-upgrade", {}, t) << hash_of({}) << "-");
+            s.write(4, s.complete(4, "automatic", "14", t));
+            flip(s.record(4), QFileInfo(s.record(4)).size() - 2);
+            auto unknown = s.complete(5, "automatic", "14", t);
+            unknown[0] = "2";
+            s.write(5, unknown);
+            s.write(6, s.complete(6, "automatic", "14", t), 0644);
+            require(QFile::remove(s.r.file), "The configuration file is gone");
+            s.saves(s.every(9), 9, 4, 2);
+            const auto u = s.stamp(9);
+            ended(s.every(4), 1, facts("none", u + " incomplete", later(u, day)),
+                  "The record of this request is damaged or not safe. Nothing was changed. Use a "
+                  "new ID.\n");
+            QVERIFY(s.entries() == s.earlier);
+        });
+    }
+    void D07_facts_after_a_refusal() {
+        const auto unknown = facts("unknown", "unknown", "unknown");
+        daily([&](Daily &s) {
+            (void)s.place(1, 1, "14", utc());
+            const Lock held(s.backups);
+            require(held.taken, "Another process holds the lock");
+            ended(s.every(9), 1, unknown, "Another backup is running. Try again later.\n");
+            QVERIFY(s.entries() == s.earlier);
+        });
+        daily([&](Daily &s) {
+            (void)s.place(1, 1, "14", utc());
+            require(::chmod(QFile::encodeName(s.backups).constData(), 0755) == 0, "Mode");
+            ended(s.every(9), 1, unknown, failure::unsafe_backups);
+            QVERIFY(s.entries() == s.earlier);
+        });
+        row([] {
+            Daily s;
+            s.fresh();
+            const auto run = s.every(9);
+            const auto now = run.out.right(17).trimmed();
+            ended(run, 1, facts("none", "none", now),
+                  "No public key is saved. Run subathon-server set-backup-key first.\n");
+            QVERIFY(now >= s.begun && now <= utc());
+            s.set_key();
+            s.saves(s.every(10), 10, 1);
+        });
+    }
+    void D08_malformed_hours() {
+        daily([](Daily &s) {
+            const QStringList automatic{"--kind", "automatic", "--request", id(1)};
+            const QStringList malformed[]{
+                {"--kind", "manual", "--request", id(1), "--every", "24"},
+                {"--kind", "pre-upgrade", "--request", id(1), "--every", "24"},
+                automatic + QStringList{"--every", "0"},
+                automatic + QStringList{"--every", "8761"},
+                automatic + QStringList{"--every", "01"},
+                automatic + QStringList{"--every"},
+                automatic + QStringList{"--every", "24", "--every", "24"}};
+            for (const auto &more : malformed) {
+                s.refused(s.make(more),
+                          "Run subathon-server make-backup --configuration FILE --database DB "
+                          "[--credential-key FILE] --kind manual|automatic|pre-upgrade --request "
+                          "ID [--keep K]. ID is 32 lowercase hex digits. K is 1 to 365 and only "
+                          "for automatic.\n");
+                QVERIFY(!QFileInfo::exists(s.backups));
+            }
+        });
+    }
+    // The schedule of the server, with a wake of its own and a helper in place of the program.
+    void D09_what_the_server_starts() {
+        const int inherited = ::fcntl(STDERR_FILENO, F_DUPFD, 200);
+        const auto close = qScopeGuard([inherited] { ::close(inherited); });
+        QCOMPARE(inherited, 200);
+        const std::array names{"LD_LIBRARY_PATH", "QT_PLUGIN_PATH"};
+        const std::array old{qgetenv(names[0]), qgetenv(names[1])};
+        const auto restore = qScopeGuard([&] {
+            for (const int i : {0, 1})
+                old[i].isEmpty() ? qunsetenv(names[i]) : qputenv(names[i], old[i]);
+        });
+        for (const bool key : {true, false})
+            row([&] {
+                const QStringList credential{"--credential-key", "keys/c.key"};
+                for (const auto *name : names)
+                    key ? qputenv(name, "/synthetic") : qunsetenv(name);
+                Served s(QStringList{"--runtime-directory", "R", "--database", "state/db"} +
+                         (key ? credential : QStringList()) +
+                         QStringList{"--installation", "I", "--configuration", "etc/s.json"});
+                s.helper("0", facts(jan(1), "none", jan(2)));
+                QCOMPARE(s.started, 0);
+                s.settles();
+                s.settles();
+                const auto seen =
+                    QString::fromUtf8(content(s.wake.dir.filePath("seen"))).split('\n');
+                QStringList expected{"make-backup", "--configuration", "etc/s.json", "--database",
+                                     "state/db"};
+                expected += (key ? credential : QStringList()) +
+                            QStringList{"--kind",  "automatic", "--request",     "", "--keep", "14",
+                                        "--every", "24",        "LC_ALL=C.UTF-8"};
+                if (key)
+                    expected << "LD_LIBRARY_PATH=/synthetic" << "QT_PLUGIN_PATH=/synthetic";
+                expected << "True" << "True";
+                const auto at = expected.indexOf(""), size = expected.size();
+                const QStringList ids{seen.value(at), seen.value(size + at)};
+                for (const auto &one : ids)
+                    QVERIFY(QRegularExpression(R"(\A[0-9a-f]{32}\z)").match(one).hasMatch());
+                QVERIFY(ids[0] != ids[1]);
+                auto both = expected + expected + QStringList{""};
+                both[at] = ids[0];
+                both[size + at] = ids[1];
+                QCOMPARE(seen, both);
+            });
+    }
+    void D10_what_the_log_gets() {
+        // A child that ends normally without a word, from the first run on.
+        row([] {
+            Served s;
+            int run = 0;
+            for (const auto &[code, lines] : {std::pair{"1", ""}, std::pair{"1", ""},
+                                              std::pair{"1", "\n\n"}, std::pair{"0", ""}}) {
+                s.helper(code, lines, lines);
+                s.log.text.clear();
+                s.settles();
+                require(s.log.text == QByteArray("Backup ended without a message (exit code ") +
+                                          code + ").\n",
+                        QString("Run %1 logs: '%2'").arg(++run).arg(QString::fromUtf8(s.log.text)));
+            }
+        });
+        row([] {
+            Served s;
+            const auto skip = facts(jan(1), "none", jan(2)), saved = first_line("b.sbke", 0),
+                       partial = first_line("b-incomplete.sbke", 2),
+                       second = facts(jan(1), jan(2) + " incomplete", jan(3)),
+                       third = facts(jan(1), jan(2) + " failed", jan(2));
+            const auto logs = [&](const QByteArray &code, const QByteArray &out,
+                                  const QByteArray &err, const QByteArray &expected) {
+                s.helper(code, out, err);
+                s.log.text.clear();
+                s.settles();
+                require(s.log.text == expected, "The log holds: " + s.log.text.toStdString());
+            };
+            logs("0", skip, {}, skip);
+            logs("0", skip, {}, {});
+            logs("0", saved + skip, {}, saved + skip);
+            logs("2", partial + second, {}, partial + second);
+            logs("1", third, no_space, third + no_space);
+            const auto x = QByteArray(256, 'x');
+            logs("1", {}, x + '\n', x + '\n');
+            for (const auto &bad : {x + "x\n", QByteArray("a\x1b[1mb\n")})
+                logs("1", {}, bad, "Backup output refused.\n");
+        });
+    }
+    void D11_not_started_and_crashed() {
+        for (const bool missing : {true, false})
+            row([missing] {
+                Served s({}, missing ? "/nonexistent/program" : QString());
+                s.helper("crash");
+                s.settles();
+                QCOMPARE(s.failed, missing ? 1 : 0);
+                QCOMPARE(s.log.text,
+                         missing ? "Backup could not be started.\n" : "Backup crashed.\n");
+            });
+    }
+    void D12_stop_before_the_writer_closes() {
+        for (const bool active : {false, true})
+            row([active] {
+                Rig r;
+                require(r.launch().status == Status::ready, "The server runs");
+                const auto free = [&r] { return Lock(r.db + ".lock").taken; };
+                int prior = 0, finished_before = -1, drained = 0;
+                bool waits = false, locked = false, open = false;
+                Served s;
+                s.helper("pause");
+                const auto drain =
+                    BackupSchedule::drain(s.schedule, [&](std::function<void()> next) {
+                        ++prior;
+                        finished_before = s.finished;
+                        locked = !free();
+                        r.program->stop(std::move(next));
+                    });
+                const auto stop = [&] {
+                    for (int i = 0; i < 2; ++i) {
+                        s.schedule->stop();
+                        drain([&] {
+                            ++drained;
+                            open = free();
+                        });
+                    }
+                    waits = prior == 0 && s.finished == 0;
+                };
+                if (active) {
+                    QObject::connect(s.child, &QProcess::started, s.child, stop);
+                    s.fire();
+                } else {
+                    stop();
+                }
+                require(QTest::qWaitFor([&] { return drained > 0; }, 10000), "The drain ends");
+                QCOMPARE(waits, active);
+                QCOMPARE(finished_before, active ? 1 : 0);
+                QCOMPARE(s.started, active ? 1 : 0);
+                QVERIFY(prior == 1 && drained == 1 && locked && open && !s.wake.wake);
+                QCOMPARE(s.log.text, active ? "Backup ended with the server.\n" : "");
+            });
+    }
+    void D13_one_hour() {
+        row([] {
+            Served s;
+            s.helper("pause");
+            QObject::connect(s.child, &QProcess::started, s.child, [&s] { s.fire(); });
+            s.settles();
+            QVERIFY(s.started == 1 && s.finished == 1 &&
+                    s.child->exitStatus() == QProcess::CrashExit);
+            s.schedule->stop();
+            QVERIFY(!s.wake.wake);
+            QCOMPARE(s.log.text, "Backup stopped after one hour.\n");
+        });
+    }
+    void D14_beside_the_active_writer() {
+        row([] {
+            struct : ReferenceClockSampler {
+                qint64 now = 0;
+                ReferenceClockSampleResult sample() override {
+                    return ReferenceClockSample{now, 60000 + now};
+                }
+            } clock;
+            Daily s;
+            s.r.started();
+            api009a_seed::commit(s.r.db, [](const SqliteWorkSession &session) {
+                (void)session.execute(
+                    {"WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<256) "
+                     "INSERT INTO main.subathon_retained_configurations "
+                     "SELECT CAST('large-'||i AS BLOB),zeroblob(262144) FROM n",
+                     {}});
+            });
+            require(QFileInfo(s.r.db).size() >= 64 << 20, "A store of 64 MiB");
+            s.set_key();
+            Rig live;
+            Program program(clock, s.r, live);
+            const QStringList launch{
+                "--configuration", s.r.file, "--database",          s.r.db,
+                "--installation",  "I",      "--runtime-directory", s.r.dir.path()};
+            auto status = Status::unavailable;
+            program.start(launch, [&](const Startup &startup) { status = startup.status; });
+            require(QTest::qWaitFor([&] { return status == Status::ready; }, 10000), "Ready");
+            Served served(launch, SUBATHON_SERVER_PROGRAM);
+            int commits = 0;
+            bool sound = true, done = false;
+            // The n-th wake of the clock and then a transaction of the server.
+            std::function<void(int)> next = [&](int n) {
+                const int beats = std::min(n, 3);
+                if (n <= 3) {
+                    sound = sound && live.wake;
+                    if (!live.wake)
+                        return;
+                    clock.now = 1000 * n;
+                    live.delay = -1;
+                    std::exchange(live.wake, {})();
+                }
+                const auto slot = std::make_shared<SqlRow>();
+                const auto work = [n, slot](SqliteWorkContext context) -> QVariant {
+                    auto session = context.begin();
+                    *slot = session.execute({"SELECT generation,revision,main_ms FROM "
+                                             "main.subathon_clock_checkpoint",
+                                             {}})[0];
+                    (void)session.execute({"INSERT INTO main.subathon_retained_configurations "
+                                           "VALUES(?,X'00')",
+                                           {"small-" + QByteArray::number(n)}});
+                    session.commit();
+                    return 1;
+                };
+                const auto admitted =
+                    program.enqueue(work, [&, n, beats, slot](const auto &result) {
+                        sound = sound && result.transaction == Tx::committed &&
+                                live.delay == 1000 &&
+                                *slot == SqlRow{2 + beats, 2, 3600000 - 1000 * beats};
+                        done = !sound || served.finished > 0;
+                        if (!done) {
+                            ++commits;
+                            next(n + 1);
+                        }
+                    });
+                sound = sound && admitted == StorageError::none;
+            };
+            QObject::connect(served.child, &QProcess::started, served.child, [&] { next(1); });
+            s.begun = utc();
+            served.settles(60000);
+            require(QTest::qWaitFor([&] { return done; }, 10000), "The last commit comes back");
+            bool closed = false;
+            program.stop([&] { closed = true; });
+            require(QTest::qWaitFor([&] { return closed; }, 10000), "Ordered shutdown");
+            QVERIFY(sound);
+            QVERIFY2(commits >= 3, QByteArray::number(commits));
+            const auto records = QDir(s.requests).entryList(QDir::Files);
+            QCOMPARE(records.size(), 1);
+            const auto lines = content(s.requests + '/' + records[0]).split('\n');
+            const auto u = lines.value(5);
+            QVERIFY(lines.value(6) == "complete" && u >= s.begun && u <= utc());
+            QCOMPARE(served.child->exitCode(), 0);
+            QCOMPARE(served.log.text,
+                     first_line(lines.value(7), 0) + facts(u, "none", later(u, day)));
         });
     }
 };
