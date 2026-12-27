@@ -3713,30 +3713,23 @@ class TwitchSetup final : public QObject {
         const auto pair = r.pair();
         QCOMPARE(r.match(r.seA, r.seRevision()), "pending");
         const auto sessions = r.image("subathon_account_sessions");
-        const auto host = [&] { return r.serving->host()->inspect(); };
-        QTRY_COMPARE(host().associations, 0);
-        // The writer keeps this change to itself until the unit of the poll waits behind it.
-        const auto leave = std::make_shared<QSemaphore>();
-        const auto open = qScopeGuard([leave] { leave->release(); });
-        QCOMPARE(r.program->enqueue(
-                     [leave](SqliteWorkContext context) -> QVariant {
-                         auto s = context.begin();
-                         (void)s.execute({"UPDATE main.subathon_account_sessions SET state=1", {}});
-                         leave->acquire();
-                         s.commit();
-                         return 1;
-                     },
-                     [](SqliteWorkResult) {}),
-                 StorageError::none);
+        const auto units = [&] { return r.serving->host()->inspect().accepted_units; };
+        QTRY_COMPARE(units(), 0);
+        Filler queue(*r.program); // the unit of the read waits behind these works
+        QCOMPARE(queue.fill(100), 100);
         Socket a(r.port());
         a.write(
             SetupRig::post_json(check_path, body_of({{"check_id", r.check.c_str()}}), r.auth()));
-        QTRY_COMPARE(host().accepted_units, 1);
-        leave->release();
+        const QDeadlineTimer limit(5000);
+        while (units() == 0 && !limit.hasExpired())
+            QCoreApplication::processEvents();
+        QCOMPARE(units(), 1); // so the access step has passed
+        r.exec("UPDATE subathon_account_sessions SET state=1");
+        queue.stop();
         a.pump(unauthorized.size());
         QCOMPARE(bytes_of(a.got.bytes), bytes_of(unauthorized));
         QVERIFY(r.image("subathon_account_sessions") != sessions);
-        r.sql_unit("UPDATE main.subathon_account_sessions SET state=0");
+        r.exec("UPDATE subathon_account_sessions SET state=0");
         QVERIFY(r.image("subathon_account_sessions") == sessions);
 
         QCOMPARE(r.polled(), QString("HTTP/1.1 409 Conflict")); // that read used the token up
