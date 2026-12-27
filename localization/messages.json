@@ -3805,6 +3805,16 @@
       }
     },
     {
+      "id": "rules.bad_priority",
+      "description": "What is wrong with the priority typed for a rule.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The number is not valid or too large. Enter a whole number such as 10, 0 or -5, without a plus sign or leading zeros."},
+        "de": {"text": "Die Zahl ist ungültig oder zu groß. Geben Sie eine ganze Zahl wie 10, 0 oder -5 ein, ohne Pluszeichen oder führende Nullen."}
+      }
+    },
+    {
       "id": "rules.bad_time_amount",
       "description": "Below the time of an action of a rule: what was typed is no such time.",
       "parameters": {},
@@ -4055,6 +4065,16 @@
       }
     },
     {
+      "id": "rules.edit_selection",
+      "description": "Button that opens the priority, the group and the exclusions of the selected rule, and the name of that change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Priority, group, exclusions"},
+        "de": {"text": "Priorität, Gruppe, Ausschlüsse"}
+      }
+    },
+    {
       "id": "rules.edit_text",
       "description": "Button that opens the name and the description of the selected rule.",
       "parameters": {},
@@ -4116,7 +4136,7 @@
     },
     {
       "id": "rules.excluded_rank",
-      "description": "Why the server would not save a moved rule.",
+      "description": "Why the server would not save a changed or moved rule.",
       "parameters": {},
       "plural": null,
       "translations": {
@@ -4142,6 +4162,16 @@
       "translations": {
         "en": {"text": "Excludes"},
         "de": {"text": "Schließt aus"}
+      }
+    },
+    {
+      "id": "rules.exclusions_hint",
+      "description": "Above the rules that the changed rule can exclude.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "A rule can only exclude rules that rank lower, and never itself."},
+        "de": {"text": "Eine Regel kann nur nachrangige Regeln ausschließen und nie sich selbst."}
       }
     },
     {
@@ -4472,6 +4502,16 @@
       "translations": {
         "en": {"text": "Points cannot be negative."},
         "de": {"text": "Punkte dürfen nicht negativ sein."}
+      }
+    },
+    {
+      "id": "rules.new_group",
+      "description": "Choice of a group of a rule: one that no rule is in yet.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "New group"},
+        "de": {"text": "Neue Gruppe"}
       }
     },
     {

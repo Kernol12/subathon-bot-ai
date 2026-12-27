@@ -2669,6 +2669,13 @@
         "text": "Eine Zahl wie 1,5 eingeben."
       }
     },
+    "rules.bad_priority": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Die Zahl ist ungültig oder zu groß. Geben Sie eine ganze Zahl wie 10, 0 oder -5 ein, ohne Pluszeichen oder führende Nullen."
+      }
+    },
     "rules.bad_time_amount": {
       "parameters": {},
       "plural": null,
@@ -2844,6 +2851,13 @@
         "text": "Beträge bearbeiten"
       }
     },
+    "rules.edit_selection": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Priorität, Gruppe, Ausschlüsse"
+      }
+    },
     "rules.edit_text": {
       "parameters": {},
       "plural": null,
@@ -2905,6 +2919,13 @@
       "plural": null,
       "forms": {
         "text": "Schließt aus"
+      }
+    },
+    "rules.exclusions_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Eine Regel kann nur nachrangige Regeln ausschließen und nie sich selbst."
       }
     },
     "rules.exclusive_group": {
@@ -3136,6 +3157,13 @@
       "plural": null,
       "forms": {
         "text": "Punkte dürfen nicht negativ sein."
+      }
+    },
+    "rules.new_group": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Neue Gruppe"
       }
     },
     "rules.new_hint": {

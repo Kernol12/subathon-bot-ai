@@ -5,6 +5,7 @@
 #include "backup_read.hpp"
 #include "program.hpp"
 #ifdef SUBATHON_SERVER_HOST
+#include "backup_schedule.hpp"
 #include "deployment.hpp"
 #include "identity_console.hpp"
 #include "overlay_console.hpp"
@@ -120,6 +121,8 @@ int main(int argc, char **argv) {
     std::optional<std::string> callback; // the Twitch callback address of this launch (#1844)
 #ifdef SUBATHON_SERVER_HOST
     std::unique_ptr<program::Serving> serving;
+    detail::QtLiveScheduler backup_wake;
+    std::unique_ptr<program::BackupSchedule> backups; // #1873, from ready on.
 #endif
     QTimer::singleShot(0, &app, [&] {
         auto done = [&](program::Startup result) {
@@ -144,6 +147,10 @@ int main(int argc, char **argv) {
                             qWarning("providers.unavailable");
                     });
 #endif
+                if (const auto *host = serving->host();
+                    host && host->inspect().state == api_host::State::serving)
+                    backups = std::make_unique<program::BackupSchedule>(
+                        backup_wake, QCoreApplication::applicationFilePath(), launch.arguments);
                 // Serving until a stop signal: the Host stops, then the program's drain.
                 {
                     auto *watch = new QTimer(&app);
@@ -152,6 +159,8 @@ int main(int argc, char **argv) {
                         if (!host || host->inspect().state == api_host::State::serving)
                             return;
                         watch->stop();
+                        if (backups)
+                            backups->stop();
                         serving->stop([&app] { app.exit(EXIT_SUCCESS); });
                     });
                     watch->start(10);
@@ -265,6 +274,8 @@ int main(int argc, char **argv) {
                     consoles->stop([drain, drained] { drain(drained); });
                 };
 #endif
+                // The end of a backup child comes before all of that.
+                active.drain = program::BackupSchedule::drain(backups, std::move(active.drain));
                 serving->start(active, [&, bound, proceed](program::Serve s, std::string reason) {
                     if (!reason.empty() && s != program::Serve::serving)
                         qCritical("%s", reason.c_str());

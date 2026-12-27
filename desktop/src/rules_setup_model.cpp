@@ -5,6 +5,7 @@
 #include "subathon/desktop/guided_setup_model.hpp"
 #include "subathon/desktop/time_setup_model.hpp"
 
+#include <QJsonArray>
 #include <QUuid>
 
 namespace subathon::desktop {
@@ -18,6 +19,9 @@ const QString kSaved = QStringLiteral("time.saved");
 const QString kUnsure = QStringLiteral("time.unsure");
 const QString kSaveConflict = QStringLiteral("rules.save_conflict");
 const QString kInForce = QStringLiteral("rules.in_force");
+const QString kSelection = QStringLiteral("rules.edit_selection");
+const QString kGroup = QStringLiteral("exclusive_group_ref");
+const QString kExcluded = QStringLiteral("excluded_rule_refs");
 
 // What is wrong with the name or the description of a rule, a catalog ID.
 QString textProblem(const QString &text, bool name) {
@@ -34,7 +38,7 @@ struct RulesSetupModel::Draft {
     QString changeId;         // of beginChange()
     bool amounts = false;     // it is about these
     bool stale = false;       // the settings are others now, or were in between
-    QString problems[2] = {}; // of the name and the description
+    QString problems[2] = {}; // of the name and the description, or of the priority
     // For the amounts: what is typed for each action, nothing while that is the text shown for
     // `change`.
     struct Entry {
@@ -51,7 +55,8 @@ struct RulesSetupModel::Draft {
     bool unsure = false; // a save can have been stored without an answer that says so
     std::optional<rules_json::Trial> refused = {}; // why the last save was not stored
 
-    bool hasTexts() const { return !changeId.isEmpty() && edit.rule; }
+    bool selects() const { return changeId == kSelection; }
+    bool hasTexts() const { return !changeId.isEmpty() && edit.rule && !selects(); }
 
     // Makes the rule of the amounts typed. Says whether all that is typed is right, and with
     // `check` also on the page.
@@ -62,6 +67,10 @@ struct RulesSetupModel::Draft {
             problems[0] = textProblem(edit.rule->name, true);
             problems[1] = textProblem(edit.rule->description, false);
             right = problems[0].isEmpty() && problems[1].isEmpty();
+        }
+        if (check && selects()) {
+            right = rules_json::isPriority(edit.rule->priority);
+            problems[0] = right ? "" : "rules.bad_priority";
         }
         for (auto &[change, typed, problem] : entries) {
             if (!change.fixed.isEmpty() && typed == rules_json::amountText(change, locale)) {
@@ -456,6 +465,27 @@ QVariantMap RulesSetupModel::draft() const {
         shown["texts"] = QVariantList{text("rules.name", rule.name, 0),
                                       text("rules.description", rule.description, 1)};
     }
+    if (draft_->selects()) {
+        const auto group = rule.wire[kGroup];
+        QVariantList others,
+            groups{QVariantMap{{"nameId", "provider.none"}, {"on", group.isNull()}}};
+        bool chosen = group.isNull();
+        const auto &all = draft_->base.definitions;
+        for (int i = 0; i < all.size(); ++i) {
+            if (all[i].group == groups.size()) { // the first one of it
+                const bool on = all[i].wire[kGroup] == group;
+                groups << QVariantMap{
+                    {"group", all[i].group}, {"index", i}, {"name", all[i].name}, {"on", on}};
+                chosen |= on;
+            }
+            if (i != edit.index)
+                others << QVariantMap{
+                    {"index", i}, {"name", all[i].name}, {"on", rule.excludes.contains(i)}};
+        }
+        groups << QVariantMap{{"nameId", "rules.new_group"}, {"on", !chosen}};
+        const QVariantMap priority{{"text", rule.priority}, {"problemId", draft_->problems[0]}};
+        shown.insert({{"priority", priority}, {"groups", groups}, {"others", others}});
+    }
     if (!draft_->amounts)
         return shown;
     QVariantList amounts, idle;
@@ -492,7 +522,7 @@ void RulesSetupModel::beginChange(const QString &what) {
     const int at = place(), to = what == u"rules.move_up" ? at - 1 : at + 1;
     if (what == u"rules.duplicate")
         begin(Edit(Edit::New, at + 1, -1, rules_json::addedRule(*rules_, at)), what);
-    else if (what == u"rules.edit_text")
+    else if (what == u"rules.edit_text" || what == kSelection)
         begin(Edit(Edit::Replace, at, -1, rules_->definitions[at]), what);
     else if (what == u"rules.remove")
         begin(Edit(Edit::Remove, at), what);
@@ -554,6 +584,53 @@ void RulesSetupModel::editText(int index, const QString &text) {
     rule.wire[index ? "description" : "name"] = text;
     draft_->problems[index].clear();
     forget();
+}
+
+void RulesSetupModel::editPriority(const QString &text) {
+    if (!amending() || !draft_->selects())
+        return;
+    draft_->edit.rule->priority = text;
+    draft_->edit.rule->wire["priority"] = text;
+    draft_->problems[0].clear();
+    forget();
+}
+
+void RulesSetupModel::choose(const QString &member, const QJsonValue &value) {
+    auto &edit = draft_->edit;
+    if (edit.rule->wire[member] == value)
+        return;
+    edit.rule->wire[member] = value;
+    edit.rule = rules_json::proposed(draft_->base, edit).definitions[edit.index];
+    forget();
+}
+
+void RulesSetupModel::chooseGroup(int choice) {
+    if (!amending() || !draft_->selects() || choice < 0)
+        return;
+    const auto &all = draft_->base.definitions;
+    const int groups = std::ranges::max(all, {}, &rules_json::Rule::group).group;
+    if (choice <= groups)
+        choose(kGroup, choice
+                           ? std::ranges::find(all, choice, &rules_json::Rule::group)->wire[kGroup]
+                           : QJsonValue());
+    else if (choice == groups + 1)
+        choose(kGroup, rules_json::newGroup(draft_->base));
+}
+
+void RulesSetupModel::exclude(int index, bool on) {
+    if (!amending() || !draft_->selects() || index < 0 || index == draft_->edit.index ||
+        index >= draft_->base.definitions.size() ||
+        draft_->edit.rule->excludes.contains(index) == on)
+        return;
+    // The others stay as they are, also one that stands twice.
+    const QJsonValue ref = draft_->base.definitions[index].ref;
+    QJsonArray excluded;
+    for (const QJsonValue one : draft_->edit.rule->wire[kExcluded].toArray())
+        if (one != ref)
+            excluded << one;
+    if (on)
+        excluded << ref;
+    choose(kExcluded, excluded);
 }
 
 void RulesSetupModel::forget() {

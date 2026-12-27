@@ -2669,6 +2669,13 @@
         "text": "Enter a number such as 1.5."
       }
     },
+    "rules.bad_priority": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The number is not valid or too large. Enter a whole number such as 10, 0 or -5, without a plus sign or leading zeros."
+      }
+    },
     "rules.bad_time_amount": {
       "parameters": {},
       "plural": null,
@@ -2844,6 +2851,13 @@
         "text": "Edit amounts"
       }
     },
+    "rules.edit_selection": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Priority, group, exclusions"
+      }
+    },
     "rules.edit_text": {
       "parameters": {},
       "plural": null,
@@ -2905,6 +2919,13 @@
       "plural": null,
       "forms": {
         "text": "Excludes"
+      }
+    },
+    "rules.exclusions_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "A rule can only exclude rules that rank lower, and never itself."
       }
     },
     "rules.exclusive_group": {
@@ -3136,6 +3157,13 @@
       "plural": null,
       "forms": {
         "text": "Points cannot be negative."
+      }
+    },
+    "rules.new_group": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "New group"
       }
     },
     "rules.new_hint": {
