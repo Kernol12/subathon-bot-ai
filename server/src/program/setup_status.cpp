@@ -10,7 +10,7 @@ namespace {
 // Only fixed labels, booleans, decimal integers and the three checked currency
 // letters enter this representation. No private configuration text is copied.
 std::string encode(const ServerFileConfiguration &file, Observation facts, bool reached) {
-    const bool twitch = file.twitch_installation_callback_url.has_value();
+    const bool twitch = facts.twitch || file.twitch_installation_callback_url.has_value();
     const bool se = file.streamelements_channel_id.has_value();
     const auto rules = file.rules.data().rules.size();
     const auto milestones = file.milestones.targets.size();

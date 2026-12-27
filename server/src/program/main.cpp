@@ -117,6 +117,7 @@ int main(int argc, char **argv) {
     OsReferenceEntropy entropy;
     detail::QtLiveScheduler scheduler;
     program::Program server(sampler, entropy, scheduler);
+    std::optional<std::string> callback; // the Twitch callback address of this launch (#1844)
 #ifdef SUBATHON_SERVER_HOST
     std::unique_ptr<program::Serving> serving;
 #endif
@@ -127,8 +128,12 @@ int main(int argc, char **argv) {
             case Status::ready:
                 if (!server.configuration()->streamelements_channel_id)
                     qWarning("StreamElements setup unavailable (missing channel_id)");
-                if (!server.configuration()->twitch_installation_callback_url)
-                    qWarning("Twitch setup unavailable (missing installation_callback_url)");
+                if (!server.configuration()->twitch_installation_callback_url) {
+                    if (!callback)
+                        qWarning("Twitch setup unavailable (missing installation_callback_url)");
+                    else if (!app.arguments().contains("--credential-key"))
+                        qWarning("Twitch setup unavailable (missing credential key)");
+                }
 #ifdef SUBATHON_SERVER_HOST
 #ifdef SUBATHON_SERVER_PROVIDERS
                 if (consoles)
@@ -212,18 +217,18 @@ int main(int argc, char **argv) {
                     return proceed(false);
                 }
                 deployment->host.writer_limits = host;
+                callback = deployment->twitch_callback;
 #ifdef SUBATHON_SERVER_PROVIDERS
-                if (bound.configuration.twitch_installation_callback_url ||
-                    bound.configuration.streamelements_channel_id)
+                if (callback || bound.configuration.streamelements_channel_id)
                     deployment->providers = [&consoles] {
                         return consoles ? consoles->providers() : program::provider::Snapshot{};
                     };
-                if (bound.configuration.twitch_installation_callback_url)
+                if (callback)
                     deployment->review = [&consoles](const program::review::Call &call) {
                         return consoles ? consoles->review(call)
                                         : public_reply::failure(503, "unavailable");
                     };
-                if (bound.configuration.twitch_installation_callback_url)
+                if (callback)
                     deployment->twitch = {
                         [&consoles](const auto &who) {
                             return consoles ? consoles->setup().read(who) : std::nullopt;
@@ -270,12 +275,11 @@ int main(int argc, char **argv) {
 #ifdef SUBATHON_SERVER_PROVIDERS
                     // Start the adapter only after Host signal handling is installed.
                     if (s == program::Serve::serving &&
-                        (bound.configuration.twitch_installation_callback_url ||
-                         bound.configuration.streamelements_channel_id)) {
+                        (callback || bound.configuration.streamelements_channel_id)) {
                         http = std::make_unique<twitch::TwitchHttpAdapter>();
                         consoles = std::make_unique<program::ProviderConsoles>(
                             bound, provider_io(*http),
-                            program::production_chain_limits(bound.writer));
+                            program::production_chain_limits(bound.writer), callback);
                     }
 #endif
                     proceed(s == program::Serve::serving);

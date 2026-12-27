@@ -42,9 +42,11 @@ using Reader = std::function<Snapshot()>;
 struct Links {
     std::optional<bool> twitch, astro;
 };
-Links links(const ServerFileConfiguration &, const Snapshot &);
+// `twitch` adds a callback address that the file does not have (#1844).
+Links links(const ServerFileConfiguration &, const Snapshot &, bool twitch = false);
 inline const char *boolean(std::optional<bool> value) {
     return !value ? "null" : *value ? "true" : "false";
 }
-api_negotiation::Reply project(const ServerFileConfiguration &, const Snapshot &);
+api_negotiation::Reply project(const ServerFileConfiguration &, const Snapshot &,
+                               bool twitch = false);
 } // namespace subathon::server::program::provider

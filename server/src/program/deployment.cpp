@@ -279,6 +279,9 @@ std::optional<Deployment> bind_deployment(const Program::Bound &bound, const Lau
     }
     d.stop_on_signal = true;
     d.twitch_callback = bound.configuration.twitch_installation_callback_url;
+    // Only a checked record names the public address. A value in the file always wins.
+    if (!d.twitch_callback && d.edge && d.edge->facts.origin == d.origin)
+        d.twitch_callback = d.origin + "/twitch";
     return d;
 }
 

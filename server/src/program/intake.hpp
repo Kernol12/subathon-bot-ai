@@ -3,6 +3,7 @@
 // #1469, revision 1. Private to the server program. Synthetic controls replace
 // external ports only. Inert distinguishes a tests-stage stub from an owner refusal.
 #include "program.hpp"
+#include <set>
 #include <subathon/server/api_negotiation.hpp>
 #include <subathon/server/connector_intake_start.hpp>
 #include <subathon/server/credential_storage.hpp>
@@ -275,6 +276,21 @@ struct IntakePolicy {
         QByteArray registry_revision, activation_ref;
     };
     std::optional<Enrollment> enrollment{};
+    // Set if the server made the Twitch callback address (#1844): Twitch takes part only if this
+    // says so. With an address in the file it always does. On Qt only.
+    // The providers of the registered set: empty before the registration, no value while unknown.
+    using Registered = std::optional<std::set<QByteArray>>;
+    struct Automatic {
+        Registered registered;
+        std::optional<std::string> user; // the healthy broadcaster
+        bool absent = false;             // a finished load found no link
+        // A registered set decides alone. Before that only a known missing link leaves it out.
+        bool needs(const QByteArray &provider) const {
+            return registered->empty() ? !absent : registered->contains(provider);
+        }
+    };
+    std::function<Automatic()> automatic{};
+    std::function<void(Registered)> registered{}; // after the first registration
 };
 
 struct LaneSet {

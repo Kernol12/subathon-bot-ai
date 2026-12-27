@@ -104,9 +104,9 @@ void append(std::string &body, const Driver<Reason> &driver, Report &report,
 }
 } // namespace
 
-Links links(const ServerFileConfiguration &file, const Snapshot &s) {
+Links links(const ServerFileConfiguration &file, const Snapshot &s, bool twitch) {
     Links result;
-    if (file.twitch_installation_callback_url) {
+    if (twitch || file.twitch_installation_callback_url) {
         if (s.grant.consent == ConnectorConsent::granted)
             result.twitch = true;
         if (s.grant.consent == ConnectorConsent::missing)
@@ -117,10 +117,10 @@ Links links(const ServerFileConfiguration &file, const Snapshot &s) {
     return result;
 }
 
-api_negotiation::Reply project(const ServerFileConfiguration &file, const Snapshot &s) {
-    const auto linked = links(file, s);
+api_negotiation::Reply project(const ServerFileConfiguration &file, const Snapshot &s, bool made) {
+    const auto linked = links(file, s, made);
     const Snapshot unknown;
-    const bool tw = file.twitch_installation_callback_url.has_value();
+    const bool tw = made || file.twitch_installation_callback_url.has_value();
     const bool se = file.streamelements_channel_id.has_value();
     const auto &grant = tw ? s.grant : unknown.grant;
     const auto &twitch = tw ? s.twitch : unknown.twitch;
