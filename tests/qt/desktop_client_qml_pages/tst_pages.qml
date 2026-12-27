@@ -2695,7 +2695,7 @@ TestCase {
             verify(warning.every(line => orbit.look(line) === ""), "the whole warning is drawn")
         }
         press("rulesDiscard")
-        compare([shown("rulesSelection").activeFocus, trialTexts()], [true, switchOf("en", "on")])
+        compare([shown("rulesSelection").activeFocus, trialTexts()], [true, switchOf("en", "on", amountWords.en.first)])
         compare([orbit.drafts(), orbit.ruleSaves()], [["100 2. Beta off"], []])
     }
 }
