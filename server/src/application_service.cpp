@@ -1183,6 +1183,10 @@ class Execute {
                                bundle_detail::logical_bytes(selected->selected));
             return std::move(selected->selected);
         });
+        // An exact plan with its snapshot is held beside the complete record.
+        if (capture.captured.valuation.exact)
+            bound(sum(record_bytes(record), bundle_detail::logical_bytes(capture)),
+                  sum(record_items(record), access.plan_items(capture)), l_);
         (void)check_record(record, l_, capture);
         if (d == D::existing_operation) {
             if (!bundle_detail::same_envelope(record.intent.choices, cmd_))

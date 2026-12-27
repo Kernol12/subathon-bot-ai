@@ -244,7 +244,12 @@ template <class E> constexpr unsigned tag_max() {
                          unsigned(E::missing_receipt), unsigned(E::missing_contribution),
                          unsigned(E::missing_plan), unsigned(E::missing_reference),
                          unsigned(E::source_mismatch), unsigned(E::invalid_stored_data),
-                         unsigned(E::sequence_exhausted)});
+                         unsigned(E::sequence_exhausted),
+                         unsigned(E::unsupported_valuation_format),
+                         unsigned(E::unsupported_valuation_schema),
+                         unsigned(E::valuation_allocation_failure),
+                         unsigned(E::snapshot_identity_conflict),
+                         unsigned(E::missing_valuation_snapshot)});
     if constexpr (std::is_same_v<E, subathon::server::ApplicationSubjectKind>)
         return std::max({unsigned(E::contribution), unsigned(E::receipt)});
     if constexpr (std::is_same_v<E, subathon::server::ApplicationOperationKind>)
@@ -287,7 +292,12 @@ template <class E> constexpr unsigned tag_max() {
         return std::max({unsigned(E::busy), unsigned(E::sql_failure), unsigned(E::resource_limit),
                          unsigned(E::result_limit), unsigned(E::missing_reference),
                          unsigned(E::source_mismatch), unsigned(E::invalid_stored_data),
-                         unsigned(E::sequence_exhausted)});
+                         unsigned(E::sequence_exhausted),
+                         unsigned(E::unsupported_valuation_format),
+                         unsigned(E::unsupported_valuation_schema),
+                         unsigned(E::valuation_allocation_failure),
+                         unsigned(E::snapshot_identity_conflict),
+                         unsigned(E::missing_valuation_snapshot)});
     if constexpr (std::is_same_v<E, subathon::server::ApplicationHoldCauseKind>)
         return std::max({unsigned(E::numeric_overflow), unsigned(E::timer_deficit),
                          unsigned(E::unresolved_policy)});

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "sqlite_plan_valuation_p.hpp"
 #include "sqlite_terminal_partition.hpp"
 #include <algorithm>
 #include <array>
@@ -675,6 +676,8 @@ inline void count_bytes(ByteCount &n, const core::CapturedPlanRevision &v) {
             n.add(8);
         count_bytes(n, h.manual_decision_ref);
     }
+    if (v.captured.valuation.exact)
+        n.add(plan_valuation::extent(*v.captured.valuation.exact).bytes);
     for (const auto &r : v.captured.requested_effects) {
         count_bytes(n, r.action_ref);
         count_bytes(n, r.action_version_ref);

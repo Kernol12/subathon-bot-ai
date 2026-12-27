@@ -612,7 +612,7 @@ void clock_and_private(Fixture &f, bool via31) {
 // I872T-1, R3: the owning_port_controls reads whose result depends on the {23, 24} plan gate,
 // on the v24 store. "100" (reference_exact): plan revision 2 reads only if the exact revision 1
 // anchor is recognized (sqlite_application_plans.cpp:473); the capture's exact initial
-// revision refuses. "011": the bundle refuses its exact current revision. The capture's
+// revision refuses. "011": the bundle returns its exact current revision. The capture's
 // legacy read runs before any exact row.
 void exact_ports(Fixture &f, bool via31) {
     seed_owning_ports(f);

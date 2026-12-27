@@ -34,7 +34,25 @@ struct ExactRow {
                                             const SqlitePlanLimits &limits);
 
 // How a codec refusal of stored bytes reads as a storage reason (SC §7).
-[[nodiscard]] SqlitePlanStorageReason stored_reason(core::ExactValuationError error);
+template <class Reason> [[nodiscard]] Reason stored_reason(core::ExactValuationError error) {
+    switch (error) {
+    case core::ExactValuationError::resource_limit:
+        return Reason::result_limit;
+    case core::ExactValuationError::unsupported_format:
+        return Reason::unsupported_valuation_format;
+    case core::ExactValuationError::allocation_failure:
+        return Reason::valuation_allocation_failure;
+    default:
+        return Reason::invalid_stored_data;
+    }
+}
+
+// Bytes and items of one exact value alone (SC §4), with its own copy of the snapshot, for
+// the budgets of the readers above the plan store.
+struct Extent {
+    std::size_t bytes{0}, items{0};
+};
+[[nodiscard]] Extent extent(const core::ExactRetainedValuation &v);
 
 // Logical size of one owned exact-containing value (SC §4 l.220-226): at most 1 MiB and
 // 8192 items. Every hydrated copy counts, also of a shared snapshot. A full result is

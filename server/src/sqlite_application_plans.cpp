@@ -315,10 +315,8 @@ std::optional<ExactRow> validate_revision(const std::string &ref, const Captured
         throw;
     }
 }
-// The v23 plan schema with the exact columns, at exactly the authenticated heads 23 to 35,
-// each by its own witness and never as a range (C4, 872.6, K19, 1046.14, #1387, #882,
-// #963, #1470). A new head appends its witness here; the bundle audit has its own list.
-bool exact_plan_schema(const SqliteWorkSession &session) {
+} // namespace
+bool sqlite_row_values::exact_plan_schema(const SqliteWorkSession &session) {
     using Catalog = detail::CatalogWriterAccess;
     return Catalog::verified_v23(session) || Catalog::verified_v24(session) ||
            Catalog::verified_rules007(session) || Catalog::verified_v26(session) ||
@@ -328,13 +326,11 @@ bool exact_plan_schema(const SqliteWorkSession &session) {
            Catalog::verified_v33(session) || Catalog::verified_v34(session) ||
            Catalog::verified_v35(session) || Catalog::verified_v36(session);
 }
-// The format tag of a stored plan row. A format 0 row with any exact cell filled reads as
-// the unknown tag 2 and is refused as invalid stored data. typeof() loads no payload, and a
-// healthy row returns its own tag at the same charge.
-const QString checked_format =
+const QString sqlite_row_values::checked_format =
     "CASE WHEN valuation_format=0 AND (typeof(exact_format_ref)<>'null' OR "
     "typeof(exact_document)<>'null' OR typeof(exact_snapshot_ref)<>'null') "
     "THEN 2 ELSE valuation_format END";
+namespace {
 // Each operation uses a private ephemeral decoder. It owns no transaction and
 // never inspects mutable receipt attempts/current contribution payloads.
 class Access final : public PlanReader<Access, Reason> {
@@ -410,7 +406,7 @@ class Access final : public PlanReader<Access, Reason> {
                                                         bool v23 = false,
                                                         bool initial_anchor = false) {
         auto p = plan_projection();
-        const auto e = revision_entries(p, v23, checked_format);
+        const auto e = revision_entries(p, v23);
         const auto rows = execute(
             p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
                      {bytes(ref), encode_plan_revision_uint64(revision)}));
@@ -428,104 +424,6 @@ class Access final : public PlanReader<Access, Reason> {
                 hydrate(ref, r);
         }
         return r;
-    }
-    // A format 1 row as scalar() returns it: resolved, its exact cells not read yet.
-    static bool unhydrated(const CapturedPlanRevision &r) {
-        const auto &v = r.captured.valuation;
-        return v.state == PlanValuationState::resolved && !v.historical && !v.exact;
-    }
-    // Codec refusals and allocation failures of the feature's own construction on stored
-    // bytes; SQL stays outside, so its outcomes keep their own reasons.
-    template <class F> auto decoded(F &&f) -> decltype(f()) {
-        try {
-            return f();
-        } catch (const ExactValuationFailure &e) {
-            fail(plan_valuation::stored_reason(e.code()));
-        } catch (const std::bad_alloc &) {
-            fail(Reason::valuation_allocation_failure);
-        }
-    }
-    guarded_sql::Projection exact_projection(qsizetype document_bytes) {
-        auto b = bounds();
-        b.reference = std::min(limits_.reference_bytes, plan_valuation::reference_bytes);
-        b.value = std::min(limits_.value_bytes, plan_valuation::reference_bytes);
-        b.document = std::min(limits_.value_bytes, document_bytes);
-        return guarded_sql::Projection::triples(b);
-    }
-    struct ExactCells {
-        ExactValuationDocument key;
-        std::optional<std::string> snapshot_ref;
-    };
-    ExactCells exact_cells(const std::string &ref, std::uint64_t revision) {
-        auto p = exact_projection(plan_valuation::key_bytes);
-        const auto format = p.value("exact_format_ref");
-        const auto document = p.document("exact_document");
-        const auto snapshot_ref = p.ref("exact_snapshot_ref");
-        const auto rows = execute(
-            p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
-                     {bytes(ref), encode_plan_revision_uint64(revision)}));
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        const auto &row = rows.front();
-        shape(row, p.size());
-        return {{string(row, format, true), string(row, document)},
-                optional_string(row, snapshot_ref)};
-    }
-    std::optional<ExactValuationDocument> snapshot_document(const std::string &ref) {
-        auto p = exact_projection(plan_valuation::snapshot_bytes);
-        const auto snapshot_ref = p.ref("snapshot_ref");
-        const auto format = p.value("format_ref");
-        const auto document = p.document("document");
-        const auto rows = execute(p.select(
-            "FROM main.subathon_valuation_snapshots WHERE snapshot_ref=? LIMIT 2", {bytes(ref)}));
-        if (rows.isEmpty())
-            return std::nullopt;
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        const auto &row = rows.front();
-        shape(row, p.size());
-        if (string(row, snapshot_ref, true) != ref)
-            fail(Reason::invalid_stored_data);
-        return ExactValuationDocument{string(row, format, true), string(row, document)};
-    }
-    // The complete value of a selected revision, with its own copy of the shared snapshot.
-    void hydrate(const std::string &ref, CapturedPlanRevision &r) {
-        auto cells = exact_cells(ref, r.revision);
-        RetainedExactValuationDocument stored{std::move(cells.key), std::nullopt};
-        if (cells.snapshot_ref)
-            stored.snapshot = snapshot_document(*cells.snapshot_ref);
-        auto value = decoded([&] { return decode_retained_exact_valuation(stored); });
-        const auto &v = value.data();
-        const auto *basis = std::get_if<SnapshotValuationBasis>(&v.basis);
-        if (cells.snapshot_ref.has_value() != (basis != nullptr) ||
-            (basis && basis->snapshot.data().snapshot_ref != *cells.snapshot_ref) ||
-            !plan_valuation::projects(r.captured, v.original_money, v.resolution_ref))
-            fail(Reason::invalid_stored_data);
-        r.captured.valuation.exact = std::move(value);
-    }
-    // Metadata of an exact revision that is not selected (§6 l.474-481): its key and the
-    // presence of the target row. The body of that snapshot is neither read nor certified.
-    void check_exact(const std::string &ref, const CapturedPlanRevision &r) {
-        const auto cells = exact_cells(ref, r.revision);
-        const auto key = decoded([&] { return inspect_retained_exact_valuation(cells.key); });
-        if (key.snapshot_ref != cells.snapshot_ref ||
-            !plan_valuation::projects(r.captured, key.original_money, key.resolution_ref))
-            fail(Reason::invalid_stored_data);
-        if (!key.snapshot_ref)
-            return;
-        auto p = plan_projection();
-        const auto count = p.computed("count(*)");
-        const auto rows =
-            execute(p.select("FROM main.subathon_valuation_snapshots WHERE snapshot_ref=? AND "
-                             "typeof(format_ref)='blob' AND length(format_ref) BETWEEN 1 AND ? AND "
-                             "typeof(document)='blob' AND length(document) BETWEEN 1 AND ?",
-                             {bytes(*key.snapshot_ref), qint64(plan_valuation::reference_bytes),
-                              qint64(plan_valuation::snapshot_bytes)}));
-        if (rows.size() != 1)
-            fail(Reason::invalid_stored_data);
-        shape(rows.front(), p.size());
-        if (integer(rows.front(), count) != 1)
-            fail(Reason::invalid_stored_data);
     }
     // Charges one owned revision before the result grows by it.
     void charge(plan_valuation::Size &size, const CapturedPlanRevision &r) {
@@ -547,7 +445,7 @@ class Access final : public PlanReader<Access, Reason> {
         std::uint64_t previous = 0;
         for (;;) {
             auto p = plan_projection();
-            const auto e = revision_entries(p, v23, checked_format);
+            const auto e = revision_entries(p, v23);
             const auto rows =
                 execute(p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? "
                                  "AND revision>? ORDER BY revision LIMIT 64",

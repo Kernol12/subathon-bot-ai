@@ -72,7 +72,13 @@ enum class SqliteBundleStorageReason {
     missing_reference,
     source_mismatch,
     invalid_stored_data,
-    sequence_exhausted
+    sequence_exhausted,
+    // #1564: exact valuations, with the meaning they have in SqlitePlanStorageReason.
+    unsupported_valuation_format,
+    unsupported_valuation_schema,
+    valuation_allocation_failure,
+    snapshot_identity_conflict,
+    missing_valuation_snapshot
 };
 // Only established known-uncommitted failures use this port error. Actual
 // capability/protocol/invalid-statement/unknown WorkFailure remains original.
@@ -362,8 +368,8 @@ class SqliteApplicationBundleStore final {
     // absence; present full structural metadata is checked before stale_plan.
     // Ready owns selected full head capture/current state/current contribution.
     // Actual role/CID mismatch is source_mismatch, not post-SQL input validation.
-    // At authenticated v23, exact ancestors supply lineage only. A required
-    // exact plan body causes invalid_stored_data.
+    // At the authenticated heads with exact columns (v23 on) the selected exact revision is
+    // returned with its complete snapshot; unselected ones are checked by key and target only.
     [[nodiscard]] ApplicationBundleInputResult
     read_inputs(const ApplicationPlanKey &plan, ApplicationSubjectKind subject_kind) const;
     // Options/key first; missing key -> absent, no global orphan audit. Present
