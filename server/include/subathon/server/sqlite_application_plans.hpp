@@ -126,8 +126,9 @@ class SqliteApplicationPlanStore final {
     explicit SqliteApplicationPlanStore(SqliteWorkSession session, SqlitePlanLimits limits = {});
     [[nodiscard]] SqlitePlanInitialDisposition
     retain_initial(const std::string &plan_ref, const core::CapturedPlanRevision &initial) const;
-    // At authenticated v23, selected legacy revisions remain readable. Exact
-    // bodies required by either read cause invalid_stored_data.
+    // From authenticated v23 on, both reads return exact values with their own snapshot
+    // copy (exact-valuation-storage-v1 §6); find also limits a result with one to 1 MiB.
+    // Exact writes need that schema, else unsupported_valuation_schema.
     [[nodiscard]] std::optional<core::ApplicationPlan> find(const std::string &plan_ref) const;
     [[nodiscard]] std::optional<SqlitePlanRevisionSnapshot>
     find_revision(const std::string &plan_ref, std::uint64_t revision) const;

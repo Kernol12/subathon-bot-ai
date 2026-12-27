@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "sqlite_plan_reader_p.hpp"
 #include "sqlite_migration_inspection.hpp"
+#include "sqlite_plan_valuation_p.hpp"
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <subathon/server/retained_exact_valuation.hpp>
 #include <subathon/server/sqlite_application_plans.hpp>
 #include <subathon/server/sqlite_contributions.hpp>
 #include <subathon/server/sqlite_retained_context.hpp>
@@ -83,8 +85,10 @@ const QStringList request_columns{"plan_ref",
 
 bool valid_valuation(const core::PlanValuation &v, const core::PlanEvent &event, bool dependent,
                      qsizetype reference_bytes, qsizetype value_bytes) {
+    // Exactly one alternative when resolved, otherwise none (exact-valuation-storage-v1 §7).
     if ((int(v.state) < 0 || int(v.state) > 2) ||
-        (v.state == PlanValuationState::resolved) != v.historical.has_value() ||
+        int(v.historical.has_value()) + int(v.exact.has_value()) !=
+            int(v.state == PlanValuationState::resolved) ||
         (v.state == PlanValuationState::missing_historical && dependent))
         return false;
     if (!v.historical)
@@ -105,6 +109,8 @@ bool valid_valuation(const core::PlanValuation &v, const core::PlanEvent &event,
 namespace {
 using namespace sqlite_row_values;
 using namespace core;
+using plan_valuation::ExactRow;
+using plan_valuation::SnapshotRow;
 using Input = SqlitePlanInputError;
 using Reason = SqlitePlanStorageReason;
 // Exact approved physical proposal; prefixes are obtained from their pure factory.
@@ -238,7 +244,9 @@ void validate_state(const core::ContributionState &state, SqlitePlanLimits limit
         invalid(Input::invalid_contribution_state);
     validate_conditions(state.conditions, limits);
 }
-void validate_revision(const CapturedPlanRevision &r, bool initial, SqlitePlanLimits l) {
+// Returns the prepared exact rows, so the store encodes an exact value only once.
+std::optional<ExactRow> validate_revision(const std::string &ref, const CapturedPlanRevision &r,
+                                          bool initial, SqlitePlanLimits l) {
     if (initial ? (r.revision != 1 || r.parent_revision.has_value())
                 : (r.revision <= 1 || !r.parent_revision || *r.parent_revision == 0 ||
                    *r.parent_revision == std::numeric_limits<std::uint64_t>::max() ||
@@ -269,6 +277,7 @@ void validate_revision(const CapturedPlanRevision &r, bool initial, SqlitePlanLi
                     [](const auto &q) { return q.requires_historical_valuation; });
     if (!valid_valuation(r.captured.valuation, e, dependent, l.reference_bytes, l.value_bytes))
         invalid(Input::invalid_valuation);
+    auto exact = plan_valuation::admit(ref, r, l);
     for (const auto &v : r.rules)
         if (!bounded(v.rule_ref, l.reference_bytes) || !bounded(v.version_ref, l.reference_bytes) ||
             !bounded(v.explanation, l.value_bytes))
@@ -290,6 +299,7 @@ void validate_revision(const CapturedPlanRevision &r, bool initial, SqlitePlanLi
             invalid(Input::invalid_request);
         (void)encode_plan_exact(v.exact_requested_units, l.component_bytes);
     }
+    return exact;
 }
 [[noreturn]] void map_work_failure(const SqliteWorkFailure &e) {
     switch (e.error()) {
@@ -304,6 +314,19 @@ void validate_revision(const CapturedPlanRevision &r, bool initial, SqlitePlanLi
     default:
         throw;
     }
+}
+// The v23 plan schema with the exact columns, at exactly the authenticated heads 23 to 35,
+// each by its own witness and never as a range (C4, 872.6, K19, 1046.14, #1387, #882,
+// #963, #1470). A new head appends its witness here; the bundle audit has its own list.
+bool exact_plan_schema(const SqliteWorkSession &session) {
+    using Catalog = detail::CatalogWriterAccess;
+    return Catalog::verified_v23(session) || Catalog::verified_v24(session) ||
+           Catalog::verified_rules007(session) || Catalog::verified_v26(session) ||
+           Catalog::verified_v27(session) || Catalog::verified_v28(session) ||
+           Catalog::verified_v29(session) || Catalog::verified_v30(session) ||
+           Catalog::verified_v31(session) || Catalog::verified_v32(session) ||
+           Catalog::verified_v33(session) || Catalog::verified_v34(session) ||
+           Catalog::verified_v35(session);
 }
 // Each operation uses a private ephemeral decoder. It owns no transaction and
 // never inspects mutable receipt attempts/current contribution payloads.
@@ -388,33 +411,136 @@ class Access final : public PlanReader<Access, Reason> {
             return std::nullopt;
         if (rows.size() != 1)
             fail(Reason::invalid_stored_data);
-        const auto &row = rows.front();
-        if (v23) {
-            shape(row, p.size());
-            if (enumeration(row, *e.valuation_format, 1) == 1) {
-                if (!initial_anchor)
-                    fail(Reason::invalid_stored_data);
-                key(row, e.key, ref, 1);
-                if (!null(row, e.parent_revision) || !override_absent(row, e))
-                    fail(Reason::invalid_stored_data);
-                CapturedPlanRevision anchor;
-                anchor.revision = 1;
-                return anchor;
-            }
-        }
-        auto r = scalar(row, e, ref, h, p.size());
+        auto r = scalar(rows.front(), e, ref, h, p.size());
         if (r.revision != revision)
             fail(Reason::invalid_stored_data);
+        if (unhydrated(r)) {
+            if (initial_anchor)
+                check_exact(ref, r);
+            else
+                hydrate(ref, r);
+        }
         return r;
     }
+    // A format 1 row as scalar() returns it: resolved, its exact cells not read yet.
+    static bool unhydrated(const CapturedPlanRevision &r) {
+        const auto &v = r.captured.valuation;
+        return v.state == PlanValuationState::resolved && !v.historical && !v.exact;
+    }
+    // Codec refusals and allocation failures of the feature's own construction on stored
+    // bytes; SQL stays outside, so its outcomes keep their own reasons.
+    template <class F> auto decoded(F &&f) -> decltype(f()) {
+        try {
+            return f();
+        } catch (const ExactValuationFailure &e) {
+            fail(plan_valuation::stored_reason(e.code()));
+        } catch (const std::bad_alloc &) {
+            fail(Reason::valuation_allocation_failure);
+        }
+    }
+    guarded_sql::Projection exact_projection(qsizetype document_bytes) {
+        auto b = bounds();
+        b.reference = std::min(limits_.reference_bytes, plan_valuation::reference_bytes);
+        b.value = std::min(limits_.value_bytes, plan_valuation::reference_bytes);
+        b.document = std::min(limits_.value_bytes, document_bytes);
+        return guarded_sql::Projection::triples(b);
+    }
+    struct ExactCells {
+        ExactValuationDocument key;
+        std::optional<std::string> snapshot_ref;
+    };
+    ExactCells exact_cells(const std::string &ref, std::uint64_t revision) {
+        auto p = exact_projection(plan_valuation::key_bytes);
+        const auto format = p.value("exact_format_ref");
+        const auto document = p.document("exact_document");
+        const auto snapshot_ref = p.ref("exact_snapshot_ref");
+        const auto rows = execute(
+            p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
+                     {bytes(ref), encode_plan_revision_uint64(revision)}));
+        if (rows.size() != 1)
+            fail(Reason::invalid_stored_data);
+        const auto &row = rows.front();
+        shape(row, p.size());
+        return {{string(row, format, true), string(row, document)},
+                optional_string(row, snapshot_ref)};
+    }
+    std::optional<ExactValuationDocument> snapshot_document(const std::string &ref) {
+        auto p = exact_projection(plan_valuation::snapshot_bytes);
+        const auto snapshot_ref = p.ref("snapshot_ref");
+        const auto format = p.value("format_ref");
+        const auto document = p.document("document");
+        const auto rows = execute(p.select(
+            "FROM main.subathon_valuation_snapshots WHERE snapshot_ref=? LIMIT 2", {bytes(ref)}));
+        if (rows.isEmpty())
+            return std::nullopt;
+        if (rows.size() != 1)
+            fail(Reason::invalid_stored_data);
+        const auto &row = rows.front();
+        shape(row, p.size());
+        if (string(row, snapshot_ref, true) != ref)
+            fail(Reason::invalid_stored_data);
+        return ExactValuationDocument{string(row, format, true), string(row, document)};
+    }
+    // The complete value of a selected revision, with its own copy of the shared snapshot.
+    void hydrate(const std::string &ref, CapturedPlanRevision &r) {
+        auto cells = exact_cells(ref, r.revision);
+        RetainedExactValuationDocument stored{std::move(cells.key), std::nullopt};
+        if (cells.snapshot_ref)
+            stored.snapshot = snapshot_document(*cells.snapshot_ref);
+        auto value = decoded([&] { return decode_retained_exact_valuation(stored); });
+        const auto &v = value.data();
+        const auto *basis = std::get_if<SnapshotValuationBasis>(&v.basis);
+        if (cells.snapshot_ref.has_value() != (basis != nullptr) ||
+            (basis && basis->snapshot.data().snapshot_ref != *cells.snapshot_ref) ||
+            !plan_valuation::projects(r.captured, v.original_money, v.resolution_ref))
+            fail(Reason::invalid_stored_data);
+        r.captured.valuation.exact = std::move(value);
+    }
+    // Metadata of an exact revision that is not selected (§6 l.474-481): its key and the
+    // presence of the target row. The body of that snapshot is neither read nor certified.
+    void check_exact(const std::string &ref, const CapturedPlanRevision &r) {
+        const auto cells = exact_cells(ref, r.revision);
+        const auto key = decoded([&] { return inspect_retained_exact_valuation(cells.key); });
+        if (key.snapshot_ref != cells.snapshot_ref ||
+            !plan_valuation::projects(r.captured, key.original_money, key.resolution_ref))
+            fail(Reason::invalid_stored_data);
+        if (!key.snapshot_ref)
+            return;
+        auto p = plan_projection();
+        const auto count = p.computed("count(*)");
+        const auto rows =
+            execute(p.select("FROM main.subathon_valuation_snapshots WHERE snapshot_ref=? AND "
+                             "typeof(format_ref)='blob' AND length(format_ref) BETWEEN 1 AND ? AND "
+                             "typeof(document)='blob' AND length(document) BETWEEN 1 AND ?",
+                             {bytes(*key.snapshot_ref), qint64(plan_valuation::reference_bytes),
+                              qint64(plan_valuation::snapshot_bytes)}));
+        if (rows.size() != 1)
+            fail(Reason::invalid_stored_data);
+        shape(rows.front(), p.size());
+        if (integer(rows.front(), count) != 1)
+            fail(Reason::invalid_stored_data);
+    }
+    // Charges one owned revision before the result grows by it.
+    void charge(plan_valuation::Size &size, const CapturedPlanRevision &r) {
+        if (!decoded([&] { return size.add(r); }))
+            fail(Reason::result_limit);
+    }
+    void charge_selected(const std::string &ref, const CapturedPlanRevision &r) {
+        if (!r.captured.valuation.exact)
+            return;
+        plan_valuation::Size size(ref, false);
+        charge(size, r);
+    }
     // Bounded keyset pages audit old structural metadata only. They do not load
-    // or certify historical child strings/ordinals/rationals, nor impose read caps.
+    // or certify historical child strings/ordinals/rationals or the bodies of unselected
+    // snapshots, nor impose read caps.
     void audit(const std::string &ref, const Header &h) {
         summary(ref, h);
+        const bool v23 = exact_plan_schema(session_);
         std::uint64_t previous = 0;
         for (;;) {
             auto p = plan_projection();
-            const auto e = revision_entries(p);
+            const auto e = revision_entries(p, v23);
             const auto rows =
                 execute(p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? "
                                  "AND revision>? ORDER BY revision LIMIT 64",
@@ -426,6 +552,8 @@ class Access final : public PlanReader<Access, Reason> {
                 if (previous == std::numeric_limits<std::uint64_t>::max() ||
                     r.revision != previous + 1)
                     fail(Reason::invalid_stored_data);
+                if (unhydrated(r))
+                    check_exact(ref, r);
                 previous = r.revision;
             }
             if (rows.size() < 64)
@@ -443,21 +571,8 @@ class Access final : public PlanReader<Access, Reason> {
         summary(ref, *h);
         if (h->head > std::uint64_t(limits_.revisions_per_full_find))
             fail(Reason::result_limit);
-        // The v23 plan schema, at exactly the authenticated heads {23, 24, 25, 26, 27, 28, 29, 30, 31}
-        // (C4, 872.6, K19, 1046.14, #1387, #882, #963, #1470).
-        const bool v23 = detail::CatalogWriterAccess::verified_v23(session_) ||
-                         detail::CatalogWriterAccess::verified_v24(session_) ||
-                         detail::CatalogWriterAccess::verified_rules007(session_) ||
-                         detail::CatalogWriterAccess::verified_v26(session_) ||
-                         detail::CatalogWriterAccess::verified_v27(session_) ||
-                         detail::CatalogWriterAccess::verified_v28(session_) ||
-                         detail::CatalogWriterAccess::verified_v29(session_) ||
-                         detail::CatalogWriterAccess::verified_v30(session_) ||
-                         detail::CatalogWriterAccess::verified_v31(session_) ||
-                         detail::CatalogWriterAccess::verified_v32(session_) ||
-                         detail::CatalogWriterAccess::verified_v33(session_) ||
-                         detail::CatalogWriterAccess::verified_v34(session_) ||
-                         detail::CatalogWriterAccess::verified_v35(session_);
+        const bool v23 = exact_plan_schema(session_);
+        std::optional<plan_valuation::Size> budget; // from the first exact revision on
         ApplicationPlan result{ref, {}};
         result.revisions.reserve(size_t(h->head));
         std::uintmax_t total = 0;
@@ -472,6 +587,13 @@ class Access final : public PlanReader<Access, Reason> {
                     fail(Reason::result_limit);
                 total += size;
             }
+            if (!budget && r->captured.valuation.exact) {
+                budget.emplace(ref, true);
+                for (const auto &earlier : result.revisions)
+                    charge(*budget, earlier);
+            }
+            if (budget)
+                charge(*budget, *r);
             result.revisions.push_back(std::move(*r));
             if (n == h->head)
                 break;
@@ -484,21 +606,7 @@ class Access final : public PlanReader<Access, Reason> {
         if (!h)
             return std::nullopt;
         selected_max(ref, *h);
-        // The v23 plan schema, at exactly the authenticated heads {23, 24, 25, 26, 27, 28, 29, 30, 31}
-        // (C4, 872.6, K19, 1046.14, #1387, #882, #963, #1470).
-        const bool v23 = detail::CatalogWriterAccess::verified_v23(session_) ||
-                         detail::CatalogWriterAccess::verified_v24(session_) ||
-                         detail::CatalogWriterAccess::verified_rules007(session_) ||
-                         detail::CatalogWriterAccess::verified_v26(session_) ||
-                         detail::CatalogWriterAccess::verified_v27(session_) ||
-                         detail::CatalogWriterAccess::verified_v28(session_) ||
-                         detail::CatalogWriterAccess::verified_v29(session_) ||
-                         detail::CatalogWriterAccess::verified_v30(session_) ||
-                         detail::CatalogWriterAccess::verified_v31(session_) ||
-                         detail::CatalogWriterAccess::verified_v32(session_) ||
-                         detail::CatalogWriterAccess::verified_v33(session_) ||
-                         detail::CatalogWriterAccess::verified_v34(session_) ||
-                         detail::CatalogWriterAccess::verified_v35(session_);
+        const bool v23 = exact_plan_schema(session_);
         const auto initial = selected_scalar(ref, 1, *h, v23, revision != 1);
         if (!initial)
             fail(Reason::invalid_stored_data);
@@ -507,11 +615,38 @@ class Access final : public PlanReader<Access, Reason> {
             return std::nullopt;
         parent_target(ref, *r);
         body(ref, *r);
+        charge_selected(ref, *r);
         return SqlitePlanRevisionSnapshot{ref, std::move(*r)};
     }
-    SqlitePlanInitialDisposition retain(const std::string &ref, const CapturedPlanRevision &r);
+    // Before the first read: an exact value needs the exact columns, no migration here.
+    void require_exact_schema(const std::optional<ExactRow> &exact) {
+        if (exact && !exact_plan_schema(session_))
+            fail(Reason::unsupported_valuation_schema);
+    }
+    // Before the first own write: whether the shared snapshot still has to be inserted.
+    // Identical format and bytes are reused; anything else under the key is a conflict.
+    bool new_snapshot(const std::optional<ExactRow> &exact) {
+        if (!exact || !exact->snapshot)
+            return false;
+        const auto &s = *exact->snapshot;
+        auto p = plan_projection();
+        const auto same = p.scalar("same");
+        const auto rows =
+            execute(p.select("FROM (SELECT format_ref=? AND document=? AS same FROM "
+                             "main.subathon_valuation_snapshots WHERE snapshot_ref=?)",
+                             {s.format_ref, s.document, s.snapshot_ref}));
+        if (rows.isEmpty())
+            return true;
+        shape(rows.front(), p.size());
+        if (rows.size() != 1 || enumeration(rows.front(), same, 1) != 1)
+            fail(Reason::snapshot_identity_conflict);
+        return false;
+    }
+    SqlitePlanInitialDisposition retain(const std::string &ref, const CapturedPlanRevision &r,
+                                        const std::optional<ExactRow> &exact);
     SqlitePlanAppendDisposition append(const std::string &ref, std::uint64_t expected,
-                                       const CapturedPlanRevision &r);
+                                       const CapturedPlanRevision &r,
+                                       const std::optional<ExactRow> &exact);
 
   private:
     SqliteWorkSession session_;
@@ -527,9 +662,11 @@ class Access final : public PlanReader<Access, Reason> {
 // Build every allocating SQL/value buffer before the first own write. The
 // operation guard still covers writer-side allocations and the entire caller unit.
 std::vector<SqlStatement> prepared_revision(const std::string &ref, const CapturedPlanRevision &r,
-                                            bool initial, SqlitePlanLimits limits) {
+                                            bool initial, SqlitePlanLimits limits,
+                                            const std::optional<ExactRow> &exact,
+                                            bool new_snapshot) {
     std::vector<SqlStatement> statements;
-    size_t count = 3; // header, revision and the C1046-L side row
+    size_t count = 4; // snapshot, header, revision and the C1046-L side row
 
     for (const auto n : {r.rules.size(), r.modifiers.size(), r.captured.requested_effects.size()}) {
         if (n > statements.max_size() - count)
@@ -539,6 +676,12 @@ std::vector<SqlStatement> prepared_revision(const std::string &ref, const Captur
     statements.reserve(count);
     const auto plan = bytes(ref), revision = encode_plan_revision_uint64(r.revision);
     const auto &e = r.captured.event;
+    if (new_snapshot) {
+        const SnapshotRow &s = *exact->snapshot;
+        statements.push_back(insertion("subathon_valuation_snapshots",
+                                       {"snapshot_ref", "format_ref", "document"},
+                                       {s.snapshot_ref, s.format_ref, s.document}));
+    }
     if (initial)
         statements.push_back(insertion(
             "subathon_plan_headers", header_columns,
@@ -574,7 +717,14 @@ std::vector<SqlStatement> prepared_revision(const std::string &ref, const Captur
     else
         for (int i = 0; i < 4; ++i)
             values.append(QVariant{});
-    statements.push_back(insertion("subathon_plan_revisions", revision_columns, std::move(values)));
+    // Only an exact value names the v23 columns, so old schemas keep their statement.
+    auto columns = revision_columns;
+    if (exact) {
+        columns += {"valuation_format", "exact_format_ref", "exact_document", "exact_snapshot_ref"};
+        values.append({1, exact->format_ref, exact->document,
+                       exact->snapshot ? QVariant(exact->snapshot->snapshot_ref) : QVariant{}});
+    }
+    statements.push_back(insertion("subathon_plan_revisions", columns, std::move(values)));
     if (const auto &a = r.captured.contribution_state.conditions.settlement_admission;
         !default_settlement(a))
         statements.push_back(settlement_insertion("subathon_plan_revision_settlements",
@@ -609,23 +759,26 @@ std::vector<SqlStatement> prepared_revision(const std::string &ref, const Captur
              {revision, plan}});
     return statements;
 }
-SqlitePlanInitialDisposition Access::retain(const std::string &ref, const CapturedPlanRevision &r) {
+SqlitePlanInitialDisposition Access::retain(const std::string &ref, const CapturedPlanRevision &r,
+                                            const std::optional<ExactRow> &exact) {
     if (const auto h = header(ref)) {
         audit(ref, *h);
-        auto old = selected_scalar(ref, 1, *h);
+        auto old = selected_scalar(ref, 1, *h, exact_plan_schema(session_));
         if (!old)
             fail(Reason::invalid_stored_data);
         body(ref, *old);
+        charge_selected(ref, *old);
         return *old == r ? SqlitePlanInitialDisposition::already_present
                          : SqlitePlanInitialDisposition::conflict;
     }
     source(r.captured.event);
-    const auto statements = prepared_revision(ref, r, true, limits_);
+    const auto statements = prepared_revision(ref, r, true, limits_, exact, new_snapshot(exact));
     write(statements);
     return SqlitePlanInitialDisposition::inserted;
 }
 SqlitePlanAppendDisposition Access::append(const std::string &ref, std::uint64_t expected,
-                                           const CapturedPlanRevision &r) {
+                                           const CapturedPlanRevision &r,
+                                           const std::optional<ExactRow> &exact) {
     const auto h = header(ref);
     if (!h)
         return SqlitePlanAppendDisposition::missing_plan;
@@ -638,7 +791,7 @@ SqlitePlanAppendDisposition Access::append(const std::string &ref, std::uint64_t
         return SqlitePlanAppendDisposition::revision_conflict;
     if (r.captured.event != h->event)
         return SqlitePlanAppendDisposition::event_conflict;
-    const auto statements = prepared_revision(ref, r, false, limits_);
+    const auto statements = prepared_revision(ref, r, false, limits_, exact, new_snapshot(exact));
     write(statements);
     return SqlitePlanAppendDisposition::appended;
 }
@@ -740,11 +893,12 @@ SqlitePlanInitialDisposition
 SqliteApplicationPlanStore::retain_initial(const std::string &ref,
                                            const core::CapturedPlanRevision &r) const {
     preflight(ref, limits_);
-    validate_revision(r, true, limits_);
+    const auto exact = validate_revision(ref, r, true, limits_);
     sqlite_row_values::require_settlement_carrier(session_,
                                r.captured.contribution_state.conditions.settlement_admission);
     Access access(session_, limits_);
-    return access.guarded([&] { return access.retain(ref, r); });
+    access.require_exact_schema(exact);
+    return access.guarded([&] { return access.retain(ref, r, exact); });
 }
 std::optional<core::ApplicationPlan>
 SqliteApplicationPlanStore::find(const std::string &ref) const {
@@ -764,10 +918,11 @@ SqlitePlanAppendDisposition
 SqliteApplicationPlanStore::append(const std::string &ref, std::uint64_t expected,
                                    const core::CapturedPlanRevision &r) const {
     preflight(ref, limits_);
-    validate_revision(r, false, limits_);
+    const auto exact = validate_revision(ref, r, false, limits_);
     sqlite_row_values::require_settlement_carrier(session_,
                                r.captured.contribution_state.conditions.settlement_admission);
     Access access(session_, limits_);
-    return access.guarded([&] { return access.append(ref, expected, r); });
+    access.require_exact_schema(exact);
+    return access.guarded([&] { return access.append(ref, expected, r, exact); });
 }
 } // namespace subathon::server
