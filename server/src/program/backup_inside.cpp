@@ -32,8 +32,9 @@ bool ready_to_start(const SqliteWorkSession &session, const std::string &install
     const auto saved = read_saved_sections(session, installation);
     if (!included || !saved)
         return false;
-    const auto applied = apply_saved_sections(*included, saved->timer.document,
-                                              saved->rules.document, saved->milestones.document);
+    const auto applied =
+        apply_saved_sections(*included, saved->timer.document, saved->rules.document,
+                             saved->milestones.document, saved->streamelements.document);
     const auto *effective = std::get_if<ServerFileConfiguration>(&applied);
     return effective && effective->milestones.targets.size() <= maximum_saved_milestones &&
            detail::LiveClockStore::sound(session, installation, effective->timer.timer_ref, {});

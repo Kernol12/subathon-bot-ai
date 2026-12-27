@@ -9,8 +9,9 @@
 // a changed file needs a restart. Nothing here edits the file, and no connector supplies or
 // changes any value. A timer that the owner saves before the first Start replaces the file's
 // timer value, at once (#1678) and at every later start (#1682); saved rules replace its rules
-// value (#1774) and saved milestones its milestones value and its revision (#1834,
-// apply_saved_sections below). The file itself stays as it is.
+// value (#1774), saved milestones its milestones value and its revision (#1834), and a saved
+// channel its StreamElements settings and its revision (#1817, apply_saved_sections below). The
+// file itself stays as it is.
 //
 // FILE (revisions 1, 2 and 3): strict RFC 8259 JSON, UTF-8 without BOM, at most 262,144 bytes,
 // nesting depth at most 16 (the top-level object is depth 1). Every key below is required at
@@ -100,7 +101,8 @@
 //
 // VERSION. digest = lower-case hex SHA-256 of the exact file bytes; n = the file's revision
 // (1, 2 or 3). With saved sections, "file bytes" here and below are the effective bytes: the file
-// with its timer, rules or milestones value replaced. Saved milestones make its revision 3.
+// with its timer, rules, milestones or providers.streamelements value replaced. Each of the last
+// two makes its revision 3.
 //   R  = "server-file/" + n + "/" + digest            the configuration version: retained
 //        kind configuration, document = RCF1 of the rules with configuration_ref R
 //   R2 = "server-file/" + n + "/" + digest + "/file"  retained kind configuration, document =
@@ -215,19 +217,20 @@ using ServerFileResolution = std::variant<ServerFileConfiguration, ServerFileUnr
 [[nodiscard]] bool valid_milestone_name(std::string_view name);
 // Saved milestones hold at most this many targets (#1834), as a new event does (#1781).
 inline constexpr std::size_t maximum_saved_milestones = 64;
-// #1682, #1774 and #1834, sqlite-setup-sections-v1.md §3. The effective configuration of a
-// validated file and the stored documents of its newest saved timer, rules and milestones; an empty
-// view means never saved, and three of them return `file`. A document must be one such object as in
-// FILE, the milestones as in revision 3, without outer bytes and valid in some file, else
-// SavedSectionDamaged. All replace the values of their keys byte for byte in one step, saved
-// milestones also make the revision 3, and the result goes through decode_server_file.
+// #1682, #1774, #1834 and #1817, sqlite-setup-sections-v1.md §3. The effective configuration of a
+// validated file and the stored documents of its newest saved timer, rules, milestones and
+// StreamElements settings; an empty view means never saved, and four of them return `file`. A
+// document must be one such object as in FILE, the last two as in revision 3 and the last with its
+// channel_id, without outer bytes and valid in some file, else SavedSectionDamaged. All replace the
+// values of their keys byte for byte in one step, the last two also make the revision 3, and the
+// result goes through decode_server_file.
 struct SavedSectionDamaged {};
 // Sound sections do not fit this file, in this order: another timer_ref or another track_ref
 // (invalid_value), all together exceed the size limit (resource_limit), or another target of a rule
 // (invalid_value).
 struct SavedSectionsUnfit {
-    // "saved timer", "saved milestones", "saved rules" or, for the size of more than one, "saved
-    // sections"
+    // "saved timer", "saved milestones", "saved rules", "saved streamelements" or, for the size of
+    // more than one, "saved sections"
     std::string_view section;
     ServerFileUnresolved fault;
 };
@@ -236,7 +239,8 @@ using SavedSectionsResolution =
 [[nodiscard]] SavedSectionsResolution apply_saved_sections(const ServerFileConfiguration &file,
                                                            QByteArrayView timer,
                                                            QByteArrayView rules,
-                                                           QByteArrayView milestones);
+                                                           QByteArrayView milestones,
+                                                           QByteArrayView streamelements = {});
 // The same for a timer alone (#1682), for the save of a timer.
 using SavedTimerDamaged = SavedSectionDamaged;
 using SavedTimerResolution =
@@ -247,6 +251,10 @@ using SavedTimerResolution =
 [[nodiscard]] ServerFileResolution read_server_file(const QString &path);
 // #1729, http-api-setup-rules-v1.md §2: the body of the rules reply, as large as the rules need.
 [[nodiscard]] std::string encode_rules(const ServerFileConfiguration &file);
+// #1817: the StreamElements settings to save, with this channel and the settlement policy of
+// `file`.
+[[nodiscard]] std::string encode_streamelements(const ServerFileConfiguration &file,
+                                                std::string_view channel);
 
 // Inside the caller's writer work: retain R (RCF1) then R2 (file bytes), both without a
 // link. nullopt: both are inserted or already_present. retention_conflict: one differs; the

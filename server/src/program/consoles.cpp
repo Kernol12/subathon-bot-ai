@@ -3,6 +3,7 @@
 #include "management_authority.hpp"
 #include "provider_status.hpp"
 #include "review_routes.hpp"
+#include "setup_sections.hpp"
 #include "streamelements_audit.hpp"
 #include "streamelements_console.hpp"
 #include "streamelements_setup.hpp"
@@ -18,6 +19,7 @@
 #include <atomic>
 #include <mutex>
 #include <sodium.h>
+#include <stdexcept>
 #include <subathon/server/detail/twitch_sqlite_grant_store.hpp>
 #include <subathon/server/session_clock.hpp>
 #include <type_traits>
@@ -320,8 +322,12 @@ struct ProviderConsoles::State : QObject {
         QDir dir(bound.runtime_directory);
         if (bound.configuration.streamelements_channel_id) {
             sc::Options options{dir.filePath(astroPath), geteuid(), bound.installation, &*key};
-            // Without a synchronized clock there is no sample, and std::get throws.
+            // Without a synchronized clock there is no sample, and std::get throws. With a saved
+            // channel the token is entered only together with one (#1817).
             options.audit = [this](const SqliteWorkSession &session, bool replaced) {
+                const auto saved = read_saved_sections(session, bound.installation);
+                if (!saved || saved->streamelements.revision != 0)
+                    throw std::runtime_error("a channel is saved");
                 const auto time = std::get<SessionClockSample>(clock.sample_current());
                 streamelements_audit::record(session, bound.installation, {}, replaced,
                                              time.now_utc_ms);
@@ -494,21 +500,39 @@ struct ProviderConsoles::State : QObject {
         return e == authentication_failed || e == invalid_record || e == resource_limit ||
                e == key_unavailable;
     }
-    bool tokenReady() const {
-        return !stopping && stream && key && report.state == IntakeState::admitted;
-    }
-    // Inside the unit of the authorized owner (http-api-streamelements-setup-v1 §2).
+    bool tokenReady() const { return !stopping && key && report.state == IntakeState::admitted; }
+    // Inside the unit of the authorized owner (http-api-streamelements-setup-v1 §2 and §6).
     streamelements_setup::Entry stage(const SqliteWorkSession &session,
                                       const streamelements_setup::Request &request,
-                                      const std::string &account, std::int64_t utc_ms) {
+                                      const std::string &account, std::int64_t utc_ms,
+                                      std::unique_ptr<const ServerFileConfiguration> &next) {
         using streamelements_setup::Entry;
-        if (!tokenReady())
+        const auto &settings = *bound.program.configuration();
+        const auto &current = settings.streamelements_channel_id;
+        const auto confirmed = request.confirmed();
+        const bool save = !confirmed.empty();
+        if (!tokenReady() || (!save && !current))
             return Entry::unavailable;
         if (request.expected_revision != tokenSetup.revision)
             return Entry::conflict;
-        const auto put = CredentialRepository(session, *key)
-                             .stage_put(sc::streamelements_credential_scope(bound.installation),
-                                        std::span(request.token).first(request.token_size));
+        const auto revisions = revisions_in_force(session, bound.installation, settings);
+        if (!revisions)
+            return Entry::unavailable;
+        if (!save && revisions->streamelements != 0)
+            return Entry::conflict;
+        const CredentialRepository credentials(session, *key);
+        const auto scope = sc::streamelements_credential_scope(bound.installation);
+        std::optional<ChannelRow> row;
+        if (save && SqliteApplicationBundleStore(session).read_state()) {
+            if (!current || std::holds_alternative<CredentialMissing>(credentials.load(scope)))
+                return Entry::first_after_start;
+            if (*current != confirmed)
+                return Entry::different_after_start;
+        } else if (save && !(row = next_channel(settings, revisions->streamelements, confirmed))) {
+            return Entry::unavailable;
+        }
+        const auto put =
+            credentials.stage_put(scope, std::span(request.token).first(request.token_size));
         if (const auto *error = std::get_if<CredentialError>(&put)) {
             if (!unreadable(*error))
                 return Entry::unavailable;
@@ -517,6 +541,10 @@ struct ProviderConsoles::State : QObject {
         }
         streamelements_audit::record(session, bound.installation, account,
                                      std::get<CredentialStaged>(put).replaced, utc_ms);
+        if (row && row->settings) {
+            append_channel(session, bound.installation, *row, account, utc_ms);
+            next = std::move(row->settings);
+        }
         ++tokenSetup.revision;
         return Entry::staged;
     }
@@ -792,7 +820,9 @@ streamelements_setup::Ports ProviderConsoles::token_setup() {
                 return s->tokenReady() ? std::optional(s->tokenSetup) : std::nullopt;
             },
             [s = state_.get()](const auto &session, const auto &request, const auto &account,
-                               auto utc_ms) { return s->stage(session, request, account, utc_ms); },
+                               auto utc_ms, auto &next) {
+                return s->stage(session, request, account, utc_ms, next);
+            },
             [s = state_.get()] { s->replaced(); }};
 }
 api_negotiation::Reply ProviderConsoles::review(const review::Call &call) {
