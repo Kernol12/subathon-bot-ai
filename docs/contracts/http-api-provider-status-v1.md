@@ -1,4 +1,4 @@
-# HTTP API — provider status v1, revision 4
+# HTTP API — provider status v1, revision 5
 
 [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), specification
 v0.45 §§10 and 14, AUTH-15. Identity `subathon.http-api.provider-status.v1`.
@@ -23,8 +23,8 @@ A read never waits for the worker, loads, decrypts or leases credentials, calls
 a provider or changes a driver. Only the following fields can be returned.
 Credentials, login, identifiers, URLs, provider text, close codes, messages and
 donations stay out of replies and request logs. The only exception is
-`reported_channel_id` (§2), in the reply alone. The configured Account ID stays out
-of every reply.
+`reported_channel_id` (§2), in the reply alone. Provider status never returns the configured
+Account ID. A separate owner check may show the ID returned by StreamElements.
 
 ## 2. ProviderStatus
 

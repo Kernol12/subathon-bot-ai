@@ -1,4 +1,4 @@
-# HTTP API — StreamElements setup v1, revision 3
+# HTTP API — StreamElements setup v1, revision 4
 
 [#1652](https://github.com/Kernol12/subathon-bot-ai/issues/1652), specification v0.45
 §§10 and 14, AUTH-15 and INTEGRATION-01, decisions 961.1 and 1652.1. Identity
@@ -11,14 +11,16 @@
 | Route | Request | 200 body | Fresh sign-in |
 | --- | --- | --- | --- |
 | POST `/api/v1/providers/streamelements/token` | [StreamElementsTokenRequest](../../schemas/http/api-v1/examples/streamelements-token-request.json) | [StreamElementsTokenStored](../../schemas/http/api-v1/examples/streamelements-token-stored.json) | yes |
+| POST `/api/v1/providers/streamelements/token/check` (§6) | [StreamElementsCheckRequest](../../schemas/http/api-v1/examples/streamelements-check-request.json) | [StreamElementsCheckResult](../../schemas/http/api-v1/examples/streamelements-check-result.json) | yes |
 | GET `/api/v1/providers/streamelements/setup` | none | [StreamElementsSetup](../../schemas/http/api-v1/examples/streamelements-setup-stored.json) | no |
 
 Access, headers and listener limits are those of [Twitch setup](http-api-twitch-setup-v1.md)
 §1. Append `api.streamelements-setup.v1` last in registry order and advertise it only with
 the verified edge and the family enabled. Only the current enrolled owner is permitted.
 
-StreamElements is not asked. A POST is one writer unit that checks and writes. The GET is one
-read-only unit with the same session and owner check. It never loads or decrypts the token.
+Only the token check in §6 asks StreamElements. POST /token is one writer unit that checks and
+writes. The GET is one read-only unit with the same session and owner check. It
+never loads or decrypts the token.
 
 | Condition | Reply |
 | --- | --- |
@@ -31,13 +33,13 @@ read-only unit with the same session and owner check. It never loads or decrypts
 | POST with a sign-in of the owner that is too old, at the transport or in the unit | 403 `not_authorized` with `X-Subathon-Reauthenticate: 1` |
 | Another revision, or a stored record that this key cannot open | 409 `conflict` |
 | Changed pin, unreadable session or graph, disabled capability | 503 `unavailable` |
-| POST without a configured Account ID | 503 `unavailable` |
-| With an Account ID: server stopping, no current time, or without credential key or ready provider setup | 503 `unavailable` |
+| POST /token without a configured Account ID | 503 `unavailable` |
+| For the check, or with an Account ID: server stopping, no current time, or without credential key or ready provider setup | 503 `unavailable` |
 | The write, its audit row or its commit failed | 503 `unavailable` |
 | The server could not take the write, for example because its queue is full | 503 `unavailable` at once; nothing is stored |
 | The outcome of the commit is unknown | No reply; the connection closes at once |
 
-After no answer the client reads the state (§3). This family has no 503 `outcome_unknown`.
+After no answer to a save the client reads the state (§3). This family has no 503 `outcome_unknown`.
 
 ## 2. Enter or replace the token
 
@@ -71,7 +73,7 @@ console and the clients share the stored record, and the last write wins.
 If the commit then fails, the 503 leaves the old token in place and the revision one higher,
 so the client must read the state before it tries again.
 
-This family is an exception to [HTTP API v1](http-api-v1.md) §5: a request carries
+This family is an exception to [HTTP API v1](http-api-v1.md) §5: a save carries
 `expected_revision` but no `operation_id`, and no receipt is kept. A 503 carries only
 `unavailable` and does not prove that nothing was stored, because the pin can change after
 the commit. After a 503 or no answer the client reads the state. It shows what is true now,
@@ -112,7 +114,7 @@ Not wiped are the copies of the request body in the shared transport and the Hos
 queue (`server/src/api_host_drogon.cpp`);
 [#1672](https://github.com/Kernol12/subathon-bot-ai/issues/1672) covers them.
 
-Every entry by a client or in the console appends one row to `subathon_identity_security_audit`
+Every save by a client or in the console appends one row to `subathon_identity_security_audit`
 ([identity storage](identity-storage-v1.md)) in the transaction that stores the token: first
 the token, then the row, then the commit. Without its row no token is stored.
 
@@ -136,3 +138,68 @@ repeating its command stores the token again and appends a second row, `replaced
 
 A stored token without a row was stored before this record existed. The server does not know
 by whom or when.
+
+## 6. Check a token without saving it
+
+POST `/api/v1/providers/streamelements/token/check` asks StreamElements which channel a token
+belongs to ([#1817](https://github.com/Kernol12/subathon-bot-ai/issues/1817)). It needs no
+Account ID and no Start. It stores and selects nothing, writes no audit row and changes no
+revision, and nothing that it receives counts. §2 still governs every save.
+
+Transport, sizes, order of refusals and headers are those of §1 for every check request, and all
+three forms need a fresh sign-in. The unit reads only. The closed body has exactly one string
+member. It has no `expected_revision` and no `operation_id`, and no receipt is kept.
+
+| Member | Value | Meaning |
+| --- | --- | --- |
+| `token` | As in §2 | Begin a check |
+| `check_id` | 32 lowercase hex digits | Read its state |
+| `cancel` | 32 lowercase hex digits | End it |
+
+The server runs one check at a time, for the session that began it. 409 `conflict` answers a new
+check while one is pending, and an ID that is unknown, replaced, expired or of another session.
+A new check replaces a finished one. `cancel` of a finished check returns its result. A check is
+forgotten 60,000 ms after it began, and at once when its session signs out, its first reply
+cannot be sent or the server stops. After no answer the client never sends the token again by
+itself.
+
+Every result is 200 with a closed body: `state`, with `check_id` exactly for `pending`, and with
+`channel_id` exactly for `accepted`.
+
+| `state` | Meaning |
+| --- | --- |
+| `pending` | The check runs. `check_id` is fresh and random |
+| `accepted` | StreamElements accepted the token for the channel `channel_id` |
+| `refused` | Token rejected or permission missing (`err_unauthorized`) |
+| `timeout` | The answer timed out |
+| `lost` | The connection ended before an answer |
+| `invalid_reply` | The answer could not be verified. This includes every other error |
+| `missing_channel` | The answer named no channel |
+| `first_after_start` | After Start only the current channel can continue, and no token is stored |
+| `different_after_start` | After Start only the current channel can continue, and this is another |
+| `cancelled` | The client ended the check |
+
+`channel_id` is exactly the ID that StreamElements names: 1 to 256 characters from `A`–`Z`,
+`a`–`z`, `0`–`9`, `_` and `-`. Any other ID, and one that contains the token, is `invalid_reply`.
+It is never shortened, and no name is looked up.
+
+The server opens one connection of its own and subscribes once to `channel.tips` without naming a
+channel. The connection, the welcome and the answer have 10,000 ms each. It tries nothing twice
+and closes the connection at every end. Messages, unknown frames and answers to another request
+are ignored. A control frame that cannot be read ends the check as `invalid_reply`. So does, after
+the subscription, every text frame that contains the token byte for byte (8 bytes or more). The ID
+is also compared after decoding.
+
+The server checks once, when the check begins, whether the event has started. A check begun
+before Start finishes normally even if Start occurs before the reply. After Start only a
+replacement token for the same channel may pass a new check. The result never authorizes a save.
+Without an Account ID in the server file or without a stored token a new check then ends at once
+as `first_after_start`, and an unreadable or unknown record is 503 `unavailable`.
+
+The server does not touch the connection that receives tips. Whether StreamElements disturbs the
+first connection when a second one opens is unknown. A check promises no continuity.
+
+The token is held only to send it and to refuse an answer that contains it, and is wiped at every
+end. Not wiped are the copies in the shared WebSocket client and in Qt. Neither token nor ID is
+in a URL or log line. The limits of §5
+([#1672](https://github.com/Kernol12/subathon-bot-ai/issues/1672)) apply.

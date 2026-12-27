@@ -13,6 +13,7 @@ namespace subathon::server::program::streamelements_setup {
 inline constexpr std::string_view capability = "api.streamelements-setup.v1";
 inline constexpr std::string_view state_target = "/api/v1/providers/streamelements/setup";
 inline constexpr std::string_view token_target = "/api/v1/providers/streamelements/token";
+inline constexpr std::string_view check_target = "/api/v1/providers/streamelements/token/check";
 
 // The decoded body. Fixed storage behind one owner, so no move leaves a copy of the token behind.
 struct Request {
@@ -29,6 +30,15 @@ struct Request {
 using Checked = std::optional<auth_body::BodyCause>;
 Checked decode(std::span<const std::byte> body, Request &out) noexcept;
 Checked check(std::span<const std::byte> body) noexcept;
+
+// The closed body of a check (§6): a token to begin one, or the ID of the one to read or cancel.
+struct CheckRequest {
+    enum class Kind { begin, read, cancel } kind{};
+    Request entry; // only its token, and only for begin
+    std::array<unsigned char, 32> id{};
+};
+Checked decode(std::span<const std::byte> body, CheckRequest &out) noexcept;
+Checked check_request(std::span<const std::byte> body) noexcept;
 
 enum class Token { none, stored, unreadable, unknown };
 struct State {

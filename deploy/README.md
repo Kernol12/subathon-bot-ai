@@ -8,7 +8,7 @@ The bundled Caddy edge needs Python 3.12 or newer at `/usr/bin/python3`, standar
 
 The server reads one owner-edited JSON server file at start; its format is the contract in `server/include/subathon/server/server_file_configuration.hpp`. Use revision 2 (`"revision": 2`) and enter the keys that you need **before the first Start**:
 
-- `providers.streamelements.channel_id`: the StreamElements Account ID, always needed for StreamElements;
+- `providers.streamelements.channel_id`: the StreamElements Account ID, needed to save a token and receive tips;
 - `providers.twitch.installation_callback_url`: only if Twitch must use another callback URL (`https://...`). Your value is used exactly as written.
 
 With a checked `--deployment` record the server makes the Twitch callback URL itself: your public address and `/twitch`, for example `https://timer.example/twitch`. It does so at every start, never writes it into the file, and also does it for an existing or restored event whose file has none. Connections shows the URL in use if the credential key works. Copy it exactly into your Twitch application. After Twitch sends you there, copy the whole address from the browser into the program, even if the page does not load. After a change of the public address, register the new URL with Twitch.
@@ -31,7 +31,7 @@ A rule may exclude only a rule of the same file that ranks lower: one with a sma
 
 ## Linux startup example
 
-Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Without the Account ID StreamElements is unavailable, and without a callback URL in the file and a deployment record Twitch is too. It is a file of revision 2, so its milestones have no names. Keep credentials out of this file.
+Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Without the Account ID you can check a token but cannot save it or receive tips, and without a callback URL in the file and a deployment record Twitch is unavailable. It is a file of revision 2, so its milestones have no names. Keep credentials out of this file.
 
 Keep `milestones.track_ref` as it was at the owner's first sign-in. The rights for the milestones and for points belong to this name. With another name the program does not show the milestones, and rules that add points are not carried out.
 

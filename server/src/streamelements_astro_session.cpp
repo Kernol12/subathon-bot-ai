@@ -7,6 +7,7 @@
 #include <subathon/server/streamelements_astro_session.hpp>
 
 #include "exchange_rate_api_json.hpp"
+#include "streamelements_check_frame.hpp"
 
 namespace subathon::server::streamelements_astro_session {
 namespace {
@@ -272,6 +273,48 @@ std::vector<Effect> Session::receive(Link &link, std::string_view text, const No
     return {};
 }
 
+CheckAnswer read_check_frame(std::string_view text, std::uint64_t connection,
+                             const std::string &pending) {
+    const auto frame = object_members(text);
+    const auto type = frame ? string_member(*frame, "type") : std::string{};
+    if (type.empty())
+        return {CheckFrame::invalid};
+    if (type == "welcome")
+        return {CheckFrame::welcome};
+    if (type != "response" || pending.empty())
+        return {};
+    const auto nonce = string_member(*frame, "nonce");
+    if (nonce.empty())
+        return {CheckFrame::invalid};
+    if (nonce != pending)
+        return {};
+    if (frame->contains("error"))
+        return {classify(string_member(*frame, "error")) == Refusal::unauthorized
+                    ? CheckFrame::refused
+                    : CheckFrame::invalid};
+    const auto data = object_member(*frame, "data");
+    if (!data || string_member(*data, "topic") != "channel.tips")
+        return {CheckFrame::invalid};
+    const auto room = string_member(*data, "room");
+    if (room.empty())
+        return {!data->contains("room") || member(*data, "room", wire::JsonKind::string)
+                    ? CheckFrame::missing_channel
+                    : CheckFrame::invalid};
+    // The seam of the live session decides, on a state of this one answer.
+    struct NoGaps final : astro::CoverageJournal {
+        void record(astro::Gap) override {}
+    } journal;
+    astro::TransportState state;
+    state.pending_generation = connection;
+    state.pending_nonce = pending;
+    const auto result = astro::advance(
+        state, {TransportEvent::subscribe_success, connection, nonce, "channel.tips", room},
+        journal);
+    if (result.status != TransportStatus::acknowledged)
+        return {CheckFrame::invalid};
+    return {CheckFrame::accepted, room};
+}
+
 std::vector<Effect> Session::end(std::uint64_t connection, std::optional<std::uint16_t> close_code,
                                  const std::optional<std::string> &retry_after, const Now &now) {
     if (current_ && current_->id == connection)
@@ -427,7 +470,10 @@ std::uint64_t Session::item_gaps(astro::Gap gap) const {
 astro::CoverageJournal &Session::journal() { return journal_; }
 
 std::string subscribe_frame(const Subscribe &subscribe, std::span<const std::byte> jwt) {
-    std::string frame = R"({"type":"subscribe","nonce":)";
+    std::string frame;
+    // An escape takes at most six bytes. No growth leaves a copy of the token behind.
+    frame.reserve(128 + 6 * (subscribe.nonce.size() + jwt.size()));
+    frame = R"({"type":"subscribe","nonce":)";
     append_json_string(frame, subscribe.nonce);
     frame += R"(,"data":{"topic":"channel.tips","token":)";
     append_json_string(frame, {reinterpret_cast<const char *>(jwt.data()), jwt.size()});
