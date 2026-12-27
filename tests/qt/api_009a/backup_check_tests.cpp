@@ -829,10 +829,10 @@ class BackupCheckTests final : public QObject {
         row([] {
             auto a = fresh();
             change(a,
-                   {"DROP TABLE subathon_setup_sections",
-                    "DELETE FROM subathon_migration_history WHERE version=35"},
-                   "(SELECT max(version)=34 FROM subathon_migration_history) AND NOT EXISTS(SELECT "
-                   "1 FROM sqlite_schema WHERE tbl_name='subathon_setup_sections')");
+                   {"DROP TABLE subathon_restores",
+                    "DELETE FROM subathon_migration_history WHERE version=36"},
+                   "(SELECT max(version)=35 FROM subathon_migration_history) AND NOT EXISTS(SELECT "
+                   "1 FROM sqlite_schema WHERE tbl_name='subathon_restores')");
             refused_inside(a, version);
         });
     }
@@ -840,8 +840,8 @@ class BackupCheckTests final : public QObject {
         row([] {
             auto a = fresh();
             change(a,
-                   {"INSERT INTO subathon_migration_history VALUES(36,'next-test',zeroblob(32))"},
-                   "(SELECT max(version)=36 FROM subathon_migration_history)");
+                   {"INSERT INTO subathon_migration_history VALUES(37,'next-test',zeroblob(32))"},
+                   "(SELECT max(version)=37 FROM subathon_migration_history)");
             refused_inside(a, version);
         });
     }

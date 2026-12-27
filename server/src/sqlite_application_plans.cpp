@@ -326,7 +326,7 @@ bool exact_plan_schema(const SqliteWorkSession &session) {
            Catalog::verified_v29(session) || Catalog::verified_v30(session) ||
            Catalog::verified_v31(session) || Catalog::verified_v32(session) ||
            Catalog::verified_v33(session) || Catalog::verified_v34(session) ||
-           Catalog::verified_v35(session);
+           Catalog::verified_v35(session) || Catalog::verified_v36(session);
 }
 // The format tag of a stored plan row. A format 0 row with any exact cell filled reads as
 // the unknown tag 2 and is refused as invalid stored data. typeof() loads no payload, and a

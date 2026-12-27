@@ -101,7 +101,10 @@ whether the event was paused. A trigger offers the fields that its events have. 
 events offers only whether the event was paused, because the server takes no number of Bits or gifts
 there, whatever triggers the rule has. An event that can differ in the field must also arrive, so
 that a payment offers none. A second condition beside a single one puts both under "All". Every
-other condition is shown and stays as it is. A saved condition can be changed but not yet removed.
+other condition is shown and stays as it is. The owner can also remove any one condition (#1912),
+even one that cannot be edited here. Only the groups that would be empty without it go with it. All
+other groups stay, also one with a single condition. The page shows what goes and what is left
+before the trial. Without any condition a trigger takes every event of its kind.
 The owner can also insert a rule after the selected one, copy it,
 edit its name and description, remove it or move it by one place (#1838). A new rule or a copy starts
 switched off, and the result shows the rules in their new order under their new numbers. Texts stay

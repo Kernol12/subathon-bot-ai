@@ -64,7 +64,7 @@ struct RulesSetupModel::Draft {
         int from = 0, to = 0, editable = -1;
         QString fromId = {}, toId = {};
     } list = {};
-    std::optional<rules_json::Condition> condition = {}; // the one that is added or changed
+    std::optional<rules_json::Condition> condition = {}; // the one added, changed or removed
     // The accepted trial that the last save was sent for, with its change and its ID. The same save
     // has the ID again.
     std::optional<rules_json::Trial> sent = {};
@@ -744,16 +744,22 @@ void RulesSetupModel::moveTrigger(int index, int by) {
 
 void RulesSetupModel::startCondition(int tree, int node, const QString &operation) {
     const bool add = operation == u"rules.add_condition";
+    const bool remove = operation == u"rules.remove_condition";
     if (!amending() || !draft_->hasConditions() || draft_->condition ||
-        (!add && operation != u"rules.change_condition"))
+        (!add && !remove && operation != u"rules.change_condition"))
         return;
-    draft_->condition = rules_json::conditionAt(*draft_->edit.rule, tree, node, add);
-    if (draft_->condition)
-        forget();
+    auto &rule = *draft_->edit.rule; // still as it was
+    draft_->condition = remove ? rules_json::removalAt(rule, tree, node)
+                               : rules_json::conditionAt(rule, tree, node, add);
+    if (!draft_->condition)
+        return;
+    if (remove) // which is complete at once
+        rule = rules_json::withCondition(rule, *draft_->condition).value_or(rule);
+    forget();
 }
 
 void RulesSetupModel::editCondition(const QString &entry, const QString &value) {
-    if (!amending() || !draft_->condition)
+    if (!amending() || !draft_->condition || !draft_->condition->gone.isEmpty())
         return;
     auto one = *draft_->condition;
     if (entry == u"field" && value != one.field) // the others mean nothing for another field

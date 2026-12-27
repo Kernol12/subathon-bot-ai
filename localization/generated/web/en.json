@@ -3432,6 +3432,13 @@
         "text": "Remove action"
       }
     },
+    "rules.remove_condition": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove condition"
+      }
+    },
     "rules.remove_trigger": {
       "parameters": {},
       "plural": null,

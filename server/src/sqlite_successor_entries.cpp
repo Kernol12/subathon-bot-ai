@@ -442,6 +442,26 @@ constexpr V23SchemaObject v35_objects[]{
     {"table", "subathon_setup_sections", "subathon_setup_sections", v35_statements[0]},
     {"index", "sqlite_autoindex_subathon_setup_sections_1", "subathon_setup_sections", std::nullopt},
 };
+
+// #1875, storage-007-restore-v1 §2.
+constexpr std::string_view v36_statements[]{
+R"sql(CREATE TABLE subathon_restores(
+ ordinal INTEGER PRIMARY KEY CHECK(typeof(ordinal)='integer' AND ordinal>0),
+ restore_ref BLOB NOT NULL CHECK(typeof(restore_ref)='blob' AND length(restore_ref)=32),
+ restored_utc_ms INTEGER NOT NULL CHECK(typeof(restored_utc_ms)='integer'),
+ highest_receipt BLOB CHECK(highest_receipt IS NULL OR (typeof(highest_receipt)='blob' AND length(highest_receipt)=8 AND highest_receipt<>zeroblob(8))),
+ highest_group INTEGER NOT NULL CHECK(typeof(highest_group)='integer' AND highest_group>=0),
+ decision_ref BLOB CHECK(decision_ref IS NULL OR (typeof(decision_ref)='blob' AND length(decision_ref) BETWEEN 1 AND 4096)),
+ actor_ref BLOB CHECK(actor_ref IS NULL OR (typeof(actor_ref)='blob' AND length(actor_ref) BETWEEN 1 AND 256)),
+ decided_utc_ms INTEGER CHECK(decided_utc_ms IS NULL OR typeof(decided_utc_ms)='integer'),
+ UNIQUE(restore_ref),
+ CHECK((decision_ref IS NULL)=(actor_ref IS NULL) AND (decision_ref IS NULL)=(decided_utc_ms IS NULL)),
+ FOREIGN KEY(restore_ref) REFERENCES subathon_restore_markers(marker_ref)))sql"
+};
+constexpr V23SchemaObject v36_objects[]{
+    {"table", "subathon_restores", "subathon_restores", v36_statements[0]},
+    {"index", "sqlite_autoindex_subathon_restores_1", "subathon_restores", std::nullopt},
+};
 // clang-format on
 #endif
 
@@ -623,9 +643,17 @@ std::array<V23SchemaObject, 392> v35_projection(const std::array<V23SchemaObject
     return projection;
 }
 
+std::array<V23SchemaObject, 394> v36_projection(const std::array<V23SchemaObject, 392> &p35) {
+    std::array<V23SchemaObject, 394> projection{};
+    const auto rest = std::ranges::copy(p35, projection.begin()).out;
+    std::ranges::copy(v36_objects, rest);
+    std::ranges::sort(projection, {}, canonical_key);
+    return projection;
+}
+
 // The production list: v24 (RATES-015), v25 (RULES-007), v26 (ACCT-012), v27 (ACCESS-001a),
 // v28 (API-882), v29 (#963), v30 (#1470), v31 (#484), v32 (#1262), v33 (#1574), v34 (#1616),
-// v35 (#1682). Limits and allowances sealed at N = 35 (#943 §4, §5, §8a and K17).
+// v35 (#1682), v36 (#1875). Limits and allowances sealed at N = 36 (#943 §4, §5, §8a and K17).
 const SuccessorCatalog &production_catalog() noexcept {
     static const auto p24 = v24_projection();
     static const auto p25 = v25_projection(p24);
@@ -639,6 +667,7 @@ const SuccessorCatalog &production_catalog() noexcept {
     static const auto p33 = v33_projection(p32);
     static const auto p34 = v34_projection(p33);
     static const auto p35 = v35_projection(p34);
+    static const auto p36 = v36_projection(p35);
     static const SuccessorEntry entries[]{
         {rates_v24_identity.version, rates_v24_identity.id, v24_statements, p24,
          rates_v24_identity.step_sha256_hex,
@@ -675,13 +704,16 @@ const SuccessorCatalog &production_catalog() noexcept {
          "81860791a28639a4ce40aa399aafc1cc54419e3d7485c512b920c150f16309ff"},
         {setup_sections_v35_identity.version, setup_sections_v35_identity.id, v35_statements, p35,
          setup_sections_v35_identity.step_sha256_hex,
-         "a37f23e276fed724da3037e95459b74aa5676982e8f58de11642a402c2d4fa12"}};
-    // K21: 12 inspection statements plus 44 DDL statements and 12 appends from v23.
-    // At v35 each inspection returns 430 rows and 453,928 value bytes.
-    // FS6: 4 + 3 + (189 + 35) + 6 statements, 2 extra rows and 23 extra bytes.
+         "a37f23e276fed724da3037e95459b74aa5676982e8f58de11642a402c2d4fa12"},
+        {restore_review_v36_identity.version, restore_review_v36_identity.id, v36_statements, p36,
+         restore_review_v36_identity.step_sha256_hex,
+         "9de4002c2e9f61880ce5f010c1cd21fd24b20a7324e0088ed9c03d153f875698"}};
+    // K21: 12 inspection statements plus 45 DDL statements and 13 appends from v23.
+    // At v36 each inspection returns 433 rows and 456,579 value bytes.
+    // FS6: 4 + 3 + (190 + 36) + 6 statements, 2 extra rows and 23 extra bytes.
     static const SuccessorCatalog catalog{entries,
-                                          {{35, 55, 392, 4'391'528}, {68, 3'564, 860, 907'856}},
-                                          SuccessorAllowance{237, 8'804, 432, 453'951}};
+                                          {{36, 55, 394, 4'596'012}, {70, 3'564, 866, 913'158}},
+                                          SuccessorAllowance{239, 8'804, 435, 456'602}};
     return catalog;
 }
 #endif

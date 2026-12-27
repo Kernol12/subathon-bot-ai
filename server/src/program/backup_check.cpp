@@ -2,6 +2,7 @@
 #include "backup_inside.hpp"
 #include "backup_read.hpp"
 #include "credential_repository_internal.hpp"
+#include "restore.hpp"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -223,6 +224,7 @@ struct Received {
     QByteArray configuration{};
     std::optional<GuardedBytes> key{};
     std::size_t key_size = 0;
+    bool waits_for_review = false; // Set by a check that every part has passed.
     Copy copy{};
 
     bool take(BackupSection name, std::span<const unsigned char> part) {
@@ -266,7 +268,7 @@ const char *check(Received &received, char **argv) {
             received.setup.at(now, received.copy.image());
     };
     step(BackupCheckStep::open);
-    const auto [reason, crypto_failed] = check_inside(
+    const auto [reason, crypto_failed, waiting] = check_inside(
         {QFile::decodeName(received.copy.image().c_str()),
          static_cast<qint64>(received.copy.bytes()), received.configuration,
          received.key ? std::as_const(*received.key).bytes() : std::span<const unsigned char>{},
@@ -282,6 +284,7 @@ const char *check(Received &received, char **argv) {
              step(BackupCheckStep::inspect);
              return true;
          }});
+    received.waits_for_review = waiting;
     if (reason == MigrationReason::none)
         return nullptr;
     if (reason == MigrationReason::unsupported_version)
@@ -335,6 +338,8 @@ int testing::run_check_backup(int argc, char **argv, const BackupCheckSetup &set
     std::string text = "Your recovery key opens this backup file. ";
     text += complete ? "This backup can be read again.\n"
                      : "The database inside was not checked.\nThis backup is incomplete.\n";
+    if (received.waits_for_review)
+        text += std::string(restore_waiting) + '\n';
     if (read.configuration_missing)
         text += "The configuration file is missing or not valid.\n";
     if (read.unopened != 0)

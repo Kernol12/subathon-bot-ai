@@ -3099,14 +3099,25 @@ TestCase {
         }
     }
 
+    // R1901-5. Where the first command and the hint just fit together, there is less room below.
+    function test_RulesTV4_hint() {
+        begin("Thirty", "G")
+        press("rulesTriggers")
+        const first = item("rulesTriggerRemove1"), hint = labels(item("rulesTrial")).find(line => line.text === triggerWords.en.hint), span = upper(first) + first.height - upper(hint)
+        openTriggers(name => { press("rulesDiscard"); win.height += span + 8 - view().height; settle(); press(name) }, first.objectName)
+        compare([view().height - span, orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [8, [], [], []])
+    }
+
     // #1911: one condition of one rule added or changed. Rows FV1 and FV2 are the brief's table.
     readonly property var conditionWords: ({
         en: {tool: "Edit conditions", hint: "Change one condition at a time. When you add a second condition to the first, both must be met.", common: ["Required for every event", "None"],
              trigger: "Trigger ", add: "Add condition", change: "Change condition", all: "All", fields: ["Field", "Bits", "Paused"], value: "Value",
+             remove: "Remove condition",
              orders: ["Comparison", "equal to", "not equal to", "less than", "at most", "greater than", "at least"], least: "Bits at least ", most: "Bits at most 500",
              hit: ["100", "1", "+0:01:00", "1:01:00", "0", "No", "1. Alpha", "Selected", "Time: Requested +0:01:00, Applied +0:01:00, Time limited by the cap: No"]},
         de: {tool: "Bedingungen bearbeiten", hint: "Ändern Sie jeweils eine Bedingung. Wenn Sie zu einer einzelnen Bedingung eine zweite hinzufügen, müssen beide erfüllt sein.",
              common: ["Für jedes Ereignis erforderlich", "Keine"], trigger: "Auslöser ", add: "Bedingung hinzufügen", change: "Bedingung ändern", all: "Alle", fields: ["Feld", "Bits", "Pausiert"], value: "Wert",
+             remove: "Bedingung entfernen",
              orders: ["Vergleich", "gleich", "ungleich", "kleiner als", "höchstens", "größer als", "mindestens"], least: "Bits mindestens ", most: "Bits höchstens 500",
              hit: ["100", "1", "+0:01:00", "1:01:00", "0", "Nein", "1. Alpha", "Ausgewählt", "Zeit: Angefordert +0:01:00, Angewendet +0:01:00, Zeit durch Höchstzeit begrenzt: Nein"]}})
     // The draft of the conditions of Alpha: what is done, these lines about the triggers, the form, then what is said of it.
@@ -3214,6 +3225,78 @@ TestCase {
             compare(thirty(), all(100))
             press("rulesDiscard")
         }
+        compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], [], []])
+    }
+
+    // #1912: the only condition of the cheer removed by keyboard. A refused save keeps the removal.
+    function test_RulesFV3_remove() {
+        const tools = ["Change", "Add", "Remove"].map(name => "rulesCondition" + name + "1-1"), old = said => "1 " + conditionWords[said].least + 100
+        // What goes stands under what is done, with its old place. None is left.
+        const formOf = (said, ...outcome) => {
+            const words = conditionWords[said], all = conditionsOf(said, "1 · " + words.remove, [words.common[1]], [], ...outcome)
+            all.splice(7, 0, old(said))
+            return all
+        }
+        const move = (key, name) => { keyClick(key); settle(); return reached(name) }
+        begin("One cheer", "G")
+        press("rulesConditions")
+        reached("rulesConditionAdd0")
+        tools.forEach(name => move(Qt.Key_Tab, name))
+        for (const look of ["en-light", "de-dark"]) {
+            const language = look.slice(0, 2), dark = look.endsWith("dark"), words = conditionWords[language], ink = dark ? "#52bfe0" : "#0b6685"
+            choose(language, dark)
+            const tool = reached(tools[2]), marked = orbit.framePixels(tool, ink)
+            compare([tool.text, orbit.nameOf(tool), orbit.roleOf(tool)], [words.remove, words.trigger + "1 · Cheer · 1 · " + words.remove, Accessible.Button])
+            compare([orbit.look(labels(tool)[0]), orbit.survey(win.contentItem).problems, view().contentWidth <= view().width + 0.5], ["", "", true])
+            verify(trialTexts("condition-remove-" + look).includes(old(language)))
+            move(Qt.Key_Backtab, tools[1])
+            verify(marked > orbit.framePixels(tool, ink), "focus mark")
+            move(Qt.Key_Tab, tools[2])
+        }
+        choose("en")
+        move(Qt.Key_Space, "rulesBits")
+        compare([trialTexts("condition-removed"), hidden(...tools), orbit.survey(win.contentItem).problems], [formOf("en"), true, ""])
+        type("rulesBits", "100")
+        move(Qt.Key_Return, "rulesBits")
+        compare([orbit.draftPending(), item("rulesBits").readOnly, item("rulesDiscard").enabled, item("rulesRun").enabled], [true, true, false, false])
+        verify(orbit.draftAnswer("f6"))
+        settle()
+        compare(trialTexts("condition-removed-tried"), formOf("en", saidOf("en", conditionWords.en.hit), saveWords.en.save))
+        orbit.rules("hold")
+        press("rulesSave")
+        compare([orbit.ruleSaves(), item("rulesDiscard").enabled, item("rulesBits").readOnly], [["1. Alpha on from 0"], false, true])
+        verify(orbit.ruleSaveAnswer("author_grant rules.definitions[0].actions[0].delta") && orbit.rulesPending())
+        answerRules("One cheer")
+        for (const look of ["de-dark", "en-light"]) {
+            const language = look.slice(0, 2)
+            choose(language, look.endsWith("dark"))
+            compare(trialTexts("condition-removed-refused-" + look), formOf(language, triggerWords[language].refused))
+            compare([item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], ["100", true, ""])
+            verify(labels(item("rulesTrial")).slice(-2).every(line => orbit.look(line) === ""), "the whole warning is drawn")
+        }
+        press("rulesDiscard")
+        reached("rulesConditions")
+        press("rulesConditions")
+        verify(trialTexts().includes(old("en")) && !hidden(tools[2]), "the condition is back")
+        press("rulesDiscard")
+        reached("rulesConditions")
+        compare([trialTexts(), orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [switchOf("en", "off"), [], ["100 1. Alpha on"], ["1. Alpha on from 0"]])
+    }
+
+    // R1911-4. A press that arrives once the draft is of other settings does nothing.
+    function test_RulesFV4_late() {
+        begin("One cheer", "G")
+        press("rulesConditions")
+        const tool = reached("rulesConditionAdd0")
+        verify(tool.enabled)
+        holdRules()
+        answerRules("Pair")
+        const focused = win.activeFocusItem, said = trialTexts()
+        verify(!tool.enabled && said.includes(saveWords.en.stale) && hidden("rulesConditionField0"), "frozen without a form")
+        failOnWarning(/.?/)
+        tool.clicked()
+        settle()
+        compare([win.activeFocusItem === focused, trialTexts(), hidden("rulesConditionField0")], [true, said, true])
         compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], [], []])
     }
 }

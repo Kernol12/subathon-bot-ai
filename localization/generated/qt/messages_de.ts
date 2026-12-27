@@ -2447,6 +2447,11 @@
       <extracomment>Button that removes an action of a rule, and what it did.</extracomment>
       <translation>Aktion entfernen</translation>
     </message>
+    <message id="rules.remove_condition">
+      <source>Remove condition</source>
+      <extracomment>Button that removes one condition of a rule, and what it did.</extracomment>
+      <translation>Bedingung entfernen</translation>
+    </message>
     <message id="rules.remove_trigger">
       <source>Remove trigger</source>
       <extracomment>Button that removes a trigger with its conditions, and what it did.</extracomment>
