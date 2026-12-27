@@ -100,6 +100,8 @@ Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits);
 // `rule` with these changes instead of its own. One without a target leaves it to the server
 // (§6.1).
 Rule withChanges(Rule rule, const QList<Change> &changes);
+// The first reference of "action/1", "action/2" and so on that no action of `rule` has.
+QString newAction(const Rule &rule);
 // What a person types as the time or the points of a change, as the server spells it, or the
 // catalog ID of what is wrong with it.
 struct Amount {

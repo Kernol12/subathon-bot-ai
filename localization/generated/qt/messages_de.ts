@@ -1812,6 +1812,11 @@
       <extracomment>Desktop provider panel, yes.</extracomment>
       <translation>Ja</translation>
     </message>
+    <message id="rules.action_hint">
+      <source>Edit amounts or change the list once. Triggers and conditions stay unchanged.</source>
+      <extracomment>Above the actions of a rule that are being edited.</extracomment>
+      <translation>Bearbeiten Sie Beträge oder ändern Sie die Liste einmal. Auslöser und Bedingungen bleiben unverändert.</translation>
+    </message>
     <message id="rules.actions">
       <source>What this rule changes</source>
       <extracomment>Heading above what the selected rule adds or takes away.</extracomment>
@@ -1861,6 +1866,16 @@
       <source>At least one</source>
       <extracomment>Above conditions of which one is enough.</extracomment>
       <translation>Mindestens eine</translation>
+    </message>
+    <message id="rules.append_points">
+      <source>Add points at end</source>
+      <extracomment>Button that adds an action, and what it did.</extracomment>
+      <translation>Punkte am Ende hinzufügen</translation>
+    </message>
+    <message id="rules.append_time">
+      <source>Add time at end</source>
+      <extracomment>Button that adds an action, and what it did.</extracomment>
+      <translation>Zeit am Ende hinzufügen</translation>
     </message>
     <message id="rules.applied">
       <source>Applied</source>
@@ -1994,7 +2009,7 @@
     </message>
     <message id="rules.draft_action">
       <source>Action</source>
-      <extracomment>Before the number of the action of a rule that the server refuses.</extracomment>
+      <extracomment>Before the number of an action of a rule.</extracomment>
       <translation>Aktion</translation>
     </message>
     <message id="rules.draft_conflict">
@@ -2219,12 +2234,12 @@
     </message>
     <message id="rules.move_down">
       <source>Move down</source>
-      <extracomment>Button that moves the selected rule one place down.</extracomment>
+      <extracomment>Button that moves the selected rule or one of its actions one place down.</extracomment>
       <translation>Nach unten</translation>
     </message>
     <message id="rules.move_up">
       <source>Move up</source>
-      <extracomment>Button that moves the selected rule one place up.</extracomment>
+      <extracomment>Button that moves the selected rule or one of its actions one place up.</extracomment>
       <translation>Nach oben</translation>
     </message>
     <message id="rules.ms">
@@ -2367,6 +2382,11 @@
       <extracomment>Button that begins to remove the selected rule.</extracomment>
       <translation>Regel entfernen</translation>
     </message>
+    <message id="rules.remove_action">
+      <source>Remove action</source>
+      <extracomment>Button that removes an action of a rule, and what it did.</extracomment>
+      <translation>Aktion entfernen</translation>
+    </message>
     <message id="rules.requested">
       <source>Requested</source>
       <extracomment>What a change of a rule wanted in a trial, before the amount.</extracomment>
@@ -2471,6 +2491,16 @@
       <source>Timer change</source>
       <extracomment>Name of what a rule compares: what just happened to the timer.</extracomment>
       <translation>Timerwechsel</translation>
+    </message>
+    <message id="rules.to_points">
+      <source>Change to points</source>
+      <extracomment>Button that gives an action the other unit, and what it did.</extracomment>
+      <translation>In Punkte ändern</translation>
+    </message>
+    <message id="rules.to_time">
+      <source>Change to time</source>
+      <extracomment>Button that gives an action the other unit, and what it did.</extracomment>
+      <translation>In Zeit ändern</translation>
     </message>
     <message id="rules.unconfirmed">
       <source>Unconfirmed</source>

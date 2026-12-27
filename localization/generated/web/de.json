@@ -2543,6 +2543,13 @@
         "text": "Ja"
       }
     },
+    "rules.action_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bearbeiten Sie Beträge oder ändern Sie die Liste einmal. Auslöser und Bedingungen bleiben unverändert."
+      }
+    },
     "rules.actions": {
       "parameters": {},
       "plural": null,
@@ -2611,6 +2618,20 @@
       "plural": null,
       "forms": {
         "text": "Mindestens eine"
+      }
+    },
+    "rules.append_points": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Punkte am Ende hinzufügen"
+      }
+    },
+    "rules.append_time": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Zeit am Ende hinzufügen"
       }
     },
     "rules.applied": {
@@ -3320,6 +3341,13 @@
         "text": "Regel entfernen"
       }
     },
+    "rules.remove_action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Aktion entfernen"
+      }
+    },
     "rules.requested": {
       "parameters": {},
       "plural": null,
@@ -3467,6 +3495,20 @@
       "plural": null,
       "forms": {
         "text": "Timerwechsel"
+      }
+    },
+    "rules.to_points": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "In Punkte ändern"
+      }
+    },
+    "rules.to_time": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "In Zeit ändern"
       }
     },
     "rules.unconfirmed": {

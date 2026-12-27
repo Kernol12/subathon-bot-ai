@@ -43,9 +43,10 @@ class RulesSetupTransport {
 // only while their page is open, since every read is work for the server's one writer. The owner
 // can try them with a number of Bits (#418): each trial is sent once, and its outcome goes with the
 // rules it was made with. Before the first Start the owner can also try them with one rule switched
-// on or off (#1826), with other amounts or with its first action (#1837), with one rule inserted,
-// copied, renamed, described, removed or moved (#1838), or with another priority, group or other
-// exclusions of one rule (#1839), and then save what was tried
+// on or off (#1826), with other amounts or with its first action (#1837), with one change of the
+// list of its actions (#1891), with one rule inserted, copied, renamed, described, removed or moved
+// (#1838), or with another priority, group or other exclusions of one rule (#1839), and then save
+// what was tried
 // (#1827): each press sends one save, and only a new read tells what is in force then. That draft
 // stays with the settings it was begun with and ends with the page or the session. Detach before
 // replacing a borrowed session or port.
@@ -87,6 +88,9 @@ class RulesSetupModel final : public QObject {
     // or the event started). With other amounts also amounts, one for each action (nameId, text as
     // typed or read, and after a try problemId), first (the rule had no action, so that amounts is
     // empty until chooseAction) and idle (the actions, from 1, that added nothing in the trial).
+    // Unless first also list: open (the list of the actions can be changed now) and, once it was,
+    // changeId (a catalog ID), from and to (the old and the new number of the action, from 1, or 0
+    // for a new or a removed one) and editable (the index of the only amount to edit, or -1).
     // After beginChange changeId (its `what`) and names (of all rules with this change); for a move
     // also to (its new index), and if they can be edited texts, the name and the description
     // (nameId, text, and after a try problemId). The index of an added rule is the one it gets.
@@ -189,7 +193,9 @@ class RulesSetupModel final : public QObject {
     void dropTrial(bool changed = false);
     bool expire(); // drops the rules once they are too old, and says whether it did
     void begin(const rules_json::Edit &edit, const QString &what = {});
-    bool amending(); // what the draft is about can be edited now
+    bool amending();             // what the draft is about can be edited now
+    bool changesList(int index); // the action there can be changed as part of the list
+    void listChanged(const QString &id, int from, int to, int editable);
     // Gives the changed rule another value for one member of its group and exclusions.
     void choose(const QString &member, const QJsonValue &value);
     void forget();     // an edit: nothing is said of the last trial any more
