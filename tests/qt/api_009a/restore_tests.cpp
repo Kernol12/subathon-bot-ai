@@ -312,6 +312,8 @@ class RestoreTests final : public QObject {
                 require(marked(db, facts_of(db), mark_of('b')), "PREREQUISITE: another R");
             else if (kind > 8)
                 c.mark();
+            if (kind == 6) // A server has used it before, like every store of an older version.
+                read(db, [](const auto &) {});
             if (kind == 6)
                 sql::corrupt(db, {"DROP TABLE subathon_restores",
                                   "DELETE FROM subathon_migration_history WHERE version=36"});
@@ -535,14 +537,12 @@ class RestoreTests final : public QObject {
                      .arg(edit)
                      .arg(rest)});
             c.mark();
-            require(c.rows(newest) == SqlRows{{1,
-                                               QString::fromLatin1(ref_of('a').toHex().toUpper()),
-                                               now,
-                                               QByteArray::fromHex("0000000000000003"),
-                                               highest,
-                                               {},
-                                               {},
-                                               {}}},
+            const auto found = c.rows(newest);
+            require(found.size() == 1 && found[0].size() == 8 &&
+                        found[0].first(5) ==
+                            SqlRow{1, QString::fromLatin1(ref_of('a').toHex().toUpper()), now,
+                                   QByteArray::fromHex("0000000000000003"), highest} &&
+                        found[0][5].isNull() && found[0][6].isNull() && found[0][7].isNull(),
                     "The highest receipt and the highest position");
             require(receive("P4") == 4, "The next receipt is above it");
             read(c.db(), [&](const auto &session) {
