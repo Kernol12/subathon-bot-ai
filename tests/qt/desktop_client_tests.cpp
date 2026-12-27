@@ -897,6 +897,166 @@ QString completed(DraftRig &r, const HttpReply &rules, const QJsonArray &trigger
     return said + " / " + whenOf(r.model);
 }
 
+// #1911: one condition of a rule added or changed. Rows FC1-FC18 are those of the brief's table: B
+// is Bits at least 100 and D Bits at most 500.
+struct EnglishRig : DraftRig {
+    LanguageModel language{"en_US", std::nullopt};
+};
+const QString kConditions = "rules.edit_conditions";
+const QString kAdd = "rules.add_condition", kChange = "rules.change_condition";
+QJsonObject bitsOf(const QString &op, const QString &value) {
+    return leaf("count", "bits", op, value);
+}
+QJsonArray rangeOf() { return group("all", {bitsOf("at_least", "100"), bitsOf("at_most", "500")}); }
+QJsonObject linked(const QString &tag, const QJsonArray &children) { return {{tag, children}}; }
+// The triggers of Solo with this condition of its cheer, which is that of `rules` as it is sent.
+QJsonArray cheerWith(const QJsonArray &condition) {
+    return {tierOf("subscription"), trigger("cheer", condition)};
+}
+// The first of these that the page would miss, or nothing.
+QString missing(const QVariantMap &map, std::initializer_list<const char *> keys) {
+    for (const char *key : keys)
+        if (!map.contains(key))
+            return QString("no ") + key;
+    return {};
+}
+// The conditions of every trigger, those for all events first, each with its place. After it stands
+// "*" if it can be changed, "+" if one can be added there and "!" if it can only be read.
+QString conditionsAt(const DraftRig &r) {
+    const auto draft = r.model.draft(), all = draft["conditions"].toMap();
+    if (const auto no = missing(all, {"open", "trees", "form"});
+        draft["changeId"] != kConditions || !no.isEmpty())
+        return "conditions: " + no;
+    QStringList said;
+    for (const auto &entry : all["trees"].toList()) {
+        const auto tree = entry.toMap();
+        if (const auto no = missing(tree, {"nameId", "add", "lines"}); !no.isEmpty())
+            return "a tree: " + no;
+        said << tree["nameId"].toString() + (tree["add"].toBool() ? " +" : "");
+        for (const auto &shown : tree["lines"].toList()) {
+            const auto line = shown.toMap();
+            if (const auto no =
+                    missing(line, {"path", "parts", "node", "add", "change", "readonly"});
+                !no.isEmpty())
+                return "a line: " + no;
+            QStringList words{line["path"].toString()};
+            for (const auto &part : line["parts"].toList())
+                words << part.toMap().first().toString();
+            said.last() += " (" + words.join(' ') + (line["change"].toBool() ? " *" : "") +
+                           (line["add"].toBool() ? " +" : "") +
+                           (line["readonly"].toBool() ? " !" : "") + ')';
+        }
+    }
+    return said.join(" | ") + (all["open"].toBool() ? " / open" : " / closed");
+}
+// The form: what is done at which place, then the fields, the comparisons and the values with the
+// chosen one in brackets, or the number as typed, and whether it can be tried.
+QString formAt(const DraftRig &r) {
+    const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
+    if (const auto no = missing(form, {"changeId", "tree", "path", "fields", "comparisons",
+                                       "values", "text", "problemId", "done"});
+        !no.isEmpty())
+        return "a form: " + no;
+    const auto listed = [&form](const char *key) {
+        QStringList said;
+        for (const auto &entry : form[key].toList()) {
+            const auto one = entry.toMap();
+            const auto name = one["nameId"].toString();
+            said << (one["on"].toBool() ? '[' + name + ']' : name);
+        }
+        return said.join(", ");
+    };
+    const auto problem = form["problemId"].toString();
+    return QString("%1 %2:%3 / ")
+               .arg(form["changeId"].toString())
+               .arg(form["tree"].toInt())
+               .arg(form["path"].toString()) +
+           listed("fields") + " / " + listed("comparisons") + " / " + listed("values") +
+           form["text"].toString() + (problem.isEmpty() ? "" : " ! " + problem) +
+           (form["done"].toBool() ? " / done" : " / waiting");
+}
+// The six comparisons of a number and the two of everything else, with the chosen one.
+QString ordersOf(const QString &chosen, int count = 6) {
+    QStringList said{"equal", "not_equal", "less", "at_most", "greater", "at_least"};
+    for (auto &one : said)
+        one = one == chosen ? "[rules." + one + ']' : "rules." + one;
+    return said.first(count).join(", ");
+}
+const QString kPaused = "timer.status.paused";
+const QString kBitsForm = " / [guided.bits], " + kPaused + " / ";
+const QString kSoloTrees = "rules.common + | " + kS +
+                           " (1 rules.subscription_tier rules.equal 1000 + !) | "
+                           "rules.cheer (1 guided.bits rules.at_least 100 * +)";
+// Goes to the place and enters all of a condition there.
+void entered(DraftRig &r, int tree, int node, const QString &what, const QString &field,
+             const QString &op, const QString &value) {
+    r.model.startCondition(tree, node, what);
+    r.model.editCondition("field", field);
+    r.model.editCondition("comparison", op);
+    r.model.editCondition("value", value);
+}
+// Tries `rule` in place of the one at `index` and gives this answer. Says what went wrong, or
+// nothing.
+QString answered(DraftRig &r, const HttpReply &rules, int index, const QJsonObject &rule,
+                 const QByteArray &answer, int all = 1) {
+    auto sent = orderOf(rules, "replace", index, rule);
+    sent["bits"] = "100";
+    if (const auto why = sendDraft(r, all); !why.isEmpty())
+        return why;
+    if (orderIn(r.drafts.last()) != sent)
+        return "another change: " + r.drafts.last();
+    return r.draftAnswer(reply(200, answer)) ? QString() : "no answer";
+}
+// The same with these triggers of Alpha, then saved. Says what the page says of the trial, then of
+// the rules once they are read again, and when Alpha applies.
+QString carried(DraftRig &r, const HttpReply &rules, const QJsonArray &triggers,
+                const QByteArray &trial) {
+    const auto alpha = triggered(rules, triggers);
+    const auto settings = QJsonDocument::fromJson(trial)["configuration_ref"].toString();
+    if (const auto why = answered(r, rules, 0, alpha, acceptedBody(trial)); !why.isEmpty())
+        return why;
+    auto said = orderAt(r).section(" / ", 2);
+    said += " / " + kept(r, rules, 0, alpha, settings.toLatin1());
+    return said + " / " + whenOf(r.model);
+}
+// Every edit, every send and another change. Says what that did, or nothing.
+QString probed(DraftRig &r) {
+    const auto at = [&r] { return saveAt(r) + conditionsAt(r) + formAt(r) + sentBy(r); };
+    const auto before = at();
+    r.model.startCondition(-1, -1, kAdd);
+    r.model.startCondition(1, 0, kChange);
+    r.model.editCondition("field", "paused");
+    r.model.editCondition("comparison", "equal");
+    r.model.editCondition("value", "7");
+    r.model.beginChange(kConditions);
+    r.model.editAmounts();
+    r.model.edit("99");
+    r.model.submit();
+    r.model.save();
+    return at() == before ? QString() : "it went on: " + at();
+}
+// Opens Solo and adds D beside B. Says why it cannot, or nothing.
+QString ranged(DraftRig &r) {
+    const auto why = first(r, solo(), kConditions);
+    entered(r, 1, 0, kAdd, "bits", "at_most", "500");
+    return why;
+}
+QJsonObject rangeRule() { return triggered(solo(), cheerWith(rangeOf())); }
+const QString kRangeForm = kAdd + " 2:1.2" + kBitsForm + ordersOf("at_most") + " / 500 / done";
+const QString kRangeTrees = "rules.common | " + kS +
+                            " (1 rules.subscription_tier rules.equal 1000) | rules.cheer (1 "
+                            "rules.all) (1.1 guided.bits rules.at_least 100) (1.2 guided.bits "
+                            "rules.at_most 500) / closed";
+const QString kRangeWhen = "* Cheer | 1 All | 1.1 Bits at least 100 | 1.2 Bits at most 500";
+// What a refusal names: the rule, the trigger or that it is for all events, the place and the
+// entry.
+QString citedAt(const DraftRig &r) {
+    const auto refusal = r.model.trial()["refusal"].toMap();
+    QStringList said{missing(refusal, {"rule", "common", "trigger", "path", "entryId"})};
+    for (const char *key : {"rule", "common", "trigger", "path", "entryId"})
+        said << refusal[key].toString();
+    return said.join(' ').trimmed();
+}
 } // namespace
 
 class DesktopClientTests : public QObject {
@@ -7120,6 +7280,503 @@ class DesktopClientTests : public QObject {
         QCOMPARE(saveAt(r), kAlphaOn + " / 100 / time.large /  // ");
         QCOMPARE(triggersAt(r), kAppended);
         QCOMPARE(sentBy(r), "0 0 0");
+    }
+
+    // #1911: one condition of a rule added or changed, tried and saved. Rows FC1-FC18 are the
+    // brief's table: B is Bits at least 100 and D Bits at most 500.
+    void RulesFC1_first() {
+        EnglishRig r;
+        const auto rules = soloWith({trigger("cheer")});
+        QCOMPARE(first(r, rules, kConditions), "");
+        QCOMPARE(conditionsAt(r), "rules.common + | rules.cheer + / open");
+        r.model.startCondition(0, -1, kAdd);
+        QCOMPARE(formAt(r), kAdd + " 1:1 / guided.bits, " + kPaused + " /  /  / waiting");
+        r.model.editCondition("field", "bits");
+        r.model.editCondition("comparison", "at_least");
+        r.model.editCondition("value", "100");
+        QCOMPARE(formAt(r), kAdd + " 1:1" + kBitsForm + ordersOf("at_least") + " / 100 / done");
+        QCOMPARE(conditionsAt(r),
+                 "rules.common | rules.cheer (1 guided.bits rules.at_least 100) / closed");
+        QCOMPARE(carried(r, rules, {bigCheer()}, soloHit("e1")), kHit + kSoloKept + kCheerWhen);
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // The second condition puts both under "All", which is there to see before the trial.
+    void RulesFC2_second() {
+        EnglishRig r;
+        QCOMPARE(first(r, solo(), kConditions), "");
+        QCOMPARE(conditionsAt(r), kSoloTrees + " / open");
+        entered(r, 1, 0, kAdd, "bits", "at_most", "500");
+        QCOMPARE(formAt(r), kRangeForm);
+        QCOMPARE(conditionsAt(r), kRangeTrees);
+        QCOMPARE(sentBy(r), "0 0 0");
+        QCOMPARE(carried(r, solo(), cheerWith(rangeOf()), soloHit("e2")),
+                 kHit + kSoloKept + kSoloWhen + " | " + kRangeWhen);
+    }
+
+    // What is as it was cannot be tried. 100 Bits are fewer than 101.
+    void RulesFC3_change() {
+        EnglishRig r;
+        QCOMPARE(first(r, solo(), kConditions), "");
+        r.model.edit("100");
+        r.model.startCondition(1, 0, kChange);
+        const auto form = kChange + " 2:1" + kBitsForm + ordersOf("at_least");
+        QCOMPARE(formAt(r), form + " / 100 / waiting");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(sentBy(r), "0 0 0");
+        r.model.editCondition("value", "101");
+        QCOMPARE(formAt(r), form + " / 101 / done");
+        QCOMPARE(carried(r, solo(), cheerWith({bitsOf("at_least", "101")}), soloMiss("e3")),
+                 kMiss + kSoloKept + kSoloWhen + " | * Cheer | Bits at least 101");
+    }
+
+    void RulesFC4_gifts_data() {
+        QTest::addColumn<QString>("op");
+        QTest::addColumn<QString>("value");
+        QTest::addColumn<QString>("when");
+        QTest::newRow("least") << "greater" << "0" << "greater than 0";
+        QTest::newRow("most") << "at_most" << "18446744073709551615"
+                              << "at most 18446744073709551615";
+    }
+    void RulesFC4_gifts() {
+        QFETCH(QString, op);
+        QFETCH(QString, value);
+        QFETCH(QString, when);
+        EnglishRig r;
+        const auto rules = soloWith({trigger("gift_bundle")});
+        QCOMPARE(first(r, rules, kConditions), "");
+        entered(r, 0, -1, kAdd, "gift_count", op, value);
+        QCOMPARE(formAt(r), kAdd + " 1:1 / [rules.gift_count], " + kPaused + " / " + ordersOf(op) +
+                                " / " + value + " / done");
+        QCOMPARE(carried(r, rules,
+                         {trigger("gift_bundle", {leaf("count", "gift_count", op, value)})},
+                         soloMiss("e4")),
+                 kMiss + kSoloKept + "* Gift bundle | Gifts " + when);
+    }
+
+    // Only a confirmed payment that came without a pause reaches a rule, so that nothing is
+    // offered.
+    void RulesFC5_payment() {
+        EnglishRig r;
+        const auto paid = trigger("payment_received", {state("payment_evidence", "confirmed")});
+        QCOMPARE(first(r, soloWith({paid}), kConditions), "");
+        const QString shown = "rules.common | rules.payment_received (1 rules.payment_evidence "
+                              "rules.equal rules.confirmed !) / open";
+        QCOMPARE(conditionsAt(r), shown);
+        for (const auto &field : {"payment_evidence", "paused", "bits"}) {
+            entered(r, -1, -1, kAdd, field, "equal", "false");
+            entered(r, 0, 0, kAdd, field, "equal", "false");
+            entered(r, 0, 0, kChange, field, "not_equal", "unconfirmed");
+        }
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(conditionsAt(r) + saveAt(r), shown + kSoloDraft);
+        QVERIFY(r.model.draft()["conditions"].toMap()["form"].toMap().isEmpty());
+        QCOMPARE(sentBy(r), "0 0 0");
+    }
+
+    // Another field takes nothing along, also on the way back.
+    void RulesFC6_field() {
+        EnglishRig r;
+        QCOMPARE(first(r, solo(), kConditions), "");
+        r.model.edit("100");
+        r.model.startCondition(1, 0, kChange);
+        const auto paused = " / guided.bits, [" + kPaused + "] / ";
+        const auto empty =
+            kChange + " 2:1" + paused + ordersOf("", 2) + " / provider.yes, provider.no / waiting";
+        const QList<std::pair<QString, QString>> switches{
+            {"paused", empty},
+            {"bits", kChange + " 2:1" + kBitsForm + ordersOf("") + " /  / waiting"},
+            {"paused", empty}};
+        for (const auto &[field, form] : switches) {
+            r.model.editCondition("field", field);
+            QCOMPARE(formAt(r), form);
+            r.model.submit();
+        }
+        r.model.editCondition("comparison", "equal");
+        r.model.submit();
+        QCOMPARE(sentBy(r) + saveAt(r), "0 0 0" + kSoloDraft);
+        r.model.editCondition("value", "false");
+        QCOMPARE(formAt(r), kChange + " 2:1" + paused + ordersOf("equal", 2) +
+                                " / provider.yes, [provider.no] / done");
+        const auto unknown =
+            tried("e6", "100", "missing_fact", {}, '[' + decided("61", "condition_unknown") + ']');
+        QCOMPARE(carried(r, solo(), cheerWith({leaf("flag", "paused", "equal", false)}), unknown),
+                 "100 / guided.missing_fact / 1. Alpha: Missing information" + kToSave + kSoloKept +
+                     kSoloWhen + " | * Cheer | Paused equal to No");
+    }
+
+    void RulesFC7_wrong_data() {
+        QTest::addColumn<QString>("text");
+        QTest::newRow("blank") << "";
+        QTest::newRow("leading zero") << "01";
+        QTest::newRow("sign") << "-1";
+        QTest::newRow("decimal point") << "1.5";
+        QTest::newRow("one too many") << "18446744073709551616";
+    }
+    void RulesFC7_wrong() {
+        QFETCH(QString, text);
+        EnglishRig r;
+        QCOMPARE(first(r, solo(), kConditions), "");
+        r.model.startCondition(1, 0, kChange);
+        r.model.editCondition("value", text);
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(formAt(r), kChange + " 2:1" + kBitsForm + ordersOf("at_least") + " / " + text +
+                                (text.isEmpty() ? "" : " ! rules.bad_count") + " / waiting");
+        QCOMPARE(saveAt(r), kSoloDraft);
+        QCOMPARE(sentBy(r), "0 0 0");
+    }
+
+    // A field is offered where all events of the place have it and one of them can arrive.
+    void RulesFC8_choices() {
+        LanguageModel language("en_US", std::nullopt);
+        const auto common = [](const QJsonArray &triggers) {
+            DraftRig r;
+            const auto why = first(r, soloWith(triggers), kConditions);
+            r.model.startCondition(-1, -1, kAdd);
+            return why + formAt(r).section(" / ", 1, 1);
+        };
+        DraftRig r;
+        auto kinds = allKinds();
+        kinds[2] = trigger("cheer", group("all", {bitsOf("at_least", "100")}));
+        QCOMPARE(first(r, soloWith(kinds), kConditions), "");
+        const auto open = conditionsAt(r);
+        QVERIFY(open.contains(" | rules.cheer (1 rules.all +) (1.1 guided.bits rules.at_least 100 "
+                              "*) | rules.payment_received | "));
+        QStringList offers;
+        for (int tree = -1; tree < kinds.size(); ++tree) {
+            r.model.startCondition(tree, tree == 2 ? 0 : -1, kAdd);
+            const auto form = formAt(r);
+            offers << (form.startsWith(kAdd) ? form.section(" / ", 1, 1) : "");
+            r.model.discard();
+            QCOMPARE(begun(r, kConditions), "");
+        }
+        auto expected = QStringList{kPaused, kPaused, "rules.gift_count, " + kPaused,
+                                    "guided.bits, " + kPaused};
+        expected.resize(16); // the payment and all kinds that do not arrive offer nothing
+        QCOMPARE(offers, expected);
+        QCOMPARE(common({trigger("cheer"), trigger("cheer")}), "guided.bits, " + kPaused);
+        QCOMPARE(common(cheerWith({bitsOf("at_least", "100")})), kPaused);
+
+        const QList<std::tuple<int, int, QString>> impossible{
+            {-2, -1, kAdd},  {15, -1, kAdd},    {-1, 0, kAdd},         {0, 0, kAdd},
+            {2, -1, kAdd},   {2, 1, kAdd},      {2, 2, kAdd},          {2, 0, kChange},
+            {2, 2, kChange}, {-1, -1, kChange}, {2, 1, "rules.remove"}};
+        for (const auto &[tree, node, what] : impossible)
+            entered(r, tree, node, what, "bits", "equal", "1");
+        QCOMPARE(conditionsAt(r), open);
+
+        r.model.startCondition(2, 1, kChange);
+        const auto form = kChange + " 3:1.1";
+        for (const QString op : {"equal", "not_equal", "less", "at_most", "greater", "at_least"}) {
+            r.model.editCondition("comparison", op);
+            QCOMPARE(formAt(r), form + kBitsForm + ordersOf(op) + " / 100 / " +
+                                    (op == u"at_least" ? "waiting" : "done"));
+        }
+        for (const auto &field : {"gift_count", "chat_vip", "timer_lifecycle", "timer_transition",
+                                  "payment_evidence", "source_utc_ms", "future", ""})
+            r.model.editCondition("field", field);
+        r.model.editCondition("field", "paused");
+        for (const QString op : {"equal", "not_equal"}) {
+            r.model.editCondition("comparison", op);
+            for (const QString value : {"true", "false"}) {
+                r.model.editCondition("value", value);
+                r.model.editCondition("comparison", "less");
+                r.model.editCondition("value", "yes");
+                QCOMPARE(formAt(r), form + " / guided.bits, [" + kPaused + "] / " +
+                                        ordersOf(op, 2) +
+                                        (value == u"true" ? " / [provider.yes], provider.no"
+                                                          : " / provider.yes, [provider.no]") +
+                                        " / done");
+            }
+        }
+        const auto chosen = conditionsAt(r) + formAt(r);
+        QVERIFY(chosen.contains(" / closed"));
+        r.model.startCondition(0, -1, kAdd);
+        r.model.startCondition(2, 0, kAdd);
+        r.model.beginChange(kTriggers);
+        r.model.appendTrigger("cheer");
+        r.model.removeTrigger(0);
+        r.model.chooseAction(false);
+        r.model.editText(0, "x");
+        r.model.editPriority("7");
+        QCOMPARE(conditionsAt(r) + formAt(r), chosen);
+        r.model.discard();
+        r.model.editAmounts();
+        entered(r, 0, -1, kAdd, "paused", "equal", "true");
+        QCOMPARE(listAt(r), kSoloOpen);
+        QCOMPARE(sentBy(r), "0 0 0");
+    }
+
+    // Fourteen "not" above an "all" at level 15: its conditions are at the last level.
+    void RulesFC9_deepest() {
+        EnglishRig r;
+        auto nodes = notChain(14, linked("all", {"15"}));
+        nodes << bitsOf("at_least", "100");
+        const auto rules = soloWith({trigger("cheer", nodes)});
+        const auto path = " 1:1" + QString(".1").repeated(14);
+        QCOMPARE(first(r, rules, kConditions), "");
+        const auto open = conditionsAt(r);
+        r.model.startCondition(0, 15, kAdd);
+        QCOMPARE(conditionsAt(r), open);
+        entered(r, 0, 14, kAdd, "bits", "at_most", "500");
+        QVERIFY(formAt(r).startsWith(kAdd + path + ".2 / ") && formAt(r).endsWith(" / done"));
+        auto more = nodes;
+        more[14] = linked("all", {"15", "16"});
+        more << bitsOf("at_most", "500");
+        QCOMPARE(answered(r, rules, 0, triggered(rules, {trigger("cheer", more)}),
+                          acceptedBody(soloHit("e9"))),
+                 "");
+        QCOMPARE(orderAt(r).section(" / ", 2), kHit);
+        r.model.startCondition(0, 16, kAdd);
+        r.model.discard();
+        QCOMPARE(begun(r, kConditions), "");
+        QCOMPARE(conditionsAt(r), open);
+        r.model.startCondition(0, 15, kChange);
+        r.model.editCondition("value", "101");
+        QVERIFY(formAt(r).startsWith(kChange + path + ".1 / "));
+        more = nodes;
+        more[15] = bitsOf("at_least", "101");
+        QCOMPARE(answered(r, rules, 0, triggered(rules, {trigger("cheer", more)}),
+                          acceptedBody(soloMiss("ea")), 2),
+                 "");
+        QCOMPARE(orderAt(r).section(" / ", 2), kMiss);
+    }
+
+    // Two rules, two triggers and 4092 exclusions are 4096 entries. The condition is one too many.
+    void RulesFC10_full() {
+        EnglishRig r;
+        auto alpha = ruleWhen("61", "Alpha", {}, {trigger("cheer")});
+        auto beta = ruleWhen("62", "Beta", {}, {trigger("cheer")});
+        alpha["actions"] = beta["actions"] = QJsonArray();
+        QJsonArray excluded;
+        for (int i = 0; i < 4092; ++i)
+            excluded << "62";
+        alpha["excluded_rule_refs"] = excluded;
+        const auto read = QJsonDocument::fromJson(rulesOf("eb", {alpha, beta}).body);
+        const auto rules = reply(200, read.toJson(QJsonDocument::Compact));
+        QVERIFY(rules.body.size() < 65536);
+        QCOMPARE(first(r, rules, kConditions, 1), "");
+        entered(r, 0, -1, kAdd, "bits", "at_least", "100");
+        const auto form = formAt(r);
+        QCOMPARE(form, kAdd + " 1:1" + kBitsForm + ordersOf("at_least") + " / 100 / done");
+        beta["triggers"] = QJsonArray{bigCheer()};
+        QCOMPARE(answered(r, rules, 1, beta, refusedBody("resource_limit", "rules.definitions")),
+                 "");
+        QCOMPARE(saveAt(r), "offered | Alpha | [Beta] / 2. Beta on / 100 /  / no selection / The "
+                            "change exceeds a server limit. @-1.0 // ");
+        QCOMPARE(formAt(r), form);
+        QCOMPARE(sentBy(r), "0 1 0");
+    }
+
+    void RulesFC11_large() {
+        EnglishRig r;
+        const auto rules =
+            rulesWithMembers(solo(), "7335", {{0, "description", QString(2400, '"')}});
+        QVERIFY(rules.body.size() < 65536 && 4 * 2400 > 4096);
+        QCOMPARE(first(r, rules, kConditions), "");
+        r.model.startCondition(1, 0, kChange);
+        r.model.editCondition("value", "101");
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 / time.large /  // ");
+        QCOMPARE(formAt(r), kChange + " 2:1" + kBitsForm + ordersOf("at_least") + " / 101 / done");
+        QCOMPARE(sentBy(r), "0 0 0");
+    }
+
+    // Everything else of Alpha goes back as it came, also while another rule is read.
+    void RulesFC12_browse() {
+        EnglishRig r;
+        const QJsonArray tree{linked("all", {"2", "1"}),
+                              money("subscription_valuation", "at_least", "1.20e+03", "EUR"),
+                              leaf("text", "subscription_tier", "equal", "1000")};
+        const auto subscribed = trigger("subscription", tree);
+        const auto rules = rulesWithTriggers(rulesPair(), "7336", {subscribed, bigCheer()});
+        const QJsonArray triggers{subscribed, trigger("cheer", rangeOf())};
+        QCOMPARE(first(r, rules, kConditions), "");
+        entered(r, 1, 0, kAdd, "bits", "at_most", "500");
+        r.model.select(1);
+        const auto order = orderOf(rules, "replace", 0, triggered(rules, triggers));
+        auto sent = order;
+        sent["bits"] = "100";
+        QCOMPARE(sendDraft(r), "");
+        QCOMPARE(orderIn(r.drafts.last()), sent);
+        const auto text = ruleIn(r.drafts.last());
+        for (const char *part : {R"({"all":["2","1"]})", R"({"all":["1","2"]})", R"("1.20e+03")",
+                                 R"("-0.40")", R"(<b>A</b>\ne)"})
+            QVERIFY2(text.contains(part), part);
+        QCOMPARE(probed(r), "");
+        QVERIFY(r.draftAnswer(reply(200, acceptedBody(pairHit("ec")))));
+        const QString beta = "offered | Alpha | [Beta] / ";
+        QCOMPARE(saveAt(r), beta + "1. Alpha on / 100 /  / " + kPairHit + kToSave);
+        QCOMPARE(savedOf(r, order).size(), 32);
+        QCOMPARE(probed(r), "");
+        QVERIFY(r.saveAnswer(reply(200, savedBody("ec"))) && r.rulesPending);
+        QCOMPARE(saveAt(r), "offered | time.loading / saved / 100 /  /  // time.saved");
+        QVERIFY(r.rulesAnswer(savedTriggers(rules, "ec", triggers)));
+        QCOMPARE(saveAt(r), beta + "saved / 100 /  /  // time.saved");
+        r.model.select(0);
+        QCOMPARE(whenOf(r.model), "* Subscription | 1 All | 1.1 Subscription tier equal to [1000] "
+                                  "| 1.2 Subscription value at least 1.20e+03 EUR | " +
+                                      kRangeWhen);
+        QCOMPARE(ranksOf(r), "20 1 [1] | 20 1 []");
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // The number is the one on the page, which need not be the place in the list.
+    void RulesFC13_cited_data() {
+        QTest::addColumn<QString>("cited");
+        QTest::newRow("common_condition[0].flag.op") << "0 true 0 1 rules.comparison";
+        QTest::newRow("triggers[1].condition[1].count.value") << "0 false 2 1.2 rules.value";
+    }
+    void RulesFC13_cited() {
+        QFETCH(QString, cited);
+        const QByteArray place = QTest::currentDataTag();
+        const bool common = place.startsWith("common");
+        EnglishRig r;
+        auto tree = rangeOf();
+        tree[0] = linked("all", {"2", "1"});
+        const auto rules = common ? solo() : soloWith(cheerWith(tree));
+        QCOMPARE(first(r, rules, kConditions), "");
+        auto alpha = listOf(rules)[0].toObject();
+        if (common) {
+            entered(r, -1, -1, kAdd, "paused", "equal", "true");
+            alpha["common_condition"] = QJsonArray{leaf("flag", "paused", "equal", true)};
+        } else {
+            r.model.startCondition(1, 1, kChange);
+            r.model.editCondition("value", "101");
+            tree[1] = bitsOf("at_least", "101");
+            alpha["triggers"] = cheerWith(tree);
+        }
+        const auto proposed = conditionsAt(r) + formAt(r);
+        QCOMPARE(answered(r, rules, 0, alpha,
+                          refusedBody("invalid_value", "rules.definitions[0]." + place)),
+                 "");
+        QCOMPARE(citedAt(r), cited);
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 /  / no selection / Invalid value. @0.0 // ");
+        QCOMPARE(conditionsAt(r) + formAt(r), proposed);
+        QCOMPARE(sentBy(r), "0 1 0");
+    }
+
+    // FC14 names a condition that is not there, FC15 a right that is missing.
+    void RulesFC14_refused_data() {
+        QTest::addColumn<bool>("saving");
+        QTest::addColumn<QString>("expected");
+        const QString place = "invalid_value rules.definitions[0].triggers[1].condition[3].count."
+                              "value";
+        QTest::addRow("FC14 try %s", qPrintable(place)) << false << "guided.trial_invalid /  // ";
+        QTest::addRow("FC14 save %s", qPrintable(place)) << true << " /  // time.unsure";
+        const QString right = " / no selection / %1 @0.1 // ";
+        QTest::newRow("FC15 try author_use rules.definitions[0].actions[0].delta")
+            << false << right.arg("You do not have the right to this credit.");
+        QTest::newRow("FC15 save author_grant rules.definitions[0].actions[0].delta")
+            << true << right.arg("You may use this credit yourself, but not put it into a rule.");
+    }
+    void RulesFC14_refused() {
+        QFETCH(bool, saving);
+        QFETCH(QString, expected);
+        const auto why = QString(QTest::currentDataTag()).section(' ', 2);
+        EnglishRig r;
+        QCOMPARE(ranged(r), "");
+        QCOMPARE(answered(r, solo(), 0, rangeRule(),
+                          saving ? acceptedBody(soloHit("e2")) : draftReply(why).body),
+                 "");
+        if (saving) {
+            QCOMPARE(orderAt(r).section(" / ", 2), kHit);
+            QCOMPARE(savedOf(r, orderOf(solo(), "replace", 0, rangeRule())).size(), 32);
+            QVERIFY(r.saveAnswer(saveReply(why)) && r.rulesPending && r.rulesAnswer(solo()));
+        }
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 / " + expected);
+        QCOMPARE(conditionsAt(r) + formAt(r), kRangeTrees + kRangeForm);
+        r.model.save();
+        QCOMPARE(sentBy(r), saving ? "0 1 1" : "0 1 0");
+    }
+
+    void RulesFC16_start_data() { RulesAM8_start_data(); }
+    void RulesFC16_start() {
+        QFETCH(QString, expected);
+        const bool locked = QTest::currentDataTag() == QByteArray("locked");
+        EnglishRig r;
+        QVERIFY(r.begin() == kRulesOpen && r.rulesAnswer(solo()) && r.timePending);
+        QCOMPARE(begun(r, kConditions), "no draft");
+        QVERIFY(r.model.draft().isEmpty() && r.timeAnswer(timeReply("G")));
+        QCOMPARE(begun(r, kConditions), "");
+        entered(r, 1, 0, kAdd, "bits", "at_most", "500");
+        QCOMPARE(sendDraft(r), "");
+        r.timePoll.advance(ms(1000));
+        QVERIFY(r.timePending);
+        if (locked)
+            QVERIFY(r.timeAnswer(timeReply("G locked")));
+        else
+            r.timePoll.advance(ms(2001));
+        QCOMPARE(r.draftsLate.size(), 1);
+        r.draftsLate.first()(reply(200, acceptedBody(soloHit("e2"))));
+        const auto stopped = kAlphaOn + expected + kRangeTrees + kRangeForm;
+        QCOMPARE(saveAt(r) + conditionsAt(r) + formAt(r), stopped);
+        QCOMPARE(probed(r), "");
+        if (locked)
+            r.timePoll.advance(ms(1000));
+        QVERIFY(r.timeAnswer(timeReply("G")));
+        if (locked) {
+            QCOMPARE(probed(r), "");
+            QCOMPARE(saveAt(r) + conditionsAt(r) + formAt(r), stopped);
+        } else {
+            QCOMPARE(saveAt(r) + conditionsAt(r) + formAt(r),
+                     kSoloDraft + kRangeTrees + kRangeForm);
+            QCOMPARE(r.drafts.size(), 1);
+            QCOMPARE(answered(r, solo(), 0, rangeRule(), acceptedBody(soloHit("e2")), 2), "");
+            QCOMPARE(orderAt(r).section(" / ", 2), kHit);
+        }
+        QCOMPARE(sentBy(r), locked ? "0 1 0" : "0 2 0");
+    }
+
+    void RulesFC17_changed_data() { RulesAM9_changed_data(); }
+    void RulesFC17_changed() {
+        QFETCH(QString, notice);
+        EnglishRig r;
+        QCOMPARE(ranged(r), "");
+        QCOMPARE(answered(r, solo(), 0, rangeRule(), acceptedBody(soloHit("e2"))), "");
+        QCOMPARE(orderAt(r).section(" / ", 2), kHit);
+        if (notice.isEmpty()) {
+            r.poll.advance(ms(1000));
+        } else {
+            QCOMPARE(savedOf(r, orderOf(solo(), "replace", 0, rangeRule())).size(), 32);
+            QVERIFY(r.saveAnswer(saveReply(QTest::currentDataTag())));
+        }
+        QVERIFY(r.rulesAnswer(rulesPair()));
+        QCOMPARE(saveAt(r) + conditionsAt(r) + formAt(r),
+                 kPairOn + " frozen / 100 / rules.draft_stale /  // " + notice + kRangeTrees +
+                     kRangeForm);
+        QCOMPARE(probed(r), "");
+        QCOMPARE(sentBy(r), notice.isEmpty() ? "0 1 0" : "0 1 1");
+    }
+
+    // A third condition of "at least one". An edit after the trial needs another trial.
+    void RulesFC18_any() {
+        EnglishRig r;
+        const auto less = bitsOf("less", "90"), greater = bitsOf("greater", "200");
+        const auto rules = soloWith(cheerWith({linked("any", {"2", "1"}), less, greater}));
+        QCOMPARE(first(r, rules, kConditions), "");
+        entered(r, 1, 0, kAdd, "bits", "at_least", "100");
+        const auto form = kAdd + " 2:1.3" + kBitsForm + ordersOf("at_least");
+        QCOMPARE(formAt(r), form + " / 100 / done");
+        const auto alpha = triggered(rules, cheerWith({linked("any", {"2", "1", "3"}), less,
+                                                       greater, bitsOf("at_least", "100")}));
+        QCOMPARE(answered(r, rules, 0, alpha, acceptedBody(soloHit("ed"))), "");
+        QCOMPARE(orderAt(r).section(" / ", 2), kHit);
+        r.model.editCondition("value", "101");
+        r.model.save();
+        QCOMPARE(saveAt(r), kSoloDraft);
+        QCOMPARE(formAt(r), form + " / 101 / done");
+        QVERIFY(conditionsAt(r).endsWith(
+            " | rules.cheer (1 rules.any) (1.1 guided.bits rules.greater 200) (1.2 guided.bits "
+            "rules.less 90) (1.3 guided.bits rules.at_least 101) / closed"));
+        QCOMPARE(sentBy(r), "0 1 0");
     }
 };
 

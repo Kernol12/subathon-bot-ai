@@ -165,6 +165,12 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void changeTrigger(int index, const QString &kind);
     Q_INVOKABLE void removeTrigger(int index);
     Q_INVOKABLE void moveTrigger(int index, int by);
+    // Begins the one change of a condition, "rules.add_condition" or "rules.change_condition", at
+    // the `node` of a line of the trigger at `tree`. -1 is the tree for all events and an empty
+    // one.
+    Q_INVOKABLE void startCondition(int tree, int node, const QString &operation);
+    // Gives it another "field", "comparison" or "value", a number as typed or "true" or "false".
+    Q_INVOKABLE void editCondition(const QString &entry, const QString &value);
     Q_INVOKABLE void editText(int index, const QString &text);
     // The text of the priority, the group by its place in `groups`, and whether the rule at `index`
     // is excluded. All need a draft of these that is ready.

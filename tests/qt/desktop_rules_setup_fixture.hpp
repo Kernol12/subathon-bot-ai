@@ -414,6 +414,11 @@ inline HttpReply rulesReply(const QString &name) {
     if (name == u"d1") // #1901: Pair with a third trigger, and Alpha alone with these
         return savedTriggers(rulesPair(), "d1",
                              {tierOf("subscription"), bigCheer(), trigger("cheer")});
+    if (name == u"e2") // #1911: One cheer with a second condition, and Alpha alone with both
+        return savedTriggers(
+            rulesReply("One cheer"), "e2",
+            {trigger("cheer", group("all", {leaf("count", "bits", "at_least", "100"),
+                                            leaf("count", "bits", "at_most", "500")}))});
     if (name == u"Schedule" || name == u"One cheer")
         return rulesWithTriggers(rulesOf("71", {ruleLike("61", "Alpha")}),
                                  name == u"Schedule" ? "7333" : "7334",
@@ -688,6 +693,8 @@ inline HttpReply draftReply(const QString &name) {
         return reply(200, listTrial("c8", "1 0 3600000 1200 false", kPointsRun + ',' + kTimeRun));
     if (name == u"d1" || name == u"df") // #1901
         return reply(200, acceptedBody(name == u"d1" ? pairHit("d1") : soloHit("df")));
+    if (name == u"e2") // #1911
+        return reply(200, acceptedBody(soloHit("e2")));
     if (name.startsWith(u"Pair ") || name.startsWith(u"First "))
         return amountsReply(name);
     if (name.startsWith(u"Texts ") || name.startsWith(u"Alone ") || name.startsWith(u"Beta "))

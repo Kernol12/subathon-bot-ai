@@ -729,6 +729,9 @@ void RulesSetupModel::moveTrigger(int index, int by) {
     triggersChanged(all, by < 0 ? "rules.move_up" : "rules.move_down", index + 1, index + by + 1);
 }
 
+void RulesSetupModel::startCondition(int, int, const QString &) {}
+void RulesSetupModel::editCondition(const QString &, const QString &) {}
+
 void RulesSetupModel::editAmount(int index, const QString &text) {
     if (!amending() || index < 0 || index >= draft_->entries.size() ||
         (!draft_->list.id.isEmpty() && index != draft_->list.editable))
