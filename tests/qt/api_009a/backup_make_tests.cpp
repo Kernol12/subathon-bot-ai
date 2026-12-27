@@ -911,12 +911,21 @@ class BackupMakeTests final : public QObject {
                   opens + "The database inside was not checked.\nThis backup is incomplete.\n" +
                       no_file);
             require(QFile::rename(settings, s.r.file), "The configuration file is back");
-            sql::corrupt(s.r.db, {"UPDATE subathon_restores SET decision_ref=X'44',"
-                                  "actor_ref=X'41',decided_utc_ms=5",
-                                  "INSERT INTO subathon_rule_chain_clearances SELECT marker_ref,"
-                                  "X'44' FROM subathon_restore_markers"});
-            next_second();
-            check(saved(s, s.make()).path, 0, again);
+            const auto changed = [&](const QString &update) {
+                sql::corrupt(s.r.db, {update});
+                next_second();
+                return saved(s, s.make()).path;
+            };
+            check(changed("UPDATE subathon_restores SET decision_ref=X'44',actor_ref=X'41',"
+                          "decided_utc_ms=5"),
+                  0, again);
+            check(changed("INSERT INTO subathon_rule_chain_clearances SELECT marker_ref,X'44' FROM "
+                          "subathon_restore_markers"),
+                  0, again);
+            // Cleared without a decision contradicts itself.
+            check(changed("UPDATE subathon_restores SET decision_ref=NULL,actor_ref=NULL,"
+                          "decided_utc_ms=NULL"),
+                  1, {}, "The database or its saved settings could not be verified.\n");
         });
     }
     void S_unfinished_file_of_an_earlier_run() {

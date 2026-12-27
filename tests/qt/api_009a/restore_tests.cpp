@@ -166,6 +166,15 @@ struct Copy {
                 all[name] = rows("SELECT * FROM " + name);
         return all;
     }
+    // The schema and every row of every table.
+    [[nodiscard]] QMap<QString, SqlRows> everything() const {
+        const auto schema = rows("SELECT * FROM sqlite_schema");
+        QMap<QString, SqlRows> all{{"sqlite_schema", schema}};
+        for (const auto &table : schema)
+            if (const auto name = table[1].toString(); table[0] == "table")
+                all[name] = rows("SELECT * FROM " + name);
+        return all;
+    }
 };
 
 struct Ended {
@@ -223,6 +232,8 @@ const QString identity = "SELECT CAST(session_epoch_ref AS TEXT),CAST(revision_r
                          "subathon_account_installation";
 const QString decide = "UPDATE subathon_restores SET decision_ref=X'44',actor_ref=X'41',"
                        "decided_utc_ms=1798761600001";
+const QString clear = "INSERT INTO subathon_rule_chain_clearances SELECT marker_ref,X'44' FROM "
+                      "subathon_restore_markers";
 
 class RestoreTests final : public QObject {
     Q_OBJECT
@@ -297,10 +308,11 @@ class RestoreTests final : public QObject {
     }
     void R04_final_folder_data() {
         QTest::addColumn<int>("kind");
-        for (int kind = 0; const auto *name :
-                           {"missing", "no-folder", "empty", "folder", "ordinary", "damaged",
-                            "older", "dead-link", "other", "match", "decided", "cleared", "moved",
-                            "alias", "moved-alias", "installation", "decided-cleared"})
+        for (int kind = 0;
+             const auto *name :
+             {"missing", "no-folder", "empty", "folder", "ordinary", "damaged", "older",
+              "dead-link", "other", "match", "decided", "cleared", "moved", "alias", "moved-alias",
+              "installation", "decided-cleared", "older-unopened"})
             QTest::newRow(name) << kind++;
     }
     void R04_final_folder() {
@@ -310,18 +322,17 @@ class RestoreTests final : public QObject {
             auto db = c.db();
             if (kind == 8)
                 require(marked(db, facts_of(db), mark_of('b')), "PREREQUISITE: another R");
-            else if (kind > 8)
+            else if (kind > 8 && kind < 17)
                 c.mark();
             if (kind == 6) // A server has used it before, like every store of an older version.
                 read(db, [](const auto &) {});
-            if (kind == 6)
+            if (kind == 6 || kind == 17)
                 sql::corrupt(db, {"DROP TABLE subathon_restores",
                                   "DELETE FROM subathon_migration_history WHERE version=36"});
             if (kind == 10 || kind == 16) // 16 as after a real decision (#1877).
                 sql::corrupt(db, {decide});
             if (kind == 11 || kind == 16) // 11: undecided and cleared contradicts itself.
-                sql::corrupt(db, {"INSERT INTO subathon_rule_chain_clearances SELECT marker_ref,"
-                                  "X'44' FROM subathon_restore_markers"});
+                sql::corrupt(db, {clear});
             if (kind == 15)
                 sql::corrupt(db,
                              {"UPDATE subathon_account_installation SET installation_ref=X'4A'"});
@@ -347,6 +358,15 @@ class RestoreTests final : public QObject {
                 folder(c.named("restored-"));
                 db = c.named("restored-") + "/store";
                 require(QFile::link(c.db(), db), "A link to the moved store");
+            }
+            if (kind == 17) { // The first start may change the journal mode, but no content.
+                require(content(db).sliced(18, 2) == QByteArray(2, 1), "No server has opened it");
+                const auto before = c.everything();
+                const auto seen = serve(c.r, db);
+                require(seen.result.status == Status::store_refused && seen.activated == 0 &&
+                            seen.result.operator_reason == restore_wrong_folder,
+                        "The first start is refused");
+                require(c.everything() == before, "The schema and all rows stay");
             }
             const bool waits = kind == 9 || kind == 10 || kind == 13 || kind == 16;
             refused(c.r, db, waits ? restore_waiting : restore_wrong_folder, kind < 4 || kind == 7);
@@ -593,6 +613,27 @@ class RestoreTests final : public QObject {
             c.id = 'a';
             c.publish();
             refused(c.r, c.db(), restore_wrong_folder);
+        });
+    }
+    // The caller has read the damage itself, so its facts agree with the store.
+    void R09_cleared_without_a_decision() {
+        row([] {
+            Copy c(Copy::started);
+            c.mark();
+            sql::corrupt(c.db(), {clear});
+            const auto facts = facts_of(c.db());
+            require(facts.newest && !facts.newest->open && !facts.newest->decided,
+                    "PREREQUISITE: the facts describe the damaged row");
+            const auto before = c.everything();
+            require(!marked(c.db(), facts, mark_of('b')), "No restore on a contradiction");
+            require(c.everything() == before, "A refused restore changes nothing");
+            sql::corrupt(c.db(), {decide});
+            require(marked(c.db(), facts_of(c.db()), mark_of('b')), "Decided and cleared is sound");
+            sql::corrupt(c.db(), {decide + " WHERE ordinal=2",
+                                  "UPDATE subathon_restores SET decision_ref=NULL,actor_ref=NULL,"
+                                  "decided_utc_ms=NULL WHERE ordinal=1"});
+            require(marked(c.db(), facts_of(c.db()), mark_of('c')),
+                    "Below a decided row with an open marker an older row may be in any state");
         });
     }
     void R11_the_controls_start() {
