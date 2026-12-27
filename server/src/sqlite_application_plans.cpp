@@ -328,6 +328,13 @@ bool exact_plan_schema(const SqliteWorkSession &session) {
            Catalog::verified_v33(session) || Catalog::verified_v34(session) ||
            Catalog::verified_v35(session);
 }
+// The format tag of a stored plan row. A format 0 row with any exact cell filled reads as
+// the unknown tag 2 and is refused as invalid stored data. typeof() loads no payload, and a
+// healthy row returns its own tag at the same charge.
+const QString checked_format =
+    "CASE WHEN valuation_format=0 AND (typeof(exact_format_ref)<>'null' OR "
+    "typeof(exact_document)<>'null' OR typeof(exact_snapshot_ref)<>'null') "
+    "THEN 2 ELSE valuation_format END";
 // Each operation uses a private ephemeral decoder. It owns no transaction and
 // never inspects mutable receipt attempts/current contribution payloads.
 class Access final : public PlanReader<Access, Reason> {
@@ -403,7 +410,7 @@ class Access final : public PlanReader<Access, Reason> {
                                                         bool v23 = false,
                                                         bool initial_anchor = false) {
         auto p = plan_projection();
-        const auto e = revision_entries(p, v23);
+        const auto e = revision_entries(p, v23, checked_format);
         const auto rows = execute(
             p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? AND revision=? LIMIT 2",
                      {bytes(ref), encode_plan_revision_uint64(revision)}));
@@ -540,7 +547,7 @@ class Access final : public PlanReader<Access, Reason> {
         std::uint64_t previous = 0;
         for (;;) {
             auto p = plan_projection();
-            const auto e = revision_entries(p, v23);
+            const auto e = revision_entries(p, v23, checked_format);
             const auto rows =
                 execute(p.select("FROM main.subathon_plan_revisions WHERE plan_ref=? "
                                  "AND revision>? ORDER BY revision LIMIT 64",

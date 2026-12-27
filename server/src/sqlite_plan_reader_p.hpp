@@ -38,7 +38,9 @@ struct RevisionEntries {
     guarded_sql::Ref override_decision_ref;
     std::optional<guarded_sql::Scalar> valuation_format; // the v23 plan schema only
 };
-inline RevisionEntries revision_entries(guarded_sql::Projection &p, bool v23 = false) {
+// `format` is the SQL of the v23 tag cell.
+inline RevisionEntries revision_entries(guarded_sql::Projection &p, bool v23 = false,
+                                        const QString &format = "valuation_format") {
     [[maybe_unused]] const auto from = p.size();
     RevisionEntries e;
     e.key = {p.ref("plan_ref"), p.id("revision")};
@@ -62,9 +64,9 @@ inline RevisionEntries revision_entries(guarded_sql::Projection &p, bool v23 = f
     e.override_reason = p.value("override_reason");
     e.override_decision_ref = p.ref("override_decision_ref");
     if (v23)
-        e.valuation_format = p.scalar("valuation_format");
-    GUARDED_SQL_EXPECT_COLUMNS(
-        p, from, v23 ? revision_columns + QStringList{"valuation_format"} : revision_columns);
+        e.valuation_format = p.scalar(format);
+    GUARDED_SQL_EXPECT_COLUMNS(p, from,
+                               v23 ? revision_columns + QStringList{format} : revision_columns);
     return e;
 }
 // Every child table starts with plan_ref, revision and ordinal.
