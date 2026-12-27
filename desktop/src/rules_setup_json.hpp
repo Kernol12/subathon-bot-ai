@@ -4,6 +4,7 @@
 #include "guided_setup_json.hpp"
 #include "subathon/desktop/negotiate_client.hpp"
 
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLocale>
 #include <QVariantMap>
@@ -25,10 +26,11 @@ struct Line {     // of a condition, read from its root
     QString path; // the place among groups, "1.2.1", or empty for a comparison alone
     QList<Part> parts;
     bool person = false; // a comparison, then three names each with its text
+    QString fact = {}; // the field or the state compared, as the server spells it, if not a person
     bool operator==(const Line &) const = default;
 };
 struct Trigger {
-    QString nameId;
+    QString kind, nameId; // as the server spells it, and its name in the catalog
     QList<Line> condition;
     bool operator==(const Trigger &) const = default;
 };
@@ -72,8 +74,9 @@ struct Decision {
 // Why the server would not save a change (§6.3), and where.
 struct Refusal {
     QString nameId;
-    int rule = -1;  // an index into the changed rules, or -1 for all of them
-    int action = 0; // of this rule, from 1, or 0
+    int rule = -1;   // an index into the changed rules, or -1 for all of them
+    int action = 0;  // of this rule, from 1, or 0
+    int trigger = 0; // as the action
     // The rule that `rule` may not exclude any more, unless -1: by its index in the changed rules,
     // or in the saved ones if it was removed.
     int target = -1;
@@ -100,6 +103,16 @@ Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits);
 // `rule` with these changes instead of its own. One without a target leaves it to the server
 // (§6.1).
 Rule withChanges(Rule rule, const QList<Change> &changes);
+// `rule` with these triggers instead of its own, as the server spells them.
+Rule withTriggers(Rule rule, const QJsonArray &triggers);
+// A kind of trigger that this server receives, and the catalog's name of the first field of a
+// condition that its events do not have, if there is one.
+struct Choice {
+    QString kind, nameId, fieldId;
+};
+// All that `trigger` could be instead, or what a new one can be. None if its own kind is not
+// received.
+QList<Choice> choices(const Trigger &trigger = {});
 // The first reference of "action/1", "action/2" and so on that no action of `rule` has.
 QString newAction(const Rule &rule);
 // What a person types as the time or the points of a change, as the server spells it, or the

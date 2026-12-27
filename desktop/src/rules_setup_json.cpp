@@ -77,6 +77,33 @@ const QHash<QString, QStringList> kStates{
      {"main_expired", "grace_started", "grace_expired", "confirmation_required", "hard_end_reached",
       "finished"}}};
 
+// The kinds of triggers whose events have one of these fields or states; every event has the
+// others. The source is `scopes` in core/src/rule_definition.cpp.
+const QHash<QString, QStringList> kOnly{
+    {"subscription_tier", {"subscription", "gift_bundle"}},
+    {"subscription_valuation", {"subscription", "gift_bundle"}},
+    {"subscription_classification", {"subscription"}},
+    {"gift_count", {"gift_bundle"}},
+    {"bits", {"cheer"}},
+    {"payment_kind", {"payment_received", "payment_confirmed"}},
+    {"payment_evidence", {"payment_received", "payment_confirmed", "refund"}},
+    {"source_amount", {"payment_received", "payment_confirmed", "refund"}},
+    {"aggregate_amount", {"support_aggregate_change"}},
+    {"command_ref", {"chat_command"}},
+    {"chat_broadcaster", {"chat_command"}},
+    {"chat_moderator", {"chat_command"}},
+    {"chat_vip", {"chat_command"}},
+    {"chat_subscriber", {"chat_command"}},
+    {"chat_unsubscribed", {"chat_command"}},
+    {"adjustment_ms", {"manual_adjustment"}},
+    {"schedule_ref", {"schedule"}},
+    {"timer_transition", {"timer_expiry"}},
+    {"milestone_ref", {"milestone_completion"}},
+    {"modifier_ref", {"modifier_activation", "modifier_expiry"}},
+    {"event_name", {"named_event"}}};
+// The kinds that a new or changed trigger can have, since this server receives them.
+const QStringList kReceived{"subscription", "gift_bundle", "cheer", "payment_received"};
+
 // Why `value` is none of `words`, or nothing. A word that belongs elsewhere is a wrong form, any
 // other one is newer than this program.
 QString check(const QJsonValue &value, const QStringList &words) {
@@ -156,6 +183,7 @@ QString read(const QString &tag, const QJsonObject &from, Line &out) {
     if (const auto why = check(what, state ? kStates[tag] : kFields[tag]); !why.isEmpty())
         return why;
     const auto name = what.toString();
+    out.fact = state ? tag : name;
     if (state) {
         out.parts = {word(tag), word(op), word(name)};
         return {};
@@ -250,7 +278,8 @@ QString read(const QJsonObject &trigger, Trigger &out) {
         return kMalformed;
     if (const auto why = check(trigger["kind"], kKinds); !why.isEmpty())
         return why;
-    out.nameId = nameOf(trigger["kind"].toString());
+    out.kind = trigger["kind"].toString();
+    out.nameId = nameOf(out.kind);
     return read(trigger["condition"].toArray(), out.condition);
 }
 
@@ -549,7 +578,8 @@ QString read(const QJsonObject &body, const Rules &rules, const Edit &edit, Refu
                                    "invalid_value",  "unsupported_value", "resource_limit",
                                    "author_use",     "author_grant"};
     static const QRegularExpression places(QRegularExpression::anchoredPattern(
-        R"(index|to|definition|rules(?:\.definitions(?:\[([0-9]{1,4})\](?:\.actions\[([0-9]{1,4})\])?)"
+        R"(index|to|definition|rules(?:\.definitions(?:\[([0-9]{1,4})\])"
+        R"((?:\.actions\[([0-9]{1,4})\]|\.triggers\[([0-9]{1,4})\])?)"
         R"(((?:\.[a-z_]+(?:\[[0-9]{1,4}\])?)*))?)?)"));
     static const QRegularExpression exclusion(
         QRegularExpression::anchoredPattern(R"(\.excluded_rule_refs\[([0-9]+)\])"));
@@ -586,7 +616,9 @@ QString read(const QJsonObject &body, const Rules &rules, const Edit &edit, Refu
         return kMalformed;
     if (parts.hasCaptured(2))
         out.action = parts.captured(2).toInt() + 1;
-    const bool right = defines && out.action && parts.captured(3) == u".delta";
+    if (parts.hasCaptured(3))
+        out.trigger = parts.captured(3).toInt() + 1;
+    const bool right = defines && out.action && parts.captured(4) == u".delta";
     return right || !code.startsWith(u"author") ? QString() : kMalformed;
 }
 
@@ -699,6 +731,32 @@ Attempt tryOut(const HttpReply &reply, const Rules &rules, const QString &bits) 
 }
 
 bool isPriority(const QString &text) { return number(text).has_value(); }
+
+Rule withTriggers(Rule rule, const QJsonArray &triggers) {
+    rule.wire["triggers"] = triggers;
+    rule.triggers.clear();
+    for (const auto &trigger : triggers)
+        read(trigger.toObject(), rule.triggers.emplace_back());
+    return rule;
+}
+
+QList<Choice> choices(const Trigger &trigger) {
+    QList<Choice> all;
+    if (!trigger.kind.isEmpty() && !kReceived.contains(trigger.kind))
+        return all;
+    for (const auto &kind : kReceived) {
+        if (kind == trigger.kind)
+            continue;
+        all << Choice{kind, nameOf(kind), {}};
+        for (const auto &line : trigger.condition)
+            if (const auto kinds = kOnly.value(line.fact);
+                !kinds.isEmpty() && !kinds.contains(kind)) {
+                all.last().fieldId = nameOf(line.fact);
+                break;
+            }
+    }
+    return all;
+}
 
 // `word` with the first number from 1 that is not `taken`, as the server spells a reference.
 static QString freeReference(const QByteArray &word, const QStringList &taken) {
@@ -912,7 +970,10 @@ Attempt trySaved(const HttpReply &reply, const Rules &rules, const Edit &edit,
 
 QVariantMap display(const Trial &trial, const QLocale &locale) {
     if (const auto &why = trial.refusal) {
-        QVariantMap refusal{{"nameId", why->nameId}, {"rule", why->rule}, {"action", why->action}};
+        QVariantMap refusal{{"nameId", why->nameId},
+                            {"rule", why->rule},
+                            {"action", why->action},
+                            {"trigger", why->trigger}};
         if (why->target >= 0)
             refusal.insert({{"target", why->target}, {"targetName", why->targetName}});
         return {{"refusal", refusal}};

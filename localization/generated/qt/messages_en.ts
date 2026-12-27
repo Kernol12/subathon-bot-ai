@@ -1877,6 +1877,11 @@
       <extracomment>Button that adds an action, and what it did.</extracomment>
       <translation>Add time at end</translation>
     </message>
+    <message id="rules.append_trigger">
+      <source>Add at end</source>
+      <extracomment>Button that adds a trigger to a rule, before the name of its kind, and what it did.</extracomment>
+      <translation>Add at end</translation>
+    </message>
     <message id="rules.applied">
       <source>Applied</source>
       <extracomment>What a change of a rule did in a trial, before the amount.</extracomment>
@@ -1926,6 +1931,11 @@
       <source>Enter H:MM:SS or H:MM:SS.mmm.</source>
       <extracomment>Below the time of an action of a rule: what was typed is no such time.</extracomment>
       <translation>Enter H:MM:SS or H:MM:SS.mmm.</translation>
+    </message>
+    <message id="rules.change_trigger">
+      <source>Change to</source>
+      <extracomment>Button that gives a trigger another kind, before the name of that, and what it did.</extracomment>
+      <translation>Change to</translation>
     </message>
     <message id="rules.changed">
       <source>Settings changed. Try again.</source>
@@ -2056,6 +2066,11 @@
       <source>Name and description</source>
       <extracomment>Button that opens the name and the description of the selected rule.</extracomment>
       <translation>Name and description</translation>
+    </message>
+    <message id="rules.edit_triggers">
+      <source>Edit triggers</source>
+      <extracomment>Button that opens the triggers of the selected rule, and the name of that change.</extracomment>
+      <translation>Edit triggers</translation>
     </message>
     <message id="rules.empty">
       <source>No rules are in use.</source>
@@ -2234,12 +2249,12 @@
     </message>
     <message id="rules.move_down">
       <source>Move down</source>
-      <extracomment>Button that moves the selected rule or one of its actions one place down.</extracomment>
+      <extracomment>Button that moves the selected rule or one of its actions or triggers one place down.</extracomment>
       <translation>Move down</translation>
     </message>
     <message id="rules.move_up">
       <source>Move up</source>
-      <extracomment>Button that moves the selected rule or one of its actions one place up.</extracomment>
+      <extracomment>Button that moves the selected rule or one of its actions or triggers one place up.</extracomment>
       <translation>Move up</translation>
     </message>
     <message id="rules.ms">
@@ -2387,6 +2402,11 @@
       <extracomment>Button that removes an action of a rule, and what it did.</extracomment>
       <translation>Remove action</translation>
     </message>
+    <message id="rules.remove_trigger">
+      <source>Remove trigger</source>
+      <extracomment>Button that removes a trigger with its conditions, and what it did.</extracomment>
+      <translation>Remove trigger</translation>
+    </message>
     <message id="rules.requested">
       <source>Requested</source>
       <extracomment>What a change of a rule wanted in a trial, before the amount.</extracomment>
@@ -2501,6 +2521,26 @@
       <source>Change to time</source>
       <extracomment>Button that gives an action the other unit, and what it did.</extracomment>
       <translation>Change to time</translation>
+    </message>
+    <message id="rules.trigger">
+      <source>Trigger</source>
+      <extracomment>A trigger of a rule, before its number.</extracomment>
+      <translation>Trigger</translation>
+    </message>
+    <message id="rules.trigger_field">
+      <source>Not possible because of the condition</source>
+      <extracomment>Why a trigger cannot get another kind: between the name of that and the field that a condition of the trigger compares.</extracomment>
+      <translation>Not possible because of the condition</translation>
+    </message>
+    <message id="rules.trigger_hint">
+      <source>Change one trigger at a time. Removing a trigger removes its conditions too. Keep at least one trigger.</source>
+      <extracomment>Above the triggers of a rule, how they can be changed.</extracomment>
+      <translation>Change one trigger at a time. Removing a trigger removes its conditions too. Keep at least one trigger.</translation>
+    </message>
+    <message id="rules.trigger_unavailable">
+      <source>This server does not receive this event yet. The trigger has no effect.</source>
+      <extracomment>Below a trigger of a kind that no connected service can deliver yet.</extracomment>
+      <translation>This server does not receive this event yet. The trigger has no effect.</translation>
     </message>
     <message id="rules.unconfirmed">
       <source>Unconfirmed</source>

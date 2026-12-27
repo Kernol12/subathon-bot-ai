@@ -3755,6 +3755,16 @@
       }
     },
     {
+      "id": "rules.append_trigger",
+      "description": "Button that adds a trigger to a rule, before the name of its kind, and what it did.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Add at end"},
+        "de": {"text": "Am Ende hinzufügen"}
+      }
+    },
+    {
       "id": "rules.applied",
       "description": "What a change of a rule did in a trial, before the amount.",
       "parameters": {},
@@ -3852,6 +3862,16 @@
       "translations": {
         "en": {"text": "Enter H:MM:SS or H:MM:SS.mmm."},
         "de": {"text": "H:MM:SS oder H:MM:SS.mmm eingeben."}
+      }
+    },
+    {
+      "id": "rules.change_trigger",
+      "description": "Button that gives a trigger another kind, before the name of that, and what it did.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change to"},
+        "de": {"text": "Ändern in"}
       }
     },
     {
@@ -4112,6 +4132,16 @@
       "translations": {
         "en": {"text": "Name and description"},
         "de": {"text": "Name und Beschreibung"}
+      }
+    },
+    {
+      "id": "rules.edit_triggers",
+      "description": "Button that opens the triggers of the selected rule, and the name of that change.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Edit triggers"},
+        "de": {"text": "Auslöser bearbeiten"}
       }
     },
     {
@@ -4466,7 +4496,7 @@
     },
     {
       "id": "rules.move_down",
-      "description": "Button that moves the selected rule or one of its actions one place down.",
+      "description": "Button that moves the selected rule or one of its actions or triggers one place down.",
       "parameters": {},
       "plural": null,
       "translations": {
@@ -4476,7 +4506,7 @@
     },
     {
       "id": "rules.move_up",
-      "description": "Button that moves the selected rule or one of its actions one place up.",
+      "description": "Button that moves the selected rule or one of its actions or triggers one place up.",
       "parameters": {},
       "plural": null,
       "translations": {
@@ -4775,6 +4805,16 @@
       }
     },
     {
+      "id": "rules.remove_trigger",
+      "description": "Button that removes a trigger with its conditions, and what it did.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Remove trigger"},
+        "de": {"text": "Auslöser entfernen"}
+      }
+    },
+    {
       "id": "rules.requested",
       "description": "What a change of a rule wanted in a trial, before the amount.",
       "parameters": {},
@@ -5002,6 +5042,46 @@
       "translations": {
         "en": {"text": "Change to time"},
         "de": {"text": "In Zeit ändern"}
+      }
+    },
+    {
+      "id": "rules.trigger",
+      "description": "A trigger of a rule, before its number.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Trigger"},
+        "de": {"text": "Auslöser"}
+      }
+    },
+    {
+      "id": "rules.trigger_field",
+      "description": "Why a trigger cannot get another kind: between the name of that and the field that a condition of the trigger compares.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not possible because of the condition"},
+        "de": {"text": "Nicht möglich wegen der Bedingung"}
+      }
+    },
+    {
+      "id": "rules.trigger_hint",
+      "description": "Above the triggers of a rule, how they can be changed.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Change one trigger at a time. Removing a trigger removes its conditions too. Keep at least one trigger."},
+        "de": {"text": "Ändern Sie jeweils einen Auslöser. Beim Entfernen entfallen auch seine Bedingungen. Mindestens ein Auslöser muss bleiben."}
+      }
+    },
+    {
+      "id": "rules.trigger_unavailable",
+      "description": "Below a trigger of a kind that no connected service can deliver yet.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "This server does not receive this event yet. The trigger has no effect."},
+        "de": {"text": "Dieser Server empfängt dieses Ereignis noch nicht. Der Auslöser hat keine Wirkung."}
       }
     },
     {

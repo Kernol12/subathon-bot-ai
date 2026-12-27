@@ -91,6 +91,11 @@ gives a first action its target. Instead of the amounts the owner can change the
 once (#1891): add a time or points at its end, give one action the other unit, remove one, also the
 last, or move one by one place. A new action or unit begins with a blank amount, the only one that
 can be edited then. An action keeps its reference with the other unit, but not its amount or target.
+The owner can also change the triggers of a rule once (#1901): add one without a condition at the
+end, give one another kind, remove one with its conditions, but never the last, or move one by one
+place. The page offers the four kinds that this server receives, and where a condition stands in the
+way of one it names the field. A trigger of another kind says that it has no effect yet and can only
+be moved or removed.
 The owner can also insert a rule after the selected one, copy it,
 edit its name and description, remove it or move it by one place (#1838). A new rule or a copy starts
 switched off, and the result shows the rules in their new order under their new numbers. Texts stay

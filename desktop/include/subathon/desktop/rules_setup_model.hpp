@@ -17,6 +17,7 @@ namespace rules_json {
 struct Edit;
 struct Rules;
 struct Trial;
+struct Trigger;
 } // namespace rules_json
 
 class RulesSetupTransport {
@@ -44,12 +45,11 @@ class RulesSetupTransport {
 // can try them with a number of Bits (#418): each trial is sent once, and its outcome goes with the
 // rules it was made with. Before the first Start the owner can also try them with one rule switched
 // on or off (#1826), with other amounts or with its first action (#1837), with one change of the
-// list of its actions (#1891), with one rule inserted, copied, renamed, described, removed or moved
-// (#1838), or with another priority, group or other exclusions of one rule (#1839), and then save
-// what was tried
-// (#1827): each press sends one save, and only a new read tells what is in force then. That draft
-// stays with the settings it was begun with and ends with the page or the session. Detach before
-// replacing a borrowed session or port.
+// list of its actions (#1891) or of its triggers (#1901), with one rule inserted, copied, renamed,
+// described, removed or moved (#1838), or with another priority, group or other exclusions of one
+// rule (#1839), and then save what was tried (#1827): each press sends one save, and only a new
+// read tells what is in force then. That draft stays with the settings it was begun with and ends
+// with the page or the session. Detach before replacing a borrowed session or port.
 class RulesSetupModel final : public QObject {
     Q_OBJECT
     // With a signal of its own: the menu is built from it, also while a page is being entered.
@@ -75,9 +75,9 @@ class RulesSetupModel final : public QObject {
     // in the order of the list (nameId, blocker as an index or -1, changes with nameId, requested,
     // applied and for a time limitedId) unless none were selected, and ties (lists of indices). Of
     // a change that cannot be saved only refusal: nameId, rule (an index, or -1 for the whole
-    // list), action (from 1, or 0) and, for a rule that this one may not exclude any more, target
-    // (an index, for a removed rule its old one) and targetName. All indices are those of the
-    // draft's names, if it has them.
+    // list), action and trigger (from 1, or 0) and, for a rule that this one may not exclude any
+    // more, target (an index, for a removed rule its old one) and targetName. All indices are those
+    // of the draft's names, if it has them.
     Q_PROPERTY(QVariantMap trial READ trial NOTIFY changed)
     // A rule can be inserted, since the event is known not to have started.
     Q_PROPERTY(bool canInsert READ canInsert NOTIFY changed)
@@ -98,6 +98,11 @@ class RulesSetupModel final : public QObject {
     // choices of a group (nameId for none and for a new one, otherwise group, its number, with
     // index and name of its first rule) and every other rule (index, name), each with on. All but
     // on is that of the saved rules.
+    // For "rules.edit_triggers" triggers: open (they can be changed now) and, once they were,
+    // changeId, from and to as in list, with fromId and toId, the names of the trigger there;
+    // items, one for each trigger now (nameId, condition, offered: this server receives it) with
+    // choices, all other kinds it could be; and kinds, those of a new one. A kind has kind, nameId
+    // and, if a condition stands in its way, the name of the first such field, fieldId.
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
     // The server accepted the draft as it is now, so that save() can send it.
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
@@ -139,8 +144,8 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void submit();
     // The first three begin the draft and the last ends it, not while either is out. The Bits stay
     // as they are. `what` is "rules.insert", "rules.duplicate", "rules.edit_text",
-    // "rules.edit_selection", "rules.remove", "rules.move_up" or "rules.move_down". A new rule
-    // comes after the selected one.
+    // "rules.edit_selection", "rules.edit_triggers", "rules.remove", "rules.move_up" or
+    // "rules.move_down". A new rule comes after the selected one.
     Q_INVOKABLE void switchRule();
     Q_INVOKABLE void editAmounts();
     Q_INVOKABLE void beginChange(const QString &what);
@@ -154,6 +159,12 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void switchUnit(int index);
     Q_INVOKABLE void removeAction(int index);
     Q_INVOKABLE void moveAction(int index, int by);
+    // Change the triggers, only once: one of `kind` without a condition at the end, another kind
+    // for the one at `index`, or one place up (-1) or down (1).
+    Q_INVOKABLE void appendTrigger(const QString &kind);
+    Q_INVOKABLE void changeTrigger(int index, const QString &kind);
+    Q_INVOKABLE void removeTrigger(int index);
+    Q_INVOKABLE void moveTrigger(int index, int by);
     Q_INVOKABLE void editText(int index, const QString &text);
     // The text of the priority, the group by its place in `groups`, and whether the rule at `index`
     // is excluded. All need a draft of these that is ready.
@@ -196,6 +207,9 @@ class RulesSetupModel final : public QObject {
     bool amending();             // what the draft is about can be edited now
     bool changesList(int index); // the action there can be changed as part of the list
     void listChanged(const QString &id, int from, int to, int editable);
+    bool changesTrigger(int index); // the same for the trigger there
+    void triggersChanged(const QJsonArray &triggers, const QString &id, int from, int to);
+    QVariantMap said(const rules_json::Trigger &trigger) const; // its nameId and condition
     // Gives the changed rule another value for one member of its group and exclusions.
     void choose(const QString &member, const QJsonValue &value);
     void forget();     // an edit: nothing is said of the last trial any more

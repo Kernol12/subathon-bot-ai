@@ -2634,6 +2634,13 @@
         "text": "Add time at end"
       }
     },
+    "rules.append_trigger": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Add at end"
+      }
+    },
     "rules.applied": {
       "parameters": {},
       "plural": null,
@@ -2702,6 +2709,13 @@
       "plural": null,
       "forms": {
         "text": "Enter H:MM:SS or H:MM:SS.mmm."
+      }
+    },
+    "rules.change_trigger": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change to"
       }
     },
     "rules.changed": {
@@ -2884,6 +2898,13 @@
       "plural": null,
       "forms": {
         "text": "Name and description"
+      }
+    },
+    "rules.edit_triggers": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Edit triggers"
       }
     },
     "rules.empty": {
@@ -3348,6 +3369,13 @@
         "text": "Remove action"
       }
     },
+    "rules.remove_trigger": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Remove trigger"
+      }
+    },
     "rules.requested": {
       "parameters": {},
       "plural": null,
@@ -3509,6 +3537,34 @@
       "plural": null,
       "forms": {
         "text": "Change to time"
+      }
+    },
+    "rules.trigger": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Trigger"
+      }
+    },
+    "rules.trigger_field": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Not possible because of the condition"
+      }
+    },
+    "rules.trigger_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Change one trigger at a time. Removing a trigger removes its conditions too. Keep at least one trigger."
+      }
+    },
+    "rules.trigger_unavailable": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This server does not receive this event yet. The trigger has no effect."
       }
     },
     "rules.unconfirmed": {
