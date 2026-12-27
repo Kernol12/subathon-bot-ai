@@ -9,7 +9,7 @@ http-api-setup-time-v1 revision 3,
 http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
-http-api-streamelements-setup-v1 revision 3,
+http-api-streamelements-setup-v1 revision 4,
 http-api-contribution-review-v1 revision 1,
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849)).
 
@@ -137,6 +137,7 @@ _TWITCH_SETUP = {"revision": "4611686018427387904", "application": "ready", "lin
                  "last_command": _DONE}
 _SE_TOKEN = {"expected_revision": "1", "token": "a"}
 _SE_SETUP = {"configured": True, "revision": "4611686018427387904", "token": "stored"}
+_CHECK_ID = "0123456789abcdef" * 2
 _PAIR = {"contribution_id": "0", "receipt_id": "1"}
 _CHOICE = {**_PAIR, "intent": "accept"}
 _ROW = {**_PAIR, "kind": "cheer", "amount": "500", "arrival_utc_ms": "1234", "supporter_name": "Ada",
@@ -387,6 +388,28 @@ API_V1_CASES = (
     ("streamelements.null_token", "StreamElementsSetup", {**_SE_SETUP, "token": None}, False),
     ("streamelements.missing", "StreamElementsSetup", {"configured": True, "revision": "1"}, False),
     ("streamelements.extra", "StreamElementsSetup", {**_SE_SETUP, "health": "connected"}, False),
+    # #1817: exactly one member asks, and the ID and the channel stand beside one state each.
+    *((f"streamelements.check_{name}", "StreamElementsCheckRequest", value, valid) for name, value, valid in (
+        ("token", {"token": "!~"}, True), ("read", {"check_id": _CHECK_ID}, True), ("cancel", {"cancel": _CHECK_ID}, True),
+        ("token_2048", {"token": "a" * 2048}, True), ("token_2049", {"token": "a" * 2049}, False),
+        ("token_empty", {"token": ""}, False), ("token_space", {"token": "a a"}, False), ("token_delete", {"token": "a\x7f"}, False),
+        ("token_newline", {"token": "a\n"}, False), ("token_number", {"token": 1}, False),
+        ("none", {}, False), ("two", {"token": "a", "check_id": _CHECK_ID}, False),
+        ("both_ids", {"check_id": _CHECK_ID, "cancel": _CHECK_ID}, False), ("extra", {"revision": "1"}, False),
+        ("read_31", {"check_id": _CHECK_ID[1:]}, False), ("read_33", {"check_id": _CHECK_ID + "0"}, False),
+        ("read_upper", {"check_id": "A" * 32}, False), ("cancel_31", {"cancel": _CHECK_ID[1:]}, False), ("cancel_flag", {"cancel": True}, False))),
+    *((f"streamelements.result_{state}", "StreamElementsCheckResult", {"state": state}, state not in ("pending", "accepted", "other"))
+      for state in ("pending", "accepted", "refused", "timeout", "lost", "invalid_reply", "missing_channel",
+                    "first_after_start", "different_after_start", "cancelled", "other")),
+    *((f"streamelements.result_{name}", "StreamElementsCheckResult", value, valid) for name, value, valid in (
+        ("running", {"state": "pending", "check_id": _CHECK_ID}, True), ("running_31", {"state": "pending", "check_id": _CHECK_ID[1:]}, False),
+        ("channel", {"state": "accepted", "channel_id": "Ab_9-"}, True), ("channel_256", {"state": "accepted", "channel_id": "Z" * 256}, True),
+        ("channel_257", {"state": "accepted", "channel_id": "Z" * 257}, False), ("channel_empty", {"state": "accepted", "channel_id": ""}, False),
+        ("channel_space", {"state": "accepted", "channel_id": "a b"}, False), ("done_with_id", {"state": "timeout", "check_id": _CHECK_ID}, False),
+        ("accepted_with_id", {"state": "accepted", "channel_id": "a", "check_id": _CHECK_ID}, False),
+        ("running_channel", {"state": "pending", "check_id": _CHECK_ID, "channel_id": "a"}, False),
+        ("other_channel", {"state": "different_after_start", "channel_id": "a"}, False), ("no_state", {"channel_id": "a"}, False),
+        ("extra", {"state": "refused", "message": "a"}, False))),
     ("review.receipt", "ReviewReceipt", "18446744073709551615", True),
     ("review.receipt_zero", "ReviewReceipt", "0", False),
     ("review.receipt_over", "ReviewReceipt", "18446744073709551616", False),

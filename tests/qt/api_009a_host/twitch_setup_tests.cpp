@@ -6,7 +6,8 @@
 // the StreamElements token (#1652, http-api-streamelements-setup-v1). H55 to H62 are commands
 // whose write is refused or whose outcome is unknown (#1694, http-api-v1 §5). H63 to H75 are the
 // audit rows of the StreamElements token (#1688). H76 to H90 are the callback address that the
-// server makes itself, and the services that then take part in the event (#1844).
+// server makes itself, and the services that then take part in the event (#1844). H91 to H106 are
+// the check of a StreamElements token without saving it (#1817).
 #include "provider_status_tests.cpp"
 
 #include "program/deployment.hpp"
@@ -28,6 +29,71 @@ bool channel978 = true;
 // Set before a rig is made (#1844): the program is launched with a protected deployment record, and
 // its one rule gives the minute of the sample for a tip.
 bool launch978 = false, tips978 = false;
+// The check's own socket, clock and alarm (#1817), apart from the live lanes. One process has one
+// rig, so one is enough. `sent` keeps every command of every check.
+struct Checking {
+    std::vector<ws978::Command> sent;
+    std::function<void(ws978::Event)> sink;
+    std::function<void()> wake;
+    std::optional<std::int64_t> at; // of the armed wake
+    std::int64_t now = 0;
+    int alive = 0; // sockets that exist
+    struct Port final : ws978::Port {
+        Checking &to;
+        explicit Port(Checking &c) : to(c) { ++to.alive; }
+        ~Port() override { --to.alive; }
+        void execute(const ws978::Command &command) override { to.sent.push_back(command); }
+    };
+    template <class T> int count() const {
+        return int(std::ranges::count_if(
+            sent, [](const auto &c) { return std::holds_alternative<T>(c); }));
+    }
+    template <class T> const T *last() const {
+        return sent.empty() ? nullptr : std::get_if<T>(&sent.back());
+    }
+    std::uint64_t id = 0; // of the last Open that `opened` saw
+    void event(ws978::Event e) {
+        const auto to = sink;
+        to(std::move(e));
+    }
+    void text(std::string frame) { event(ws978::Text{id, std::move(frame)}); }
+    // The one attempt to connect, which then succeeds.
+    bool opened() {
+        const auto *open = last<ws978::Open>();
+        if (!open || open->url != "wss://astro.streamelements.com/")
+            return false;
+        id = open->id;
+        event(ws978::Opened{id});
+        return true;
+    }
+    std::string subscribed(const std::string &token) {
+        return opened() ? welcomed(token) : std::string();
+    }
+    // Gives the nonce of the exact subscription after the welcome. It names no channel.
+    std::string welcomed(const std::string &token) {
+        const auto sends = count<ws978::Send>();
+        text(R"({"type":"welcome"})");
+        const auto *send = last<ws978::Send>();
+        if (!send || send->id != id || count<ws978::Send>() != sends + 1)
+            return {};
+        const auto request =
+            QJsonDocument::fromJson(QByteArray::fromStdString(send->text)).object();
+        const auto nonce = request["nonce"].toString();
+        const QJsonObject data{{"topic", "channel.tips"},
+                               {"token", QString::fromStdString(token)},
+                               {"token_type", "jwt"}};
+        return request == QJsonObject{{"type", "subscribe"}, {"nonce", nonce}, {"data", data}}
+                   ? nonce.toStdString()
+                   : std::string();
+    }
+    void advance(std::int64_t to) {
+        now = to;
+        const auto call = wake;
+        call();
+    }
+} checking;
+// While true, the drain of the rig stops the consoles first, as main.cpp does.
+bool drain978 = false;
 pg::Launch parsed978(AssemblyRig &r, const QByteArray &authority = "timer.example") {
     return std::get<pg::Launch>(
         pg::split_launch(r.launchArgs() << "--deployment" << r.record(1, authority)));
@@ -65,18 +131,34 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
                     : Entry::unavailable;
     };
     d.streamelements.stored = [&made] { made->token_setup().stored(); };
+    d.check_io = {[](auto sink) {
+                      checking.sink = std::move(sink);
+                      return std::make_unique<Checking::Port>(checking);
+                  },
+                  [] { return checking.now; },
+                  [](auto at, auto wake) {
+                      checking.at = at;
+                      checking.wake = std::move(wake);
+                  },
+                  [&made] { return made && made->status().state == pg::IntakeState::admitted; }};
     r.program = std::make_unique<pg::Program>(static_cast<ReferenceClockSampler &>(r), r.entropy,
                                               static_cast<sd::LiveScheduler &>(r));
     const auto launch = launch978 ? std::optional(parsed978(r)) : std::nullopt;
     r.program->start(
         launch ? launch->arguments : r.launchArgs(), pg::production_profile.writer,
-        [&r, &launch, &d](const pg::Program::Bound &bound, auto proceed) {
+        [&r, &launch, &d, &made](const pg::Program::Bound &bound, auto proceed) {
             r.writer = &bound.writer;
             if (launch)
                 d.twitch_callback = static_cast<Consoles &>(r).callback_address =
                     pg::bind_deployment(bound, *launch)->twitch_callback;
             r.serving = std::make_unique<pg::Serving>(std::move(d));
-            r.serving->start(bound, [&r, proceed](Serve s, std::string reason) {
+            auto active = bound;
+            active.drain = [&made, drain = bound.drain](auto drained) {
+                if (!drain978)
+                    return drain(std::move(drained));
+                made->stop([drain, drained] { drain(drained); });
+            };
+            r.serving->start(active, [&r, proceed](Serve s, std::string reason) {
                 r.served.emplace(s, std::move(reason));
                 proceed(s == Serve::serving);
             });
@@ -90,7 +172,9 @@ namespace {
 namespace setup1573 = pg::twitch_setup;
 namespace se1652 = pg::streamelements_setup;
 constexpr auto se_state_path = "/api/v1/providers/streamelements/setup"sv,
-               se_enter_path = "/api/v1/providers/streamelements/token"sv;
+               se_enter_path = "/api/v1/providers/streamelements/token"sv,
+               check_path = "/api/v1/providers/streamelements/token/check"sv;
+const std::string sample_token = "sample-token";
 constexpr auto state_path = "/api/v1/providers/twitch/setup"sv,
                enter_path = "/api/v1/providers/twitch/application"sv,
                begin_path = "/api/v1/providers/twitch/link/start"sv,
@@ -510,6 +594,71 @@ struct SetupRig : Consoles {
     bool seStored(const std::string &value) {
         const auto before = seRevision();
         return !before.isEmpty() && seEnter(before, value) == accepted(next(before));
+    }
+    // --- #1817, the check of a token
+    std::string check; // the ID of the last check that began
+    std::string checkPost(const QJsonObject &fields, std::string_view who = {}) {
+        return ask(post_json(check_path, body_of(fields), bearer(who.empty() ? token : who)));
+    }
+    // The body of an exact 200, otherwise the status line.
+    static QString shown(const std::string &bytes) {
+        const auto at = bytes.find("\r\n\r\n");
+        const auto body = at == std::string::npos ? std::string() : bytes.substr(at + 4);
+        return QString::fromStdString(bytes == ok_reply(body) ? body
+                                                              : bytes.substr(0, bytes.find('\r')));
+    }
+    static QString only(const char *state) { return QString(R"({"state":"%1"})").arg(state); }
+    static QString accepts(const std::string &channel) {
+        return QString(R"({"channel_id":"%1","state":"accepted"})").arg(channel.c_str());
+    }
+    static QString running(const std::string &id) {
+        return QString(R"({"check_id":"%1","state":"pending"})").arg(id.c_str());
+    }
+    // Begins a check: "pending" with the exact reply and a new ID, otherwise what came instead.
+    QString begin(const std::string &value = sample_token, std::string_view who = {}) {
+        const auto got = shown(checkPost({{"token", QString::fromStdString(value)}}, who));
+        const auto id = QJsonDocument::fromJson(got.toUtf8())["check_id"].toString().toStdString();
+        static const QRegularExpression form("^[0-9a-f]{32}\\z");
+        if (!form.match(id.c_str()).hasMatch() || got != running(id) || id == check)
+            return got;
+        check = id;
+        return "pending";
+    }
+    std::string poll(const std::string &id, std::string_view who = {}) {
+        return checkPost({{"check_id", id.c_str()}}, who);
+    }
+    QString polled() { return shown(poll(check)); }
+    // A whole check that ends with this text frame. Its result, or what was wrong before it. The
+    // connection closes once and nothing is tried again.
+    QString judged(const std::function<std::string(const std::string &nonce)> &frame) {
+        if (const auto got = begin(); got != "pending")
+            return got;
+        const auto nonce = checking.subscribed(sample_token);
+        if (nonce.empty())
+            return "no exact subscription";
+        if (polled() != running(check))
+            return "not pending";
+        const auto commands = checking.sent.size();
+        checking.text(frame(nonce));
+        const auto result = polled();
+        const auto *close = checking.last<ws978::Close>();
+        return close && close->id == checking.id && checking.sent.size() == commands + 1
+                   ? result
+                   : "not closed once: " + result;
+    }
+    static std::string answer(const std::string &nonce, const std::string &rest) {
+        return R"({"type":"response","nonce":")" + nonce + R"(",)" + rest + '}';
+    }
+    static std::string named(const std::string &channel) {
+        return R"("data":{"topic":"channel.tips","room":")" + channel + R"("})";
+    }
+    QString answered(const std::string &rest) {
+        return judged([&](const auto &nonce) { return answer(nonce, rest); });
+    }
+    // Whether the whole value occurs in the database files.
+    bool written(const std::string &value) {
+        return read978(db).contains(bytes_of(value)) ||
+               read978(db + "-wal").contains(bytes_of(value));
     }
     // Whether the stored record opens to `value`. No failure prints either text.
     bool opens(const std::string &value) {
@@ -1975,6 +2124,7 @@ class TwitchSetup final : public QObject {
             send(complete_path, body_of({{"expected_revision", revision},
                                          {"address", QString::fromStdString(callback + "?a")}})),
             r.seText(r.seRevision(), r.seA),
+            send(check_path, body_of({{"token", QString::fromStdString(sample_token)}})),
             get(timer_path),
             send(start_path, start_body),
             send(pause_path, pause_body),
@@ -2003,7 +2153,7 @@ class TwitchSetup final : public QObject {
         }
         QVERIFY(queue.drain());
         QCOMPARE(endings, expected);
-        QCOMPARE(endings.size(), 26);
+        QCOMPARE(endings.size(), 27);
         QVERIFY(store() == before);
         QVERIFY(r.wire(get(state_path)).bytes.starts_with("HTTP/1.1 200 "));
     }
@@ -2437,6 +2587,10 @@ class TwitchSetup final : public QObject {
             QCOMPARE(services(r), "not_available twitch true false setup_required "
                                   "streamelements false null unknown");
             QVERIFY(socket());
+            // No check, prompt or socket without any StreamElements input (#1817, H106).
+            QCOMPARE(lines("StreamElements setup unavailable (missing channel_id)"), 1);
+            QCOMPARE(r.diagnostics.count("StreamElements"), 1);
+            QVERIFY(!QFileInfo::exists(QDir(r.run).filePath("streamelements.sock")));
         }
         QCOMPARE(lines(missing), 0);
         QVERIFY(!r.count("subathon_provider_credentials") &&
@@ -2681,6 +2835,421 @@ class TwitchSetup final : public QObject {
                               "streamelements true true unknown");
         QCOMPARE(r.fresh(), "https://example.test/privatecb");
         QVERIFY(r.seClean());
+    }
+
+    // --- #1817, a token is checked and nothing is saved
+    // ------------------------------------------------------------------
+    // Without an Account ID in the server file, as soon as the provider setup is ready.
+    void H91() {
+        channel978 = false;
+        MadeRig r;
+        r.beginListen();
+        QTRY_VERIFY(r.report && r.report->state == pg::IntakeState::admitted);
+        QCOMPARE(r.begin(), "pending");
+        QCOMPARE(r.polled(), SetupRig::running(r.check));
+        const auto nonce = checking.subscribed(sample_token);
+        QVERIFY(!nonce.empty());
+        checking.text(SetupRig::answer(nonce, SetupRig::named("Ab_9-")));
+        QCOMPARE(r.polled(), SetupRig::accepts("Ab_9-"));
+        QCOMPARE(r.seState(),
+                 (QJsonObject{{"configured", false}, {"revision", "1"}, {"token", "unknown"}}));
+        QVERIFY(r.seEnter("1", sample_token) == unavailable);
+        QVERIFY(r.stored().isEmpty());
+    }
+    // Before the Start any channel may answer, and the one of the server file stays.
+    void H92() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto before = r.seState();
+        QCOMPARE(r.answered(SetupRig::named("room-2")), SetupRig::accepts("room-2"));
+        QCOMPARE(r.answered(SetupRig::named("room-1")), SetupRig::accepts("room-1"));
+        QCOMPARE(r.seState(), before);
+        QCOMPARE(r.program->configuration()->streamelements_channel_id.value_or(""), "room-1");
+        QVERIFY(r.stored().isEmpty());
+    }
+    void H93() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto valid = "," + SetupRig::named("room-1");
+        const std::string refused = R"("error":"err_unauthorized")";
+        QCOMPARE(r.answered(refused), SetupRig::only("refused"));
+        QCOMPARE(r.answered(refused + valid), SetupRig::only("refused"));
+        for (const std::string error :
+             {R"("err_internal_error")", R"("err_deadline_exceeded")", R"("rate_limit_exceeded")",
+              R"("err_bad_request")", R"("invalid_message_type")", R"("apricot")", "null"})
+            QVERIFY2(r.answered("\"error\":" + error + valid) == SetupRig::only("invalid_reply"),
+                     error.c_str());
+        for (const auto *text : {"err_", "rate_limit", "message_type", "apricot", "room-1"})
+            QVERIFY2(!r.disclosed(text), text);
+    }
+    void H94() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto data = [](const std::string &members) { return R"("data":{)" + members + '}'; };
+        const std::string topic = R"("topic":"channel.tips")", room = R"("room":"room-1")",
+                          good = data(topic + ',' + room), nonce = R"("nonce":"$")",
+                          type = R"("type":"response")";
+        const std::vector<std::tuple<const char *, std::string, const char *>> frames{
+            {"no JSON", "{" + type, "invalid_reply"},
+            {"duplicate", "{" + type + "," + type + "," + nonce + "," + good + "}",
+             "invalid_reply"},
+            {"over 256 KiB",
+             "{" + type + "," + nonce + "," + good + ",\"pad\":\"" + std::string(262144, 'a') +
+                 "\"}",
+             "invalid_reply"},
+            {"no type", "{" + nonce + "," + good + "}", "invalid_reply"},
+            {"type number", R"({"type":1,)" + nonce + "," + good + "}", "invalid_reply"},
+            {"no nonce", "{" + type + "," + good + "}", "invalid_reply"},
+            {"empty nonce", "{" + type + R"(,"nonce":"",)" + good + "}", "invalid_reply"},
+            {"nonce number", "{" + type + R"(,"nonce":1,)" + good + "}", "invalid_reply"},
+            {"no data", "{" + type + "," + nonce + "}", "invalid_reply"},
+            {"data text", "{" + type + "," + nonce + R"(,"data":"room-1"})", "invalid_reply"},
+            {"no topic", "{" + type + "," + nonce + "," + data(room) + "}", "invalid_reply"},
+            {"other topic",
+             "{" + type + "," + nonce + "," + data(R"("topic":"channel.tip",)" + room) + "}",
+             "invalid_reply"},
+            {"room number", "{" + type + "," + nonce + "," + data(topic + R"(,"room":1)") + "}",
+             "invalid_reply"},
+            {"no room", "{" + type + "," + nonce + "," + data(topic) + "}", "missing_channel"},
+            {"empty room", "{" + type + "," + nonce + "," + data(topic + R"(,"room":"")") + "}",
+             "missing_channel"}};
+        for (const auto &[name, frame, state] : frames) {
+            const auto got = r.judged([&](const std::string &sent) {
+                auto text = frame;
+                if (const auto at = text.find('$'); at != std::string::npos)
+                    text.replace(at, 1, sent);
+                return text;
+            });
+            QVERIFY2(got == SetupRig::only(state), name);
+        }
+        // Control: the same parts together.
+        QCOMPARE(r.answered(good), SetupRig::accepts("room-1"));
+    }
+    void H95() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const std::string longest(256, 'Z');
+        for (const auto &id : {std::string("a"), longest})
+            QCOMPARE(r.answered(SetupRig::named(id)), SetupRig::accepts(id));
+        for (const auto &id :
+             {longest + 'Z', std::string("a b"), std::string("a/b"), std::string("a\\u0001"),
+              std::string("\u00e9"), sample_token, "x" + sample_token + "x"})
+            QVERIFY2(r.answered(SetupRig::named(id)) == SetupRig::only("invalid_reply"),
+                     id.c_str());
+        QVERIFY(!r.disclosed(sample_token) && !r.disclosed(longest + 'Z'));
+    }
+    // Each phase has 10000 ms. At that moment the deadline wins over the alarm, over the event that
+    // was awaited and over a read.
+    void H96() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        for (int phase = 0; phase < 3; ++phase)
+            for (int last = 0; last < 3; ++last) {
+                const auto from = checking.now += 100000;
+                QCOMPARE(r.begin(), "pending");
+                QVERIFY(phase == 0 || checking.opened());
+                const auto nonce = phase == 2 ? checking.welcomed(sample_token) : std::string();
+                QVERIFY(phase != 2 || !nonce.empty());
+                const auto commands = checking.sent.size();
+                const auto id =
+                    std::get<ws978::Open>(checking.sent[commands - (phase == 2 ? 2 : 1)]).id;
+                const auto wake = checking.wake;
+                const auto sink = checking.sink;
+                const auto awaited = [&] {
+                    if (phase == 0)
+                        sink(ws978::Opened{id});
+                    else
+                        sink(ws978::Text{
+                            id, phase == 1 ? R"({"type":"welcome"})"
+                                           : SetupRig::answer(nonce, SetupRig::named("room-1"))});
+                };
+                QVERIFY(checking.at == from + 10000);
+                checking.advance(from + 9999);
+                QCOMPARE(r.polled(), SetupRig::running(r.check));
+                checking.now = from + 10000;
+                if (last == 0)
+                    wake();
+                else if (last == 1)
+                    awaited();
+                QCOMPARE(r.polled(), SetupRig::only("timeout"));
+                awaited();
+                wake();
+                QCOMPARE(r.polled(), SetupRig::only("timeout"));
+                QCOMPARE(checking.sent.size(), commands + 1);
+                QVERIFY(checking.last<ws978::Close>());
+            }
+    }
+    void H97() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        QCOMPARE(r.begin(), "pending");
+        checking.event(ws978::Failed{checking.last<ws978::Open>()->id, {}});
+        QCOMPARE(r.polled(), SetupRig::only("lost"));
+        QCOMPARE(r.begin(), "pending");
+        QVERIFY(!checking.subscribed(sample_token).empty());
+        checking.event(ws978::Closed{checking.id, {}});
+        QCOMPARE(r.polled(), SetupRig::only("lost"));
+        QCOMPARE(checking.count<ws978::Close>(), 0);
+        QCOMPARE(r.answered(SetupRig::named("room-1")), SetupRig::accepts("room-1"));
+        checking.event(ws978::Closed{checking.id, {}});
+        QCOMPARE(r.polled(), SetupRig::accepts("room-1"));
+        QCOMPARE(checking.count<ws978::Close>(), 1);
+        QCOMPARE(checking.count<ws978::Open>(), 3);
+    }
+    // Everything else on the connection is ignored, and a tip counts nowhere.
+    void H98() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        QCOMPARE(r.answered(SetupRig::named("room-1")), SetupRig::accepts("room-1"));
+        const auto old = checking.sink;
+        const auto former = checking.id;
+        const auto before = r.snapshot();
+        const auto status = r.statusOf(1);
+        const auto tip = [&] {
+            checking.text(R"({"type":"message","topic":"channel.tips","room":"room-1","id":"e",)"
+                          R"("data":{"channel":"room-1","_id":"one","transactionId":"paid-one",)"
+                          R"("createdAt":"2026-01-02T03:04:05.123Z","status":"success","donation":)"
+                          R"({"amount":4.20,"currency":"EUR","user":{"username":"Viewer"}}}})");
+        };
+        QCOMPARE(r.begin(), "pending");
+        QVERIFY(checking.opened() && checking.id != former);
+        checking.text(SetupRig::answer("1", SetupRig::named("room-9")));
+        const auto nonce = checking.welcomed(sample_token);
+        QVERIFY(!nonce.empty());
+        const auto commands = checking.sent.size();
+        const auto wrong = SetupRig::answer(nonce, SetupRig::named("room-9"));
+        tip();
+        checking.text(R"({"type":"reconnect","data":{"reconnect_token":"again"}})");
+        checking.event(ws978::Binary{checking.id});
+        checking.event(ws978::Pong{checking.id});
+        checking.text(R"({"type":"welcome"})");
+        checking.event(ws978::Text{former, wrong});
+        old(ws978::Text{checking.id, wrong});
+        checking.text(SetupRig::answer(nonce + '0', SetupRig::named("room-9")));
+        QCOMPARE(r.polled(), SetupRig::running(r.check));
+        QCOMPARE(checking.sent.size(), commands);
+        checking.text(SetupRig::answer(nonce, SetupRig::named("room-1")));
+        tip();
+        QCOMPARE(r.polled(), SetupRig::accepts("room-1"));
+        QCOMPARE(checking.sent.size(), commands + 1);
+        QVERIFY(r.through_writer("SELECT 1").has_value());
+        QVERIFY(r.snapshot() == before);
+        QCOMPARE(r.statusOf(1), status);
+        QVERIFY(!r.count("subathon_receipts") && !r.count("subathon_contributions"));
+    }
+    // One check at a time, for the session that began it.
+    void H99() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const std::string second(64, 'e');
+        r.session(second, r.owner_account(), utc_now());
+        QCOMPARE(r.begin(), "pending");
+        const auto old = r.check;
+        const auto sink = checking.sink;
+        const auto wake = checking.wake;
+        const auto id = checking.last<ws978::Open>()->id;
+        QVERIFY(r.checkPost({{"token", "another-token"}}) == conflict);
+        QVERIFY(r.poll(old, second) == conflict);
+        QVERIFY(r.checkPost({{"cancel", old.c_str()}}, second) == conflict);
+        QCOMPARE(r.polled(), SetupRig::running(old));
+        QCOMPARE(checking.sent.size(), 1U);
+        QCOMPARE(SetupRig::shown(r.checkPost({{"cancel", old.c_str()}})),
+                 SetupRig::only("cancelled"));
+        QCOMPARE(checking.count<ws978::Close>(), 1);
+        QCOMPARE(r.begin(), "pending");
+        QCOMPARE(checking.alive, 1);
+        const auto commands = checking.sent.size();
+        sink(ws978::Opened{id});
+        sink(ws978::Text{id, R"({"type":"welcome"})"});
+        wake();
+        QCOMPARE(checking.sent.size(), commands);
+        QCOMPARE(r.polled(), SetupRig::running(r.check));
+        QVERIFY(r.poll(old) == conflict);
+        QCOMPARE(checking.alive, 1);
+    }
+    void H100() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const std::string other(64, 'b'), old(64, 'c'), unknown(64, 'd');
+        r.sql_unit("INSERT INTO main.subathon_accounts VALUES(X'49',X'42',1,X'43',X'4b')");
+        r.session(other, "B", utc_now());
+        r.session(old, r.owner_account(), utc_now() - 300001);
+        const auto refused = [&](const QJsonObject &fields) {
+            return r.checkPost(fields, unknown) == unauthorized &&
+                   r.checkPost(fields, other) == forbidden &&
+                   r.checkPost(fields, old) == sign_in_again;
+        };
+        const QJsonObject valid{{"token", sample_token.c_str()}};
+        QVERIFY(refused(valid));
+        QVERIFY(checking.sent.empty());
+        QCOMPARE(r.begin(), "pending");
+        QVERIFY(refused(valid) && refused({{"check_id", r.check.c_str()}}) &&
+                refused({{"cancel", r.check.c_str()}}));
+        QCOMPARE(r.polled(), SetupRig::running(r.check));
+        QCOMPARE(checking.sent.size(), 1U);
+        QCOMPARE(SetupRig::shown(r.checkPost({{"cancel", r.check.c_str()}})),
+                 SetupRig::only("cancelled"));
+        Filler queue(*r.program);
+        QVERIFY(queue.fill() > 0);
+        QCOMPARE(r.ending(SetupRig::post_json(check_path, body_of(valid), r.auth()), &r.replies),
+                 refused_at_once);
+        QVERIFY(queue.drain());
+        QCOMPARE(checking.count<ws978::Open>(), 1);
+        QVERIFY(!r.disclosed(sample_token));
+    }
+    void H101() {
+        SetupRig r;
+        const QString value = sample_token.c_str(), handle(32, '0');
+        QVERIFY(r.checkPost({{"token", value}}) == unavailable);
+        QVERIFY(checking.sent.empty());
+        QVERIFY(r.listen());
+        for (const QJsonObject &fields : {QJsonObject{{"token", ""}},
+                                          {{"token", "sample token"}},
+                                          {{"token", value}, {"expected_revision", "1"}},
+                                          {{"token", value}, {"check_id", handle}},
+                                          {{"check_id", handle.left(31) + 'A'}}})
+            QVERIFY2(r.checkPost(fields) == invalid, body_of(fields).c_str());
+        const auto over = r.checkPost({{"token", QString(2049, 'j')}});
+        QVERIFY(over.starts_with("HTTP/1.1 413 ") &&
+                over.ends_with(R"({"code":"resource_limit","correlation_id":null})"));
+        QVERIFY(checking.sent.empty());
+        QCOMPARE(r.begin(std::string(2048, 'j')), "pending");
+        QVERIFY(r.checkPost({{"token", QString(4096, 'j')}}) == header_limit);
+        QCOMPARE(checking.sent.size(), 1U);
+    }
+    // The server stops while the connection opens. Its drain ends the consoles first.
+    void H102() {
+        channel978 = false;
+        MadeRig r;
+        const auto plain = qScopeGuard([] { drain978 = false; });
+        drain978 = true;
+        r.beginListen();
+        QTRY_VERIFY(r.report && r.report->state == pg::IntakeState::admitted);
+        QCOMPARE(r.begin(), "pending");
+        const auto sink = checking.sink;
+        const auto wake = checking.wake;
+        const auto id = checking.last<ws978::Open>()->id;
+        int drains = 0, alive = -1;
+        r.stopped = true;
+        r.serving->stop([&] {
+            ++drains;
+            alive = checking.alive;
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(drains, 1, 30000);
+        QCOMPARE(alive, 0);
+        checking.now = 10000;
+        wake();
+        sink(ws978::Opened{id});
+        sink(ws978::Text{id, R"({"type":"welcome"})"});
+        QCoreApplication::processEvents();
+        QCOMPARE(checking.sent.size(), 2U);
+        QCOMPARE(checking.count<ws978::Close>(), 1);
+        QCOMPARE(drains, 1);
+    }
+    // Nobody asks again. The deadlines end the check and forget it, and so does a sign-out.
+    void H103() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const std::string second(64, 'e');
+        r.session(second, r.owner_account(), utc_now());
+        QCOMPARE(r.begin(), "pending"); // the client loses this answer
+        checking.advance(10000);
+        QCOMPARE(checking.count<ws978::Close>(), 1);
+        QVERIFY(checking.at == 60000);
+        checking.advance(60000);
+        QCOMPARE(checking.alive, 0);
+        QVERIFY(!checking.at);
+        QVERIFY(r.poll(r.check) == conflict);
+
+        QCOMPARE(r.begin(), "pending");
+        QVERIFY(r.logout(bearer(second)) == ok_reply("{}")); // another session
+        QCOMPARE(r.polled(), SetupRig::running(r.check));
+        const auto sink = checking.sink;
+        const auto id = checking.last<ws978::Open>()->id;
+        QVERIFY(r.logout(r.auth()) == ok_reply("{}"));
+        QCOMPARE(checking.count<ws978::Close>(), 2);
+        QCOMPARE(checking.alive, 0);
+        QVERIFY(r.poll(r.check) == unauthorized);
+        sink(ws978::Opened{id});
+        sink(ws978::Text{id, R"({"type":"welcome"})"});
+        QCOMPARE(checking.count<ws978::Send>(), 0);
+    }
+    // After the Start the check of a replacement never touches the connection that is in use.
+    void H104() {
+        SetupRig r(false);
+        QVERIFY(r.listen());
+        QVERIFY(r.seStored(r.seA) && r.startTimer());
+        QTRY_VERIFY(r.statusOf(1)["health"] == "connected");
+        const auto status = r.statusOf(1);
+        const QPointer<QObject> live = r.se.port.load();
+        const int sends = r.sends, closes = r.closes;
+        QCOMPARE(r.answered(SetupRig::named("room-1")), SetupRig::accepts("room-1"));
+        QCOMPARE(r.answered(SetupRig::named("room-2")), SetupRig::only("different_after_start"));
+        QVERIFY(!r.disclosed("room-2"));
+        QVERIFY(live && live == r.se.port.load());
+        QVERIFY(r.sends == sends && r.closes == closes);
+        QCOMPARE(r.statusOf(1), status);
+        QVERIFY(r.opens(r.seA));
+        // A record that cannot be read does not say which token would be replaced.
+        r.damage();
+        QVERIFY(r.seEnter(r.seRevision(), r.seB) == conflict);
+        QVERIFY(r.checkPost({{"token", sample_token.c_str()}}) == unavailable);
+        QCOMPARE(checking.count<ws978::Open>(), 2);
+    }
+    // Whether the event has started is read once, when a check begins.
+    void H105() {
+        SetupRig r;
+        QVERIFY(r.listen());
+        const auto before = r.seState();
+        QCOMPARE(before["token"].toString(), "none");
+        QCOMPARE(r.begin(), "pending");
+        const auto nonce = checking.subscribed(sample_token);
+        QVERIFY(!nonce.empty() && r.startTimer());
+        QVERIFY(r.through_writer("SELECT 1").has_value());
+        const auto kept = r.snapshot();
+        checking.text(SetupRig::answer(nonce, SetupRig::named("room-2")));
+        QCOMPARE(r.polled(), SetupRig::accepts("room-2"));
+        QVERIFY(r.snapshot() == kept && r.stored().isEmpty());
+        QCOMPARE(r.count("subathon_intake_sources"), 0);
+        QCOMPARE(r.seState(), before);
+        const auto commands = checking.sent.size();
+        QCOMPARE(SetupRig::shown(r.checkPost({{"token", sample_token.c_str()}})),
+                 SetupRig::only("first_after_start"));
+        QCOMPARE(checking.sent.size(), commands);
+    }
+    // A check writes no row, no byte and no line. Only the save does.
+    void H106() {
+        SetupRig r;
+        QVERIFY(r.listen() && r.configured(r.first)); // this pair writes an audit row
+        const auto state = r.seState();
+        const auto kept = [&] {
+            return std::tuple(r.snapshot(), read978(r.file), r.stored(), r.history(), seRows(r),
+                              r.audited());
+        };
+        const auto before = kept();
+        const auto lines = messages().size();
+        QCOMPARE(r.answered(SetupRig::named("room-3")), SetupRig::accepts("room-3"));
+        QCOMPARE(r.answered(R"("error":"err_unauthorized")"), SetupRig::only("refused"));
+        QCOMPARE(r.begin(), "pending");
+        checking.advance(10000);
+        QCOMPARE(r.polled(), SetupRig::only("timeout"));
+        QVERIFY(kept() == before);
+        QCOMPARE(messages().size(), lines);
+        QCOMPARE(r.seState(), state);
+        // Positive controls: each place is searched and can show a value.
+        qInfo("control-%s", "log-line");
+        QVERIFY(r.disclosed("room-3") && r.disclosed("control-log-line") && r.written("streamer"));
+        QVERIFY(!r.disclosed(sample_token) && !r.written(sample_token));
+        QVERIFY(!r.written("room-3"));
+
+        const auto revision = r.seRevision();
+        const auto records = r.stored().size();
+        QVERIFY(r.seEnter(revision, sample_token) == SetupRig::accepted(SetupRig::next(revision)));
+        QCOMPARE(r.stored().size(), records + 1);
+        QCOMPARE(seRows(r).size(), 1);
+        QCOMPARE(r.seRevision(), SetupRig::next(revision));
+        QVERIFY(r.opens(sample_token));
+        QVERIFY(!r.disclosed(sample_token) && !r.written(sample_token));
     }
 
   private:

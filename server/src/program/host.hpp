@@ -38,6 +38,7 @@
 #include "provider_status.hpp"
 #include "review_routes.hpp"
 #include "session_policy.hpp"
+#include "streamelements_check.hpp"
 #include "streamelements_setup.hpp"
 #include "twitch_setup.hpp"
 
@@ -72,6 +73,7 @@ struct Deployment {
     provider::Reader providers{};
     twitch_setup::Ports twitch{};
     streamelements_setup::Ports streamelements{};
+    streamelements_check::IO check_io{};
     review::Port review{};
     // The Twitch callback address in use, bound with the deployment (#1844).
     std::optional<std::string> twitch_callback{};

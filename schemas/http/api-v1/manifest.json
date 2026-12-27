@@ -38,6 +38,16 @@
       "schema_pointer": "/components/schemas/StreamElementsSetup"
     },
     {
+      "path": "examples/streamelements-check-request.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/StreamElementsCheckRequest"
+    },
+    {
+      "path": "examples/streamelements-check-result.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/StreamElementsCheckResult"
+    },
+    {
       "path": "examples/review-list-request.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/ReviewListRequest"
