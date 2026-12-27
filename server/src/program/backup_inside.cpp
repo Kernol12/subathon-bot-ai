@@ -3,6 +3,7 @@
 
 #include "credential_repository_internal.hpp"
 #include "live_clock_store.hpp"
+#include "restore.hpp"
 #include "setup_sections.hpp"
 #include "sqlite_snapshot.hpp"
 #include "writer_profile.hpp"
@@ -65,7 +66,7 @@ std::optional<CredentialError> refused(std::span<const unsigned char> key, const
 } // namespace
 
 BackupInsideResult check_inside(const BackupInside &backup) {
-    bool no_crypto = false;
+    bool no_crypto = false, waits = false;
     const auto reason = detail::snapshot::check(
         backup.image, backup.bytes, production_profile.writer, backup.opened,
         [&](const SqliteWorkSession &session, const QByteArray &installation,
@@ -81,6 +82,10 @@ BackupInsideResult check_inside(const BackupInside &backup) {
             if (state.has_value() != (bound != nullptr) ||
                 backup.configuration.isEmpty() != !!bound)
                 return false;
+            const auto newest = newest_restore(session);
+            if (newest && newest->contradicts_itself())
+                return false;
+            waits = newest && !newest->decided;
             return bound ? started(session, id, *state, *bound)
                          : ready_to_start(session, id, backup.configuration);
         },
@@ -90,6 +95,6 @@ BackupInsideResult check_inside(const BackupInside &backup) {
                 throw std::runtime_error("A saved credential does not open");
             }
         });
-    return {reason, no_crypto};
+    return {reason, no_crypto, reason == MigrationReason::none && waits};
 }
 } // namespace subathon::server::program

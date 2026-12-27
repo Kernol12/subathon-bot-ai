@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The console command make-backup (#1831) and its daily run by the server (#1873). Most rows run
-// the built program on a real v35 store. The rows for the decision of --every call it on records
+// the built program on a real v36 store. The rows for the decision of --every call it on records
 // laid out by hand, and those for the schedule start a helper as the child process. #1887 also
 // starts the server. The backups are opened with #1593 and synthetic pairs. Offsets, sizes and
 // hashes are derived here from the contracts in backup_make.hpp and backup_envelope.hpp. No row
@@ -34,6 +34,9 @@ namespace backup = subathon::server::detail::backup;
 namespace fx = subathon::server::rate_credentials;
 namespace keys = credential_test_support;
 using credential_detail::blob, credential_detail::byte_view;
+
+// From restore_tests.cpp.
+void restored_in_place(const QString &db);
 
 namespace {
 constexpr auto credentials_sql =
@@ -881,6 +884,48 @@ class BackupMakeTests final : public QObject {
                     _exit(126);
             });
             s.refused(limited, "Could not save the backup. Check the free space.\n");
+        });
+    }
+    // #1875: only a sound and complete backup of a copy that still waits adds the line.
+    void R_waiting_restored_copy() {
+        ready([](Site &s) {
+            restored_in_place(s.r.db);
+            const auto recovery = s.r.dir.filePath("backup-recovery.key"),
+                       settings = s.r.dir.filePath("settings"), broken = s.r.dir.filePath("broken");
+            keys::KeyFixture::write(QFile::encodeName(recovery),
+                                    "SBKR\1" + s.pair.open + s.pair.secret);
+            const auto check = [&](const QString &path, int code, const QByteArray &out,
+                                   const QByteArray &err = {}) {
+                ended(run({"check-backup", path, "--recovery-key", recovery}), code, out, err);
+            };
+            const QByteArray opens = "Your recovery key opens this backup file. ",
+                             again = opens + "This backup can be read again.\n";
+            const auto waiting = saved(s, s.make());
+            check(waiting.path, 0, again + "Restored copy requires Recovery review.\n");
+            auto archive = waiting.archive;
+            archive.back() = char(archive.back() ^ 1);
+            Rig::write(broken, archive);
+            check(broken, 1, {}, "The backup is damaged or the key is wrong.\n");
+            require(QFile::rename(s.r.file, settings), "The configuration file is gone");
+            check(saved(s, s.make(), 2, no_file).path, 2,
+                  opens + "The database inside was not checked.\nThis backup is incomplete.\n" +
+                      no_file);
+            require(QFile::rename(settings, s.r.file), "The configuration file is back");
+            const auto changed = [&](const QString &update) {
+                sql::corrupt(s.r.db, {update});
+                next_second();
+                return saved(s, s.make()).path;
+            };
+            check(changed("UPDATE subathon_restores SET decision_ref=X'44',actor_ref=X'41',"
+                          "decided_utc_ms=5"),
+                  0, again);
+            check(changed("INSERT INTO subathon_rule_chain_clearances SELECT marker_ref,X'44' FROM "
+                          "subathon_restore_markers"),
+                  0, again);
+            // Cleared without a decision contradicts itself.
+            check(changed("UPDATE subathon_restores SET decision_ref=NULL,actor_ref=NULL,"
+                          "decided_utc_ms=NULL"),
+                  1, {}, "The database or its saved settings could not be verified.\n");
         });
     }
     void S_unfinished_file_of_an_earlier_run() {

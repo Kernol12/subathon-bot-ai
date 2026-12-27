@@ -134,6 +134,16 @@
       "sha256_hex": "9a2649f51477c164dae0c4feb879608e10a21e8edeb38b9ab97dd9e23edb8ffd",
       "prefix_hex": "a37f23e276fed724da3037e95459b74aa5676982e8f58de11642a402c2d4fa12"
     },
+    "restore_review": {
+      "version": 36,
+      "id": "restore-review-v1",
+      "sql": [
+        "CREATE TABLE subathon_restores(\n ordinal INTEGER PRIMARY KEY CHECK(typeof(ordinal)='integer' AND ordinal>0),\n restore_ref BLOB NOT NULL CHECK(typeof(restore_ref)='blob' AND length(restore_ref)=32),\n restored_utc_ms INTEGER NOT NULL CHECK(typeof(restored_utc_ms)='integer'),\n highest_receipt BLOB CHECK(highest_receipt IS NULL OR (typeof(highest_receipt)='blob' AND length(highest_receipt)=8 AND highest_receipt<>zeroblob(8))),\n highest_group INTEGER NOT NULL CHECK(typeof(highest_group)='integer' AND highest_group>=0),\n decision_ref BLOB CHECK(decision_ref IS NULL OR (typeof(decision_ref)='blob' AND length(decision_ref) BETWEEN 1 AND 4096)),\n actor_ref BLOB CHECK(actor_ref IS NULL OR (typeof(actor_ref)='blob' AND length(actor_ref) BETWEEN 1 AND 256)),\n decided_utc_ms INTEGER CHECK(decided_utc_ms IS NULL OR typeof(decided_utc_ms)='integer'),\n UNIQUE(restore_ref),\n CHECK((decision_ref IS NULL)=(actor_ref IS NULL) AND (decision_ref IS NULL)=(decided_utc_ms IS NULL)),\n FOREIGN KEY(restore_ref) REFERENCES subathon_restore_markers(marker_ref))"
+      ],
+      "objects": 394,
+      "sha256_hex": "4ad6add516325518ea47012a59927e4cdcfefda342d4ab7655cb8ce1fe29be7b",
+      "prefix_hex": "9de4002c2e9f61880ce5f010c1cd21fd24b20a7324e0088ed9c03d153f875698"
+    },
     "m1": {
       "version": 1,
       "id": "m1",

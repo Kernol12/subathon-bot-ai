@@ -21,7 +21,7 @@ Once a subathon has started, the server binds the exact file it was started with
 
 A timer that the owner saves through the server before the first Start is stored in the database and replaces the whole `timer` value of the file, at once and without a restart. From then on the server ignores other valid values inside that `timer` value, before and after the first Start. Rules that the owner saves before the first Start replace the whole `rules` value in the same way, milestones the whole `milestones` value, and a confirmed StreamElements channel the whole `providers.streamelements` value with the settlement policy then in force. With saved milestones or a saved channel the server treats a file of revision 1 or 2 as revision 3; the file itself stays as it is. An invalid file is still refused, and every byte outside a replaced value still counts as above.
 
-Two refusals can follow at startup. `configuration.invalid`: the file is invalid, or a saved section does not fit it. The brackets after it name the kind of fault and the key, for example `configuration.invalid (invalid_value at timer.initial_main_ms)`. `no key` means the whole file. For an unknown key only the object that holds it is named, because the name itself could be a secret. `saved timer:` means that the file does not fit the timer in the database, because it names another `timer_ref` or both together are too large. `saved rules:` means that it does not fit the rules there, because a rule names another timer or track than the file or both together are too large. `saved milestones:` means that it does not fit the milestones there, because the file names another `track_ref` or both together are too large. `saved streamelements:` means that the file with the saved channel is too large. `saved sections:` means that the file with more than one of them is too large. No value of the file appears. Repair the file, but see below for more than 64 milestones. `store.refused`: a saved section is damaged or unknown, or the database belongs to another version. The server changes nothing. A line directly before it can name the lock file or the path of the database as the reason instead.
+Two refusals can follow at startup. `configuration.invalid`: the file is invalid, or a saved section does not fit it. The brackets after it name the kind of fault and the key, for example `configuration.invalid (invalid_value at timer.initial_main_ms)`. `no key` means the whole file. For an unknown key only the object that holds it is named, because the name itself could be a secret. `saved timer:` means that the file does not fit the timer in the database, because it names another `timer_ref` or both together are too large. `saved rules:` means that it does not fit the rules there, because a rule names another timer or track than the file or both together are too large. `saved milestones:` means that it does not fit the milestones there, because the file names another `track_ref` or both together are too large. `saved streamelements:` means that the file with the saved channel is too large. `saved sections:` means that the file with more than one of them is too large. No value of the file appears. Repair the file, but see below for more than 64 milestones. `store.refused`: a saved section is damaged or unknown, or the database belongs to another version. The server changes no saved data. It may create the lock file, and SQLite may change the journal mode of the database file and create `-wal` and `-shm` files beside it. A line directly before it can name the lock file or the path of the database as the reason instead.
 
 A new event can start with at most 64 milestones. With more, up to 4,096, the start is refused with `configuration.invalid (resource_limit at milestones.targets, at most 64 milestones)`. This check follows the opening of the database, so a new database is already initialized. Saved milestones count in place of those of the file. If you have never started this event, reduce the list to 64 or fewer valid targets and restart with the same database and installation ID. If you already started it with this file, do not shorten it. Keep the original file and restore the event's database with its saved settings. Shortening the list would change the file that the event is bound to. An event that an older server started with more than 64 milestones goes on with its unchanged file, but its milestone progress stays unavailable, newly reached milestones are not recorded, and the server may be unable to credit held contributions.
 
@@ -162,7 +162,7 @@ also holds the configuration file. After Start the database itself holds the con
 about twice the size of the database free. A plain copy of the database is not encrypted and lacks
 the other parts.
 
-- **No command restores a backup yet** (#326).
+- **No command restores a backup yet** (#326). The server already recognises a [restored copy](#restored-copies).
 - **Copy every backup to another computer.** Nothing deletes a backup that this command makes.
 - **Exit status 2 and `-incomplete` in the name** mean that a part is missing. The command prints
   which one. Saved credentials may not open: the named credential key does not fit, or you named
@@ -206,6 +206,24 @@ these records.
 - **Another disk for the backups** can only be mounted at the folder `backups` itself. Let the empty
   folder below the mount belong to root, so that the command refuses when the disk is missing. This
   was not tried on a real mount.
+
+### Restored copies
+
+A database that was restored from a backup is not served. It waits for the owner's review, and no
+command can do that review yet (#1877). Keep the installation that you have now.
+
+The names `restore-unfinished-…` and `restored-` with 64 characters from `0-9a-f` are reserved for
+the folder of a restored database. Do not use them for your own folders and do not rename or move a
+restored folder. The server prints one of these lines and then `store.refused`:
+
+- **`Restored copy unfinished.`** The restore was not completed. Use the folder for nothing else.
+- **`Restored copy in wrong folder.`** The restored database of this folder is missing or damaged,
+  belongs to another version or installation, or was moved. Check that the right disk is mounted.
+  The server never creates a database in such a folder.
+- **`Restored copy requires Recovery review.`** The restored database is complete and waits.
+
+A server program from before these lines does not know the names. It refuses a complete restored
+database only because of its newer version. Never start it on such a folder.
 
 ### Daily automatic backup
 
@@ -253,7 +271,9 @@ check, and the check cannot rule out every change made at the same moment.
 
 - **Exit status 0** means that the key opens the backup, that the backup reports no missing parts,
   and that the database inside, its saved settings and the clock passed every check. The key in the
-  backup also opens every saved credential.
+  backup also opens every saved credential. The additional line
+  `Restored copy requires Recovery review.` means that the backup was made from a
+  [restored copy](#restored-copies) that still waits.
 - **Exit status 2** means that the key opens it, but it reports a missing configuration file, saved
   credentials that did not open when the backup was made, or both. The database inside was then not
   checked.

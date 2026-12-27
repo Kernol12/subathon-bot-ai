@@ -31,7 +31,7 @@ enum class HistoryDayRefusal {
     conflict, // The key already holds other bytes, which stay.
     corrupt,
     limit,
-    unavailable, // Not the exact v33, v34 or v35 head or not the bound installation.
+    unavailable, // Not the exact v33, v34, v35 or v36 head or not the bound installation.
     feature_not_implemented
 };
 struct HistoryDayMissing {};

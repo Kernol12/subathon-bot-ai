@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 subathon_add_qt_suite(server_api_009a
     NAME api-009a SOURCES startup_tests.cpp backup_key_tests.cpp backup_public_key_tests.cpp
-        backup_check_tests.cpp backup_make_tests.cpp ../../support/credential_native_controls.cpp
+        backup_check_tests.cpp backup_make_tests.cpp restore_tests.cpp
+        ../../support/credential_native_controls.cpp
     LIBRARIES subathon_server_program subathon_clock_start_checkpoint subathon_backup_envelope
-        subathon_rate_credentials Sodium::Sodium Qt6::Sql
+        subathon_rate_credentials subathon_session_resolution subathon_sqlite_receipts
+        subathon_sqlite_milestone_groups Sodium::Sodium Qt6::Sql
     LABELS "api-009a;acceptance;qt;server" TIMEOUT 300)
 target_compile_definitions(server_api_009a PRIVATE
     CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures"

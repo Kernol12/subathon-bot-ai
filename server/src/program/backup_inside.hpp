@@ -25,6 +25,8 @@ struct BackupInside {
 struct BackupInsideResult {
     MigrationReason reason;
     bool no_crypto = false;
+    // With `none`: the newest restore of the database is still undecided (restore.hpp).
+    bool waits_for_review = false;
 };
 [[nodiscard]] BackupInsideResult check_inside(const BackupInside &backup);
 } // namespace subathon::server::program
