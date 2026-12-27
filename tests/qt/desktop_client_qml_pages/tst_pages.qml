@@ -3079,4 +3079,23 @@ TestCase {
         compare(["rulesTriggerRemove1", "rulesTriggerUp1", "rulesTriggerDown1", "rulesRun"].map(name => shown(name).enabled), Array(4).fill(false))
         compare([trialTexts("trigger-last-en"), orbit.tries(), orbit.drafts()], [triggersOf("en", ["Trigger 1 · Cheer", ...triggerWords.en.bits, ...triggerWords.en.appends]), [], []])
     }
+
+    // R1901-1. What has the focus after opening is in view also below a condition taller than the window.
+    function test_RulesTV3_tall() {
+        begin("Thirty", "G")
+        compare([win.width, win.height], [940, 600])
+        for (const [language, all] of [["en", "All"], ["de", "Alle"]]) {
+            const words = triggerWords[language], change = words.tier[2].split(" · ")[0]
+            choose(language)
+            press("rulesTriggers")
+            verify(shown("rulesTriggerRemove1").activeFocus, "the first command has the focus")
+            verify(orbit.inView(item("rulesTriggerRemove1")), "and is wholly in view")
+            const condition = ["1 " + all].concat(Array.from({length: 30}, (_, i) => "1." + (i + 1) + " " + words.bits[0]))
+            const changes = words.appends.slice(1).map(text => change + " · " + text.split(" · ")[1])
+            compare(trialTexts("trigger-tall-" + language), triggersOf(language, [words.remove[1], ...condition, ...words.bits.slice(1),
+                    words.up[3], ...changes, ...words.bits.slice(4), ...words.appends]))
+            compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], [], []])
+            press("rulesDiscard")
+        }
+    }
 }

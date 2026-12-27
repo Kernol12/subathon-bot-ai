@@ -419,6 +419,16 @@ inline HttpReply rulesReply(const QString &name) {
                                  name == u"Schedule" ? "7333" : "7334",
                                  name == u"Schedule" ? QJsonArray{trigger("schedule"), bigCheer()}
                                                      : QJsonArray{bigCheer()});
+    if (name == u"Thirty") { // R1901-1: a condition that is taller than the window
+        QJsonArray children, nodes;
+        for (int i = 1; i <= 30; ++i) {
+            children << QString::number(i);
+            nodes << leaf("count", "bits", "at_least", "100");
+        }
+        nodes.prepend(QJsonObject{{"all", children}});
+        return rulesWithTriggers(rulesOf("71", {ruleLike("61", "Alpha")}), "7335",
+                                 {trigger("cheer", nodes), trigger("subscription")});
+    }
     if (const auto conditions = conditionsReply(name))
         return *conditions;
     if (const auto settings = settingsToTry(name))
