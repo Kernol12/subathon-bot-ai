@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The console command make-backup (#1831). Every row runs the built program on a real v35 store.
-// The backups are opened with #1593 and synthetic pairs. Offsets, sizes and hashes are derived
-// here from the contracts in backup_make.hpp and backup_envelope.hpp. No row prints a path, a key
-// or stored bytes.
+// The console command make-backup (#1831) and its daily run by the server (#1873). Most rows run
+// the built program on a real v35 store. The rows for the decision of --every call it on records
+// laid out by hand, and those for the schedule start a helper as the child process. #1887 also
+// starts the server. The backups are opened with #1593 and synthetic pairs. Offsets, sizes and
+// hashes are derived here from the contracts in backup_make.hpp and backup_envelope.hpp. No row
+// prints a path, a key or stored bytes.
 #include "../support/credential_key_fixture.hpp"
 #include "backup_envelope.hpp"
 #include "credential_repository_internal.hpp"
@@ -415,6 +417,66 @@ template <class Body> void requested(Body body) {
     });
 }
 
+// #1887, the lock file beside the store.
+struct Locked : Requests {
+    QString lock = r.db + ".lock", runtime = r.dir.path();
+
+    // The rights, the number, the count of names and the bytes of the lock file.
+    [[nodiscard]] QByteArray entry() const { return entries().value(lock); }
+    void rights(mode_t mode) const {
+        require(::chmod(QFile::encodeName(lock).constData(), mode) == 0, "Mode");
+    }
+    [[nodiscard]] QString second_link() const {
+        const auto other = r.dir.filePath("other");
+        require(::link(QFile::encodeName(lock).constData(), QFile::encodeName(other).constData()) ==
+                    0,
+                "A second name of the lock file");
+        return other;
+    }
+    // Starts and stops the server. Returns the lock file as it was while the server ran.
+    [[nodiscard]] QByteArray served() {
+        const auto status = r.launch().status;
+        const auto held = entry();
+        r.stop();
+        require(status == Status::ready, "The server starts");
+        return held;
+    }
+    // The built server.
+    [[nodiscard]] Run start(const QString &db, const QString &working = ".") const {
+        return run({"--configuration", r.file, "--database", db, "--installation", "I",
+                    "--runtime-directory", runtime},
+                   working);
+    }
+    // It names the reason directly before store.refused and changes nothing.
+    void start_refused(const QByteArray &line) const {
+        const auto old = entries();
+        const auto start = this->start(r.db);
+        const auto shown = '\n' + start.err;
+        require(start.code == 1 && start.out.isEmpty() &&
+                    shown.endsWith('\n' + line + "\nstore.refused\n") &&
+                    !shown.contains(QFile::encodeName(r.dir.path())),
+                "The server gives its reason, not only: " + start.err.toStdString());
+        require(entries() == old, "A refused start changes nothing");
+    }
+    // The server and a pre-upgrade backup. The backup makes its own folders, but no record.
+    void refused_at_both(const QByteArray &server, const QByteArray &backup) {
+        start_refused(server);
+        ended(ask("pre-upgrade", 1), 1, {}, backup + '\n');
+        auto after = entries();
+        after.remove(backups);
+        after.remove(backups + "/stage");
+        require(after == earlier, "A refused backup changes nothing");
+    }
+};
+template <class Body> void locked(Body body) {
+    row([&] {
+        Locked s;
+        s.fresh();
+        s.set_key();
+        body(s);
+    });
+}
+
 // #1873, the daily automatic backup.
 constexpr qint64 day = 86400;
 QDateTime at(const QByteArray &stamp) {
@@ -491,19 +553,29 @@ template <class Body> void daily(Body body) {
         body(s);
     });
 }
-// Every message of the program, one line each. They are printed as before.
+// Every message of the program, one line each, and its type. They are printed as before.
 struct Log {
     static inline QByteArray text;
+    static inline QList<QtMsgType> types;
     static inline QtMessageHandler prior;
     Log() {
-        text.clear();
+        clear();
         prior = qInstallMessageHandler(
             [](QtMsgType type, const QMessageLogContext &context, const QString &line) {
                 text += line.toUtf8() + '\n';
+                types << type;
                 prior(type, context, line);
             });
     }
     ~Log() { qInstallMessageHandler(prior); }
+    static void clear() {
+        text.clear();
+        types.clear();
+    }
+    // Exactly these lines, all of this type.
+    static bool holds(const QByteArray &lines, QtMsgType type) {
+        return text == lines && types == QList<QtMsgType>(lines.count('\n'), type);
+    }
 };
 // The schedule of a server. The helper notes its arguments, its environment, its standard input
 // and descriptor 200. Then it gives the chosen output and ends with a code, a crash or not at all.
@@ -1067,6 +1139,134 @@ class BackupMakeTests final : public QObject {
             }
         });
     }
+    // #1887: the examples table of the lock file beside the store.
+    void L1_wider_rights_are_set_back() {
+        locked([](Locked &s) {
+            const auto good = s.entry();
+            int n = 0;
+            for (const mode_t mode : {0644, 0666}) {
+                s.rights(mode);
+                QCOMPARE(s.served(), good);
+                s.rights(mode);
+                const auto run = s.ask("pre-upgrade", ++n);
+                s.earlier[s.lock] = good;
+                (void)s.made(run, n, n, "pre-upgrade");
+            }
+        });
+    }
+    void L2_second_link() {
+        locked([](Locked &s) {
+            s.rights(0644);
+            (void)s.second_link();
+            const QByteArray line =
+                "The lock file beside the database has a second link. Nothing was changed.";
+            s.refused_at_both(line, line);
+        });
+    }
+    void L3_second_link_removed() {
+        locked([](Locked &s) {
+            const auto good = s.entry();
+            s.rights(0644);
+            const auto other = s.second_link();
+            (void)s.ask("pre-upgrade", 1);
+            require(QFile::remove(other), "The second name goes");
+            QCOMPARE(s.served(), good);
+            (void)s.made(s.ask("pre-upgrade", 1), 1, 1, "pre-upgrade");
+        });
+    }
+    // Green before #1887 too: the arguments are refused before the lock (decision 1887.2).
+    void L4_folder_that_does_not_exist() {
+        row([] {
+            Locked s;
+            const auto empty = s.r.dir.filePath("empty");
+            folder(empty);
+            const auto start = s.start(s.r.dir.filePath("missing/store"), empty);
+            QVERIFY(start.code == 1 && !start.err.contains("store.refused"));
+            QVERIFY(
+                ('\n' + start.err)
+                    .endsWith("\nExpected --configuration FILE --database FILE --installation ID "
+                              "--runtime-directory DIR [--credential-key FILE]\n"));
+            QVERIFY(QDir(empty).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden |
+                                        QDir::System));
+        });
+    }
+    void L5_held_by_another_process() {
+        locked([](Locked &s) {
+            const Lock other(s.lock);
+            require(other.taken, "This process holds the lock");
+            s.refused_at_both("Another process holds the lock file beside the database.",
+                              "Stop the server first.");
+        });
+    }
+    void L6_correct_file_and_new_store() {
+        row([] {
+            Locked s;
+            s.fresh();
+            const auto first = info_of(s.lock);
+            QCOMPARE(first.st_mode, mode_t(S_IFREG | 0600));
+            (void)s.served();
+            const auto then = info_of(s.lock);
+            QVERIFY(then.st_ino == first.st_ino && then.st_ctim.tv_sec == first.st_ctim.tv_sec &&
+                    then.st_ctim.tv_nsec == first.st_ctim.tv_nsec);
+        });
+    }
+    void L7_no_usable_file() {
+        for (const int kind : {0, 1, 2})
+            locked([kind](Locked &s) {
+                if (kind == 0) {
+                    s.rights(0400);
+                } else {
+                    require(QFile::remove(s.lock), "The lock file is gone");
+                    const auto target = s.r.dir.filePath("target");
+                    if (kind == 1)
+                        folder(s.lock);
+                    else
+                        keys::KeyFixture::write(QFile::encodeName(target), "target", 0644);
+                    require(kind == 1 || QFile::link(target, s.lock), "A link in its place");
+                }
+                const QByteArray line = "The lock file beside the database cannot be used.";
+                s.refused_at_both(line, line);
+            });
+    }
+    void L8_link_to_a_missing_database() {
+        row([] {
+            Locked s;
+            const auto link = s.r.db, target = s.r.dir.filePath("target/store");
+            folder(s.r.dir.filePath("target"));
+            require(QFile::link(target, link), "The database path is a link");
+            s.start_refused("The path of the database cannot be resolved.");
+            s.r.db = target;
+            s.fresh();
+            require(QFile::remove(target + ".lock"), "A valid store without its lock file");
+            s.r.db = link;
+            (void)s.served();
+            QVERIFY(QFileInfo::exists(target + ".lock") && !QFileInfo::exists(link + ".lock"));
+        });
+    }
+    // Two servers on one store would run two clocks. This build has no Host, so a server that
+    // gets the store ends with host.unavailable.
+    void L9_second_server() {
+        locked([](Locked &s) {
+            s.runtime = s.r.dir.filePath("runtime");
+            folder(s.runtime);
+            require(s.r.launch().status == Status::ready, "The first server runs");
+            s.start_refused("Another process holds the lock file beside the database.");
+            bool committed = false;
+            const auto work = [](SqliteWorkContext context) -> QVariant {
+                context.begin().commit();
+                return 1;
+            };
+            require(s.r.program->enqueue(work,
+                                         [&](const auto &result) {
+                                             committed = result.transaction == Tx::committed;
+                                         }) == StorageError::none &&
+                        QTest::qWaitFor([&] { return committed; }, 10000),
+                    "The first server goes on");
+            s.r.stop();
+            const auto after = s.start(s.r.db);
+            QVERIFY(after.err.endsWith("host.unavailable\n") && !after.err.contains("store."));
+        });
+    }
     // #1873: the examples table of the daily automatic backup, first the command.
     void D01_first_backup_and_a_restart() {
         daily([](Daily &s) {
@@ -1259,10 +1459,11 @@ class BackupMakeTests final : public QObject {
             for (const auto &[code, lines] : {std::pair{"1", ""}, std::pair{"1", ""},
                                               std::pair{"1", "\n\n"}, std::pair{"0", ""}}) {
                 s.helper(code, lines, lines);
-                s.log.text.clear();
+                s.log.clear();
                 s.settles();
-                require(s.log.text == QByteArray("Backup ended without a message (exit code ") +
-                                          code + ").\n",
+                require(s.log.holds(QByteArray("Backup ended without a message (exit code ") +
+                                        code + ").\n",
+                                    QtWarningMsg),
                         QString("Run %1 logs: '%2'").arg(++run).arg(QString::fromUtf8(s.log.text)));
             }
         });
@@ -1273,11 +1474,12 @@ class BackupMakeTests final : public QObject {
                        second = facts(jan(1), jan(2) + " incomplete", jan(3)),
                        third = facts(jan(1), jan(2) + " failed", jan(2));
             const auto logs = [&](const QByteArray &code, const QByteArray &out,
-                                  const QByteArray &err, const QByteArray &expected) {
+                                  const QByteArray &err, const QByteArray &expected,
+                                  QtMsgType type = QtInfoMsg) {
                 s.helper(code, out, err);
-                s.log.text.clear();
+                s.log.clear();
                 s.settles();
-                require(s.log.text == expected, "The log holds: " + s.log.text.toStdString());
+                require(s.log.holds(expected, type), "The log holds: " + s.log.text.toStdString());
             };
             logs("0", skip, {}, skip);
             logs("0", skip, {}, {});
@@ -1287,7 +1489,7 @@ class BackupMakeTests final : public QObject {
             const auto x = QByteArray(256, 'x');
             logs("1", {}, x + '\n', x + '\n');
             for (const auto &bad : {x + "x\n", QByteArray("a\x1b[1mb\n")})
-                logs("1", {}, bad, "Backup output refused.\n");
+                logs("1", {}, bad, "Backup output refused.\n", QtWarningMsg);
         });
     }
     void D11_not_started_and_crashed() {
@@ -1438,6 +1640,25 @@ class BackupMakeTests final : public QObject {
             QCOMPARE(served.child->exitCode(), 0);
             QCOMPARE(served.log.text,
                      first_line(lines.value(7), 0) + facts(u, "none", later(u, day)));
+        });
+    }
+    // #1894: a skip is quiet only with real dates. -1: all of them are real.
+    void D15_dates_that_do_not_exist() {
+        row([] {
+            Served s;
+            s.helper("0", facts(jan(1), "none", jan(2)));
+            s.settles(); // The first run is never quiet.
+            for (const int at : {-1, 0, 1, 2}) {
+                std::array dates{jan(1), jan(2), jan(3)};
+                if (at >= 0)
+                    dates[at] = "20270230T120000Z";
+                const auto lines = facts(dates[0], dates[1] + " failed", dates[2]);
+                s.helper("0", lines);
+                s.log.clear();
+                s.settles();
+                require(s.log.holds(at < 0 ? QByteArray() : lines, QtInfoMsg),
+                        QString("With date %1 the log holds: ").arg(at) + s.log.text);
+            }
         });
     }
 };

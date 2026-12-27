@@ -21,7 +21,7 @@ Once a subathon has started, the server binds the exact file it was started with
 
 A timer that the owner saves through the server before the first Start is stored in the database and replaces the whole `timer` value of the file, at once and without a restart. From then on the server ignores other valid values inside that `timer` value, before and after the first Start. Rules that the owner saves before the first Start replace the whole `rules` value in the same way, milestones the whole `milestones` value, and a confirmed StreamElements channel the whole `providers.streamelements` value with the settlement policy then in force. With saved milestones or a saved channel the server treats a file of revision 1 or 2 as revision 3; the file itself stays as it is. An invalid file is still refused, and every byte outside a replaced value still counts as above.
 
-Two refusals can follow at startup. `configuration.invalid`: the file is invalid, or a saved section does not fit it. The brackets after it name the kind of fault and the key, for example `configuration.invalid (invalid_value at timer.initial_main_ms)`. `no key` means the whole file. For an unknown key only the object that holds it is named, because the name itself could be a secret. `saved timer:` means that the file does not fit the timer in the database, because it names another `timer_ref` or both together are too large. `saved rules:` means that it does not fit the rules there, because a rule names another timer or track than the file or both together are too large. `saved milestones:` means that it does not fit the milestones there, because the file names another `track_ref` or both together are too large. `saved streamelements:` means that the file with the saved channel is too large. `saved sections:` means that the file with more than one of them is too large. No value of the file appears. Repair the file, but see below for more than 64 milestones. `store.refused`: a saved section is damaged or unknown, or the database belongs to another version. The server changes nothing.
+Two refusals can follow at startup. `configuration.invalid`: the file is invalid, or a saved section does not fit it. The brackets after it name the kind of fault and the key, for example `configuration.invalid (invalid_value at timer.initial_main_ms)`. `no key` means the whole file. For an unknown key only the object that holds it is named, because the name itself could be a secret. `saved timer:` means that the file does not fit the timer in the database, because it names another `timer_ref` or both together are too large. `saved rules:` means that it does not fit the rules there, because a rule names another timer or track than the file or both together are too large. `saved milestones:` means that it does not fit the milestones there, because the file names another `track_ref` or both together are too large. `saved streamelements:` means that the file with the saved channel is too large. `saved sections:` means that the file with more than one of them is too large. No value of the file appears. Repair the file, but see below for more than 64 milestones. `store.refused`: a saved section is damaged or unknown, or the database belongs to another version. The server changes nothing. A line directly before it can name the lock file or the path of the database as the reason instead.
 
 A new event can start with at most 64 milestones. With more, up to 4,096, the start is refused with `configuration.invalid (resource_limit at milestones.targets, at most 64 milestones)`. This check follows the opening of the database, so a new database is already initialized. Saved milestones count in place of those of the file. If you have never started this event, reduce the list to 64 or fewer valid targets and restart with the same database and installation ID. If you already started it with this file, do not shorten it. Keep the original file and restore the event's database with its saved settings. Shortening the list would change the file that the event is bound to. An event that an older server started with more than 64 milestones goes on with its unchanged file, but its milestone progress stays unavailable, newly reached milestones are not recorded, and the server may be unable to credit held contributions.
 
@@ -186,16 +186,23 @@ these records.
 - **The same request again** makes no second backup. It checks the saved file and gives the first
   answer again. If the file is missing or was changed, the request is refused. The same ID with
   another request is refused too.
-- **A failed or uncertain request keeps its answer for ever, so a new try needs a new ID.**
+- **A failed or uncertain request that was recorded needs a new ID for a new try.** It can give
+  its answer again only if the database can be found and read and, for a finished backup, if that
+  file can be checked. A refusal before the record exists, such as `Stop the server first.`, leaves
+  the ID usable.
   `Backup result uncertain.` means that the command was stopped or could not write its result. A
   finished file may exist, but nothing confirms it and nothing removes it.
 - **`automatic`** keeps the newest 14 complete automatic backups of this database, or as many as
   `--keep K` says, from 1 to 365. It removes older ones only after the new one is safely saved, and
   only files that are still exactly as recorded. Every other backup stays until you delete it.
 - **`pre-upgrade`** needs a stopped server (`Stop the server first.`). A complete one also records
-  two hashes of the stopped database. The server and this command use the file `<database>.lock` for
-  that. Do not remove it. A server program from before this change does not take this lock, so stop
-  such a server yourself.
+  the fingerprint of the stopped store: the SHA-256 of the database and that of its WAL file, or a
+  dash if the WAL file is missing or empty. The server and this command use the file
+  `<database>.lock` for that. Do not remove it. If other users got rights to it and yours can
+  still read and write it, both set them back to 0600. If it has a second link, both refuse it and
+  say so until you remove that link. A second hard link of the database has a lock file of its own,
+  so never use one. A server program from before this change does not take this lock, so stop such a
+  server yourself.
 - **Another disk for the backups** can only be mounted at the folder `backups` itself. Let the empty
   folder below the mount belong to root, so that the command refuses when the disk is missing. This
   was not tried on a real mount.
@@ -210,7 +217,8 @@ Five minutes after the start and then every hour the server runs its own `make-b
 ID and `--kind automatic --keep 14 --every 24`. `--every HOURS`, from 1 to 8760, saves only when the
 newest automatic backup is that old (five minutes less are enough). The records hold this time. So a
 restart does not move it, and several missed days give one backup. The log of the server shows the
-result of the first run, of every backup and of every failure, with three facts in UTC:
+result of the first run, of every backup and of every failure. The three facts in UTC come from the
+command, so after a failed start or an early crash there may be only the line of the server:
 
 ```text
 backup.last_complete=20270101T120000Z
