@@ -239,11 +239,13 @@ chmod 600 backup-recovery.key
 The command only reads both files. It prints its result and changes nothing. Neither file may be
 changed during the check, and the check cannot rule out every change made at the same moment.
 
-- **Exit status 0** means that the key opens the whole file and that no part is missing.
-- **Exit status 2** means the same, but the backup is incomplete. The command names what is missing:
-  the configuration file, or saved credentials that did not open when the backup was made.
-- **The database inside is not checked.** Neither result proves that the backup can be restored, and
-  no command restores one yet (#326).
+- **Exit status 0** means that the key opens the backup, and that the backup reports no missing
+  parts.
+- **Exit status 2** means that the key opens it, but it reports a missing configuration file, saved
+  credentials that did not open when the backup was made, or both.
+- **The contents of the configuration and of the database are not checked,** and also not whether
+  the credentials work. Neither result proves that the backup can be restored, and no command
+  restores one yet (#326).
 - **Exit status 1** means that nothing is confirmed. The backup may be damaged, cut off or made for
   another key. After a change of the key, older backups need their older `backup-recovery.key`.
 - **`Check the recovery key file`** means that it is no recovery key, or that it does not belong to

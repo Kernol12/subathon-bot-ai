@@ -31,14 +31,19 @@ namespace subathon::server::program {
 [[nodiscard]] int run_check_backup(int argc, char **argv);
 
 enum class BackupSection { configuration, credential_key, database };
-// Gets each section of the archive in pieces of any size, in the order of the file. A piece is
-// borrowed for the call. All of it counts for nothing before read_backup returns `opened`. False
-// ends the reading with `stopped`.
+// Gets each section of the archive in pieces of any size, in the order of the file. A section that
+// is absent gives no call. A piece is borrowed for the call. All of it counts for nothing before
+// read_backup returns `opened`: on every other result the receiver discards its provisional work.
+// It protects and wipes every copy of the credential key that it makes. False or an exception ends
+// the reading with `stopped`.
 using BackupTake = std::function<bool(BackupSection, std::span<const unsigned char>)>;
 
 enum class BackupReadStatus {
     opened,
-    archive_file, // One of the two files cannot be opened or read, or is not allowed.
+    // The archive cannot be opened or read, is no regular file, or changed before the result.
+    archive_file,
+    // The same for the key file, or key_file_refused, or it holds no recovery key. If both files
+    // are wrong at the same look, the result names the archive.
     key_file,
     crypto_unavailable,
     other_recipient, // Only a hint, as in backup_envelope.hpp.
@@ -55,6 +60,9 @@ struct BackupRead {
     std::array<struct stat, 2> inputs{};
     bool inputs_known = false; // Every path leads to the file in `inputs` or to no file.
 };
+// Whether the opened key file is no regular file, belongs to another user than `caller` or gives
+// the group or others a right. read_backup asks it for the effective user.
+[[nodiscard]] bool key_file_refused(const struct stat &key_info, uid_t caller);
 // The recovery key is erased and both files are closed before this returns.
 [[nodiscard]] BackupRead read_backup(const char *archive, const char *key, const BackupTake &take);
 } // namespace subathon::server::program

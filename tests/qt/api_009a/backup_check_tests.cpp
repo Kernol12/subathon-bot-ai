@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The console command check-backup (#1850). Every row runs the built program. The archives are
-// built here from the contracts in backup_make.hpp and backup_envelope.hpp and sealed with #1593
-// for synthetic pairs. Only row 01 uses make-backup. No row prints a path, a key or stored bytes.
+// The console command check-backup (#1850, #1881). Every row runs the built program, except 45 and
+// 46, which call the reader directly, and 48, which calls the check of the key file. The archives
+// are built here from the contracts in backup_make.hpp and backup_envelope.hpp and sealed with
+// #1593 for synthetic pairs. Only row 01 uses make-backup. No row prints a path, a key or stored
+// bytes.
 #include "../support/credential_key_fixture.hpp"
 #include "backup_envelope.hpp"
 #include "fixture.hpp"
@@ -422,6 +424,29 @@ class BackupCheckTests final : public QObject {
                 files.dir.path(), How{.errors_to = log});
             require(ran.code == 1 && ran.out.isEmpty(), "Exit 1 without a result");
             require(content(log) == bad_archive.err, "The log has exactly the agreed line");
+        });
+    }
+    void r48_who_may_own_the_key_file() {
+        row([] {
+            const struct {
+                const char *name;
+                mode_t mode;
+                uid_t owner;
+                bool refused;
+            } lines[]{{"own", S_IFREG | 0600, 1000, false},
+                      {"other account", S_IFREG | 0600, 1001, true},
+                      {"administrator", S_IFREG | 0600, 0, true},
+                      {"group may read", S_IFREG | 0640, 1000, true},
+                      {"pipe", S_IFIFO | 0600, 1000, true}};
+            QStringList wrong;
+            for (const auto &line : lines) {
+                struct stat info{};
+                info.st_mode = line.mode;
+                info.st_uid = line.owner;
+                if (key_file_refused(info, 1000) != line.refused)
+                    wrong << line.name;
+            }
+            require(wrong.isEmpty(), "Wrong for: " + wrong.join(", "));
         });
     }
 };

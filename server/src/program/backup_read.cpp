@@ -208,6 +208,11 @@ Status status_of(backup::Result result, const Content &content) {
 }
 } // namespace
 
+bool key_file_refused(const struct stat &key_info, uid_t caller) {
+    return !S_ISREG(key_info.st_mode) || key_info.st_uid != caller ||
+           (key_info.st_mode & 0077) != 0;
+}
+
 BackupRead read_backup(const char *archive, const char *key, const BackupTake &take) {
     BackupRead read{Status::archive_file};
     auto &[archive_info, key_info] = read.inputs;
@@ -217,8 +222,7 @@ BackupRead read_backup(const char *archive, const char *key, const BackupTake &t
     if (archive_file.value < 0 || !S_ISREG(archive_info.st_mode))
         return read;
     read.status = Status::key_file;
-    if (key_file.value < 0 || !S_ISREG(key_info.st_mode) || key_info.st_uid != geteuid() ||
-        (key_info.st_mode & 0077) != 0)
+    if (key_file.value < 0 || key_file_refused(key_info, geteuid()))
         return read;
 
     read.status = Status::crypto_unavailable;
