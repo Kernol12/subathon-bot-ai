@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1574 cases E-J, sqlite-historical-display-v1.md §§3-4. wire() composes the expected bytes from
 // the contract's layout, never through the store. Every row calls the public operation first.
-#include "../storage_035/v35_entry.hpp"
+#include "../storage_035/v36_entry.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "program/writer_profile.hpp"
 #include "sqlite_history_day.hpp"
@@ -149,8 +149,10 @@ struct Db {
             history_v33::build_v32(file);
             if (predecessor >= 33)
                 rate_state_v34::build_v33(file, 32);
-            if (predecessor == 34)
+            if (predecessor >= 34)
                 setup_sections_v35::build_v34(file, 33);
+            if (predecessor == 35)
+                restore_review_v36::build_v35(file, 34);
         } else {
             open();
             s3::expect_commit(s3::collect_migration<MigrationResult>([&](auto done) {
@@ -390,12 +392,13 @@ class HistoryDayTests final : public QObject {
             s3::expect_rows(db.rows(), wanted, "The first success stays");
         });
     }
-    // #1616 B2 and #1682. The rows of an older store keep their bytes, and v35 reads and extends
-    // them.
+    // #1616 B2, #1682 and #1875. The rows of an older store keep their bytes, and v36 reads and
+    // extends them.
     void upgraded_data() {
         QTest::addColumn<int>("start");
         QTest::newRow("v33") << 33;
         QTest::newRow("v34") << 34;
+        QTest::newRow("v35") << 35;
     }
     void upgraded() {
         QFETCH(int, start);
@@ -413,7 +416,7 @@ class HistoryDayTests final : public QObject {
             const auto before = others();
             require(before.size() == 2, "A reporting currency and a manual day");
             same(db.find(one().key), wire(one()));
-            s3::expect_current(advance(*db.writer), 35, 35 - start);
+            s3::expect_current(advance(*db.writer), 36, 36 - start);
             db.open();
             s3::expect_rows(db.rows(), {row_of(one())}, "The advance keeps the batch");
             same(db.find(one().key), wire(one()));

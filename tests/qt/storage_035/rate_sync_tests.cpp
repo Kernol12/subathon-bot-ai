@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // #1616 cases C2-C8 and D1-D4, sqlite-rate-sync-state-v1.md §§3-5. Wire composes the expected bytes
 // from the contract's layout, never through the store. Every row calls the public operation first.
-#include "../storage_035/v35_entry.hpp"
+#include "../storage_035/v36_entry.hpp"
 #include "../support/sqlite_account_sessions_fixture.hpp"
 #include "program/writer_profile.hpp"
 #include "sqlite_rate_sync.hpp"
@@ -526,13 +526,14 @@ class RateSyncTests final : public QObject {
             same(db.resolve({}, full()), index ? wanted : "applied");
         });
     }
-    // #1682. The state of a v34 store keeps its bytes, and v35 reads, extends and settles it.
+    // #1682 and #1875. The state of a v34 store keeps its bytes, and v36 reads, extends and settles
+    // it.
     void upgraded() {
         row([this] {
             Db db(v34_);
             const auto first = full(), second = next(full(), "work-10");
             same(db.save(0, first), "staged");
-            s3::expect_current(advance(*db.writer), 35, 1);
+            s3::expect_current(advance(*db.writer), 36, 2);
             db.open();
             db.holds(wire(first));
             same(db.read(), wire(first));

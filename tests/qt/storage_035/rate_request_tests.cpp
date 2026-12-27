@@ -6,7 +6,7 @@
 // or the real one of #1791 (World::store and fixtureBytes).
 // The rows of #1803 use the real change log instead of the fake one.
 #include "../rates_016/fixture.hpp"
-#include "../storage_035/v35_entry.hpp"
+#include "../storage_035/v36_entry.hpp"
 #include "../support/sqlite_rate_override_writer_fixture.hpp"
 #include "frankfurter_ecb.hpp"
 #include "program/writer_profile.hpp"
@@ -1222,14 +1222,14 @@ class RateRequestTests final : public QObject {
             same(w.choose(), "accepted");
             const auto before = w.sql("SELECT * FROM subathon_rate_sync_state");
             w.service.reset();
-            s3::expect_current(advance(*w.writer), 35, 1);
+            s3::expect_current(advance(*w.writer), 36, 2);
             w.open();
             w.begin();
             (void)w.service->restore();
             s3::expect_rows(w.sql("SELECT * FROM subathon_rate_sync_state"), before, "Kept");
             same(w.choose(), "unchanged");
             same(w.choose(24h), "accepted");
-            check(w.state().revision == 2 && w.state().interval == 24 * hour, "Edited at v35");
+            check(w.state().revision == 2 && w.state().interval == 24 * hour, "Edited at v36");
         });
     }
     void list() {

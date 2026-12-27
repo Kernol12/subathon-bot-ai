@@ -266,7 +266,7 @@ const char *check(Received &received, char **argv) {
             received.setup.at(now, received.copy.image());
     };
     step(BackupCheckStep::open);
-    const auto [reason, crypto_failed] = check_inside(
+    const auto [reason, crypto_failed, waiting] = check_inside(
         {QFile::decodeName(received.copy.image().c_str()),
          static_cast<qint64>(received.copy.bytes()), received.configuration,
          received.key ? std::as_const(*received.key).bytes() : std::span<const unsigned char>{},

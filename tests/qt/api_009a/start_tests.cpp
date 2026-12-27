@@ -81,12 +81,12 @@ QByteArray other_values(const QByteArray &file, const QByteArray &initial) {
 QByteArray padded(QByteArray timer, qsizetype spaces) {
     return timer.insert(1, QByteArray(spaces, ' '));
 }
-void head35(StartRig &r) {
-    require(r.inspect("SELECT max(version) FROM subathon_migration_history") == SqlRows{{35}},
-            "The new store holds v35 setup-sections-v1");
+void head36(StartRig &r) {
+    require(r.inspect("SELECT max(version) FROM subathon_migration_history") == SqlRows{{36}},
+            "The new store holds v36 restore-review-v1");
 }
 void save(StartRig &r, int revision, const QByteArray &document, const char *section = "timer") {
-    head35(r);
+    head36(r);
     seed::commit(r.db, [&](const SqliteWorkSession &s) {
         (void)s.execute({"INSERT INTO main.subathon_setup_sections "
                          "VALUES(X'49',?,?,CAST(? AS TEXT),X'41',500)",
@@ -605,7 +605,7 @@ class StartTests final : public QObject {
         row([] {
             StartRig r;
             r.prepare();
-            head35(r);
+            head36(r);
             QCOMPARE(r.launch().status, Status::ready);
             runs_on(r, r.bytes);
             r.now = {0, 1000};
