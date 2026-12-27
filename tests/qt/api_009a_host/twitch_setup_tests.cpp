@@ -37,12 +37,16 @@ struct Checking {
     std::function<void()> wake;
     std::optional<std::int64_t> at; // of the armed wake
     std::int64_t now = 0;
-    int alive = 0; // sockets that exist
+    int alive = 0;         // sockets that exist
+    std::int64_t slow = 0; // milliseconds that pass during each command
     struct Port final : ws978::Port {
         Checking &to;
         explicit Port(Checking &c) : to(c) { ++to.alive; }
         ~Port() override { --to.alive; }
-        void execute(const ws978::Command &command) override { to.sent.push_back(command); }
+        void execute(const ws978::Command &command) override {
+            to.sent.push_back(command);
+            to.now += to.slow;
+        }
     };
     template <class T> int count() const {
         return int(std::ranges::count_if(
@@ -2936,6 +2940,16 @@ class TwitchSetup final : public QObject {
               std::string("\u00e9"), sample_token, "x" + sample_token + "x"})
             QVERIFY2(r.answered(SetupRig::named(id)) == SetupRig::only("invalid_reply"),
                      id.c_str());
+        // A short entry can be a word of every answer. That is no echo.
+        QCOMPARE(r.begin("channel"), "pending");
+        const auto nonce = checking.subscribed("channel");
+        QVERIFY(!nonce.empty());
+        checking.text(SetupRig::answer(nonce, SetupRig::named("room-1")));
+        QCOMPARE(r.polled(), SetupRig::accepts("room-1"));
+        // The token beside a valid room.
+        QCOMPARE(r.answered(R"("data":{"topic":"channel.tips","room":"room-1","token":")" +
+                            sample_token + R"("})"),
+                 SetupRig::only("invalid_reply"));
         QVERIFY(!r.disclosed(sample_token) && !r.disclosed(longest + 'Z'));
     }
     // Each phase has 10000 ms. At that moment the deadline wins over the alarm, over the event that
@@ -2978,6 +2992,24 @@ class TwitchSetup final : public QObject {
                 QCOMPARE(checking.sent.size(), commands + 1);
                 QVERIFY(checking.last<ws978::Close>());
             }
+        // Late steps, while time passes during each command. Every deadline counts from the moment
+        // of its step, so the three phases stay within 30000 ms.
+        checking.slow = 5;
+        for (const int early : {1, 0}) {
+            const auto from = checking.now += 100000;
+            QCOMPARE(r.begin(), "pending");
+            QCOMPARE(*checking.at - from, 10000);
+            checking.now = from + 9999;
+            QVERIFY(checking.opened());
+            QCOMPARE(*checking.at - from, 19999);
+            checking.now = from + 19998;
+            const auto nonce = checking.welcomed(sample_token);
+            QVERIFY(!nonce.empty());
+            QCOMPARE(*checking.at - from, 29998);
+            checking.now = from + 29998 - early;
+            checking.text(SetupRig::answer(nonce, SetupRig::named("room-1")));
+            QCOMPARE(r.polled(), early ? SetupRig::accepts("room-1") : SetupRig::only("timeout"));
+        }
     }
     void H97() {
         SetupRig r;
@@ -3217,6 +3249,7 @@ class TwitchSetup final : public QObject {
         QCOMPARE(SetupRig::shown(r.checkPost({{"token", sample_token.c_str()}})),
                  SetupRig::only("first_after_start"));
         QCOMPARE(checking.sent.size(), commands);
+        QVERIFY(r.poll(r.check) == conflict); // the check before it is replaced
     }
     // A check writes no row, no byte and no line. Only the save does.
     void H106() {
