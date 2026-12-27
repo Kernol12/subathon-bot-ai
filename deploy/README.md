@@ -198,9 +198,11 @@ these records.
 - **`pre-upgrade`** needs a stopped server (`Stop the server first.`). A complete one also records
   the fingerprint of the stopped store: the SHA-256 of the database and that of its WAL file, or a
   dash if the WAL file is missing or empty. The server and this command use the file
-  `<database>.lock` for that. Do not remove it. If other users got rights to it, both set them back
-  to 0600. If it has a second link, both refuse it and say so until you remove that link. A server
-  program from before this change does not take this lock, so stop such a server yourself.
+  `<database>.lock` for that. Do not remove it. If other users got rights to it and yours can
+  still read and write it, both set them back to 0600. If it has a second link, both refuse it and
+  say so until you remove that link. A second hard link of the database has a lock file of its own,
+  so never use one. A server program from before this change does not take this lock, so stop such a
+  server yourself.
 - **Another disk for the backups** can only be mounted at the folder `backups` itself. Let the empty
   folder below the mount belong to root, so that the command refuses when the disk is missing. This
   was not tried on a real mount.

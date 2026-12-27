@@ -29,8 +29,8 @@ enum class StoreLockResult { taken, held, second_link, unresolved, unusable };
 }
 
 // The lock file beside a store (backup_make.hpp), on the same path that the writer opens. A server
-// takes it with LOCK_SH, a pre-upgrade backup with LOCK_EX. It never touches the store itself:
-// closing that file would drop the locks of SQLite in this process.
+// and a pre-upgrade backup each hold it alone, so a second server on that path is refused. It never
+// touches the store itself: closing that file would drop the locks of SQLite in this process.
 class StoreLock final {
   public:
     StoreLock() = default;
@@ -39,8 +39,9 @@ class StoreLock final {
     ~StoreLock() { release(); }
 
     // Once, without waiting. Only `taken` keeps the file open. #1887: a lock file with other rights
-    // gets 0600 again, but only if it is this user's regular file with one link.
-    [[nodiscard]] StoreLockResult acquire(const QString &database, int operation) {
+    // gets 0600 again, but only if this user can open it and it is their regular file with one
+    // link.
+    [[nodiscard]] StoreLockResult acquire(const QString &database) {
         const QFileInfo file(database);
         auto path = file.canonicalFilePath();
         if (path.isEmpty()) { // A new store. Behind a link the lock would lie beside the link.
@@ -51,7 +52,7 @@ class StoreLock final {
         }
         fd_ = ::open(QFile::encodeName(path + ".lock").constData(),
                      O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
-        const auto result = fd_ < 0 ? StoreLockResult::unusable : lock_opened(operation);
+        const auto result = fd_ < 0 ? StoreLockResult::unusable : lock_opened();
         if (result != StoreLockResult::taken)
             release();
         return result;
@@ -62,7 +63,7 @@ class StoreLock final {
     }
 
   private:
-    [[nodiscard]] StoreLockResult lock_opened(int operation) const {
+    [[nodiscard]] StoreLockResult lock_opened() const {
         struct stat info{};
         if (::fstat(fd_, &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid())
             return StoreLockResult::unusable;
@@ -70,7 +71,7 @@ class StoreLock final {
             return StoreLockResult::second_link;
         if ((info.st_mode & 07777) != 0600 && ::fchmod(fd_, 0600) != 0)
             return StoreLockResult::unusable;
-        if (::flock(fd_, operation | LOCK_NB) == 0)
+        if (::flock(fd_, LOCK_EX | LOCK_NB) == 0)
             return StoreLockResult::taken;
         return errno == EWOULDBLOCK ? StoreLockResult::held : StoreLockResult::unusable;
     }

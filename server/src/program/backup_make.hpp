@@ -50,12 +50,12 @@ class QDateTime;
 //   backups/.backup-<32 hex>.part      an unfinished file; the next call that is neither
 //                                      a repeat nor skipped by --every removes it
 //
-// Beside the file that DB leads to lies <DB>.lock, 0600, never removed or replaced. If it is a
-// regular file of this user with one link, other rights are set back to 0600. Anything else there
-// is refused (store_lock.hpp). A server holds it shared from before it opens the store until its
-// writer has closed. A new pre-upgrade request takes it exclusively before its record and keeps it
-// until the result is on the disk, so the two hashes of a complete copy are those of a stopped
-// store. Other backups do not touch it.
+// Beside the file that DB leads to lies <DB>.lock, 0600, never removed or replaced. If this
+// user can read and write it, owns it, and it is a regular file with one link, other rights are set
+// back to 0600. Anything else there is refused (store_lock.hpp). A server holds it alone from
+// before it opens the store until its writer has closed. A new pre-upgrade request takes it before
+// its record and keeps it until the result is on the disk, so the fingerprint of a complete copy is
+// that of a stopped store. Other backups do not touch it.
 //
 // A .sbke file is an SBKE version 1 envelope (backup_envelope.hpp). Its content is SBKP version 1.
 // All numbers are unsigned and big-endian. Only a new version changes this layout.
@@ -76,12 +76,12 @@ class QDateTime;
 // A backup is incomplete if a credential does not open or the configuration is unavailable.
 //
 // Exit code 0: complete, or skipped by --every with only the three lines above. 2: saved, but
-// incomplete. Every saved backup prints "Saved backups/<name>." and what is missing on standard
-// output. 1: one fixed reason on standard error and no new backup. The only exceptions are a failed
-// flush of the folder after the rename and a failed save of the result in the record. Both name the
-// file that stays, and nothing is removed. After a failed save a repeat follows the record that it
-// finds, pending or with the result. A failed removal of older copies adds one line on standard
-// error and changes no exit code.
+// incomplete. Every backup with one of these codes prints "Saved backups/<name>." and what is
+// missing on standard output. 1: one fixed reason on standard error and no new backup. The only
+// exceptions are a failed flush of the folder after the rename and a failed save of the result in
+// the record. Both name the file that stays, and nothing is removed. After a failed save a repeat
+// follows the record that it finds, pending or with the result. A failed removal of older copies
+// adds one line on standard error and changes no exit code.
 namespace subathon::server::program {
 [[nodiscard]] int run_make_backup(int argc, char **argv);
 

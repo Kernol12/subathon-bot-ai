@@ -356,7 +356,7 @@ QByteArray store_file(const QString &path) {
 Answer make_recorded(const Job &job, const Request &request, BackupRecord record) {
     StoreLock stopped; // Until the result is on the disk.
     if (request.kind == "pre-upgrade") {
-        const auto lock = stopped.acquire(job.database.filePath(), LOCK_EX);
+        const auto lock = stopped.acquire(job.database.filePath());
         if (lock == StoreLockResult::held)
             throw Refusal{"Stop the server first.\n"};
         if (lock != StoreLockResult::taken)
