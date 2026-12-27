@@ -8,6 +8,7 @@
 #include <subathon/server/sqlite_contributions.hpp>
 #include <subathon/server/sqlite_receipts.hpp>
 #include <subathon/server/sqlite_retained_context.hpp>
+#include <subathon/server/streamelements_intake_profile.hpp>
 #include <subathon/server/twitch_eventsub.hpp>
 #include <subathon/server/twitch_intake_profile.hpp>
 
@@ -52,35 +53,105 @@ bool matches(const core::ReceiptFacts &source, const twitch_eventsub::RuleInput 
     return false;
 }
 
-rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut,
-                         const QByteArray &input_bytes);
+using Input = twitch_eventsub::RuleInput;
+
+Input twitch_input(const core::ReceiptRecord &receipt, const QByteArray &bytes) {
+    auto decoded = twitch_eventsub::rule_input(bytes.toStdString());
+    auto *input = std::get_if<Input>(&decoded);
+    if (!input || !matches(receipt.original_facts, *input))
+        invalid();
+    return std::move(*input);
+}
+
+// #1587, streamelements-live-tips-v1.md section 5. `entry` is that of read_arrival. The stored item
+// must still have the whole live shape and agree with the receipt and the captured support.
+Input tip_input(const core::ReceiptRecord &receipt, const SqlRow &entry) {
+    namespace tips = streamelements_intake;
+    review_detail::Encode identity;
+    identity.b(tips::stream);
+    identity.b(tips::item_role);
+    identity.b(tips::identifier_namespace);
+    const auto bytes = [](std::string_view s) { return QByteArray(s.data(), qsizetype(s.size())); };
+    const auto &origin = receipt.identity.origin;
+    const auto kept = intake::owner::decode_capture(entry[1].toByteArray());
+    if (!kept || entry[3].toByteArray() != bytes(origin.provider) ||
+        entry[4].toByteArray() != bytes(origin.source_account) ||
+        entry[5].toByteArray() != bytes(tips::stream) || entry[6].toInt() != 0 ||
+        receipt.identity.identifier_namespace != identity.data.toStdString())
+        invalid();
+    const auto &item = kept->item;
+    const auto &support = kept->support;
+    const auto &facts = receipt.original_facts;
+    const intake::Item stored{entry[2].toByteArray(),
+                              bytes(tips::item_role),
+                              bytes(tips::identifier_namespace),
+                              QByteArray::fromStdString(receipt.identity.opaque_id),
+                              facts,
+                              item.position,
+                              item.membership_proof,
+                              item.disjointness_proof,
+                              {},
+                              item.source_time,
+                              item.evidence,
+                              item.kind,
+                              item.award_class,
+                              item.aggregate_metric,
+                              entry[0].toByteArray()};
+    const auto &value = support.conditions.valuation;
+    if (!tips::live_shape(stored) || support.arrival != receipt.original_arrival ||
+        !value.monetary || value.original_money != facts.money ||
+        (support.conditions.settlement_admission.reason ==
+             core::UnresolvedSettlementReason::refund_coverage_unverified &&
+         item.evidence != core::PaymentEvidence::confirmed))
+        invalid();
+    return {core::RuleTriggerKind::payment_received,
+            {core::RuleText{core::RuleTextField::payment_kind, "tip"}, item.evidence,
+             core::RuleMoney{core::RuleMoneyField::source_amount, *facts.money}}};
+}
+
+// #1587, section 5: a ready tip was not paused at its receipt and owns the registered payment. If
+// its readable data contradict that, resolve() holds only this tip (C27).
+bool creditable_tip(const SqliteWorkSession &s, const core::ReceiptRecord &record, const Cut &cut) {
+    const auto &origin = record.identity.origin;
+    const auto &payment = record.original_facts.payment_reference;
+    if (cut.paused || !payment)
+        return false;
+    const auto text = [](const std::string &v) { return QByteArray::fromStdString(v); };
+    const auto owner =
+        s.execute({"SELECT receipt_id FROM main.subathon_intake_payment_keys WHERE "
+                   "origin_provider=? AND origin_account=? AND payment_namespace=? AND "
+                   "payment_opaque_id=?",
+                   {text(origin.provider), text(origin.source_account),
+                    text(payment->identifier_namespace), text(payment->opaque_id)}});
+    return owner == SqlRows{{encode_receipt_uint64(record.id.value)}};
+}
+
+rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut, Input input);
 
 rules::Arrival read_arrival(const SqliteWorkSession &s, core::ReceiptId id,
                             const QByteArray &installation) {
     const auto record = read_receipt(s, id);
     const auto entry = s.execute(
-        {"SELECT e.input FROM main.subathon_rule_intake r "
-         "JOIN main.subathon_intake_entries e "
+        {"SELECT e.input,e.provenance,e.intake_ref,e.provider,e.account,e.stream,e.disposition "
+         "FROM main.subathon_rule_intake r JOIN main.subathon_intake_entries e "
          "USING(receipt_id,attempt_ordinal,installation,contribution_id) "
          "WHERE r.receipt_id=? AND r.installation=? AND r.phase=2 AND r.capture_ref=? "
          "AND e.phase=3 AND length(e.input) BETWEEN 1 AND 32768",
          {encode_receipt_uint64(id.value), installation, QByteArray::fromStdString(context(id))}});
     if (!record || entry.size() != 1)
         invalid();
-    return normalize(*record, read_cut(s, *record), entry.front()[0].toByteArray());
+    const bool tip = record->identity.origin.provider == streamelements_intake::provider;
+    return normalize(*record, read_cut(s, *record),
+                     tip ? tip_input(*record, entry.front())
+                         : twitch_input(*record, entry.front()[0].toByteArray()));
 }
 
-rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut,
-                         const QByteArray &input_bytes) {
+rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut, Input input) {
     const auto id = receipt.id;
-    auto decoded = twitch_eventsub::rule_input(input_bytes.toStdString());
-    auto *input = std::get_if<twitch_eventsub::RuleInput>(&decoded);
     const auto &source = receipt.original_facts;
-    if (!input || !matches(source, *input))
-        invalid();
     const auto &origin = receipt.identity.origin;
     const auto &arrival = receipt.original_arrival;
-    auto &facts = input->facts;
+    auto &facts = input.facts;
     facts.emplace_back(core::RuleText{core::RuleTextField::provider, origin.provider});
     facts.emplace_back(core::RuleText{core::RuleTextField::source_account, origin.source_account});
     facts.emplace_back(core::RuleText{core::RuleTextField::connection_ref, arrival.connection_ref});
@@ -95,7 +166,7 @@ rules::Arrival normalize(const core::ReceiptRecord &receipt, const Cut &cut,
     facts.emplace_back(
         core::RuleInteger{core::RuleIntegerField::arrival_utc_ms, arrival.server_timestamp_utc_ms});
     facts.emplace_back(core::RuleFlag{core::RuleFlagField::paused, cut.paused});
-    return {id, root(id), root(id), input->kind, std::move(facts)};
+    return {id, root(id), root(id), input.kind, std::move(facts)};
 }
 } // namespace
 
@@ -158,7 +229,8 @@ rules::Resolved Arrivals::resolve(const SqliteWorkSession &s, core::ReceiptId id
     if (!record)
         invalid();
     const auto cut = read_cut(s, *record);
-    if (!cut.author)
+    if (!cut.author || (record->identity.origin.provider == streamelements_intake::provider &&
+                        !creditable_tip(s, *record, cut)))
         return {rules::Resolution::none_resolves, {}};
     return {rules::Resolution::resolved,
             rules::RootCapture{*original.configuration,
@@ -236,7 +308,7 @@ Arrivals::Paused Arrivals::reviewed(const SqliteWorkSession &s, std::string_view
         revision.captured.contribution_state.conditions.review != core::ContributionReview::pending)
         invalid();
     std::vector<std::string> authors(original.configuration->data().rules.size(), *cut.author);
-    return {normalize(*record, cut, entry.front()[0].toByteArray()),
+    return {normalize(*record, cut, twitch_input(*record, entry.front()[0].toByteArray())),
             {std::move(*original.configuration), std::move(authors)},
             *cut.author,
             std::move(*selected.inputs)};

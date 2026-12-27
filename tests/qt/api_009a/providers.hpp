@@ -34,6 +34,7 @@ struct Providers final : twitch::HttpPort {
     std::optional<std::string> broadcaster{"1001"};
     std::function<void(ws::Event)> twitchSink, astroSink;
     std::function<void()> retry;
+    std::function<void()> opening; // called at every Open, before it counts
     std::int64_t now{};
     std::string nonce;
     std::uint64_t connection{};
@@ -48,6 +49,8 @@ struct Providers final : twitch::HttpPort {
         explicit Socket(Providers &owner) : p(owner) {}
         void execute(const ws::Command &cmd) override {
             if (auto open = std::get_if<ws::Open>(&cmd)) {
+                if (p.opening)
+                    p.opening();
                 // A separate reader at the first Open can see only committed cuts.
                 if (p.c.r.count("subathon_intake_sources WHERE cut IS NOT NULL "
                                 "AND frontier IS NULL") != p.selected)
@@ -94,7 +97,10 @@ struct Providers final : twitch::HttpPort {
     }
     explicit Providers(bool twitch = false, bool astro = true, QByteArray trigger = {},
                        bool wait = false)
-        : c(providerFile(twitch, astro, trigger)), selected(int(twitch) + int(astro)) {
+        : Providers(providerFile(twitch, astro, trigger), int(twitch) + int(astro), wait) {}
+    // `file` is complete before Start and names this many providers.
+    explicit Providers(const QByteArray &file, int providers = 1, bool wait = false)
+        : c(file), selected(providers) {
         require(c.follows(80000) && c.r.program->providers().is_open(), "acknowledged W1");
         if (wait)
             broadcaster.reset();
@@ -138,6 +144,27 @@ struct Providers final : twitch::HttpPort {
         if (!QTest::qWaitFor([&] { return drained; }, 10000))
             qFatal("Intake did not drain");
         intake.reset();
+    }
+    // The next server process on the same store. It connects again after its start. `damage`
+    // changes the closed store.
+    void relaunch(const QStringList &damage = {}) {
+        if (intake)
+            detach();
+        c.rules.reset();
+        c.r.stop();
+        if (!damage.empty())
+            account_sessions_fixture::corrupt(c.r.db, damage);
+        c.launch();
+        opens = 0;
+        attach();
+    }
+    bool reconnect() {
+        astroSink(ws::Closed{connection, {1001, {}, {}}});
+        now += 1000;
+        if (!retry)
+            return false;
+        std::exchange(retry, {})();
+        return ack();
     }
     ~Providers() {
         if (intake)
@@ -206,20 +233,25 @@ struct Providers final : twitch::HttpPort {
         auto report = intake->status().astro;
         return report && report->connector.connection == ConnectorConnection::connected;
     }
-    bool final(std::string frame, std::uint64_t count, Verdict verdict) {
+    // A receipt names no contribution yet, also when it is admitted (#1587).
+    bool final(std::string frame, std::uint64_t count, Verdict verdict,
+               std::optional<ci::HoldReason> hold = {}) {
         astroSink(ws::Text{connection, std::move(frame)});
         auto r = drive().astro;
-        if (!r || r->completions != count || !r->terminal || r->terminal->verdict != verdict)
+        if (!r || r->completions != count || !r->terminal || r->terminal->verdict != verdict) {
+            const auto got = r && r->terminal ? r->terminal->verdict : std::nullopt;
+            qInfo("tip %d: verdict %d, expected %d", r ? int(r->completions) : -1,
+                  got ? int(*got) : -1, int(verdict));
             return false;
+        }
         auto &o = r->terminal->intake;
         if (!o.completion || !o.result || o.result->contribution)
             return false;
         auto w = std::get_if<SqliteWorkResult>(&*o.completion);
         return w && w->transaction == Tx::committed && w->error == WorkError::none &&
-               o.result->hold == (verdict == Verdict::held
-                                      ? std::optional(ci::HoldReason::numeric_overflow)
-                                      : std::nullopt);
+               o.result->hold == hold;
     }
+    // Only tips recorded before #1587, or none.
     bool audit(int originals) {
         drive();
         auto entries = c.r.inspect("SELECT provenance FROM subathon_intake_entries");

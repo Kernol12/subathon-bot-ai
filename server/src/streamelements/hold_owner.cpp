@@ -123,6 +123,13 @@ std::optional<Status> verdict(HoldCall call, const intake::IntakeResult &result)
             return Status::held;
         return {};
     }
+    if (call == HoldCall::receive) {
+        if (result.status != State::committed)
+            return {};
+        if (!result.custody)
+            return Status::recorded;
+        return result.hold == Reason::repeated_payment_reference ? Status::held : Status::admitted;
+    }
     switch (result.status) {
     case State::held:
         if (result.hold == Reason::repeated_payment_reference)
@@ -176,11 +183,13 @@ DeliveryOutcome project(HoldCall call, intake::IntakeOutcome outcome) {
     return {std::move(outcome), status};
 }
 
-// Ingest synchronously, then let the selected intake owner complete its single command.
-DeliveryAdmission deliver(intake::IntakeOwner &owner, DeliveryContext context,
-                          std::string_view frame, std::uint64_t generation,
-                          const astro::AcknowledgedRoute &route, astro::CoverageJournal &journal,
-                          DeliveryCompletion completion) {
+namespace {
+// Ingest synchronously, then let the selected intake owner complete its single command. A cut
+// sends an ordinary tip to the rules.
+DeliveryAdmission hand_over(intake::IntakeOwner &owner, DeliveryContext context,
+                            std::string_view frame, std::uint64_t generation,
+                            const astro::AcknowledgedRoute &route, astro::CoverageJournal &journal,
+                            rule_intake::Capture cut, DeliveryCompletion completion) {
     if (!completion)
         return StorageError::invalid_work;
     if (QThread::currentThread() != owner.writer.thread())
@@ -195,11 +204,12 @@ DeliveryAdmission deliver(intake::IntakeOwner &owner, DeliveryContext context,
         return StorageError::invalid_work;
 
     const auto selected = context.source;
-    const auto call = std::holds_alternative<intake::Item>(*handoff.command)
-                          ? HoldCall::submit
-                          : HoldCall::retain_overflow;
+    auto *item = std::get_if<intake::Item>(&*handoff.command);
+    const auto call = !item ? HoldCall::retain_overflow
+                      : cut ? HoldCall::receive
+                            : HoldCall::submit;
     auto inputs = std::make_shared<intake::OwnerInputs>(owner.inputs);
-    if (call == HoldCall::submit) {
+    if (item) {
         inputs->capture = bind_capture(std::move(context), std::move(inputs->capture));
         if (!inputs->capture)
             return StorageError::invalid_work;
@@ -208,11 +218,33 @@ DeliveryAdmission deliver(intake::IntakeOwner &owner, DeliveryContext context,
     intake::IntakeOwner bound{owner.writer,      owner.startup,  *inputs,   owner.history,
                               owner.successor,   owner.gap,      owner.cut, owner.handoff,
                               owner.application, owner.execution};
-    return intake::submit(
-        bound, selected, std::move(*handoff.command),
-        [inputs, call, completion = std::move(completion)](intake::IntakeOutcome outcome) {
-            completion(project(call, std::move(outcome)));
-        });
+    auto done = [inputs, call, completion = std::move(completion)](intake::IntakeOutcome outcome) {
+        completion(project(call, std::move(outcome)));
+    };
+    if (call == HoldCall::receive)
+        return rule_intake::receive(bound, selected, live_item(std::move(*item)), std::move(cut),
+                                    std::move(done));
+    return intake::submit(bound, selected, std::move(*handoff.command), std::move(done));
+}
+} // namespace
+
+DeliveryAdmission deliver(intake::IntakeOwner &owner, DeliveryContext context,
+                          std::string_view frame, std::uint64_t generation,
+                          const astro::AcknowledgedRoute &route, astro::CoverageJournal &journal,
+                          DeliveryCompletion completion) {
+    return hand_over(owner, std::move(context), frame, generation, route, journal, {},
+                     std::move(completion));
+}
+
+DeliveryAdmission deliver_live(intake::IntakeOwner &owner, DeliveryContext context,
+                               std::string_view frame, std::uint64_t generation,
+                               const astro::AcknowledgedRoute &route,
+                               astro::CoverageJournal &journal, rule_intake::Capture cut,
+                               DeliveryCompletion completion) {
+    if (!cut)
+        return StorageError::invalid_work;
+    return hand_over(owner, std::move(context), frame, generation, route, journal, std::move(cut),
+                     std::move(completion));
 }
 
 } // namespace subathon::server::streamelements_intake

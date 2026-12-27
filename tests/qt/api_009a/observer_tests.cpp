@@ -58,7 +58,7 @@ const QString offline =
 QString arrival(int n, QString detail = fields, int c = 1, QString phase = "after_ack") {
     return QString("arrival arrival=%1 connection=%2 phase=%3 ").arg(n).arg(c).arg(phase) + detail;
 }
-QString result(int n, QString verdict = "recorded", QString time = readTime,
+QString result(int n, QString verdict = "admitted", QString time = readTime,
                QString outcome = "committed") {
     return QString("result arrival=%1 outcome=%2 verdict=%3 hold=none contribution=none time=%4")
         .arg(n)
@@ -187,23 +187,25 @@ class ObserverTests final : public QObject {
     void S04() {
         Trace log;
         Providers p;
-        QVERIFY(p.activate() && p.ack() && p.final(frame.toStdString(), 1, Verdict::recorded));
+        QVERIFY(p.activate() && p.ack() && p.final(frame.toStdString(), 1, Verdict::admitted));
         log.check(normal + Lines{arrival(1), result(1)});
     }
     void S05() {
         Trace log;
         Providers p;
         QVERIFY(p.activate() && p.ack());
-        QVERIFY(p.final(frame.toStdString(), 1, Verdict::recorded));
+        QVERIFY(p.final(frame.toStdString(), 1, Verdict::admitted));
         QVERIFY(p.final(frame.toStdString(), 2, Verdict::retry));
         QVERIFY(
             p.final(QByteArray(frame).replace("723.45", "3").toStdString(), 3, Verdict::conflict));
-        QVERIFY(p.final(QByteArray(frame).replace("peach", "lime").toStdString(), 4,
-                        Verdict::recorded));
-        log.check(normal + Lines{arrival(1), result(1), arrival(2, repeat),
-                                 result(2, "retry", unseen), arrival(3, repeat),
-                                 result(3, "conflict", unseen), arrival(4, sharedPayment),
-                                 result(4)});
+        QVERIFY(p.final(QByteArray(frame).replace("peach", "lime").toStdString(), 4, Verdict::held,
+                        ci::HoldReason::repeated_payment_reference));
+        log.check(normal +
+                  Lines{arrival(1), result(1), arrival(2, repeat), result(2, "retry", unseen),
+                        arrival(3, repeat), result(3, "conflict", unseen),
+                        arrival(4, sharedPayment),
+                        result(4, "held").replace("hold=none", "hold=repeated_payment_reference"),
+                        "activation state=held reason=none mode=new"});
     }
     void S06() {
         Trace log;
@@ -217,10 +219,10 @@ class ObserverTests final : public QObject {
             auto bytes = QByteArray(frame).replace("peach", QByteArray::number(++n));
             bytes.replace("plum", QByteArray::number(n));
             bytes.replace(R"("createdAt":"1970-01-01T00:00:04Z",)", stamp);
-            QVERIFY(p.final(bytes.toStdString(), n, Verdict::recorded));
+            QVERIFY(p.final(bytes.toStdString(), n, Verdict::admitted));
             expected << arrival(n, QString(fields).replace("created=present", "created=" + created),
                                 n <= 3 ? 1 : 2)
-                     << result(n, "recorded", time);
+                     << result(n, "admitted", time);
         };
         tip(R"("createdAt":"1970-01-01T00:00:00Z",)", "read start=before ack=before gap=unknown");
         tip(R"("createdAt":"1970-01-01T00:00:02Z",)", "read start=after ack=before gap=unknown");

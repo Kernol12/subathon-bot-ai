@@ -132,4 +132,29 @@ intake::Item to_item(const streamelements_astro::Attempt &attempt) {
             bytes(normalized_tag)};
 }
 
+intake::Item live_item(intake::Item item) {
+    item.normalized = bytes(live_tag);
+    item.disjointness_proof = bytes(live_proof);
+    return item;
+}
+
+intake::DisjointnessValidator validator(const Registration &registration) {
+    return [registration](const intake::Selection &selection, const intake::Item &item) {
+        return selection.scope == registration.scope &&
+                       selection.profile == registration.profile_revision &&
+                       selection.fence.generation == registration.generation && live_shape(item)
+                   ? intake::DisjointnessVerdict::proved
+                   : intake::DisjointnessVerdict::unproved;
+    };
+}
+
+std::optional<intake::Item> recorded_form(const QByteArray &normalized, const intake::Item &item) {
+    if (normalized != bytes(normalized_tag) || !live_shape(item))
+        return {};
+    auto old = item;
+    old.normalized = normalized;
+    old.disjointness_proof.clear();
+    return old;
+}
+
 } // namespace subathon::server::streamelements_intake

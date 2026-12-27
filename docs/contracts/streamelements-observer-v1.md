@@ -65,6 +65,9 @@ No other fields, identifiers, text, hashes, values or timestamps are permitted.
   completion. A missing callback leaves no result. A projected verdict on completion
   means committed, including replay or conflict. Unobserved facts stay unknown.
   A synchronous refusal has no hold or contribution from this call.
+  Since #1587 admitted means committed rule custody, not a credit, and recorded a
+  receipt without custody. Held also names a repeated payment, which has custody.
+  Each still shows contribution=none, because the contribution follows the receipt.
 - T7, B1, R4. Only valuation sees the parsed creation time. No call means
   not_observed, a call without a parsed time means not_read. O = before|after|unknown.
   Compare at arrival against the first Astro Start in this intake, the latest

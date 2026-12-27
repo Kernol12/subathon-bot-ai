@@ -93,21 +93,29 @@ class LaneRegistry final : public ci::StartupProfileRegistry {
     tw::Live twitchLive;
     se::Live astroLive;
     std::vector<ci::HistoryProfile> profiles;
+    std::vector<std::pair<ci::Scope, ci::DisjointnessValidator>> proofs;
 
   public:
-    ci::DisjointnessValidator proof;
     void bind(const ci::StartupLane &lane, const QByteArray &revision) {
         auto &scope = lane.member.scope;
         if (scope.provider == "twitch") {
             tw::Registration reg{scope, revision, lane.profile_revision, lane.cursor_contract,
                                  lane.planned_generation};
-            proof = tw::validator(reg);
+            proofs.emplace_back(scope, tw::validator(reg));
             profiles.push_back({*this, tw::profile(reg, twitch.emplace(reg), twitchLive), {}});
         } else {
             se::Registration reg{scope, revision, lane.profile_revision, lane.cursor_contract,
                                  lane.planned_generation};
+            proofs.emplace_back(scope, se::validator(reg));
             profiles.push_back({*this, se::profile(reg, astro.emplace(reg), astroLive), {}});
         }
+    }
+    // The validator of the selection's own lane decides (#1587).
+    ci::DisjointnessVerdict prove(const ci::Selection &s, const ci::Item &item) const {
+        for (auto &[scope, proof] : proofs)
+            if (scope == s.scope)
+                return proof(s, item);
+        return ci::DisjointnessVerdict::unproved;
     }
     const ci::HistoryProfile *route(const ci::Scope &scope) const {
         for (auto &p : profiles)
@@ -517,7 +525,25 @@ struct Intake::State : QObject {
                 registry.route(scope)->snapshot->history,
                 std::move(capture),
                 {},
-                registry.proof};
+                [this](auto &selection, auto &item) { return registry.prove(selection, item); },
+                se::recorded_form};
+    }
+    // The pause and the author of a new receipt, sampled in its transaction. None refuses it.
+    rule_intake::Capture ruleCut(const ci::Scope &scope) {
+        return [this, scope](const SqliteWorkSession &s) -> std::optional<rule_intake::Cut> {
+            auto check =
+                authority->resolve(s, {ci::StartupAction::inspect, startup->binding, scope, true});
+            if (!std::holds_alternative<ci::StartupPermit>(check))
+                return {};
+            auto head = SqliteApplicationBundleStore(s).read_state();
+            if (!head || head->configuration_ref != file().configuration_ref)
+                return {};
+            auto value = program.project(*head);
+            if (auto live = std::get_if<detail::LiveCut>(&value))
+                return rule_intake::Cut{live->paused,
+                                        lanes.configuration.execution_principal.toStdString()};
+            return {};
+        };
     }
     ci::IntakeOwner owner(const ci::OwnerInputs &in) {
         return {program.writer_,
@@ -631,21 +657,6 @@ struct Intake::State : QObject {
             return support;
         }));
         auto service = owner(*in);
-        auto cut = [this, scope = source.scope](
-                       const SqliteWorkSession &s) -> std::optional<rule_intake::Cut> {
-            auto check =
-                authority->resolve(s, {ci::StartupAction::inspect, startup->binding, scope, true});
-            if (!std::holds_alternative<ci::StartupPermit>(check))
-                return {};
-            auto head = SqliteApplicationBundleStore(s).read_state();
-            if (!head || head->configuration_ref != file().configuration_ref)
-                return {};
-            auto value = program.project(*head);
-            if (auto live = std::get_if<detail::LiveCut>(&value))
-                return rule_intake::Cut{live->paused,
-                                        lanes.configuration.execution_principal.toStdString()};
-            return {};
-        };
         ++deliveries;
 #ifdef SUBATHON_TWITCH_OBSERVER
         auto complete = [this, in, done, source, number](ci::IntakeOutcome o) {
@@ -684,7 +695,8 @@ struct Intake::State : QObject {
             if (done)
                 done(out);
         };
-        auto error = rule_intake::receive(service, source, std::move(item), cut, complete);
+        auto error =
+            rule_intake::receive(service, source, std::move(item), ruleCut(source.scope), complete);
         if (error != StorageError::none)
             complete({error});
     }
@@ -715,13 +727,18 @@ struct Intake::State : QObject {
                                      [this](auto &item) { return valuation(item); });
 #endif
                     auto service = owner(in);
-                    auto admission = se::deliver(service, context, frame, generation, route,
-                                                 journal, [this, done](auto out) {
-                                                     --deliveries;
-                                                     done(std::move(out));
-                                                     if (stopping)
-                                                         drain();
-                                                 });
+                    auto admission =
+                        se::deliver_live(service, context, frame, generation, route, journal,
+                                         ruleCut(context.source.scope), [this, done](auto out) {
+                                             const bool custody = acknowledged(out.intake) &&
+                                                                  out.intake.result->custody;
+                                             --deliveries;
+                                             done(std::move(out));
+                                             if (stopping)
+                                                 drain();
+                                             else if (custody)
+                                                 wake();
+                                         });
                     if (admission == se::DeliveryAdmission{StorageError::none})
                         ++deliveries;
                     return admission;
@@ -853,8 +870,7 @@ void Intake::receive(ci::Selection s, ci::Item i, core::ReceiptArrival a, Comple
 }
 std::variant<Inert, ci::DisjointnessVerdict> Intake::validate(const ci::Selection &s,
                                                               const ci::Item &i) const {
-    auto &proof = state_->registry.proof;
-    return state_->started && proof ? proof(s, i) : ci::DisjointnessVerdict::unproved;
+    return state_->started ? state_->registry.prove(s, i) : ci::DisjointnessVerdict::unproved;
 }
 Answer<ci::CapturedSupport> Intake::capture(const se::DeliveryContext &c,
                                             const ci::Item &item) const {

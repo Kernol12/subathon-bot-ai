@@ -38,5 +38,8 @@ cited rulings and the owner contracts, never from the code.
 | L1 variants | after T, a second tip `tip-2` sharing exactly one of: transactionId, amount, username, createdAt | each `held` as L1 (equal fields confer no proof, r3 l.104-106) | 1078.1 point 4 |
 | L2 | — | covered by L1: with an empty proof no validator is asked (connector_intake_live.cpp:194-195) | 1078.2 |
 
+M1 and L1 describe `to_item` and a submit without a rule cut. Since #1587 the program sends live tips
+with a v2 tag, a proof and a cut: `docs/contracts/streamelements-live-tips-v1.md`.
+
 Dropped: V1-V3 (no validator is built, 1078.1). 12 rows: C 3, P 3, M 3, A 2, L 1, plus four
 L1 variants as data rows of the L1 function (L2 is covered by L1).
