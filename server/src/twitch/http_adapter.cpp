@@ -37,6 +37,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <subathon/server/detail/twitch_http_loopback.hpp>
@@ -48,7 +49,9 @@
 namespace subathon::server::twitch {
 namespace {
 
+using Hosts = std::span<const std::string_view>; // Of one of these two lists.
 constexpr std::array<std::string_view, 2> twitch_hosts{"id.twitch.tv", "api.twitch.tv"};
+constexpr std::array<std::string_view, 1> frankfurter_hosts{"api.frankfurter.dev"};
 constexpr std::size_t no_limit = std::numeric_limits<std::size_t>::max();
 
 // --- Request rules ------------------------------------------------------------------------------
@@ -83,12 +86,12 @@ struct Target {
     std::string_view host;
     std::string_view target;
 };
-std::optional<Target> parse_url(std::string_view url) {
+std::optional<Target> parse_url(std::string_view url, Hosts hosts) {
     constexpr std::string_view scheme = "https://";
     if (!url.starts_with(scheme))
         return std::nullopt;
     const auto rest = url.substr(scheme.size());
-    for (const auto host : twitch_hosts) {
+    for (const auto host : hosts) {
         if (!rest.starts_with(host) || rest.size() == host.size() || rest[host.size()] != '/')
             continue;
         const auto target = rest.substr(host.size());
@@ -369,6 +372,9 @@ HttpResponse response_of(std::string_view raw, const Reader &reader) {
 } // namespace
 
 struct TwitchHttpAdapter::State {
+    explicit State(Hosts only) : hosts(only) {}
+
+    const Hosts hosts;
     QThread thread;
     QObject *context = nullptr; // lives on `thread`
     bool loopback = false;
@@ -563,14 +569,15 @@ struct TwitchHttpAdapter::State {
     void abort(const Job *key) { finish(key, TransportFailure::outcome_unknown); }
 };
 
-TwitchHttpAdapter::TwitchHttpAdapter() : state_(std::make_unique<State>()) {
+TwitchHttpAdapter::TwitchHttpAdapter(std::unique_ptr<State> state) : state_(std::move(state)) {
     state_->context = new QObject;
     state_->context->moveToThread(&state_->thread);
     state_->thread.start();
 }
 
-// Not implemented yet (#1815): the hosts are still those of Twitch.
-TwitchHttpAdapter::TwitchHttpAdapter(Frankfurter) : TwitchHttpAdapter() {}
+TwitchHttpAdapter::TwitchHttpAdapter() : TwitchHttpAdapter(std::make_unique<State>(twitch_hosts)) {}
+TwitchHttpAdapter::TwitchHttpAdapter(Frankfurter)
+    : TwitchHttpAdapter(std::make_unique<State>(frankfurter_hosts)) {}
 
 TwitchHttpAdapter::~TwitchHttpAdapter() {
     state_->on_thread(
@@ -587,7 +594,7 @@ TwitchHttpAdapter::~TwitchHttpAdapter() {
 std::variant<HttpResponse, TransportFailure>
 TwitchHttpAdapter::exchange(const HttpRequest &request) {
     const auto deadline = std::chrono::steady_clock::now() + request.deadline;
-    const auto target = parse_url(request.url);
+    const auto target = parse_url(request.url, state_->hosts);
     if (!target || !request_allowed(request))
         return TransportFailure::not_sent;
     auto job = std::make_shared<Job>(request, *target);

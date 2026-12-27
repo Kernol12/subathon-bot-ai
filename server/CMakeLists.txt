@@ -999,7 +999,7 @@ if(TARGET subathon_server_program AND TARGET subathon_auth_routes
         subathon_streamelements_astro_session)
     subathon_target_options(subathon_server_host)
     # The process entry serves through this composition where it exists (main.cpp).
-    target_link_libraries(subathon_server PRIVATE subathon_server_host)
+    target_link_libraries(subathon_server PRIVATE subathon_server_host subathon_server_rates)
     target_compile_definitions(subathon_server PRIVATE SUBATHON_SERVER_HOST)
     configure_file("${PROJECT_SOURCE_DIR}/deploy/native/deployment.release.in"
         "${CMAKE_CURRENT_BINARY_DIR}/deployment.release" @ONLY NEWLINE_STYLE UNIX)
