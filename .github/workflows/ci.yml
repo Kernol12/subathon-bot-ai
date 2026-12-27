@@ -610,7 +610,7 @@ jobs:
           $selected
           if ($selected -notlike "*=$env:QT_KIT/*") { throw 'CMake selected Qt outside the kit' }
           $clock.Restart()
-          cmake --build --preset desktop-client-release --parallel 4
+          cmake --build --preset desktop-client-release --parallel 4 -- -k 0
           "Build: $($clock.Elapsed)"
           if ((Get-Item build/desktop/desktop/subathon_desktop.exe).Length -eq 0) { throw 'The desktop program is empty' }
       - name: Run the 20 desktop entries one after another
