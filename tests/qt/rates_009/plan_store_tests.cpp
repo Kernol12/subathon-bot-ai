@@ -649,6 +649,51 @@ class ExactPlanStore final : public QObject {
                 }
             });
     }
+    void P18_unselectedClosure() {
+        // Revision 2 gets a snapshot of its own: T in place of S, the last EVK1
+        // byte and RSV1 byte 9 (after the magic and the U32 length of the key).
+        const History h{revision(1, quote()), revision(2, quote("T")), revision(3)};
+        struct Row {
+            QString damage;
+            bool appends;
+        };
+        for (const auto &row :
+             {Row{"", true},
+              Row{"UPDATE subathon_plan_revisions SET exact_document=substr(exact_document,1,46) "
+                  "WHERE exact_snapshot_ref=X'54'",
+                  false},
+              Row{"DELETE FROM subathon_valuation_snapshots WHERE snapshot_ref=X'54'", false},
+              Row{"UPDATE subathon_valuation_snapshots SET document=substr(document,1,135) "
+                  "WHERE snapshot_ref=X'54'",
+                  true}})
+            scenario([&](auto &w, auto &raw, auto &) {
+                install(w, raw, h);
+                require(raw.exec("INSERT INTO subathon_valuation_snapshots SELECT X'54',format_ref,"
+                                 "CAST(substr(document,1,8)||X'54'||substr(document,10) AS BLOB) "
+                                 "FROM subathon_valuation_snapshots") &&
+                            raw.exec("UPDATE subathon_plan_revisions SET exact_snapshot_ref=X'54',"
+                                     "exact_document=CAST(substr(exact_document,1,46)||X'54' AS "
+                                     "BLOB) WHERE revision=?",
+                                     {sql::id_blob(2)}),
+                        "Give revision 2 its own snapshot");
+                if (!row.damage.isEmpty())
+                    require(raw.exec(row.damage) && raw.scalar("SELECT changes()").toInt() == 1,
+                            "Damage one row of revision 2");
+                if (row.appends) {
+                    write_plan(w, revision(4));
+                    if (row.damage.isEmpty())
+                        read_plan(w, {h[0], h[1], h[2], revision(4)});
+                    else
+                        storage_error(w, Reason::invalid_stored_data,
+                                      [](auto s) { (void)Store(s).find("P"); });
+                } else {
+                    const auto before = raw.snapshot();
+                    storage_error(w, Reason::invalid_stored_data,
+                                  [](auto s) { (void)Store(s).append("P", 3, revision(4)); });
+                    require(raw.snapshot() == before, "Refused append writes nothing");
+                }
+            });
+    }
 };
 } // namespace
 
