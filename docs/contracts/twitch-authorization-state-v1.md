@@ -194,8 +194,8 @@ stored row follows the landed COMMIT.
 - **Single-flow admission.** A management flow refuses `store_failed` before any I/O while another flow is in flight, while a
   service unit is held, or while store-unavailable; its `AuthorityPort` pre-check comes first (`denied` before `store_failed`; PR §4; C333-5). Callbacks are admitted by §7 steps 3 and 5.
 - **Console caller** (#977). In first setup and credential change below, a console caller's authority is the
-  entitlement of §3 "Console authority" in place of fresh authentication, and it has no pre-check. Its callback URL
-  is the server file's `providers.twitch.installation_callback_url` (#1417), passed in the context by composition.
+  entitlement of §3 "Console authority" in place of fresh authentication, and it has no pre-check. Composition
+  passes the file’s callback URL or, if absent, the checked deployment origin plus `/twitch` when available.
 
 **Probe.** Every submission first runs one probe of the submitted pair (spec l.486):
 1. **Client credentials** with the submitted pair (D2). A 200 must have a JSON object body with `access_token` a

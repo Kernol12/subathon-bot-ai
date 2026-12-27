@@ -6,10 +6,14 @@ The bundled Caddy edge needs Python 3.12 or newer at `/usr/bin/python3`, standar
 
 ## Server file
 
-The server reads one owner-edited JSON server file at start; its format is the contract in `server/include/subathon/server/server_file_configuration.hpp`. Use revision 2 (`"revision": 2`) and enter both of these keys **before the first Start**:
+The server reads one owner-edited JSON server file at start; its format is the contract in `server/include/subathon/server/server_file_configuration.hpp`. Use revision 2 (`"revision": 2`) and enter the keys that you need **before the first Start**:
 
-- `providers.streamelements.channel_id`: the StreamElements Account ID;
-- `providers.twitch.installation_callback_url`: the Twitch callback URL (`https://...`).
+- `providers.streamelements.channel_id`: the StreamElements Account ID, always needed for StreamElements;
+- `providers.twitch.installation_callback_url`: only if Twitch must use another callback URL (`https://...`). Your value is used exactly as written.
+
+With a checked `--deployment` record the server makes the Twitch callback URL itself: your public address and `/twitch`, for example `https://timer.example/twitch`. It does so at every start, never writes it into the file, and also does it for an existing or restored event whose file has none. Connections shows the URL in use if the credential key works. Copy it exactly into your Twitch application. After Twitch sends you there, copy the whole address from the browser into the program, even if the page does not load. After a change of the public address, register the new URL with Twitch.
+
+**Link Twitch before the first Start**, and renew a link that needs a new sign-in. If Twitch was never linked or is unlinked, and the server made the URL, the event starts with StreamElements alone. A later Twitch link is kept but does not count in that event. With a URL in the file the event waits for the link.
 
 To give milestones a name, use revision 3 (`"revision": 3`) and add `name` after `target_points`, also **before the first Start**. Every name is optional: `{ "milestone_ref": "m1", "target_points": "100", "name": "Karaoke" }`. A name has 1 to 160 bytes of UTF-8 and is shown as plain text. It may not contain control characters or line breaks, or only spaces. Everything else stays as in revision 2, and files of revision 1 or 2 keep working without names.
 
@@ -27,7 +31,7 @@ A rule may exclude only a rule of the same file that ranks lower: one with a sma
 
 ## Linux startup example
 
-Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Each missing key leaves its own provider setup unavailable. It is a file of revision 2, so its milestones have no names. Keep credentials out of this file.
+Copy [server.example.json](server.example.json) to `server.json` and edit it for your event. All values are examples, including EUR, one hour of Main time, two minutes of fresh grace, milestones at 100 and 250.5 points, and a minute added for a tier `1000` subscription or a cheer of at least 100 bits. The sample omits the two optional provider keys above. Without the Account ID StreamElements is unavailable, and without a callback URL in the file and a deployment record Twitch is too. It is a file of revision 2, so its milestones have no names. Keep credentials out of this file.
 
 Keep `milestones.track_ref` as it was at the owner's first sign-in. The rights for the milestones and for points belong to this name. With another name the program does not show the milestones, and rules that add points are not carried out.
 

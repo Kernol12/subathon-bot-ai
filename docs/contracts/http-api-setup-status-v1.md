@@ -1,4 +1,4 @@
-# HTTP API — setup status v1, revision 3
+# HTTP API — setup status v1, revision 4
 
 [API-007](https://github.com/Kernol12/subathon-bot-ai/issues/290), decisions
 290.2–290.4, specification v0.45 §16 SETUP-01. Identity
@@ -34,8 +34,8 @@ closed. Every member is required. Arrays have the order given here.
 | `rule_count`, `milestone_count` | Counts of definitions and targets as unsigned decimal strings without leading zeroes |
 | `providers` | Two objects with `provider` (`twitch` then `streamelements`), `configured` (boolean), `linked` (boolean or null) |
 
-Configured means the file supplies the Twitch installation callback URL or
-StreamElements Account ID respectively. Read `linked` from the same snapshot as
+Configured means that a Twitch callback address is in use, from the file or made by a
+checked deployment (#1844), or that the file has a StreamElements Account ID. Read `linked` from the same snapshot as
 [provider status](http-api-provider-status-v1.md) §2. Without a reader it is null.
 The `services` step depends only on configuration, regardless of the link.
 No rate provider, URL, identifier, private name, credential,

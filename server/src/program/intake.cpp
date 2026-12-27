@@ -55,8 +55,14 @@ SqlStatement evidence(const IntakePolicy &policy, const ServerFileConfiguration 
 }
 QList<ci::Scope> selected(const IntakePolicy &p, const ServerFileConfiguration &file) {
     QList<ci::Scope> scopes;
-    if (file.twitch_installation_callback_url) {
-        auto user = p.broadcaster ? p.broadcaster() : std::nullopt;
+    std::optional<IntakePolicy::Automatic> automatic;
+    if (!file.twitch_installation_callback_url && p.automatic)
+        automatic = p.automatic();
+    if (automatic && !automatic->registered)
+        return {};
+    if (automatic ? automatic->needs("twitch")
+                  : file.twitch_installation_callback_url.has_value()) {
+        auto user = automatic ? automatic->user : p.broadcaster ? p.broadcaster() : std::nullopt;
         if (!user || user->empty())
             return {};
         scopes.append(tw::scope(blob(p.installation), blob(*user)));
@@ -418,7 +424,16 @@ struct Intake::State : QObject {
             req.members.append(lane.member);
         }
         if (ci::register_first(*startup, req, [this](auto out) {
-                if (!out.work || !committed(*out.work) || !out.result)
+                const bool known = out.work && committed(*out.work) && out.result;
+                // First of all: after a stop the next intake must know the set too.
+                if (policy.registered && (!known || out.result->projection)) {
+                    IntakePolicy::Registered set;
+                    if (known)
+                        for (set.emplace(); const auto &member : out.result->projection->members)
+                            set->insert(member.scope.provider);
+                    policy.registered(std::move(set));
+                }
+                if (!known)
                     return unknown();
                 if (out.result->status == ci::IntakeStatus::stale ||
                     out.result->status == ci::IntakeStatus::conflict)

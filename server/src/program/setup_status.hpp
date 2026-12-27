@@ -13,6 +13,7 @@ struct Observation {
     bool started = false;
     bool denied = false;
     provider::Links links{};
+    bool twitch = false; // a callback address that the file does not have (#1844)
 };
 api_negotiation::Reply project(const ServerFileConfiguration &, Observation,
                                std::optional<detail::LiveUnavailable> reason,

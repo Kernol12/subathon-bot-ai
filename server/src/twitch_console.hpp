@@ -4,8 +4,8 @@
 // docs/contracts/identity-enrollment-v1.md §8 (C1-C8) and of streamelements_console.hpp in its
 // own adapter (977.4 point 7) and calls the console overloads of twitch_authorization.hpp
 // (docs/contracts/twitch-authorization-state-v1.md §3 "Console authority", §7). #1306 composes
-// the listener and passes the server file's callback URL. Server-private, library
-// subathon_twitch_console.
+// the listener and passes the callback address in use, from the server file or the checked
+// deployment (#1844). Server-private, library subathon_twitch_console.
 //
 // T1 Listener: its own QLocalServer at a path given by composition, separate from #245's and
 //    #1375's sockets. The socket's folder belongs to the server's user with no group or other
@@ -91,7 +91,7 @@ inline constexpr std::size_t reply_limit = 65536;
 struct Options {
     QString path;                                          // T1: given by composition
     uid_t server_uid = 0;                                  // T2: composition passes geteuid()
-    ConnectorSetupContext context;                         // T3: the server file's callback URL
+    ConnectorSetupContext context;                         // T3: the callback address in use
     int request_deadline_ms = default_request_deadline_ms; // T4
 };
 

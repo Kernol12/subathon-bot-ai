@@ -171,6 +171,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     SqliteReader *reader = nullptr;
     provider::Reader providers;
     twitch_setup::Ports twitch;
+    std::optional<std::string> callback; // the Twitch callback address in use
     streamelements_setup::Ports streamelements;
     review::Port review;
     SqliteWriter *writer = nullptr;
@@ -323,9 +324,10 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                         try {
                             const auto snapshot = providers ? providers() : provider::Snapshot{};
                             if (route == provider_index)
-                                return provider::project(file(), snapshot);
+                                return provider::project(file(), snapshot, callback.has_value());
                             auto observed = facts;
-                            observed.links = provider::links(file(), snapshot);
+                            observed.twitch = callback.has_value();
+                            observed.links = provider::links(file(), snapshot, observed.twitch);
                             std::optional<std::int64_t> utc;
                             if (!facts.started && file().timer.config.hard_end_utc_ms)
                                 utc = program->sample_utc_ms();
@@ -359,11 +361,11 @@ TimerDispatcher::twitch_reply(twitch::SessionBinding actor,
                               std::shared_ptr<twitch_setup::Request> request) const {
     if (!request) {
         // Without a configured callback address nothing is read (§4), so no port is asked.
-        if (!file().twitch_installation_callback_url)
+        if (!callback)
             return twitch_setup::project({.revision = 1, .link = twitch::GrantState::uncertain},
                                          {});
         const auto state = twitch.read ? twitch.read(actor) : std::nullopt;
-        return state ? twitch_setup::project(*state, file().twitch_installation_callback_url)
+        return state ? twitch_setup::project(*state, callback)
                      : public_reply::failure(503, "unavailable");
     }
     if (!twitch.enter)
@@ -950,6 +952,9 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     timer->reader = i.reader.get();
     timer->providers = d.providers;
     timer->twitch = d.twitch;
+    // A deployment that was not bound has the address of the file alone.
+    timer->callback = d.twitch_callback ? d.twitch_callback
+                                        : bound.configuration.twitch_installation_callback_url;
     timer->streamelements = d.streamelements;
     timer->review = d.review;
     timer->writer = &bound.writer;

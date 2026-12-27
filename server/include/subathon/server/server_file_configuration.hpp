@@ -41,8 +41,10 @@
 //                             Absent: as if installation_callback_url were absent
 //   providers.twitch.installation_callback_url   (revision 2, optional)
 //                             string, 1-2048 bytes, each byte 0x21-0x7E, "https://" and at
-//                             least one byte after it. #977 owns its meaning. Absent: #333's
-//                             callback_unconfigured (977.4 point 5)
+//                             least one byte after it. #977 owns its meaning. Absent: stays absent
+//                             in the file. A checked deployment supplies the address on every
+//                             launch (#1844). Without both: #333's callback_unconfigured
+//                             (977.4 point 5)
 //   milestones.track_ref      string, 1-256 bytes
 //   milestones.targets[]      at most 4096 of { "milestone_ref": string 1-256 bytes,
 //                             "target_points": decimal string whose value times 1,000,000 is
