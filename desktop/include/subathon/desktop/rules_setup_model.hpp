@@ -118,7 +118,8 @@ class RulesSetupModel final : public QObject {
     // Begins and ends the draft, not while either is out. The Bits stay as they are.
     Q_INVOKABLE void switchRule();
     Q_INVOKABLE void discard();
-    // Nothing without canSave(). Once it is out, neither a Start nor a later answer ends it.
+    // Nothing without canSave(). Once it is out, a Start does not end it, and of the later answers
+    // only its own does.
     Q_INVOKABLE void save();
 
   signals:
@@ -148,6 +149,7 @@ class RulesSetupModel final : public QObject {
     // until the owner goes on.
     void dropTrial(bool changed = false);
     bool expire();     // drops the rules once they are too old, and says whether it did
+    void lapse();      // an action finds that the draft is no longer ready: it needs a new trial
     void beginTrial(); // drops it, the draft with its save and what was typed
     bool saving() const;
     void endSave(); // nobody waits for its answer any more, so that its outcome is not known

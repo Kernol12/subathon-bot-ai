@@ -90,6 +90,7 @@ Row {
         readonly property bool wrong: model?.trialId === "guided.bad_bits"
         readonly property string notice: wrong ? "" : model?.trialId ?? ""
         readonly property var outcome: model?.trial ?? ({})
+        readonly property bool refused: !!outcome.refusal
         readonly property bool offered: ready || !!notice || !!saveNotice
         // The rule switched, which stays when another one is selected.
         readonly property var draft: model?.draft ?? ({})
@@ -125,6 +126,8 @@ Row {
         onSaveNoticeChanged: panel.announced(said)
         // The list comes back after a save, above what is said of it.
         onReadyChanged: if (ready && saveNotice) panel.announced(said)
+        // A refusal is only there with the list, also when it came before it.
+        onRefusedChanged: if (refused) panel.announced(said)
         // Also that the change can no longer be tried.
         onNoticeChanged: if (switched && notice) panel.announced(said)
 

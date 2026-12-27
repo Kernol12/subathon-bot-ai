@@ -101,6 +101,12 @@ bool RulesSetupModel::expire() {
 
 bool RulesSetupModel::saving() const { return saveId_ == kSaving; }
 
+void RulesSetupModel::lapse() {
+    dropTrial();
+    nextPoll_ = now_();
+    update(true);
+}
+
 void RulesSetupModel::endSave() {
     ++saveGeneration_;
     if (!saving())
@@ -416,7 +422,7 @@ void RulesSetupModel::submit() {
     if (!fresh())
         return update();
     if (draft_ && !readyNow())
-        return;
+        return ready() ? lapse() : void();
     trial_.reset();
     if (draft_)
         draft_->refused.reset();
@@ -502,8 +508,12 @@ QString RulesSetupModel::saveId() const {
 }
 
 void RulesSetupModel::save() {
-    if (!canSave() || !readyNow())
-        return rules_ && !fresh() ? update() : void();
+    if (rules_ && !fresh())
+        return update();
+    if (!canSave())
+        return;
+    if (!readyNow())
+        return lapse();
     if (!draft_->sent || draft_->sent->revision != trial_->revision)
         draft_->operation = QString::fromLatin1(QUuid::createUuid().toRfc4122().toHex());
     draft_->sent = *trial_;
@@ -529,9 +539,7 @@ void RulesSetupModel::save() {
     // The event can have started by now, or what the trial was accepted with is too old.
     if (!trial_ || !readyNow()) {
         saveId_.clear();
-        dropTrial();
-        nextPoll_ = now_();
-        return update(true);
+        return lapse();
     }
     transport_->saveDraft(authorization, body, [self, generation](TransportResult result) {
         if (self && self->saveGeneration_ == generation && self->saving())
