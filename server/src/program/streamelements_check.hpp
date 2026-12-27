@@ -52,9 +52,10 @@ class Checker final : public QObject {
     void stop();
 
   private:
+    enum class Phase { opening, welcome, response, ended };
     struct Slot;
     void receive(std::uint64_t connection, const websocket_client::Event &);
-    void enter(int phase); // with its own deadline
+    void enter(Phase); // with its own deadline
     void subscribe();
     void settle(std::string channel);
     void end(std::string_view state, bool close = true); // wipes the token

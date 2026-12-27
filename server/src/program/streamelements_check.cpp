@@ -18,7 +18,6 @@ namespace subathon::server::program::streamelements_check {
 namespace {
 namespace ws = websocket_client;
 namespace a = streamelements_astro_session;
-enum Phase { opening, welcome, response, ended };
 
 std::string fresh_hex() {
     std::array<unsigned char, 16> bytes;
@@ -75,7 +74,7 @@ struct Checker::Slot {
     std::unique_ptr<CheckRequest> request; // the token, until the check ends
     std::uint64_t connection{};
     std::unique_ptr<ws::Port> port{};
-    int phase = opening;
+    Phase phase = Phase::opening;
     std::int64_t deadline{};
     std::string nonce{};
     std::string_view state = "pending";
@@ -89,7 +88,7 @@ bool Checker::ready() const { return !stopped_ && io_.ready && io_.ready(); }
 
 bool Checker::busy() {
     expire();
-    return slot_ && slot_->phase != ended;
+    return slot_ && slot_->phase != Phase::ended;
 }
 
 api_negotiation::Reply Checker::begin(twitch::SessionBinding session,
@@ -105,7 +104,7 @@ api_negotiation::Reply Checker::begin(twitch::SessionBinding session,
     });
     auto pending = project();
     slot_->port->execute(ws::Open{connection, a::connect_url({connection, {}})});
-    enter(opening);
+    enter(Phase::opening);
     undo.dismiss();
     return pending;
 }
@@ -115,7 +114,7 @@ api_negotiation::Reply Checker::answer(const twitch::SessionBinding &session,
     expire();
     if (!slot_ || slot_->session != session || slot_->id != view(request.id))
         return public_reply::failure(409, "conflict");
-    if (request.kind == CheckRequest::Kind::cancel && slot_->phase != ended)
+    if (request.kind == CheckRequest::Kind::cancel && slot_->phase != Phase::ended)
         end("cancelled");
     return project();
 }
@@ -133,7 +132,8 @@ void Checker::stop() {
 // The port calls this from its event loop, so the slot and with it the port must stay.
 void Checker::receive(std::uint64_t connection, const ws::Event &event) {
     const auto id = std::visit([](const auto &e) { return e.id; }, event);
-    if (!slot_ || slot_->phase == ended || slot_->connection != connection || id != connection)
+    if (!slot_ || slot_->phase == Phase::ended || slot_->connection != connection ||
+        id != connection)
         return;
     const bool open =
         !std::holds_alternative<ws::Closed>(event) && !std::holds_alternative<ws::Failed>(event);
@@ -141,8 +141,8 @@ void Checker::receive(std::uint64_t connection, const ws::Event &event) {
         return end("timeout", open);
     if (!open)
         return end("lost", false);
-    if (std::holds_alternative<ws::Opened>(event) && slot_->phase == opening)
-        return enter(welcome);
+    if (std::holds_alternative<ws::Opened>(event) && slot_->phase == Phase::opening)
+        return enter(Phase::welcome);
     const auto *text = std::get_if<ws::Text>(&event);
     if (!text)
         return;
@@ -151,7 +151,7 @@ void Checker::receive(std::uint64_t connection, const ws::Event &event) {
     case a::CheckFrame::ignored:
         return;
     case a::CheckFrame::welcome:
-        return slot_->phase == welcome ? subscribe() : void();
+        return slot_->phase == Phase::welcome ? subscribe() : void();
     case a::CheckFrame::refused:
         return end("refused");
     case a::CheckFrame::invalid:
@@ -163,7 +163,7 @@ void Checker::receive(std::uint64_t connection, const ws::Event &event) {
     }
 }
 
-void Checker::enter(int phase) {
+void Checker::enter(Phase phase) {
     slot_->phase = phase;
     slot_->deadline = io_.now() + phase_ms;
     arm();
@@ -179,7 +179,7 @@ void Checker::subscribe() {
     auto &text = std::get<ws::Send>(command).text;
     const auto wipe = qScopeGuard([&text] { sodium_memzero(text.data(), text.size()); });
     slot_->port->execute(command);
-    enter(response);
+    enter(Phase::response);
 }
 
 void Checker::settle(std::string channel) {
@@ -193,7 +193,7 @@ void Checker::settle(std::string channel) {
 }
 
 void Checker::end(std::string_view state, bool close) {
-    slot_->phase = ended;
+    slot_->phase = Phase::ended;
     slot_->state = state;
     slot_->request.reset();
     if (close && slot_->port)
@@ -202,7 +202,7 @@ void Checker::end(std::string_view state, bool close) {
 }
 
 void Checker::expire() {
-    if (slot_ && slot_->phase != ended && io_.now() >= slot_->deadline)
+    if (slot_ && slot_->phase != Phase::ended && io_.now() >= slot_->deadline)
         end("timeout");
     if (slot_ && io_.now() >= slot_->began + forget_ms)
         forget();
@@ -211,7 +211,7 @@ void Checker::expire() {
 void Checker::forget() {
     if (!slot_)
         return;
-    if (slot_->phase != ended)
+    if (slot_->phase != Phase::ended)
         end("cancelled");
     slot_.reset();
     arm();
@@ -220,7 +220,7 @@ void Checker::forget() {
 void Checker::arm() {
     if (!slot_)
         return io_.schedule({}, {});
-    io_.schedule(slot_->phase == ended ? slot_->began + forget_ms : slot_->deadline,
+    io_.schedule(slot_->phase == Phase::ended ? slot_->began + forget_ms : slot_->deadline,
                  [self = QPointer(this)] {
                      if (!self)
                          return;
@@ -231,7 +231,7 @@ void Checker::arm() {
 
 api_negotiation::Reply Checker::project() const {
     QJsonObject body{{"state", QString::fromLatin1(slot_->state)}};
-    if (slot_->phase != ended)
+    if (slot_->phase != Phase::ended)
         body["check_id"] = QString::fromStdString(slot_->id);
     if (!slot_->channel.empty())
         body["channel_id"] = QString::fromStdString(slot_->channel);
