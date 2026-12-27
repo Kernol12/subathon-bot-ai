@@ -66,12 +66,12 @@
     },
     {
       "id": "configuration.changed_after_start",
-      "description": "Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names both entries that must be in the file before the first Start.",
+      "description": "Operator message for the server refusal reason configuration.changed-after-start: the server file differs from the file the subathon was first started with, so the application stays unavailable. The server cannot tell which entry changed, so the text names none.",
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The server file changed after the first Start, so the application is unavailable. The StreamElements Account ID and the Twitch callback URL must both be entered in the server file before the first Start."},
-        "de": {"text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Konto-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein."}
+        "en": {"text": "The server file changed after the first Start, so the application is unavailable. The server does not say which entry changed. Restore the server file as it was at the first Start."},
+        "de": {"text": "Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Der Server sagt nicht, welcher Eintrag geändert wurde. Stellen Sie die Serverdatei wieder so her, wie sie beim ersten Start war."}
       }
     },
     {
@@ -235,13 +235,33 @@
       }
     },
     {
+      "id": "elements.cancelled",
+      "description": "StreamElements token card, the check: cancelled.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The check was cancelled."},
+        "de": {"text": "Die Prüfung wurde abgebrochen."}
+      }
+    },
+    {
       "id": "elements.channel",
       "description": "StreamElements token card, channel.",
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The server has no StreamElements Account ID yet. Enter it in the server file first."},
-        "de": {"text": "Auf dem Server fehlt die StreamElements-Konto-ID. Tragen Sie sie zuerst in die Serverdatei ein."}
+        "en": {"text": "StreamElements is optional."},
+        "de": {"text": "StreamElements ist optional."}
+      }
+    },
+    {
+      "id": "elements.current",
+      "description": "StreamElements token card, the check: the ID of the channel in use.",
+      "parameters": {"id": "text"},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Current channel: {id}"},
+        "de": {"text": "Aktueller Kanal: {id}"}
       }
     },
     {
@@ -252,6 +272,16 @@
       "translations": {
         "en": {"text": "Only the signed-in owner can see and change this."},
         "de": {"text": "Nur der angemeldete Inhaber kann das sehen und ändern."}
+      }
+    },
+    {
+      "id": "elements.different_after_start",
+      "description": "StreamElements token card, the check: another channel after Start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "After Start you can only replace the token for the current channel."},
+        "de": {"text": "Nach dem Start können Sie nur das Token für den aktuellen Kanal ersetzen."}
       }
     },
     {
@@ -275,6 +305,16 @@
       }
     },
     {
+      "id": "elements.failed",
+      "description": "StreamElements token card, the check: it could not run.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The token could not be checked. Nothing was saved."},
+        "de": {"text": "Das Token konnte nicht geprüft werden. Es wurde nichts gespeichert."}
+      }
+    },
+    {
       "id": "elements.field",
       "description": "StreamElements token card, field.",
       "parameters": {},
@@ -282,6 +322,16 @@
       "translations": {
         "en": {"text": "StreamElements token (JWT)"},
         "de": {"text": "StreamElements-Token (JWT)"}
+      }
+    },
+    {
+      "id": "elements.first_after_start",
+      "description": "StreamElements token card, the check: a first token after Start.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "You can only add StreamElements before the first Start."},
+        "de": {"text": "Sie können StreamElements nur vor dem ersten Start hinzufügen."}
       }
     },
     {
@@ -300,8 +350,38 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent."},
-        "de": {"text": "Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Ein längeres lässt sich nur in der Serverkonsole eingeben. Es wurde nichts gesendet."}
+        "en": {"text": "This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. Nothing was sent."},
+        "de": {"text": "Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Es wurde nichts gesendet."}
+      }
+    },
+    {
+      "id": "elements.invalid_reply",
+      "description": "StreamElements token card, the check: invalid reply.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server could not verify the StreamElements reply."},
+        "de": {"text": "Der Server konnte die Antwort von StreamElements nicht prüfen."}
+      }
+    },
+    {
+      "id": "elements.lost",
+      "description": "StreamElements token card, the check: lost.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "The server lost its connection to StreamElements."},
+        "de": {"text": "Der Server hat die Verbindung zu StreamElements verloren."}
+      }
+    },
+    {
+      "id": "elements.missing_channel",
+      "description": "StreamElements token card, the check: no channel named.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements did not name a channel."},
+        "de": {"text": "StreamElements hat keinen Kanal genannt."}
       }
     },
     {
@@ -345,6 +425,16 @@
       }
     },
     {
+      "id": "elements.rejected",
+      "description": "StreamElements token card, the check: rejected.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements refused the token or access to tips."},
+        "de": {"text": "StreamElements hat das Token oder den Zugriff auf Tips abgelehnt."}
+      }
+    },
+    {
       "id": "elements.replace",
       "description": "StreamElements token card, replace.",
       "parameters": {},
@@ -372,6 +462,16 @@
       "translations": {
         "en": {"text": "A token is stored. That does not say whether StreamElements accepts it."},
         "de": {"text": "Ein Token ist gespeichert. Ob StreamElements es annimmt, ist damit nicht gesagt."}
+      }
+    },
+    {
+      "id": "elements.timeout",
+      "description": "StreamElements token card, the check: timeout.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "StreamElements did not answer in time."},
+        "de": {"text": "StreamElements hat nicht rechtzeitig geantwortet."}
       }
     },
     {
@@ -422,6 +522,16 @@
       "translations": {
         "en": {"text": "The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again."},
         "de": {"text": "Der Server hat die Eingabe nicht bestätigt. Noch ist nicht sicher, ob Ihr Token gespeichert wurde. Bleibt diese Meldung stehen, geben Sie das Token erneut ein."}
+      }
+    },
+    {
+      "id": "elements.use",
+      "description": "StreamElements token card, the check: question whether to save another channel.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Save the channel shown by StreamElements?"},
+        "de": {"text": "Den von StreamElements genannten Kanal speichern?"}
       }
     },
     {
@@ -630,8 +740,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."},
-        "de": {"text": "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel."}
+        "en": {"text": "The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the one in step 5. The installation guide has a complete example."},
+        "de": {"text": "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle des Eintrags aus Schritt 5. Die Installationsanleitung enthält ein vollständiges Beispiel."}
       }
     },
     {
@@ -720,8 +830,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Check Connections to link Twitch and enter the StreamElements token. Use the server console if the option is missing."},
-        "de": {"text": "Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen und das StreamElements-Token einzugeben. Fehlt die jeweilige Option, verwenden Sie die Serverkonsole."}
+        "en": {"text": "Check Connections to link Twitch. If that option is missing, use the server console. StreamElements is optional. If Connections offers it, you can enter the token there."},
+        "de": {"text": "Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen. Fehlt diese Option, verwenden Sie die Serverkonsole. StreamElements ist optional. Wird es unter „Verbindungen“ angeboten, können Sie das Token dort eingeben."}
       }
     },
     {
@@ -2110,8 +2220,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Linking Twitch and entering a StreamElements token are unavailable here. Use the server console."},
-        "de": {"text": "Hier können Sie weder Twitch verknüpfen noch ein StreamElements-Token eingeben. Verwenden Sie die Serverkonsole."}
+        "en": {"text": "Linking Twitch is unavailable here. Use the server console for it. StreamElements is optional. This server does not offer its setup here."},
+        "de": {"text": "Hier können Sie Twitch nicht verknüpfen. Verwenden Sie dafür die Serverkonsole. StreamElements ist optional. Dieser Server bietet die Einrichtung hier nicht an."}
       }
     },
     {
@@ -2120,8 +2230,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Enter the StreamElements token in the server console."},
-        "de": {"text": "Geben Sie das StreamElements-Token in der Serverkonsole ein."}
+        "en": {"text": "StreamElements is optional. This server does not offer its setup here."},
+        "de": {"text": "StreamElements ist optional. Dieser Server bietet die Einrichtung hier nicht an."}
       }
     },
     {
@@ -2260,8 +2370,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The Account ID (channel_id) that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”."},
-        "de": {"text": "Die Konto-ID (channel_id) aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen."}
+        "en": {"text": "If Connection shows “Connected”, keep the setup as it is. Before the first entry, Configured or Token stored shows “No”."},
+        "de": {"text": "Steht unter „Verbindung“ „Verbunden“, lassen Sie die Einrichtung unverändert. Vor der ersten Eingabe steht unter „Konfiguriert“ oder unter „Token gespeichert“ „Nein“."}
       }
     },
     {
@@ -2270,8 +2380,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "If a token is already stored, skip to step 4. If storage is unknown or the channel is wrong, stop and ask the administrator. Entry can replace existing access."},
-        "de": {"text": "Ist bereits ein Token gespeichert, gehen Sie zu Schritt 4. Bei unbekanntem Speicherstatus oder falschem Kanal halten Sie an und fragen den Administrator. Die Eingabe kann einen bestehenden Zugriff ersetzen."}
+        "en": {"text": "If a token is already stored, go to step 4 first. Entry can replace existing access. If Configured shows “Yes” but storage is unknown, stop and ask the administrator."},
+        "de": {"text": "Ist bereits ein Token gespeichert, gehen Sie zuerst zu Schritt 4. Die Eingabe kann einen bestehenden Zugriff ersetzen. Steht unter „Konfiguriert“ „Ja“, der Speicherstatus ist aber unbekannt, halten Sie an und fragen den Administrator."}
       }
     },
     {
@@ -2280,8 +2390,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "StreamElements 1. Check the channel before entering a token."},
-        "de": {"text": "StreamElements 1. Prüfen Sie den Kanal vor der Eingabe eines Tokens."}
+        "en": {"text": "StreamElements 1. This service is optional. If you do not use it, skip these steps."},
+        "de": {"text": "StreamElements 1. Dieser Dienst ist optional. Überspringen Sie diese Schritte, wenn Sie ihn nicht nutzen."}
       }
     },
     {
@@ -2320,8 +2430,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Expect stored. This confirms the server saved the token. StreamElements may still refuse it."},
-        "de": {"text": "Sie sollten stored sehen. Damit bestätigt der Server die Speicherung des Tokens. StreamElements kann es weiterhin ablehnen."}
+        "en": {"text": "Expect “The token was saved.” This confirms the server saved the token. StreamElements may still refuse it. If the page asks about the channel first, agree only if it is the right one."},
+        "de": {"text": "Sie sollten „Das Token wurde gespeichert.“ sehen. Damit bestätigt der Server die Speicherung des Tokens. StreamElements kann es weiterhin ablehnen. Fragt die Seite vorher nach dem Kanal, stimmen Sie nur zu, wenn es der richtige ist."}
       }
     },
     {
@@ -2330,8 +2440,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "On busy, unavailable or no clear reply, stop. Check step 4 before considering another entry."},
-        "de": {"text": "Bei busy, unavailable oder einer unklaren Antwort halten Sie an. Prüfen Sie Schritt 4, bevor Sie eine erneute Eingabe erwägen."}
+        "en": {"text": "If the page offers neither, this server does not take the token here. On any other message or no clear reply, stop. Check step 4 before considering another entry."},
+        "de": {"text": "Bietet die Seite beides nicht an, nimmt dieser Server das Token hier nicht entgegen. Bei jeder anderen Meldung oder einer unklaren Antwort halten Sie an. Prüfen Sie Schritt 4, bevor Sie eine erneute Eingabe erwägen."}
       }
     },
     {
@@ -2340,8 +2450,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "StreamElements 3. Run the command. Paste only the JWT as one line into the waiting program and press Enter."},
-        "de": {"text": "StreamElements 3. Führen Sie den Befehl aus. Fügen Sie nur das JWT als eine Zeile in das wartende Programm ein und drücken Sie die Eingabetaste."}
+        "en": {"text": "StreamElements 3. If this page offers “Enter token” or “Replace token”, choose it. Paste only the JWT into the field and choose Save."},
+        "de": {"text": "StreamElements 3. Bietet diese Seite „Token eingeben“ oder „Token ersetzen“ an, wählen Sie es. Fügen Sie nur das JWT in das Feld ein und wählen Sie „Speichern“."}
       }
     },
     {
@@ -2440,8 +2550,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The file shows \"revision\": 2 and a providers section. If the entries of steps 5 and 6 are already correct, leave the server running and go to step 11."},
-        "de": {"text": "Die Datei enthält \"revision\": 2 und einen Abschnitt providers. Stimmen die Einträge aus Schritt 5 und 6 bereits, lassen Sie den Server laufen und gehen Sie zu Schritt 11."}
+        "en": {"text": "The file shows \"revision\": 2 and a providers section. If the Twitch entry of step 5 is already correct, leave the server running and go to step 11."},
+        "de": {"text": "Die Datei enthält \"revision\": 2 und einen Abschnitt providers. Stimmt der Twitch-Eintrag aus Schritt 5 bereits, lassen Sie den Server laufen und gehen Sie zu Schritt 11."}
       }
     },
     {
@@ -2450,8 +2560,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If an entry is missing then, stop and ask the administrator."},
-        "de": {"text": "Wurde der Timer schon einmal gestartet, darf sich kein einziges Byte ändern. Eine Änderung nach dem ersten Start kann den Serverstart verhindern. Fehlt dann ein Eintrag, halten Sie an und fragen Sie den Administrator."}
+        "en": {"text": "If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If the Twitch entry is missing then, stop and ask the administrator."},
+        "de": {"text": "Wurde der Timer schon einmal gestartet, darf sich kein einziges Byte ändern. Eine Änderung nach dem ersten Start kann den Serverstart verhindern. Fehlt dann der Twitch-Eintrag, halten Sie an und fragen Sie den Administrator."}
       }
     },
     {
@@ -2470,8 +2580,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "Configured shows “Yes” for the service. Leave the server running."},
-        "de": {"text": "Unter „Konfiguriert“ steht für den Dienst „Ja“. Lassen Sie den Server laufen."}
+        "en": {"text": "Under Twitch, Configured shows “Yes”. Leave the server running."},
+        "de": {"text": "Bei Twitch steht unter „Konfiguriert“ „Ja“. Lassen Sie den Server laufen."}
       }
     },
     {
@@ -2480,8 +2590,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "For “No”, check the entry of step 5 or 6. For “Unknown”, stop and ask the administrator."},
-        "de": {"text": "Prüfen Sie bei „Nein“ den Eintrag aus Schritt 5 oder 6. Halten Sie bei „Unbekannt“ an und fragen Sie den Administrator."}
+        "en": {"text": "For “No”, check the entry of step 5. For “Unknown”, stop and ask the administrator."},
+        "de": {"text": "Prüfen Sie bei „Nein“ den Eintrag aus Schritt 5. Halten Sie bei „Unbekannt“ an und fragen Sie den Administrator."}
       }
     },
     {
@@ -2740,8 +2850,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The entry holds your exact StreamElements Account ID. Keep the settlement_policy that is already in your file."},
-        "de": {"text": "Der Eintrag enthält Ihre genaue StreamElements-Konto-ID. Behalten Sie den bisherigen Wert von settlement_policy bei."}
+        "en": {"text": "The entry is the same as in step 1. StreamElements needs nothing new in this file."},
+        "de": {"text": "Der Eintrag ist derselbe wie in Schritt 1. Für StreamElements ist in dieser Datei nichts Neues nötig."}
       }
     },
     {
@@ -2750,8 +2860,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file."},
-        "de": {"text": "Die Konto-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Konto-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei."}
+        "en": {"text": "If the entry changed by mistake, close the editor without saving and start again at step 4. Keep tokens and other secrets out of this file."},
+        "de": {"text": "Wurde der Eintrag versehentlich geändert, schließen Sie den Editor ohne zu speichern und beginnen Sie wieder bei Schritt 4. Tokens und andere Geheimnisse gehören nicht in diese Datei."}
       }
     },
     {
@@ -2760,8 +2870,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your Account ID."},
-        "de": {"text": "6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Konto-ID."}
+        "en": {"text": "6. For StreamElements, leave the existing entry and its settlement_policy alone."},
+        "de": {"text": "6. Lassen Sie den vorhandenen Eintrag für StreamElements und seinen Wert settlement_policy unverändert."}
       }
     },
     {
@@ -3265,6 +3375,16 @@
       }
     },
     {
+      "id": "provider.not_set_up",
+      "description": "Desktop provider panel, StreamElements without a setup, which is optional.",
+      "parameters": {},
+      "plural": null,
+      "translations": {
+        "en": {"text": "Not set up"},
+        "de": {"text": "Nicht eingerichtet"}
+      }
+    },
+    {
       "id": "provider.open",
       "description": "Desktop provider panel, open.",
       "parameters": {},
@@ -3360,8 +3480,8 @@
       "parameters": {},
       "plural": null,
       "translations": {
-        "en": {"text": "StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start."},
-        "de": {"text": "StreamElements hat eine andere Kanal-ID genannt als die Konto-ID in der Serverdatei. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Die Konto-ID lässt sich nur vor dem ersten Start ändern."}
+        "en": {"text": "StreamElements named a different channel ID than that of the channel in use. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The channel can be changed only before the first Start."},
+        "de": {"text": "StreamElements hat eine andere Kanal-ID genannt als die des verwendeten Kanals. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Der Kanal lässt sich nur vor dem ersten Start ändern."}
       }
     },
     {

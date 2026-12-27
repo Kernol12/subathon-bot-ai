@@ -477,7 +477,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const QRegularExpression plain("^[a-z0-9-]+$");
         const auto path = QDir(folder).filePath(name + ".png");
         if (QGuiApplication::platformName() != u"offscreen" || !QFileInfo(folder).isDir() ||
-            !folder.contains("/build/evidence/1912/") || !plain.match(name).hasMatch() ||
+            !folder.contains("/build/evidence/1817/") || !plain.match(name).hasMatch() ||
             QFileInfo::exists(path))
             return false;
         return savePicture(path);
@@ -488,7 +488,7 @@ class OrbitScenario final : public MilestoneScenario {
         static const auto folder = qEnvironmentVariable("ORBIT_MAIN_CAPTURE_DIR");
         if (folder.isEmpty())
             return true;
-        static const bool fresh = folder.contains("/build/evidence/1912/author-") &&
+        static const bool fresh = folder.contains("/build/evidence/1817/author-") &&
                                   QFileInfo(folder).canonicalFilePath() == folder &&
                                   QFileInfo(folder).isDir() && QDir(folder).isEmpty();
         static const QRegularExpression plain("^[a-z0-9-]+$");
@@ -705,6 +705,10 @@ class OrbitScenario final : public MilestoneScenario {
         auto list = QJsonDocument::fromJson(test::providers().body)["providers"].toArray();
         auto first = list[0].toObject(), second = list[1].toObject();
         first["health"] = twitch;
+        if (twitch == u"setup_required") { // no link, so both permissions are missing
+            first["linked"] = false;
+            first["missing_grants"] = QJsonArray{"bits:read", "channel:read:subscriptions"};
+        }
         second["health"] = elements;
         second["linked"] = elements != u"setup_required";
         if (!refusal.isEmpty())

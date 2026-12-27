@@ -79,10 +79,10 @@ TestCase {
                      "Webhook setup\nUnknown", "Browser link\nSupported", "Public client setup\nUnsupported",
                      "Send chat\nUnknown", "Coverage gaps\nUnrecoverable", "Total gaps\n1",
                      "Restart\nClosed", "Start (UTC ms)\nUnknown", "End (UTC ms)\n1000",
-                     "StreamElements", "Configured\nYes", "Token stored\nNo", "Connection\nSetup required",
+                     "StreamElements", "Configured\nYes", "Token stored\nNo", "Connection\nNot set up",
                      "Missing permissions\nUnknown", "Coverage gaps\nUnknown", "Total gaps\nUnknown",
                      "Reconnecting does not restore missed events. This list shows up to 16 recent gaps. Some losses have no interval. Restarting the server clears earlier entries.",
-                     "Linking Twitch and entering a StreamElements token are unavailable here. Use the server console.",
+                     "Linking Twitch is unavailable here. Use the server console for it. StreamElements is optional. This server does not offer its setup here.",
                      "Removal and recovery reset are unavailable. This server offers neither action to the desktop.",
                      "Source selection, catch-up and import settings are unavailable. This server does not share or edit them here.",
                      "Event fields and payment evidence are unknown. This server does not report them."])
@@ -90,7 +90,7 @@ TestCase {
         milestoneScenario.appearanceModel().appearance = AppearanceModel.Dark
         verify(win.dark)
         ordered(read(), ["Konfiguriert\nJa", "Verbindung\nVerbunden", "Neustart", "Token gespeichert\nNein",
-                         "Bevor Sie beginnen", "Twitch 1.", "StreamElements 1."])
+                         "Verbindung\nNicht eingerichtet", "Bevor Sie beginnen", "Twitch 1.", "StreamElements 1."])
         tryVerify(() => milestoneScenario.providersPending())
         verify(milestoneScenario.answerProviders(false))
         const de = read()
@@ -102,11 +102,12 @@ TestCase {
     function test_J_consoleSteps() {
         const commands = []
         const text = known(commands)
-        ordered(text, ["Before you begin", "1. In a terminal on the server", '"revision": 2',
+        ordered(text, ["Before you begin", "1. In a terminal on the server", '"revision": 2', "If the Twitch entry of step 5 is already correct",
                        "2. Only before the first timer Start", "3. Check that both services have stopped.",
-                       "4. Open the server file", "5. For Twitch", "6. For StreamElements",
+                       "4. Open the server file", "5. For Twitch", "6. For StreamElements, leave the existing entry and its settlement_policy alone.",
+                       "Keep tokens and other secrets out of this file.",
                        "7. Check that a comma", "8. Go through the checks", "9. Only if the start failed",
-                       "configuration.changed-after-start", "10. Sign in", "11. Open a private terminal",
+                       "configuration.changed-after-start", "10. Sign in", "Under Twitch, Configured shows “Yes”.", "11. Open a private terminal",
                        "12. Check the account.", "13. Set the library path", "14. Set the plugin path",
                        "15. Learn how to paste", "Ctrl+Shift+V", "Ctrl+Shift+C", "wait silently",
                        "\nIf a command fails, stop before entering anything else.", "Never repeat a write just to check.",
@@ -123,7 +124,6 @@ TestCase {
         const expected = ["sudo cat /etc/subathon/server/server.json", "sudo systemctl stop subathon.target",
             "systemctl is-active subathon-edge.service subathon-server.service", "sudoedit /etc/subathon/server/server.json",
             '"twitch": { "installation_callback_url": "https://YOUR-SERVER/twitch-return" }',
-            '"streamelements": { "channel_id": "YOUR-ACCOUNT-ID", "settlement_policy": "accept_provider_settlement" }',
             "sudo systemctl start subathon.target", "sudo journalctl -u subathon-server.service -n 20 --no-pager",
             "sudo -u subathon-server /bin/bash", "id -un", "export LD_LIBRARY_PATH=/opt/subathon/lib:/opt/subathon/qt",
             "export QT_PLUGIN_PATH=/opt/subathon/plugins",
@@ -131,9 +131,8 @@ TestCase {
             "/opt/subathon/bin/subathon-server twitch-application --runtime-directory /run/subathon-server",
             "/opt/subathon/bin/subathon-server twitch-link --runtime-directory /run/subathon-server",
             "/opt/subathon/bin/subathon-server twitch-complete --runtime-directory /run/subathon-server",
-            "/opt/subathon/bin/subathon-server twitch-status --runtime-directory /run/subathon-server",
-            "/opt/subathon/bin/subathon-server streamelements-jwt --runtime-directory /run/subathon-server", "exit"]
-        compare(commands.length, expected.length)
+            "/opt/subathon/bin/subathon-server twitch-status --runtime-directory /run/subathon-server", "exit"]
+        compare([commands.length, expected.length], [17, 17])
         commands.forEach((item, i) => {
             item.selectAll()
             item.copy()
@@ -141,17 +140,32 @@ TestCase {
         })
     }
 
+    // K. StreamElements is optional: steps without a command, and nobody looks for or enters an ID.
     function test_K_tokenSteps() {
-        ordered(known(), ["StreamElements 1. Check the channel before entering a token.",
-            "If a token is already stored, skip to step 4.", "StreamElements 2. In the StreamElements dashboard",
+        const commands = []
+        const en = known(commands)
+        ordered(en, ["StreamElements 1. This service is optional. If you do not use it, skip these steps.",
+            "If Connection shows “Connected”, keep the setup as it is.",
+            "If a token is already stored, go to step 4 first. Entry can replace existing access.",
+            "StreamElements 2. In the StreamElements dashboard",
             "click your avatar at the top right, select your channel name, choose the correct channel and copy the JWT.",
-            "Take the JWT, not the overlay token.", "StreamElements 3. Run the command.",
-            "Paste only the JWT as one line into the waiting program and press Enter.",
-            "/opt/subathon/bin/subathon-server streamelements-jwt --runtime-directory /run/subathon-server",
-            "Expect stored. This confirms the server saved the token. StreamElements may still refuse it.",
-            "On busy, unavailable or no clear reply, stop.", "StreamElements 4. Watch this panel update.",
+            "Keep it private.", "Take the JWT, not the overlay token.",
+            "StreamElements 3. If this page offers “Enter token” or “Replace token”, choose it.",
+            "Paste only the JWT into the field and choose Save.",
+            "Expect “The token was saved.” This confirms the server saved the token. StreamElements may still refuse it.",
+            "If the page asks about the channel first, agree only if it is the right one.",
+            "On any other message or no clear reply, stop.", "StreamElements 4. Watch this panel update.",
             "Check Connection separately for “Connected”.", "“Unknown” means the server cannot confirm the value yet.",
             "If Token stored still shows “No” after a failed entry, check the JWT and enter it once more. If it fails again, stop.",
             "When you are finished", "exit"])
+        verify(milestoneScenario.languageModel().setLanguage("de"))
+        const de = read()
+        ordered(de, ["StreamElements 1. Dieser Dienst ist optional.", "StreamElements 2. Klicken Sie im StreamElements-Dashboard",
+            "das JWT und nicht das Overlay-Token", "StreamElements 3. Bietet diese Seite „Token eingeben“ oder „Token ersetzen“ an",
+            "stimmen Sie nur zu, wenn es der richtige ist", "StreamElements 4.", "Zum Abschluss", "exit"])
+        for (const old of ["YOUR-ACCOUNT-ID", "streamelements-jwt", "channel_id", "Account ID", "Konto-ID"])
+            verify(!en.includes(old) && !de.includes(old), old)
+        const part = en.slice(en.indexOf("StreamElements 1."), en.indexOf("When you are finished"))
+        compare(commands.map(item => item.text).filter(command => part.includes(command)), [])
     }
 }

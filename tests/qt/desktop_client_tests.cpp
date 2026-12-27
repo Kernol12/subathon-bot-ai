@@ -2180,28 +2180,31 @@ class DesktopClientTests : public QObject {
         QCOMPARE(QLocale().name(), before.name());
     }
 
-    // #1801: the whole texts about the Account ID (C1) and about a refused connection (C3).
+    // #1801, #1817: the whole texts about StreamElements as an optional service (C1), the check of
+    // a token (V1) and a refused connection (C3).
     void accountTexts_data() {
         QTest::addColumn<QString>("en");
         QTest::addColumn<QString>("de");
         QTest::newRow("configuration.changed_after_start")
-            << R"(The server file changed after the first Start, so the application is unavailable. The StreamElements Account ID and the Twitch callback URL must both be entered in the server file before the first Start.)"
-            << R"(Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Die StreamElements-Konto-ID und die Twitch-Callback-URL müssen beide vor dem ersten Start in der Serverdatei eingetragen sein.)";
+            << R"(The server file changed after the first Start, so the application is unavailable. The server does not say which entry changed. Restore the server file as it was at the first Start.)"
+            << R"(Die Serverdatei wurde nach dem ersten Start geändert, deshalb ist die Anwendung nicht verfügbar. Der Server sagt nicht, welcher Eintrag geändert wurde. Stellen Sie die Serverdatei wieder so her, wie sie beim ersten Start war.)";
         QTest::newRow("elements.channel")
-            << R"(The server has no StreamElements Account ID yet. Enter it in the server file first.)"
-            << R"(Auf dem Server fehlt die StreamElements-Konto-ID. Tragen Sie sie zuerst in die Serverdatei ein.)";
+            << R"(StreamElements is optional.)" << R"(StreamElements ist optional.)";
+        QTest::newRow("elements.invalid")
+            << R"(This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. Nothing was sent.)"
+            << R"(Dieses Token ist hier nicht verwendbar. Es muss 1 bis 2.048 Zeichen haben, ohne Leerzeichen und Umlaute. Es wurde nichts gesendet.)";
         QTest::newRow("provider.guide.elements1.expected")
-            << R"(The Account ID (channel_id) that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”.)"
-            << R"(Die Konto-ID (channel_id) aus der Serverdatei entspricht Ihrem Kanal. Bei der ersten Einrichtung sollte unter „Konfiguriert“ „Ja“ und unter „Token gespeichert“ „Nein“ stehen.)";
+            << R"(If Connection shows “Connected”, keep the setup as it is. Before the first entry, Configured or Token stored shows “No”.)"
+            << R"(Steht unter „Verbindung“ „Verbunden“, lassen Sie die Einrichtung unverändert. Vor der ersten Eingabe steht unter „Konfiguriert“ oder unter „Token gespeichert“ „Nein“.)";
         QTest::newRow("provider.guide.shared6.instruction")
-            << R"(6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your Account ID.)"
-            << R"(6. Ergänzen Sie den Eintrag für StreamElements im Abschnitt providers. Ersetzen Sie den Platzhalter durch Ihre Konto-ID.)";
+            << R"(6. For StreamElements, leave the existing entry and its settlement_policy alone.)"
+            << R"(6. Lassen Sie den vorhandenen Eintrag für StreamElements und seinen Wert settlement_policy unverändert.)";
         QTest::newRow("provider.guide.shared6.expected")
-            << R"(The entry holds your exact StreamElements Account ID. Keep the settlement_policy that is already in your file.)"
-            << R"(Der Eintrag enthält Ihre genaue StreamElements-Konto-ID. Behalten Sie den bisherigen Wert von settlement_policy bei.)";
+            << R"(The entry is the same as in step 1. StreamElements needs nothing new in this file.)"
+            << R"(Der Eintrag ist derselbe wie in Schritt 1. Für StreamElements ist in dieser Datei nichts Neues nötig.)";
         QTest::newRow("provider.guide.shared6.help")
-            << R"(The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file.)"
-            << R"(Die Konto-ID unterscheidet sich vom Kanalnamen. Sind Sie sich über die Konto-ID unsicher, halten Sie vor dem Speichern an. Tokens und andere Geheimnisse gehören nicht in diese Datei.)";
+            << R"(If the entry changed by mistake, close the editor without saving and start again at step 4. Keep tokens and other secrets out of this file.)"
+            << R"(Wurde der Eintrag versehentlich geändert, schließen Sie den Editor ohne zu speichern und beginnen Sie wieder bei Schritt 4. Tokens und andere Geheimnisse gehören nicht in diese Datei.)";
         QTest::newRow("provider.refusal.unauthorized")
             << R"(StreamElements denied access. Check that the JWT is complete and still valid. The server does not try again by itself. To try again, save the JWT again or restart the server.)"
             << R"(StreamElements hat den Zugriff verweigert. Prüfen Sie, ob das JWT vollständig und noch gültig ist. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
@@ -2225,10 +2228,37 @@ class DesktopClientTests : public QObject {
             << R"(StreamElements hat die Verbindung abgelehnt. Der Grund ist unklar. Prüfen Sie das JWT. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu.)";
         // #1813
         QTest::newRow("provider.refusal.channel_mismatch")
-            << R"(StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start.)"
-            << R"(StreamElements hat eine andere Kanal-ID genannt als die Konto-ID in der Serverdatei. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Die Konto-ID lässt sich nur vor dem ersten Start ändern.)";
+            << R"(StreamElements named a different channel ID than that of the channel in use. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The channel can be changed only before the first Start.)"
+            << R"(StreamElements hat eine andere Kanal-ID genannt als die des verwendeten Kanals. Es werden keine Tips gezählt. Prüfen Sie, ob das JWT zum richtigen Kanal gehört. Der Server versucht es nicht von selbst erneut. Speichern Sie dafür das JWT noch einmal oder starten Sie den Server neu. Der Kanal lässt sich nur vor dem ersten Start ändern.)";
         QTest::newRow("provider.reported_channel") << R"(Channel ID from StreamElements: {id})"
                                                    << R"(Kanal-ID von StreamElements: {id})";
+        // #1817, V1: what became of one check of a token, and a service without a setup.
+        const auto pair = [](const char *id, const char *en, const char *de) {
+            QTest::newRow(id) << QString::fromUtf8(en) << QString::fromUtf8(de);
+        };
+        pair("elements.rejected", "StreamElements refused the token or access to tips.",
+             "StreamElements hat das Token oder den Zugriff auf Tips abgelehnt.");
+        pair("elements.timeout", "StreamElements did not answer in time.",
+             "StreamElements hat nicht rechtzeitig geantwortet.");
+        pair("elements.lost", "The server lost its connection to StreamElements.",
+             "Der Server hat die Verbindung zu StreamElements verloren.");
+        pair("elements.invalid_reply", "The server could not verify the StreamElements reply.",
+             "Der Server konnte die Antwort von StreamElements nicht prüfen.");
+        pair("elements.missing_channel", "StreamElements did not name a channel.",
+             "StreamElements hat keinen Kanal genannt.");
+        pair("elements.cancelled", "The check was cancelled.", "Die Prüfung wurde abgebrochen.");
+        pair("elements.first_after_start",
+             "You can only add StreamElements before the first Start.",
+             "Sie können StreamElements nur vor dem ersten Start hinzufügen.");
+        pair("elements.different_after_start",
+             "After Start you can only replace the token for the current channel.",
+             "Nach dem Start können Sie nur das Token für den aktuellen Kanal ersetzen.");
+        pair("elements.failed", "The token could not be checked. Nothing was saved.",
+             "Das Token konnte nicht geprüft werden. Es wurde nichts gespeichert.");
+        pair("elements.current", "Current channel: {id}", "Aktueller Kanal: {id}");
+        pair("elements.use", "Save the channel shown by StreamElements?",
+             "Den von StreamElements genannten Kanal speichern?");
+        pair("provider.not_set_up", "Not set up", "Nicht eingerichtet");
     }
     void accountTexts() {
         QFETCH(QString, en);

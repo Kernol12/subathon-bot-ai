@@ -20,7 +20,7 @@ Column {
         step("provider.guide.shared3", "systemctl is-active subathon-edge.service subathon-server.service"),
         step("provider.guide.shared4", "sudoedit /etc/subathon/server/server.json"),
         step("provider.guide.shared5", "\"twitch\": { \"installation_callback_url\": \"https://YOUR-SERVER/twitch-return\" }"),
-        step("provider.guide.shared6", "\"streamelements\": { \"channel_id\": \"YOUR-ACCOUNT-ID\", \"settlement_policy\": \"accept_provider_settlement\" }"),
+        step("provider.guide.shared6"),
         step("provider.guide.shared7"),
         step("provider.guide.shared8", "sudo systemctl start subathon.target"),
         step("provider.guide.shared9", "sudo journalctl -u subathon-server.service -n 20 --no-pager"),
@@ -43,10 +43,10 @@ Column {
         step("provider.guide.twitch9"),
         step("provider.guide.twitch10", "/opt/subathon/bin/subathon-server twitch-complete --runtime-directory /run/subathon-server"),
         step("provider.guide.twitch11", "/opt/subathon/bin/subathon-server twitch-status --runtime-directory /run/subathon-server"),
-        // StreamElements
+        // StreamElements is optional and has no console command.
         step("provider.guide.elements1"),
         step("provider.guide.elements2"),
-        step("provider.guide.elements3", "/opt/subathon/bin/subathon-server streamelements-jwt --runtime-directory /run/subathon-server"),
+        step("provider.guide.elements3"),
         step("provider.guide.elements4"),
         // Closing step
         step("provider.guide.finish", "exit")

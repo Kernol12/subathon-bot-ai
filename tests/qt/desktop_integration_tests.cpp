@@ -261,7 +261,7 @@ class DesktopIntegrationTests : public QObject {
                              "provider.streamelements",
                              "provider.yes",
                              "provider.no",
-                             "provider.setup_required"};
+                             "provider.not_set_up"};
         expected.append(QStringList(12, unknown));
         QCOMPARE(rig.values(), expected);
         QCOMPARE(rig.model.rows()[16].toMap().value("label").toString(), "provider.restart");
@@ -273,6 +273,18 @@ class DesktopIntegrationTests : public QObject {
         }
         QCOMPARE(rig.values(), expected);
         QVERIFY(rig.model.showSteps());
+    }
+
+    // #1817: only StreamElements is optional. Twitch without its link still needs a setup.
+    void C_twitchSetup() {
+        test::ProviderRig rig;
+        rig.signIn();
+        const QJsonArray both{"bits:read", "channel:read:subscriptions"};
+        QVERIFY(rig.peer.deliver(changed(
+            {{"linked", false}, {"health", "setup_required"}, {"missing_grants", both}}, 0)));
+        QCOMPARE(rig.values().mid(2, 3), QStringList({"provider.no", "provider.setup_required",
+                                                      "bits:read, channel:read:subscriptions"}));
+        QCOMPARE(rig.values().value(22), "provider.not_set_up");
     }
 
     void D_grantsAndItemLoss() {
