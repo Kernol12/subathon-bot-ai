@@ -168,10 +168,11 @@ struct SizedRule {
         r.model.submit();
         return true;
     }
-    // The size of its request `nth` as the server counts it (reference HTTP §4), once it is there.
+    // The size of its request `nth` as the server counts it (reference HTTP §4), once it is there,
+    // or -1 if it does not come.
     qsizetype arrived(int nth) {
         if (!QTest::qWaitFor([&] { return peer.requests.size() == before + nth + 1; }, 2000))
-            return 0;
+            return -1;
         const auto &sent = peer.requests.last();
         auto size =
             sent.line.size() - QByteArrayView("  HTTP/1.1").size() + 12 + 2 + sent.body.size();
@@ -540,22 +541,23 @@ class DesktopTransportTests : public QObject {
     void RulesSX2_size() {
         Peer peer;
         QVERIFY(peer.start());
-        const auto send = [&](qsizetype filling, qsizetype &size, QString &problem) {
+        const auto send = [&](qsizetype filling, int calls, qsizetype &size, QString &problem) {
             SizedRule page(peer);
             QVERIFY(page.tryDraft(filling, {}));
             problem = page.r.model.trialId();
-            QCOMPARE(page.port.drafts, page.r.model.trying() ? 1 : 0);
-            size = page.r.model.trying() ? page.arrived(1) : 0;
+            QCOMPARE(page.port.drafts, calls);
+            QCOMPARE(page.r.model.trying(), calls == 1);
+            size = calls ? page.arrived(1) : 0;
         };
         qsizetype size = 0;
         QString problem;
-        send(2500, size, problem);
+        send(2500, 1, size, problem);
         QVERIFY(size > 0); // each letter more is a byte more
         const auto most = 2500 + 4096 - size;
-        send(most, size, problem);
+        send(most, 1, size, problem);
         QCOMPARE(size, 4096);
         const auto before = peer.requests.size();
-        send(most + 1, size, problem);
+        send(most + 1, 0, size, problem);
         QCOMPARE(problem, "time.large");
         QCOMPARE(size, 0);
         QCOMPARE(peer.requests.size(), before + 1);

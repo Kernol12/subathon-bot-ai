@@ -2181,6 +2181,21 @@ TestCase {
         compare([trialTexts(), rulesTexts().slice(0, 2)], [switchOf("en", "off"), ["1. Subscription or cheer", "On"]])
     }
 
+    // The refusal comes when the rules are too old to be shown, and is said once they are back.
+    function test_RulesWV2_late() {
+        begin("G", "G")
+        press("rulesSwitch")
+        type("rulesBits", "100")
+        saveG(1)
+        tryVerify(() => rulesTexts().includes(timeWords.en[503]), 5000)
+        verify(orbit.ruleSaveAnswer("author_use rules.definitions[0].actions[0].delta"))
+        settle()
+        compare([hidden("rulesTrial"), orbit.rulesPending()], [true, true])
+        answerRules("G")
+        compare([win.width, win.height, trialTexts("save-late")], [940, 600, draftOf("en", "1. Subscription or cheer", "off", saveWords.en.refused)])
+        outcomeInView()
+    }
+
     function test_RulesWV3_unsure() {
         begin("G", "G")
         press("rulesSwitch")

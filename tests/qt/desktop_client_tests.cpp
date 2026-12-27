@@ -4130,7 +4130,8 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.saves.size(), 1);
     }
 
-    // Only an equal read of the settings that the trial named proves the save.
+    // An equal read of the settings that the trial named shows what is in force now, not that
+    // this save made it so.
     void RulesWM5_unsure_data() {
         QTest::addColumn<QString>("rules");
         QTest::addColumn<QString>("expected");
@@ -4256,10 +4257,14 @@ class DesktopClientTests : public QObject {
         QTest::addColumn<QString>("expected");
         QTest::newRow("time") << kOffG + " waiting / 100 / time.unavailable /  // ";
         QTest::newRow("rules") << "offered | time.unavailable / saved / 100 /  /  // ";
+        // The page was not told yet when the owner pressed.
+        QTest::newRow("time before") << kOffG + " waiting / 100 / time.unavailable /  // ";
+        QTest::newRow("time before a trial") << kOffG + " waiting / 100 / time.unavailable /  // ";
     }
     void RulesWM8_lapsed() {
         QFETCH(QString, expected);
-        const bool time = QTest::currentDataTag() == QByteArray("time");
+        const QByteArray row = QTest::currentDataTag();
+        const bool time = row.startsWith("time");
         DraftRig r;
         QCOMPARE(firstDraft(r), "");
         QVERIFY(r.draftAnswer(draftReply("G off")));
@@ -4268,20 +4273,22 @@ class DesktopClientTests : public QObject {
         clock.advance(ms(2000));
         clock.cancel();
         QVERIFY(r.model.canSave());
-        if (time)
+        if (row == "time")
             connect(&r.model, &RulesSetupModel::changed, &r.model, [&] {
                 if (r.model.saveId() == u"time.saving")
                     clock.advance(ms(1));
             });
         else
             clock.advance(ms(1));
-        r.model.save();
+        row.endsWith("trial") ? r.model.submit() : r.model.save();
         QCOMPARE(clock.now(), ms(3001));
         QCOMPARE(saveAt(r), expected);
+        QVERIFY(r.rulesPending);
         QVERIFY(time ? r.timeAnswer(timeReply("G")) : r.rulesAnswer(rulesReply("G")));
         QCOMPARE(saveAt(r), kOffG + " / 100 /  /  // ");
         r.model.save();
         QCOMPARE(r.saves.size(), 0);
+        QCOMPARE(r.drafts.size(), 1);
         QVERIFY(r.rulesValid);
     }
 
