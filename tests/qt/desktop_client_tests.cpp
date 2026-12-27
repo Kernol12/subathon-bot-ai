@@ -1057,6 +1057,45 @@ QString citedAt(const DraftRig &r) {
         said << refusal[key].toString();
     return said.join(' ').trimmed();
 }
+
+// #1912: one condition removed. Rows FR1-FR5 are those of the brief's table.
+const QString kRemove = "rules.remove_condition", kAsked = " /  /  /  / done - ";
+// Solo up to the condition of its cheer, once something was done.
+const QString kSoloLeft =
+    "rules.common | " + kS + " (1 rules.subscription_tier rules.equal 1000) | rules.cheer";
+// Every condition that can be removed: its tree, from 1 or 0 for all events, and its place.
+QString removableAt(const DraftRig &r) {
+    QStringList said;
+    const auto trees = r.model.draft()["conditions"].toMap()["trees"].toList();
+    for (int i = 0; i < trees.size(); ++i)
+        for (const auto &shown : trees[i].toMap()["lines"].toList()) {
+            const auto line = shown.toMap();
+            if (const auto no = missing(line, {"path", "remove"}); !no.isEmpty())
+                return "a line: " + no;
+            if (line["remove"].toBool())
+                said << QString("%1:%2").arg(i).arg(line["path"].toString());
+        }
+    return said.join(' ');
+}
+// Removes the condition there. Says what is to choose, all that goes with its old place, and the
+// conditions that are left.
+QString removal(DraftRig &r, int tree, int node) {
+    r.model.startCondition(tree, node, kRemove);
+    const auto form = r.model.draft()["conditions"].toMap()["form"].toMap();
+    if (const auto no = missing(form, {"removed"}); !no.isEmpty())
+        return "a form: " + no;
+    QStringList gone;
+    for (const auto &shown : form["removed"].toList()) {
+        const auto line = shown.toMap();
+        if (const auto no = missing(line, {"path", "parts"}); !no.isEmpty())
+            return "a removed line: " + no;
+        QStringList words{line["path"].toString()};
+        for (const auto &part : line["parts"].toList())
+            words << part.toMap().first().toString();
+        gone << words.join(' ');
+    }
+    return formAt(r) + " - " + gone.join(", ") + " - " + conditionsAt(r);
+}
 } // namespace
 
 class DesktopClientTests : public QObject {
@@ -3595,6 +3634,7 @@ class DesktopClientTests : public QObject {
         row("D3 as a number", {to("not", 1), paused}, sound, protocol);
         row("D3 circle", {to("not", "1"), to("not", "1")}, sound, protocol);
         row("D3 twice", {to("all", QJsonArray{"1", "1"}), paused}, sound, protocol);
+        row("D3 no link", {paused, paused}, sound, protocol);
         row("D4 16 levels", notChain(15, paused), sound, "");
         row("D4 17 levels", notChain(16, paused), sound, protocol);
     }
@@ -7793,6 +7833,125 @@ class DesktopClientTests : public QObject {
             " | rules.cheer (1 rules.any) (1.1 guided.bits rules.greater 200) (1.2 guided.bits "
             "rules.less 90) (1.3 guided.bits rules.at_least 101) / closed"));
         QCOMPARE(sentBy(r), "0 1 0");
+    }
+
+    // #1912: one condition of a rule removed, tried and saved. Without its last condition the
+    // trigger takes every cheer. Nothing changes a removal.
+    void RulesFR1_last() {
+        EnglishRig r;
+        const auto rules = soloWith({bigCheer()});
+        QCOMPARE(first(r, rules, kConditions), "");
+        QCOMPARE(removableAt(r), "1:1");
+        const auto open = conditionsAt(r);
+        QCOMPARE(removal(r, -1, -1), "a form: no removed");
+        QCOMPARE(conditionsAt(r), open);
+        QCOMPARE(removal(r, 0, 1), "a form: no removed");
+        QCOMPARE(conditionsAt(r), open);
+        const auto removed = removal(r, 0, 0);
+        QCOMPARE(removed, kRemove + " 1:1" + kAsked +
+                              "1 guided.bits rules.at_least 100 - rules.common | rules.cheer / "
+                              "closed");
+        entered(r, 0, -1, kAdd, "bits", "at_least", "5");
+        QCOMPARE(removal(r, 0, 0), removed);
+        QCOMPARE(carried(r, rules, {trigger("cheer")}, soloHit("f1")),
+                 kHit + kSoloKept + "* Cheer");
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // "All" of one condition stays, and the link to that one follows it.
+    void RulesFR2_range() {
+        EnglishRig r;
+        const auto rules = soloWith(cheerWith(rangeOf()));
+        QCOMPARE(first(r, rules, kConditions), "");
+        QCOMPARE(removableAt(r), "1:1 2:1.1 2:1.2");
+        const auto open = conditionsAt(r);
+        QCOMPARE(removal(r, 1, 0), "a form: no removed");
+        QCOMPARE(conditionsAt(r), open);
+        QCOMPARE(removal(r, 1, 1),
+                 kRemove + " 2:1.1" + kAsked + "1.1 guided.bits rules.at_least 100 - " + kSoloLeft +
+                     " (1 rules.all) (1.1 guided.bits rules.at_most 500) / closed");
+        QCOMPARE(carried(r, rules, cheerWith({linked("all", {"1"}), bitsOf("at_most", "500")}),
+                         soloHit("f2")),
+                 kHit + kSoloKept + kSoloWhen + " | * Cheer | 1 All | 1.1 Bits at most 500");
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // An empty "not" goes too, but "at least one" still has a condition.
+    void RulesFR3_not() {
+        EnglishRig r;
+        const auto least = bitsOf("at_least", "100");
+        const auto rules =
+            soloWith(cheerWith({linked("any", {"2", "1"}), least, QJsonObject{{"not", "3"}},
+                                bitsOf("at_most", "500")}));
+        QCOMPARE(first(r, rules, kConditions), "");
+        QCOMPARE(removableAt(r), "1:1 2:1.1.1 2:1.2");
+        QCOMPARE(removal(r, 1, 3),
+                 kRemove + " 2:1.1.1" + kAsked +
+                     "1.1 rules.not, 1.1.1 guided.bits rules.at_most 500 - " + kSoloLeft +
+                     " (1 rules.any) (1.1 guided.bits rules.at_least 100) / closed");
+        QCOMPARE(carried(r, rules, cheerWith({linked("any", {"1"}), least}), soloHit("f3")),
+                 kHit + kSoloKept + kSoloWhen +
+                     " | * Cheer | 1 At least one | 1.1 Bits at least "
+                     "100");
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // The conditions behind it in the list move up, and with them every link, also those that lead
+    // back. No order changes. The cheer says neither who sent it nor whether there was a pause.
+    void RulesFR4_nested() {
+        EnglishRig r;
+        const auto rules = soloWith(cheerWith(nestedTree()));
+        QCOMPARE(first(r, rules, kConditions), "");
+        QCOMPARE(removableAt(r), "1:1 2:1.1.1.1 2:1.1.2 2:1.2");
+        QCOMPARE(removal(r, 1, 3),
+                 kRemove + " 2:1.1.2" + kAsked + "1.1.2 rules.provider rules.equal  - " +
+                     kSoloLeft +
+                     " (1 rules.all) (1.1 rules.any) (1.1.1 rules.not) (1.1.1.1 "
+                     "rules.actor_not_equal rules.provider p rules.source_account a rules.actor_id "
+                     "u) (1.2 timer.status.paused rules.equal provider.no) / closed");
+        const auto left =
+            cheerWith({linked("all", {"2", "1"}), leaf("flag", "paused", "equal", false),
+                       linked("any", {"3"}), QJsonObject{{"not", "4"}}, person("not_equal", "u")});
+        const auto unknown =
+            tried("f4", "100", "missing_fact", {}, '[' + decided("61", "condition_unknown") + ']');
+        QCOMPARE(carried(r, rules, left, unknown),
+                 "100 / guided.missing_fact / 1. Alpha: Missing information" + kToSave + kSoloKept +
+                     kSoloWhen +
+                     " | * Cheer | 1 All | 1.1 At least one | 1.1.1 Not | 1.1.1.1 Not equal to "
+                     "Provider [p] Source account [a] Person ID [u] | 1.2 Paused equal to No");
+        QCOMPARE(sentBy(r), "0 1 1");
+    }
+
+    // What can neither be added nor changed can be removed.
+    void RulesFR5_readonly() {
+        EnglishRig r;
+        const auto rules = rulesWithMembers(
+            solo(), "7336",
+            {{0, "common_condition", QJsonArray{state("timer_lifecycle", "active")}}});
+        const QString lone = "1 rules.timer_lifecycle rules.equal scene.timer.lifecycle.active";
+        QCOMPARE(first(r, rules, kConditions), "");
+        const auto open = conditionsAt(r);
+        QVERIFY(open.startsWith("rules.common (" + lone + " + !) | "));
+        QCOMPARE(removableAt(r), "0:1 1:1 2:1");
+        r.model.startCondition(-1, 0, kChange);
+        QCOMPARE(conditionsAt(r), open);
+        r.model.startCondition(-1, 0, kAdd);
+        r.model.editCondition("field", "timer_lifecycle");
+        QCOMPARE(formAt(r), kAdd + " 0:1.2 / " + kPaused + " /  /  / waiting");
+        r.model.edit("100");
+        r.model.submit();
+        QCOMPARE(sentBy(r) + saveAt(r), "0 0 0" + kSoloDraft);
+        r.model.discard();
+        QCOMPARE(begun(r, kConditions), "");
+        QCOMPARE(removal(r, -1, 0), kRemove + " 0:1" + kAsked + lone + " - " + kSoloLeft +
+                                        " (1 guided.bits rules.at_least 100) / closed");
+        const auto alpha = ruleWith(rules, 0, {{0, "common_condition", QJsonArray()}});
+        QCOMPARE(answered(r, rules, 0, alpha, acceptedBody(soloHit("f5"))), "");
+        QCOMPARE(orderAt(r).section(" / ", 2), kHit);
+        const auto saved = kept(r, rules, 0, alpha, "f5");
+        QCOMPARE(" / " + saved + " / " + whenOf(r.model),
+                 kSoloKept + kSoloWhen + " | " + kCheerWhen);
+        QCOMPARE(sentBy(r), "0 1 1");
     }
 };
 

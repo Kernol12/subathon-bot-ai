@@ -272,17 +272,32 @@ Row {
         readonly property var trees: trial.draft.conditions?.trees ?? []
         readonly property var form: trial.draft.conditions?.form ?? ({})
         readonly property string place: form.changeId ? titleOf(form.tree, form.path) + " · " : ""
+        readonly property var removed: trial.panel.linesOf(form.removed ?? [])
         width: parent.width
         spacing: 14
         function titleOf(tree, path) { return (tree ? trial.triggerOf(tree, trees[tree]?.nameId) : qsTrId("rules.common")) + (path ? " · " + path : "") }
-        // Goes on with the number that there is, or else with the field.
+        // Goes on with the number that there is, or else with the field, and after a removal with the
+        // Bits. A press that comes too late does nothing.
         function start(tree, node, operation) {
             trial.model.startCondition(tree, node, operation)
+            if (!form.changeId)
+                return
+            if (removed.length)
+                return trial.changeList(() => {})
             const next = form.text ? number.input : lists.itemAt(0).choiceAt(Math.max(0, form.fields.findIndex(one => one.on)))
             next.forceActiveFocus(Qt.TabFocusReason)
             trial.panel.announced(next)
         }
         TimeSetupView.Line { text: conditions.place ? conditions.place + qsTrId(conditions.form.changeId) : ""; font.weight: Font.DemiBold }
+        // What goes, at its old place. The trees below are those without it.
+        Repeater {
+            model: conditions.removed.length
+            TimeSetupView.Line {
+                required property int index
+                text: conditions.removed[index]?.text ?? ""
+                leftPadding: 16 * (conditions.removed[index]?.step ?? 0)
+            }
+        }
         Repeater {
             model: conditions.trees.length // by number, so that they stay as long as the draft
             Column {
@@ -300,6 +315,8 @@ Row {
                         id: line
                         required property int index
                         readonly property var entry: tree.entry.lines[index] ?? tree.entry
+                        readonly property var operations: [["Change", "rules.change_condition"], ["Add", "rules.add_condition"], ["Remove", "rules.remove_condition"]]
+                            .filter(one => entry[one[0].toLowerCase()])
                         width: parent.width
                         spacing: 7
                         TimeSetupView.Line { text: tree.lines[line.index]?.text ?? qsTrId("provider.none"); leftPadding: 16 * (tree.lines[line.index]?.step ?? 0) }
@@ -310,15 +327,15 @@ Row {
                             spacing: 8
                             Repeater {
                                 id: tools
-                                model: !!line.entry.change + !!line.entry.add
+                                model: line.operations.length
                                 Tool {
                                     required property int index
-                                    readonly property bool adds: index > 0 || !line.entry.change
+                                    readonly property var operation: line.operations[index] ?? ["", ""]
                                     trial: conditions.trial
-                                    objectName: "rulesCondition" + (adds ? "Add" : "Change") + tree.index + (line.entry.path ? "-" + line.entry.path : "")
-                                    text: adds ? qsTrId("rules.add_condition") : qsTrId("rules.change_condition")
+                                    objectName: "rulesCondition" + operation[0] + tree.index + (line.entry.path ? "-" + line.entry.path : "")
+                                    text: qsTrId(operation[1])
                                     Accessible.name: conditions.titleOf(tree.index, line.entry.path) + " · " + text
-                                    onClicked: conditions.start(tree.index - 1, line.entry.node ?? -1, adds ? "rules.add_condition" : "rules.change_condition")
+                                    onClicked: conditions.start(tree.index - 1, line.entry.node ?? -1, operation[1])
                                 }
                                 onItemRemoved: (index, item) => item.enabled = false
                             }
@@ -516,7 +533,7 @@ Row {
                 const tool = hint.nextItemInFocusChain()
                 tool.forceActiveFocus(Qt.TabFocusReason)
                 Window.window.reveal(hint)
-                Window.window.reveal(tool)
+                Window.window.reveal(tool, hint)
                 return
             }
             const input = fields.itemAt(0) ?? inputs.itemAt(0) ?? selection.itemAt(0)?.field ?? bits
