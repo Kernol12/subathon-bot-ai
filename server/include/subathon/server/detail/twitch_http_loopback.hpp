@@ -20,9 +20,13 @@ struct LoopbackRoute {
     std::string address{"127.0.0.1"};
 };
 
+// Which of the two constructors of the adapter makes it.
+enum class LoopbackHosts : std::uint8_t { twitch, frankfurter };
+
 struct TwitchHttpLoopback {
     static std::unique_ptr<TwitchHttpAdapter> make(std::vector<LoopbackRoute> routes,
-                                                   std::string ca_pem);
+                                                   std::string ca_pem,
+                                                   LoopbackHosts hosts = LoopbackHosts::twitch);
 };
 
 } // namespace subathon::server::twitch::detail

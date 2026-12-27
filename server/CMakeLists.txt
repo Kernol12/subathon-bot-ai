@@ -902,6 +902,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET subathon_live_clock
     subathon_target_options(subathon_server)
 endif()
 
+# #1815: the automatic exchange rates (program/rate_runner.hpp).
+if(TARGET subathon_server_program AND TARGET subathon_sqlite_rate_overrides
+        AND TARGET subathon_twitch_http)
+    add_library(subathon_server_rates STATIC EXCLUDE_FROM_ALL src/program/rate_runner.cpp)
+    target_link_libraries(subathon_server_rates PUBLIC subathon_server_program
+        subathon_sqlite_rate_overrides subathon_frankfurter_rates subathon_twitch_http)
+    subathon_target_options(subathon_server_rates)
+endif()
+
 # #1468 (API-009a-3): the program's first Start, timer family ports and provider gate
 # (program/timer_ports.hpp).
 if(TARGET subathon_server_program AND TARGET subathon_timer_lifecycle_routes

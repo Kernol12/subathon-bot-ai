@@ -67,6 +67,9 @@ class TwitchHttpAdapter final : public HttpPort {
     // Production: system trust store, no proxy, hosts id.twitch.tv and api.twitch.tv on 443.
     // Starts one private network thread. Requires a QCoreApplication.
     TwitchHttpAdapter();
+    // The same for the exchange rates (#1815), but the only host is api.frankfurter.dev on 443.
+    struct Frankfurter {};
+    explicit TwitchHttpAdapter(Frankfurter);
     // Joins the network thread. No exchange may be in progress (precondition).
     ~TwitchHttpAdapter() override;
     TwitchHttpAdapter(const TwitchHttpAdapter &) = delete;

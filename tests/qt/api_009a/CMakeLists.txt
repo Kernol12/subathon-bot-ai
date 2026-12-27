@@ -15,6 +15,30 @@ foreach(symbol IN ITEMS sodium_init randombytes_buf sodium_malloc sodium_mlock s
     target_link_options(server_api_009a PRIVATE "LINKER:--wrap=${symbol}")
 endforeach()
 
+# #1815: the automatic exchange rates against TLS loopback peers and scripted answers. One CTest run
+# per row; the certificates carry no label, so the label selects exactly the rows.
+if(NOT TARGET subathon_server_rates)
+    message(FATAL_ERROR "API-009a needs the exchange-rate runner (Boost, Sodium and Qt Network)")
+endif()
+find_program(RATES_FETCH_OPENSSL openssl REQUIRED)
+set(rates_fetch_certs "${CMAKE_CURRENT_BINARY_DIR}/rate-certs")
+add_test(NAME rates-fetch.certificates
+    COMMAND "${CMAKE_COMMAND}" -DOPENSSL=${RATES_FETCH_OPENSSL} -DOUT=${rates_fetch_certs}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/rate_certs.cmake")
+set_tests_properties(rates-fetch.certificates PROPERTIES FIXTURES_SETUP rates_fetch_certificates)
+add_executable(server_rates_fetch rate_runner_tests.cpp ../twitch_001c/support.cpp)
+target_link_libraries(server_rates_fetch PRIVATE subathon_server_rates
+    subathon_clock_start_checkpoint Qt6::Test Qt6::Sql Qt6::Network subathon_test_fixtures)
+target_compile_definitions(server_rates_fetch PRIVATE TWITCH_001C_CERT_DIR="${rates_fetch_certs}"
+    CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
+subathon_target_options(server_rates_fetch)
+foreach(row H01 H02 H03 H04 H05 H06 B01 B02 B03 B07 B08 B09 B13 B14 B15 B16a B16b B17 B18)
+    add_test(NAME rates-fetch.${row} COMMAND server_rates_fetch)
+    set_tests_properties(rates-fetch.${row} PROPERTIES ENVIRONMENT "RATES_FETCH_ROW=${row}"
+        LABELS "rates-fetch;acceptance;qt;server" TIMEOUT 120
+        FIXTURES_REQUIRED rates_fetch_certificates)
+endforeach()
+
 if(SUBATHON_BUILD_API_009A_4_TESTS)
     if(NOT TARGET subathon_server_intake OR NOT TARGET subathon_sqlite_financial_refunds
             OR NOT TARGET subathon_keyed_recovery_store)

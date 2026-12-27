@@ -569,6 +569,9 @@ TwitchHttpAdapter::TwitchHttpAdapter() : state_(std::make_unique<State>()) {
     state_->thread.start();
 }
 
+// Not implemented yet (#1815): the hosts are still those of Twitch.
+TwitchHttpAdapter::TwitchHttpAdapter(Frankfurter) : TwitchHttpAdapter() {}
+
 TwitchHttpAdapter::~TwitchHttpAdapter() {
     state_->on_thread(
         [s = state_.get()] {
@@ -623,8 +626,11 @@ TwitchHttpAdapter::exchange(const HttpRequest &request) {
 }
 
 std::unique_ptr<TwitchHttpAdapter>
-detail::TwitchHttpLoopback::make(std::vector<LoopbackRoute> routes, std::string ca_pem) {
-    auto adapter = std::make_unique<TwitchHttpAdapter>();
+detail::TwitchHttpLoopback::make(std::vector<LoopbackRoute> routes, std::string ca_pem,
+                                 LoopbackHosts hosts) {
+    auto adapter = hosts == LoopbackHosts::frankfurter
+                       ? std::make_unique<TwitchHttpAdapter>(TwitchHttpAdapter::Frankfurter{})
+                       : std::make_unique<TwitchHttpAdapter>();
     adapter->state_->loopback = true;
     adapter->state_->routes = std::move(routes);
     adapter->state_->trusted =
