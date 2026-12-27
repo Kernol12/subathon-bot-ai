@@ -575,7 +575,9 @@ class ExactPlanStore final : public QObject {
                 require(staged && result.transaction == TransactionOutcome::outcome_unknown &&
                             result.error == WorkError::uncertain_outcome && !result.value,
                         "Unknown append, no payload");
-                require_retired(w);
+                require(w.enqueue({{"PRAGMA foreign_keys", {}}}, [](auto) {}) ==
+                            StorageError::shutting_down,
+                        "The writer is fail-closed after an unknown outcome");
             }
             QProcess child;
             child.start(QCoreApplication::applicationFilePath(), {"--reconcile", db.path()});
