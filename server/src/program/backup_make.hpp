@@ -1,17 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <QByteArray>
+#include <vector>
+
+class QDateTime;
+
 // One encrypted backup (#1831, #1872, OPS-01, contract revision 2, decisions 322.10, 322.11 and
-// 1872.1). Linux. The server may run or be stopped.
+// 1872.1, with correction 1 of #1873, decision 1873.1). Linux. The server may run or be stopped.
 //
 //   subathon-server make-backup --configuration FILE --database DB [--credential-key FILE]
-//       [--kind manual|automatic|pre-upgrade --request ID [--keep K]]
+//       [--kind manual|automatic|pre-upgrade --request ID [--keep K] [--every HOURS]]
 //
 // Without --kind it is a backup by hand without a record. ID is 32 lowercase hex digits. K is 1 to
 // 365, by default 14, and only for automatic. The same request again gives the stored answer and
 // changes nothing. If its archive is missing or was changed, it is refused. An ID with another
 // request is refused. After a complete automatic copy the older ones beyond the newest K go
 // (remove_surplus in backup_request.hpp). No other copy ever goes.
+//
+// --every HOURS, 1 to 8760 and only for automatic, lets a new request save only when a backup is
+// due (backup_due below). Otherwise it ends with 0 and changes nothing. HOURS is no part of the
+// request. Three lines then follow every output on standard output, also of a repeat and a failure:
+//
+//   backup.last_complete=<UTC>, or none
+//   backup.last_failure=<UTC> failed, incomplete or pending, or none
+//   backup.next_due=<UTC>
+//
+// All come from the records at the end of the call, in the order of their numbers. A fact is
+// unknown if the lock or the list fails. They do not say that a file is still there or readable.
 //
 // main.cpp calls it before Qt sees the arguments. It runs as the user of the service, never as
 // root, in one thread. DB alone names the store. Its folder and every folder above must belong to
@@ -63,4 +79,16 @@
 // adds one line on standard error and changes no exit code.
 namespace subathon::server::program {
 [[nodiscard]] int run_make_backup(int argc, char **argv);
+
+// The decision of --every on the records of backups/requests, the largest number first. Only
+// automatic ones with the same request hash count. The newest complete or incomplete one is due
+// again after `hours`, and five minutes early is due too. Without one, or if it lies after `now`,
+// a backup is due now.
+struct BackupRecord;
+struct BackupDue {
+    bool due = false;
+    QByteArray lines; // The three facts.
+};
+[[nodiscard]] BackupDue backup_due(const std::vector<BackupRecord> &newest_first,
+                                   const QByteArray &request, int hours, const QDateTime &now);
 } // namespace subathon::server::program

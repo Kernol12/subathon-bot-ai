@@ -523,6 +523,11 @@ Answer publish(const Job &job, Entry *entry) {
 }
 } // namespace
 
+BackupDue backup_due(const std::vector<BackupRecord> &, const QByteArray &, int,
+                     const QDateTime &) {
+    return {};
+}
+
 int run_make_backup(int argc, char **argv) {
     // A closed output or a file-size limit is an ordinary failure and does not end the process.
     std::signal(SIGPIPE, SIG_IGN);
