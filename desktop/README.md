@@ -97,10 +97,11 @@ place. The page offers the four kinds that this server receives, and where a con
 way of one it names the field. A trigger of another kind says that it has no effect yet and can only
 be moved or removed.
 The owner can also add or change one condition of a rule (#1911): a number of Bits or gifts, or
-whether the event was paused. A field is offered only where every event of the place has it and one
-that can differ in it arrives, so that a payment offers none. A second condition beside a single one
-puts both under "All". Every other condition is shown and stays as it is. A saved condition can be
-changed but not yet removed.
+whether the event was paused. A trigger offers the fields that its events have. The condition for all
+events offers only whether the event was paused, because the server takes no number of Bits or gifts
+there, whatever triggers the rule has. An event that can differ in the field must also arrive, so
+that a payment offers none. A second condition beside a single one puts both under "All". Every
+other condition is shown and stays as it is. A saved condition can be changed but not yet removed.
 The owner can also insert a rule after the selected one, copy it,
 edit its name and description, remove it or move it by one place (#1838). A new rule or a copy starts
 switched off, and the result shows the rules in their new order under their new numbers. Texts stay

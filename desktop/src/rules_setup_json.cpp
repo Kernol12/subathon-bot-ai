@@ -334,16 +334,18 @@ QJsonArray nodesOf(const Rule &rule, int tree) {
 }
 QString pathOf(const Line &line) { return line.path.isEmpty() ? QString("1") : line.path; }
 
-// The fields offered there: all its events have them, and one that can differ in them arrives. A
-// payment cannot, since it only reaches a rule when it is confirmed and came without a pause.
+// The fields offered there: those that the events of the trigger have, and for all events those
+// that every kind of trigger has, since the server takes no other one there, whatever triggers the
+// rule has. One of the events must arrive and be able to differ in them. A payment cannot, since it
+// only reaches a rule when it is confirmed and came without a pause.
 QStringList fieldsOf(const Rule &rule, int tree) {
     QStringList kinds, fields;
     for (const auto &trigger : tree < 0 ? rule.triggers : rule.triggers.mid(tree, 1))
         kinds << trigger.kind;
     if (std::ranges::any_of(kReceived.first(3), [&](auto &kind) { return kinds.contains(kind); }))
         for (const auto &field : kOffered)
-            if (const auto only = kOnly.value(field, kKinds);
-                std::ranges::all_of(kinds, [&](auto &kind) { return only.contains(kind); }))
+            if (tree < 0 ? !kOnly.contains(field)
+                         : kOnly.value(field, kKinds).contains(kinds.first()))
                 fields << field;
     return fields;
 }
