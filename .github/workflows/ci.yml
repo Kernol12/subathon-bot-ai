@@ -513,9 +513,9 @@ jobs:
           # ACCT-012 (#1046) PR-I1: 20 settlement policy and 4 simulator budget cases.
           if found["acct-012"] != 24:
               raise SystemExit(f"Expected 24 ACCT-012 pure cases, got {found['acct-012']}")
-          # RATES-009 (#553) I1: 57 T1 exact valuation and 28 T1b plan bound cases.
-          if found["rates-009"] != 85:
-              raise SystemExit(f"Expected 85 RATES-009 exact valuation cases, got {found['rates-009']}")
+          # RATES-009 (#553): 57 T1 exact valuation, 28 T1b plan bounds and K1.
+          if found["rates-009"] != 86:
+              raise SystemExit(f"Expected 86 RATES-009 exact valuation cases, got {found['rates-009']}")
           # SCENE-001 (#433) S1: 62 T1 validator, 80 T2 and 20 obligation cases.
           if found["scene-document"] != 162:
               raise SystemExit(f"Expected 162 SCENE-001 S1 cases, got {found['scene-document']}")
@@ -820,6 +820,7 @@ jobs:
           -DSUBATHON_BUILD_STREAMELEMENTS_004_QT_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_041_TESTS=ON
           -DSUBATHON_BUILD_STORAGE_836_TESTS=ON
+          -DSUBATHON_BUILD_RATES_009_STAGE2=ON
           -DSUBATHON_BUILD_RATES_015_STAGE1=ON
           -DSUBATHON_BUILD_RATES_016_STAGE1=ON
           -DSUBATHON_BUILD_RULES_007_STAGE1=ON
@@ -1486,6 +1487,18 @@ jobs:
       - name: Run rate sync publication catalog controls
         if: github.event_name != 'pull_request'
         run: ctest --preset sqlite-reference-capture-debug -L '^rates-015$' --output-on-failure --no-tests=error
+      - name: Run and verify RATES-009 exact plan storage
+        run: |
+          ctest --preset sqlite-reference-capture-debug -L '^rates-009-plan-store$' --no-tests=error --output-on-failure --verbose --test-output-size-passed 1048576 --output-junit "$RUNNER_TEMP/rates-009-plan-store.xml"
+          python3 - "$RUNNER_TEMP/rates-009-plan-store.xml" <<'PYTHON'
+          import re, sys, xml.etree.ElementTree as ET
+          cases = ET.parse(sys.argv[1]).getroot().findall("testcase")
+          suite, = [c for c in cases if c.get("name") == "rates-009-plan-store.suite"]
+          output = suite.findtext("system-out", "")
+          totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
+          if totals != [("30", "0", "0", "0")] or re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE) or any(c.find("skipped") is not None for c in cases):
+              raise SystemExit("Expected 28 exact plan cases and both Qt hooks without warnings or skips")
+          PYTHON
       - name: Run and verify the rate sync codec acceptance
         run: |
           ctest --preset sqlite-reference-capture-debug -L '^rates-016$' \

@@ -38,7 +38,9 @@ struct RevisionEntries {
     guarded_sql::Ref override_decision_ref;
     std::optional<guarded_sql::Scalar> valuation_format; // the v23 plan schema only
 };
-inline RevisionEntries revision_entries(guarded_sql::Projection &p, bool v23 = false) {
+// `format` is the SQL of the v23 tag cell.
+inline RevisionEntries revision_entries(guarded_sql::Projection &p, bool v23 = false,
+                                        const QString &format = "valuation_format") {
     [[maybe_unused]] const auto from = p.size();
     RevisionEntries e;
     e.key = {p.ref("plan_ref"), p.id("revision")};
@@ -62,9 +64,9 @@ inline RevisionEntries revision_entries(guarded_sql::Projection &p, bool v23 = f
     e.override_reason = p.value("override_reason");
     e.override_decision_ref = p.ref("override_decision_ref");
     if (v23)
-        e.valuation_format = p.scalar("valuation_format");
-    GUARDED_SQL_EXPECT_COLUMNS(
-        p, from, v23 ? revision_columns + QStringList{"valuation_format"} : revision_columns);
+        e.valuation_format = p.scalar(format);
+    GUARDED_SQL_EXPECT_COLUMNS(p, from,
+                               v23 ? revision_columns + QStringList{format} : revision_columns);
     return e;
 }
 // Every child table starts with plan_ref, revision and ordinal.
@@ -376,6 +378,9 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
         }
     }
 
+    // A format 1 row, seen only with the v23 projection, returns `resolved` without any
+    // value: the caller hydrates or checks its exact cells. The bundle reader passes no
+    // such row; under the old projection it fails on the NULL legacy cells.
     core::CapturedPlanRevision scalar(const SqlRow &row, const RevisionEntries &e,
                                       const std::string &ref, const Header &h, qsizetype columns) {
         this->shape(row, columns);
@@ -390,7 +395,9 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
         auto &v = r.captured.valuation;
         v.state =
             static_cast<core::PlanValuationState>(this->enumeration(row, e.valuation_state, 2));
-        if (v.state == core::PlanValuationState::resolved) {
+        const bool exact =
+            e.valuation_format && this->enumeration(row, *e.valuation_format, 1) == 1;
+        if (v.state == core::PlanValuationState::resolved && !exact) {
             core::HistoricalValuation q{this->string(row, e.historical_resolution_ref),
                                         {this->string(row, e.historical_original_decimal),
                                          this->string(row, e.historical_currency)},
@@ -407,7 +414,8 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
             if (!this->null(row, e.fetch_timestamp_utc_ms))
                 q.fetch_timestamp_utc_ms = this->integer(row, e.fetch_timestamp_utc_ms);
             v.historical = std::move(q);
-        } else if (!this->null(row, e.historical_resolution_ref) ||
+        } else if ((exact && v.state != core::PlanValuationState::resolved) ||
+                   !this->null(row, e.historical_resolution_ref) ||
                    !this->null(row, e.historical_original_decimal) ||
                    !this->null(row, e.historical_currency) ||
                    !this->null(row, e.comparison_currency) ||
@@ -419,8 +427,9 @@ template <class Reader, class Reason> class PlanReader : public RowReader<Reader
                    !this->null(row, e.manual_decision_ref))
             self().fail(Reason::invalid_stored_data);
         validate_revision_metadata(row, e, r);
-        if (!valid_valuation(v, h.event, dependent(ref, r.revision), limits().reference_bytes,
-                             limits().value_bytes))
+        const bool needs_value = dependent(ref, r.revision);
+        if (!exact && !valid_valuation(v, h.event, needs_value, limits().reference_bytes,
+                                       limits().value_bytes))
             self().fail(Reason::invalid_stored_data);
         return r;
     }

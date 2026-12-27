@@ -35,7 +35,7 @@ const std::pair<const char *, std::vector<Step>> rows[] = {
       // V872T-1's reviewed budget: the full find of plan P takes exactly 7,444 bytes.
       {"full-find budget", legacy, {}, [](const DisposableFile &f) { full_find_at(f, "vN"); }},
       {"mixed", e010, reads(plan_port, 3)},
-      {"exact-dependent complete history", e010, refuses(0, plan_port, 2, true)},
+      {"exact-dependent complete history", e010, check_exact_history},
       {"legacy with exact anchor", e100, reads(plan_port, 2)}}},
     {"R3 bundle",
      {{"legacy", legacy, reads(bundle_port, 3)},

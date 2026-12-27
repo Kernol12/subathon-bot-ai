@@ -1019,6 +1019,25 @@ exact_valuation_detail::ExactValuationKeyCodec::decode(const ExactValuationDocum
     }
 }
 
+exact_valuation_detail::ExactValuationKeyFacts
+exact_valuation_detail::ExactValuationKeyCodec::inspect(const ExactValuationDocument &key) {
+    try {
+        envelope_bounds(key, document_bytes);
+        envelope_format(key, key_format);
+        Totals totals;
+        const auto f = scan_value(key.document, "EVK1", true, totals);
+        static_cast<void>(common(f));
+        shape(f, true);
+        ExactValuationKeyFacts facts{
+            {std::string(f.money), std::string(f.currency)}, std::string(f.resolution), {}};
+        if (f.basis == Basis::snapshot)
+            facts.snapshot_ref.emplace(f.snapshot);
+        return facts;
+    } catch (const std::bad_alloc &) {
+        fail(Error::allocation_failure);
+    }
+}
+
 // SC l.132-141: borrows the legacy decimal; never copies or rewrites the record.
 Exact interpret_legacy_effective_rate(const HistoricalValuation &value) {
     try {

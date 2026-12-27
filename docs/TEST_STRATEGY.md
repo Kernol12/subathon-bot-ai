@@ -58,6 +58,7 @@ still using synthetic data and supplied policy/authority facts.
 | `sqlite-receipt-debug` | `-L '^sqlite-receipt$'` | 22 identified-receipt storage cases |
 | `sqlite-contribution-debug` | `-L '^sqlite-contribution$'` | 24 contribution evidence storage cases |
 | `sqlite-plan-debug` | `-L '^sqlite-plan$'` | 29 captured-plan storage cases |
+| `sqlite-reference-capture-debug` with `SUBATHON_BUILD_STORAGE_021_STAGE1` and `SUBATHON_BUILD_RATES_009_STAGE2` | `-L '^rates-009-plan-store$'` | Required in the Qt CI job: 28 real-SQL cases plus both Qt hooks for exact valuations in captured plans (mixed histories, rollback, reopen and limits) |
 | `sqlite-bundle-debug` | `-L '^sqlite-bundle$'` | 35 atomic bundle storage cases |
 | `sqlite-original-claim-debug` | `-L '^sqlite-original-claim$'` | 18 typed original-claim query cases |
 | `sqlite-hold-debug` | `-L '^sqlite-hold$'` | 35 methods/270 scenarios for durable application-review holds |

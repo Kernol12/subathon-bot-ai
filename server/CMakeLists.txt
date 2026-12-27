@@ -272,9 +272,11 @@ if(TARGET Qt6::Core AND TARGET Qt6::Sql)
 endif()
 
 if(TARGET subathon_sqlite_contributions AND TARGET subathon_application_plan)
-    add_library(subathon_sqlite_application_plans STATIC src/sqlite_application_plans.cpp)
+    add_library(subathon_sqlite_application_plans STATIC
+        src/sqlite_application_plans.cpp src/sqlite_plan_valuation.cpp)
     target_include_directories(subathon_sqlite_application_plans PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-    target_link_libraries(subathon_sqlite_application_plans PUBLIC subathon_sqlite_contributions subathon_application_plan Qt6::Core)
+    target_link_libraries(subathon_sqlite_application_plans PUBLIC subathon_sqlite_contributions subathon_application_plan Qt6::Core
+        PRIVATE subathon_retained_exact_valuation)
     subathon_target_options(subathon_sqlite_application_plans)
 
     add_library(subathon_sqlite_application_bundle STATIC

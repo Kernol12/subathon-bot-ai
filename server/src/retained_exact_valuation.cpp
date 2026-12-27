@@ -19,4 +19,11 @@ core::ExactRetainedValuation
 decode_retained_exact_valuation(const RetainedExactValuationDocument &document) {
     return Codec::decode(document.value, document.snapshot ? &*document.snapshot : nullptr);
 }
+
+RetainedExactValuationKey
+inspect_retained_exact_valuation(const core::ExactValuationDocument &key) {
+    auto facts = Codec::inspect(key);
+    return {std::move(facts.original_money), std::move(facts.resolution_ref),
+            std::move(facts.snapshot_ref)};
+}
 } // namespace subathon::server

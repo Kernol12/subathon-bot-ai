@@ -1045,7 +1045,7 @@ using R3Row = std::pair<const char *, std::vector<R3Step>>;
       // The plan gate at sqlite_application_plans.cpp:446-449 through V872T-1's budget (7,444).
       {"full-find budget", legacy, {}, [](const DisposableFile &f) { full_find_at(f, "v26"); }},
       {"mixed", e010, reads(plan_port, plan_value, 3)},
-      {"exact-dependent complete history", e010, refuses(0, plan_port, 2, true)},
+      {"exact-dependent complete history", e010, [](auto &w, auto &) { check_exact_history(w); }},
       {"legacy with exact anchor", e100, reads(plan_port, plan_value, 2)}}},
     {"R3 bundle",
      {{"legacy", legacy, reads(bundle_port, bundle_value, 3)},

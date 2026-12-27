@@ -597,4 +597,58 @@ TEST(ExactPlanMatrix, ReviseBytesByPlace) {
                             bytes_cell(count, exact_at, place, at, total);
             }
 }
+
+// K1, SC §2. Keep the original event identical across a revision even when
+// testing a disagreement between the event and the exact value.
+TEST(ExactPlanBounds, CaptureAndRevisionRejectInconsistentValuations) {
+    const auto check = [](PlanCapture candidate, const char *name) {
+        SCOPED_TRACE(name);
+        Rules r;
+        Modifiers m;
+        auto base = capture(false);
+        base.event = candidate.event;
+        base.valuation.historical->original_money = *base.event.facts.money;
+        const auto original = capture_application_plan("p", base, r, m);
+        EXPECT_THROW(static_cast<void>(capture_application_plan("p", candidate, r, m)),
+                     std::invalid_argument);
+        EXPECT_THROW(
+            static_cast<void>(revise_application_plan(original, 1, candidate, decision(), r, m)),
+            std::invalid_argument);
+        EXPECT_EQ(r.calls, 1);
+        EXPECT_EQ(m.calls, 1);
+    };
+    const auto good = capture(true);
+    Rules r;
+    Modifiers m;
+    const auto plan = capture_application_plan("p", good, r, m);
+    ASSERT_EQ(revise_application_plan(plan, 1, good, decision(), r, m).revisions.back().captured,
+              good);
+    auto c = good;
+    c.valuation.historical = legacy_value();
+    check(c, "both");
+    c = good;
+    c.valuation.exact.reset();
+    check(c, "neither");
+    for (auto state :
+         {PlanValuationState::not_applicable, PlanValuationState::missing_historical}) {
+        c = good;
+        c.valuation.state = state;
+        check(c, state == PlanValuationState::not_applicable ? "not applicable" : "missing");
+    }
+    c = good;
+    c.event.facts.money->original_decimal = "1.0";
+    check(c, "event spelling");
+    c = good;
+    c.contribution_state.conditions.valuation.monetary = false;
+    check(c, "monetary");
+    c = good;
+    c.contribution_state.conditions.valuation.missing_rate = true;
+    check(c, "missing rate");
+    c = good;
+    c.contribution_state.conditions.valuation.original_money->currency = "V";
+    check(c, "projection money");
+    c = good;
+    c.contribution_state.conditions.valuation.resolution_ref = "other";
+    check(c, "resolution");
+}
 } // namespace

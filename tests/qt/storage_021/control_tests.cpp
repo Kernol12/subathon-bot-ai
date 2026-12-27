@@ -129,7 +129,7 @@ void owning_port_controls(Fixture &f) {
     run("hold", "legacy before exact", [](auto &w) { committed_work(w, [](auto s) { hold_port(s, 1, false); }); });
     for (const auto &p : std::span(owning_ports).first(3))
         run(p.name, "mixed", [&](auto &w) { committed_work(w, [&](auto s) { p.read(s, 3, false); }); });
-    run("plan", "exact-dependent complete history", [&](auto &w) { owning_ports[0].refuse(w, plan_port, 2, true); });
+    run("plan", "exact-dependent complete history", check_exact_history);
     run("hold", "exact-dependent captured revision", [&](auto &w) { owning_ports[2].refuse(w, hold_port, 2, false); });
     install_exact(f.file, 3, false);
     verify_exact(f.file, "011");
@@ -397,7 +397,7 @@ void populated_advance(Fixture &f) {
     committed_work(reader, [](auto s) { hold_port(s, 1, false); });
     for (const auto &p : std::span(owning_ports).first(3))
         committed_work(reader, [&](auto s) { p.read(s, 3, false); });
-    owning_ports[0].refuse(reader, plan_port, 2, true);
+    check_exact_history(reader);
     owning_ports[2].refuse(reader, hold_port, 2, false);
     shutdown_writer(reader);
     require(empty && added == 3, "The step adds one empty table and its two autoindexes");
