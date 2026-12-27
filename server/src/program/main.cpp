@@ -2,6 +2,7 @@
 #include "backup_key.hpp"
 #include "backup_make.hpp"
 #include "backup_public_key.hpp"
+#include "backup_read.hpp"
 #include "program.hpp"
 #ifdef SUBATHON_SERVER_HOST
 #include "deployment.hpp"
@@ -64,6 +65,8 @@ int main(int argc, char **argv) {
         return program::run_set_backup_key(argc, argv);
     if (argc > 1 && std::string_view(argv[1]) == "make-backup")
         return program::run_make_backup(argc, argv);
+    if (argc > 1 && std::string_view(argv[1]) == "check-backup")
+        return program::run_check_backup(argc, argv);
     // The operator reads the startup lines (listening address, unavailable capabilities) on
     // stderr, also when it is a pipe; Qt would otherwise send them to the system journal.
     if (!qEnvironmentVariableIsSet("QT_FORCE_STDERR_LOGGING"))
