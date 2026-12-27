@@ -29,6 +29,9 @@ IO make_io(decltype(IO::socket), decltype(IO::ready));
 
 inline constexpr std::int64_t phase_ms = 10000;  // each of connection, welcome and answer
 inline constexpr std::int64_t forget_ms = 60000; // from the beginning of a check
+// From this length on, a frame with the token in it is refused unread. A shorter entry can be a
+// word of the protocol by accident.
+inline constexpr std::size_t echo_bytes = 8;
 
 // The 200 body of a state that names neither a check nor a channel.
 api_negotiation::Reply result(std::string_view state);
@@ -49,18 +52,18 @@ class Checker final : public QObject {
     // Reads or cancels.
     api_negotiation::Reply answer(const twitch::SessionBinding &, const CheckRequest &);
     void revoke(const AccountSessionDigest &); // forgets the check of this session
+    void forget();                             // ends the check too, when it is pending
     void stop();
 
   private:
     enum class Phase { opening, welcome, response, ended };
     struct Slot;
     void receive(std::uint64_t connection, const websocket_client::Event &);
-    void enter(Phase); // with its own deadline
-    void subscribe();
+    void enter(Phase, std::int64_t now); // `now`: the one sample of this step
+    void subscribe(std::int64_t now);
     void settle(std::string channel);
     void end(std::string_view state, bool close = true); // wipes the token
     void expire();                                       // what is due now
-    void forget();
     void arm();
     api_negotiation::Reply project() const;
 

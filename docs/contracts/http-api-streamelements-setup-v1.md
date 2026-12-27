@@ -158,9 +158,10 @@ member. It has no `expected_revision` and no `operation_id`, and no receipt is k
 
 The server runs one check at a time, for the session that began it. 409 `conflict` answers a new
 check while one is pending, and an ID that is unknown, replaced, expired or of another session.
-A new check replaces a finished one. A check is forgotten 60,000 ms after it began, and at once
-when its session signs out, its first reply cannot be sent or the server stops. After no answer
-the client never sends the token again by itself.
+A new check replaces a finished one. `cancel` of a finished check returns its result. A check is
+forgotten 60,000 ms after it began, and at once when its session signs out, its first reply
+cannot be sent or the server stops. After no answer the client never sends the token again by
+itself.
 
 Every result is 200 with a closed body: `state`, with `check_id` exactly for `pending`, and with
 `channel_id` exactly for `accepted`.
@@ -185,7 +186,9 @@ It is never shortened, and no name is looked up.
 The server opens one connection of its own and subscribes once to `channel.tips` without naming a
 channel. The connection, the welcome and the answer have 10,000 ms each. It tries nothing twice
 and closes the connection at every end. Messages, unknown frames and answers to another request
-are ignored. A control frame that cannot be read ends the check as `invalid_reply`.
+are ignored. A control frame that cannot be read ends the check as `invalid_reply`. So does, after
+the subscription, every text frame that contains the token byte for byte (8 bytes or more). The ID
+is also compared after decoding.
 
 The server checks once, when the check begins, whether the event has started. A check begun
 before Start finishes normally even if Start occurs before the reply. After Start only a
@@ -197,5 +200,6 @@ The server does not touch the connection that receives tips. Whether StreamEleme
 first connection when a second one opens is unknown. A check promises no continuity.
 
 The token is held only to send it and to refuse an answer that contains it, and is wiped at every
-end. Neither token nor ID is in a URL or log line. The limits of §5
+end. Not wiped are the copies in the shared WebSocket client and in Qt. Neither token nor ID is
+in a URL or log line. The limits of §5
 ([#1672](https://github.com/Kernol12/subathon-bot-ai/issues/1672)) apply.

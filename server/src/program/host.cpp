@@ -315,6 +315,11 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
          command](SqliteWorkResult work) {
             const auto result = work.value ? work.value->value<ReadResult>() : ReadResult{};
             bool launched = false;
+            // Without an admitted reply nobody has the ID of the check that began here.
+            auto withdraw = qScopeGuard([this, &launched, &result] {
+                if (launched)
+                    checker->revoke(result.actor.digest);
+            });
             const auto reply = milestone::complete(
                 work, result.access, policy && policy->is_current(pin),
                 [this, route] {
@@ -376,9 +381,8 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
             const auto sent = command->finish(
                 reply ? std::optional(ah::OwnedReply{protected_route::encode_reply(*reply)})
                       : std::nullopt);
-            // Nobody has the ID of this check.
-            if (launched && !std::holds_alternative<ah::Admitted>(sent))
-                checker->revoke(result.actor.digest);
+            if (std::holds_alternative<ah::Admitted>(sent))
+                withdraw.dismiss();
         });
 }
 
@@ -441,8 +445,10 @@ api_negotiation::Reply TimerDispatcher::check_reply(twitch::SessionBinding actor
                                                  : std::nullopt;
         if (!state || state->token == Token::unreadable || state->token == Token::unknown)
             return unavailable;
-        if (state->token == Token::none)
+        if (state->token == Token::none) {
+            checker->forget(); // as every new check
             return streamelements_check::result("first_after_start");
+        }
         channel = *configured;
     }
     launched = true;

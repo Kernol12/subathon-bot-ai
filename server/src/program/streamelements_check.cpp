@@ -29,6 +29,9 @@ std::string fresh_hex() {
 std::string_view view(std::span<const unsigned char> bytes) {
     return {reinterpret_cast<const char *>(bytes.data()), bytes.size()};
 }
+std::string_view token(const CheckRequest &request) {
+    return view(std::span(request.entry.token).first(request.entry.token_size));
+}
 // The alphabet of a::showable_channel, with the 256 bytes of §6. No ID may contain the token.
 bool usable(std::string_view channel, std::string_view token) {
     return channel.size() <= 256 &&
@@ -104,7 +107,7 @@ api_negotiation::Reply Checker::begin(twitch::SessionBinding session,
     });
     auto pending = project();
     slot_->port->execute(ws::Open{connection, a::connect_url({connection, {}})});
-    enter(Phase::opening);
+    enter(Phase::opening, slot_->began);
     undo.dismiss();
     return pending;
 }
@@ -137,21 +140,27 @@ void Checker::receive(std::uint64_t connection, const ws::Event &event) {
         return;
     const bool open =
         !std::holds_alternative<ws::Closed>(event) && !std::holds_alternative<ws::Failed>(event);
-    if (io_.now() >= slot_->deadline)
+    const auto now = io_.now();
+    if (now >= slot_->deadline)
         return end("timeout", open);
     if (!open)
         return end("lost", false);
     if (std::holds_alternative<ws::Opened>(event) && slot_->phase == Phase::opening)
-        return enter(Phase::welcome);
+        return enter(Phase::welcome, now);
     const auto *text = std::get_if<ws::Text>(&event);
     if (!text)
         return;
+    // Before the frame is read, so that no decoded copy of the token is made.
+    const auto sent = token(*slot_->request);
+    if (slot_->phase == Phase::response && sent.size() >= echo_bytes &&
+        text->frame.find(sent) != std::string::npos)
+        return end("invalid_reply");
     auto answer = a::read_check_frame(text->frame, connection, slot_->nonce);
     switch (answer.frame) {
     case a::CheckFrame::ignored:
         return;
     case a::CheckFrame::welcome:
-        return slot_->phase == Phase::welcome ? subscribe() : void();
+        return slot_->phase == Phase::welcome ? subscribe(now) : void();
     case a::CheckFrame::refused:
         return end("refused");
     case a::CheckFrame::invalid:
@@ -163,28 +172,25 @@ void Checker::receive(std::uint64_t connection, const ws::Event &event) {
     }
 }
 
-void Checker::enter(Phase phase) {
+void Checker::enter(Phase phase, std::int64_t now) {
     slot_->phase = phase;
-    slot_->deadline = io_.now() + phase_ms;
+    slot_->deadline = now + phase_ms;
     arm();
 }
 
-void Checker::subscribe() {
+void Checker::subscribe(std::int64_t now) {
     slot_->nonce = fresh_hex();
-    const auto &entry = slot_->request->entry;
-    ws::Command command =
-        ws::Send{slot_->connection,
-                 a::subscribe_frame({slot_->connection, slot_->nonce, {}},
-                                    std::as_bytes(std::span(entry.token)).first(entry.token_size))};
+    ws::Command command = ws::Send{
+        slot_->connection, a::subscribe_frame({slot_->connection, slot_->nonce, {}},
+                                              std::as_bytes(std::span(token(*slot_->request))))};
     auto &text = std::get<ws::Send>(command).text;
     const auto wipe = qScopeGuard([&text] { sodium_memzero(text.data(), text.size()); });
     slot_->port->execute(command);
-    enter(Phase::response);
+    enter(Phase::response, now);
 }
 
 void Checker::settle(std::string channel) {
-    const auto &entry = slot_->request->entry;
-    if (!usable(channel, view(std::span(entry.token).first(entry.token_size))))
+    if (!usable(channel, token(*slot_->request)))
         return end("invalid_reply");
     if (!slot_->required.empty() && slot_->required != channel)
         return end("different_after_start");
@@ -211,9 +217,10 @@ void Checker::expire() {
 void Checker::forget() {
     if (!slot_)
         return;
-    if (slot_->phase != Phase::ended)
-        end("cancelled");
-    slot_.reset();
+    // Without end(), which arms the alarm once more: this also runs when memory is short.
+    if (slot_->phase != Phase::ended && slot_->port)
+        slot_->port->execute(ws::Close{slot_->connection});
+    slot_.reset(); // wipes the token
     arm();
 }
 
