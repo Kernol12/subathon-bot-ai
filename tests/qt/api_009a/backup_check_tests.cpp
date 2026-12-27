@@ -5,6 +5,7 @@
 #include "../support/credential_key_fixture.hpp"
 #include "backup_envelope.hpp"
 #include "fixture.hpp"
+#include "program/backup_read.hpp"
 
 #include <QDir>
 #include <QDirIterator>
@@ -57,6 +58,8 @@ struct Run {
 struct How {
     std::function<void()> child{}; // Runs in the new process just before the program starts.
     QString append_to{};           // A file in place of the pipe for standard output.
+    QString errors_to{};           // The same for standard error.
+    std::function<void()> after{}; // Runs here when the program has ended.
 };
 Run run(const QStringList &arguments, const QString &working, const How &how = {}) {
     QProcess process;
@@ -65,8 +68,13 @@ Run run(const QStringList &arguments, const QString &working, const How &how = {
         process.setChildProcessModifier(how.child);
     if (!how.append_to.isEmpty())
         process.setStandardOutputFile(how.append_to, QIODevice::Append);
+    if (!how.errors_to.isEmpty())
+        process.setStandardErrorFile(how.errors_to, QIODevice::Append);
     process.start(SUBATHON_SERVER_PROGRAM, arguments, QIODevice::ReadOnly);
-    if (!process.waitForFinished(60000) || process.exitStatus() != QProcess::NormalExit)
+    const bool ended = process.waitForFinished(60000);
+    if (how.after)
+        how.after();
+    if (!ended || process.exitStatus() != QProcess::NormalExit)
         return {};
     return {process.exitCode(), process.readAllStandardOutput(), process.readAllStandardError()};
 }
@@ -199,6 +207,31 @@ struct Files {
         check(expected, {archive, "--recovery-key", key}, how);
     }
 };
+
+// A second name of the same file, not a symbolic link.
+void second_name(const QString &file, const QString &name) {
+    require(::link(QFile::encodeName(file).constData(), QFile::encodeName(name).constData()) == 0,
+            "A second name of a file");
+}
+
+// Overwrites the first byte of one file as soon as the first part of the archive has arrived. Both
+// files are an hour old before that, so that the change always shows in the times.
+void changed_during_the_check(const QString Files::*changed, BackupReadStatus expected) {
+    const Files files({archive_b()});
+    const auto archive = QFile::encodeName(files.archive), key = QFile::encodeName(files.key);
+    const timespec old{::time(nullptr) - 3600, 0}, times[2]{old, old};
+    for (const auto &path : {archive, key})
+        require(::utimensat(AT_FDCWD, path.constData(), times, 0) == 0, "An old file");
+    bool done = false;
+    const auto read = read_backup(archive.constData(), key.constData(), [&](auto, auto) {
+        QFile file(files.*changed);
+        done = done || (file.open(QIODevice::ReadWrite) && file.write("X") == 1 && file.flush());
+        return done;
+    });
+    require(done && content(files.*changed).startsWith('X'), "The file changed during the check");
+    require(read.status == expected,
+            QString("Expected status %1, got %2").arg(int(expected)).arg(int(read.status)));
+}
 
 class BackupCheckTests final : public QObject {
     Q_OBJECT
@@ -345,6 +378,50 @@ class BackupCheckTests final : public QObject {
         row([] {
             const Files files({archive_b()});
             files.check(not_shown, How{.append_to = files.key});
+        });
+    }
+    void r43_wrong_arguments_and_errors_into_the_key() {
+        row([] {
+            const Files files({archive_b()});
+            const auto name = files.dir.filePath("second-name");
+            second_name(files.key, name);
+            files.check({1, {}, {}}, {files.archive, "--recovery-key", files.key, "--extra"},
+                        How{.errors_to = name});
+        });
+    }
+    void r44_key_out_of_reach_and_errors_into_the_key() {
+        row([] {
+            const Files files({archive_b()});
+            const auto closed = files.dir.filePath("closed"), key = closed + "/key";
+            require(QDir().mkdir(closed), "A folder for the key");
+            set_mode(closed, 0700);
+            second_name(files.key, key);
+            const auto close = [folder = QFile::encodeName(closed), path = QFile::encodeName(key)] {
+                if (::chmod(folder.constData(), 0) != 0 || ::access(path.constData(), F_OK) == 0)
+                    _exit(126); // This user can search every folder.
+            };
+            files.check({1, {}, {}}, {files.archive, "--recovery-key", key},
+                        How{.child = close, .errors_to = files.key, .after = [closed] {
+                                set_mode(closed, 0700);
+                            }});
+        });
+    }
+    void r45_archive_changed_during_the_check() {
+        row([] { changed_during_the_check(&Files::archive, BackupReadStatus::archive_file); });
+    }
+    void r46_key_changed_during_the_check() {
+        row([] { changed_during_the_check(&Files::key, BackupReadStatus::key_file); });
+    }
+    void r47_missing_archive_and_errors_into_a_log() {
+        row([] {
+            const Files files({archive_b()});
+            const auto log = files.dir.filePath("log");
+            Rig::write(log, {});
+            const auto ran = run(
+                {"check-backup", files.dir.filePath("missing.sbke"), "--recovery-key", files.key},
+                files.dir.path(), How{.errors_to = log});
+            require(ran.code == 1 && ran.out.isEmpty(), "Exit 1 without a result");
+            require(content(log) == bad_archive.err, "The log has exactly the agreed line");
         });
     }
 };
