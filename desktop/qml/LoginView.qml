@@ -342,7 +342,8 @@ Column {
                     enabled: setUp.enabled
                     secret: true
                     revealable: true
-                    font.family: "monospace"
+                    // Windows has no font named monospace.
+                    font.family: Qt.platform.os === "windows" ? "Consolas" : "monospace"
                     onEdited: form.wrongLength = false
                     onAccepted: setupUsername.focusInput()
                 }
@@ -419,7 +420,7 @@ Column {
                             selectByMouse: true
                             activeFocusOnTab: true
                             wrapMode: TextEdit.WrapAnywhere
-                            font.family: "monospace"
+                            font.family: Qt.platform.os === "windows" ? "Consolas" : "monospace"
                             font.pixelSize: 16
                             color: palette.text
                             selectionColor: palette.highlight
