@@ -2042,7 +2042,7 @@ TestCase {
     // The form of the saved rules with the switch in it, and the form of a rule switched "on" or "off".
     function switchOf(language, to, amounts = amountWords[language].edit) {
         const words = trialWords[language]
-        return [...words.intro.slice(0, 3), switchWords[language][to], amounts, ...orderWords[language].tools, rankWords[language].tool, "Bits", words.run]
+        return [...words.intro.slice(0, 3), switchWords[language][to], amounts, ...orderWords[language].tools, rankWords[language].tool, triggerWords[language].tool, "Bits", words.run]
     }
     function draftOf(language, title, to, ...said) {
         const words = switchWords[language]
@@ -2930,5 +2930,153 @@ TestCase {
         press("rulesDiscard")
         reached("rulesAmounts")
         compare([trialTexts(), orbit.drafts(), orbit.ruleSaves()], [switchOf("en", "off"), ["100 1. Alpha on"], ["1. Alpha on from 0"]])
+    }
+
+    // #1901: one change of the triggers of one rule. Rows TV1 and TV2 are the brief's table.
+    readonly property var triggerWords: ({
+        en: {tool: "Edit triggers", hint: "Change one trigger at a time. Removing a trigger removes its conditions too. Keep at least one trigger.",
+             tier: ["Trigger 1 · Subscription", "Subscription tier equal to “1000”", "Change to · Gift bundle", "Cheer · Not possible because of the condition · Subscription tier",
+                    "Payment received · Not possible because of the condition · Subscription tier", "Remove trigger", "Move up", "Move down"],
+             bits: ["Bits at least 100", "Subscription · Not possible because of the condition · Bits", "Gift bundle · Not possible because of the condition · Bits",
+                    "Payment received · Not possible because of the condition · Bits", "Remove trigger", "Move up", "Move down"],
+             appends: ["Add at end · Subscription", "Add at end · Gift bundle", "Add at end · Cheer", "Add at end · Payment received"],
+             change: ["Trigger 1 · Subscription · Change to · Gift bundle", "Trigger 1 · Gift bundle", "Subscription tier equal to “1000”", "Trigger 2 · Cheer", "Bits at least 100"],
+             up: ["Trigger 2 · Cheer · Move up → 1", "Trigger 1 · Cheer", "Bits at least 100", "Trigger 2 · Subscription", "Subscription tier equal to “1000”"],
+             append: ["Add at end · Cheer", "Trigger 1 · Subscription", "Subscription tier equal to “1000”", "Trigger 2 · Cheer", "Bits at least 100", "Trigger 3 · Cheer"],
+             schedule: ["Trigger 1 · Schedule", "This server does not receive this event yet. The trigger has no effect.", "Remove trigger", "Move up", "Move down", "Trigger 2 · Cheer"],
+             remove: ["Trigger 1 · Schedule · Remove trigger", "Trigger 1 · Cheer", "Bits at least 100"],
+             refused: ["You may use this credit yourself, but not put it into a rule.", "1. Alpha, Action 1"],
+             pair: ["100", "1", "0:00:00", "1:00:00", "+0.0012", "No", "1. Alpha", "Selected", "Time: Requested 0:00:00, Applied 0:00:00, Time limited by the cap: No",
+                    "Points: Requested +0.0012, Applied +0.0012", "2. Beta", "Off"]},
+        de: {tool: "Auslöser bearbeiten", hint: "Ändern Sie jeweils einen Auslöser. Beim Entfernen entfallen auch seine Bedingungen. Mindestens ein Auslöser muss bleiben.",
+             tier: ["Auslöser 1 · Abonnement", "Abostufe gleich „1000“", "Ändern in · Geschenkpaket", "Cheer · Nicht möglich wegen der Bedingung · Abostufe",
+                    "Zahlung eingegangen · Nicht möglich wegen der Bedingung · Abostufe", "Auslöser entfernen", "Nach oben", "Nach unten"],
+             bits: ["Bits mindestens 100", "Abonnement · Nicht möglich wegen der Bedingung · Bits", "Geschenkpaket · Nicht möglich wegen der Bedingung · Bits",
+                    "Zahlung eingegangen · Nicht möglich wegen der Bedingung · Bits", "Auslöser entfernen", "Nach oben", "Nach unten"],
+             appends: ["Am Ende hinzufügen · Abonnement", "Am Ende hinzufügen · Geschenkpaket", "Am Ende hinzufügen · Cheer", "Am Ende hinzufügen · Zahlung eingegangen"],
+             change: ["Auslöser 1 · Abonnement · Ändern in · Geschenkpaket", "Auslöser 1 · Geschenkpaket", "Abostufe gleich „1000“", "Auslöser 2 · Cheer", "Bits mindestens 100"],
+             up: ["Auslöser 2 · Cheer · Nach oben → 1", "Auslöser 1 · Cheer", "Bits mindestens 100", "Auslöser 2 · Abonnement", "Abostufe gleich „1000“"],
+             append: ["Am Ende hinzufügen · Cheer", "Auslöser 1 · Abonnement", "Abostufe gleich „1000“", "Auslöser 2 · Cheer", "Bits mindestens 100", "Auslöser 3 · Cheer"],
+             schedule: ["Auslöser 1 · Zeitplan", "Dieser Server empfängt dieses Ereignis noch nicht. Der Auslöser hat keine Wirkung.", "Auslöser entfernen", "Nach oben", "Nach unten", "Auslöser 2 · Cheer"],
+             remove: ["Auslöser 1 · Zeitplan · Auslöser entfernen", "Auslöser 1 · Cheer", "Bits mindestens 100"],
+             refused: ["Sie dürfen diese Gutschrift selbst verwenden, aber nicht in eine Regel aufnehmen.", "1. Alpha, Aktion 1"],
+             pair: ["100", "1", "0:00:00", "1:00:00", "+0,0012", "Nein", "1. Alpha", "Ausgewählt", "Zeit: Angefordert 0:00:00, Angewendet 0:00:00, Zeit durch Höchstzeit begrenzt: Nein",
+                    "Punkte: Angefordert +0,0012, Angewendet +0,0012", "2. Beta", "Aus"]}})
+    // The draft of the triggers of Alpha with these lines, then what is said of it.
+    function triggersOf(language, lines, ...said) {
+        const [heading, name, state, intro, ...below] = draftOf(language, "1. Alpha", "on", ...said), words = triggerWords[language]
+        return [heading, words.tool, name, state, intro, words.hint, ...lines, ...below]
+    }
+    // Opens the triggers with `use`, which goes to `name`. The hint is there with it.
+    function openTriggers(use, name) {
+        use("rulesTriggers")
+        reached(name)
+        compare(orbit.look(labels(item("rulesTrial")).find(line => line.text === triggerWords[orbit.languageModel().language].hint)), "", "the whole hint is drawn")
+    }
+
+    function test_RulesTV1_edit_data() { return test_RulesGV1_edit_data() }
+    function test_RulesTV1_edit(row) {
+        const language = row.tag.slice(0, 2), dark = row.tag.endsWith("dark"), other = dark ? "en" : "de", words = triggerWords[language], use = name => dark ? click(name) : press(name)
+        const tools = ["Remove", "Up", "Down"], kinds = ["subscription", "gift_bundle", "cheer", "payment_received"], first = "rulesTriggerChange1gift_bundle"
+        const every = [first, ...tools.map(tool => "rulesTrigger" + tool + 1), ...tools.map(tool => "rulesTrigger" + tool + 2), ...kinds.map(kind => "rulesTriggerAppend" + kind)]
+        begin("Pair", "G", {language, darkTheme: dark})
+        const open = shown("rulesTriggers"), one = words.tier[0] + " · ", two = words.append[3] + " · "
+        compare([orbit.nameOf(open), orbit.roleOf(open), trialTexts()], [words.tool, Accessible.Button, switchOf(language, "off")])
+        openTriggers(use, first)
+        compare(every.map(name => shown(name).enabled), [true, true, false, true, true, true, false, true, true, true, true])
+        compare(every.map(name => orbit.nameOf(item(name))), [one + words.tier[2], ...words.tier.slice(5).map(tool => one + tool), ...words.bits.slice(4).map(tool => two + tool), ...words.appends])
+        compare(every.map(name => orbit.roleOf(item(name))), Array(11).fill(Accessible.Button))
+        compare(kinds.map(kind => "rulesTriggerChange2" + kind).concat("rulesTriggerChange1cheer", "rulesTriggerChange1payment_received").filter(name => !hidden(name)), [], "no button that would do nothing")
+        compare([trialTexts("trigger-open-" + row.tag), orbit.survey(win.contentItem).problems, shown("rulesRun").enabled],
+                [triggersOf(language, [...words.tier, two.slice(0, -3), ...words.bits, ...words.appends]), "", false])
+        const usable = every.filter(name => item(name).enabled), order = [...usable, "rulesDiscard", "rulesBits"]
+        compare(stops(), rulesStops.concat("rule1", "rule2", order))
+        const ink = dark ? "#52bfe0" : "#0b6685", plain = usable.map(name => orbit.framePixels(item(name), ink))
+        shown("rulesBits").forceActiveFocus(Qt.TabFocusReason)
+        for (const name of order.slice(0, -1).reverse()) {
+            keyClick(Qt.Key_Backtab)
+            settle()
+            reached(name)
+            verify(!usable.includes(name) || orbit.framePixels(item(name), ink) > plain[usable.indexOf(name)], "focus mark: " + name)
+        }
+
+        // One change gives way to what was done, goes on in the Bits, and is gone with the draft.
+        for (const [name, how] of [[first, "change"], ["rulesTriggerUp2", "up"]]) {
+            use(name)
+            reached("rulesBits")
+            compare([trialTexts("trigger-" + how + "-" + row.tag), hidden(...every), orbit.survey(win.contentItem).problems], [triggersOf(language, words[how]), true, ""])
+            use("rulesDiscard")
+            reached("rulesTriggers")
+            openTriggers(use, first)
+        }
+        use("rulesTriggerAppendcheer")
+        reached("rulesBits")
+        compare(trialTexts("trigger-append-" + row.tag), triggersOf(language, words.append))
+        type("rulesBits", "100")
+        use("rulesRun")
+        compare([orbit.draftPending(), item("rulesBits").readOnly, item("rulesDiscard").enabled, item("rulesRun").enabled], [true, true, false, false])
+        verify(orbit.draftAnswer("d1"))
+        settle()
+        const formOf = said => triggersOf(said, triggerWords[said].append, saidOf(said, triggerWords[said].pair), saveWords[said].save)
+        for (const said of [other, language]) {
+            choose(said, dark)
+            compare([trialTexts("trigger-tried-" + row.tag + "-" + said), item("rulesBits").text, shown("rulesSave").enabled], [formOf(said), "100", true])
+        }
+        let drawn = []
+        for (let y = 0, flick = view(); !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+            flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+            settle()
+            compare([orbit.survey(win.contentItem).problems, trialTexts(["trigger", row.tag, y].join("-")), flick.contentWidth <= flick.width + 0.5], ["", formOf(language), true])
+            drawn = drawn.concat(orbit.survey(item("rulesTrial")).drawn)
+        }
+        compare(formOf(language).filter(text => !drawn.includes(text)), [], "every text was drawn")
+        orbit.rules("hold")
+        use("rulesSave")
+        verify(orbit.ruleSaveAnswer("saved d1") && orbit.rulesPending())
+        answerRules("d1")
+        const names = ruleWords[language]
+        compare(rulesTexts("trigger-saved-" + row.tag), pairOf(Object.assign({}, names, {when: [...names.when, names.when[4], "Cheer"]}), 1))
+        compare(trialTexts(), [...switchOf(language, "off"), saveWords[language].saved])
+        compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], ["100 1. Alpha on"], ["1. Alpha on from 0"]])
+    }
+
+    // An event that this server does not receive can only go. A refused save keeps the change.
+    function test_RulesTV2_unavailable() {
+        begin("Schedule", "G")
+        openTriggers(press, "rulesTriggerRemove1")
+        for (const language of ["de", "en"]) {
+            const words = triggerWords[language]
+            choose(language)
+            compare([trialTexts("trigger-schedule-" + language), orbit.survey(win.contentItem).problems], [triggersOf(language, [...words.schedule, ...words.bits, ...words.appends]), ""])
+        }
+        verify(hidden("rulesTriggerChange1subscription", "rulesTriggerChange1gift_bundle", "rulesTriggerChange1cheer", "rulesTriggerChange1payment_received"))
+        press("rulesTriggerRemove1")
+        reached("rulesBits")
+        type("rulesBits", "100")
+        compare(trialTexts(), triggersOf("en", triggerWords.en.remove))
+        tryOrder("df")
+        compare(trialTexts("trigger-hit-en"), triggersOf("en", triggerWords.en.remove, saidOf("en", ["100", "1", "+0:01:00", "1:01:00", "0", "No", "1. Alpha", "Selected", trialWords.en.minute]), "Save"))
+        orbit.rules("hold")
+        press("rulesSave")
+        verify(orbit.ruleSaveAnswer("author_grant rules.definitions[0].actions[0].delta") && orbit.rulesPending())
+        answerRules("Schedule")
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare(trialTexts("trigger-refused-" + language), triggersOf(language, triggerWords[language].remove, triggerWords[language].refused))
+            compare([item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], ["100", true, ""])
+            verify(labels(item("rulesTrial")).slice(-2).every(line => orbit.look(line) === ""), "the whole warning is drawn")
+        }
+        press("rulesDiscard")
+        reached("rulesTriggers")
+        compare([trialTexts(), orbit.drafts(), orbit.ruleSaves()], [switchOf("en", "off"), ["100 1. Alpha on"], ["1. Alpha on from 0"]])
+
+        cleanup()
+        begin("One cheer", "G")
+        openTriggers(press, "rulesTriggerAppendsubscription")
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        compare(["rulesTriggerRemove1", "rulesTriggerUp1", "rulesTriggerDown1", "rulesRun"].map(name => shown(name).enabled), Array(4).fill(false))
+        compare([trialTexts("trigger-last-en"), orbit.tries(), orbit.drafts()], [triggersOf("en", ["Trigger 1 · Cheer", ...triggerWords.en.bits, ...triggerWords.en.appends]), [], []])
     }
 }

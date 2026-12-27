@@ -781,6 +781,121 @@ QString added(DraftRig &r, bool time) {
     return before + ", " + listAt(r);
 }
 
+// #1901: one change of the triggers of Alpha. Rows T1-T17 are those of the brief's table.
+const QString kTriggers = "rules.edit_triggers";
+const QString kS = "scene.support.kind.subscription", kTier =
+                                                          " (rules.subscription_tier rules.equal "
+                                                          "1000)";
+const QString kC = "rules.cheer (guided.bits rules.at_least 100)";
+const QString kSoloDraft = kAlphaOn + " / 100 /  /  // ", kPairDraft = kPairOn + " / 100 /  /  // ";
+const QString kHit = kAlphaWins + kToSave;
+const QString kMiss =
+    kJudged + "100 0 0:00:00 1:00:00 0 No | 1. Alpha: Condition not met" + kToSave;
+const QString kPairHit = "100 1 0:00:00 1:00:00 +0.0012 No | 1. Alpha: Selected, Time 0:00:00 > "
+                         "0:00:00 No, Points +0.0012 > +0.0012 | 2. Beta: Off";
+const QString kSoloKept = " / offered | [Alpha] / 0 0 [] / ";
+const QString kAppended = kS + kTier + " | " + kC +
+                          " | rules.cheer / closed rules.append_trigger "
+                          "0 > 3,  > rules.cheer";
+const QString kRemoved = kS + kTier + " / closed rules.remove_trigger 2 > 0, rules.cheer > ";
+const QString kSoloWhen = "* Subscription | Subscription tier equal to [1000]";
+const QString kCheerWhen = "* Cheer | Bits at least 100";
+QByteArray soloMiss(const QByteArray &settings) {
+    return tried(settings, "100", {}, "0 0 3600000 0 false",
+                 '[' + decided("61", "condition_no_match") + ']');
+}
+// `rules` as other settings, with these triggers of Alpha, and that rule as a request has it.
+HttpReply soloWith(const QJsonArray &triggers) {
+    return rulesWithTriggers(solo(), "7332", triggers);
+}
+QJsonObject triggered(const HttpReply &rules, const QJsonArray &triggers) {
+    return ruleWith(rules, 0, {{0, "triggers", triggers}});
+}
+// Every trigger with its conditions, and a "!" if this server does not receive it, then whether the
+// list can be changed, or how it is: what was done, the old and the new number, from 1 or 0 for
+// none, and the old and the new kind.
+QString triggersAt(const DraftRig &r) {
+    const auto draft = r.model.draft(), list = draft["triggers"].toMap();
+    for (const char *key : {"open", "changeId", "from", "to", "fromId", "toId", "items", "kinds"})
+        if (draft["changeId"] != kTriggers || !list.contains(key))
+            return QString("no ") + key;
+    QStringList said;
+    for (const auto &entry : list["items"].toList()) {
+        const auto item = entry.toMap();
+        said << item["nameId"].toString() + (item["offered"].toBool() ? "" : "!");
+        for (const auto &shown : item["condition"].toList()) {
+            const auto line = shown.toMap();
+            QStringList words{line["path"].toString()};
+            for (const auto &part : line["parts"].toList())
+                words << part.toMap().first().toString();
+            words.removeAll("");
+            said.last() += " (" + words.join(' ') + ')';
+        }
+    }
+    const auto what = list["changeId"].toString();
+    return said.join(" | ") + (list["open"].toBool() ? " / open" : " / closed") +
+           (what.isEmpty() ? QString()
+                           : QString(" %1 %2 > %3, %4 > %5")
+                                 .arg(what)
+                                 .arg(list["from"].toInt())
+                                 .arg(list["to"].toInt())
+                                 .arg(list["fromId"].toString(), list["toId"].toString()));
+}
+// What the trigger at `index` can become, each with the field that prevents it, if one does.
+QString choicesOf(const DraftRig &r, int index) {
+    QStringList said;
+    const auto item = r.model.draft()["triggers"].toMap()["items"].toList().value(index).toMap();
+    if (!item.contains("choices"))
+        return "no choices";
+    for (const auto &entry : item["choices"].toList()) {
+        const auto choice = entry.toMap();
+        const auto field = choice["fieldId"].toString();
+        said << choice["kind"].toString() + (field.isEmpty() ? "" : " ! " + field);
+    }
+    return said.join(", ");
+}
+// How many trials of the rules, trials of a change and saves were sent.
+QString sentBy(const DraftRig &r) {
+    return QString("%1 %2 %3").arg(r.tries.size()).arg(r.drafts.size()).arg(r.saves.size());
+}
+// Every edit, every send and another change. Says what that did, or nothing.
+QString pushed(DraftRig &r) {
+    const auto at = [&r] { return saveAt(r) + triggersAt(r) + sentBy(r); };
+    const auto before = at();
+    r.model.appendTrigger("cheer");
+    r.model.changeTrigger(0, "gift_bundle");
+    r.model.removeTrigger(0);
+    r.model.moveTrigger(0, 1);
+    r.model.beginChange(kTriggers);
+    r.model.editAmounts();
+    r.model.switchRule();
+    r.model.edit("99");
+    r.model.submit();
+    r.model.save();
+    return at() == before ? QString() : "it went on: " + at();
+}
+// Opens Solo and removes the cheer. Says why it cannot, or nothing. The rule is then this one.
+QString cheerless(DraftRig &r) {
+    const auto why = first(r, solo(), kTriggers);
+    r.model.removeTrigger(1);
+    return why;
+}
+QJsonObject onlyTier() { return triggered(solo(), {tierOf("subscription")}); }
+// The same draft tried and saved: the ID of the save, or what went wrong.
+QString cheerlessSaved(DraftRig &r) {
+    const auto said = judged(r, solo(), 0, onlyTier(), soloMiss("dd"));
+    return said == kMiss ? savedOf(r, orderOf(solo(), "replace", 0, onlyTier())) : said;
+}
+// Tries and saves these triggers with the settings of `trial`. Says what the page says of the
+// trial, then of the rules once they are read again, and when Alpha applies.
+QString completed(DraftRig &r, const HttpReply &rules, const QJsonArray &triggers,
+                  const QByteArray &trial, int tries = 0) {
+    const auto alpha = triggered(rules, triggers);
+    const auto settings = QJsonDocument::fromJson(trial)["configuration_ref"].toString();
+    const auto said = judged(r, rules, 0, alpha, trial, 1, tries);
+    return said + " / " + kept(r, rules, 0, alpha, settings.toLatin1()) + " / " + whenOf(r.model);
+}
+
 } // namespace
 
 class DesktopClientTests : public QObject {
@@ -6485,6 +6600,525 @@ class DesktopClientTests : public QObject {
                  kAlphaOn + " / 100 / time.large /  // page.time +0:01:00 | page.time 0:00:00.001 "
                             "/ closed rules.append_time 0 > 2 [2]");
         QCOMPARE(r.drafts.size() + r.tries.size() + r.saves.size(), 0);
+    }
+
+    // #1901: one change of the triggers of a rule, tried and saved. Rows T1-T17 are the brief's
+    // table: S is the subscription of tier 1000 and C the cheer of 100 Bits or more.
+    void RulesT1_append() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesPair();
+        QVERIFY(r.begin() == kRulesOpen && r.notStarted() && r.rulesAnswer(rules));
+        QCOMPARE(attempt(r), "");
+        QVERIFY(r.tryAnswer(reply(200, triedBody("Pair"))));
+        QCOMPARE(tryAt(r), kShownPair + " / 100 /  / " + kPairHit);
+        QCOMPARE(begun(r, kTriggers), "");
+        QCOMPARE(saveAt(r), kPairDraft);
+        QCOMPARE(triggersAt(r), kS + kTier + " | " + kC + " / open");
+        r.model.appendTrigger("cheer");
+        r.model.select(1);
+        QCOMPARE(triggersAt(r), kAppended);
+        r.poll.advance(ms(1000));
+        QVERIFY(r.rulesAnswer(rules));
+        const QJsonArray triggers{tierOf("subscription"), bigCheer(), trigger("cheer")};
+        const auto order = orderOf(rules, "replace", 0, triggered(rules, triggers));
+        auto sent = order;
+        sent["bits"] = "100";
+        QCOMPARE(sendDraft(r, 1, 1), "");
+        QCOMPARE(orderIn(r.drafts.last()), sent);
+        QCOMPARE(pushed(r), "");
+        QVERIFY(r.draftAnswer(reply(200, acceptedBody(pairHit("d1")))));
+        const QString beta = "offered | Alpha | [Beta] / ";
+        QCOMPARE(saveAt(r), beta + "1. Alpha on / 100 /  / " + kPairHit + kToSave);
+        QCOMPARE(savedOf(r, order).size(), 32);
+        QCOMPARE(pushed(r), "");
+        QVERIFY(r.saveAnswer(reply(200, savedBody("d1"))));
+        QCOMPARE(saveAt(r), "offered | time.loading / saved / 100 /  /  // time.saved");
+        QVERIFY(r.rulesAnswer(savedTriggers(rules, "d1", triggers)));
+        QCOMPARE(saveAt(r), beta + "saved / 100 /  /  // time.saved");
+        r.model.select(0);
+        QCOMPARE(whenOf(r.model), kSoloWhen + " | " + kCheerWhen + " | * Cheer");
+        QCOMPARE(ranksOf(r), "20 1 [1] | 20 1 []");
+        QCOMPARE(sentBy(r), "1 1 1");
+    }
+
+    // Each kind that this server receives, without a condition. Only one of them takes the cheer.
+    void RulesT2_kinds_data() {
+        QTest::addColumn<QByteArray>("trial");
+        QTest::addColumn<QString>("expected");
+        QTest::addColumn<QString>("when");
+        QTest::newRow("subscription") << soloMiss("d2") << kMiss << "Subscription";
+        QTest::newRow("gift_bundle") << soloMiss("d3") << kMiss << "Gift bundle";
+        QTest::newRow("cheer") << soloHit("d4") << kHit << "Cheer";
+        QTest::newRow("payment_received") << soloMiss("d5") << kMiss << "Payment received";
+    }
+    void RulesT2_kinds() {
+        QFETCH(QByteArray, trial);
+        QFETCH(QString, expected);
+        QFETCH(QString, when);
+        const QString kind = QTest::currentDataTag();
+        const auto nameId = kind == u"subscription" ? kS : "rules." + kind;
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = soloWith({tierOf("subscription")});
+        QCOMPARE(first(r, rules, kTriggers), "");
+        r.model.appendTrigger(kind);
+        QCOMPARE(triggersAt(r), kS + kTier + " | " + nameId +
+                                    " / closed rules.append_trigger 0 > 2,  > " + nameId);
+        QCOMPARE(completed(r, rules, {tierOf("subscription"), trigger(kind)}, trial),
+                 expected + kSoloKept + kSoloWhen + " | * " + when);
+    }
+
+    // The tier is right for a gift bundle too, so that the condition stays.
+    void RulesT3_change() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(first(r, solo(), kTriggers), "");
+        QCOMPARE(choicesOf(r, 0), "gift_bundle, cheer ! rules.subscription_tier, payment_received "
+                                  "! rules.subscription_tier");
+        r.model.changeTrigger(0, "gift_bundle");
+        QCOMPARE(triggersAt(r), "rules.gift_bundle" + kTier + " | " + kC +
+                                    " / closed rules.change_trigger 1 > 1, " + kS +
+                                    " > rules.gift_bundle");
+        QCOMPARE(completed(r, solo(), {tierOf("gift_bundle"), bigCheer()}, soloHit("d6")),
+                 kHit + kSoloKept + "* Gift bundle | Subscription tier equal to [1000] | " +
+                     kCheerWhen);
+    }
+
+    void RulesT4_move_data() {
+        QTest::addColumn<int>("index");
+        QTest::addColumn<int>("by");
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("rules.move_up 2 > 1") << 1 << -1 << "rules.cheer";
+        QTest::newRow("rules.move_down 1 > 2") << 0 << 1 << kS;
+    }
+    void RulesT4_move() {
+        QFETCH(int, index);
+        QFETCH(int, by);
+        QFETCH(QString, kind);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesPair();
+        QCOMPARE(first(r, rules, kTriggers), "");
+        r.model.moveTrigger(index, by);
+        QCOMPARE(triggersAt(r), kC + " | " + kS + kTier + " / closed " + QTest::currentDataTag() +
+                                    ", " + kind + " > " + kind);
+        QCOMPARE(completed(r, rules, {bigCheer(), tierOf("subscription")}, pairHit("d7")),
+                 kJudged + kPairHit + kToSave +
+                     " / offered | [Alpha] | Beta / 20 1 [1] | 20 1 [] / " + kCheerWhen + " | " +
+                     kSoloWhen);
+    }
+
+    // Without its cheer Alpha no longer wins the group. That both rank the same does not change.
+    void RulesT5_winner() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = equalRules();
+        QVERIFY(r.begin() == kRulesOpen && r.notStarted() && r.rulesAnswer(rules));
+        QCOMPARE(attempt(r), "");
+        QVERIFY(r.tryAnswer(reply(200, duel("74", "61 exclusive_group", kTie))));
+        QCOMPARE(tryAt(r).section(" / ", 1),
+                 kAlphaWins + " | 2. Beta: Group won by 1. Alpha" + kTied);
+        QCOMPARE(begun(r, kTriggers), "");
+        r.model.removeTrigger(1);
+        QCOMPARE(triggersAt(r), kRemoved);
+        const auto beta = decided("62", "selected", effect("62", "milliseconds", "17", "17"));
+        const auto trial =
+            tried("d8", "100", {}, "1 17 3600017 0 false",
+                  '[' + decided("61", "condition_no_match") + ',' + beta + ']', kTie);
+        QCOMPARE(completed(r, rules, {tierOf("subscription")}, trial, 1),
+                 kBetaWins + "Condition not met | 2. Beta: " + kMomentRuns + kTied + kToSave +
+                     " / offered | [Alpha] | Beta / 0 1 [] | 0 1 [] / " + kSoloWhen);
+    }
+
+    // The last trigger stays, and nothing is sent before there is a change.
+    void RulesT6_last() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(first(r, soloWith({tierOf("subscription")}), kTriggers), "");
+        const auto open = kS + kTier + " / open";
+        r.model.removeTrigger(0);
+        r.model.moveTrigger(0, -1);
+        r.model.moveTrigger(0, 1);
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(triggersAt(r), open);
+        QCOMPARE(saveAt(r), kSoloDraft);
+        r.model.appendTrigger("cheer");
+        const auto listed =
+            kS + kTier + " | rules.cheer / closed rules.append_trigger 0 > 2,  > rules.cheer";
+        QCOMPARE(triggersAt(r), listed);
+        r.model.removeTrigger(1);
+        r.model.appendTrigger("cheer");
+        QCOMPARE(triggersAt(r), listed);
+        r.model.discard();
+        QCOMPARE(begun(r, kTriggers), "");
+        QCOMPARE(triggersAt(r), open);
+        QCOMPARE(sentBy(r), "0 0 0");
+    }
+
+    // Kinds that this server does not receive are shown and can go, but never come.
+    void RulesT7_unavailable() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = soloWith(allKinds());
+        QCOMPARE(first(r, rules, kTriggers), "");
+        const QStringList offered{kS, "rules.gift_bundle", "rules.cheer", "rules.payment_received"};
+        QStringList others, shown = offered, kinds;
+        for (const QJsonValue one : allKinds())
+            others << one["kind"].toString();
+        QCOMPARE(others.size(), 15);
+        others.remove(0, 4);
+        for (const auto &kind : others)
+            shown << "rules." + kind + '!';
+        QCOMPARE(triggersAt(r), shown.join(" | ") + " / open");
+        for (const auto &one : r.model.draft()["triggers"].toMap()["kinds"].toList())
+            kinds << one.toMap()["kind"].toString() + ' ' + one.toMap()["nameId"].toString();
+        QCOMPARE(kinds,
+                 (QStringList{"subscription " + kS, "gift_bundle rules.gift_bundle",
+                              "cheer rules.cheer", "payment_received rules.payment_received"}));
+        QCOMPARE(choicesOf(r, 2), "subscription, gift_bundle, payment_received");
+        for (const auto &kind : others) {
+            r.model.appendTrigger(kind);
+            r.model.changeTrigger(2, kind);
+        }
+        r.model.changeTrigger(9, "cheer");
+        QCOMPARE(choicesOf(r, 9), "");
+        QCOMPARE(triggersAt(r), shown.join(" | ") + " / open");
+        r.model.removeTrigger(9);
+        QCOMPARE(shown.takeAt(9), "rules.schedule!");
+        QCOMPARE(triggersAt(r),
+                 shown.join(" | ") + " / closed rules.remove_trigger 10 > 0, rules.schedule > ");
+        auto left = allKinds();
+        left.removeAt(9);
+        QCOMPARE(completed(r, rules, left, soloHit("d9")),
+                 kHit + kSoloKept +
+                     "* Subscription | * Gift bundle | * Cheer | * Payment received | * Payment "
+                     "confirmed | * Refund | * Support total changed | * Chat command | * Manual "
+                     "adjustment | * Timer expired | * Milestone reached | * Modifier started | * "
+                     "Modifier expired | * Named event");
+    }
+
+    // The two fields that a subscription and a gift bundle share go with all their spelling.
+    void RulesT8_shared() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const QJsonArray tree{QJsonObject{{"all", QJsonArray{"2", "1"}}},
+                              money("subscription_valuation", "at_least", "1.20e+03", "EUR"),
+                              leaf("text", "subscription_tier", "equal", "1000")};
+        const auto rules = soloWith({trigger("gift_bundle", tree), bigCheer()});
+        QCOMPARE(first(r, rules, kTriggers), "");
+        QCOMPARE(choicesOf(r, 0), "subscription, cheer ! rules.subscription_tier, payment_received "
+                                  "! rules.subscription_tier");
+        r.model.changeTrigger(0, "subscription");
+        QCOMPARE(triggersAt(r), kS +
+                                    " (1 rules.all) (1.1 rules.subscription_tier rules.equal 1000) "
+                                    "(1.2 rules.subscription_valuation rules.at_least 1.20e+03 "
+                                    "EUR) | " +
+                                    kC +
+                                    " / closed rules.change_trigger 1 > 1, rules.gift_bundle "
+                                    "> " +
+                                    kS);
+        QCOMPARE(completed(r, rules, {trigger("subscription", tree), bigCheer()}, soloHit("da")),
+                 kHit + kSoloKept +
+                     "* Subscription | 1 All | 1.1 Subscription tier equal to [1000] | 1.2 "
+                     "Subscription value at least 1.20e+03 EUR | " +
+                     kCheerWhen);
+        const auto sent = ruleIn(r.drafts.last());
+        QVERIFY(sent.contains(R"({"all":["2","1"]})") && sent.contains(R"("1.20e+03")"));
+    }
+
+    // One field at the lowest level keeps the kind, and has a name.
+    void RulesT9_blocked_data() {
+        QTest::addColumn<QString>("kind");
+        QTest::addColumn<QJsonObject>("condition");
+        QTest::addColumn<QString>("choice");
+        QTest::addColumn<QString>("fieldId");
+        QTest::newRow("Bits") << "cheer" << leaf("count", "bits", "at_least", "100")
+                              << "subscription" << "guided.bits";
+        QTest::newRow("Subscription type")
+            << "subscription" << leaf("text", "subscription_classification", "equal", "new")
+            << "gift_bundle" << "rules.subscription_classification";
+        QTest::newRow("Gifts") << "gift_bundle" << leaf("count", "gift_count", "at_least", "1")
+                               << "subscription" << "rules.gift_count";
+        QTest::newRow("Payment type")
+            << "payment_received" << leaf("text", "payment_kind", "equal", "tip") << "cheer"
+            << "rules.payment_kind";
+        QTest::newRow("Payment status")
+            << "payment_received" << state("payment_evidence", "confirmed") << "cheer"
+            << "rules.payment_evidence";
+        QTest::newRow("Original amount")
+            << "payment_received" << money("source_amount", "at_least", "1", "EUR") << "cheer"
+            << "rules.source_amount";
+    }
+    void RulesT9_blocked() {
+        QFETCH(QString, kind);
+        QFETCH(QJsonObject, condition);
+        QFETCH(QString, choice);
+        QFETCH(QString, fieldId);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(first(r, soloWith({trigger(kind, notChain(15, condition))}), kTriggers), "");
+        const auto open = triggersAt(r);
+        QCOMPARE(open.count(" rules.not)"), 15);
+        QVERIFY(open.endsWith(" / open"));
+        r.model.edit("100");
+        r.model.changeTrigger(0, choice);
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(triggersAt(r), open);
+        QStringList choices{"subscription", "gift_bundle", "cheer", "payment_received"};
+        QVERIFY(choices.contains(choice) && choices.removeOne(kind));
+        QCOMPARE(choicesOf(r, 0), choices.join(" ! " + fieldId + ", ") + " ! " + fieldId);
+        QCOMPARE(qtTrId(fieldId.toLatin1().constData()), QTest::currentDataTag());
+        QCOMPARE(saveAt(r), kSoloDraft);
+        QCOMPARE(sentBy(r), "0 0 0");
+        r.model.appendTrigger("cheer");
+        QVERIFY(triggersAt(r).endsWith(
+            " | rules.cheer / closed rules.append_trigger 0 > 2,  > rules.cheer"));
+    }
+
+    // What every kind has goes along in all groups. Without figures the change can still be saved.
+    void RulesT10_nested() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = soloWith({trigger("payment_received", nestedTree())});
+        QCOMPARE(first(r, rules, kTriggers), "");
+        QCOMPARE(choicesOf(r, 0), "subscription, gift_bundle, cheer");
+        r.model.changeTrigger(0, "cheer");
+        QVERIFY(triggersAt(r).endsWith(
+            " / closed rules.change_trigger 1 > 1, rules.payment_received > rules.cheer"));
+        QCOMPARE(judged(r, rules, 0, triggered(rules, {trigger("cheer", nestedTree())}),
+                        tried("db", "100", "missing_fact", {},
+                              '[' + decided("61", "condition_unknown") + ']')),
+                 "100 / guided.missing_fact / 1. Alpha: Missing information" + kToSave);
+        QVERIFY(!r.model.trial().contains("totals"));
+        QVERIFY(ruleIn(r.drafts.last()).contains(R"([{"all":["2","1"]},)"));
+    }
+
+    // Only one change that is possible, and none of anything else.
+    void RulesT11_limits() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(first(r, solo(), kTriggers), "");
+        for (const int index : {-1, 2}) {
+            r.model.removeTrigger(index);
+            r.model.changeTrigger(index, "gift_bundle");
+            r.model.moveTrigger(index, 1);
+            r.model.moveTrigger(index, -1);
+        }
+        r.model.moveTrigger(0, -1);
+        r.model.moveTrigger(1, 1);
+        for (const int by : {0, 2})
+            r.model.moveTrigger(0, by);
+        r.model.changeTrigger(0, "subscription");
+        r.model.changeTrigger(0, "future");
+        r.model.appendTrigger("future");
+        for (const int index : {0, 1})
+            r.model.editText(index, "x");
+        r.model.editPriority("7");
+        r.model.chooseGroup(1);
+        r.model.exclude(1, true);
+        r.model.chooseAction(false);
+        r.model.editAmount(0, "9");
+        r.model.appendAction(true);
+        r.model.switchUnit(0);
+        r.model.removeAction(0);
+        QCOMPARE(triggersAt(r), kS + kTier + " | " + kC + " / open");
+        QCOMPARE(saveAt(r), kAlphaOn + " /  /  /  // ");
+        r.model.moveTrigger(1, -1);
+        const auto listed =
+            kC + " | " + kS + kTier + " / closed rules.move_up 2 > 1, rules.cheer > rules.cheer";
+        QCOMPARE(triggersAt(r), listed);
+        r.model.changeTrigger(1, "gift_bundle");
+        QCOMPARE(triggersAt(r), listed);
+        const auto alpha = triggered(solo(), {bigCheer(), tierOf("subscription")});
+        QCOMPARE(judged(r, solo(), 0, alpha, soloHit("dc")), kHit);
+        r.model.edit("99");
+        r.model.save();
+        QCOMPARE(saveAt(r), kAlphaOn + " / 99 /  /  // ");
+        r.model.discard();
+        r.model.editAmounts();
+        QCOMPARE(listAt(r), kSoloOpen);
+        r.model.appendTrigger("cheer");
+        r.model.changeTrigger(0, "gift_bundle");
+        r.model.removeTrigger(0);
+        r.model.moveTrigger(0, 1);
+        QCOMPARE(listAt(r), kSoloOpen);
+        QCOMPARE(saveAt(r), kAlphaOn + " / 99 /  /  // ");
+        QCOMPARE(sentBy(r), "0 1 0");
+    }
+
+    // The number is that of the changed list, of a trigger or of an action.
+    void RulesT12_refused_data() {
+        QTest::addColumn<int>("trigger");
+        QTest::addColumn<int>("action");
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("invalid_value rules.definitions[0].triggers[2].kind")
+            << 3 << 0 << "Invalid value.";
+        QTest::newRow("author_use rules.definitions[0].actions[0].delta")
+            << 0 << 1 << "You do not have the right to this credit.";
+        QTest::newRow("author_grant rules.definitions[0].actions[1].delta")
+            << 0 << 2 << "You may use this credit yourself, but not put it into a rule.";
+    }
+    void RulesT12_refused() {
+        QFETCH(int, trigger);
+        QFETCH(int, action);
+        QFETCH(QString, expected);
+        const QString why = QTest::currentDataTag();
+        const bool saving = why.startsWith("author_grant");
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesPair();
+        QCOMPARE(first(r, rules, kTriggers), "");
+        r.model.appendTrigger("cheer");
+        const auto alpha =
+            triggered(rules, {tierOf("subscription"), bigCheer(), test::trigger("cheer")});
+        if (saving) {
+            QCOMPARE(judged(r, rules, 0, alpha, pairHit("d1")), kJudged + kPairHit + kToSave);
+            QCOMPARE(savedOf(r, orderOf(rules, "replace", 0, alpha)).size(), 32);
+            QVERIFY(r.saveAnswer(saveReply(why)) && r.rulesAnswer(rules));
+        } else {
+            QCOMPARE(triedAs(r, orderOf(rules, "replace", 0, alpha), draftReply(why).body), "");
+        }
+        QCOMPARE(saveAt(r), kPairOn + " / 100 /  / no selection / " + expected +
+                                QString(" @0.%1 // ").arg(action));
+        const auto refusal = r.model.trial()["refusal"].toMap();
+        QVERIFY(refusal.contains("trigger"));
+        QCOMPARE(refusal["trigger"].toInt(), trigger);
+        QCOMPARE(triggersAt(r), kAppended);
+        r.model.save();
+        QCOMPARE(sentBy(r), saving ? "0 1 1" : "0 1 0");
+    }
+
+    // Answers that this change cannot have.
+    void RulesT13_contradicts_data() {
+        QTest::addColumn<bool>("saved");
+        QTest::newRow("invalid_value rules.definitions[0].triggers[1].kind") << false;
+        QTest::newRow("author_use rules.definitions[0].triggers[0].kind") << false;
+        QTest::newRow("saved de") << true;
+    }
+    void RulesT13_contradicts() {
+        QFETCH(bool, saved);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(cheerless(r), "");
+        if (saved) {
+            QCOMPARE(cheerlessSaved(r).size(), 32);
+            QVERIFY(r.saveAnswer(saveReply(QTest::currentDataTag())) && r.rulesPending);
+            QVERIFY(r.rulesAnswer(solo()));
+        } else {
+            QCOMPARE(triedAs(r, orderOf(solo(), "replace", 0, onlyTier()),
+                             draftReply(QTest::currentDataTag()).body),
+                     "");
+        }
+        QCOMPARE(saveAt(r), kAlphaOn + (saved ? " / 100 /  /  // time.unsure"
+                                              : " / 100 / guided.trial_invalid /  // "));
+        QCOMPARE(triggersAt(r), kRemoved);
+        QCOMPARE(sentBy(r), saved ? "0 1 1" : "0 1 0");
+    }
+
+    void RulesT14_start_data() { RulesAM8_start_data(); }
+    void RulesT14_start() {
+        QFETCH(QString, expected);
+        const bool locked = QTest::currentDataTag() == QByteArray("locked");
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QVERIFY(r.begin() == kRulesOpen && r.rulesAnswer(solo()) && r.timePending);
+        QCOMPARE(begun(r, kTriggers), "no draft");
+        QVERIFY(r.model.draft().isEmpty() && r.timeAnswer(timeReply("G")));
+        QCOMPARE(begun(r, kTriggers), "");
+        r.model.removeTrigger(1);
+        QCOMPARE(sendDraft(r), "");
+        r.timePoll.advance(ms(1000));
+        QVERIFY(r.timePending);
+        if (locked)
+            QVERIFY(r.timeAnswer(timeReply("G locked")));
+        else
+            r.timePoll.advance(ms(2001));
+        QCOMPARE(r.draftsLate.size(), 1);
+        r.draftsLate.first()(reply(200, acceptedBody(soloMiss("dd"))));
+        QCOMPARE(saveAt(r) + triggersAt(r), kAlphaOn + expected + kRemoved);
+        QCOMPARE(pushed(r), "");
+        QSignalSpy told(&r.model, &RulesSetupModel::changed);
+        if (locked)
+            r.timePoll.advance(ms(1000));
+        QVERIFY(r.timeAnswer(timeReply("G")));
+        if (locked) {
+            QCOMPARE(pushed(r), "");
+            QCOMPARE(saveAt(r) + triggersAt(r), kAlphaOn + expected + kRemoved);
+        } else {
+            QVERIFY(told.size() > 0);
+            QCOMPARE(saveAt(r) + triggersAt(r), kSoloDraft + kRemoved);
+            QCOMPARE(r.drafts.size(), 1);
+            QCOMPARE(judged(r, solo(), 0, onlyTier(), soloMiss("dd"), 2), kMiss);
+        }
+        QCOMPARE(sentBy(r), locked ? "0 1 0" : "0 2 0");
+    }
+
+    void RulesT15_changed_data() { RulesAM9_changed_data(); }
+    void RulesT15_changed() {
+        QFETCH(QString, notice);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(cheerless(r), "");
+        if (notice.isEmpty()) {
+            QCOMPARE(judged(r, solo(), 0, onlyTier(), soloMiss("dd")), kMiss);
+            r.poll.advance(ms(1000));
+        } else {
+            QCOMPARE(cheerlessSaved(r).size(), 32);
+            QVERIFY(r.saveAnswer(saveReply(QTest::currentDataTag())));
+        }
+        QVERIFY(r.rulesAnswer(rulesPair()));
+        QCOMPARE(saveAt(r) + triggersAt(r),
+                 kPairOn + " frozen / 100 / rules.draft_stale /  // " + notice + kRemoved);
+        QCOMPARE(pushed(r), "");
+        QCOMPARE(sentBy(r), notice.isEmpty() ? "0 1 0" : "0 1 1");
+    }
+
+    void RulesT16_unsure() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto lost = [&r](const HttpReply &next) {
+            const auto offer = std::exchange(r.server.replies, {});
+            const bool answered = r.saveAnswer(TransportFailure{});
+            r.server.replies = offer;
+            r.reconnect.advance(ms(2000));
+            return answered && r.timeAnswer(timeReply("G")) && r.rulesAnswer(next);
+        };
+        QCOMPARE(cheerless(r), "");
+        const auto id = cheerlessSaved(r);
+        QCOMPARE(id.size(), 32);
+        QVERIFY(lost(solo()));
+        QCOMPARE(saveAt(r) + triggersAt(r), kSoloDraft + "time.unsure" + kRemoved);
+        QCOMPARE(sentBy(r), "0 1 1");
+        QCOMPARE(judged(r, solo(), 0, onlyTier(), soloMiss("dd"), 2), kMiss);
+        QCOMPARE(savedOf(r, orderOf(solo(), "replace", 0, onlyTier()), 2), id);
+        const auto text = ruleIn(r.drafts[0]);
+        QVERIFY(text.contains(R"("fixed":"60000")") && text == ruleIn(r.drafts[1]));
+        QVERIFY(text == ruleIn(r.saves[0]) && text == ruleIn(r.saves[1]));
+        QVERIFY(lost(savedTriggers(solo(), "dd", {tierOf("subscription")})));
+        QCOMPARE(saveAt(r) + triggersAt(r),
+                 kAlphaOn + " frozen / 100 /  /  // rules.in_force" + kRemoved);
+        QCOMPARE(pushed(r), "");
+        QCOMPARE(sentBy(r), "0 2 2");
+    }
+
+    void RulesT17_large() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules =
+            rulesWithMembers(solo(), "7335", {{0, "description", QString(2400, '"')}});
+        QVERIFY(rules.body.size() < 65536 && 4 * 2400 > 4096);
+        QCOMPARE(first(r, rules, kTriggers), "");
+        r.model.appendTrigger("cheer");
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 / time.large /  // ");
+        QCOMPARE(triggersAt(r), kAppended);
+        QCOMPARE(sentBy(r), "0 0 0");
     }
 };
 

@@ -360,6 +360,25 @@ inline HttpReply savedActions(const HttpReply &rules, const QString &configurati
     return rulesOf(configuration, list);
 }
 
+// #1901: the two triggers of Alpha, `rules` as other settings with these triggers of the first
+// rule, and the same as saved with revision 1.
+inline QJsonObject tierOf(const QString &kind) {
+    return trigger(kind, {leaf("text", "subscription_tier", "equal", "1000")});
+}
+inline QJsonObject bigCheer() {
+    return trigger("cheer", {leaf("count", "bits", "at_least", "100")});
+}
+inline HttpReply rulesWithTriggers(const HttpReply &rules, const QString &configuration,
+                                   const QJsonArray &triggers) {
+    return rulesWithMembers(rules, configuration, {{0, "triggers", triggers}});
+}
+inline HttpReply savedTriggers(const HttpReply &rules, const QString &configuration,
+                               const QJsonArray &triggers) {
+    auto list = listOf(rulesWithTriggers(rules, configuration, triggers));
+    list[0] = stamped(list[0].toObject());
+    return rulesOf(configuration, list);
+}
+
 // "G" is the contract's example, "E0" has no rules and "Many" has six; "Long" is Many with a number
 // in the first name and a long last description. "future" has an unknown unit and "unusable"
 // nothing. Otherwise a status.
@@ -392,6 +411,14 @@ inline HttpReply rulesReply(const QString &name) {
         return savedActions(
             rulesPair(), "c1",
             {pairTime(), pairPoints(), actionOf(kNewAction, "milliseconds", "17", "6d61696e")});
+    if (name == u"d1") // #1901: Pair with a third trigger, and Alpha alone with these
+        return savedTriggers(rulesPair(), "d1",
+                             {tierOf("subscription"), bigCheer(), trigger("cheer")});
+    if (name == u"Schedule" || name == u"One cheer")
+        return rulesWithTriggers(rulesOf("71", {ruleLike("61", "Alpha")}),
+                                 name == u"Schedule" ? "7333" : "7334",
+                                 name == u"Schedule" ? QJsonArray{trigger("schedule"), bigCheer()}
+                                                     : QJsonArray{bigCheer()});
     if (const auto conditions = conditionsReply(name))
         return *conditions;
     if (const auto settings = settingsToTry(name))
@@ -624,6 +651,17 @@ inline QByteArray listTrial(const QByteArray &settings, const QByteArray &totals
 inline const QByteArray kTimeRun = effect("616464", "milliseconds", "0", "0");
 inline const QByteArray kPointsRun = effect("63", "micro_points", "1200", "1200");
 inline const QByteArray kNewRun = effect(kNewAction.toLatin1(), "milliseconds", "17", "17");
+// #1901: a trial of Pair and one of Alpha alone, in which Alpha takes effect once.
+inline QByteArray pairHit(const QByteArray &settings) {
+    return tried(settings, "100", {}, "1 0 3600000 1200 false",
+                 '[' + decided("61", "selected", kTimeRun + ',' + kPointsRun) + ',' +
+                     decided("62", "disabled") + ']');
+}
+inline QByteArray soloHit(const QByteArray &settings) {
+    const auto minute = effect("616464", "milliseconds", "60000", "60000");
+    return tried(settings, "100", {}, "1 60000 3660000 0 false",
+                 '[' + decided("61", "selected", minute) + ']');
+}
 // "G off" and "K on", which is K0 with Alpha on again; one of amountsReply or orderReply; "Duel b4
 // 61 excluded tie" for a duel; "rank 0 1" if the first rule may not exclude the second one; a code
 // with its place, or a status with its code.
@@ -638,6 +676,8 @@ inline HttpReply draftReply(const QString &name) {
                                     kTimeRun + ',' + kPointsRun + ',' + kNewRun));
     if (name == u"c8")
         return reply(200, listTrial("c8", "1 0 3600000 1200 false", kPointsRun + ',' + kTimeRun));
+    if (name == u"d1" || name == u"df") // #1901
+        return reply(200, acceptedBody(name == u"d1" ? pairHit("d1") : soloHit("df")));
     if (name.startsWith(u"Pair ") || name.startsWith(u"First "))
         return amountsReply(name);
     if (name.startsWith(u"Texts ") || name.startsWith(u"Alone ") || name.startsWith(u"Beta "))

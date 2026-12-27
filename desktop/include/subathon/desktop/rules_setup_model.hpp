@@ -154,6 +154,12 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void switchUnit(int index);
     Q_INVOKABLE void removeAction(int index);
     Q_INVOKABLE void moveAction(int index, int by);
+    // Change the triggers, only once: one of `kind` without a condition at the end, another kind
+    // for the one at `index`, or one place up (-1) or down (1).
+    Q_INVOKABLE void appendTrigger(const QString &kind);
+    Q_INVOKABLE void changeTrigger(int index, const QString &kind);
+    Q_INVOKABLE void removeTrigger(int index);
+    Q_INVOKABLE void moveTrigger(int index, int by);
     Q_INVOKABLE void editText(int index, const QString &text);
     // The text of the priority, the group by its place in `groups`, and whether the rule at `index`
     // is excluded. All need a draft of these that is ready.
