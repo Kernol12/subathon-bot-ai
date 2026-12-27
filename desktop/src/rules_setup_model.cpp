@@ -567,6 +567,12 @@ void RulesSetupModel::chooseAction(bool time) {
     forget();
 }
 
+// Not there yet (#1891).
+void RulesSetupModel::appendAction(bool) {}
+void RulesSetupModel::switchUnit(int) {}
+void RulesSetupModel::removeAction(int) {}
+void RulesSetupModel::moveAction(int, int) {}
+
 void RulesSetupModel::editAmount(int index, const QString &text) {
     if (!amending() || index < 0 || index >= draft_->entries.size())
         return;

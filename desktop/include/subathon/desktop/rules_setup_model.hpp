@@ -144,6 +144,12 @@ class RulesSetupModel final : public QObject {
     // (1). All need a draft that is ready.
     Q_INVOKABLE void chooseAction(bool time);
     Q_INVOKABLE void editAmount(int index, const QString &text);
+    // Change the list of the actions, only once and while no amount is edited: a blank action at
+    // the end, the other unit with a blank amount, or one place up (-1) or down (1).
+    Q_INVOKABLE void appendAction(bool time);
+    Q_INVOKABLE void switchUnit(int index);
+    Q_INVOKABLE void removeAction(int index);
+    Q_INVOKABLE void moveAction(int index, int by);
     Q_INVOKABLE void editText(int index, const QString &text);
     // The text of the priority, the group by its place in `groups`, and whether the rule at `index`
     // is excluded. All need a draft of these that is ready.

@@ -2351,14 +2351,16 @@ TestCase {
 
     // #1837: the amounts of one rule, or its first action. Rows AV1 and AV2 are V1 and V2 of the brief.
     readonly property var amountWords: ({
-        en: {edit: "Edit amounts", first: "Add first action", units: ["Time", "Points"], one: ["Action 1 · Points"], two: ["Action 1 · Time (H:MM:SS)", "Action 2 · Points"],
+        en: {edit: "Edit amounts", first: "Add first action", units: ["Time", "Points"], one: ["Action 1 · Points"], two: ["Edit amounts or change the list once. Triggers and conditions stay unchanged.", "Action 1 · Time (H:MM:SS)", "Change to points", "Remove action", "Move up", "Move down",
+                   "Action 2 · Points", "Change to time", "Remove action", "Move up", "Move down", "Add time at end", "Add points at end"],
              negative: "Points cannot be negative.", read: ["-0.40 ms", "1.20e+03 millionths of a point"], after: "Points: +0.000001",
              points: ["100", "1", "0:00:00", "1:00:00", "+0.000001", "No", "1. Alpha", "Selected", "Points: Requested +0.000001, Applied +0.000001"],
              both: ["100", "1", "+0:00:00.001", "1:00:00.001", "+0.000001", "No", "1. Alpha", "Selected", "Time: Requested +0:00:00.001, Applied +0:00:00.001, Time limited by the cap: No",
                     "Points: Requested +0.000001, Applied +0.000001", "2. Beta", "Off"],
              zero: ["100", "1", "+0:00:00.001", "1:00:00.001", "0", "No", "1. Alpha", "Selected", "Time: Requested +0:00:00.001, Applied +0:00:00.001, Time limited by the cap: No",
                     "Points: Requested 0, Applied 0", "Action 2: This action adds nothing in this trial.", "2. Beta", "Off"]},
-        de: {edit: "Beträge bearbeiten", first: "Erste Aktion hinzufügen", units: ["Zeit", "Punkte"], one: ["Aktion 1 · Punkte"], two: ["Aktion 1 · Zeit (H:MM:SS)", "Aktion 2 · Punkte"],
+        de: {edit: "Beträge bearbeiten", first: "Erste Aktion hinzufügen", units: ["Zeit", "Punkte"], one: ["Aktion 1 · Punkte"], two: ["Bearbeiten Sie Beträge oder ändern Sie die Liste einmal. Auslöser und Bedingungen bleiben unverändert.", "Aktion 1 · Zeit (H:MM:SS)", "In Punkte ändern", "Aktion entfernen", "Nach oben", "Nach unten",
+                   "Aktion 2 · Punkte", "In Zeit ändern", "Aktion entfernen", "Nach oben", "Nach unten", "Zeit am Ende hinzufügen", "Punkte am Ende hinzufügen"],
              negative: "Punkte dürfen nicht negativ sein.", read: ["-0.40 ms", "1.20e+03 Millionstel eines Punkts"], after: "Punkte: +0,000001",
              points: ["100", "1", "0:00:00", "1:00:00", "+0,000001", "Nein", "1. Alpha", "Ausgewählt", "Punkte: Angefordert +0,000001, Angewendet +0,000001"],
              zero: ["100", "1", "+0:00:00,001", "1:00:00,001", "0", "Nein", "1. Alpha", "Ausgewählt", "Zeit: Angefordert +0:00:00,001, Angewendet +0:00:00,001, Zeit durch Höchstzeit begrenzt: Nein",
@@ -2799,5 +2801,134 @@ TestCase {
         settle()
         compare([field.text, orbit.inView(field), trialTexts(), item("rulesBits").text], ["-17", true, formOf(), "100"])
         compare([chosenOf([...rankStops.slice(1), "rulesExclude2"]), hidden("rulesSave"), orbit.drafts()], [["rulesGroup1"], true, ["100 1. Alpha on"]])
+    }
+
+    // #1891: the list of the actions of one rule changed. Rows AV3 and AV4 are the brief's table.
+    readonly property var listWords: ({
+        en: {hint: "Edit amounts or change the list once. Triggers and conditions stay unchanged.", action: "Action ", time: "Time (H:MM:SS)", points: "Points",
+             tools: [["Change to points", "Remove action", "Move up", "Move down"], ["Change to time", "Remove action", "Move up", "Move down"]], appends: ["Add time at end", "Add points at end"],
+             blank: "Enter H:MM:SS or H:MM:SS.mmm.", after: "Time: -0.40 ms\nPoints: 1.20e+03 millionths of a point\nTime: +0:00:00.017",
+             added: ["100", "1", "+0:00:00.017", "1:00:00.017", "+0.0012", "No", "1. Alpha", "Selected", "Time: Requested 0:00:00, Applied 0:00:00, Time limited by the cap: No",
+                     "Action 1: This action adds nothing in this trial.", "Points: Requested +0.0012, Applied +0.0012",
+                     "Time: Requested +0:00:00.017, Applied +0:00:00.017, Time limited by the cap: No", "2. Beta", "Off"],
+             moved: ["100", "1", "0:00:00", "1:00:00", "+0.0012", "No", "1. Alpha", "Selected", "Points: Requested +0.0012, Applied +0.0012",
+                     "Time: Requested 0:00:00, Applied 0:00:00, Time limited by the cap: No", "Action 2: This action adds nothing in this trial.", "2. Beta", "Off"]},
+        de: {hint: "Bearbeiten Sie Beträge oder ändern Sie die Liste einmal. Auslöser und Bedingungen bleiben unverändert.", action: "Aktion ", time: "Zeit (H:MM:SS)", points: "Punkte",
+             tools: [["In Punkte ändern", "Aktion entfernen", "Nach oben", "Nach unten"], ["In Zeit ändern", "Aktion entfernen", "Nach oben", "Nach unten"]], appends: ["Zeit am Ende hinzufügen", "Punkte am Ende hinzufügen"],
+             blank: "H:MM:SS oder H:MM:SS.mmm eingeben.", after: "Zeit: -0.40 ms\nPunkte: 1.20e+03 Millionstel eines Punkts\nZeit: +0:00:00,017",
+             added: ["100", "1", "+0:00:00,017", "1:00:00,017", "+0,0012", "Nein", "1. Alpha", "Ausgewählt", "Zeit: Angefordert 0:00:00, Angewendet 0:00:00, Zeit durch Höchstzeit begrenzt: Nein",
+                     "Aktion 1: Diese Aktion schreibt in diesem Test nichts gut.", "Punkte: Angefordert +0,0012, Angewendet +0,0012",
+                     "Zeit: Angefordert +0:00:00,017, Angewendet +0:00:00,017, Zeit durch Höchstzeit begrenzt: Nein", "2. Beta", "Aus"]}})
+    // The draft of Alpha once its list has changed: how, the units now with what is wrong, then what is said of it.
+    function listOf(language, how, units, ...said) {
+        const words = listWords[language]
+        return amountsOf(language, [words.hint, how, ...units.map((unit, i) => words[unit] ? words.action + (i + 1) + " · " + words[unit] : unit)], ...said)
+    }
+    // What the last button gave the focus to can be seen.
+    function reached(name) {
+        verify(shown(name).activeFocus && orbit.inView(item(name)), "in view with the focus: " + name)
+        return item(name)
+    }
+
+    function test_RulesAV3_list_data() { return test_RulesGV1_edit_data() }
+    function test_RulesAV3_list(row) {
+        const language = row.tag.slice(0, 2), dark = row.tag.endsWith("dark"), other = dark ? "en" : "de", words = listWords[language], use = name => dark ? click(name) : press(name)
+        const tools = [1, 2].map(i => ["Unit", "Remove", "Up", "Down"].map(name => "rulesAction" + name + i)), appends = ["rulesAppendTime", "rulesAppendPoints"], every = [...tools[0], ...tools[1], ...appends]
+        begin("Pair", "G", {language, darkTheme: dark})
+        use("rulesAmounts")
+        compare(every.map(name => shown(name).enabled), [true, true, false, true, true, true, true, false, true, true])
+        reached("rulesAmount1")
+        compare(every.map(name => orbit.nameOf(item(name))), [...words.tools[0].map(tool => words.action + "1 · " + tool), ...words.tools[1].map(tool => words.action + "2 · " + tool), ...words.appends])
+        compare(every.map(name => orbit.roleOf(item(name))), Array(10).fill(Accessible.Button))
+        compare([trialTexts("list-open-" + row.tag), orbit.survey(win.contentItem).problems], [amountsOf(language, amountWords[language].two), ""])
+        const usable = every.filter(name => item(name).enabled), order = ["rulesAmount1", ...usable.slice(0, 3), "rulesAmount2", ...usable.slice(3), "rulesDiscard", ...trialStops]
+        compare(stops(), rulesStops.concat("rule1", "rule2", order))
+        const ink = dark ? "#52bfe0" : "#0b6685", plain = usable.map(name => orbit.framePixels(item(name), ink))
+        shown("rulesRun").forceActiveFocus(Qt.TabFocusReason)
+        for (const name of order.slice(0, -1).reverse()) {
+            keyClick(Qt.Key_Backtab)
+            settle()
+            reached(name)
+            verify(!usable.includes(name) || orbit.framePixels(item(name), ink) > plain[usable.indexOf(name)], "focus mark: " + name)
+        }
+
+        // Another unit goes on in the blank amount, a removal in the Bits. The number is the old one.
+        use("rulesActionUnit1")
+        compare([reached("rulesAmount1").text, item("rulesAmount1").readOnly, item("rulesAmount2").readOnly, hidden(...every)], ["", false, true, true])
+        compare(trialTexts("list-unit-" + row.tag), listOf(language, words.action + "1 · " + words.tools[0][0], ["points", "points"]))
+        use("rulesDiscard")
+        reached("rulesAmounts")
+        use("rulesAmounts")
+        use("rulesActionRemove1")
+        reached("rulesBits")
+        compare(trialTexts("list-removed-" + row.tag), listOf(language, words.action + "1 · " + words.tools[0][1], ["points"]))
+        use("rulesDiscard")
+        use("rulesAmounts")
+
+        use("rulesAppendTime")
+        const how = said => listWords[said].appends[0], units = ["time", "points", "time"]
+        compare([reached("rulesAmount3").text, trialTexts("list-added-" + row.tag)], ["", listOf(language, how(language), units)])
+        type("rulesBits", "100")
+        use("rulesRun")
+        const field = reached("rulesAmount3")
+        compare([field.text, orbit.describe(field), orbit.drafts()], ["", words.blank, []])
+        compare([trialTexts("list-blank-" + row.tag), orbit.survey(win.contentItem).problems], [listOf(language, how(language), [...units, words.blank]), ""])
+        type("rulesAmount3", "0:00:00.017")
+        if (dark) {
+            use("rulesRun")
+        } else {
+            keyClick(Qt.Key_Return)
+            settle()
+            verify(reached("rulesBits").readOnly)
+        }
+        verify(orbit.draftAnswer("c1"))
+        settle()
+        if (!dark)
+            reached("rulesRun")
+        const formOf = said => listOf(said, how(said), units, saidOf(said, listWords[said].added), saveWords[said].save)
+        for (const said of [other, language]) {
+            choose(said, dark)
+            compare([trialTexts(), field.text, shown("rulesSave").enabled], [formOf(said), "0:00:00.017", true])
+        }
+        let drawn = []
+        for (let y = 0, flick = view(); !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+            flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+            settle()
+            compare([orbit.survey(win.contentItem).problems, trialTexts(["list", row.tag, y].join("-")), flick.contentWidth <= flick.width + 0.5], ["", formOf(language), true])
+            drawn = drawn.concat(orbit.survey(item("rulesTrial")).drawn)
+        }
+        compare(formOf(language).filter(text => !drawn.includes(text)), [], "every text was drawn")
+        orbit.rules("hold")
+        use("rulesSave")
+        verify(orbit.ruleSaveAnswer("saved c1"))
+        answerRules("c1")
+        compare(rulesTexts("list-saved-" + row.tag), [...pairOf(ruleWords[language], 1).slice(0, -1), words.after])
+        compare(trialTexts(), [...switchOf(language, "off"), saveWords[language].saved])
+        compare([orbit.drafts(), orbit.ruleSaves()], [["100 1. Alpha on"], ["1. Alpha on from 0"]])
+    }
+
+    // A refused save keeps the moved list, and the warning names the place in it.
+    function test_RulesAV4_refused() {
+        begin("Pair", "G")
+        press("rulesAmounts")
+        press("rulesActionUp2")
+        reached("rulesBits")
+        type("rulesBits", "100")
+        tryOrder("c8")
+        const units = ["points", "time"]
+        compare(trialTexts("list-moved-en-light"), listOf("en", "Action 2 · Move up", units, saidOf("en", listWords.en.moved), "Save"))
+        orbit.rules("hold")
+        press("rulesSave")
+        verify(orbit.ruleSaveAnswer("author_grant rules.definitions[0].actions[1].delta"))
+        answerRules("Pair")
+        for (const [language, how] of [["de", "Aktion 2 · Nach oben"], ["en", "Action 2 · Move up"]]) {
+            choose(language)
+            compare(trialTexts("list-refused-" + language + "-light"), listOf(language, how, units, switchWords[language].refused))
+            compare([amounts(), item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], [[...amountWords[language].read].reverse(), "100", true, ""])
+            verify(labels(item("rulesTrial")).slice(-2).every(line => orbit.look(line) === ""), "the whole warning is drawn")
+        }
+        press("rulesDiscard")
+        reached("rulesAmounts")
+        compare([trialTexts(), orbit.drafts(), orbit.ruleSaves()], [switchOf("en", "off"), ["100 1. Alpha on"], ["1. Alpha on from 0"]])
     }
 }

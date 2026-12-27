@@ -337,6 +337,29 @@ inline HttpReply firstReply(const QString &name) {
     return rulesOf(parts[1], {alpha});
 }
 
+// #1891: the two actions of Pair, as a request keeps them, and the first one that a list gets.
+inline const QString kNewAction = QStringLiteral("616374696f6e2f31"); // "action/1"
+inline QJsonObject pairTime() { return actionOf("616464", "milliseconds", "-0.40", "6d61696e"); }
+inline QJsonObject pairPoints() { return actionOf("63", "micro_points", "1.20e+03", "70"); }
+// `rules` as other settings, in which the first rule has these actions.
+inline HttpReply rulesWithActions(const HttpReply &rules, const QString &configuration,
+                                  const QJsonArray &actions) {
+    QJsonArray versioned;
+    for (const QJsonValue action : actions) {
+        auto one = action.toObject();
+        one["version_ref"] = "31";
+        versioned << one;
+    }
+    return rulesWithMembers(rules, configuration, {{0, "actions", versioned}});
+}
+// The same as saved with revision 1. Each action names the target that it has then.
+inline HttpReply savedActions(const HttpReply &rules, const QString &configuration,
+                              const QJsonArray &actions) {
+    auto list = listOf(rulesWithActions(rules, configuration, actions));
+    list[0] = stamped(list[0].toObject());
+    return rulesOf(configuration, list);
+}
+
 // "G" is the contract's example, "E0" has no rules and "Many" has six; "Long" is Many with a number
 // in the first name and a long last description. "future" has an unknown unit and "unusable"
 // nothing. Otherwise a status.
@@ -365,6 +388,10 @@ inline HttpReply rulesReply(const QString &name) {
         rule["description"] = "";
         return rulesOf("8b", {stamped(rule)});
     }
+    if (name == u"c1") // #1891: Pair with a third action, which adds 17 ms
+        return savedActions(
+            rulesPair(), "c1",
+            {pairTime(), pairPoints(), actionOf(kNewAction, "milliseconds", "17", "6d61696e")});
     if (const auto conditions = conditionsReply(name))
         return *conditions;
     if (const auto settings = settingsToTry(name))
@@ -586,6 +613,17 @@ inline HttpReply edgeRefused(const QByteArray &place, const QByteArray &detail) 
     return reply(200, changed(refusedBody("invalid_value", "rules.definitions" + place), "null",
                               '"' + detail + '"'));
 }
+// #1891: a trial of Alpha with other actions, alone or with Beta, which is off, and what those of
+// Pair do in it.
+inline QByteArray listTrial(const QByteArray &settings, const QByteArray &totals,
+                            const QByteArray &effects, bool pair = true) {
+    const auto beta = pair ? ',' + decided("62", "disabled") : QByteArray();
+    return acceptedBody(
+        tried(settings, "100", {}, totals, '[' + decided("61", "selected", effects) + beta + ']'));
+}
+inline const QByteArray kTimeRun = effect("616464", "milliseconds", "0", "0");
+inline const QByteArray kPointsRun = effect("63", "micro_points", "1200", "1200");
+inline const QByteArray kNewRun = effect(kNewAction.toLatin1(), "milliseconds", "17", "17");
 // "G off" and "K on", which is K0 with Alpha on again; one of amountsReply or orderReply; "Duel b4
 // 61 excluded tie" for a duel; "rank 0 1" if the first rule may not exclude the second one; a code
 // with its place, or a status with its code.
@@ -595,6 +633,11 @@ inline HttpReply draftReply(const QString &name) {
                                              '[' + decided("737562", "disabled") + ']')));
     if (name == u"K on")
         return reply(200, acceptedBody(triedBody("K")));
+    if (name == u"c1") // #1891: Pair with a third action, and in the other order
+        return reply(200, listTrial("c1", "1 17 3600017 1200 false",
+                                    kTimeRun + ',' + kPointsRun + ',' + kNewRun));
+    if (name == u"c8")
+        return reply(200, listTrial("c8", "1 0 3600000 1200 false", kPointsRun + ',' + kTimeRun));
     if (name.startsWith(u"Pair ") || name.startsWith(u"First "))
         return amountsReply(name);
     if (name.startsWith(u"Texts ") || name.startsWith(u"Alone ") || name.startsWith(u"Beta "))

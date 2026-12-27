@@ -629,6 +629,158 @@ void pushAll(DraftRig &r) {
     r.model.save();
 }
 
+// #1891: the list of the actions of Alpha changed. Rows AL1-AL17 are A1-A17 of the brief's table.
+const QString kListTime = "page.time -0.40 ms";
+const QString kListPoints = "rules.points 1.20e+03 millionths of a point";
+const QString kPairOpen = kListTime + " | " + kListPoints + " / open";
+const QString kSoloOpen = "page.time +0:01:00 / open";
+const QString kPairSaved = kShownPair + " / saved / 100 /  /  // time.saved / ";
+const QString kSoloSaved = "offered | [Alpha] / saved / 100 /  /  // time.saved / ";
+const QString kStoredTime = "page.time -0.40 rules.ms";
+const QString kStoredPoints = "rules.points 1.20e+03 rules.millionths";
+const QByteArray kMinuteAlone = effect("616464", "milliseconds", "60000", "60000");
+// Only Alpha with its minute, and that action.
+HttpReply solo() { return rulesOf("71", {ruleLike("61", "Alpha")}); }
+QJsonObject soloMinute() { return actionOf("616464", kMilliseconds, "60000", "6d61696e"); }
+// The amounts, then whether their list can be changed, or how it is: what was done, the old and the
+// new number, and that of the only amount to edit. All are from 1, or 0 for none.
+QString listAt(const DraftRig &r) {
+    const auto list = r.model.draft()["list"].toMap();
+    const auto what = list["changeId"].toString();
+    return typedAt(r) + (list["open"].toBool() ? " / open" : " / closed") +
+           (what.isEmpty() ? QString()
+                           : QString(" %1 %2 > %3 [%4]")
+                                 .arg(what)
+                                 .arg(list["from"].toInt())
+                                 .arg(list["to"].toInt())
+                                 .arg(list["editable"].toInt() + 1));
+}
+// Every edit, every send and another subject, none of which may do anything.
+void pushList(DraftRig &r) {
+    r.model.appendAction(true);
+    r.model.switchUnit(0);
+    r.model.removeAction(0);
+    r.model.moveAction(0, 1);
+    for (int i = 0; i < 3; ++i)
+        r.model.editAmount(i, "9");
+    r.model.editAmounts();
+    r.model.switchRule();
+    r.model.edit("99");
+    r.model.submit();
+    r.model.save();
+}
+// Opens the amounts of Alpha before the first Start. Says why it cannot, or nothing.
+QString openedList(DraftRig &r, const HttpReply &rules) {
+    if (r.begin() != kRulesOpen || !r.notStarted() || !r.rulesAnswer(rules))
+        return "no rules";
+    r.model.editAmounts();
+    return r.model.draft()["ready"].toBool() ? QString() : "no amounts";
+}
+// The same after a trial of the saved rules, which says `said` until then.
+QString openedTried(DraftRig &r, const HttpReply &rules, const QString &time,
+                    const QByteArray &trial, const QString &said) {
+    if (r.begin() != kRulesOpen || !r.timeAnswer(timeReply(time)) || !r.rulesAnswer(rules))
+        return "no rules";
+    if (const auto why = attempt(r); !why.isEmpty())
+        return why;
+    if (!r.tryAnswer(reply(200, trial)) || tryAt(r).section(" / ", 3) != said)
+        return tryAt(r);
+    r.model.editAmounts();
+    return r.model.draft()["ready"].toBool() && r.model.trial().isEmpty() ? QString()
+                                                                          : "the old result";
+}
+QString openedPair(DraftRig &r) {
+    return openedTried(r, rulesPair(), "G", triedBody("Pair"),
+                       "100 1 0:00:00 1:00:00 +0.0012 No | 1. Alpha: Selected, Time 0:00:00 > "
+                       "0:00:00 No, Points +0.0012 > +0.0012 | 2. Beta: Off");
+}
+// The change that gives Alpha these actions, all but the Bits or what only a save has.
+QJsonObject listOrder(const HttpReply &rules, const QJsonArray &actions) {
+    auto alpha = listOf(rules)[0].toObject();
+    alpha["actions"] = actions;
+    return orderOf(rules, "replace", 0, alpha);
+}
+// Sends it for a trial, with a target only where one is given, and tries to go on meanwhile. Says
+// what went wrong, or nothing.
+QString listSent(DraftRig &r, const HttpReply &rules, const QJsonArray &actions, int all = 1,
+                 int tries = 0) {
+    if (const auto why = sendDraft(r, all, tries); !why.isEmpty())
+        return why;
+    qsizetype targets = 0;
+    for (const QJsonValue action : actions)
+        targets += action["delta"].toObject().contains("target_ref");
+    auto change = listOrder(rules, actions);
+    change["bits"] = "100";
+    const auto &body = r.drafts.last();
+    if (orderIn(body) != change || ruleIn(body).count("target_ref") != targets)
+        return body;
+    const auto before = saveAt(r) + listAt(r);
+    pushList(r);
+    return r.drafts.size() == all && saveAt(r) + listAt(r) == before ? QString() : "it went on";
+}
+// The same with this answer. Says how the page stands then, and which actions added nothing.
+QString listTried(DraftRig &r, const HttpReply &rules, const QJsonArray &actions,
+                  const QByteArray &answer, int all = 1, int tries = 0) {
+    if (const auto why = listSent(r, rules, actions, all, tries); !why.isEmpty())
+        return why;
+    if (!r.draftAnswer(reply(200, answer)))
+        return "no answer";
+    auto said = saveAt(r) + " idle";
+    for (const auto &index : r.model.draft()["idle"].toList())
+        said += ' ' + index.toString();
+    return said;
+}
+// Saves it as `settings`, which a new read gives with the actions `after`. Says how the page stands
+// then, with these actions.
+QString listSaved(DraftRig &r, const HttpReply &rules, const QJsonArray &actions,
+                  const QByteArray &settings, const QJsonArray &after) {
+    if (const auto id = savedOf(r, listOrder(rules, actions)); id.size() != 32)
+        return id;
+    const auto before = saveAt(r) + listAt(r);
+    pushList(r);
+    if (saveAt(r) + listAt(r) != before || r.saves.size() != 1)
+        return "it went on";
+    if (!r.saveAnswer(reply(200, savedBody(settings))) || !r.model.draft().isEmpty() ||
+        saveAt(r) != u"offered | time.loading / saved / 100 /  /  // time.saved")
+        return "not confirmed";
+    if (!r.rulesAnswer(savedActions(rules, settings, after)))
+        return "no read";
+    QStringList shown;
+    for (const auto &entry : r.model.rules()[0].toMap()["changes"].toList()) {
+        const auto one = entry.toMap();
+        shown << QString("%1 %2 %3")
+                     .arg(one["nameId"].toString(), one["amount"].toString(),
+                          one["unitId"].toString())
+                     .trimmed();
+    }
+    return saveAt(r) + " / " + shown.join(" | ");
+}
+// Pair with a third action of 17 ms or of a millionth of a point: how its list stands, what is sent
+// or with a target read again, and the trial of the points.
+const QString kPairListed = kListTime + " | " + kListPoints + " | ";
+const QString kTimeListed =
+    kPairListed + "page.time 0:00:00.017 / closed rules.append_time 0 > 3 [3]";
+const QString kPointListed =
+    kPairListed + "rules.points 0.000001 / closed rules.append_points 0 > 3 [3]";
+QJsonArray timeAdded(const QString &target = {}) {
+    return {pairTime(), pairPoints(), actionOf(kNewAction, kMilliseconds, "17", target)};
+}
+QJsonArray pointAdded(const QString &target = {}) {
+    return {pairTime(), pairPoints(), actionOf(kNewAction, kMicroPoints, "1", target)};
+}
+const QByteArray kPointTrial = listTrial(
+    "ce", "1 0 3600000 1201 false",
+    kTimeRun + ',' + kPointsRun + ',' + effect(kNewAction.toLatin1(), "micro_points", "1", "1"));
+// Opens Pair and adds one of them. Says how the list was before and is then.
+QString added(DraftRig &r, bool time) {
+    if (const auto why = openedList(r, rulesPair()); !why.isEmpty())
+        return why;
+    const auto before = listAt(r);
+    r.model.appendAction(time);
+    r.model.editAmount(2, time ? "0:00:00.017" : "0.000001");
+    return before + ", " + listAt(r);
+}
+
 } // namespace
 
 class DesktopClientTests : public QObject {
@@ -5819,6 +5971,520 @@ class DesktopClientTests : public QObject {
         QCOMPARE(orderAt(r), draft + " frozen" + names + "rules.in_force");
         QCOMPARE(choicesAt(r), choices);
         QCOMPARE(r.drafts.size() + r.saves.size(), 4);
+    }
+
+    // #1891: one change of the list of the actions, tried and saved. Rows AL1-AL17 are A1-A17 of
+    // the brief's table. Each trial and save here also shows that nothing can be edited meanwhile.
+    void RulesAL1_append() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(openedPair(r), "");
+        QCOMPARE(listAt(r), kPairOpen);
+        r.model.appendAction(true);
+        QCOMPARE(listAt(r), QString(kTimeListed).remove("0:00:00.017"));
+        r.model.editAmount(2, "0:00:00.017");
+        r.model.select(1);
+        QCOMPARE(listAt(r), kTimeListed);
+        QCOMPARE(listTried(r, rulesPair(), timeAdded(), draftReply("c1").body, 1, 1),
+                 "offered | Alpha | [Beta] / 1. Alpha on / 100 /  / 100 1 +0:00:00.017 1:00:00.017 "
+                 "+0.0012 No | 1. Alpha: Selected, Time 0:00:00 > 0:00:00 No, Points +0.0012 > "
+                 "+0.0012, Time +0:00:00.017 > +0:00:00.017 No | 2. Beta: Off // [Save] idle 1");
+        QCOMPARE(listSaved(r, rulesPair(), timeAdded(), "c1", timeAdded("6d61696e")),
+                 "offered | Alpha | [Beta] / saved / 100 /  /  // time.saved / " + kStoredTime +
+                     " | " + kStoredPoints + " | page.time +0:00:00.017");
+        QCOMPARE(r.tries.size() + r.drafts.size() + r.saves.size(), 3);
+    }
+
+    // The first free name of an action is the second one here.
+    void RulesAL2_taken() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const QString second = "616374696f6e2f32";
+        const auto first = actionOf(kNewAction, kMilliseconds, "-0.40", "6d61696e");
+        const auto rules = rulesWithActions(rulesPair(), "7132", {first, pairPoints()});
+        QCOMPARE(openedList(r, rules), "");
+        QCOMPARE(listAt(r), kPairOpen);
+        r.model.appendAction(false);
+        r.model.editAmount(2, "0,000001");
+        QCOMPARE(listAt(r), QString(kPointListed).replace("0.000001", "0,000001"));
+        const QJsonArray sent{first, pairPoints(), actionOf(second, kMicroPoints, "1")};
+        const auto effects = effect(kNewAction.toLatin1(), "milliseconds", "0", "0") + ',' +
+                             kPointsRun + ',' + effect(second.toLatin1(), "micro_points", "1", "1");
+        QCOMPARE(listTried(r, rules, sent, listTrial("c2", "1 0 3600000 1201 false", effects)),
+                 kPairOn +
+                     " / 100 /  / 100 1 0:00:00 1:00:00 +0.001201 No | 1. Alpha: Selected, Time "
+                     "0:00:00 > 0:00:00 No, Points +0.0012 > +0.0012, Points +0.000001 > "
+                     "+0.000001 | 2. Beta: Off // [Save] idle 1");
+        QCOMPARE(listSaved(r, rules, sent, "c2",
+                           {first, pairPoints(), actionOf(second, kMicroPoints, "1", "70")}),
+                 kPairSaved + kStoredTime + " | " + kStoredPoints + " | rules.points +0.000001");
+    }
+
+    void RulesAL3_unit_data() {
+        QTest::addColumn<QString>("blank");
+        QTest::addColumn<QString>("how");
+        QTest::addColumn<QString>("expected");
+        QTest::addColumn<QString>("shown");
+        QTest::newRow("0.000002")
+            << "rules.points  | " + kListPoints << " / closed rules.to_points 1 > 1 [1]"
+            << "0:00:00 1:00:00 +0.001202 No | 1. Alpha: Selected, Points +0.000002 > +0.000002, "
+               "Points +0.0012 > +0.0012 | 2. Beta: Off // [Save] idle"
+            << "rules.points +0.000002 | " + kStoredPoints;
+        QTest::newRow("0:00:00.003")
+            << kListTime + " | page.time " << " / closed rules.to_time 2 > 2 [2]"
+            << "+0:00:00.003 1:00:00.003 0 No | 1. Alpha: Selected, Time 0:00:00 > 0:00:00 No, "
+               "Time +0:00:00.003 > +0:00:00.003 No | 2. Beta: Off // [Save] idle 1"
+            << kStoredTime + " | page.time +0:00:00.003";
+    }
+    void RulesAL3_unit() {
+        QFETCH(QString, blank);
+        QFETCH(QString, how);
+        QFETCH(QString, expected);
+        QFETCH(QString, shown);
+        const QString text = QTest::currentDataTag();
+        const bool points = text == u"0.000002";
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesPair();
+        QCOMPARE(openedList(r, rules), "");
+        QCOMPARE(listAt(r), kPairOpen);
+        r.model.switchUnit(points ? 0 : 1);
+        QCOMPARE(listAt(r), blank + how);
+        r.model.editAmount(points ? 0 : 1, text);
+        const auto changed = [points](const QString &target) {
+            return points ? QJsonArray{actionOf("616464", kMicroPoints, "2", target), pairPoints()}
+                          : QJsonArray{pairTime(), actionOf("63", kMilliseconds, "3", target)};
+        };
+        const auto trial =
+            points ? listTrial("c3", "1 0 3600000 1202 false",
+                               effect("616464", "micro_points", "2", "2") + ',' + kPointsRun)
+                   : listTrial("c4", "1 3 3600003 0 false",
+                               kTimeRun + ',' + effect("63", "milliseconds", "3", "3"));
+        QCOMPARE(listTried(r, rules, changed({}), trial),
+                 kPairOn + " / 100 /  / 100 1 " + expected);
+        QCOMPARE(listSaved(r, rules, changed({}), points ? "c3" : "c4",
+                           changed(points ? "70" : "6d61696e")),
+                 kPairSaved + shown);
+    }
+
+    void RulesAL4_remove_data() {
+        QTest::addColumn<QString>("left");
+        QTest::addColumn<QString>("expected");
+        QTest::addColumn<QString>("shown");
+        QTest::newRow("first") << kListPoints
+                               << "+0.0012 No | 1. Alpha: Selected, Points +0.0012 > +0.0012 | 2. "
+                                  "Beta: Off // [Save] idle"
+                               << kStoredPoints;
+        QTest::newRow("second") << kListTime
+                                << "0 No | 1. Alpha: Selected, Time 0:00:00 > 0:00:00 No | 2. "
+                                   "Beta: Off // [Save] idle 1"
+                                << kStoredTime;
+    }
+    void RulesAL4_remove() {
+        QFETCH(QString, left);
+        QFETCH(QString, expected);
+        QFETCH(QString, shown);
+        const bool first = QTest::currentDataTag() == QByteArray("first");
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesPair();
+        QCOMPARE(openedList(r, rules), "");
+        QCOMPARE(listAt(r), kPairOpen);
+        r.model.removeAction(first ? 0 : 1);
+        QCOMPARE(listAt(r),
+                 left + QString(" / closed rules.remove_action %1 > 0 [0]").arg(first ? 1 : 2));
+        const QJsonArray sent{first ? pairPoints() : pairTime()};
+        QCOMPARE(listTried(r, rules, sent,
+                           first ? listTrial("c5", "1 0 3600000 1200 false", kPointsRun)
+                                 : listTrial("c6", "1 0 3600000 0 false", kTimeRun)),
+                 kPairOn + " / 100 /  / 100 1 0:00:00 1:00:00 " + expected);
+        QCOMPARE(listSaved(r, rules, sent, first ? "c5" : "c6", sent), kPairSaved + shown);
+    }
+
+    // Without an action the rule stays, and only the next edit begins with the first one.
+    void RulesAL5_last() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = solo();
+        QCOMPARE(openedList(r, rules), "");
+        QCOMPARE(listAt(r), kSoloOpen);
+        r.model.removeAction(0);
+        QCOMPARE(listAt(r), " / closed rules.remove_action 1 > 0 [0]");
+        QCOMPARE(r.model.draft()["first"], QVariant(false));
+        QCOMPARE(listTried(r, rules, {}, listTrial("c7", "1 0 3600000 0 false", {}, false)),
+                 kAlphaOn + " / 100 /  / 100 1 0:00:00 1:00:00 0 No | 1. Alpha: Selected // [Save] "
+                            "idle");
+        QCOMPARE(listSaved(r, rules, {}, "c7", {}), kSoloSaved);
+        r.model.editAmounts();
+        QCOMPARE(r.model.draft()["first"], QVariant(true));
+        QVERIFY(typedAt(r).isEmpty() && r.model.bits() == u"100");
+        r.model.submit();
+        QCOMPARE(r.drafts.size(), 1);
+        r.model.chooseAction(true);
+        QCOMPARE(typedAt(r), "page.time ");
+        r.model.chooseAction(false);
+        QCOMPARE(typedAt(r), "rules.points ");
+    }
+
+    void RulesAL6_move_data() {
+        QTest::addColumn<int>("index");
+        QTest::addColumn<int>("by");
+        QTest::newRow("rules.move_up 2 > 1") << 1 << -1;
+        QTest::newRow("rules.move_down 1 > 2") << 0 << 1;
+    }
+    void RulesAL6_move() {
+        QFETCH(int, index);
+        QFETCH(int, by);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(openedPair(r), "");
+        QCOMPARE(listAt(r), kPairOpen);
+        r.model.moveAction(index, by);
+        QCOMPARE(listAt(r),
+                 kListPoints + " | " + kListTime + " / closed " + QTest::currentDataTag() + " [0]");
+        const auto rules = rulesPair();
+        const QJsonArray sent{pairPoints(), pairTime()};
+        QCOMPARE(listTried(r, rules, sent, draftReply("c8").body, 1, 1),
+                 kPairOn + " / 100 /  / 100 1 0:00:00 1:00:00 +0.0012 No | 1. Alpha: Selected, "
+                           "Points +0.0012 > +0.0012, Time 0:00:00 > 0:00:00 No | 2. Beta: Off // "
+                           "[Save] idle 2");
+        QCOMPARE(listSaved(r, rules, sent, "c8", sent),
+                 kPairSaved + kStoredPoints + " | " + kStoredTime);
+    }
+
+    // The order counts where the time reaches its maximum, half a second after the start here.
+    void RulesAL7_capped() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto moment = actionOf("62", kMilliseconds, "200", "6d61696e");
+        const auto rules = rulesWithActions(solo(), "7137", {soloMinute(), moment});
+        const auto cut = [](const QByteArray &applied) {
+            return effect("616464", "milliseconds", "60000", applied, "true");
+        };
+        QCOMPARE(
+            openedTried(r, rules, "D",
+                        tried("7137", "100", {}, "1 500 1500 0 true",
+                              '[' +
+                                  decided("61", "selected",
+                                          cut("500") + ',' +
+                                              effect("62", "milliseconds", "200", "0", "true")) +
+                                  ']'),
+                        "100 1 +0:00:00.500 0:00:01.500 0 Yes | 1. Alpha: Selected, Time "
+                        "+0:01:00 > +0:00:00.500 Yes, Time +0:00:00.200 > 0:00:00 Yes"),
+            "");
+        QCOMPARE(listAt(r), "page.time +0:01:00 | page.time +0:00:00.200 / open");
+        r.model.moveAction(1, -1);
+        QCOMPARE(listAt(r), "page.time +0:00:00.200 | page.time +0:01:00 / closed rules.move_up 2 "
+                            "> 1 [0]");
+        const QJsonArray sent{moment, soloMinute()};
+        const auto trial =
+            listTrial("c9", "1 500 1500 0 true",
+                      effect("62", "milliseconds", "200", "200") + ',' + cut("300"), false);
+        QCOMPARE(listTried(r, rules, sent, trial, 1, 1),
+                 kAlphaOn + " / 100 /  / 100 1 +0:00:00.500 0:00:01.500 0 Yes | 1. Alpha: "
+                            "Selected, Time +0:00:00.200 > +0:00:00.200 No, Time +0:01:00 > "
+                            "+0:00:00.300 Yes // [Save] idle");
+        QCOMPARE(listSaved(r, rules, sent, "c9", sent),
+                 kSoloSaved + "page.time +0:00:00.200 | page.time +0:01:00");
+    }
+
+    // Times and points at the ends of 64 bits. Without figures the change can still be saved.
+    void RulesAL8_ends_data() {
+        QTest::addColumn<bool>("time");
+        QTest::addColumn<QString>("fixed");
+        QTest::addColumn<QByteArray>("trial");
+        QTest::addColumn<QString>("expected");
+        const auto held = [](const QByteArray &settings, const QByteArray &reason) {
+            return acceptedBody(
+                tried(settings, "100", reason, {}, '[' + decided("61", "selected") + ']'));
+        };
+        QTest::newRow("2562047788015:12:55.807")
+            << true << "9223372036854775807" << held("ca", "limit_reached")
+            << "guided.limit_reached / 1. Alpha: Selected";
+        QTest::newRow("-2562047788015:12:55.808")
+            << true << "-9223372036854775808" << held("cb", "unsupported_rule")
+            << "guided.unsupported_rule / 1. Alpha: Selected";
+        QTest::newRow("9223372036854.775807")
+            << false << "9223372036854775807"
+            << listTrial("cc", "1 60000 3660000 9223372036854775807 false",
+                         kMinuteAlone + ',' +
+                             effect(kNewAction.toLatin1(), "micro_points", "9223372036854775807",
+                                    "9223372036854775807"),
+                         false)
+            << " / 100 1 +0:01:00 1:01:00 +9223372036854.775807 No | 1. Alpha: Selected, Time "
+               "+0:01:00 > +0:01:00 No, Points +9223372036854.775807 > +9223372036854.775807";
+    }
+    void RulesAL8_ends() {
+        QFETCH(bool, time);
+        QFETCH(QString, fixed);
+        QFETCH(QByteArray, trial);
+        QFETCH(QString, expected);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(openedList(r, solo()), "");
+        QCOMPARE(listAt(r), kSoloOpen);
+        r.model.appendAction(time);
+        r.model.editAmount(1, QTest::currentDataTag());
+        const auto last = actionOf(kNewAction, time ? kMilliseconds : kMicroPoints, fixed);
+        QCOMPARE(listTried(r, solo(), {soloMinute(), last}, trial),
+                 kAlphaOn + " / 100 / " + expected + " // [Save] idle");
+        QCOMPARE(r.model.trial().contains("totals"), !time);
+    }
+
+    void RulesAL9_wrong_data() {
+        QTest::addColumn<QString>("problem");
+        for (const char *text : {"[]", "[0:60:00]", "[0:00:00.1]"})
+            QTest::newRow(text) << "rules.bad_time_amount";
+        QTest::newRow("[2562047788015:12:55.808]") << "rules.amount_limit";
+        QTest::newRow("[1e3]") << "rules.bad_points_amount";
+        QTest::newRow("[0.0000001]") << "rules.amount_limit";
+        QTest::newRow("[-0.000001]") << "rules.negative_points";
+        QTest::newRow("[9223372036854.775808]") << "rules.amount_limit";
+    }
+    void RulesAL9_wrong() {
+        QFETCH(QString, problem);
+        const auto text = QString(QTest::currentDataTag()).chopped(1).mid(1);
+        const bool time = text.isEmpty() || text.contains(':');
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(openedList(r, solo()), "");
+        QCOMPARE(listAt(r), kSoloOpen);
+        r.model.appendAction(time);
+        if (!text.isEmpty())
+            r.model.editAmount(1, text);
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(listAt(r), QString("page.time +0:01:00 | %1 %2 ! %3 / closed rules.append_%4 0 > "
+                                    "2 [2]")
+                                .arg(time ? "page.time" : "rules.points", text, problem,
+                                     time ? "time" : "points"));
+        QCOMPARE(r.drafts.size() + r.tries.size() + r.saves.size(), 0);
+        QCOMPARE(saveAt(r), kAlphaOn + " / 100 /  /  // ");
+    }
+
+    // Only one change that is possible, and none beside another amount.
+    void RulesAL10_limits() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(openedList(r, solo()), "");
+        QCOMPARE(listAt(r), kSoloOpen);
+        for (const int index : {-1, 1, 2}) {
+            if (index < 2)
+                r.model.removeAction(index);
+            r.model.switchUnit(index);
+        }
+        for (const int by : {-1, 1, 2})
+            r.model.moveAction(0, by);
+        QCOMPARE(listAt(r), kSoloOpen);
+        r.model.editAmount(0, "0:00:01");
+        r.model.removeAction(0);
+        r.model.appendAction(false);
+        QCOMPARE(listAt(r), "page.time 0:00:01 / closed");
+        r.model.editAmount(0, "+0:01:00");
+        QCOMPARE(listAt(r), kSoloOpen);
+        r.model.appendAction(false);
+        r.model.editAmount(1, "-0");
+        const QString listed = "page.time +0:01:00 | rules.points -0 / closed rules.append_points "
+                               "0 > 2 [2]";
+        QCOMPARE(listAt(r), listed);
+        r.model.removeAction(1);
+        r.model.editAmount(0, "0:00:01");
+        QCOMPARE(listAt(r), listed);
+        const auto none = effect(kNewAction.toLatin1(), "micro_points", "0", "0");
+        QCOMPARE(
+            listTried(r, solo(), {soloMinute(), actionOf(kNewAction, kMicroPoints, "-0")},
+                      listTrial("cd", "1 60000 3660000 0 false", kMinuteAlone + ',' + none, false)),
+            kAlphaOn + " / 100 /  / 100 1 +0:01:00 1:01:00 0 No | 1. Alpha: Selected, Time "
+                       "+0:01:00 > +0:01:00 No, Points 0 > 0 // [Save] idle 2");
+    }
+
+    void RulesAL11_refused_data() {
+        QTest::addColumn<QString>("expected");
+        QTest::newRow("author_use rules.definitions[0].actions[2].delta")
+            << "You do not have the right to this credit.";
+        // A server that does not fill in the target yet.
+        QTest::newRow("missing_key rules.definitions[0].actions[2].delta.target_ref")
+            << "A required field is missing.";
+        QTest::newRow("author_grant rules.definitions[0].actions[2].delta")
+            << "You may use this credit yourself, but not put it into a rule.";
+    }
+    void RulesAL11_refused() {
+        QFETCH(QString, expected);
+        const QString why = QTest::currentDataTag();
+        const bool saving = why.startsWith("author_grant");
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesPair();
+        QCOMPARE(added(r, true), kPairOpen + ", " + kTimeListed);
+        QCOMPARE(listSent(r, rules, timeAdded()), "");
+        QVERIFY(r.draftAnswer(draftReply(saving ? "c1" : why)));
+        if (saving) {
+            QCOMPARE(savedOf(r, listOrder(rules, timeAdded())).size(), 32);
+            QVERIFY(r.saveAnswer(saveReply(why)) && r.rulesAnswer(rules));
+        }
+        QCOMPARE(saveAt(r), kPairOn + " / 100 /  / no selection / " + expected + " @0.3 // ");
+        QCOMPARE(listAt(r), kTimeListed);
+        r.model.save();
+        QCOMPARE(r.saves.size(), saving ? 1 : 0);
+    }
+
+    // Answers that these actions cannot have.
+    void RulesAL12_contradicts_data() {
+        QTest::addColumn<HttpReply>("answer");
+        QTest::newRow("order") << reply(200,
+                                        listTrial("c1", "1 17 3600017 1200 false",
+                                                  kNewRun + ',' + kPointsRun + ',' + kTimeRun));
+        QTest::newRow("no such action")
+            << draftReply("author_use rules.definitions[0].actions[3].delta");
+        QTest::newRow("with its target")
+            << draftReply("missing_key rules.definitions[0].actions[1].delta.target_ref");
+    }
+    void RulesAL12_contradicts() {
+        QFETCH(HttpReply, answer);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        QCOMPARE(added(r, true), kPairOpen + ", " + kTimeListed);
+        QCOMPARE(listSent(r, rulesPair(), timeAdded()), "");
+        QVERIFY(r.draftAnswer(answer));
+        QCOMPARE(saveAt(r), kPairOn + " / 100 / guided.trial_invalid /  // ");
+        QCOMPARE(listAt(r), kTimeListed);
+    }
+
+    void RulesAL13_start_data() { RulesAM8_start_data(); }
+    void RulesAL13_start() {
+        QFETCH(QString, expected);
+        const bool locked = QTest::currentDataTag() == QByteArray("locked");
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesPair();
+        QVERIFY(r.begin() == kRulesOpen && r.rulesAnswer(rules) && r.timePending);
+        r.model.editAmounts();
+        QVERIFY(r.model.draft().isEmpty() && r.timeAnswer(timeReply("G")));
+        r.model.editAmounts();
+        QCOMPARE(listAt(r), kPairOpen);
+        r.model.appendAction(false);
+        r.model.editAmount(2, "0.000001");
+        QCOMPARE(listSent(r, rules, pointAdded()), "");
+        r.timePoll.advance(ms(1000));
+        QVERIFY(r.timePending);
+        if (locked)
+            QVERIFY(r.timeAnswer(timeReply("G locked")));
+        else
+            r.timePoll.advance(ms(2001));
+        QCOMPARE(r.draftsLate.size(), 1);
+        r.draftsLate.first()(reply(200, kPointTrial));
+        QCOMPARE(saveAt(r), kPairOn + expected);
+        pushList(r);
+        QCOMPARE(saveAt(r) + listAt(r), kPairOn + expected + kPointListed);
+        QSignalSpy told(&r.model, &RulesSetupModel::changed);
+        if (locked)
+            r.timePoll.advance(ms(1000));
+        QVERIFY(r.timeAnswer(timeReply("G")));
+        if (locked) {
+            pushList(r);
+            QCOMPARE(saveAt(r) + listAt(r), kPairOn + expected + kPointListed);
+        } else {
+            QVERIFY(told.size() > 0);
+            QCOMPARE(saveAt(r) + listAt(r), kPairOn + " / 100 /  /  // " + kPointListed);
+            QCOMPARE(listTried(r, rules, pointAdded(), kPointTrial, 2),
+                     kPairOn + " / 100 /  / 100 1 0:00:00 1:00:00 +0.001201 No | 1. Alpha: "
+                               "Selected, Time 0:00:00 > 0:00:00 No, Points +0.0012 > +0.0012, "
+                               "Points +0.000001 > +0.000001 | 2. Beta: Off // [Save] idle 1");
+        }
+        QCOMPARE(r.drafts.size(), locked ? 1 : 2);
+        QCOMPARE(r.saves.size(), 0);
+    }
+
+    void RulesAL14_changed_data() { RulesAM9_changed_data(); }
+    void RulesAL14_changed() {
+        QFETCH(QString, notice);
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesPair();
+        QCOMPARE(added(r, false), kPairOpen + ", " + kPointListed);
+        QVERIFY(listTried(r, rules, pointAdded(), kPointTrial).endsWith(" // [Save] idle 1"));
+        if (notice.isEmpty()) {
+            r.poll.advance(ms(1000));
+        } else {
+            QCOMPARE(savedOf(r, listOrder(rules, pointAdded())).size(), 32);
+            QVERIFY(r.saveAnswer(saveReply(QTest::currentDataTag())));
+        }
+        QVERIFY(r.rulesAnswer(solo()));
+        const auto stale =
+            kAlphaOn + " frozen / 100 / rules.draft_stale /  // " + notice + kPointListed;
+        QCOMPARE(saveAt(r) + listAt(r), stale);
+        pushList(r);
+        QCOMPARE(saveAt(r) + listAt(r), stale);
+        QCOMPARE(r.drafts.size(), 1);
+        QCOMPARE(r.saves.size(), notice.isEmpty() ? 0 : 1);
+    }
+
+    void RulesAL15_unsure() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesPair();
+        const auto lost = [&r](const HttpReply &next) {
+            const auto offer = std::exchange(r.server.replies, {});
+            const bool answered = r.saveAnswer(TransportFailure{});
+            r.server.replies = offer;
+            r.reconnect.advance(ms(2000));
+            return answered && r.timeAnswer(timeReply("G")) && r.rulesAnswer(next);
+        };
+        QCOMPARE(added(r, false), kPairOpen + ", " + kPointListed);
+        QVERIFY(listTried(r, rules, pointAdded(), kPointTrial).endsWith(" // [Save] idle 1"));
+        const auto id = savedOf(r, listOrder(rules, pointAdded()));
+        QCOMPARE(id.size(), 32);
+        QVERIFY(lost(rules));
+        QCOMPARE(saveAt(r) + listAt(r), kPairOn + " / 100 /  /  // time.unsure" + kPointListed);
+        QCOMPARE(r.drafts.size() + r.saves.size(), 2);
+        QVERIFY(listTried(r, rules, pointAdded(), kPointTrial, 2).endsWith(" // [Save] idle 1"));
+        QCOMPARE(savedOf(r, listOrder(rules, pointAdded()), 2), id);
+        QVERIFY(lost(savedActions(rules, "ce", pointAdded("70"))));
+        const auto there = kPairOn + " frozen / 100 /  /  // rules.in_force" + kPointListed;
+        QCOMPARE(saveAt(r) + listAt(r), there);
+        pushList(r);
+        QCOMPARE(saveAt(r) + listAt(r), there);
+        QCOMPARE(r.drafts.size() + r.saves.size(), 4);
+    }
+
+    // The conditions stay as they are, with their nodes in the order of the server.
+    void RulesAL16_nested() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules =
+            rulesWithMembers(rulesPair(), "7136", {{0, "common_condition", nestedTree()}});
+        QCOMPARE(openedList(r, rules), "");
+        QCOMPARE(listAt(r), kPairOpen);
+        r.model.removeAction(0);
+        const auto trial =
+            tried("cf", "100", "missing_fact", {},
+                  '[' + decided("61", "condition_unknown") + ',' + decided("62", "disabled") + ']');
+        QCOMPARE(listTried(r, rules, {pairPoints()}, acceptedBody(trial)),
+                 kPairOn + " / 100 / guided.missing_fact / 1. Alpha: Missing information | 2. "
+                           "Beta: Off // [Save] idle");
+        const auto sent = draftIn(r.drafts.last())["definition"].toObject();
+        QCOMPARE(sent["common_condition"].toArray(), nestedTree());
+        QVERIFY(ruleIn(r.drafts.last()).contains(R"({"all":["2","1"]})"));
+    }
+
+    void RulesAL17_large() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules =
+            rulesWithMembers(solo(), "7138", {{0, "description", QString(2400, '"')}});
+        QVERIFY(rules.body.size() < 65536 && 4 * 2400 > 4096);
+        QCOMPARE(openedList(r, rules), "");
+        QCOMPARE(listAt(r), kSoloOpen);
+        r.model.appendAction(true);
+        r.model.editAmount(1, "0:00:00.001");
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(saveAt(r) + listAt(r),
+                 kAlphaOn + " / 100 / time.large /  // page.time +0:01:00 | page.time 0:00:00.001 "
+                            "/ closed rules.append_time 0 > 2 [2]");
+        QCOMPARE(r.drafts.size() + r.tries.size() + r.saves.size(), 0);
     }
 };
 
