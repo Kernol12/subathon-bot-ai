@@ -77,7 +77,7 @@ constexpr std::uint32_t progress_index = 1, setup_index = 2, provider_index = 3,
                         setup_time_index = 7, setup_rules_index = 8, details_index = 9,
                         setup_milestones_index = 10, start_index = 11, pause_index = 12,
                         trial_index = 13, twitch_enter_index = 14, twitch_complete_index = 16,
-                        token_enter_index = 17;
+                        token_enter_index = 17, token_check_index = 18;
 // The three Twitch commands follow each other in the order of twitch_setup::Kind.
 constexpr bool twitch_command(std::uint32_t route) {
     return route >= twitch_enter_index && route <= twitch_complete_index;
@@ -173,6 +173,7 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     twitch_setup::Ports twitch;
     std::optional<std::string> callback; // the Twitch callback address in use
     streamelements_setup::Ports streamelements;
+    streamelements_check::Checker *checker = nullptr;
     review::Port review;
     SqliteWriter *writer = nullptr;
     std::uint32_t review_index = 0; // the first of the four; set with `pin`
@@ -193,9 +194,12 @@ class TimerDispatcher final : public ah::CommandDispatcher {
     // The settings in force now. Every use asks again (#1716).
     const ServerFileConfiguration &file() const { return *program->configuration(); }
     void read(ah::CommandHandle, protected_route::Command, std::uint32_t bits = 0,
-              std::shared_ptr<twitch_setup::Request> twitch_request = {});
+              std::shared_ptr<twitch_setup::Request> twitch_request = {},
+              bool begins_check = false);
     api_negotiation::Reply twitch_reply(twitch::SessionBinding,
                                         std::shared_ptr<twitch_setup::Request>) const;
+    api_negotiation::Reply check_reply(twitch::SessionBinding, const ah::CommandHandle &,
+                                       bool started, bool &launched) const;
     void enter_token(ah::CommandHandle, protected_route::Command,
                      std::shared_ptr<streamelements_setup::Request>);
 };
@@ -230,8 +234,15 @@ struct TimerDispatcher::Operation {
 struct ReadResult {
     milestone::Access access = milestone::Access::unavailable;
     setup::Observation facts;
-    twitch::SessionBinding actor; // twitch_route: the session that this unit resolved
+    twitch::SessionBinding actor; // twitch_route, token check: the session of this unit
+    bool stale = false;           // token check: this session signed in too long ago
 };
+
+api_negotiation::Reply sign_in_again() {
+    auto refused = public_reply::failure(403, "not_authorized");
+    refused.headers.push_back({"X-Subathon-Reauthenticate", "1"});
+    return refused;
+}
 
 // The session has just resolved in this unit. Ownership gates the read, while
 // timer.start is only a fact reported to that owner before the first Start.
@@ -263,11 +274,13 @@ milestone::Access setup_facts(const SqliteWorkSession &session, const SessionLoo
 // setup facts cross to Qt. Progress still reads its snapshot in the completion.
 void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command request,
                            std::uint32_t bits,
-                           std::shared_ptr<twitch_setup::Request> twitch_request) {
+                           std::shared_ptr<twitch_setup::Request> twitch_request,
+                           bool begins_check) {
     const auto route = request.route;
     auto command = std::make_shared<ah::CommandHandle>(std::move(handle));
     (void)command->forward(
-        [this, route, lookup = std::move(request.lookup)](SqliteWorkContext context) -> QVariant {
+        [this, route, begins_check,
+         lookup = std::move(request.lookup)](SqliteWorkContext context) -> QVariant {
             auto session = context.begin();
             auto now = clock->bind(context);
             SqliteAccountSessionUnit accounts(session, fresh_scope());
@@ -277,9 +290,20 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                     if (route == progress_index || route == details_index)
                         return milestone::current_use(session, actor, file().milestones.track_ref);
                     const auto access = setup_owner(session, actor);
-                    if (twitch_route(route))
+                    if (twitch_route(route) || route == token_check_index)
                         result.actor = {actor.installation_ref, lookup.digest, actor.session_ref,
                                         actor.account_ref};
+                    if (access == milestone::Access::permit && route == token_check_index) {
+                        result.stale = !actor.fresh;
+                        const auto time = now->sample_current();
+                        if (actor.fresh && !std::holds_alternative<SessionClockSample>(time))
+                            return milestone::Access::unavailable;
+                        // Only here: the Start does not matter to a check that runs.
+                        if (begins_check && actor.fresh)
+                            result.facts.started =
+                                SqliteApplicationBundleStore(session).read_state().has_value();
+                        return access;
+                    }
                     if (access != milestone::Access::permit || route != setup_index)
                         return access;
                     return setup_facts(session, lookup, *now, file().timer.timer_ref, result.facts);
@@ -290,20 +314,27 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
         [this, route, bits, twitch_request = std::move(twitch_request),
          command](SqliteWorkResult work) {
             const auto result = work.value ? work.value->value<ReadResult>() : ReadResult{};
+            bool launched = false;
             const auto reply = milestone::complete(
                 work, result.access, policy && policy->is_current(pin),
                 [this, route] {
-                    const auto capability = twitch_route(route) ? twitch_capability
-                                            : route == token_state_index
-                                                ? streamelements_setup::capability
-                                            : route == provider_index ? provider_capability
-                                            : route == trial_index    ? trial_capability
-                                            : route == setup_index    ? setup_capability
-                                            : route == details_index  ? details_capability
-                                                                      : progress_capability;
+                    const auto capability =
+                        twitch_route(route) ? twitch_capability
+                        : route == token_state_index || route == token_check_index
+                            ? streamelements_setup::capability
+                        : route == provider_index ? provider_capability
+                        : route == trial_index    ? trial_capability
+                        : route == setup_index    ? setup_capability
+                        : route == details_index  ? details_capability
+                                                  : progress_capability;
                     return std::ranges::find(*advertised, capability) != advertised->end();
                 },
-                [this, route, bits, &twitch_request, &result, facts = result.facts] {
+                [this, route, bits, &twitch_request, &result, &command, &launched,
+                 facts = result.facts] {
+                    if (route == token_check_index)
+                        return result.stale
+                                   ? sign_in_again()
+                                   : check_reply(result.actor, *command, facts.started, launched);
                     if (twitch_route(route))
                         return twitch_reply(result.actor, twitch_request);
                     if (route == token_state_index) {
@@ -342,10 +373,12 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                         return milestone::details(*reader, &file());
                     return milestone::observe(*reader, &file(), milestone::Stored{});
                 });
-            if (reply)
-                (void)command->finish(ah::OwnedReply{protected_route::encode_reply(*reply)});
-            else
-                (void)command->finish();
+            const auto sent = command->finish(
+                reply ? std::optional(ah::OwnedReply{protected_route::encode_reply(*reply)})
+                      : std::nullopt);
+            // Nobody has the ID of this check.
+            if (launched && !std::holds_alternative<ah::Admitted>(sent))
+                checker->revoke(result.actor.digest);
         });
 }
 
@@ -376,6 +409,44 @@ TimerDispatcher::twitch_reply(twitch::SessionBinding actor,
                    ? public_reply::failure(409, "conflict")
                    : public_reply::failure(503, "unavailable");
     return accepted(std::get<std::uint64_t>(entered));
+}
+
+// http-api-streamelements-setup-v1 §6, on Qt after the unit. The body is decoded again from the
+// command, so no queued callback holds a token. `launched` tells that this command began a check.
+api_negotiation::Reply TimerDispatcher::check_reply(twitch::SessionBinding actor,
+                                                    const ah::CommandHandle &command, bool started,
+                                                    bool &launched) const {
+    using streamelements_setup::Token;
+    const auto unavailable = public_reply::failure(503, "unavailable");
+    const auto view = command.input();
+    const auto *bytes = std::get_if<ah::CommandView>(&view);
+    auto input = bytes ? protected_post::decode_input(bytes->bytes) : std::nullopt;
+    if (!input)
+        return unavailable;
+    const auto wipe =
+        qScopeGuard([&body = input->body] { sodium_memzero(body.data(), body.size()); });
+    auto request = std::make_unique<streamelements_setup::CheckRequest>();
+    if (streamelements_setup::decode(input->body, *request) || !checker || !checker->ready())
+        return unavailable;
+    if (request->kind != streamelements_setup::CheckRequest::Kind::begin)
+        return checker->answer(actor, *request);
+    if (checker->busy())
+        return public_reply::failure(409, "conflict");
+    std::string channel;
+    if (started) {
+        // After Start only the token in use can be replaced, by one for the same channel.
+        const auto &configured = file().streamelements_channel_id;
+        const auto state = !configured           ? streamelements_setup::State{.token = Token::none}
+                           : streamelements.read ? streamelements.read()
+                                                 : std::nullopt;
+        if (!state || state->token == Token::unreadable || state->token == Token::unknown)
+            return unavailable;
+        if (state->token == Token::none)
+            return streamelements_check::result("first_after_start");
+        channel = *configured;
+    }
+    launched = true;
+    return checker->begin(std::move(actor), std::move(request), std::move(channel));
 }
 
 // http-api-streamelements-setup-v1 §2: one unit checks and writes.
@@ -415,9 +486,7 @@ void TimerDispatcher::enter_token(ah::CommandHandle handle, protected_route::Com
                         return accepted(request->expected_revision + 1);
                     if (entry == Entry::conflict)
                         return public_reply::failure(409, "conflict");
-                    auto refused = public_reply::failure(403, "not_authorized");
-                    refused.headers.push_back({"X-Subathon-Reauthenticate", "1"});
-                    return refused;
+                    return sign_in_again();
                 });
             if (reply)
                 (void)op->finish(ah::OwnedReply{protected_route::encode_reply(*reply)});
@@ -439,7 +508,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
             protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
     // First the routes with a secret, for the same reason.
     const bool token = input && input->command.route == token_enter_index;
-    if (token || (input && twitch_command(input->command.route))) {
+    const bool check = input && input->command.route == token_check_index;
+    if (token || check || (input && twitch_command(input->command.route))) {
         const auto wipe =
             qScopeGuard([&body = input->body] { sodium_memzero(body.data(), body.size()); });
         if (token) {
@@ -447,6 +517,13 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
             if (streamelements_setup::decode(input->body, *request))
                 return (void)handle.finish();
             return enter_token(std::move(handle), std::move(input->command), std::move(request));
+        }
+        if (check) {
+            streamelements_setup::CheckRequest request;
+            if (streamelements_setup::decode(input->body, request))
+                return (void)handle.finish();
+            return read(std::move(handle), std::move(input->command), 0, {},
+                        request.kind == streamelements_setup::CheckRequest::Kind::begin);
         }
         auto request = std::make_shared<twitch_setup::Request>();
         const auto kind = twitch_setup::Kind(input->command.route - twitch_enter_index);
@@ -462,6 +539,8 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
         if (!policy || !policy->is_current(pin))
             return (void)handle.finish(ah::OwnedReply{
                 protected_route::encode_reply(public_reply::failure(503, "unavailable"))});
+        if (checker && input)
+            checker->revoke(input->command.lookup.digest);
         return logout->execute(std::move(handle), view);
     }
     if (link_routes && link_routes->handles(view))
@@ -630,7 +709,8 @@ struct Serving::Impl {
     // thread. Declared before `host`: the transport's resolve borrows them until it is gone.
     std::unique_ptr<SqliteReader> reader;
     std::unique_ptr<SqliteReaderAccountSessionSource> sessions;
-    TimerDispatcher *timer = nullptr; // owned by `host`
+    std::unique_ptr<streamelements_check::Checker> checker; // the dispatcher borrows it
+    TimerDispatcher *timer = nullptr;                       // owned by `host`
 
     mutable std::mutex endpoints_mutex;
     std::optional<ah::ListenerEndpoints> endpoints;
@@ -658,6 +738,8 @@ struct Serving::Impl {
         if (drained)
             return done();
         drained = true;
+        if (checker)
+            checker->stop();
         drain(std::move(done));
     }
     // Q3: one grant work on the writer for a published owner-login token.
@@ -842,7 +924,9 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
             {std::string(twitch_start_target), false, twitch_setup::check<twitch_setup::Start>},
             {std::string(twitch_complete_target), false,
              twitch_setup::check<twitch_setup::Complete>},
-            {std::string(streamelements_setup::token_target), true, streamelements_setup::check}};
+            {std::string(streamelements_setup::token_target), true, streamelements_setup::check},
+            {std::string(streamelements_setup::check_target), true,
+             streamelements_setup::check_request}};
         const auto logout_index =
             static_cast<std::uint32_t>(composition.base.commands.size() + composition.posts.size());
         composition.posts.push_back(logout_route::route());
@@ -956,6 +1040,8 @@ void Serving::start(const Program::Bound &bound, std::function<void(Serve, std::
     timer->callback = d.twitch_callback ? d.twitch_callback
                                         : bound.configuration.twitch_installation_callback_url;
     timer->streamelements = d.streamelements;
+    i.checker = std::make_unique<streamelements_check::Checker>(d.check_io);
+    timer->checker = i.checker.get();
     timer->review = d.review;
     timer->writer = &bound.writer;
     timer->advertised = &i.advertised;
@@ -1057,6 +1143,8 @@ void Serving::stop(std::function<void()> drained) {
     auto &i = *impl_;
     i.links.reset();
     i.console.reset();
+    if (i.checker)
+        i.checker->stop();
     if (!i.host) {
         if (i.drain)
             return i.drain_once(std::move(drained));

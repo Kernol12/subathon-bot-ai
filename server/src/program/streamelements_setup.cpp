@@ -24,6 +24,13 @@ bool text(Body body, const MemberSlot &slot, std::span<unsigned char> out) noexc
            decode_string(body.subspan(slot.token_at, slot.token_size),
                          std::as_writable_bytes(out.first(slot.decoded_size)));
 }
+bool token(Body body, const MemberSlot &slot, Request &out) noexcept {
+    if (!text(body, slot, out.token))
+        return false;
+    out.token_size = slot.decoded_size;
+    return std::ranges::all_of(std::span(out.token).first(out.token_size),
+                               [](unsigned char c) { return c >= 0x21 && c <= 0x7e; });
+}
 } // namespace
 
 Request::~Request() { sodium_memzero(token.data(), token.size()); }
@@ -37,23 +44,44 @@ Checked decode(Body body, Request &out) noexcept {
         return cause;
     std::array<unsigned char, 19> digits;
     if (!root.object || root.members != 2 || !text(body, slots[0], digits) ||
-        !text(body, slots[1], out.token))
+        !token(body, slots[1], out))
         return BodyCause::invalid_primitive;
-    out.token_size = slots[1].decoded_size;
     const auto *first = reinterpret_cast<const char *>(digits.data());
     const auto *last = first + slots[0].decoded_size;
     std::int64_t revision{};
     const auto [end, error] = std::from_chars(first, last, revision);
     out.expected_revision = static_cast<std::uint64_t>(revision);
-    if (error != std::errc{} || end != last || *first == '0' || revision < 1 ||
-        !std::ranges::all_of(
-            std::span(out.token).first(out.token_size),
-            [](unsigned char c) { return c >= 0x21 && c <= 0x7e; }))
+    if (error != std::errc{} || end != last || *first == '0' || revision < 1)
         return BodyCause::invalid_primitive;
     return {};
 }
 Checked check(Body body) noexcept {
     Request request;
+    return decode(body, request);
+}
+
+Checked decode(Body body, CheckRequest &out) noexcept {
+    // In the order of Kind.
+    constexpr MemberRule rules[]{
+        {"token", 4096, 2048}, {"check_id", 4096, 4096}, {"cancel", 4096, 4096}};
+    MemberSlot slots[3];
+    RootShape root;
+    if (auto cause = scan_body(body, rules, slots, root))
+        return cause;
+    const auto *slot = std::ranges::find(slots, true, &MemberSlot::present);
+    if (!root.object || root.members != 1 || slot == std::end(slots))
+        return BodyCause::invalid_primitive;
+    out.kind = CheckRequest::Kind(slot - slots);
+    const bool valid = out.kind == CheckRequest::Kind::begin
+                           ? token(body, *slot, out.entry)
+                           : slot->decoded_size == out.id.size() && text(body, *slot, out.id) &&
+                                 std::ranges::all_of(out.id, [](unsigned char c) {
+                                     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+                                 });
+    return valid ? Checked{} : BodyCause::invalid_primitive;
+}
+Checked check_request(Body body) noexcept {
+    CheckRequest request;
     return decode(body, request);
 }
 

@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 // #1817 (http-api-streamelements-setup-v1 §6): asks StreamElements for the channel of a token,
-// without saving anything.
+// without saving anything. host.cpp has the route and the rule for a check after Start.
+#include "streamelements_setup.hpp"
+#include <QObject>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <subathon/server/twitch_authorization.hpp>
 #include <subathon/server/websocket_client.hpp>
 
 namespace subathon::server::program::streamelements_check {
+using streamelements_setup::CheckRequest;
+
 // Qt only. The check's own socket, clock and alarm; it never uses those of the live connection.
 struct IO {
     std::function<std::unique_ptr<websocket_client::Port>(
@@ -18,5 +23,49 @@ struct IO {
     // One wake at `now` >= the given time, replacing any prior one. Empty cancels.
     std::function<void(std::optional<std::int64_t>, std::function<void()>)> schedule;
     std::function<bool()> ready; // provider setup and its key
+};
+// The production clock and alarm with the given socket. Requires a QCoreApplication.
+IO make_io(decltype(IO::socket), decltype(IO::ready));
+
+inline constexpr std::int64_t phase_ms = 10000;  // each of connection, welcome and answer
+inline constexpr std::int64_t forget_ms = 60000; // from the beginning of a check
+
+// The 200 body of a state that names neither a check nor a channel.
+api_negotiation::Reply result(std::string_view state);
+
+// The one check of this server, for the session that began it. Qt only. Without ready ports, and
+// after stop(), it serves nothing.
+class Checker final : public QObject {
+  public:
+    explicit Checker(IO);
+    ~Checker() override;
+
+    bool ready() const;
+    bool busy(); // a check is pending
+    // Replaces a finished check; the caller has made sure that none is pending. With `channel`,
+    // which is the one in use after Start, only a token for the same channel is accepted.
+    api_negotiation::Reply begin(twitch::SessionBinding, std::unique_ptr<CheckRequest>,
+                                 std::string channel);
+    // Reads or cancels.
+    api_negotiation::Reply answer(const twitch::SessionBinding &, const CheckRequest &);
+    void revoke(const AccountSessionDigest &); // forgets the check of this session
+    void stop();
+
+  private:
+    struct Slot;
+    void receive(std::uint64_t connection, const websocket_client::Event &);
+    void enter(int phase); // with its own deadline
+    void subscribe();
+    void settle(std::string channel);
+    void end(std::string_view state, bool close = true); // wipes the token
+    void expire();                                       // what is due now
+    void forget();
+    void arm();
+    api_negotiation::Reply project() const;
+
+    IO io_;
+    std::unique_ptr<Slot> slot_;
+    std::uint64_t connections_{};
+    bool stopped_{};
 };
 } // namespace subathon::server::program::streamelements_check

@@ -248,6 +248,12 @@ int main(int argc, char **argv) {
                                 return program::twitch_setup::Refused::unavailable;
                             return consoles->setup().enter(std::move(session), std::move(request));
                         }};
+                // Also without a channel ID: the check asks StreamElements for it (#1817).
+                deployment->check_io = program::streamelements_check::make_io(
+                    websocket_client::make_qt_port, [&consoles] {
+                        return consoles &&
+                               consoles->status().state == program::IntakeState::admitted;
+                    });
                 if (bound.configuration.streamelements_channel_id)
                     deployment->streamelements = {
                         [&consoles] {
