@@ -1902,6 +1902,11 @@
       <extracomment>Below the points of an action of a rule: what was typed is no such number.</extracomment>
       <translation>Eine Zahl wie 1,5 eingeben.</translation>
     </message>
+    <message id="rules.bad_priority">
+      <source>The number is not valid or too large. Enter a whole number such as 10, 0 or -5, without a plus sign or leading zeros.</source>
+      <extracomment>What is wrong with the priority typed for a rule.</extracomment>
+      <translation>Die Zahl ist ungültig oder zu groß. Geben Sie eine ganze Zahl wie 10, 0 oder -5 ein, ohne Pluszeichen oder führende Nullen.</translation>
+    </message>
     <message id="rules.bad_time_amount">
       <source>Enter H:MM:SS or H:MM:SS.mmm.</source>
       <extracomment>Below the time of an action of a rule: what was typed is no such time.</extracomment>
@@ -2027,6 +2032,11 @@
       <extracomment>Button that opens the time and points of the selected rule, to be tried and then saved.</extracomment>
       <translation>Beträge bearbeiten</translation>
     </message>
+    <message id="rules.edit_selection">
+      <source>Priority, group, exclusions</source>
+      <extracomment>Button that opens the priority, the group and the exclusions of the selected rule, and the name of that change.</extracomment>
+      <translation>Priorität, Gruppe, Ausschlüsse</translation>
+    </message>
     <message id="rules.edit_text">
       <source>Name and description</source>
       <extracomment>Button that opens the name and the description of the selected rule.</extracomment>
@@ -2059,7 +2069,7 @@
     </message>
     <message id="rules.excluded_rank">
       <source>The excluded rule must rank lower.</source>
-      <extracomment>Why the server would not save a moved rule.</extracomment>
+      <extracomment>Why the server would not save a changed or moved rule.</extracomment>
       <translation>Die ausgeschlossene Regel muss nachrangig sein.</translation>
     </message>
     <message id="rules.excluded_removed">
@@ -2071,6 +2081,11 @@
       <source>Excludes</source>
       <extracomment>Heading above the rules that the selected rule excludes.</extracomment>
       <translation>Schließt aus</translation>
+    </message>
+    <message id="rules.exclusions_hint">
+      <source>A rule can only exclude rules that rank lower, and never itself.</source>
+      <extracomment>Above the rules that the changed rule can exclude.</extracomment>
+      <translation>Eine Regel kann nur nachrangige Regeln ausschließen und nie sich selbst.</translation>
     </message>
     <message id="rules.exclusive_group">
       <source>Group won by</source>
@@ -2236,6 +2251,11 @@
       <source>Points cannot be negative.</source>
       <extracomment>Below the points of an action of a rule.</extracomment>
       <translation>Punkte dürfen nicht negativ sein.</translation>
+    </message>
+    <message id="rules.new_group">
+      <source>New group</source>
+      <extracomment>Choice of a group of a rule: one that no rule is in yet.</extracomment>
+      <translation>Neue Gruppe</translation>
     </message>
     <message id="rules.new_hint">
       <source>Off. Matches every cheer. No actions yet.</source>

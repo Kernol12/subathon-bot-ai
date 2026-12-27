@@ -91,7 +91,11 @@ gives a first action its target. The owner can also insert a rule after the sele
 edit its name and description, remove it or move it by one place (#1838). A new rule or a copy starts
 switched off, and the result shows the rules in their new order under their new numbers. Texts stay
 as they are, except that a no-break space becomes a space and every line end a line feed in a text
-that is edited. The trial saves nothing, and there is one such change at a time. The
+that is edited. The owner can also change the priority of a rule, its group and the rules that it
+excludes, all three in one change (#1839). A wrong priority stays and is never sent. A new group gets
+its number once it is saved. The page does not judge an exclusion: the trial says why one is wrong,
+and names both rules, also if the change breaks one of another rule. The trial saves nothing, and
+there is one such change at a time. The
 change stays while another rule is read; other settings or a Start end the trial of it until the
 owner discards it. A seen Start holds for the whole session. A change that the server has just
 accepted in a trial can be saved (#1827). Each press sends one save, which is never repeated by

@@ -233,6 +233,25 @@ inline HttpReply equalRules() {
     return rulesOf("74", {alpha, beta});
 }
 
+// #1839: `rules` as other settings, each of these with another value of one member of a rule.
+struct Member {
+    int index;
+    const char *name;
+    QJsonValue value;
+};
+inline HttpReply rulesWithMembers(const HttpReply &rules, const QString &configuration,
+                                  const QList<Member> &members) {
+    auto list = listOf(rules);
+    for (const auto &[index, name, value] : members) {
+        auto rule = list[index].toObject();
+        if (!rule.contains(name))
+            qFatal("a rule has no such member: %s", name);
+        rule[name] = value;
+        list[index] = rule;
+    }
+    return rulesOf(configuration, list);
+}
+
 // #418: the settings of the rows about a trial. "K" is one group of four rules: Alpha also excludes
 // Beta, and Delta is off; its first change is the example's own. The others have only Alpha;
 // "milliseconds" and "micro_points" give it two changes of this unit.
@@ -334,6 +353,12 @@ inline HttpReply rulesReply(const QString &name) {
         return firstReply(name);
     if (name == u"T")
         return equalRules();
+    if (name == u"T saved") { // #1839: with revision 1, and Alpha excludes Beta
+        auto list = listOf(
+            rulesWithMembers(equalRules(), "b4", {{0, "excluded_rule_refs", QJsonArray{"62"}}}));
+        list[0] = stamped(list[0].toObject());
+        return rulesOf("b4", list);
+    }
     if (name == u"Cat") { // #1838: G as saved with another name and no description
         auto rule = listOf(rulesReply("G"))[0].toObject();
         rule["name"] = QString(QChar(0x732B));
@@ -539,7 +564,30 @@ inline HttpReply orderReply(const QString &name) {
                                 '[' + beta + ',' + decided("61", "exclusive_group", {}, "62") + ']',
                                 R"([["62","61"]])")));
 }
-// "G off" and "K on", which is K0 with Alpha on again; one of amountsReply or orderReply; a code
+// #1839: a trial of Alpha, which adds a minute, and Beta with its 17 ms: "both" take effect, or the
+// named one alone, and then how it blocks the other, as "61 excluded".
+inline QByteArray duel(const QByteArray &settings, const QByteArray &who,
+                       const QByteArray &ties = "[]") {
+    const auto alpha =
+        decided("61", "selected", effect("616464", "milliseconds", "60000", "60000"));
+    const auto beta = decided("62", "selected", effect("62", "milliseconds", "17", "17"));
+    const auto how = who.mid(3);
+    if (who == "both")
+        return tried(settings, "100", {}, "2 60017 3660017 0 false", '[' + alpha + ',' + beta + ']',
+                     ties);
+    if (who.startsWith("61 "))
+        return tried(settings, "100", {}, "1 60000 3660000 0 false",
+                     '[' + alpha + ',' + decided("62", how, {}, "61") + ']', ties);
+    return tried(settings, "100", {}, "1 17 3600017 0 false",
+                 '[' + decided("61", how, {}, "62") + ',' + beta + ']', ties);
+}
+// Why the server would not save an exclusion, with the place in the changed rules.
+inline HttpReply edgeRefused(const QByteArray &place, const QByteArray &detail) {
+    return reply(200, changed(refusedBody("invalid_value", "rules.definitions" + place), "null",
+                              '"' + detail + '"'));
+}
+// "G off" and "K on", which is K0 with Alpha on again; one of amountsReply or orderReply; "Duel b4
+// 61 excluded tie" for a duel; "rank 0 1" if the first rule may not exclude the second one; a code
 // with its place, or a status with its code.
 inline HttpReply draftReply(const QString &name) {
     if (name == u"G off")
@@ -551,6 +599,13 @@ inline HttpReply draftReply(const QString &name) {
         return amountsReply(name);
     if (name.startsWith(u"Texts ") || name.startsWith(u"Alone ") || name.startsWith(u"Beta "))
         return orderReply(name);
+    const auto parts = name.toLatin1().split(' ');
+    if (parts[0] == "Duel")
+        return reply(200, acceptedBody(duel(parts[1], parts[2] + ' ' + parts[3],
+                                            parts.size() > 4 ? R"([["61","62"]])" : "[]")));
+    if (parts[0] == "rank")
+        return edgeRefused('[' + parts[1] + "].excluded_rule_refs[0]",
+                           "rules.definitions[" + parts[2] + "] does not rank lower");
     const auto first = name.section(' ', 0, 0), second = name.section(' ', 1);
     if (const int status = first.toInt())
         return second.isEmpty() ? reply(status, {}) : timeRefused(status, second.toLatin1());

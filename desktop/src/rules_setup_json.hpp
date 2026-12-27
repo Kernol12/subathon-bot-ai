@@ -107,6 +107,9 @@ struct Amount {
 };
 Amount typedAmount(bool time, const QString &text);
 
+// Whether this is a priority as the server spells it.
+bool isPriority(const QString &text);
+
 // One change of the rules (§6.1). An index alone switches the rule there on or off.
 struct Edit {
     enum Kind { Switch, Replace, New, Move, Remove } kind = Switch;
@@ -121,7 +124,10 @@ struct Edit {
 // A rule for Edit::New, off and with the first free reference of "rule/1", "rule/2" and so on: a
 // copy of the one at `source`, or without one a rule that matches every cheer and does nothing.
 Rule addedRule(const Rules &rules, int source = -1);
-// The rules with this change. An excluded rule that is no longer there has the index -1.
+// The first free reference of a group of "group/1", "group/2" and so on.
+QString newGroup(const Rules &rules);
+// The rules with this change, and their groups and exclusions as the wire of each says. An excluded
+// rule that is no longer there has the index -1.
 Rules proposed(Rules rules, const Edit &edit);
 
 // The request that tries `rules` with this change, or the catalog ID that says why it cannot be
