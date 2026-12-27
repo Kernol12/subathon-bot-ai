@@ -274,6 +274,143 @@ template <class Body> void ready(Body body) {
     });
 }
 
+// #1872, the identified requests. Every record is laid out here by hand from backup_request.hpp and
+// compared with the whole file.
+const QByteArray no_space = "Could not save the backup. Check the free space.\n";
+const QByteArray no_file = "The configuration file is missing or not valid.\n";
+QString id(int number) { return QString("%1").arg(number, 32, 16, QChar('0')); }
+QByteArray hash_of(const QByteArrayList &values) {
+    QByteArray framed;
+    for (const auto &value : values) {
+        const auto size = qToBigEndian(quint32(value.size()));
+        framed += QByteArray(reinterpret_cast<const char *>(&size), 4) + value;
+    }
+    return sha256(framed).toHex();
+}
+QByteArray record_of(const QByteArrayList &lines) {
+    const auto text = lines.join('\n') + '\n';
+    return text + sha256(text).toHex() + '\n';
+}
+QByteArray first_line(const QByteArray &name, int code) {
+    return "Saved backups/" + name + (code == 2 ? ". This backup is incomplete.\n" : ".\n");
+}
+
+// The store and the name of its file are I and store (fixture.hpp).
+struct Requests : Site {
+    QString requests = backups + "/requests";
+    QStringList key; // The option for the credential key.
+    QMap<QString, QByteArray> earlier;
+
+    [[nodiscard]] QString record(int n) const { return requests + '/' + id(n); }
+    // Every entry but the side files of SQLite, with its mode and number, the number of its names
+    // and its bytes or the target of the link. It follows no link.
+    [[nodiscard]] QMap<QString, QByteArray> entries() const {
+        QMap<QString, QByteArray> all;
+        QDirIterator found(r.dir.path(),
+                           QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden | QDir::System,
+                           QDirIterator::Subdirectories);
+        while (found.hasNext()) {
+            const auto path = found.next();
+            if (path.endsWith("-wal") || path.endsWith("-shm"))
+                continue;
+            const auto info = info_of(path);
+            auto &entry = all[path];
+            entry = QByteArray::number(info.st_mode, 8) + ' ' + QByteArray::number(info.st_ino);
+            if (S_ISLNK(info.st_mode))
+                entry += ' ' + QFile::encodeName(QFile::symLinkTarget(path));
+            else if (S_ISREG(info.st_mode))
+                entry += ' ' + QByteArray::number(info.st_nlink) + ' ' + content(path);
+        }
+        return all;
+    }
+    Run ask(const QString &kind, int n, const QStringList &more = {},
+            const std::function<void()> &child = {}) {
+        earlier = entries();
+        return make(key + QStringList{"--kind", kind, "--request", id(n)} + more, child);
+    }
+    // The answer without any new, changed or missing entry.
+    void answered(const Run &run, int code, const QByteArray &line) const {
+        ended(run, code, code == 1 ? QByteArray() : line, code == 1 ? line : QByteArray());
+        require(entries() == earlier, "An answer changes nothing");
+    }
+    [[nodiscard]] QByteArrayList head(int n, int number, const QByteArray &kind,
+                                      const QByteArray &keep, const QByteArray &stamp,
+                                      const QByteArray &result) const {
+        const auto hash = hash_of(
+            {kind, keep, "store", QFile::encodeName(r.file), QFile::encodeName(key.value(1))});
+        return {"1", id(n).toLatin1(), QByteArray::number(number), kind, hash, stamp, result};
+    }
+    // One new backup with its record. Everything else stays, but for the archive `gone`.
+    QString made(const Run &run, int n, int number, const QByteArray &kind,
+                 const QByteArray &keep = {}, int code = 0, const QString &gone = {}) {
+        if (run.code != code)
+            ended(run, code, "a new backup", {});
+        const auto text = content(record(n));
+        const auto stamp = text.split('\n').value(5);
+        require(stamp >= begun && stamp <= utc(), "The record holds the UTC of the backup");
+        const auto name =
+            "backup-" + stamp + '-' + id(n).toLatin1() + (code == 2 ? "-incomplete.sbke" : ".sbke");
+        const auto path = backups + '/' + name;
+        ended(run, code, first_line(name, code) + (code == 2 ? no_file : QByteArray()), {});
+        const auto archive = content(path);
+        auto lines = head(n, number, kind, keep, stamp, code == 2 ? "incomplete" : "complete") +
+                     QByteArrayList{name, QByteArray::number(archive.size()),
+                                    sha256(archive).toHex(), hash_of({"I", "store"})};
+        if (kind == "pre-upgrade" && code == 0) {
+            const auto wal = r.db + "-wal";
+            const auto frames = QFileInfo::exists(wal) ? content(wal) : QByteArray();
+            lines << sha256(content(r.db)).toHex()
+                  << (frames.isEmpty() ? "-" : sha256(frames).toHex());
+        }
+        require(text == record_of(lines), "The exact record");
+        require(info_of(path).st_mode == (S_IFREG | 0600) && info_of(path).st_nlink == 1 &&
+                    info_of(record(n)).st_mode == (S_IFREG | 0600) &&
+                    info_of(requests).st_mode == (S_IFDIR | 0700) && stage_empty(),
+                "Private files and folders");
+        auto after = entries(), expected = earlier;
+        require(gone.isEmpty() || expected.remove(gone) == 1, "The surplus copy was there");
+        for (const auto &first : {backups, backups + "/stage", requests, history})
+            if (!expected.contains(first))
+                after.remove(first);
+        after.remove(path);
+        after.remove(record(n));
+        require(after == expected, "Every other entry is as it was");
+        return path;
+    }
+    // A finished copy with its record, both by hand. Returns the path of the archive.
+    QString place(int n, int number, const QByteArray &keep, const QByteArray &stamp,
+                  const QByteArray &result = "complete", const QByteArray &installation = "I") {
+        for (const auto &path : {backups, requests})
+            if (!QFileInfo::exists(path))
+                folder(path);
+        const auto name = "backup-" + stamp + '-' + id(n).toLatin1() + ".sbke";
+        const auto bytes = "finished " + QByteArray::number(n);
+        auto lines = head(n, number, "automatic", keep, stamp, result);
+        if (result == "complete")
+            lines += {name, QByteArray::number(bytes.size()), sha256(bytes).toHex(),
+                      hash_of({installation, "store"})};
+        keys::KeyFixture::write(QFile::encodeName(record(n)), record_of(lines));
+        keys::KeyFixture::write(QFile::encodeName(backups + '/' + name), bytes);
+        return backups + '/' + name;
+    }
+};
+// Changes one byte in place.
+void flip(const QString &path, qint64 at) {
+    QFile file(path);
+    char byte = 0;
+    require(file.open(QIODevice::ReadWrite) && file.seek(at) && file.getChar(&byte) &&
+                file.seek(at) && file.putChar(char(byte ^ 1)) && file.flush(),
+            "One byte of a file changes");
+}
+template <class Body> void requested(Body body) {
+    row([&] {
+        Requests s;
+        s.fresh();
+        s.set_key();
+        body(s);
+    });
+}
+
 class BackupMakeTests final : public QObject {
     Q_OBJECT
     std::unique_ptr<QTemporaryDir> outer_;
@@ -560,6 +697,214 @@ class BackupMakeTests final : public QObject {
             s.refused(s.make(), damaged);
             Rig::write(s.history, "20260231" + sound.sliced(8)); // A date that does not exist.
             s.refused(s.make(), damaged);
+        });
+    }
+    // #1872: the examples table of the identified requests.
+    void R01_manual_with_an_identity() {
+        requested([](Requests &s) {
+            (void)s.provisioned(s.credential_key);
+            s.key = QStringList{"--credential-key", s.credential_key};
+            const auto path = s.made(s.ask("manual", 1), 1, 1, "manual");
+            const auto recovery = s.r.dir.filePath("backup-recovery.key");
+            keys::KeyFixture::write(QFile::encodeName(recovery),
+                                    "SBKR\1" + s.pair.open + s.pair.secret);
+            ended(run({"check-backup", path, "--recovery-key", recovery}), 0,
+                  "Your recovery key opens this backup file. The database inside was not "
+                  "checked.\n",
+                  {});
+        });
+    }
+    void R02_same_request_and_other_content() {
+        requested([](Requests &s) {
+            const auto other = s.r.dir.filePath("other.key");
+            (void)s.provisioned(s.credential_key);
+            (void)s.provisioned(other, 'B');
+            s.key = QStringList{"--credential-key", s.credential_key};
+            const auto first = s.ask("manual", 1);
+            (void)s.made(first, 1, 1, "manual");
+            s.answered(s.ask("manual", 1), 0, first.out);
+            const QByteArray conflict = "This ID belongs to another request. Nothing was changed. "
+                                        "Use a new ID.\n";
+            s.answered(s.ask("pre-upgrade", 1), 1, conflict);
+            s.key = QStringList{"--credential-key", other};
+            s.answered(s.ask("manual", 1), 1, conflict);
+        });
+    }
+    void R03_archive_deleted_or_changed() {
+        for (const bool deleted : {true, false})
+            requested([deleted](Requests &s) {
+                const auto path = s.made(s.ask("manual", 1), 1, 1, "manual");
+                if (deleted)
+                    require(QFile::remove(path), "The archive is deleted");
+                else
+                    flip(path, QFileInfo(path).size() / 2);
+                s.answered(s.ask("manual", 1), 1,
+                           "The backup of this request is missing or was changed. Nothing was "
+                           "changed now.\n");
+            });
+    }
+    void R04_stopped_before_the_result() {
+        requested([](Requests &s) {
+            (void)s.place(1, 1, "14", "20260101T000000Z", "pending");
+            keys::KeyFixture::write(
+                QFile::encodeName(s.backups + "/.backup-" + QString(32, 'a') + ".part"),
+                "unfinished");
+            s.answered(s.ask("automatic", 1), 1, "Backup result uncertain.\n");
+        });
+    }
+    // The image is larger than the limit, so the capture itself cannot end. The history is written
+    // only after it.
+    void R05_disk_full_during_the_capture() {
+        requested([](Requests &s) {
+            const auto measured = s.r.dir.filePath("measured");
+            (void)sql::Observer(s.r.db).rows("VACUUM INTO '" + measured + "'");
+            const rlim_t half = QFileInfo(measured).size() / 2;
+            require(half > 65536, "The records and side files fit in the limit");
+            const auto limited = s.ask("manual", 1, {}, [half] {
+                const rlimit wanted{half, half};
+                rlimit now{};
+                if (setrlimit(RLIMIT_FSIZE, &wanted) != 0 || getrlimit(RLIMIT_FSIZE, &now) != 0 ||
+                    now.rlim_cur != half || std::signal(SIGXFSZ, SIG_DFL) == SIG_ERR)
+                    _exit(126);
+            });
+            ended(limited, 1, {}, no_space);
+            const auto text = content(s.record(1));
+            const auto stamp = text.split('\n').value(5);
+            QVERIFY(stamp >= s.begun && stamp <= utc());
+            QVERIFY(text == record_of(s.head(1, 1, "manual", {}, stamp, "failed") +
+                                      QByteArrayList{no_space.chopped(1)}));
+            QVERIFY(s.stage_empty() && !QFileInfo::exists(s.history));
+            QCOMPARE(QDir(s.backups).entryList(QDir::Files | QDir::Hidden | QDir::System),
+                     QStringList());
+            s.answered(s.ask("manual", 1), 1, no_space);
+        });
+    }
+    void R06_incomplete_removes_nothing() {
+        requested([](Requests &s) {
+            for (const int n : {1, 2})
+                (void)s.made(s.ask("automatic", n), n, n, "automatic", "14");
+            require(QFile::remove(s.r.file), "The configuration file is gone");
+            const auto path =
+                s.made(s.ask("automatic", 3, {"--keep", "1"}), 3, 3, "automatic", "1", 2);
+            s.answered(s.ask("automatic", 3, {"--keep", "1"}), 2,
+                       first_line(QFileInfo(path).fileName().toLatin1(), 2));
+        });
+    }
+    void R07_fifteen_automatic_copies() {
+        requested([](Requests &s) {
+            (void)s.made(s.ask("manual", 101), 101, 1, "manual");
+            (void)saved(s, s.make(), 0);
+            (void)s.made(s.ask("pre-upgrade", 102), 102, 2, "pre-upgrade");
+            const auto away = s.r.file + ".away";
+            require(QFile::rename(s.r.file, away), "The configuration file is away");
+            (void)s.made(s.ask("automatic", 103), 103, 3, "automatic", "14", 2);
+            require(QFile::rename(away, s.r.file), "The configuration file is back");
+            (void)s.place(104, 4, "14", "20260101T000000Z", "pending");
+            keys::KeyFixture::write(
+                QFile::encodeName(s.backups + "/backup-20260101T000000Z-" + id(105) + ".sbke"),
+                "foreign");
+            QString first;
+            for (int n = 1; n <= 15; ++n) {
+                const auto path = s.made(s.ask("automatic", n), n, 4 + n, "automatic", "14", 0,
+                                         n == 15 ? first : QString());
+                if (n == 1)
+                    first = path;
+            }
+            QVERIFY(!QFileInfo::exists(first) && QFileInfo::exists(s.record(1)));
+        });
+    }
+    void R08_unproven_copies_neither_count_nor_go() {
+        for (const int change : {0, 1, 2})
+            requested([change](Requests &s) {
+                QStringList paths;
+                for (const int n : {1, 2, 3})
+                    paths << s.made(s.ask("automatic", n), n, n, "automatic", "14");
+                const auto other = s.r.dir.filePath("other");
+                if (change == 0)
+                    flip(paths[0], QFileInfo(paths[0]).size() / 2);
+                else if (change == 1)
+                    require(QFile::rename(paths[0], other) && QFile::link(other, paths[0]),
+                            "A link in place of the archive");
+                else
+                    require(::link(QFile::encodeName(paths[0]).constData(),
+                                   QFile::encodeName(other).constData()) == 0,
+                            "A second name of the archive");
+                (void)s.made(s.ask("automatic", 4, {"--keep", "2"}), 4, 4, "automatic", "2", 0,
+                             paths[1]);
+            });
+    }
+    void R09_number_and_store_decide() {
+        requested([](Requests &s) {
+            const auto older = s.place(1, 1, "2", "20260103T000000Z");
+            (void)s.place(2, 2, "2", "20260102T000000Z");
+            (void)s.place(3, 3, "2", "20260101T000000Z", "complete", "J");
+            (void)s.made(s.ask("automatic", 4, {"--keep", "2"}), 4, 4, "automatic", "2", 0, older);
+        });
+    }
+    void R10_damaged_record() {
+        requested([](Requests &s) {
+            (void)s.made(s.ask("automatic", 1), 1, 1, "automatic", "14");
+            flip(s.record(1), QFileInfo(s.record(1)).size() - 2);
+            s.answered(s.ask("automatic", 1), 1,
+                       "The record of this request is damaged or not safe. Nothing was changed. "
+                       "Use a new ID.\n");
+            (void)s.made(s.ask("automatic", 2, {"--keep", "1"}), 2, 1, "automatic", "1");
+        });
+    }
+    void R11_stopped_store_before_an_upgrade() {
+        requested([](Requests &s) {
+            const auto key = s.provisioned(s.credential_key);
+            s.key = QStringList{"--credential-key", s.credential_key};
+            require(s.r.launch().status == Status::ready, "The server runs");
+            ended(s.ask("pre-upgrade", 1), 1, {}, "Stop the server first.\n");
+            QVERIFY(!QFileInfo::exists(s.record(1)));
+            s.r.stop();
+            (void)s.made(s.ask("pre-upgrade", 1), 1, 1, "pre-upgrade");
+            // A plain writer takes no lock. It keeps its committed frames in the WAL.
+            SqliteWriter live;
+            require(live.open(s.r.db) == StorageError::none, "A store that is held open");
+            sql::run(live, [&](SqliteWorkContext context) -> QVariant {
+                auto session = context.begin();
+                put(session, key, "a");
+                session.commit();
+                return 1;
+            });
+            (void)s.made(s.ask("pre-upgrade", 2), 2, 2, "pre-upgrade");
+            QVERIFY(QFileInfo(s.r.db + "-wal").size() > 32); // The record has its hash.
+        });
+    }
+    void R12_start_while_the_store_is_locked() {
+        requested([](Requests &s) {
+            const int lock = ::open(QFile::encodeName(s.r.db + ".lock").constData(),
+                                    O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+            require(lock >= 0 && ::flock(lock, LOCK_EX | LOCK_NB) == 0, "The store is locked");
+            const auto refused = s.r.launch().status;
+            s.r.stop();
+            ::close(lock);
+            QCOMPARE(refused, Status::store_refused);
+            QCOMPARE(s.r.launch().status, Status::ready);
+            s.r.stop();
+            QCOMPARE(info_of(s.r.db + ".lock").st_mode, mode_t(S_IFREG | 0600));
+        });
+    }
+    void R13_malformed_requests() {
+        requested([](Requests &s) {
+            const auto good = id(1);
+            const QStringList malformed[]{
+                {"--kind", "manual", "--request", good.chopped(1)},
+                {"--kind", "manual", "--request", good.chopped(1) + 'A'},
+                {"--kind", "automatic", "--request", good, "--keep", "0"},
+                {"--kind", "automatic", "--request", good, "--keep", "366"},
+                {"--kind", "manual", "--request", good, "--keep", "14"},
+                {"--kind", "manual"}};
+            for (const auto &more : malformed) {
+                s.refused(s.make(more),
+                          "Run subathon-server make-backup --configuration FILE --database DB "
+                          "[--credential-key FILE] --kind manual|automatic|pre-upgrade --request "
+                          "ID [--keep K]. ID is 32 lowercase hex digits. K is 1 to 365 and only "
+                          "for automatic.\n");
+                QVERIFY(!QFileInfo::exists(s.backups));
+            }
         });
     }
 };
