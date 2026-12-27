@@ -89,6 +89,8 @@ void BackupSchedule::settle(const char *problem) {
     };
     if (out.size() + err.size() > output_limit || !matches(lines, out) || !matches(lines, err))
         qWarning("Backup output refused.");
+    else if (!problem && out.count('\n') + err.count('\n') == out.size() + err.size())
+        qWarning("Backup ended without a message (exit code %d).", process_.exitCode());
     else if (first_ || problem || process_.exitCode() != 0 || !err.isEmpty() ||
              !matches(not_due, out))
         for (const auto &line : (out + err).split('\n'))
