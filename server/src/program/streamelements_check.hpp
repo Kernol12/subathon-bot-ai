@@ -52,7 +52,7 @@ class Checker final : public QObject {
     // Reads or cancels.
     api_negotiation::Reply answer(const twitch::SessionBinding &, const CheckRequest &);
     void revoke(const AccountSessionDigest &); // forgets the check of this session
-    void forget();                             // ends the check too, when it is pending
+    void forget() noexcept;                    // ends the check too, when it is pending
     void stop();
 
   private:

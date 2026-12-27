@@ -102,6 +102,11 @@ api_negotiation::Reply Checker::begin(twitch::SessionBinding session,
                                         std::move(channel), std::move(request), connection});
     auto undo = qScopeGuard([this] { forget(); }); // without memory
     slot_->port = io_.socket([self = QPointer(this), connection](ws::Event event) {
+        // This function owns the frame, which can repeat the token.
+        const auto wipe = qScopeGuard([&event] {
+            if (auto *text = std::get_if<ws::Text>(&event))
+                sodium_memzero(text->frame.data(), text->frame.size());
+        });
         if (self)
             self->receive(connection, event);
     });
@@ -214,14 +219,20 @@ void Checker::expire() {
         forget();
 }
 
-void Checker::forget() {
+// Without end(), which arms the alarm once more: this also runs when memory is short.
+void Checker::forget() noexcept {
     if (!slot_)
         return;
-    // Without end(), which arms the alarm once more: this also runs when memory is short.
-    if (slot_->phase != Phase::ended && slot_->port)
-        slot_->port->execute(ws::Close{slot_->connection});
+    try {
+        if (slot_->phase != Phase::ended && slot_->port)
+            slot_->port->execute(ws::Close{slot_->connection});
+    } catch (...) { // the port ends the connection when it goes with the slot
+    }
     slot_.reset(); // wipes the token
-    arm();
+    try {
+        arm();
+    } catch (...) { // a wake without a slot does nothing
+    }
 }
 
 void Checker::arm() {
