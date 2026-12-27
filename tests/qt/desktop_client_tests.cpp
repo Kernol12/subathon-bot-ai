@@ -3018,7 +3018,7 @@ class DesktopClientTests : public QObject {
                 << QString("100 1 0:00:00 1:00:00 0 No | 1. Alpha: Selected, ") +
                        (time ? hours : points)
                 << QString("100 1 0:00:00 1:00:00 0 Nein | 1. Alpha: Ausgewählt, ") +
-                       (time ? hours : points)
+                       QString(time ? hours : points)
                            .replace('.', ',')
                            .replace("Time", "Zeit")
                            .replace("No", "Nein")
