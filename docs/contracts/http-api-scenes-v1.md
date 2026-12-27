@@ -4,7 +4,7 @@
 publications of [#983](https://github.com/Kernol12/subathon-bot-ai/issues/983) and
 [#1185](https://github.com/Kernol12/subathon-bot-ai/issues/1185) with the PNG checks of
 [#441](https://github.com/Kernol12/subathon-bot-ai/issues/441). Specification v0.45 §11, decisions
-1395.8, 1395.10 and 1395.11. Identity `subathon.http-api.scenes.v1` in the
+1395.8, 1395.10, 1395.11 and 1395.13. Identity `subathon.http-api.scenes.v1` in the
 [api.v1 package](../../schemas/http/api-v1/manifest.json). The matching
 [overlay reads](http-api-overlay-scenes-v1.md) define the published scene.
 
@@ -154,7 +154,8 @@ the named target are checked again at commit, and a conflict needs an explicit n
 and restore applies §4 of the [overlay reads](http-api-overlay-scenes-v1.md): complete typed
 dependencies, actual features and support on every intended output, and for each file the actual bytes,
 profile, present usage evidence, conditions and notices, with expiry and revocation. A file without a
-statement gives 409. Private evidence stays out of delivery.
+statement, or with one that is known to be expired or revoked, gives 409. If it is not known whether
+the statement still holds, the answer is 503. Private evidence stays out of delivery.
 
 The frozen text has at most 8,388,608 bytes without the bytes of the files and at most 32,768 file
 entries. The writer checks changeable facts and pinned dependencies again. Bytes, length, SHA-256,
@@ -191,9 +192,9 @@ correlation, listener limits (#1339, #1455) and failure priority stay. There are
 | Invalid shape, selector, Base64, length of a new part, digest, malformed item, or an `X-Subathon-Before` that this scene does not have | 400 `invalid_primitive` |
 | Missing or invalid session | 401 `not_authorized` |
 | Guard refusal, or not the owner | 403 `not_authorized` |
-| Changed intent under a retained id, changed repeat bytes, a gap, the last `begin` after its upload is retired, a gone (except for cancel) or incomplete upload, a missing target, a reused identity, a stale selection, or a publish or restore without a needed statement | 409 `conflict` |
+| Changed intent under a retained id, changed repeat bytes, a gap, the last `begin` after its upload is retired, a gone (except for cancel) or incomplete upload, a missing target, a reused identity, a stale selection, or a publish or restore without a needed statement or with one that is known to be expired or revoked | 409 `conflict` |
 | A required capability or output profile that is known to be unsupported | 422 `unsupported_capability` |
-| Unknown facts or inspection, damaged store, changed policy, too little disk space, full queue, a fifth part at the same time, or an unavailable result | 503 `unavailable` |
+| Unknown facts or inspection, a statement that may no longer hold, damaged store, changed policy, too little disk space, full queue, a fifth part at the same time, or an unavailable result | 503 `unavailable` |
 | The outcome of the commit is unknown | 503 `outcome_unknown` |
 
 A 413 has no detail. The client shows both size limits, 8,388,608 bytes for the scene text as sent and

@@ -3,7 +3,7 @@
 [#1849](https://github.com/Kernol12/subathon-bot-ai/issues/1849), the scene reads of
 [#1521](https://github.com/Kernol12/subathon-bot-ai/issues/1521) and the scene grants of
 [#1517](https://github.com/Kernol12/subathon-bot-ai/issues/1517). Specification v0.45 §§2, 8, 11
-and 13, VIEW-04, decisions 1395.7, 1395.8, 1395.11 and 1395.12. Identity
+and 13, VIEW-04, decisions 1395.7, 1395.8 and 1395.11 to 1395.13. Identity
 `subathon.http-api.overlay-scenes.v1` in the
 [api.v1 package](../../schemas/http/api-v1/manifest.json). [Scenes](http-api-scenes-v1.md) defines
 how a scene is saved and published.
@@ -215,23 +215,30 @@ never follows external references and never shows a partial scene.
   swapped on one frame with the latest good matching state, and old resources are released.
 - **30 seconds.** If the timer or progress that the old scene needs is now null, or 30 seconds pass
   from the first change without a complete replacement, the page hides and is silent until the new
-  scene is ready. A newer change cannot extend the deadline of the old picture. A normal gap ends the
-  presentation without hiding the rest of the scene.
+  scene is ready. It goes on loading. A newer change cannot extend the deadline of the old picture. A
+  normal gap removes the presentation without hiding the rest of the scene.
 - **A 503 to a part ends only that request.** The visible scene stays. The next good state decides.
   With the same revision the page asks for the same part again. With another one it discards the load
   and starts the new one. The 30 seconds from the first change stay the limit.
+- **Lost part.** The page ends a part request that has no complete answer after 5,000 ms. An answer
+  that breaks off before its Content-Length counts as lost, not as a wrong reply. After a lost part
+  the page goes on as after a 503 to a part, and it ignores a late answer.
 - **Refusal.** A 403 to a part, every refusal of the state read, any other wrong reply, unsupported
   data and a failed check or decode hide and silence at once. Failed work is discarded. The page
   rejoins from a fresh state, without a backlog.
 - **No connection.** After a transport loss the last good picture stays for at most 3 seconds from
-  the last good state. Parts cannot renew it.
+  the last good state. Parts cannot renew it. After that the page shows nothing new, also no completed
+  scene, before a fresh good state.
 - **Timer.** The page uses the monotonic anchor of the timer page at the first receipt of each
   distinct timer observation. It counts down only the running slot, while active and not paused, and
   stops at zero. Transitions belong to the server.
 - **Presentation.** From receipt the age advances by local monotonic elapsed time. For the same id
   the page uses the greater of projected and reported age and never moves back. At the duration, on
   null or on a different id it removes the overrides and stops the sound at once, at the duration
-  also between polls. An ended id never comes back.
+  also between polls. On null it keeps the id, whose age goes on, because the scene may just not use
+  it. If a later scene shows the same id again, it continues at the greater of both ages. An occurrence
+  has ended for the page only when its duration has passed there or when a different id was reported.
+  An ended id never comes back.
 - **Join.** A page that joins or reconnects continues at the current age. It seeks the matching
   authored motion there and never replays a missed start. Loading or publishing alone starts nothing.
   A milestone [sound](scene-media-playback-v1.md) needs a saved draft that assigns it before
@@ -268,3 +275,5 @@ bytes. The scene uses no projection, so the last three members are null.
 | OS05 | Replacement. File length 80,000, part 1 admitted under generation 7. The replacement commits before handoff | The generation becomes 7 + 1 = 8. The last check returns 403 and withholds all 80,000 − 65,536 = 14,464 requested bytes. Hide and silence at once |
 | OS06 | A visible, B of OS03 loading since 0 ms with parts 0 and 1 received. C, 65,536 bytes, is published before the request for part 2 at 900 ms | Part 2 gets 503 and A stays. The state at 1,000 ms shows C. The page discards the 131,072 bytes of B, loads the one part of C and replaces A directly, at the latest at 0 + 30,000 ms |
 | OS07 | Scene `99…99` (16 bytes) was never saved. GET with it, then issue and revoke, each with `expected_revision` "0" | GET 200 with the one entry `none`, "0", null. Issue 409 `{"code":"conflict","correlation_id":null}`. Revoke 200 with `generation` "0" and `unchanged`. No link or audit row is written, so a second GET gives the same body |
+| OS08 | Lost part. A visible. The state shows B of OS03 first at 0 ms, then unchanged every 1,000 ms. Part 0 arrives. The request for part 1 at 400 ms gets no answer | End it at 400 + 5,000 = 5,400 ms. A stays. After the state at 6,000 ms ask for part 1 again and ignore a late first answer. If B is not complete at 0 + 30,000 ms, hide A and go on loading. Show B when it is complete |
+| OS09 | A, B and C are shown one after another. P lasts 10,000 ms. The state at 1,000 ms reports P for A at age 1,000. At 2,000 ms B, which uses no presentation, reports null. At 3,000 ms C reports P at 2,990 and is complete at 3,200 ms | At 2,000 ms remove the overrides and stop the sound. At 3,000 ms P has max(1,000 + 2,000, 2,990) = 3,000. C shows it at 3,000 + 200 = 3,200. If C is complete only after 1,000 + (10,000 − 1,000) = 10,000 ms, P has ended and does not come back |

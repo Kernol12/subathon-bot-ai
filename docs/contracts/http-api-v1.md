@@ -327,7 +327,8 @@ and imports §§1–6 unchanged.
 | User interface preferences | §12 | [#986](https://github.com/Kernol12/subathon-bot-ai/issues/986) | None merged | after-mvp |
 
 The scene families (#982, #983, #1185) use these CONTRACT-008 schema resources by
-their `$id`. The package has no `$ref` to them and names them in its descriptions:
+their `$id`. The package has no `$ref` to them. Its descriptions name `document`, `revision`,
+`assets` and `bindings`. These use the common primitives, and `package` is kept for later work:
 
 - `https://schemas.subathon.invalid/scene/v1/document.schema.json`
 - `https://schemas.subathon.invalid/scene/v1/revision.schema.json`

@@ -227,7 +227,7 @@ _SCENE_VALID = (
     ("ScenePublications", {"live": _LIVE, "entries": [{**_LIVE, "publication_ref": f"{i:02x}"} for i in range(16)], "next": "0f"}),
     ("SceneBegin", {"scene_bytes": "8388608", "file_count": "256", "file_bytes": "260046848"}),
     ("SceneBegun", {"item": "255", "part": "4095"}), ("SceneBegun", {"item": None, "part": None}),
-    ("ScenePart", {"data": "A" * 87384}), ("ScenePart", {"data": "A" * 87382 + "8="}), ("SceneNext", {"item": "0", "part": "0"}),
+    ("ScenePart", {"data": "A" * 87382 + "=="}), ("ScenePart", {"data": "A" * 87380}), ("SceneNext", {"item": "0", "part": "0"}),
     ("SceneSave", {"expected_revision": _LONG, "base": _LONG, "confirm_usage": False}))
 _SCENE_INVALID = (
     *(("SceneState", change) for change in (
@@ -250,7 +250,8 @@ _SCENE_INVALID = (
     ("SceneBegun", {"upload": _HANDLE + "a0"}), ("SceneCancel", {"upload": "A0" * 16}),
     *(("ScenePart", {"data": data}) for data in ("", "AA", "AA=", "AB==", "AAB=", "AA==AAAA", "AAA\n", "AA-_", "A" * 87388, 1)),
     ("SceneSave", {"confirm_usage": None}), ("SceneSave", {"expected_revision": ""}), ("SceneDraft", {"usage_confirmed": "true"}),
-    ("ScenePublish", {"expected_revision": "0"}), ("SceneLive", {"publication_ref": None}), ("SceneRestore", {"draft_ref": "d1"}))
+    ("ScenePublish", {"expected_revision": "0"}), ("SceneLive", {"publication_ref": None}), ("SceneRestore", {"draft_ref": "d1"}),
+    ("ScenePart", {"data": "A" * 87384}), ("ScenePart", {"data": "A" * 87382 + "8="}))
 
 API_V1_CASES = (
     *((f"scene.{target}", target, value, True) for target, value in _SCENES.items()),
