@@ -7,7 +7,7 @@
 // whose write is refused or whose outcome is unknown (#1694, http-api-v1 §5). H63 to H75 are the
 // audit rows of the StreamElements token (#1688). H76 to H90 are the callback address that the
 // server makes itself, and the services that then take part in the event (#1844). H91 to H106 are
-// the check of a StreamElements token without saving it (#1817). H107 to H118 save the token
+// the check of a StreamElements token without saving it (#1817). H107 to H119 save the token
 // together with the channel that the owner confirmed.
 #include "provider_status_tests.cpp"
 
@@ -2985,9 +2985,11 @@ class TwitchSetup final : public QObject {
         const auto nonce = checking.subscribed(sample_token);
         QVERIFY(!nonce.empty());
         checking.text(SetupRig::answer(nonce, SetupRig::named("Ab_9-")));
-        const auto revision = QJsonDocument::fromJson(r.polled().toUtf8())["revision"].toString();
+        const auto got = r.polled();
+        const auto revision = QJsonDocument::fromJson(got.toUtf8())["revision"].toString();
         QVERIFY(revision.toULongLong() >= 1 && revision.toULongLong() <= (1ULL << 62));
-        QCOMPARE(r.polled(), SetupRig::accepts("Ab_9-", revision, "null"));
+        QCOMPARE(got, SetupRig::accepts("Ab_9-", revision, "null"));
+        QCOMPARE(r.polled(), got);
         QCOMPARE(r.seState(),
                  (QJsonObject{{"configured", false}, {"revision", "1"}, {"token", "unknown"}}));
         QVERIFY(r.seEnter("1", sample_token) == unavailable);
@@ -3703,6 +3705,44 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.pair() == pair && r.opens(r.seB));
         QCOMPARE(r.seState(), SetupRig::seExpected(SetupRig::next(legacy), "stored"));
         QCOMPARE(r.sections(), "room-1");
+        QCOMPARE(r.in_force(), "room-1");
+    }
+    // The session ends between the access step and the storing unit, and is valid again later.
+    void H119() {
+        SaveRig r;
+        const auto pair = r.pair();
+        QCOMPARE(r.match(r.seA, r.seRevision()), "pending");
+        const auto sessions = r.image("subathon_account_sessions");
+        const auto host = [&] { return r.serving->host()->inspect(); };
+        QTRY_COMPARE(host().associations, 0);
+        // The writer keeps this change to itself until the unit of the poll waits behind it.
+        const auto leave = std::make_shared<QSemaphore>();
+        const auto open = qScopeGuard([leave] { leave->release(); });
+        QCOMPARE(r.program->enqueue(
+                     [leave](SqliteWorkContext context) -> QVariant {
+                         auto s = context.begin();
+                         (void)s.execute({"UPDATE main.subathon_account_sessions SET state=1", {}});
+                         leave->acquire();
+                         s.commit();
+                         return 1;
+                     },
+                     [](SqliteWorkResult) {}),
+                 StorageError::none);
+        Socket a(r.port());
+        a.write(
+            SetupRig::post_json(check_path, body_of({{"check_id", r.check.c_str()}}), r.auth()));
+        QTRY_COMPARE(host().accepted_units, 1);
+        leave->release();
+        a.pump(unauthorized.size());
+        QCOMPARE(bytes_of(a.got.bytes), bytes_of(unauthorized));
+        QVERIFY(r.image("subathon_account_sessions") != sessions);
+        r.sql_unit("UPDATE main.subathon_account_sessions SET state=0");
+        QVERIFY(r.image("subathon_account_sessions") == sessions);
+
+        QCOMPARE(r.polled(), QString("HTTP/1.1 409 Conflict")); // that read used the token up
+        QCOMPARE(checking.alive, 0);
+        QVERIFY(r.pair() == pair && r.stored().isEmpty() && seRows(r).isEmpty());
+        QCOMPARE(r.sections(), "");
         QCOMPARE(r.in_force(), "room-1");
     }
 
