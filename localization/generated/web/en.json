@@ -49,7 +49,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The server file changed after the first Start, so the application is unavailable. The StreamElements Account ID and the Twitch callback URL must both be entered in the server file before the first Start."
+        "text": "The server file changed after the first Start, so the application is unavailable. The server does not say which entry changed. Restore the server file as it was at the first Start."
       }
     },
     "confirm.attempt": {
@@ -164,11 +164,27 @@
         "text": "Connect to your server"
       }
     },
+    "elements.cancelled": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The check was cancelled."
+      }
+    },
     "elements.channel": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The server has no StreamElements Account ID yet. Enter it in the server file first."
+        "text": "StreamElements is optional."
+      }
+    },
+    "elements.current": {
+      "parameters": {
+        "id": "text"
+      },
+      "plural": null,
+      "forms": {
+        "text": "Current channel: {id}"
       }
     },
     "elements.denied": {
@@ -176,6 +192,13 @@
       "plural": null,
       "forms": {
         "text": "Only the signed-in owner can see and change this."
+      }
+    },
+    "elements.different_after_start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "After Start you can only replace the token for the current channel."
       }
     },
     "elements.elsewhere": {
@@ -192,11 +215,25 @@
         "text": "Enter token"
       }
     },
+    "elements.failed": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The token could not be checked. Nothing was saved."
+      }
+    },
     "elements.field": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "StreamElements token (JWT)"
+      }
+    },
+    "elements.first_after_start": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "You can only add StreamElements before the first Start."
       }
     },
     "elements.hint": {
@@ -210,7 +247,28 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. A longer one can only be entered in the server console. Nothing was sent."
+        "text": "This token cannot be used here. It must have 1 to 2,048 characters, without spaces or umlauts. Nothing was sent."
+      }
+    },
+    "elements.invalid_reply": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server could not verify the StreamElements reply."
+      }
+    },
+    "elements.lost": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The server lost its connection to StreamElements."
+      }
+    },
+    "elements.missing_channel": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements did not name a channel."
       }
     },
     "elements.none": {
@@ -241,6 +299,13 @@
         "text": "The server refused the input. Nothing was saved."
       }
     },
+    "elements.rejected": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements refused the token or access to tips."
+      }
+    },
     "elements.replace": {
       "parameters": {},
       "plural": null,
@@ -260,6 +325,13 @@
       "plural": null,
       "forms": {
         "text": "A token is stored. That does not say whether StreamElements accepts it."
+      }
+    },
+    "elements.timeout": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "StreamElements did not answer in time."
       }
     },
     "elements.unavailable": {
@@ -295,6 +367,13 @@
       "plural": null,
       "forms": {
         "text": "The server did not confirm the input. It is not certain yet whether your token was saved. If this message stays, enter the token again."
+      }
+    },
+    "elements.use": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Save the channel shown by StreamElements?"
       }
     },
     "guided.absent": {
@@ -441,7 +520,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."
+        "text": "The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the one in step 5. The installation guide has a complete example."
       }
     },
     "guided.hide": {
@@ -504,7 +583,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Check Connections to link Twitch and enter the StreamElements token. Use the server console if the option is missing."
+        "text": "Check Connections to link Twitch. If that option is missing, use the server console. StreamElements is optional. If Connections offers it, you can enter the token there."
       }
     },
     "guided.local": {
@@ -1481,14 +1560,14 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Linking Twitch and entering a StreamElements token are unavailable here. Use the server console."
+        "text": "Linking Twitch is unavailable here. Use the server console for it. StreamElements is optional. This server does not offer its setup here."
       }
     },
     "provider.console_elements": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Enter the StreamElements token in the server console."
+        "text": "StreamElements is optional. This server does not offer its setup here."
       }
     },
     "provider.console_twitch": {
@@ -1586,21 +1665,21 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The Account ID (channel_id) that you saw in the server file matches your channel. For first setup expect Configured “Yes” and Token stored “No”."
+        "text": "If Connection shows “Connected”, keep the setup as it is. Before the first entry, Configured or Token stored shows “No”."
       }
     },
     "provider.guide.elements1.help": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "If a token is already stored, skip to step 4. If storage is unknown or the channel is wrong, stop and ask the administrator. Entry can replace existing access."
+        "text": "If a token is already stored, go to step 4 first. Entry can replace existing access. If Configured shows “Yes” but storage is unknown, stop and ask the administrator."
       }
     },
     "provider.guide.elements1.instruction": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "StreamElements 1. Check the channel before entering a token."
+        "text": "StreamElements 1. This service is optional. If you do not use it, skip these steps."
       }
     },
     "provider.guide.elements2.expected": {
@@ -1628,21 +1707,21 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Expect stored. This confirms the server saved the token. StreamElements may still refuse it."
+        "text": "Expect “The token was saved.” This confirms the server saved the token. StreamElements may still refuse it. If the page asks about the channel first, agree only if it is the right one."
       }
     },
     "provider.guide.elements3.help": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "On busy, unavailable or no clear reply, stop. Check step 4 before considering another entry."
+        "text": "If the page offers neither, this server does not take the token here. On any other message or no clear reply, stop. Check step 4 before considering another entry."
       }
     },
     "provider.guide.elements3.instruction": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "StreamElements 3. Run the command. Paste only the JWT as one line into the waiting program and press Enter."
+        "text": "StreamElements 3. If this page offers “Enter token” or “Replace token”, choose it. Paste only the JWT into the field and choose Save."
       }
     },
     "provider.guide.elements4.expected": {
@@ -1712,14 +1791,14 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The file shows \"revision\": 2 and a providers section. If the entries of steps 5 and 6 are already correct, leave the server running and go to step 11."
+        "text": "The file shows \"revision\": 2 and a providers section. If the Twitch entry of step 5 is already correct, leave the server running and go to step 11."
       }
     },
     "provider.guide.shared1.help": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If an entry is missing then, stop and ask the administrator."
+        "text": "If the timer has ever started, leave every byte unchanged: a change after the first Start can prevent startup. If the Twitch entry is missing then, stop and ask the administrator."
       }
     },
     "provider.guide.shared1.instruction": {
@@ -1733,14 +1812,14 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Configured shows “Yes” for the service. Leave the server running."
+        "text": "Under Twitch, Configured shows “Yes”. Leave the server running."
       }
     },
     "provider.guide.shared10.help": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "For “No”, check the entry of step 5 or 6. For “Unknown”, stop and ask the administrator."
+        "text": "For “No”, check the entry of step 5. For “Unknown”, stop and ask the administrator."
       }
     },
     "provider.guide.shared10.instruction": {
@@ -1922,21 +2001,21 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The entry holds your exact StreamElements Account ID. Keep the settlement_policy that is already in your file."
+        "text": "The entry is the same as in step 1. StreamElements needs nothing new in this file."
       }
     },
     "provider.guide.shared6.help": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The Account ID is not the channel name. If you are unsure of the Account ID, stop before saving. Keep tokens and other secrets out of this file."
+        "text": "If the entry changed by mistake, close the editor without saving and start again at step 4. Keep tokens and other secrets out of this file."
       }
     },
     "provider.guide.shared6.instruction": {
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "6. For StreamElements, complete its entry in the providers section. Replace the placeholder with your Account ID."
+        "text": "6. For StreamElements, leave the existing entry and its settlement_policy alone."
       }
     },
     "provider.guide.shared7.expected": {
@@ -2289,6 +2368,13 @@
         "text": "None"
       }
     },
+    "provider.not_set_up": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Not set up"
+      }
+    },
     "provider.open": {
       "parameters": {},
       "plural": null,
@@ -2356,7 +2442,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "StreamElements named a different channel ID than the Account ID in the server file. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The Account ID can be changed only before the first Start."
+        "text": "StreamElements named a different channel ID than that of the channel in use. No tips are counted. Check that the JWT is from the right channel. The server does not try again by itself. To try again, save the JWT again or restart the server. The channel can be changed only before the first Start."
       }
     },
     "provider.refusal.deadline": {

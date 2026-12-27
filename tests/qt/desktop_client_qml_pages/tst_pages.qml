@@ -369,10 +369,15 @@ TestCase {
         compare(shown("pageTitle").text, titles.en[row.tag])
     }
 
-    // P14. The red mark, only while a present fact asks for the owner.
+    // P14. The red mark, only while a present fact asks for the owner. StreamElements is optional (#1817):
+    // without a setup it says so and marks nothing.
     function test_P14_mark_data() {
-        return [{tag: "setup", services: ["connected", "setup_required"], mark: true},
+        return [{tag: "setup", services: ["connected", "setup_required"], mark: false,
+                 en: ["Connected", "Not set up"], de: ["Verbunden", "Nicht eingerichtet"]},
+                {tag: "Twitch setup", services: ["setup_required", "connected"], mark: true,
+                 en: ["Setup required", "Connected"], de: ["Einrichtung erforderlich", "Verbunden"]},
                 {tag: "disconnected", services: ["disconnected", "connected"], mark: true},
+                {tag: "StreamElements disconnected", services: ["connected", "disconnected"], mark: true},
                 {tag: "connected", services: ["connected", "connected"]}, {tag: "connecting", services: ["connecting", "connected"]},
                 {tag: "unavailable", services: ["503"]}]
     }
@@ -382,6 +387,9 @@ TestCase {
         for (const [language, text] of [["en", "Needs attention"], ["de", "Braucht Aufmerksamkeit"]]) {
             choose(language)
             compare(orbit.describe(shown("menuConnections")), row.mark ? text : "")
+            const said = texts(shown("timerServices"))
+            if (row[language])
+                compare([said[2], said[4]], row[language])
         }
     }
 
@@ -1084,9 +1092,10 @@ TestCase {
                  excludes: "The trial excludes other events, live state including the hard end, permissions, milestones and providers.",
                  gone: ["The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.",
                         "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat.",
-                        "The console steps explain how to edit the file for rules and targets."],
+                        "The console steps explain how to edit the file for rules and targets.",
+                        "The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."],
                  // Without the page Time.
-                 plain: ["The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example.",
+                 plain: ["The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the one in step 5. The installation guide has a complete example.",
                          "Try one synthetic cheer with the current rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."],
                  deadline: "The hard end has been reached. Change it on the page Time before the first Start.",
                  oldDeadline: "The hard end has been reached. Before the first Start you can change it in the server file."},
@@ -1097,8 +1106,9 @@ TestCase {
                  excludes: "Der Test berücksichtigt keine anderen Ereignisse, keinen Livezustand einschließlich des festen Endes, keine Berechtigungen, Meilensteine oder Anbieter.",
                  gone: ["Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Regeln, Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.",
                         "Testen Sie einen künstlichen Cheer mit den Regeln, der Anfangszeit und der Höchstzeit aus der Serverdatei. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat.",
-                        "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern."],
-                 plain: ["Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel.",
+                        "Die Konsolenanleitung erklärt, wie Sie die Datei für Regeln und Ziele ändern.",
+                        "Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle der Einträge aus Schritt 5 und 6. Die Installationsanleitung enthält ein vollständiges Beispiel."],
+                 plain: ["Die Konsolenanleitung zeigt, wo die Serverdatei liegt und wie Sie sie ändern (Schritte 1 bis 9). Für Ziele oder Zeiten ändern Sie die entsprechenden Einträge anstelle des Eintrags aus Schritt 5. Die Installationsanleitung enthält ein vollständiges Beispiel.",
                          "Testen Sie einen künstlichen Cheer mit den aktuellen Regeln, der Anfangszeit und der Höchstzeit. Der Test beginnt mit null Punkten. Er ändert nichts am Livebetrieb und sendet nichts an Twitch oder den Chat."],
                  deadline: "Das feste Ende ist erreicht. Ändern Sie es vor dem ersten Start auf der Seite „Zeit“.",
                  oldDeadline: "Das feste Ende ist erreicht. Vor dem ersten Start können Sie es in der Serverdatei ändern."}]

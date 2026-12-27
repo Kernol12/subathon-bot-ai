@@ -140,8 +140,10 @@ bool appendProvider(QVariantList &rows, const QJsonObject &provider, bool twitch
     rows.append(QVariantMap{{"value", "provider." + name}});
     rows.append(metric("configured", flag(configured)));
     rows.append(metric(twitch ? "linked" : "stored", flag(linked)));
-    if (health == "unknown" || health == "setup_required")
+    if (health == "unknown" || (twitch && health == "setup_required"))
         rows.append(metric("connection", health));
+    else if (health == "setup_required") // StreamElements is optional
+        rows.append(metric("connection", "not_set_up"));
     else if (health == "connected" || health == "connecting" || health == "disconnected")
         rows.append(QVariantMap{{"label", "provider.connection"},
                                 {"value", "connection.status." + health}});

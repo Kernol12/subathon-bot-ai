@@ -243,13 +243,14 @@ TestCase {
         verify(texts(panel).includes("Hide setup") && !texts(panel).includes(scoreChange))
     }
 
-    // G1 (#1702): the setup page names Connections first, and the console steps stay the other way.
+    // G1 (#1702, #1817): the setup page names Connections first. The console steps stay the other way
+    // for Twitch only, and StreamElements is optional.
     function test_G1_link_data() {
         return [{tag: "en", state: "At least one service is configured",
-                 link: "Check Connections to link Twitch and enter the StreamElements token. Use the server console if the option is missing.",
+                 link: "Check Connections to link Twitch. If that option is missing, use the server console. StreamElements is optional. If Connections offers it, you can enter the token there.",
                  help: "If the shell prompt returns early, input appears or you are unsure which program is waiting, stop. Keep the browser and terminal private. Never put a private value in a command, a message or a log. In the desktop app, use only the dedicated field."},
                 {tag: "de", state: "Mindestens ein Dienst ist eingerichtet",
-                 link: "Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen und das StreamElements-Token einzugeben. Fehlt die jeweilige Option, verwenden Sie die Serverkonsole.",
+                 link: "Öffnen Sie „Verbindungen“, um Twitch zu verknüpfen. Fehlt diese Option, verwenden Sie die Serverkonsole. StreamElements ist optional. Wird es unter „Verbindungen“ angeboten, können Sie das Token dort eingeben.",
                  help: "Erscheint die Eingabeaufforderung zu früh, wird Ihre Eingabe sichtbar oder ist unklar, welches Programm wartet, halten Sie an. Halten Sie Browser und Terminal privat. Geben Sie private Werte niemals in Befehle, Nachrichten oder Protokolle ein. Verwenden Sie in der Desktop-App nur das dafür vorgesehene Feld."}]
     }
     function test_G1_link(row) {
@@ -270,5 +271,6 @@ TestCase {
         const commands = edits(item("consoleGuide"))
         for (const command of ["application", "link", "complete"])
             verify(commands.includes("/opt/subathon/bin/subathon-server twitch-" + command + " --runtime-directory /run/subathon-server"), command)
+        compare(commands.filter(command => command.includes("streamelements")), [])
     }
 }
