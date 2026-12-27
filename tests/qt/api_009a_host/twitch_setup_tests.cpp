@@ -5,12 +5,13 @@
 // H20 to H24 and H32 to H40 are the start and the completion of the link (#1657). H41 to H54 are
 // the StreamElements token (#1652, http-api-streamelements-setup-v1). H55 to H62 are commands
 // whose write is refused or whose outcome is unknown (#1694, http-api-v1 §5). H63 to H75 are the
-// audit rows of the StreamElements token (#1688). H76 to H89 are the callback address that the
+// audit rows of the StreamElements token (#1688). H76 to H90 are the callback address that the
 // server makes itself, and the services that then take part in the event (#1844).
 #include "provider_status_tests.cpp"
 
 #include "program/deployment.hpp"
 #include "program/writer_profile.hpp"
+#include <QScopeGuard>
 #include <QSemaphore>
 
 QByteArray read978(QString path) {
@@ -2510,6 +2511,62 @@ class TwitchSetup final : public QObject {
         QTRY_COMPARE_WITH_TIMEOUT(services(r), both_services, 10000);
         QCOMPARE(r.sources(), both_sources);
         QCOMPARE(r.count("subathon_contributions"), 0);
+        QCOMPARE(MadeRig::said(), 0);
+        QVERIFY(r.seClean());
+    }
+    // The Start comes when the owner can already read that the first link succeeded, but the
+    // authorization thread has not refreshed its facts yet. The event waits for the refresh.
+    void H90() {
+        std::unique_ptr<QObject> worker; // lives on the authorization thread, ends after it
+        QSemaphore stopped, link, refresh;
+        MadeRig r(false, true);
+        const auto leave = qScopeGuard([&] {
+            link.release();
+            refresh.release();
+        });
+        r.script.http.on_exchange = [&, next = r.script.http.on_exchange](const auto &request) {
+            if (!worker)
+                worker = std::make_unique<QObject>();
+            next(request);
+        };
+        // Queues a stop of that thread until `until` is released.
+        const auto stop = [&](QSemaphore &until) {
+            return QMetaObject::invokeMethod(
+                worker.get(),
+                [&] {
+                    stopped.release();
+                    until.acquire();
+                },
+                Qt::QueuedConnection);
+        };
+        const auto stands = [&] {
+            return QTest::qWaitFor([&] { return stopped.tryAcquire(); }, 10000);
+        };
+        QVERIFY(r.listen());
+        QCOMPARE(r.fresh(), QString::fromStdString(made));
+        QVERIFY(r.seStored(r.seA));
+        QTRY_VERIFY(r.consoles->providers().token == true);
+        QVERIFY(r.configured(r.first));
+        const auto address = r.started();
+        const auto before = r.revision(), completed = SetupRig::next(before);
+        r.link(r.user, r.loginMarker);
+        // While the thread stands, the completion and the second stop are queued in this order. The
+        // completion queues the refresh, so it always comes after the second stop.
+        QVERIFY(worker && stop(link) && stands());
+        QVERIFY(r.complete(before, SetupRig::pasted(address)) == SetupRig::accepted(completed));
+        QVERIFY(stop(refresh));
+        link.release();
+        QCOMPARE(r.settled(), r.linked(completed, r.loginMarker));
+        QVERIFY(stands());
+        QVERIFY(r.idle() && r.sources() == no_source && r.startTimer());
+        QTRY_VERIFY(r.consoles->intake().reason == pg::IntakeReason::missing_identity ||
+                    r.sources() != no_source);
+        QCOMPARE(r.sources(), no_source);
+        QVERIFY(r.waits());
+        refresh.release();
+        QTRY_COMPARE_WITH_TIMEOUT(services(r), both_services, 10000);
+        QCOMPARE(r.sources(), both_sources);
+        QVERIFY(r.tip(1, streamelements_astro::Status::admitted));
         QCOMPARE(MadeRig::said(), 0);
         QVERIFY(r.seClean());
     }

@@ -251,7 +251,7 @@ if(SUBATHON_BUILD_API_1573_HOST_TESTS)
     foreach(row H11 H14 H15 H16 H17 H18 H19 H20 H21 H22 H23 H24 H25 H26 H27 H28 H29 H30 H31 H32
             H33 H34 H35 H36 H37 H38 H39 H40 H41 H42 H43 H44 H45 H46 H47 H48 H49 H50 H51 H52 H53 H54
             H55 H56 H57 H58 H59 H60 H61 H62 H63 H64 H65 H66 H67 H68 H69 H70 H71 H72 H73 H74 H75 H76 H78
-            H80 H82 H84 H86 H87 H88 H89)
+            H80 H82 H84 H86 H87 H88 H89 H90)
         add_test(NAME api-1573-host.${row} COMMAND ${target} ${row})
         set_tests_properties(api-1573-host.${row} PROPERTIES
             LABELS "api-1573-host;acceptance;qt;server;loopback" TIMEOUT 240
