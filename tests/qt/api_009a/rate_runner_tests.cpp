@@ -709,11 +709,64 @@ void B18() {
     interrupted(w.r.db);
 }
 
+// Clocks that are gone when an answer comes and until it is saved, and back before the next look.
+void B19() {
+    const auto gone = [](World &w, const rs::Clock &clock) {
+        w.begin();
+        w.leave(1);
+        const auto arms = w.alarm.delays.size();
+        w.now = clock;
+        w.wait([&] { return w.alarm.delays.size() > arms; });
+        w.armed(minute); // Only the look at the clocks.
+    };
+    const auto back = [](World &w, At at = At::current()) {
+        w.now = {on(8, 1), Tick{"E", minute}};
+        const auto refs = w.refs;
+        w.nothing(at);
+        require(w.refs == refs + 1, "The service is asked again", at);
+        w.armed(minute, at);
+    };
+    { // A date with a two-digit year, which has no meaning without UTC.
+        World w;
+        const auto date = "Tuesday, 01-Dec-26 08:02:00 GMT"s;
+        w.net->answer = [&date](const auto &) {
+            return tw::HttpResponse{503, {{"Retry-After", date}}, {}};
+        };
+        gone(w, {{}, Tick{"E", 0}});
+        auto s = w.state();
+        require(s.waits.unresolved_date && s.waits.unresolved_date->value == date && s.retry &&
+                    s.retry->ms == minute && s.retry->start->ms == 0,
+                "The date waits for UTC");
+        back(w);
+        s = w.state();
+        require(!s.waits.unresolved_date && s.waits.absolute_utc &&
+                    s.waits.absolute_utc->value == on(8, 2),
+                "The date is read");
+        w.at(on(8, 2) - 1, 2 * minute - 1);
+        w.nothing();
+        w.armed(1);
+        w.sent(1);
+        w.net->answer = [](const auto &) { return usd_reply(); };
+        w.at(on(8, 2), 2 * minute);
+        w.send(2);
+        w.sent(2);
+        same(w.summary(), "2/0/0 1,2,1,1 EUR=1 USD=13/10");
+    }
+    World w; // A success without a time.
+    gone(w, {});
+    require(w.state().success && w.state().unanchored && !w.state().unanchored->start,
+            "The interval has no start");
+    back(w);
+    const auto start = w.state().unanchored->start;
+    require(start && start->epoch == "E" && start->ms == minute, "The interval runs");
+    w.sent(1);
+}
+
 const std::map<QByteArray, void (*)()> rows{
     {"H01", H01},   {"H02", H02},   {"H03", H03}, {"H04", H04}, {"H05", H05},
     {"H06", H06},   {"B01", B01},   {"B02", B02}, {"B03", B03}, {"B07", B07},
     {"B08", B08},   {"B09", B09},   {"B13", B13}, {"B14", B14}, {"B15", B15},
-    {"B16a", B16a}, {"B16b", B16b}, {"B17", B17}, {"B18", B18}};
+    {"B16a", B16a}, {"B16b", B16b}, {"B17", B17}, {"B18", B18}, {"B19", B19}};
 } // namespace
 
 int main(int argc, char **argv) {

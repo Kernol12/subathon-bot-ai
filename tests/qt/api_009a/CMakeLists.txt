@@ -32,7 +32,7 @@ target_link_libraries(server_rates_fetch PRIVATE subathon_server_rates
 target_compile_definitions(server_rates_fetch PRIVATE TWITCH_001C_CERT_DIR="${rates_fetch_certs}"
     CONFIG_1305_FIXTURES="${PROJECT_SOURCE_DIR}/tests/qt/config_1305/fixtures")
 subathon_target_options(server_rates_fetch)
-foreach(row H01 H02 H03 H04 H05 H06 B01 B02 B03 B07 B08 B09 B13 B14 B15 B16a B16b B17 B18)
+foreach(row H01 H02 H03 H04 H05 H06 B01 B02 B03 B07 B08 B09 B13 B14 B15 B16a B16b B17 B18 B19)
     add_test(NAME rates-fetch.${row} COMMAND server_rates_fetch)
     set_tests_properties(rates-fetch.${row} PROPERTIES ENVIRONMENT "RATES_FETCH_ROW=${row}"
         LABELS "rates-fetch;acceptance;qt;server" TIMEOUT 120
