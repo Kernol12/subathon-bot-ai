@@ -2585,6 +2585,13 @@
         "text": "Ungleich"
       }
     },
+    "rules.add_condition": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bedingung hinzufügen"
+      }
+    },
     "rules.adjustment_ms": {
       "parameters": {},
       "plural": null,
@@ -2690,6 +2697,13 @@
         "text": "Ihnen fehlt das Recht für diese Gutschrift."
       }
     },
+    "rules.bad_count": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Geben Sie 0 bis 18446744073709551615 ein. Verwenden Sie nur Ziffern ohne führende Nullen."
+      }
+    },
     "rules.bad_points_amount": {
       "parameters": {},
       "plural": null,
@@ -2709,6 +2723,13 @@
       "plural": null,
       "forms": {
         "text": "H:MM:SS oder H:MM:SS.mmm eingeben."
+      }
+    },
+    "rules.change_condition": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bedingung ändern"
       }
     },
     "rules.change_trigger": {
@@ -2788,11 +2809,39 @@
         "text": "Für jedes Ereignis erforderlich"
       }
     },
+    "rules.comparison": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Vergleich"
+      }
+    },
+    "rules.condition": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bedingung"
+      }
+    },
+    "rules.condition_hint": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Ändern Sie jeweils eine Bedingung. Wenn Sie zu einer einzelnen Bedingung eine zweite hinzufügen, müssen beide erfüllt sein."
+      }
+    },
     "rules.condition_no_match": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Bedingung nicht erfüllt"
+      }
+    },
+    "rules.condition_readonly": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Diese Bedingung können Sie hier noch nicht bearbeiten."
       }
     },
     "rules.condition_unknown": {
@@ -2886,6 +2935,13 @@
         "text": "Beträge bearbeiten"
       }
     },
+    "rules.edit_conditions": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Bedingungen bearbeiten"
+      }
+    },
     "rules.edit_selection": {
       "parameters": {},
       "plural": null,
@@ -2975,6 +3031,13 @@
       "plural": null,
       "forms": {
         "text": "Gewinner der Gruppe"
+      }
+    },
+    "rules.field": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Feld"
       }
     },
     "rules.first_action": {
@@ -3593,6 +3656,13 @@
       "plural": null,
       "forms": {
         "text": "Nicht unterstützter Wert."
+      }
+    },
+    "rules.value": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Wert"
       }
     },
     "rules.when": {

@@ -65,16 +65,21 @@ IO make_io(decltype(IO::socket) socket, decltype(IO::ready) ready) {
             std::move(ready)};
 }
 
-api_negotiation::Reply result(std::string_view state) {
-    return reply({{"state", QString::fromLatin1(state)}});
+api_negotiation::Reply result(std::string_view state, std::optional<std::uint64_t> revision) {
+    QJsonObject body{{"state", QString::fromLatin1(state)}};
+    if (revision)
+        body["revision"] = QString::number(*revision);
+    return reply(body);
 }
 
 struct Checker::Slot {
     twitch::SessionBinding session;
     std::string id;
     std::int64_t began{};
-    std::string required;                  // the channel in use after Start, else empty
-    std::unique_ptr<CheckRequest> request; // the token, until the check ends
+    bool started{};
+    std::optional<std::string> current;    // the channel in force at the beginning
+    std::uint64_t revision{};              // then too
+    std::unique_ptr<CheckRequest> request; // the token, until the check ends or its save is taken
     std::uint64_t connection{};
     std::unique_ptr<ws::Port> port{};
     Phase phase = Phase::opening;
@@ -82,6 +87,7 @@ struct Checker::Slot {
     std::string nonce{};
     std::string_view state = "pending";
     std::string channel{};
+    std::optional<api_negotiation::Reply> result{}; // of the storing unit
 };
 
 Checker::Checker(IO io) : io_(std::move(io)) {}
@@ -95,11 +101,13 @@ bool Checker::busy() {
 }
 
 api_negotiation::Reply Checker::begin(twitch::SessionBinding session,
-                                      std::unique_ptr<CheckRequest> request, std::string channel) {
+                                      std::unique_ptr<CheckRequest> request, bool started,
+                                      std::optional<std::string> current, std::uint64_t revision) {
     forget();
     const auto connection = ++connections_;
-    slot_ = std::make_unique<Slot>(Slot{std::move(session), fresh_hex(), io_.now(),
-                                        std::move(channel), std::move(request), connection});
+    slot_ =
+        std::make_unique<Slot>(Slot{std::move(session), fresh_hex(), io_.now(), started,
+                                    std::move(current), revision, std::move(request), connection});
     auto undo = qScopeGuard([this] { forget(); }); // without memory
     slot_->port = io_.socket([self = QPointer(this), connection](ws::Event event) {
         // This function owns the frame, which can repeat the token.
@@ -122,9 +130,33 @@ api_negotiation::Reply Checker::answer(const twitch::SessionBinding &session,
     expire();
     if (!slot_ || slot_->session != session || slot_->id != view(request.id))
         return public_reply::failure(409, "conflict");
-    if (request.kind == CheckRequest::Kind::cancel && slot_->phase != Phase::ended)
-        end("cancelled");
+    if (slot_->result)
+        return *slot_->result;
+    if (request.kind == CheckRequest::Kind::cancel && slot_->state == "pending")
+        end("cancelled", slot_->phase != Phase::ended);
     return project();
+}
+
+std::unique_ptr<CheckRequest> Checker::take(const AccountSessionDigest &digest,
+                                            const CheckRequest &asked) {
+    if (asked.kind != CheckRequest::Kind::read || !slot_ || slot_->phase != Phase::ended ||
+        slot_->session.digest != digest || slot_->id != view(asked.id) ||
+        io_.now() >= slot_->began + forget_ms)
+        return {};
+    return std::move(slot_->request); // only a match that waits has it in this phase
+}
+
+bool Checker::began(const twitch::SessionBinding &session, const CheckRequest &asked) const {
+    return slot_ && slot_->session == session && slot_->id == view(asked.id);
+}
+
+void Checker::conclude(const CheckRequest &asked,
+                       const std::optional<api_negotiation::Reply> &result) {
+    if (!slot_ || slot_->id != view(asked.id))
+        return;
+    if (!result)
+        return forget();
+    slot_->result = result;
 }
 
 void Checker::revoke(const AccountSessionDigest &digest) {
@@ -195,10 +227,16 @@ void Checker::subscribe(std::int64_t now) {
 }
 
 void Checker::settle(std::string channel) {
-    if (!usable(channel, token(*slot_->request)))
+    const auto sent = token(*slot_->request);
+    if (!usable(channel, sent))
         return end("invalid_reply");
-    if (!slot_->required.empty() && slot_->required != channel)
+    if (slot_->started && slot_->current != channel)
         return end("different_after_start");
+    if (slot_->request->kind == CheckRequest::Kind::save &&
+        slot_->request->entry.confirmed() == channel)
+        return end("pending"); // the next read stores it
+    if (slot_->current && !usable(*slot_->current, sent))
+        slot_->current.reset();
     slot_->channel = std::move(channel);
     end("accepted");
 }
@@ -206,7 +244,8 @@ void Checker::settle(std::string channel) {
 void Checker::end(std::string_view state, bool close) {
     slot_->phase = Phase::ended;
     slot_->state = state;
-    slot_->request.reset();
+    if (state != "pending")
+        slot_->request.reset();
     if (close && slot_->port)
         slot_->port->execute(ws::Close{slot_->connection});
     arm();
@@ -231,7 +270,7 @@ void Checker::forget() noexcept {
     slot_.reset(); // wipes the token
     try {
         arm();
-    } catch (...) { // a wake without a slot does nothing
+    } catch (...) { // a late wake with no slot only retries cancellation
     }
 }
 
@@ -249,10 +288,14 @@ void Checker::arm() {
 
 api_negotiation::Reply Checker::project() const {
     QJsonObject body{{"state", QString::fromLatin1(slot_->state)}};
-    if (slot_->phase != Phase::ended)
+    if (slot_->state == "pending")
         body["check_id"] = QString::fromStdString(slot_->id);
-    if (!slot_->channel.empty())
+    if (slot_->state == "accepted") {
         body["channel_id"] = QString::fromStdString(slot_->channel);
+        body["current_channel_id"] =
+            slot_->current ? QJsonValue(QString::fromStdString(*slot_->current)) : QJsonValue();
+        body["revision"] = QString::number(slot_->revision);
+    }
     return reply(body);
 }
 } // namespace subathon::server::program::streamelements_check

@@ -1,4 +1,6 @@
 {
   "state": "accepted",
-  "channel_id": "Example_channel-1"
+  "channel_id": "Example_channel-1",
+  "current_channel_id": null,
+  "revision": "4611686018427387904"
 }

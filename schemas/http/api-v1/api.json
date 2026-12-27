@@ -412,8 +412,8 @@
     "/api/v1/providers/streamelements/token/check": {
       "post": {
         "operationId": "checkStreamElementsToken",
-        "summary": "Check a StreamElements token without saving it",
-        "description": "Owner-only, capability api.streamelements-setup.v1, with fresh authentication. Begins, reads or ends one check. No operation_id. Nothing is stored, and no result authorizes a save. A token above 2,048 bytes is 413. See docs/contracts/http-api-streamelements-setup-v1.md §6.",
+        "summary": "Check a StreamElements token or save a confirmed channel",
+        "description": "Owner-only, capability api.streamelements-setup.v1, with fresh authentication. Begins, reads or ends one check. No operation_id. Only a confirmed match can be stored. A token above 2,048 bytes is 413. See docs/contracts/http-api-streamelements-setup-v1.md §6.",
         "security": [
           {"DesktopAccountSession": []},
           {"BrowserAccountSession": []}
@@ -3943,24 +3943,35 @@
         }
       },
       "StreamElementsCheckRequest": {
-        "type": "object", "additionalProperties": false, "minProperties": 1, "maxProperties": 1,
+        "type": "object", "additionalProperties": false,
+        "oneOf": [
+          {"required": ["token"], "maxProperties": 1},
+          {"required": ["check_id"], "maxProperties": 1},
+          {"required": ["cancel"], "maxProperties": 1},
+          {"required": ["token", "channel_id", "expected_revision"], "maxProperties": 3}
+        ],
         "properties": {
           "token": {"type": "string", "minLength": 1, "maxLength": 2048, "pattern": "^[!-~]+(?![\\s\\S])"},
           "check_id": {"type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])"},
-          "cancel": {"type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])"}
+          "cancel": {"type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])"},
+          "channel_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,256}(?![\\s\\S])"},
+          "expected_revision": {"$ref": "#/components/schemas/TwitchSetupRevision"}
         }
       },
       "StreamElementsCheckResult": {
         "type": "object", "additionalProperties": false, "required": ["state"],
         "properties": {
-          "state": {"enum": ["pending", "accepted", "refused", "timeout", "lost", "invalid_reply",
+          "state": {"enum": ["pending", "accepted", "stored", "refused", "timeout", "lost", "invalid_reply",
                              "missing_channel", "first_after_start", "different_after_start", "cancelled"]},
           "check_id": {"type": "string", "pattern": "^[0-9a-f]{32}(?![\\s\\S])"},
-          "channel_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,256}(?![\\s\\S])"}
+          "channel_id": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,256}(?![\\s\\S])"},
+          "current_channel_id": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9_-]{1,256}(?![\\s\\S])"},
+          "revision": {"$ref": "#/components/schemas/TwitchSetupRevision"}
         },
         "allOf": [
           {"if": {"properties": {"state": {"const": "pending"}}}, "then": {"required": ["check_id"]}, "else": {"properties": {"check_id": false}}},
-          {"if": {"properties": {"state": {"const": "accepted"}}}, "then": {"required": ["channel_id"]}, "else": {"properties": {"channel_id": false}}}
+          {"if": {"properties": {"state": {"const": "accepted"}}}, "then": {"required": ["channel_id", "current_channel_id"]}, "else": {"properties": {"channel_id": false, "current_channel_id": false}}},
+          {"if": {"properties": {"state": {"enum": ["accepted", "stored"]}}}, "then": {"required": ["revision"]}, "else": {"properties": {"revision": false}}}
         ]
       },
       "SetupStatus": {

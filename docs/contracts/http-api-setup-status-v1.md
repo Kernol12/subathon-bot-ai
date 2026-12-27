@@ -35,7 +35,8 @@ closed. Every member is required. Arrays have the order given here.
 | `providers` | Two objects with `provider` (`twitch` then `streamelements`), `configured` (boolean), `linked` (boolean or null) |
 
 Configured means that a Twitch callback address is in use, from the file or made by a
-checked deployment (#1844), or that the file has a StreamElements Account ID. Read `linked` from the same snapshot as
+checked deployment (#1844), or that the effective configuration has a
+StreamElements Account ID. Read `linked` from the same snapshot as
 [provider status](http-api-provider-status-v1.md) §2. Without a reader it is null.
 The `services` step depends only on configuration, regardless of the link.
 No rate provider, URL, identifier, private name, credential,

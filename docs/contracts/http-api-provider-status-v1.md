@@ -24,7 +24,7 @@ a provider or changes a driver. Only the following fields can be returned.
 Credentials, login, identifiers, URLs, provider text, close codes, messages and
 donations stay out of replies and request logs. The only exception is
 `reported_channel_id` (§2), in the reply alone. Provider status never returns the configured
-Account ID. A separate owner check may show the ID returned by StreamElements.
+Account ID. A separate owner check may show the ID returned by StreamElements and the safe current ID.
 
 ## 2. ProviderStatus
 
@@ -42,7 +42,8 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
 
 - `provider` is `twitch` then `streamelements`. The boolean `configured` means
   a callback address is in use, from the file or made by a checked deployment
-  (#1844), or that the file has an Account ID respectively.
+  (#1844), or that the effective configuration has an
+  Account ID respectively.
   Without a reader or configuration, all other facts for that provider are
   unknown (null for nullable fields, `unknown` for codes, empty interval list, no `refusal`
   or `reported_channel_id`).

@@ -188,14 +188,13 @@ class Assembled(unittest.TestCase):
     def start(self):
         command("systemctl", "start", TARGET)
         # Type=exec precedes migrations and clock entry. Wait for the current
-        # invocation's post-entry diagnostic: the example has no StreamElements channel, but
-        # with the deployment record its Twitch setup is on.
+        # invocation's post-entry line.
         invocation = prop(APP, "InvocationID")
         self.assertTrue(invocation)
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
             log = command("journalctl", "-b", "-o", "cat", "_SYSTEMD_INVOCATION_ID=" + invocation)
-            if b"StreamElements setup unavailable" in log:
+            if b"server.ready" in log:
                 break
             self.assertEqual(prop(APP, "ActiveState"), "active", "server exited during startup")
             time.sleep(0.2)

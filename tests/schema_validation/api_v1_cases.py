@@ -9,7 +9,7 @@ http-api-setup-time-v1 revision 3,
 http-api-setup-rules-v1 revision 3 to 7 (#1760, #1774, #1761, #1837),
 http-api-overlay-links-v1 revision 2,
 http-api-twitch-setup-v1 revision 3,
-http-api-streamelements-setup-v1 revision 4,
+http-api-streamelements-setup-v1 revision 5,
 http-api-contribution-review-v1 revision 1,
 http-api-overlay-scenes-v1 revision 1 and http-api-scenes-v1 revision 1 (#1849)).
 
@@ -136,6 +136,8 @@ _TWITCH_SETUP = {"revision": "4611686018427387904", "application": "ready", "lin
                  "attempt": _NO_ATTEMPT, "callback_address": "https://timer.example/twitch",
                  "last_command": _DONE}
 _SE_TOKEN = {"expected_revision": "1", "token": "a"}
+_SE_SAVE = {**_SE_TOKEN, "channel_id": "Ab_9-"}
+_SE_ACCEPTED = {"state": "accepted", "channel_id": "Ab_9-", "current_channel_id": "a", "revision": "1"}
 _SE_SETUP = {"configured": True, "revision": "4611686018427387904", "token": "stored"}
 _CHECK_ID = "0123456789abcdef" * 2
 _PAIR = {"contribution_id": "0", "receipt_id": "1"}
@@ -388,7 +390,7 @@ API_V1_CASES = (
     ("streamelements.null_token", "StreamElementsSetup", {**_SE_SETUP, "token": None}, False),
     ("streamelements.missing", "StreamElementsSetup", {"configured": True, "revision": "1"}, False),
     ("streamelements.extra", "StreamElementsSetup", {**_SE_SETUP, "health": "connected"}, False),
-    # #1817: exactly one member asks, and the ID and the channel stand beside one state each.
+    # #1817: exactly one form asks, and the ID and the channels stand beside one state each.
     *((f"streamelements.check_{name}", "StreamElementsCheckRequest", value, valid) for name, value, valid in (
         ("token", {"token": "!~"}, True), ("read", {"check_id": _CHECK_ID}, True), ("cancel", {"cancel": _CHECK_ID}, True),
         ("token_2048", {"token": "a" * 2048}, True), ("token_2049", {"token": "a" * 2049}, False),
@@ -397,16 +399,29 @@ API_V1_CASES = (
         ("none", {}, False), ("two", {"token": "a", "check_id": _CHECK_ID}, False),
         ("both_ids", {"check_id": _CHECK_ID, "cancel": _CHECK_ID}, False), ("extra", {"revision": "1"}, False),
         ("read_31", {"check_id": _CHECK_ID[1:]}, False), ("read_33", {"check_id": _CHECK_ID + "0"}, False),
-        ("read_upper", {"check_id": "A" * 32}, False), ("cancel_31", {"cancel": _CHECK_ID[1:]}, False), ("cancel_flag", {"cancel": True}, False))),
-    *((f"streamelements.result_{state}", "StreamElementsCheckResult", {"state": state}, state not in ("pending", "accepted", "other"))
-      for state in ("pending", "accepted", "refused", "timeout", "lost", "invalid_reply", "missing_channel",
+        ("read_upper", {"check_id": "A" * 32}, False), ("cancel_31", {"cancel": _CHECK_ID[1:]}, False), ("cancel_flag", {"cancel": True}, False),
+        ("save", _SE_SAVE, True), ("save_256", {**_SE_SAVE, "channel_id": "Z" * 256}, True), ("save_257", {**_SE_SAVE, "channel_id": "Z" * 257}, False),
+        ("save_empty", {**_SE_SAVE, "channel_id": ""}, False), ("save_space", {**_SE_SAVE, "channel_id": "a b"}, False),
+        ("save_null", {**_SE_SAVE, "channel_id": None}, False), ("save_no_revision", {"token": "a", "channel_id": "a"}, False),
+        ("save_no_channel", _SE_TOKEN, False), ("save_no_token", {"channel_id": "a", "expected_revision": "1"}, False),
+        ("save_zero", {**_SE_SAVE, "expected_revision": "0"}, False), ("save_over", {**_SE_SAVE, "expected_revision": "10000000000000000000"}, False),
+        ("save_with_id", {**_SE_SAVE, "check_id": _CHECK_ID}, False), ("save_extra", {**_SE_SAVE, "operation_id": "01"}, False),
+        ("save_mixed", {"check_id": _CHECK_ID, "channel_id": "a", "expected_revision": "1"}, False))),
+    *((f"streamelements.result_{state}", "StreamElementsCheckResult", {"state": state}, state not in ("pending", "accepted", "stored", "other"))
+      for state in ("pending", "accepted", "stored", "refused", "timeout", "lost", "invalid_reply", "missing_channel",
                     "first_after_start", "different_after_start", "cancelled", "other")),
     *((f"streamelements.result_{name}", "StreamElementsCheckResult", value, valid) for name, value, valid in (
         ("running", {"state": "pending", "check_id": _CHECK_ID}, True), ("running_31", {"state": "pending", "check_id": _CHECK_ID[1:]}, False),
-        ("channel", {"state": "accepted", "channel_id": "Ab_9-"}, True), ("channel_256", {"state": "accepted", "channel_id": "Z" * 256}, True),
-        ("channel_257", {"state": "accepted", "channel_id": "Z" * 257}, False), ("channel_empty", {"state": "accepted", "channel_id": ""}, False),
-        ("channel_space", {"state": "accepted", "channel_id": "a b"}, False), ("done_with_id", {"state": "timeout", "check_id": _CHECK_ID}, False),
-        ("accepted_with_id", {"state": "accepted", "channel_id": "a", "check_id": _CHECK_ID}, False),
+        ("channel", _SE_ACCEPTED, True), ("channel_256", {**_SE_ACCEPTED, "channel_id": "Z" * 256}, True),
+        ("channel_257", {**_SE_ACCEPTED, "channel_id": "Z" * 257}, False), ("channel_empty", {**_SE_ACCEPTED, "channel_id": ""}, False),
+        ("channel_space", {**_SE_ACCEPTED, "channel_id": "a b"}, False), ("done_with_id", {"state": "timeout", "check_id": _CHECK_ID}, False),
+        ("accepted_with_id", {**_SE_ACCEPTED, "check_id": _CHECK_ID}, False),
+        ("current_null", {**_SE_ACCEPTED, "current_channel_id": None}, True), ("current_space", {**_SE_ACCEPTED, "current_channel_id": "a b"}, False),
+        ("current_257", {**_SE_ACCEPTED, "current_channel_id": "Z" * 257}, False), ("accepted_zero", {**_SE_ACCEPTED, "revision": "0"}, False),
+        *((f"accepted_no_{key}", {k: v for k, v in _SE_ACCEPTED.items() if k != key}, False) for key in ("channel_id", "current_channel_id", "revision")),
+        ("saved", {"state": "stored", "revision": "2"}, True), ("saved_zero", {"state": "stored", "revision": "0"}, False),
+        ("saved_channel", {"state": "stored", "revision": "2", "channel_id": "a"}, False), ("saved_current", {"state": "stored", "revision": "2", "current_channel_id": "a"}, False),
+        ("saved_with_id", {"state": "stored", "revision": "2", "check_id": _CHECK_ID}, False), ("refused_revision", {"state": "refused", "revision": "2"}, False),
         ("running_channel", {"state": "pending", "check_id": _CHECK_ID, "channel_id": "a"}, False),
         ("other_channel", {"state": "different_after_start", "channel_id": "a"}, False), ("no_state", {"channel_id": "a"}, False),
         ("extra", {"state": "refused", "message": "a"}, False))),

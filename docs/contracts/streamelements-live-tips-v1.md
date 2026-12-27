@@ -107,7 +107,8 @@ that Resume yet. The test of it calls the rule host directly and is no route for
 
 ## 7. For the operator
 
-- Set the channel and `settlement_policy` in the server file before the first Start. Choose
+- Confirm the channel before Start or keep a working file ID and stored token. Set `settlement_policy` in
+  the server file first, because the saved channel also fixes the policy in force. Choose
   `accept_provider_settlement` only if completed tips may count although refunds are not covered.
 - Use a rule with the trigger `payment_received` and the payment kind "tip".
 - Do not send test tips on the live channel during a subathon. They can count.

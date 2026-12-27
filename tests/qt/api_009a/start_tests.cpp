@@ -1371,6 +1371,70 @@ class StartTests final : public QObject {
             QCOMPARE(late->staging, QString("conflict"));
         });
     }
+    // #1817: the saved channel with its settlement policy makes the revision 3 and replaces one
+    // value of the file. Text that looks like that place stays.
+    void S30_saved_streamelements() {
+        row([] {
+            const QByteArray in_file = R"({
+      "settlement_policy": "accept_provider_settlement"
+    })",
+                             policy = R"("settlement_policy":"require_settlement_review"})",
+                             channel = R"({"channel_id":"room-1",)" + policy;
+            const auto place = "streamelements";
+            {
+                StartRig r;
+                r.prepare();
+                save(r, 1, channel, place);
+                const auto wanted =
+                    edit(edit(f(), in_file, channel), "\"revision\": 1", "\"revision\": 3");
+                QCOMPARE(r.launch().status, Status::ready);
+                runs_on(r, wanted, third_of(wanted));
+                const auto *now = r.program->configuration();
+                QCOMPARE(now->streamelements_channel_id.value_or(""), "room-1");
+                QVERIFY(now->streamelements_settlement ==
+                        core::SettlementPolicy::require_settlement_review);
+                QFile disk(r.file);
+                QVERIFY(disk.open(QIODevice::ReadOnly) && disk.readAll() == f());
+            }
+            {
+                StartRig r;
+                r.prepare();
+                save(r, 1, channel, place);
+                r.bytes = filled(f());
+                const auto before = r.image();
+                const auto refused = r.launch();
+                QCOMPARE(refused.status, Status::invalid_file);
+                QCOMPARE(refused.file_fault, "saved streamelements: resource_limit, no key");
+                untouched(r, before);
+            }
+            for (const auto &broken : {channel.chopped(1), '{' + policy}) {
+                StartRig r;
+                r.prepare();
+                save(r, 1, channel, place);
+                save(r, 2, broken, place);
+                const auto before = r.image();
+                QCOMPARE(r.launch().status, Status::store_refused);
+                untouched(r, before);
+            }
+            StartRig r;
+            r.prepare();
+            save(r, 1, channel, place);
+            const QByteArray text = R"(\"providers\":{\"streamelements\":{}})";
+            auto file = edit(f(), ",\n  \"rules\": " + file_rules, "");
+            file = edit(file, "\"providers\": {",
+                        "\"rules\": " + edit(file_rules, "One minute per subscription", text) +
+                            ", \"providers\"\n:\t{ \"twitch\" : {\"installation_callback_url\":"
+                            "\"https://example.test/" +
+                            text + "\"} , ");
+            file = edit(edit(file, "\"streamelements\": {", "\"streamelements\" \n:\t{"),
+                        "\"revision\": 1", "\"revision\": 2");
+            r.bytes = file;
+            QCOMPARE(r.launch().status, Status::ready);
+            const auto wanted =
+                edit(edit(file, in_file, channel), "\"revision\": 2", "\"revision\": 3");
+            runs_on(r, wanted, third_of(wanted));
+        });
+    }
 };
 QTEST_GUILESS_MAIN(StartTests)
 #include "start_tests.moc"

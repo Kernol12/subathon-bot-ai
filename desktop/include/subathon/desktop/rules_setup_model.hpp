@@ -50,6 +50,7 @@ class RulesSetupTransport {
 // rule (#1839), and then save what was tried (#1827): each press sends one save, and only a new
 // read tells what is in force then. That draft stays with the settings it was begun with and ends
 // with the page or the session. Detach before replacing a borrowed session or port.
+// #1911 adds one more such change: one condition of a rule, added or with other entries.
 class RulesSetupModel final : public QObject {
     Q_OBJECT
     // With a signal of its own: the menu is built from it, also while a page is being entered.
@@ -75,7 +76,8 @@ class RulesSetupModel final : public QObject {
     // in the order of the list (nameId, blocker as an index or -1, changes with nameId, requested,
     // applied and for a time limitedId) unless none were selected, and ties (lists of indices). Of
     // a change that cannot be saved only refusal: nameId, rule (an index, or -1 for the whole
-    // list), action and trigger (from 1, or 0) and, for a rule that this one may not exclude any
+    // list), action and trigger (from 1, or 0), for a condition common (it is for all events), path
+    // and entryId (what is wrong there, or empty) and, for a rule that this one may not exclude any
     // more, target (an index, for a removed rule its old one) and targetName. All indices are those
     // of the draft's names, if it has them.
     Q_PROPERTY(QVariantMap trial READ trial NOTIFY changed)
@@ -103,6 +105,12 @@ class RulesSetupModel final : public QObject {
     // items, one for each trigger now (nameId, condition, offered: this server receives it) with
     // choices, all other kinds it could be; and kinds, those of a new one. A kind has kind, nameId
     // and, if a condition stands in its way, the name of the first such field, fieldId.
+    // For "rules.edit_conditions" conditions: open (one can begin now), trees, the condition for
+    // all events and that of each trigger (nameId, add: a first one can begin, full, lines as above
+    // with node and what can begin there, add and change, or readonly), and form, empty until one
+    // begins: changeId, tree (from 1, or 0 for all events), path, fields, comparisons and values,
+    // the choices (word, nameId, on), count (it is a number, the text as typed with problemId), and
+    // done (it can be tried). The trees are the saved ones until then.
     Q_PROPERTY(QVariantMap draft READ draft NOTIFY changed)
     // The server accepted the draft as it is now, so that save() can send it.
     Q_PROPERTY(bool canSave READ canSave NOTIFY changed)
@@ -144,8 +152,8 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void submit();
     // The first three begin the draft and the last ends it, not while either is out. The Bits stay
     // as they are. `what` is "rules.insert", "rules.duplicate", "rules.edit_text",
-    // "rules.edit_selection", "rules.edit_triggers", "rules.remove", "rules.move_up" or
-    // "rules.move_down". A new rule comes after the selected one.
+    // "rules.edit_selection", "rules.edit_triggers", "rules.edit_conditions", "rules.remove",
+    // "rules.move_up" or "rules.move_down". A new rule comes after the selected one.
     Q_INVOKABLE void switchRule();
     Q_INVOKABLE void editAmounts();
     Q_INVOKABLE void beginChange(const QString &what);
@@ -165,6 +173,12 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void changeTrigger(int index, const QString &kind);
     Q_INVOKABLE void removeTrigger(int index);
     Q_INVOKABLE void moveTrigger(int index, int by);
+    // Begins the one change of a condition, "rules.add_condition" or "rules.change_condition", at
+    // the `node` of a line of the trigger at `tree`. -1 is the tree for all events and an empty
+    // one.
+    Q_INVOKABLE void startCondition(int tree, int node, const QString &operation);
+    // Gives it another "field", "comparison" or "value", a number as typed or "true" or "false".
+    Q_INVOKABLE void editCondition(const QString &entry, const QString &value);
     Q_INVOKABLE void editText(int index, const QString &text);
     // The text of the priority, the group by its place in `groups`, and whether the rule at `index`
     // is excluded. All need a draft of these that is ready.

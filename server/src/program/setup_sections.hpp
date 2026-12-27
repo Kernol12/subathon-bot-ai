@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1682, #1774, #1761 and #1834, sqlite-setup-sections-v1.md §4: the saved setup sections `timer`,
-// `rules` and `milestones` on the caller's active session.
+// #1682, #1774, #1761, #1834 and #1817, sqlite-setup-sections-v1.md §4: the saved setup sections
+// `timer`, `rules`, `milestones` and `streamelements` on the caller's active session.
 #include <subathon/server/server_file_configuration.hpp>
 #include <subathon/server/sqlite_writer.hpp>
 
@@ -19,7 +19,7 @@ struct SavedSection {
     QByteArray document;      // the exact stored UTF-8 bytes, not yet decoded
 };
 struct SavedSections {
-    SavedSection timer, rules, milestones;
+    SavedSection timer, rules, milestones, streamelements;
 };
 
 // The newest saved sections of the bound installation. nullopt: the store is not served, because
@@ -31,7 +31,7 @@ struct SavedSections {
 // The revisions of the newest saved sections if they are the ones in force in `current`, each 0 if
 // it was never saved. nullopt: as above, or another section is in force. Read only.
 struct SavedRevisions {
-    std::int64_t timer{0}, rules{0}, milestones{0};
+    std::int64_t timer{0}, rules{0}, milestones{0}, streamelements{0};
 };
 [[nodiscard]] std::optional<SavedRevisions>
 revisions_in_force(const SqliteWorkSession &session, const std::string &installation,
@@ -95,5 +95,20 @@ using RulesCheck = std::function<RulesSave(RulesCandidate &)>;
                                         const ServerFileConfiguration &current,
                                         const RulesChange &change, const RulesCheck &check,
                                         std::unique_ptr<const ServerFileConfiguration> &next);
+
+// #1817, http-api-streamelements-setup-v1 §6: the next row that puts a confirmed channel in force,
+// and the settings with it. Without settings the newest row, `revision`, has this channel already.
+struct ChannelRow {
+    std::int64_t revision{0};
+    QByteArray document;
+    std::unique_ptr<const ServerFileConfiguration> settings;
+};
+// Only reads. `saved` is the present revision. nullopt: no revision is left or the settings are too
+// large.
+[[nodiscard]] std::optional<ChannelRow> next_channel(const ServerFileConfiguration &current,
+                                                     std::int64_t saved, std::string_view channel);
+// Before the first Start only. Writes the row of next_channel for a checked owner.
+void append_channel(const SqliteWorkSession &session, const std::string &installation,
+                    const ChannelRow &row, const std::string &account_ref, std::int64_t utc_ms);
 
 } // namespace subathon::server::program

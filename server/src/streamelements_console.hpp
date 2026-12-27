@@ -24,7 +24,8 @@
 // S5 Write: one writer work: stage_streamelements_jwt(...) on the scope of
 //    streamelements_credential_scope(installation_ref), then Options::audit stages the row of
 //    this entry (#1688), then COMMIT. With no key handle or no audit port the answer is
-//    `unavailable` and no work runs. If the row cannot be staged, nothing is stored.
+//    `unavailable` and no work runs. If the row cannot be staged, nothing is stored. The port
+//    also refuses as soon as a channel is saved (#1817, http-api-streamelements-setup-v1 §2).
 // S6 Only after an acknowledged COMMIT and normal work completion is the generation sink called
 //    once and then `stored` written. A refusal (among them a prior record that does not
 //    authenticate, which stays stored: CS l.27-30), a rollback, a writer error or an unknown

@@ -2,13 +2,15 @@
 
 ## 1. Scope
 
-#1682 (rulings board.320, 321 and 324), #1774 (rulings board.352 and 1761.1) and #1834 (ruling 1598.1). One schema step
+#1682 (rulings board.320, 321 and 324), #1774 (rulings board.352 and 1761.1), #1834 (ruling 1598.1) and #1817 (rulings
+1817.14 and 1817.15). One schema step
 stores saved setup sections as immutable revisions, and the server uses the newest saved timer, rules and milestones at
 every start and at the first Start. [Setup time](http-api-setup-time-v1.md) (#1678) saves a timer over HTTP before the
 first Start and uses it without a restart. The owner saves one rule change before the first Start through
 [Setup rules](http-api-setup-rules-v1.md) (#1761) and one milestone through
-[Setup milestones](http-api-setup-milestones-v1.md) (#1834). The code knows only the sections `timer`, `rules` and
-`milestones`. The server file stays read-only.
+[Setup milestones](http-api-setup-milestones-v1.md) (#1834). [StreamElements setup](http-api-streamelements-setup-v1.md)
+§6 (#1817) saves the confirmed channel. The code knows only the sections `timer`, `rules`, `milestones` and
+`streamelements`. The server file stays read-only.
 
 ## 2. Catalog entry and row
 
@@ -28,7 +30,7 @@ CREATE TABLE subathon_setup_sections(
 ```
 
 A row is one save of one section: who saved it, when, and the complete section as text. Revisions count from 1 per
-installation and section, so the three sections count independently. Product code only adds rows. No row means
+installation and section, so the four sections count independently. Product code only adds rows. No row means
 that the section was never saved, revision 0.
 The step keeps every earlier object, row and history byte and seeds nothing. It adds this table and one implicit
 index with NULL SQL, 392 objects in all.
@@ -54,9 +56,11 @@ one JSON object with nothing before or after it. Valid whitespace inside it stay
 | `timer` | The seven fields of the file's `timer` key, including the server's own `timer_ref` |
 | `rules` | The complete value of the file's `rules` key: both generation limits and every definition |
 | `milestones` | The complete value of the file's `milestones` key as in revision 3: the server's own `track_ref` and at most 64 targets with their optional names |
+| `streamelements` | The complete value of the file's `providers.streamelements` key: the confirmed `channel_id`, always present, and the `settlement_policy` in force |
 
 Each newest document replaces the value of its key byte for byte, all together in the original file. With saved
-milestones, also without any name, the value of `revision` becomes 3, because only revision 3 has names. Every older
+milestones or StreamElements settings the value of `revision` becomes 3, because only revision 3 has names and revision
+1 has no `channel_id`. Every older
 file is valid as revision 3. All other bytes stay, and the file on the disk is never written. Only then
 the size is checked, and the result goes through the same strict decoder with the same limits. R, R2 and the rules come from these effective bytes, so the first Start retains them and a restart compares them.
 
@@ -75,19 +79,19 @@ passes through, and no log holds a stored value.
 | --- | --- |
 | Never saved | The file alone, unchanged |
 | Sound sections that fit the file | The effective configuration, published after the commit |
-| Damaged newest row, invalid stored JSON, a section that is invalid in every file, or an unknown section. Such rules have for example a wrong exclusion or two different targets for one unit, such milestones the same points twice or more than 64 targets | `store_refused` |
+| Damaged newest row, invalid stored JSON, a section that is invalid in every file, or an unknown section. Such rules have for example a wrong exclusion or two different targets for one unit, such milestones the same points twice or more than 64 targets, and such StreamElements settings no `channel_id` | `store_refused` |
 | Sound timer with another `timer_ref` than the file, sound milestones with another `track_ref`, sound rules with a target other than the file's `timer_ref` or `track_ref`, or an effective file over 262,144 bytes | `invalid_file`: the owner can repair it in the file |
 
 `invalid_file` prints the kind of fault and its place in the effective file, for example
 `configuration.invalid (saved timer: invalid_value at timer.timer_ref)`,
 `configuration.invalid (saved rules: invalid_value at rules.definitions[0].actions[0].delta.target_ref)` or
-`configuration.invalid (saved timer: resource_limit, no key)`. `saved timer:`, `saved milestones:` and `saved rules:`
-name the section that does not fit: first the timer, then `invalid_value at milestones.track_ref`, then the size, then a
+`configuration.invalid (saved timer: resource_limit, no key)`. `saved timer:`, `saved milestones:`, `saved rules:`
+and, only for the size, `saved streamelements:` name the section that does not fit: first the timer, then `invalid_value at milestones.track_ref`, then the size, then a
 rule. A size over the limit with more than one section saved is `saved sections:`.
 
 A refusal for a saved section activates nothing, writes nothing and contacts no provider. An older server program that
 does not know a section refuses a store that has it as `store_refused`: one from before #1774 saved rules, one from
-before #1834 saved milestones.
+before #1834 saved milestones, one from before #1817 a saved StreamElements channel.
 
 The 64-milestone startup limit (#1781) is a separate check after the installation and saved sections are verified and
 applied. It runs only when the application state read succeeds with no head. A new store can already have its schema
@@ -100,4 +104,5 @@ section without a row replaces nothing.
 
 A save reads in the same way inside its own unit. It appends the complete object of the section being saved
 as the next revision, only while no timer state is stored. The effective configuration made from it is in force from the acknowledged commit on, before any
-later work runs. An unknown commit puts nothing in force; the next start reads what is stored.
+later work runs. The save of a StreamElements channel appends its row together with the token and its audit row, and none
+if the newest row already has this channel. An unknown commit puts nothing in force; the next start reads what is stored.
