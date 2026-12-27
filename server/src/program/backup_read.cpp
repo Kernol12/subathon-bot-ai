@@ -38,12 +38,25 @@ struct Fd {
 };
 
 // Opens a file only for reading and does not wait for the writer of a pipe. `info` describes the
-// opened file. If it cannot be opened, `info` only serves to keep the output away from it.
-int open_file(const char *path, struct stat &info) {
+// opened file. If it cannot be opened, `info` only serves to keep the output away from it. `known`
+// becomes false if a file may be there that nobody could look at.
+int open_file(const char *path, struct stat &info, bool &known) {
     const int fd = ::open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
-    if ((fd < 0 ? ::stat(path, &info) : ::fstat(fd, &info)) != 0)
+    if ((fd < 0 ? ::stat(path, &info) : ::fstat(fd, &info)) != 0) {
+        known = known && fd < 0 && (errno == ENOENT || errno == ENOTDIR);
         info = {};
+    }
     return fd;
+}
+
+// Whether an open file has the size and the times of the first look. Reading does not change them.
+bool unchanged(int fd, const struct stat &first) {
+    const auto same = [](const timespec &a, const timespec &b) {
+        return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
+    };
+    struct stat now{};
+    return ::fstat(fd, &now) == 0 && now.st_size == first.st_size &&
+           same(now.st_mtim, first.st_mtim) && same(now.st_ctim, first.st_ctim);
 }
 
 // One read, repeated after a signal. 0 is the end and -1 a failure.
@@ -198,8 +211,9 @@ Status status_of(backup::Result result, const Content &content) {
 BackupRead read_backup(const char *archive, const char *key, const BackupTake &take) {
     BackupRead read{Status::archive_file};
     auto &[archive_info, key_info] = read.inputs;
-    const Fd archive_file(open_file(archive, archive_info));
-    const Fd key_file(open_file(key, key_info));
+    read.inputs_known = true;
+    const Fd archive_file(open_file(archive, archive_info, read.inputs_known));
+    const Fd key_file(open_file(key, key_info, read.inputs_known));
     if (archive_file.value < 0 || !S_ISREG(archive_info.st_mode))
         return read;
     read.status = Status::key_file;
@@ -227,7 +241,13 @@ BackupRead read_backup(const char *archive, const char *key, const BackupTake &t
                       pair.subspan<recovery_file::secret_offset, recovery_file::key_size>()},
                      content, backup::max_content_size, stop);
     read.status = status_of(result, content);
-    if (read.status == Status::opened) {
+    if (read.status != Status::opened)
+        return read;
+    if (!unchanged(archive_file.value, archive_info)) {
+        read.status = Status::archive_file;
+    } else if (!unchanged(key_file.value, key_info)) {
+        read.status = Status::key_file;
+    } else {
         read.configuration_missing = content.configuration_missing;
         read.unopened = content.unopened;
     }

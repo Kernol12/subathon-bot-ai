@@ -22,7 +22,10 @@
 //
 // Exit code 0: the key opens the whole archive and it names no missing part. 2: it opens, but it
 // names one. 1: one fixed line on standard error. A failed output can leave a part of the result.
-// Nothing is printed into one of the two files. No code tells anything about the database inside,
+// Text goes into a regular file only if that file is known to be neither the archive nor the key
+// file, so it does not after wrong arguments or a failed look at one of them. A path that does not
+// exist names no file. Directly before a result both open files are looked at again: a changed size
+// or time refuses the archive or the key file. No code tells anything about the database inside,
 // except that it has the declared size, or about who made the archive.
 namespace subathon::server::program {
 [[nodiscard]] int run_check_backup(int argc, char **argv);
@@ -50,6 +53,7 @@ struct BackupRead {
     std::uint64_t unopened = 0;         // Saved credentials that do not open.
     // The archive and the key file, so that the caller can keep its output away from them.
     std::array<struct stat, 2> inputs{};
+    bool inputs_known = false; // Every path leads to the file in `inputs` or to no file.
 };
 // The recovery key is erased and both files are closed before this returns.
 [[nodiscard]] BackupRead read_backup(const char *archive, const char *key, const BackupTake &take);

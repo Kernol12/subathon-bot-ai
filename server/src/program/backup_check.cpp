@@ -34,10 +34,13 @@ const char *refusal(BackupReadStatus status) {
     }
 }
 
-// Writes all of `text` without a buffer, but nothing into one of the two files.
+// Writes all of `text` without a buffer, but nothing into one of the two files or into a regular
+// file that could be one of them.
 bool print(int fd, std::string_view text, const BackupRead &read) {
     struct stat out{};
-    if (fstat(fd, &out) != 0 || std::ranges::any_of(read.inputs, [&](const struct stat &input) {
+    if (fstat(fd, &out) != 0 || (S_ISREG(out.st_mode) && !read.inputs_known))
+        return false;
+    if (std::ranges::any_of(read.inputs, [&](const struct stat &input) {
             return input.st_dev == out.st_dev && input.st_ino == out.st_ino;
         }))
         return false;

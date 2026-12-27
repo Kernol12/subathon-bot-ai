@@ -184,7 +184,8 @@ chmod 600 backup-recovery.key
   --recovery-key backup-recovery.key
 ```
 
-The command only reads both files. It prints its result and changes nothing.
+The command only reads both files. It prints its result and changes nothing. Neither file may be
+changed during the check, and the check cannot rule out every change made at the same moment.
 
 - **Exit status 0** means that the key opens the whole file and that no part is missing.
 - **Exit status 2** means the same, but the backup is incomplete. The command names what is missing:
