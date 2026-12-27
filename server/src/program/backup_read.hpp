@@ -28,8 +28,8 @@
 // TMPDIR or else /tmp. Every folder above must belong to root or to the caller, must not be a link,
 // and gives neither the group nor others the right to write, unless it is a sticky folder of root.
 // The configuration stays in memory and the credential key in protected memory. If the archive
-// names a missing part, the inside is not checked. Otherwise the command opens the copy only for
-// reading, removes it with its folder at once, and only then checks through the open file: the
+// names a missing part, the inside is not checked. Otherwise the command opens the copy, removes it
+// with its folder at once, blocks every write, and only then checks through the open file: the
 // exact catalog of this program, integrity and foreign keys, the installation, the configuration in
 // effect with its saved sections, the state and the clock, and that the key in the backup opens
 // every saved credential. It replays nothing.
@@ -40,10 +40,9 @@
 //
 // Exit code 0: the key opens the archive, it names no missing part, and the database inside passed
 // every check. 2: it opens, but it names a missing part. 1: one fixed line on standard error, also
-//   for a database that fails a check, of an older or newer version of this program, a temporary
-//   copy that cannot be made, and an interruption. If the copy cannot be removed, only that is
-//   said, whatever else happened.
-// A failed output can leave a part of the result.
+// for a database that fails a check, of an older or newer version of this program, a temporary copy
+// that cannot be made, and an interruption. If the copy cannot be removed, only that is said,
+// whatever else happened. A failed output can leave a part of the result.
 // Text goes into a regular file only if that file is known to be neither the archive nor the key
 // file, so it does not after wrong arguments or a failed look at one of them. A path that does not
 // exist names no file. Directly before a result both open files are looked at again: a changed size

@@ -620,6 +620,16 @@ StorageError LiveClockStore::anchor(SqliteWriter &writer, AnchorRequest request,
         std::move(done));
 }
 
+// Whether the store has neither a head nor a slot.
+static bool empty_pair(const SqliteWorkSession &s) {
+    const auto counts = s.execute({"SELECT (SELECT count(*) FROM main.subathon_app_head),"
+                                   "(SELECT count(*) FROM main.subathon_clock_checkpoint)",
+                                   {}});
+    if (counts.size() != 1 || counts.front().size() != 2)
+        CatalogWriterAccess::refuse_closure(s);
+    return counts.front()[0].toLongLong() == 0 && counts.front()[1].toLongLong() == 0;
+}
+
 // #1328 (N1): the cut as stored. Absent when the store has neither a head nor a slot; anything
 // else goes through the checked cut's selects without a request, and read_snapshot's.
 // The work, and what its result says.
@@ -628,12 +638,7 @@ static auto stored_read() {
     return std::pair(
         [cut](SqliteWorkContext context) -> QVariant {
             const auto s = context.begin();
-            const auto counts = s.execute({"SELECT (SELECT count(*) FROM main.subathon_app_head),"
-                                           "(SELECT count(*) FROM main.subathon_clock_checkpoint)",
-                                           {}});
-            if (counts.size() != 1 || counts.front().size() != 2)
-                CatalogWriterAccess::refuse_closure(s);
-            if (counts.front()[0].toLongLong() != 0 || counts.front()[1].toLongLong() != 0) {
+            if (!empty_pair(s)) {
                 const auto c = read_cut(s, nullptr);
                 LiveStoredCut stored;
                 stored.head = read_snapshot(s, c.o.token);
@@ -674,6 +679,22 @@ StorageError LiveClockStore::read(SqliteWriter &writer, std::function<void(LiveR
 LiveReadOutcome LiveClockStore::read_now(SqliteWriter &writer) {
     const auto [work, outcome] = stored_read();
     return outcome(writer.run_idle_owner_work(work));
+}
+
+bool LiveClockStore::sound(const SqliteWorkSession &s, const std::string &installation,
+                           const std::string &timer_ref, const LiveConfig *config) {
+    if (!config)
+        return empty_pair(s);
+    const auto cut = read_cut(s, nullptr);
+    LiveShared st;
+    try {
+        (void)clock_head::read_sas1(s, st, cut.o);
+        (void)project(st, cut, config->config);
+    } catch (const Refused &) {
+        return false;
+    }
+    return cut.o.configuration == bytes(config->configuration_ref) &&
+           cut.slot.installation == installation && cut.slot.timer == timer_ref;
 }
 
 } // namespace subathon::server::detail

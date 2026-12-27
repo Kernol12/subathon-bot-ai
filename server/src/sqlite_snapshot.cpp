@@ -3,6 +3,7 @@
 
 #include "sqlite_catalog_inspection.hpp"
 #include "sqlite_connection.hpp"
+#include "sqlite_migration_inspection.hpp"
 #include "sqlite_successor_catalog.hpp"
 
 #include <QDir>
@@ -16,6 +17,7 @@
 #include <cerrno>
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits>
 #include <subathon/server/server_file_configuration.hpp>
 #include <sys/file.h>
 #include <sys/stat.h>
@@ -122,7 +124,17 @@ void export_image(const QString &database, const QString &path, qint64 maximum,
     check_stop(stop);
 }
 
-std::optional<QByteArray> configuration(Connection &db) {
+QByteArray installation(Connection &db, qint64 maximum) {
+    return scalar(
+               db,
+               "SELECT installation_ref FROM subathon_account_installation WHERE singleton=1 AND "
+               "typeof(installation_ref)='blob' AND length(installation_ref) BETWEEN 1 AND ?",
+               {maximum})
+        .toByteArray();
+}
+
+// The retained configuration in effect. Absent: no head and no states.
+std::optional<ServerFileConfiguration> configuration(Connection &db) {
     const RetainedLimits limits;
     const auto head =
         rows(db,
@@ -149,12 +161,12 @@ std::optional<QByteArray> configuration(Connection &db) {
                       {qint64(limits.document_bytes), key})
             .toByteArray();
     };
-    const auto decoded = decode_server_file(document(file_ref));
-    const auto *file = std::get_if<ServerFileConfiguration>(&decoded);
+    auto decoded = decode_server_file(document(file_ref));
+    auto *file = std::get_if<ServerFileConfiguration>(&decoded);
     if (!file || file->configuration_ref != ref.toStdString() ||
         file->file_ref != file_ref.toStdString() || file->rules_document != document(ref))
         throw Error::invalid;
-    return ref;
+    return std::move(*file);
 }
 
 QSet<QByteArray> credential_ids(Connection &db) {
@@ -200,13 +212,9 @@ void inspect(const QString &path, Image &image, const CredentialVisitor &visit) 
     image.catalog = inspect_store(catalog->manifest, catalog->hashes, read);
     if (image.catalog != catalog->manifest.steps.size())
         throw Error::invalid;
-    image.installation =
-        scalar(
-            db,
-            "SELECT installation_ref FROM subathon_account_installation "
-            "WHERE singleton=1 AND typeof(installation_ref)='blob' AND length(installation_ref)>0")
-            .toByteArray();
-    image.configuration = configuration(db);
+    image.installation = installation(db, std::numeric_limits<qint64>::max());
+    if (const auto file = configuration(db))
+        image.configuration = QByteArray::fromStdString(file->configuration_ref);
     if (visit)
         visit_credentials(db, visit);
     else
@@ -467,6 +475,20 @@ Image run(const QString &database, const QString &staging, qint64 maximum,
 Result capture(const QString &database, const QString &staging, qint64 maximum,
                const std::atomic_bool &stop, const CredentialVisitor &visit) {
     return testing::capture(database, staging, maximum, stop, {}, visit);
+}
+
+MigrationReason check(const QString &image, qint64 bytes, const StorageLimits &limits,
+                      const std::function<bool()> &opened, const ImageCheck &check,
+                      const CredentialVisitor &visit) {
+    return CatalogWriterAccess::check_image(
+        image, bytes, limits, opened, [&](Connection &db, const SqliteWorkSession &session) {
+            const auto id = installation(db, qint64(RetainedLimits{}.reference_bytes));
+            const auto bound = configuration(db);
+            if (!check(session, id, bound ? &*bound : nullptr))
+                return false;
+            visit_credentials(db, visit);
+            return true;
+        });
 }
 
 Result testing::capture(const QString &database, const QString &staging, qint64 maximum,

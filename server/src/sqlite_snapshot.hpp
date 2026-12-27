@@ -12,6 +12,13 @@
 #include <optional>
 #include <variant>
 
+namespace subathon::server {
+class SqliteWorkSession;
+struct ServerFileConfiguration;
+struct StorageLimits;
+enum class MigrationReason;
+} // namespace subathon::server
+
 namespace subathon::server::detail::snapshot {
 enum class Error {
     cancelled,
@@ -47,6 +54,16 @@ using CredentialVisitor = std::function<void(const QByteArray &scope, const QByt
 // empty.
 [[nodiscard]] Result capture(const QString &database, const QString &staging, qint64 maximum,
                              const std::atomic_bool &stop, const CredentialVisitor &visit = {});
+
+// For check-backup (#1871): checks the image of a backup that holds exactly `bytes` bytes. The
+// catalog comes first, as in CatalogWriterAccess::check_image. Then `check` gets the installation
+// and the retained configuration in effect, or null if the store has not started, and `visit` every
+// credential row as above. The result is `none` if `check` returned true and nothing was thrown.
+using ImageCheck = std::function<bool(const SqliteWorkSession &, const QByteArray &installation,
+                                      const ServerFileConfiguration *bound)>;
+[[nodiscard]] MigrationReason check(const QString &image, qint64 bytes, const StorageLimits &limits,
+                                    const std::function<bool()> &opened, const ImageCheck &check,
+                                    const CredentialVisitor &visit);
 
 namespace testing {
 // Per-call faults and barriers. No dispatch result means run the real export.

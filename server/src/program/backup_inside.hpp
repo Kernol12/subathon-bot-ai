@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <QByteArray>
+#include <QString>
+#include <functional>
+#include <span>
+#include <subathon/server/sqlite_migrations.hpp>
+
+// The check of the database inside an encrypted backup (#1871, contract in backup_read.hpp).
+namespace subathon::server::program {
+struct BackupInside {
+    QString image; // A private file that nobody else changes, with exactly `bytes` bytes.
+    qint64 bytes;
+    QByteArray configuration;           // The included file, or empty.
+    std::span<const unsigned char> key; // The SKP1 file in protected memory, or empty.
+    // Runs once when the image is open and before anything in it is read. It may remove the file.
+    // False ends the check.
+    std::function<bool()> opened;
+};
+// Needs a QCoreApplication. `none`: every check passed. `unsupported_version`: the database is of
+// another version of this program. Everything else: something inside is wrong or cannot be read.
+// The caller has authenticated all of it.
+[[nodiscard]] MigrationReason check_inside(const BackupInside &backup);
+} // namespace subathon::server::program

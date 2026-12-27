@@ -236,21 +236,32 @@ chmod 600 backup-recovery.key
   --recovery-key backup-recovery.key
 ```
 
-The command only reads both files. It prints its result and changes nothing. Neither file may be
-changed during the check, and the check cannot rule out every change made at the same moment.
+The command only reads both files and never changes them. Neither file may be changed during the
+check, and the check cannot rule out every change made at the same moment.
 
-- **Exit status 0** means that the key opens the backup, and that the backup reports no missing
-  parts.
+- **Exit status 0** means that the key opens the backup, that the backup reports no missing parts,
+  and that the database inside, its saved settings and the clock passed every check. The key in the
+  backup also opens every saved credential.
 - **Exit status 2** means that the key opens it, but it reports a missing configuration file, saved
-  credentials that did not open when the backup was made, or both.
-- **The contents of the configuration and of the database are not checked,** and also not whether
-  the credentials work. Neither result proves that the backup can be restored, and no command
-  restores one yet (#326).
+  credentials that did not open when the backup was made, or both. The database inside was then not
+  checked.
+- **Not checked** is whether the providers still accept the credentials. No result proves that the
+  backup can be restored, and no command restores one yet (#326).
 - **Exit status 1** means that nothing is confirmed. The backup may be damaged, cut off or made for
   another key. After a change of the key, older backups need their older `backup-recovery.key`.
 - **`Check the recovery key file`** means that it is no recovery key, or that it does not belong to
   you alone. A USB stick may not support Linux rights. Then make a private copy on the computer
   first, and delete it after the check.
+- **`This program cannot check this database version`** means that the backup comes from an older or
+  newer version. Use the program version that made it.
+- **The database needs free space for a short time.** The command puts a readable copy into a new
+  private folder `subathon-check-…` in `/tmp`, or in the folder that `TMPDIR` names. If `/tmp` lies
+  in memory and is too small, use `TMPDIR=/var/tmp`. Other accounts may not be able to change the
+  folder's path, which must be absolute and without links.
+- **The copy is gone before the database is checked,** also after Ctrl+C. If the command says
+  `A temporary database may remain`, or if it was killed hard while it made the copy, look for a
+  `subathon-check-…` folder there. Delete it when no check runs any more. It holds readable data of
+  your server.
 - **`Could not use the encryption library or protected memory`** usually means that your account may
   lock too little memory. 256 KiB are enough (`ulimit -l`).
 - **Keep the recovery key offline** and never give it to the server. The command does not store it.
