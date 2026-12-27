@@ -355,9 +355,13 @@ QByteArray store_file(const QString &path) {
 // removal of surplus copies.
 Answer make_recorded(const Job &job, const Request &request, BackupRecord record) {
     StoreLock stopped; // Until the result is on the disk.
-    if (request.kind == "pre-upgrade" && !stopped.acquire(job.database.filePath(), LOCK_EX))
-        throw Refusal{errno == EWOULDBLOCK ? "Stop the server first.\n"
-                                           : "The lock file beside the database cannot be used.\n"};
+    if (request.kind == "pre-upgrade") {
+        const auto lock = stopped.acquire(job.database.filePath(), LOCK_EX);
+        if (lock == StoreLockResult::held)
+            throw Refusal{"Stop the server first.\n"};
+        if (lock != StoreLockResult::taken)
+            throw Refusal{QByteArray(store_lock_refusal(lock)) + '\n'};
+    }
     Entry entry{Fd(private_folder(job.folder.value, "requests")), job.backups + "requests",
                 std::move(record)};
     auto records = read_records(entry.folder.value, entry.path);

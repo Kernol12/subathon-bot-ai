@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "backup_schedule.hpp"
 
+#include "backup_request.hpp"
+
 #include <QRegularExpression>
 #include <QUuid>
+#include <algorithm>
+#include <array>
 #include <utility>
 
 namespace subathon::server::program {
@@ -13,6 +17,19 @@ constexpr qsizetype output_limit = 4096; // Both channels together.
 // Keeps at most one byte more than the limit, which is enough to refuse the output.
 void keep(QByteArray &kept, const QByteArray &more) {
     kept += more.left(output_limit + 1 - kept.size());
+}
+
+// Only the three facts of a backup that is not due, with dates that exist.
+bool not_due(const QByteArray &out) {
+    static const QRegularExpression facts(
+        R"(\Abackup\.last_complete=(?:none|(\d{8}T\d{6}Z))\n)"
+        R"(backup\.last_failure=(?:none|(\d{8}T\d{6}Z) (?:failed|incomplete|pending))\n)"
+        R"(backup\.next_due=(\d{8}T\d{6}Z)\n\z)");
+    const auto match = facts.match(QString::fromLatin1(out));
+    return match.hasMatch() && std::ranges::all_of(std::array{1, 2, 3}, [&](int at) {
+               const auto utc = match.captured(at).toLatin1();
+               return utc.isEmpty() || is_utc(utc);
+           });
 }
 } // namespace
 
@@ -77,10 +94,6 @@ void BackupSchedule::end(const char *reason) {
 // Once per child: its output goes to the log unless it only says that no backup is due.
 void BackupSchedule::settle(const char *problem) {
     static const QRegularExpression lines(R"(\A(?:[ -~]{0,256}\n)*+\z)");
-    static const QRegularExpression not_due(
-        R"(\Abackup\.last_complete=(?:none|\d{8}T\d{6}Z)\n)"
-        R"(backup\.last_failure=(?:none|\d{8}T\d{6}Z (?:failed|incomplete|pending))\n)"
-        R"(backup\.next_due=\d{8}T\d{6}Z\n\z)");
     keep(out_, process_.readAllStandardOutput());
     keep(err_, process_.readAllStandardError());
     const auto out = std::exchange(out_, {}), err = std::exchange(err_, {});
@@ -91,8 +104,7 @@ void BackupSchedule::settle(const char *problem) {
         qWarning("Backup output refused.");
     else if (!problem && out.count('\n') + err.count('\n') == out.size() + err.size())
         qWarning("Backup ended without a message (exit code %d).", process_.exitCode());
-    else if (first_ || problem || process_.exitCode() != 0 || !err.isEmpty() ||
-             !matches(not_due, out))
+    else if (first_ || problem || process_.exitCode() != 0 || !err.isEmpty() || !not_due(out))
         for (const auto &line : (out + err).split('\n'))
             if (!line.isEmpty())
                 qInfo("%s", line.constData());
