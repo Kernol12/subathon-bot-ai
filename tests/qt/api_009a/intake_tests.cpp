@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "program/review_service.hpp"
 #include "providers.hpp"
 #include "sqlite_receipt_read.hpp"
+#include <set>
+#include <subathon/server/testing/rule_chain_state_access.hpp>
 #ifdef WRITER_PROFILE_889
 #include "program/writer_profile.hpp"
 #endif
@@ -134,9 +137,203 @@ bool admittedBoth(Providers &p) {
         return false;
     p.drive();
     return p.c.follows(85000) && p.c.r.count("subathon_contributions") == 1 &&
-           p.final(tip(), 1, Verdict::recorded) && p.c.r.count("subathon_receipts") == 2 &&
-           p.c.r.count("subathon_contributions") == 1 && p.c.follows(85000);
+           p.final(tip(), 1, Verdict::admitted) && p.c.r.count("subathon_receipts") == 2 &&
+           p.c.r.count("subathon_contributions") == 2 && p.c.r.count("subathon_app_effects") == 1 &&
+           p.c.follows(85000);
 }
+
+// #1587. The file M of streamelements-live-tips-v1.md section 8: a confirmed tip of at least 4.20
+// EUR earns 5,000 ms, under a cap of 82,000, and 2.5 points towards the targets 1, 2 and 4.
+using Blocker = core::ContributionBlocker;
+using Blockers = std::set<Blocker>;
+const Targets tipTargets{point, 2 * point, 4 * point};
+QByteArray tipFile(bool twitch = false,
+                   const QByteArray &settlement = "accept_provider_settlement") {
+    auto file = providerFile(twitch, true, R"({"kind":"payment_received","condition":[
+{"all":[1,2,3,4]},{"text":{"field":"provider","op":"equal","value":"streamelements"}},
+{"text":{"field":"payment_kind","op":"equal","value":"tip"}},
+{"payment_evidence":{"value":"confirmed","op":"equal"}},
+{"money":{"field":"source_amount","op":"at_least","amount":"4.20","currency":"EUR"}}]})");
+    file = edit(file, R"("maximum_main_ms": null)", R"("maximum_main_ms": 82000)");
+    file = edit(file, R"("targets": [)", R"("targets": [{"milestone_ref":"m1","target_points":"1"},
+{"milestone_ref":"m2","target_points":"2"},{"milestone_ref":"m3","target_points":"4"})");
+    file = edit(file, R"("actions": [)", R"("actions": [{"action_ref":"points","version_ref":"1",
+"delta":{"unit":"micro_points","target_ref":"track","fixed":"2500000"}},)");
+    return edit(file, "accept_provider_settlement", settlement);
+}
+std::string altered(const std::string &frame, const QByteArray &from, const QByteArray &to) {
+    return edit(QByteArray::fromStdString(frame), from, to).toStdString();
+}
+// A tip with its own transaction.
+std::string paid(const std::string &id = "one", std::string status = "success",
+                 std::string currency = "EUR", std::string amount = "4.20") {
+    return altered(tip(id, status, currency, amount), "shared",
+                   "paid-" + QByteArray::fromStdString(id));
+}
+QString blob(int receipt) {
+    return "X'" + QString::fromLatin1(encode_receipt_uint64(std::uint64_t(receipt)).toHex()) + "'";
+}
+// -1 without custody.
+int phase(Credit &c, int receipt = 1) {
+    const auto rows =
+        c.r.inspect("SELECT phase FROM subathon_rule_intake WHERE receipt_id=" + blob(receipt));
+    return rows.empty() ? -1 : rows.front().front().toInt();
+}
+void awards(Credit &c, int passes, int effects) {
+    for (const auto *table : {"app_claims", "app_operations", "rule_chain_units"})
+        require(c.r.count(QString("subathon_") + table) == passes, "one row for each pass");
+    require(c.r.count("subathon_app_effects") == effects && !c.r.count("subathon_app_jobs"),
+            "effects and no job");
+}
+SqlRows components(Credit &c, int receipt) {
+    return c.r.inspect("SELECT component_kind,units FROM subathon_app_components JOIN "
+                       "subathon_app_operations USING(operation_scope,operation_ref) WHERE "
+                       "receipt_id=" +
+                       blob(receipt) + " ORDER BY component_kind");
+}
+// The totals of T01, once: 2,000 of the 5,000 ms fit, m1 and m2 are reached, 1.5 points to m3.
+void earned(Credit &c, int receipt = 1, int unit = 1) {
+    require(phase(c, receipt) == 4, "the tip is applied");
+    require(c.follows(82000, 2500000), "82,000 ms left, no debt and 2.5 points");
+    awards(c, 1, 2);
+    require(components(c, receipt) == SqlRows{{0, 2000}, {1, 0}, {2, 2500000}, {5, 3000}},
+            "the applied and the limited time");
+    reached(c, tipTargets, {{receipt, 2500000, 2, unit}});
+    require(figures(c) == std::vector<qint64>{2, 0, 1500000, 500000, 2000000}, "the way to m3");
+}
+// `passes` units that matched no rule, and no effect of any tip.
+void unpaid(Credit &c, int passes) {
+    awards(c, passes, 0);
+    reached(c, tipTargets, {});
+    const auto h = c.head();
+    require(h.timer.main_remaining_ms == 80000 && !h.time_debt_ms && h.balances.size() == 1 &&
+                !h.balances.front().units,
+            "unchanged balances");
+}
+// A tip in phase 3 has its one initial plan, exactly these stored reasons and no award.
+core::ContributionState waits(Credit &c, const Blockers &reasons, int receipt = 1) {
+    const auto plan = "rule-intake:" + std::to_string(receipt) + "/plan";
+    std::optional<core::ContributionState> state;
+    c.work([&](auto &s) {
+        const auto read = SqliteApplicationBundleStore(s)
+                              .read_inputs({plan, 1}, ApplicationSubjectKind::contribution)
+                              .inputs;
+        if (read && read->actual_plan_head == 1 && read->current_contribution)
+            state = read->current_contribution->contribution.state;
+    });
+    require(state && c.r.count("subathon_plan_revisions WHERE plan_ref=CAST('" +
+                               QString::fromStdString(plan) + "' AS BLOB)") == 1,
+            "one initial plan");
+    const auto blockers = core::assess_contribution_eligibility(*state).blockers;
+    require(blockers == reasons, "exactly the expected reasons");
+    require(!c.r.count("subathon_app_operations WHERE receipt_id=" + blob(receipt)) &&
+                !c.r.count("subathon_rule_chain_units WHERE receipt_id=" + blob(receipt)),
+            "no award of the held tip");
+    return *state;
+}
+// Tips that a file with a Cheer rule only does not reward. `passes` of them could run.
+bool unrewarded(Providers &p, int tips, int passes) {
+    p.drive();
+    return p.c.r.count("subathon_receipts") == tips &&
+           p.c.r.count("subathon_contributions") == tips &&
+           p.c.r.count("subathon_rule_intake") == tips &&
+           p.c.r.count("subathon_rule_intake WHERE phase=4") == passes &&
+           p.c.r.count("subathon_app_operations") == passes &&
+           !p.c.r.count("subathon_app_effects") && p.c.follows(80000);
+}
+
+// The real owners on the enrollment of `p`, for one stored step beside the program.
+struct Owner final : ci::StartupProfileRegistry {
+    Providers &p;
+    const LaneSet lanes = *p.intake->status().lanes;
+    const ci::StartupLane &lane = lanes.configuration.lanes.front();
+    se::Registration reg{astroScope, "providers.v1", lane.profile_revision, lane.cursor_contract,
+                         lane.planned_generation};
+    se::History history{reg};
+    se::Live live;
+    ci::HistoryProfile route{*this, se::profile(reg, history, live), {}};
+    IntakeAuthority authority{p.c.r.db, p.policy, p.c.file, lanes};
+    ci::StartupOwner startup{*p.c.r.writer, lanes.configuration, *this, authority,
+                             ci::StartupExecutionAccount{"I", "A"}};
+    explicit Owner(Providers &providers) : p(providers) {}
+    std::shared_ptr<const ci::StartupProfile> select(const ci::Scope &scope, const QByteArray &,
+                                                     const QByteArray &) override {
+        return scope == astroScope ? route.snapshot : nullptr;
+    }
+    template <class Result> Result run(decltype(ci::OwnerInputs::capture) capture, auto submit) {
+        const ci::OwnerInputs inputs{[this](auto action, const auto &scope) {
+                                         return std::get<ci::Authorization>(
+                                             authority.current(action, scope));
+                                     },
+                                     history,
+                                     std::move(capture),
+                                     {},
+                                     {}};
+        acct_004_award::AwardPorts unused;
+        auto ports = unused.ports();
+        const ci::HandoffValidators validators{};
+        ci::IntakeOwner owner{
+            *p.c.r.writer,
+            startup,
+            inputs,
+            [this](auto &scope) { return scope == astroScope ? &route : nullptr; },
+            {},
+            {},
+            {},
+            validators,
+            ports,
+            {ApplicationPrincipalKind::automation, "I", "A"}};
+        return awaitResult<Result>([&](auto done) { submit(owner, done); });
+    }
+    // The delivery without a cut, which recorded every tip before #1587.
+    Verdict record(const std::string &frame) {
+        auto context = lanes.astro.value();
+        context.arrival.server_timestamp_utc_ms = 1000;
+        context.arrival.connection_ref = "astro-1";
+        Forward journal;
+        const auto capture = [&](const ci::Item &item) {
+            return std::get<std::optional<ci::CapturedSupport>>(p.intake->capture(context, item))
+                .value();
+        };
+        const auto out = run<se::DeliveryOutcome>(capture, [&](auto &owner, auto done) {
+            require(se::deliver(owner, context, frame, 1, {"room-1", 1, "I", "astro"}, journal,
+                                done) == se::DeliveryAdmission{StorageError::none},
+                    "queued without a cut");
+        });
+        return out.verdict.value();
+    }
+    void advance() {
+        const auto out = run<ci::IntakeOutcome>({}, [](auto &owner, auto done) {
+            require(rule_intake::advance(owner, done) == StorageError::none, "queued step");
+        });
+        require(out.result && out.result->attempt, "one committed step of the custody");
+    }
+};
+// The server ends directly after the receipt of a tip and `steps` more committed steps.
+void stopAfter(Providers &p, int steps) {
+    Owner owner(p);
+    p.astroSink(ws::Text{p.connection, paid()});
+    p.detach();
+    for (int i = 0; phase(p.c) == i && i < steps; ++i)
+        owner.advance();
+}
+// The shipped rule host beside the stopped intake, for steps that no route offers yet.
+struct Host {
+    rs::RootCapture root;
+    rule_intake::Arrivals arrivals{"I", root, 1};
+    SetupPorts clock;
+    ServerFileResolution file;
+    ServerFileRuleActions actions{file, clock};
+    ProgramMilestones milestones;
+    PermissionGraphRuleAuthority authority{"I", combined_permission_graph_trust()};
+    rs::RuleChainHost host;
+    explicit Host(Credit &c)
+        : root{c.file.rules, std::vector<std::string>(c.file.rules.data().rules.size(), "A")},
+          clock(c), file(c.file),
+          host(*c.r.writer, "I", {arrivals, actions, milestones, &authority}) {
+        require(host.start() == rs::ChainRefusal::none, "rule host");
+    }
+};
 
 // #1690: the first Cheer is credited, so the clock reads its head again at its next step. Then one
 // support event waits in the Qt event loop, as a delivery of either provider does.
@@ -196,9 +393,10 @@ struct Waiting {
             return;
         auto lane = p.intake->status().astro.value();
         require(lane.completions == 1 && lane.terminal &&
-                    lane.terminal->verdict == Verdict::recorded &&
-                    p.c.r.count("subathon_contributions") == 1,
-                "the tip is recorded only");
+                    lane.terminal->verdict == Verdict::admitted &&
+                    p.c.r.count("subathon_contributions") == 2 &&
+                    p.c.r.count("subathon_app_effects") == 1,
+                "the tip has custody, and no rule rewards it");
     }
     std::optional<core::TimerClockStep> heartbeat() {
         auto slot = awaitResult<sd::LiveReadOutcome>([&](auto done) {
@@ -249,10 +447,10 @@ struct Retrying : Waiting {
                     SqlRows{{qlonglong(main)}},
                 "the time that is left");
     }
-    // `credits` Cheers of 5,000 each, and nothing twice.
-    void credited(const Originals &receipts, int credits, std::int64_t head) {
+    // `credits` Cheers of 5,000 each, `tips` that no rule rewards, and nothing twice.
+    void credited(const Originals &receipts, int credits, std::int64_t head, int tips = 0) {
         kept(receipts);
-        require(p.c.r.count("subathon_contributions") == credits &&
+        require(p.c.r.count("subathon_contributions") == credits + tips &&
                     p.c.r.count("subathon_app_effects") == credits &&
                     p.c.head().timer.main_remaining_ms == head,
                 "every Cheer is credited once");
@@ -328,6 +526,25 @@ class IntakeTests final : public QObject {
                 auto proof = std::get_if<Proof>(&value);
                 return proof && *proof == Proof::unproved;
             };
+            const auto tipProof = [&](const ci::Selection &s, const ci::Item &i) {
+                return std::get<Proof>(p.intake->validate(s, i));
+            };
+            const auto tips = lanes.astro->source;
+            const auto old = Forward{}.parse(tip());
+            auto live = old;
+            live.normalized = "streamelements.astro.tip.v2";
+            live.disjointness_proof = "streamelements.astro:channel.tips.v1";
+            QCOMPARE(tipProof(tips, live), Proof::proved);
+            QCOMPARE(tipProof(tips, old), Proof::unproved);
+            QCOMPARE(tipProof(lanes.twitch->active, live), Proof::unproved);
+            auto elsewhere = tips;
+            elsewhere.scope.account = "room-2";
+            QCOMPARE(tipProof(elsewhere, live), Proof::unproved);
+            elsewhere = tips;
+            elsewhere.fence.generation = "other";
+            QCOMPARE(tipProof(elsewhere, live), Proof::unproved);
+            live.disjointness_proof = "twitch.eventsub:channel.cheer.v1";
+            QCOMPARE(tipProof(tips, live), Proof::unproved);
             QVERIFY(unproved(lanes.astro->source));
             auto wrong = lanes.twitch->active;
             wrong.profile = lanes.astro->source.profile;
@@ -403,16 +620,17 @@ class IntakeTests final : public QObject {
     void C05a_replay() {
         row([] {
             Providers p;
-            QVERIFY(p.activate() && p.ack() && p.final(tip(), 1, Verdict::recorded));
-            QVERIFY(p.final(tip(), 2, Verdict::retry) && p.audit(1));
+            QVERIFY(p.activate() && p.ack() && p.final(tip(), 1, Verdict::admitted));
+            QVERIFY(p.final(tip(), 2, Verdict::retry) && unrewarded(p, 1, 1));
         });
     }
     void C05b_shared_transaction() {
         row([] {
             Providers p;
-            QVERIFY(p.activate() && p.ack() && p.final(tip(), 1, Verdict::recorded) &&
-                    p.final(tip("two"), 2, Verdict::recorded));
-            QVERIFY(p.audit(2));
+            QVERIFY(
+                p.activate() && p.ack() && p.final(tip(), 1, Verdict::admitted) &&
+                p.final(tip("two"), 2, Verdict::held, ci::HoldReason::repeated_payment_reference));
+            QVERIFY(unrewarded(p, 2, 1));
             p.c.work([](auto &s) {
                 auto a = read_receipt(s, {1}), b = read_receipt(s, {2});
                 require(
@@ -449,11 +667,11 @@ class IntakeTests final : public QObject {
             QVERIFY(before && before->admission == se::DeliveryAdmission{StorageError::none} &&
                     !before->terminal && !before->completions);
             auto after = p.drive().astro;
-            QVERIFY(after && after->terminal && after->terminal->verdict == Verdict::recorded &&
+            QVERIFY(after && after->terminal && after->terminal->verdict == Verdict::admitted &&
                     after->terminal->intake.completion && after->completions == 1);
             auto &work = std::get<SqliteWorkResult>(*after->terminal->intake.completion);
             QVERIFY(work.transaction == Tx::committed && work.error == WorkError::none &&
-                    p.audit(1));
+                    unrewarded(p, 1, 1));
             QCOMPARE(p.intake->status().astro->completions, 1u);
         });
     }
@@ -493,7 +711,8 @@ class IntakeTests final : public QObject {
         row([] {
             Providers p;
             auto huge = tip("large", "success", "EUR", "1" + std::string(599, '0'));
-            QVERIFY(p.activate() && p.ack() && p.final(huge, 1, Verdict::held));
+            QVERIFY(p.activate() && p.ack() &&
+                    p.final(huge, 1, Verdict::held, ci::HoldReason::numeric_overflow));
             auto report = p.intake->status().astro.value();
             QVERIFY(!report.item_gaps && report.gaps.empty() &&
                     p.c.r.count("subathon_intake_holds WHERE reason=1 AND amount_length=600") ==
@@ -540,9 +759,8 @@ class IntakeTests final : public QObject {
             QMetaObject::invokeMethod(&w.here, [&] { woken = w.wake(); }, Qt::QueuedConnection);
             w.p.c.manual(true);
             w.once(twitch, 85000);
-            if (twitch)
-                QVERIFY(w.p.c.r.count("subathon_rule_intake WHERE phase=3 AND receipt_id="
-                                      "X'0000000000000002'") == 1);
+            QVERIFY(w.p.c.r.count("subathon_rule_intake WHERE phase=3 AND receipt_id="
+                                  "X'0000000000000002'") == 1);
             QVERIFY(woken);
             // The clock runs again after the pause and writes its next checkpoint.
             w.p.c.manual(false);
@@ -617,13 +835,13 @@ class IntakeTests final : public QObject {
             rig = &w;
             w.p.drive();
             QVERIFY(met);
-            // 85,000 less the 6,000 since the first credit; the second Cheer adds 5,000.
-            w.once(twitch, twitch ? 84000 : 85000);
+            // 85,000 less the 6,000 since the first credit; only a second Cheer adds 5,000.
+            w.once(twitch, twitch ? 84000 : 79000);
             // Nothing was written by the checkpoint, and the clock is armed again.
             QVERIFY(!w.heartbeat() && w.p.c.r.wake);
             auto last = sd::clock_head::decode_sas1(w.p.c.head().envelope.document).value();
             QCOMPARE(last.clock.segments.size(), 1u);
-            QCOMPARE(last.clock.segments.front().elapsed_ms, twitch ? 6000 : 0);
+            QCOMPARE(last.clock.segments.front().elapsed_ms, 6000);
             w.p.detach();
         });
     }
@@ -712,20 +930,20 @@ class IntakeTests final : public QObject {
             w.p.detach();
         });
     }
-    void retryingTip() { // I3
+    void retryingTip() { // I3: 85,000 - 1,500, then - 500
         row([] {
             Retrying w;
             w.at(1500);
             w.post(false);
-            auto recorded = [&] {
-                w.credited({{"m1", 1000}, {"one", 2500}}, 1, 85000);
+            auto admitted = [&] {
+                w.credited({{"m1", 1000}, {"one", 2500}}, 1, 83500, 1);
                 auto lane = w.p.intake->status().astro.value();
                 QVERIFY(lane.completions == 1 && lane.terminal &&
-                        lane.terminal->verdict == Verdict::recorded);
+                        lane.terminal->verdict == Verdict::admitted);
             };
-            recorded();
-            w.recovers(2000, 2000, 83000);
-            recorded();
+            admitted();
+            w.recovers(2000, 500, 83000);
+            admitted();
             w.p.detach();
         });
     }
@@ -739,6 +957,331 @@ class IntakeTests final : public QObject {
             w.recovers(3000, 1500, 87000);
             w.credited({{"m1", 1000}, {"m2", 2500}}, 2, 88500);
             w.p.detach();
+        });
+    }
+    // #1587: T01 to T17 and K01 of streamelements-live-tips-v1.md section 8. The totals come from
+    // that table, never from the program.
+    void T01_confirmed_tip() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            auto frame = altered(paid(), R"("createdAt":"2026-01-02T03:04:05.123Z")",
+                                 R"("approved":"rejected")");
+            frame = altered(frame, R"(,"user":{"username":"Viewer"})", "");
+            p.astroSink(ws::Text{p.connection, frame});
+            // The acknowledged custody alone wakes the intake.
+            QVERIFY(QTest::qWaitFor([&] { return phase(p.c) == 4; }, 5000));
+            const auto lane = p.intake->status().astro.value();
+            QVERIFY(lane.completions == 1 && lane.terminal->verdict == Verdict::admitted);
+            earned(p.c);
+            QVERIFY(p.c.r.count("subathon_receipts") == 1 &&
+                    p.c.r.count("subathon_intake_entries") == 1 &&
+                    p.c.r.count("subathon_contributions") == 1);
+            p.c.work([](auto &s) {
+                const auto kept = read_receipt(s, {1}).value();
+                const auto &facts = kept.original_facts;
+                require(kept.original_arrival.server_timestamp_utc_ms == 1000 &&
+                            facts.money == core::ReceiptMoney{"4.20", "EUR"} && !facts.actor_id &&
+                            !facts.actor_display_name && !facts.source_timestamp_utc_ms,
+                        "the exact money and nothing invented");
+            });
+        });
+    }
+    void T02_below_the_amount() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            QVERIFY(p.final(paid("one", "success", "EUR", "4.199999999999999999"), 1,
+                            Verdict::admitted));
+            QCOMPARE(phase(p.c), 4);
+            unpaid(p.c, 1);
+        });
+    }
+    void T03_topics_and_repeats() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            const auto other = altered(paid(), "channel.tips", "channel.tips.moderation");
+            p.astroSink(ws::Text{p.connection, other});
+            QVERIFY(!p.drive().astro->completions && !p.c.r.count("subathon_receipts"));
+            QVERIFY(p.final(paid(), 1, Verdict::admitted));
+            p.astroSink(ws::Text{p.connection, other});
+            QCOMPARE(p.drive().astro->completions, 1u);
+            QVERIFY(p.final(altered(paid(), "event-one", "event-two"), 2, Verdict::retry));
+            QVERIFY(p.reconnect() && p.final(paid(), 3, Verdict::retry));
+            QCOMPARE(p.c.r.count("subathon_receipts"), 1);
+            earned(p.c);
+        });
+    }
+    void T04_changed_repeat() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted));
+            QCOMPARE(phase(p.c), 4);
+            p.relaunch();
+            QVERIFY(p.activate() && p.ack());
+            const auto before = p.c.r.image();
+            QVERIFY(p.final(paid(), 1, Verdict::retry));
+            int n = 1;
+            for (const auto &frame :
+                 {paid("one", "success", "EUR", "4.2"), altered(paid(), "paid-one", "paid-two"),
+                  paid("one", "unknown")})
+                QVERIFY(p.final(frame, ++n, Verdict::conflict));
+            QVERIFY(p.c.r.image() == before);
+            earned(p.c);
+        });
+    }
+    void T05_recorded_before() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate());
+            QCOMPARE(Owner(p).record(tip()), Verdict::recorded);
+            const QString entry = "SELECT * FROM subathon_intake_entries WHERE receipt_id="
+                                  "X'0000000000000001'";
+            const auto old = p.c.r.inspect(entry);
+            const auto untouched = [&] {
+                const auto rows = p.c.r.inspect("SELECT input,provenance,disposition,phase FROM "
+                                                "subathon_intake_entries WHERE receipt_id="
+                                                "X'0000000000000001'");
+                const auto kept = ci::owner::decode_capture(rows.at(0)[1].toByteArray());
+                return rows.at(0)[0].toByteArray() == "streamelements.astro.tip.v1" &&
+                       rows.at(0)[2] == 3 && rows.at(0)[3] == 2 && kept &&
+                       kept->item.disjointness_proof.isEmpty() && phase(p.c) == -1 &&
+                       p.c.r.inspect(entry) == old;
+            };
+            QVERIFY(untouched() && p.audit(1));
+            p.relaunch();
+            QVERIFY(p.activate() && p.ack() && p.final(tip(), 1, Verdict::retry));
+            QVERIFY(p.final(tip("one", "success", "EUR", "4.2"), 2, Verdict::conflict));
+            QVERIFY(p.reconnect() && p.final(tip(), 3, Verdict::retry));
+            QVERIFY(untouched() && p.audit(1) && !p.c.r.count("subathon_intake_payment_keys"));
+            QVERIFY(p.final(tip("two"), 4, Verdict::admitted));
+            earned(p.c, 2);
+            QVERIFY(untouched() && p.c.r.count("subathon_contributions") == 1 &&
+                    p.c.r.count("subathon_intake_payment_keys") == 1);
+        });
+    }
+    void T06_unknown_status() {
+        row([] {
+            Providers p(tipFile());
+            const Blockers both{Blocker::evidence_review_required,
+                                Blocker::settlement_review_required};
+            QVERIFY(p.activate() && p.ack());
+            QVERIFY(p.final(paid("one", "unknown"), 1, Verdict::admitted));
+            QCOMPARE(phase(p.c), 3);
+            QVERIFY(p.final(paid(), 2, Verdict::conflict));
+            p.relaunch();
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::conflict));
+            QCOMPARE(waits(p.c, both).payment_evidence, core::PaymentEvidence::unknown);
+            unpaid(p.c, 0);
+        });
+    }
+    void T07_settlement_review() {
+        row([] {
+            Providers p(tipFile(false, "require_settlement_review"));
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted));
+            QCOMPARE(phase(p.c), 3);
+            const auto state = waits(p.c, {Blocker::settlement_review_required});
+            QVERIFY(state.payment_evidence == core::PaymentEvidence::confirmed &&
+                    state.conditions.settlement == core::SettlementGate::unresolved &&
+                    state.conditions.settlement_admission.reason ==
+                        core::UnresolvedSettlementReason::refund_coverage_unverified);
+            unpaid(p.c, 0);
+        });
+    }
+    void T08_every_reason() {
+        row([] {
+            Providers p(tipFile(false, "record_only"));
+            QVERIFY(p.activate() && p.ack());
+            p.c.manual(true);
+            QVERIFY(p.final(altered(paid("one", "success", "USD"), R"("status":"success",)", ""), 1,
+                            Verdict::admitted));
+            p.c.manual(false);
+            p.drive();
+            QCOMPARE(phase(p.c), 3);
+            waits(p.c, {Blocker::settlement_record_only, Blocker::settlement_review_required,
+                        Blocker::evidence_review_required, Blocker::missing_rate,
+                        Blocker::review_pending});
+            unpaid(p.c, 0);
+        });
+    }
+    void T09_foreign_currency() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            QVERIFY(p.final(paid("one", "success", "USD"), 1, Verdict::admitted));
+            QCOMPARE(phase(p.c), 3);
+            const auto value = waits(p.c, {Blocker::missing_rate}).conditions.valuation;
+            QVERIFY(value.original_money == (core::ReceiptMoney{"4.20", "USD"}) &&
+                    !value.resolution_ref);
+            unpaid(p.c, 0);
+        });
+    }
+    void T10_repeated_payment() {
+        row([] {
+            Providers p(tipFile());
+            const auto hold = ci::HoldReason::repeated_payment_reference;
+            QVERIFY(p.activate() && p.ack() && p.final(tip(), 1, Verdict::admitted));
+            QVERIFY(p.final(tip("two"), 2, Verdict::held, hold) &&
+                    p.final(tip("two"), 3, Verdict::retry, hold));
+            for (int launch = 0; launch < 2; ++launch) {
+                QCOMPARE(phase(p.c, 2), 3);
+                waits(p.c, {Blocker::review_pending}, 2);
+                QCOMPARE(p.c.r.count("subathon_intake_holds WHERE reason=0"), 1);
+                QCOMPARE(p.c.r.count("subathon_contributions"), 2);
+                earned(p.c);
+                if (launch)
+                    break;
+                p.relaunch();
+                QVERIFY(p.activate() && p.ack() && p.final(tip("two"), 1, Verdict::retry, hold));
+            }
+        });
+    }
+    void T11_two_tips() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack() && p.final(paid(), 1, Verdict::admitted) &&
+                    p.final(paid("two"), 2, Verdict::admitted));
+            QVERIFY(phase(p.c) == 4 && phase(p.c, 2) == 4);
+            QVERIFY(p.c.follows(82000, 5000000));
+            awards(p.c, 2, 4);
+            QCOMPARE(components(p.c, 1), (SqlRows{{0, 2000}, {1, 0}, {2, 2500000}, {5, 3000}}));
+            QCOMPARE(components(p.c, 2), (SqlRows{{0, 0}, {1, 0}, {2, 2500000}, {5, 5000}}));
+            reached(p.c, tipTargets, {{1, 2500000, 2}, {2, 5000000, 1}});
+        });
+    }
+    void T12_missing_facts() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            const auto gaps = p.intake->status().astro->item_gaps;
+            p.astroSink(
+                ws::Text{p.connection, altered(paid("a"), R"("transactionId":"paid-a",)", "")});
+            p.astroSink(ws::Text{p.connection, paid("b", "success", "eur")});
+            const auto lane = p.drive().astro.value();
+            QVERIFY(lane.item_gaps == gaps + 2 && !lane.completions &&
+                    !p.c.r.count("subathon_receipts"));
+            QVERIFY(p.final(paid(), 1, Verdict::admitted));
+            earned(p.c);
+        });
+    }
+    // T13 to T15: the server ends after the receipt, the first or the second committed step.
+    void T13_stopped_server_data() {
+        QTest::addColumn<int>("steps");
+        QTest::newRow("T13-receipt") << 0;
+        QTest::newRow("T14-evidence") << 1;
+        QTest::newRow("T15-captured") << 2;
+    }
+    void T13_stopped_server() {
+        QFETCH(int, steps);
+        row([&] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            stopAfter(p, steps);
+            QCOMPARE(phase(p.c), steps);
+            QCOMPARE(p.c.r.count("subathon_contributions"), steps ? 1 : 0);
+            const QString plans = "SELECT * FROM subathon_plan_revisions WHERE plan_ref="
+                                  "CAST('rule-intake:1/plan' AS BLOB)";
+            const auto plan = p.c.r.inspect(plans);
+            QCOMPARE(plan.size(), steps == 2 ? 1 : 0);
+            const auto cid = "SELECT contribution_id FROM subathon_rule_intake";
+            const auto first = p.c.r.inspect(cid);
+            int before = -1;
+            p.opening = [&] { before = phase(p.c); };
+            p.relaunch();
+            QVERIFY(p.activate());
+            QCOMPARE(before, 4);
+            QVERIFY(!steps || p.c.r.inspect(cid) == first);
+            QVERIFY(steps < 2 || p.c.r.inspect(plans) == plan);
+            earned(p.c);
+        });
+    }
+    void T16_attempt_only() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            stopAfter(p, 2);
+            QCOMPARE(phase(p.c), 2);
+            p.c.work([](auto &s) {
+                const QByteArray root = "rule-intake:1";
+                (void)s.execute(
+                    {"INSERT INTO subathon_rule_chain_attempts(installation_ref,root_ref,unit_ref,"
+                     "purpose,anchor_ref,receipt_id,normalized_occurrence_ref) "
+                     "VALUES(X'49',?,X'5531',0,?,?,?)",
+                     {root, root, encode_receipt_uint64(1), root}});
+            });
+            p.relaunch();
+            const auto held = p.drive().review->held.value();
+            QVERIFY(held.size() == 1 && held.front().receipt == core::ReceiptId{1} &&
+                    held.front().reason == rs::HoldReason::first_unit &&
+                    held.front().offers == std::vector{rs::Offer::resume});
+            QCOMPARE(phase(p.c), 2);
+            unpaid(p.c, 0);
+            p.detach();
+            {
+                Host host(p.c);
+                const rs::Decision owner{"g1", "A"};
+                QCOMPARE(host.host.resume(held.front(), owner), rs::ChainRefusal::none);
+                QCOMPARE(host.host.resume(held.front(), owner), rs::ChainRefusal::not_offered);
+            }
+            QCOMPARE(p.c.r.inspect("SELECT kind,decision_ref FROM subathon_rule_chain_closures"),
+                     (SqlRows{{1, QByteArray("g1")}}));
+            for (int launch = 0; launch < 2; ++launch) {
+                p.relaunch();
+                QVERIFY(p.activate());
+                earned(p.c, 1, 2);
+            }
+        });
+    }
+    void T17_unknown_commit() {
+        row([] {
+            Providers p(tipFile());
+            QVERIFY(p.activate() && p.ack());
+            stopAfter(p, 2);
+            QCOMPARE(phase(p.c), 2);
+            {
+                Host host(p.c);
+                QCOMPARE(rs::testing::ChainStoreAccess::arm_unit_fault(
+                             host.host,
+                             subathon::server::testing::WorkControlFault::lose_next_commit_ack),
+                         rs::ChainRefusal::none);
+                QCOMPARE(host.host.step().outcome, Outcome::stopped);
+            }
+            p.relaunch();
+            QVERIFY(p.activate());
+            earned(p.c);
+            QVERIFY(p.c.r.count("subathon_rule_chain_attempts") == 1 &&
+                    !p.c.r.count("subathon_rule_chain_closures"));
+        });
+    }
+    // Today's review list is only for Twitch. The held tip beside it changes nothing there.
+    void K01_review_list() {
+        row([] {
+            Providers p(tipFile(true, "require_settlement_review"), 2);
+            QVERIFY(p.welcome() && p.ack());
+            p.c.manual(true);
+            p.event(
+                ws::Text{1, notification("channel.cheer", R"("is_anonymous":false,"bits":250)")});
+            p.drive();
+            QCOMPARE(phase(p.c), 3);
+            p.c.manual(false);
+            QVERIFY(p.final(paid(), 1, Verdict::admitted));
+            QCOMPARE(phase(p.c, 2), 3);
+            waits(p.c, {Blocker::settlement_review_required}, 2);
+            namespace rv = subathon::server::program::review;
+            SqliteReader reader;
+            require(reader.open(p.c.r.db) == StorageError::none, "milestone reader");
+            rv::Service service({*p.c.r.writer, p.c.r.session_clock, reader, [] { return true; },
+                                 [&] { return p.intake->idle_rules(); }});
+            const auto answer = service.list(StartRig::lookup('A'));
+            const auto *page = std::get_if<rv::Page>(&answer);
+            QVERIFY(page && page->items.size() == 1 && !page->next);
+            const auto &only = page->items.front();
+            QVERIFY(only.subject.receipt == core::ReceiptId{1} &&
+                    only.subject.cid == core::ContributionId{0} && only.kind == rv::Kind::cheer &&
+                    only.amount == 250u);
+            QVERIFY(phase(p.c) == 3 && phase(p.c, 2) == 3);
+            unpaid(p.c, 0);
         });
     }
 };
@@ -793,7 +1336,7 @@ class ProfileIntakeTests final : public QObject {
             }
             QVERIFY(p.activate());
             if (seLane)
-                QVERIFY(p.ack() && p.final(tip(), 1, Verdict::recorded) && p.audit(1));
+                QVERIFY(p.ack() && p.final(tip(), 1, Verdict::admitted) && unrewarded(p, 1, 1));
             if (!tw)
                 return;
             const auto source = p.intake->status().lanes->twitch->active;
@@ -803,7 +1346,7 @@ class ProfileIntakeTests final : public QObject {
             p.drive();
             auto once = [&] {
                 return p.c.follows(85000) && p.c.r.count("subathon_receipts") == 1 + int(seLane) &&
-                       p.c.r.count("subathon_contributions") == 1 &&
+                       p.c.r.count("subathon_contributions") == 1 + int(seLane) &&
                        p.c.r.count("subathon_app_effects") == 1;
             };
             QVERIFY(once());
@@ -840,11 +1383,13 @@ class ProfileIntakeTests final : public QObject {
             else
                 p.c.work([](auto &s) {
                     (void)s.execute({"UPDATE subathon_accounts SET application_access_enabled=0 "
-                                     "WHERE account_ref=X'41'", {}});
+                                     "WHERE account_ref=X'41'",
+                                     {}});
                 });
             auto result = p.drive();
             QCOMPARE(result.state, IntakeState::refused);
-            QCOMPARE(result.reason, changed ? IntakeReason::source_changed : IntakeReason::authority);
+            QCOMPARE(result.reason,
+                     changed ? IntakeReason::source_changed : IntakeReason::authority);
             QVERIFY(!p.c.r.count("subathon_receipts") && p.c.follows(80000));
         });
     }
@@ -893,8 +1438,8 @@ class ProfileIntakeTests final : public QObject {
             p.c.begin();
             {
                 Cheer lane(p.c);
-                p.policy.enrollment = IntakePolicy::Enrollment{
-                    lane.cfg, lane.reg.registry_revision, "activation"};
+                p.policy.enrollment =
+                    IntakePolicy::Enrollment{lane.cfg, lane.reg.registry_revision, "activation"};
                 if (held)
                     missingAuthor(lane);
                 else
@@ -923,9 +1468,9 @@ class ProfileIntakeTests final : public QObject {
                 qualified(p);
             auto result = p.drive();
             if (undersized) {
-                QVERIFY(result.state == IntakeState::refused && result.reason == IntakeReason::limits &&
-                        !result.lanes && !result.review && !settledAtConnect && !p.opens &&
-                        p.c.r.image() == before);
+                QVERIFY(result.state == IntakeState::refused &&
+                        result.reason == IntakeReason::limits && !result.lanes && !result.review &&
+                        !settledAtConnect && !p.opens && p.c.r.image() == before);
                 return;
             }
             QCOMPARE(result.state, held ? IntakeState::held : IntakeState::committed);
