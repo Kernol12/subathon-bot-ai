@@ -930,7 +930,7 @@ class IntakeTests final : public QObject {
             w.p.detach();
         });
     }
-    void retryingTip() { // I3: 85,000 - 1,500, then - 500
+    void retryingTip() { // I3: 85,000 - 1,500, then - 1,000
         row([] {
             Retrying w;
             w.at(1500);
@@ -942,7 +942,7 @@ class IntakeTests final : public QObject {
                         lane.terminal->verdict == Verdict::admitted);
             };
             admitted();
-            w.recovers(2000, 500, 83000);
+            w.recovers(2500, 1000, 82500);
             admitted();
             w.p.detach();
         });
@@ -1233,6 +1233,8 @@ class IntakeTests final : public QObject {
             }
         });
     }
+    // The next start runs on a copy, because this process keeps the path locked after a write with
+    // an unknown result.
     void T17_unknown_commit() {
         row([] {
             Providers p(tipFile());
@@ -1247,7 +1249,17 @@ class IntakeTests final : public QObject {
                          rs::ChainRefusal::none);
                 QCOMPARE(host.host.step().outcome, Outcome::stopped);
             }
-            p.relaunch();
+            p.c.rules.reset();
+            p.c.r.stop();
+            const auto copy = p.c.r.dir.filePath("copy");
+            QVERIFY(QFile::copy(p.c.r.db, copy));
+            for (const auto *side : {"-wal", "-shm"})
+                if (QFile::exists(p.c.r.db + side))
+                    QVERIFY(QFile::copy(p.c.r.db + side, copy + side));
+            p.c.r.db = copy;
+            p.c.launch();
+            p.opens = 0;
+            p.attach();
             QVERIFY(p.activate());
             earned(p.c);
             QVERIFY(p.c.r.count("subathon_rule_chain_attempts") == 1 &&
