@@ -494,8 +494,9 @@ struct RulesRig : AssemblyRig {
         return same("save", save(body), saved(next.file, revision, tag)) && holds(next, revision);
     }
     // The setup status of the sample with another number of rules and of milestones, and with the
-    // timer of cutTimer.
-    bool counts(const QByteArray &number, const QByteArray &milestones = "2", bool timed = false) {
+    // timer of cutTimer. The shipped server makes the Twitch callback address itself (#1844).
+    bool counts(const QByteArray &number, const QByteArray &milestones = "2", bool timed = false,
+                bool shipped = false) {
         auto body = readFile(SETUP_EXAMPLES "/setup-status-before.json");
         body.replace(" ", "").replace("\n", "");
         body = edit(body, R"("rule_count":"1")", R"("rule_count":")" + number + "\"");
@@ -508,6 +509,10 @@ struct RulesRig : AssemblyRig {
             body = edit(
                 edit(body, R"("timer_initial_ms":"3600000")", R"("timer_initial_ms":"3500000")"),
                 R"("timer_maximum_ms":null)", R"("timer_maximum_ms":"3510000")");
+        if (shipped)
+            body = edit(
+                edit(body, R"("services","state":"open")", R"("services","state":"not_available")"),
+                R"("twitch","configured":false)", R"("twitch","configured":true)");
         return same("status", wire(request("GET", "/api/v1/setup/status", auth())).bytes,
                     ok_reply(body.toStdString()));
     }
@@ -2377,7 +2382,8 @@ class SetupRulesTests final : public QObject {
                                                 "\"300\""));
             };
             const auto settled = [&] {
-                return inForce(true) && r.counts("1", "2", true) && r.runs("dry run", run.body());
+                return inForce(true) && r.counts("1", "2", true, true) &&
+                       r.runs("dry run", run.body());
             };
             QVERIFY(settled());
             QVERIFY(restarted() && settled());

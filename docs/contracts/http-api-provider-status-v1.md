@@ -1,4 +1,4 @@
-# HTTP API — provider status v1, revision 3
+# HTTP API — provider status v1, revision 4
 
 [#978](https://github.com/Kernol12/subathon-bot-ai/issues/978), specification
 v0.45 §§10 and 14, AUTH-15. Identity `subathon.http-api.provider-status.v1`.
@@ -41,7 +41,8 @@ when its second object gets `configured` and `linked` true, `health` `disconnect
 `reported_channel_id` `other-room`.
 
 - `provider` is `twitch` then `streamelements`. The boolean `configured` means
-  the validated file supplies the callback URL or Account ID respectively.
+  a callback address is in use, from the file or made by a checked deployment
+  (#1844), or that the file has an Account ID respectively.
   Without a reader or configuration, all other facts for that provider are
   unknown (null for nullable fields, `unknown` for codes, empty interval list, no `refusal`
   or `reported_channel_id`).

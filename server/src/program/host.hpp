@@ -73,6 +73,8 @@ struct Deployment {
     twitch_setup::Ports twitch{};
     streamelements_setup::Ports streamelements{};
     review::Port review{};
+    // The Twitch callback address in use, bound with the deployment (#1844).
+    std::optional<std::string> twitch_callback{};
 };
 // Named reasons (no secret): "" (serving with edge), "auth.unavailable" (no edge),
 // "auth.budget_unavailable" (budget registration refused), "host.invalid_options",

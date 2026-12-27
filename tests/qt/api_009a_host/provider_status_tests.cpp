@@ -53,6 +53,8 @@ struct Consoles : AssemblyRig {
     };
     std::optional<Asked> asked;
     std::unique_ptr<pg::ProviderConsoles> consoles;
+    // The callback address of a bound launch (#1844). Without one the server file alone decides.
+    std::optional<std::string> callback_address;
     std::atomic<int> calls{}, sends{}, closes{}, tick{}; // sends counts the closes too
     const std::string user = std::string(9, '7'), loginMarker = std::string(9, 'l'),
                       scope = std::string(9, 's'), jwt = std::string(24, 'x');
@@ -181,12 +183,19 @@ struct Consoles : AssemblyRig {
             [this] { return twitch_eventsub_session::Now{tick.load(), 1000 + tick.load()}; },
             [this](auto, auto callback) { lane().retry = std::move(callback); }};
         pg::Program::Bound bound{"I", run, *program->configuration(), *writer, {}, *program, db};
-        consoles =
-            std::make_unique<pg::ProviderConsoles>(bound, io, rule_chain_state::ChainStoreLimits{});
+        consoles = std::make_unique<pg::ProviderConsoles>(
+            bound, io, rule_chain_state::ChainStoreLimits{}, callback_address);
     }
-    bool listen(QString key = "key") {
-        std::optional<pg::ConsoleReport> report;
-        consoles->listen({"--credential-key", keys.filePath(key)}, [&](auto r) { report = r; });
+    std::optional<pg::ConsoleReport> report;
+    void beginListen(const QString &key = "key") {
+        report.reset();
+        consoles->listen({"--credential-key", keys.filePath(key)}, [this](auto r) { report = r; });
+    }
+    bool listen(const QString &key = "key") {
+        beginListen(key);
+        return listened();
+    }
+    bool listened() {
         require(QTest::qWaitFor([&] { return report.has_value(); }, 10000), "listen");
         if (report->state != pg::IntakeState::admitted)
             return false;

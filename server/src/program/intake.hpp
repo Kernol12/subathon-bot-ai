@@ -410,11 +410,13 @@ struct Call;
 class ProviderConsoles final {
   public:
     ProviderConsoles(const Program::Bound &, ProviderIO,
-                     std::optional<chain_state::ChainStoreLimits>);
+                     std::optional<chain_state::ChainStoreLimits>,
+                     std::optional<std::string> callback = {});
     ~ProviderConsoles();
     void listen(const QStringList &arguments, std::function<void(ConsoleReport)>);
     ConsoleReport status() const;
     provider::Snapshot providers() const;
+    IntakeResult intake() const; // Qt only, the state of the running intake
     // Qt only (#1573, #1652). The ports are valid while this object lives.
     twitch_setup::Ports setup();
     streamelements_setup::Ports token_setup();

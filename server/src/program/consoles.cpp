@@ -678,7 +678,8 @@ struct ProviderConsoles::State : QObject {
     }
 };
 ProviderConsoles::ProviderConsoles(const Program::Bound &b, ProviderIO io,
-                                   std::optional<chain_state::ChainStoreLimits> limits)
+                                   std::optional<chain_state::ChainStoreLimits> limits,
+                                   std::optional<std::string>)
     : state_(std::make_unique<State>(b, std::move(io), limits)) {}
 ProviderConsoles::~ProviderConsoles() = default;
 void ProviderConsoles::listen(const QStringList &args, std::function<void(ConsoleReport)> done) {
@@ -699,6 +700,9 @@ provider::Snapshot ProviderConsoles::providers() const {
         current.twitch = {};
     }
     return current;
+}
+IntakeResult ProviderConsoles::intake() const {
+    return state_->intake ? state_->intake->status() : IntakeResult{};
 }
 twitch_setup::Ports ProviderConsoles::setup() {
     return {[s = state_.get()](const auto &who) { return s->read(who); },

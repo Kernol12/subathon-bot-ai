@@ -131,6 +131,20 @@ struct AssemblyRig : TimerStack {
         args[1] = file;
         return args;
     }
+    // A protected deployment record for this port and public address, in a file of its own.
+    QString record(quint16 port, const QByteArray &authority = "timer.example") {
+        const auto path = dir.filePath("deployment-" + QString::number(++launchIndex));
+        writeOnce(path,
+                  "version=1\ninstallation_ref=49\ninstallation=101\nauthority=" + authority +
+                      "\nupstream=127.0.0.1:" + QByteArray::number(port) +
+                      "\npeer=127.0.0.1\nfoundation=202\nnative_abi=303\nnative_artifact=404\n"
+                      "artifact_sha256=" SESSION_003_ARTIFACT_SHA256
+                      "\nprofile=505\nprofile_sha256=" SESSION_003_PROFILE_SHA256
+                      "\nedge_artifact=606\nedge_config=707\nforwarding_grammar=808\n"
+                      "logging=909\nisolation=1001\nnormalization=1102\nconfiguration="
+                      "synthetic-launch\n");
+        return path;
+    }
     bool boot(bool deployed = true, const QString &key = {},
               const std::function<bool()> &ready = {}) {
         QFile input(file);
@@ -143,18 +157,7 @@ struct AssemblyRig : TimerStack {
             if (!candidate.listen(QHostAddress::LocalHost, 0))
                 return false;
             endpoint = candidate.serverPort();
-            const auto path = dir.filePath("deployment-" + QString::number(++launchIndex));
-            writeOnce(path,
-                      "version=1\ninstallation_ref=49\ninstallation=101\nauthority=timer."
-                      "example\nupstream=127.0.0.1:" +
-                          QByteArray::number(endpoint) +
-                          "\npeer=127.0.0.1\nfoundation=202\nnative_abi=303\nnative_artifact=404\n"
-                          "artifact_sha256=" SESSION_003_ARTIFACT_SHA256
-                          "\nprofile=505\nprofile_sha256=" SESSION_003_PROFILE_SHA256
-                          "\nedge_artifact=606\nedge_config=707\nforwarding_grammar=808\n"
-                          "logging=909\nisolation=1001\nnormalization=1102\nconfiguration="
-                          "synthetic-launch\n");
-            args << "--deployment" << path;
+            args << "--deployment" << record(endpoint);
         }
         if (!key.isEmpty())
             args << "--credential-key" << key;

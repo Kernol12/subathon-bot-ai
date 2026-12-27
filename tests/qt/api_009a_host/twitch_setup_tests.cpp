@@ -5,9 +5,11 @@
 // H20 to H24 and H32 to H40 are the start and the completion of the link (#1657). H41 to H54 are
 // the StreamElements token (#1652, http-api-streamelements-setup-v1). H55 to H62 are commands
 // whose write is refused or whose outcome is unknown (#1694, http-api-v1 §5). H63 to H75 are the
-// audit rows of the StreamElements token (#1688).
+// audit rows of the StreamElements token (#1688). H76 to H89 are the callback address that the
+// server makes itself, and the services that then take part in the event (#1844).
 #include "provider_status_tests.cpp"
 
+#include "program/deployment.hpp"
 #include "program/writer_profile.hpp"
 #include <QSemaphore>
 
@@ -22,6 +24,13 @@ QJsonObject example978(QString name) {
 // As in the provider status rows, and with the setup ports of the consoles under test.
 // Set to false before a rig is made, it leaves the StreamElements channel ID out.
 bool channel978 = true;
+// Set before a rig is made (#1844): the program is launched with a protected deployment record, and
+// its one rule gives the minute of the sample for a tip.
+bool launch978 = false, tips978 = false;
+pg::Launch parsed978(AssemblyRig &r, const QByteArray &authority = "timer.example") {
+    return std::get<pg::Launch>(
+        pg::split_launch(r.launchArgs() << "--deployment" << r.record(1, authority)));
+}
 void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
     auto config = read978(API_009A_SAMPLE);
     if (twitch)
@@ -30,6 +39,12 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
             R"("providers": {"twitch":{"installation_callback_url":"https://example.test/privatecb"},)");
     if (channel978)
         config.replace("\"settlement_policy\"", R"("channel_id":"room-1","settlement_policy")");
+    if (tips978) {
+        const auto from = config.indexOf("\"triggers\""), to = config.indexOf("\"actions\"");
+        config.replace(from, to - from, R"("triggers":[{"kind":"payment_received","condition":[
+{"money":{"field":"source_amount","op":"at_least","amount":"4.20","currency":"EUR"}}]}],)");
+    }
+    r.config = config;
     r.writeOnce(r.file, config);
     auto d = r.deployment(true);
     d.providers = std::move(reader);
@@ -51,11 +66,15 @@ void open978(AssemblyRig &r, p::Reader reader, bool twitch) {
     d.streamelements.stored = [&made] { made->token_setup().stored(); };
     r.program = std::make_unique<pg::Program>(static_cast<ReferenceClockSampler &>(r), r.entropy,
                                               static_cast<sd::LiveScheduler &>(r));
-    r.serving = std::make_unique<pg::Serving>(std::move(d));
+    const auto launch = launch978 ? std::optional(parsed978(r)) : std::nullopt;
     r.program->start(
-        r.launchArgs(), pg::production_profile.writer,
-        [&r](const pg::Program::Bound &bound, auto proceed) {
+        launch ? launch->arguments : r.launchArgs(), pg::production_profile.writer,
+        [&r, &launch, &d](const pg::Program::Bound &bound, auto proceed) {
             r.writer = &bound.writer;
+            if (launch)
+                d.twitch_callback = static_cast<Consoles &>(r).callback_address =
+                    pg::bind_deployment(bound, *launch)->twitch_callback;
+            r.serving = std::make_unique<pg::Serving>(std::move(d));
             r.serving->start(bound, [&r, proceed](Serve s, std::string reason) {
                 r.served.emplace(s, std::move(reason));
                 proceed(s == Serve::serving);
@@ -75,9 +94,9 @@ constexpr auto state_path = "/api/v1/providers/twitch/setup"sv,
                enter_path = "/api/v1/providers/twitch/application"sv,
                begin_path = "/api/v1/providers/twitch/link/start"sv,
                complete_path = "/api/v1/providers/twitch/link/complete"sv;
-// The configured callback address, and how each state read names it.
-const std::string callback = "https://example.test/privatecb";
-const std::string callback_member = R"("callback_address":")" + callback + '"';
+// The callback address in use, and the one that the server makes for https://timer.example.
+std::string callback = "https://example.test/privatecb";
+const std::string made = "https://timer.example/twitch";
 const auto conflict = failure("HTTP/1.1 409 Conflict", "conflict");
 const auto invalid = failure("HTTP/1.1 400 Bad Request", "invalid_primitive");
 const auto sign_in_again =
@@ -232,7 +251,8 @@ struct SetupRig : Consoles {
     const bool configured_callback;
     bool callback_once = true;
 
-    explicit SetupRig(bool twitch = true) : Consoles(twitch), configured_callback(twitch) {
+    explicit SetupRig(bool twitch = true)
+        : Consoles(twitch), configured_callback(twitch || launch978) {
         script.http.on_exchange = [gate = gate, count = script.http.on_exchange](const auto &r) {
             count(r);
             if (gate->armed.exchange(false)) {
@@ -267,6 +287,7 @@ struct SetupRig : Consoles {
     // Every 200 state read names the callback address exactly once. It is kept without that member.
     std::string read(std::string_view lines) {
         const auto bytes = ask(request("GET", state_path, lines));
+        const auto callback_member = R"("callback_address":")" + callback + '"';
         if (configured_callback && bytes.starts_with("HTTP/1.1 200 ")) {
             const auto at = bytes.find(callback_member);
             callback_once = callback_once && at != std::string::npos &&
@@ -375,6 +396,21 @@ struct SetupRig : Consoles {
         tt::link_ok(script, id, R"(["bits:read","channel:read:subscriptions"])", login);
     }
     int exchanges() { return script.http.count(Endpoint::token); }
+    // Every redirect address, decoded: of Twitch's address, and of the requests with a code.
+    static std::vector<std::string> redirects(const tt::Params &sent) {
+        std::vector<std::string> out;
+        for (const auto &[name, value] : sent)
+            if (name == "redirect_uri")
+                out.push_back(value);
+        return out;
+    }
+    std::vector<std::vector<std::string>> exchanged() {
+        std::vector<std::vector<std::string>> out;
+        for (const auto &sent : script.http.seen)
+            if (tt::param(sent.form, "code"))
+                out.push_back(redirects(sent.form));
+        return out;
+    }
     // Twitch's address in the reply of the console command twitch-link.
     std::string console_attempt() {
         const auto reply = client("twitch-link");
@@ -505,7 +541,7 @@ struct SetupRig : Consoles {
     }
     bool clean() {
         return callback_once && !disclosed(first) && !disclosed(second) && !disclosed(token) &&
-               !disclosed("app-1") && !disclosed("privatecb");
+               !disclosed("app-1") && !disclosed("privatecb") && !disclosed(callback);
     }
     bool seClean() { return clean() && !disclosed(seA) && !disclosed(seB) && !disclosed(jwt); }
 };
@@ -552,6 +588,177 @@ struct AuditRig : SetupRig {
         });
         require(out.access == pg::milestone::Access::permit, "FIXTURE: the owner's session");
         return out.entry;
+    }
+};
+
+// #1844. One start of `r.program` up to the bound deployment, without a listener.
+struct Launched {
+    std::optional<std::string> address;
+    std::string reference, installation;
+    QByteArray file;
+};
+Launched launch1844(AssemblyRig &r, const pg::Launch &launch, bool proceed) {
+    Launched out;
+    r.startup.reset();
+    r.program = std::make_unique<pg::Program>(static_cast<ReferenceClockSampler &>(r), r.entropy,
+                                              static_cast<sd::LiveScheduler &>(r));
+    r.program->start(
+        launch.arguments, pg::production_profile.writer,
+        [&](const pg::Program::Bound &bound, auto go) {
+            const auto deployment = pg::bind_deployment(bound, launch);
+            require(deployment.has_value(), "bound deployment");
+            r.writer = &bound.writer;
+            out = {deployment->twitch_callback, bound.configuration.configuration_ref,
+                   bound.installation, bound.configuration.file_document};
+            go(proceed);
+        },
+        [&r](auto s) { r.startup = std::move(s); });
+    require(QTest::qWaitFor([&] { return r.startup.has_value(); }, 60000) &&
+                r.startup->status == (proceed ? Status::ready : Status::unavailable),
+            "one start of the program");
+    // The teardown must drain this program too, and it has no Serving.
+    r.startup.reset();
+    r.served.reset();
+    r.stopped = false;
+    return out;
+}
+// The step `services`, then for each service configured, linked and health in the provider status.
+// The setup status must say the same.
+QString services(AssemblyRig &r) {
+    const auto get = [&](const char *path) {
+        const auto reply = r.wire(request("GET", path, r.auth()));
+        return reply.bytes == ok_reply(payload(reply))
+                   ? QJsonDocument::fromJson(bytes_of(payload(reply))).object()
+                   : QJsonObject{};
+    };
+    const auto setup = get("/api/v1/setup/status"), status = get("/api/v1/providers/status");
+    auto out = setup["steps"][5]["state"].toString();
+    for (int i = 0; i < 2; ++i) {
+        const auto one = status["providers"][i], other = setup["providers"][i];
+        for (const auto *key : {"provider", "configured", "linked"}) {
+            if (one[key] != other[key])
+                return QString("the replies differ in ") + key;
+            out += ' ' + (one[key].isNull() ? "null" : one[key].toVariant().toString());
+        }
+        out += ' ' + one["health"].toString();
+    }
+    return out;
+}
+// Both services take part and are connected.
+const QString both_services =
+    "not_available twitch true true connected streamelements true true connected";
+const QString only_tips = "streamelements:room-1:1 (1 of 1)",
+              both_sources = "streamelements:room-1:1 twitch:777777777:1 (2 of 2)", no_source = "";
+
+// The scripted rig behind a protected record, by default without an address in the server file.
+struct MadeRig : SetupRig {
+    explicit MadeRig(bool twitch = false, bool tips = false)
+        : SetupRig((launch978 = true, tips978 = tips, twitch)) {
+        if (!twitch)
+            callback = made;
+    }
+    // The address that the state read of a new installation shows, if everything else is empty.
+    QString fresh() {
+        const auto shown = state();
+        const auto number = shown["revision"].toString();
+        const auto value = number.toULongLong();
+        const auto named = shown["callback_address"].toString("null");
+        const auto empty = value >= 1 && value <= (1ULL << 62) &&
+                           number == QString::number(value) &&
+                           shown == expected(number, "none", {});
+        return named != QString::fromStdString(callback) || empty ? named : "not empty";
+    }
+    // Enters the application and links the broadcaster over HTTP.
+    bool join() {
+        if (!configured(first))
+            return false;
+        const auto to = started();
+        link(user, loginMarker);
+        return !to.empty() && completed(pasted(to)) == "";
+    }
+    // Twitch accepts the stored token at the next check, for this user and with both scopes.
+    void validates(const std::string &id) {
+        script.http.reply(
+            Endpoint::validate, 200,
+            R"({"client_id":"cid-A","login":")" + loginMarker +
+                R"(","scopes":["bits:read","channel:read:subscriptions"],"user_id":")" + id +
+                R"(","expires_in":5011271})");
+    }
+    // The registered set: each member with the number of its sources, then all members and sources.
+    QString sources() {
+        const auto text =
+            value("SELECT group_concat(n,' ') FROM (SELECT CAST(provider AS TEXT)||':'||"
+                  "CAST(account AS TEXT)||':'||(SELECT count(*) FROM subathon_intake_sources s "
+                  "WHERE s.provider=m.provider AND s.account=m.account) n FROM "
+                  "subathon_intake_members m WHERE policy_revision=1 ORDER BY n)")
+                .toString();
+        const auto members = count("subathon_intake_members WHERE policy_revision=1"),
+                   sources = count("subathon_intake_sources"),
+                   policies = count("subathon_intake_policies");
+        return !members && !sources && !policies
+                   ? no_source
+                   : text + QString(" (%1 of %2)").arg(members).arg(sources);
+    }
+    bool idle() { return !tw.id && !se.id; }
+    // The running event needs a service that is not known yet: nothing is chosen or connected.
+    bool waits() {
+        return QTest::qWaitFor(
+                   [&] {
+                       const auto seen = consoles->intake();
+                       return seen.state == pg::IntakeState::waiting &&
+                              seen.reason == pg::IntakeReason::missing_identity;
+                   },
+                   10000) &&
+               idle() && sources() == no_source;
+    }
+    static auto said() {
+        return std::ranges::count(messages(), "Twitch linked but not included in this event");
+    }
+    // Sends the same tip of 4.20 EUR, the n-th of this connection, and waits for its result.
+    bool tip(std::uint64_t n, streamelements_astro::Status verdict) {
+        se.receive(ws978::Text{
+            se.id, R"({"type":"message","topic":"channel.tips","room":"room-1","id":"event-one",)"
+                   R"("data":{"channel":"room-1","_id":"one","transactionId":"paid-one",)"
+                   R"("createdAt":"2026-01-02T03:04:05.123Z","status":"success","donation":{)"
+                   R"("amount":4.20,"currency":"EUR","user":{"username":"Viewer"}}}})"});
+        return QTest::qWaitFor(
+                   [&] {
+                       const auto seen = consoles->intake().astro;
+                       return seen && seen->completions == n && seen->terminal &&
+                              seen->terminal->verdict == verdict;
+                   },
+                   10000) &&
+               QTest::qWaitFor([&] { return credited(); }, 10000) && through_writer("SELECT 1") &&
+               credited();
+    }
+    // One tip counted once: 3600000 + 60000 ms.
+    bool credited() {
+        return std::ranges::all_of(
+            QStringList{"receipts", "contributions", "rule_intake", "rule_intake WHERE phase=4",
+                        "app_claims", "app_effects", "clock_checkpoint WHERE main_ms=3660000"},
+            [&](const auto &rows) { return count("subathon_" + rows) == 1; });
+    }
+    // The next lifetime on the same file, store and key, not listening yet. It has no Host, because
+    // a process can have only one.
+    void reopen() {
+        drain();
+        consoles.reset();
+        closeReader();
+        require(stop(), "end of the first lifetime");
+        serving.reset();
+        callback_address = launch1844(*this, parsed978(*this), true).address;
+        resetConsole();
+        script.http.replies.clear();
+        validates(user);
+    }
+    // Linked, stored token and connection of the services after a restart, from the drivers.
+    QString drivers() {
+        const auto seen = consoles->providers();
+        const auto word = [](bool on, const char *text) { return QString(on ? text : "-"); };
+        return word(seen.grant.consent == Consent::granted, "linked") + ' ' +
+               word(seen.twitch.connection == Conn::connected, "twitch") + ' ' +
+               word(seen.token == true, "token") + ' ' +
+               word(seen.astro.connection == Conn::connected, "tips");
     }
 };
 
@@ -934,7 +1141,14 @@ class TwitchSetup final : public QObject {
     // ------------------------------------------------------------------
     void H20() {
         SetupRig r;
-        QVERIFY(r.listen() && r.configured(r.first));
+        QVERIFY(r.listen());
+        exchange(r);
+    }
+
+  private:
+    // The application, the start and the completion of one session, also with a made address (H82).
+    static void exchange(SetupRig &r) {
+        QVERIFY(r.configured(r.first));
         const auto before = r.revision(), started = SetupRig::next(before),
                    completed = SetupRig::next(started);
         QVERIFY(r.start(before) == SetupRig::accepted(started));
@@ -944,6 +1158,7 @@ class TwitchSetup final : public QObject {
         const auto sent = tt::decode_params(address.substr(address.find('?') + 1));
         QCOMPARE(tt::param(sent, "client_id"), std::optional<std::string>("cid-A"));
         QCOMPARE(tt::param(sent, "redirect_uri"), std::optional(callback));
+        QCOMPARE(SetupRig::redirects(sent), std::vector{callback});
         QCOMPARE(tt::param(sent, "state").value_or("").size(), 43U);
         auto waiting = r.expected(started, "ready", command("done", {}, "start"));
         waiting["attempt"] = attempt("waiting", address);
@@ -959,6 +1174,11 @@ class TwitchSetup final : public QObject {
         r.open();
         QCOMPARE(r.settled(), r.linked(completed, r.loginMarker));
         QCOMPARE(r.exchanges(), exchanges + 1);
+        // The one form with the code names the same address once, and nothing of the fragment.
+        QCOMPARE(r.exchanged(), std::vector(1, std::vector{callback}));
+        QVERIFY(std::ranges::none_of(r.script.http.seen, [](const auto &request) {
+            return request.request.form_body.find("part") != std::string::npos;
+        }));
         // One link and one audit row for it, beside those of the application.
         QCOMPARE(r.stored().size(), 2);
         const auto audited = r.audited();
@@ -969,6 +1189,8 @@ class TwitchSetup final : public QObject {
         QVERIFY(r.hide(address) > 0);
         QVERIFY(r.clean());
     }
+
+  private slots:
     void H21() {
         SetupRig r;
         QVERIFY(r.listen() && r.configured(r.first));
@@ -2140,6 +2362,281 @@ class TwitchSetup final : public QObject {
         QVERIFY(links() == link);
         QVERIFY(setup() == OwnerSetup::already_provisioned);
         QVERIFY(r.seClean());
+    }
+
+    // --- #1844: the address that the server makes, and which services take part
+    // ----------------------------------------------------
+    void H76_data() {
+        QTest::addColumn<bool>("deployed");
+        QTest::addColumn<bool>("keyed");
+        QTest::newRow("sample") << true << true;
+        QTest::newRow("H77") << false << true;
+        QTest::newRow("H85") << true << false;
+    }
+    // The shipped server and the shipped sample, each a process of its own.
+    void H76() {
+        QFETCH(bool, deployed);
+        QFETCH(bool, keyed);
+        AssemblyRig r;
+        r.config = read978(API_009A_SAMPLE);
+        r.writeOnce(r.file, r.config);
+        QTemporaryDir keys{QStringLiteral(API_009A_KEY_PARENT "/keys-XXXXXX")};
+        const auto key = keys.filePath("key");
+        credential_test_support::KeyFixture::write(QFile::encodeName(key));
+        const auto missing = "Twitch setup unavailable (missing installation_callback_url)";
+        const auto socket = [&] { return QFileInfo::exists(QDir(r.run).filePath("twitch.sock")); };
+        QVERIFY(r.boot(deployed, keyed ? key : QString(), [&] {
+            return r.diagnostics.contains("listening 127.0.0.1:") &&
+                   (r.diagnostics.contains(missing) ||
+                    (keyed ? socket() : r.diagnostics.contains("providers.unavailable")));
+        }));
+        const auto lines = [&](const char *line) { return r.diagnostics.split('\n').count(line); };
+        if (!deployed) {
+            QVERIFY(r.diagnostics.contains("auth.unavailable:"));
+            QCOMPARE(lines(missing), 1);
+            QVERIFY(!socket() && !r.diagnostics.contains("localhost"));
+            constexpr auto offer =
+                R"({"supported_versions":["api.v1"],"required_capabilities":[]})"sv;
+            QVERIFY(r.wire(post("/api/v1/negotiate", offer, false)).bytes ==
+                    ok_reply(R"({"selected_version":"api.v1","capabilities":[]})"));
+            QVERIFY(r.shutdown());
+            return;
+        }
+        QVERIFY(r.libraryOwner() && r.signIn());
+        const auto read = [&] { return r.wire(request("GET", state_path, r.auth())); };
+        const auto shown = [&] {
+            return QJsonDocument::fromJson(bytes_of(payload(read()))).object();
+        };
+        if (!keyed) {
+            QCOMPARE(QString::fromStdString(status_line(read())),
+                     "HTTP/1.1 503 Service Unavailable");
+            QVERIFY(read().bytes == unavailable);
+            QVERIFY(r.wire(AssemblyRig::post_json(
+                               begin_path,
+                               body_of({{"expected_revision", "1"}, {"replace_account", false}}),
+                               r.auth()))
+                        .bytes == unavailable);
+            QCOMPARE(services(r), "not_available twitch true null unknown "
+                                  "streamelements false null unknown");
+            QCOMPARE(lines("Twitch setup unavailable (missing credential key)"), 1);
+            QCOMPARE(lines("providers.unavailable"), 1);
+            QVERIFY(!socket());
+        } else {
+            QCOMPARE(shown()["callback_address"].toString("null"), QString::fromStdString(made));
+            QTRY_COMPARE(shown()["application"].toString(), "none");
+            const auto last = shown();
+            const auto revision = last["revision"].toString().toULongLong();
+            QVERIFY(revision >= 1 && revision <= (1ULL << 62));
+            QCOMPARE(last, (QJsonObject{{"revision", QString::number(revision)},
+                                        {"application", "none"},
+                                        {"link", no_link},
+                                        {"attempt", attempt("none")},
+                                        {"callback_address", QString::fromStdString(made)},
+                                        {"last_command", {}}}));
+            QCOMPARE(services(r), "not_available twitch true false setup_required "
+                                  "streamelements false null unknown");
+            QVERIFY(socket());
+        }
+        QCOMPARE(lines(missing), 0);
+        QVERIFY(!r.count("subathon_provider_credentials") &&
+                !r.count("subathon_twitch_management_audit"));
+        r.closeReader();
+        QVERIFY(r.shutdown() && read978(r.file) == r.config);
+    }
+    void H78_data() {
+        QTest::addColumn<QByteArray>("authority");
+        QTest::addColumn<QByteArray>("file");
+        QTest::addColumn<std::string>("address");
+        const auto sample = read978(API_009A_SAMPLE);
+        const QByteArray longest = QByteArray(63, 'a') + '.' + QByteArray(63, 'b') + '.' +
+                                   QByteArray(63, 'c') + '.' + QByteArray(61, 'd');
+        const std::string own = "https://Other.example:8443/Mix%2fCase/";
+        auto named = sample;
+        named.replace("\"providers\": {",
+                      "\"providers\": {\"twitch\":{\"installation_callback_url\":\"" +
+                          bytes_of(own) + "\"},");
+        QTest::newRow("made") << QByteArray("timer.example") << sample << made;
+        QTest::newRow("longest") << longest << sample
+                                 << "https://" + longest.toStdString() + "/twitch";
+        QTest::newRow("explicit") << QByteArray("timer.example") << named << own;
+    }
+    void H78() {
+        QFETCH(QByteArray, authority);
+        QFETCH(QByteArray, file);
+        QFETCH(std::string, address);
+        AssemblyRig r;
+        r.writeOnce(r.file, file);
+        const auto now = launch1844(r, parsed978(r, authority), false);
+        QCOMPARE(now.address.value_or("absent"), address);
+        QCOMPARE(address.size(), authority.size() == 253 ? 268U : address.size());
+    }
+    // An installation that ran without a deployment, then under two public addresses.
+    void H80_data() {
+        QTest::addColumn<int>("revision");
+        QTest::addColumn<QByteArray>("twitch");
+        QTest::newRow("revision 1") << 1 << QByteArray();
+        QTest::newRow("empty") << 2 << QByteArray("\"twitch\": {}, ");
+        QTest::newRow("revision 3") << 3 << QByteArray();
+    }
+    void H80() {
+        QFETCH(int, revision);
+        QFETCH(QByteArray, twitch);
+        AssemblyRig r;
+        auto file = read978(API_009A_SAMPLE);
+        file.replace("\"revision\": 2", "\"revision\": " + QByteArray::number(revision));
+        file.replace("\"providers\": {", "\"providers\": {" + twitch);
+        r.writeOnce(r.file, file);
+        const auto first =
+            launch1844(r, std::get<pg::Launch>(pg::split_launch(r.launchArgs())), false);
+        QVERIFY(!first.address && first.installation == "I" && first.file == file);
+        for (const QByteArray site : {"timer.example", "second.example"}) {
+            QVERIFY(r.stop());
+            const auto now = launch1844(r, parsed978(r, site), false);
+            QCOMPARE(now.address.value_or("absent"), "https://" + site.toStdString() + "/twitch");
+            QVERIFY(now.reference == first.reference && now.installation == "I" &&
+                    now.file == file && read978(r.file) == file);
+        }
+    }
+    void H82() {
+        MadeRig r;
+        QVERIFY(r.listen());
+        QCOMPARE(r.fresh(), QString::fromStdString(made));
+        const auto before = r.revision();
+        exchange(r);
+        if (QTest::currentTestFailed())
+            return;
+        QCOMPARE(r.revision(), SetupRig::next(SetupRig::next(SetupRig::next(before))));
+        QVERIFY(r.seStored(r.seA) && r.startTimer());
+        QTRY_COMPARE_WITH_TIMEOUT(services(r), both_services, 10000);
+        QCOMPARE(r.sources(), both_sources);
+        QCOMPARE(r.count("subathon_contributions"), 0);
+        QCOMPARE(MadeRig::said(), 0);
+        QVERIFY(r.seClean());
+    }
+    // Without a Twitch link StreamElements runs alone.
+    void H84() {
+        MadeRig r(false, true);
+        startAlone(r);
+        if (QTest::currentTestFailed())
+            return;
+        QVERIFY(r.tip(1, streamelements_astro::Status::admitted));
+        QVERIFY(!r.tw.id && !MadeRig::said() && r.seClean());
+    }
+    // A link during that event is kept and does not count in it.
+    void H86() {
+        MadeRig r(false, true);
+        startAlone(r);
+        if (QTest::currentTestFailed())
+            return;
+        const QPointer<QObject> live = r.se.port.load();
+        const int closes = r.closes;
+        QVERIFY(r.join());
+        QTRY_COMPARE(services(r), "not_available twitch true true unknown "
+                                  "streamelements true true connected");
+        QCOMPARE(MadeRig::said(), 1);
+        using enum streamelements_astro::Status;
+        QVERIFY(r.tip(1, admitted) && r.tip(2, retry));
+        QVERIFY(live && live == r.se.port.load() && r.closes == closes);
+        QCOMPARE(r.sources(), only_tips);
+        r.reopen();
+        QVERIFY(r.listen());
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), "linked - token tips", 10000);
+        QTRY_VERIFY(r.consoles->setup().read({})->link == twitch::GrantState::healthy);
+        QVERIFY(r.tip(1, retry));
+        QCOMPARE(r.drivers(), "linked - token tips");
+        QCOMPARE(r.sources(), only_tips);
+        QVERIFY(!r.tw.id);
+        QCOMPARE(MadeRig::said(), 1);
+    }
+    // Both take part. After a restart they wait until the stored link is confirmed.
+    void H87() {
+        MadeRig r;
+        QVERIFY(r.listen());
+        QCOMPARE(r.fresh(), QString::fromStdString(made));
+        QVERIFY(r.join() && r.seStored(r.seA) && r.startTimer());
+        QTRY_COMPARE_WITH_TIMEOUT(services(r), both_services, 10000);
+        QCOMPARE(r.sources(), both_sources);
+        r.reopen();
+        r.gate->armed = true;
+        r.beginListen();
+        // The load of the link needs this thread, so it cannot have returned yet.
+        QCOMPARE(r.drivers(), "- - - -");
+        QVERIFY(r.idle());
+        QCOMPARE(r.sources(), both_sources);
+        QVERIFY(r.listened() && r.held());
+        QTRY_VERIFY(r.consoles->intake().reason == pg::IntakeReason::missing_identity);
+        QVERIFY(r.consoles->setup().read({})->link == twitch::GrantState::uncertain);
+        QVERIFY(r.consoles->providers().grant.consent == Consent::unknown);
+        QVERIFY(r.idle());
+        QCOMPARE(r.sources(), both_sources);
+        r.open();
+        QTRY_COMPARE_WITH_TIMEOUT(r.drivers(), "linked twitch token tips", 10000);
+        QCOMPARE(r.sources(), both_sources);
+        QCOMPARE(MadeRig::said(), 0);
+    }
+    // A link that exists but cannot be used at the Start: the event waits for it.
+    void H88_data() {
+        QTest::addColumn<bool>("heals");
+        QTest::newRow("unverified") << true;
+        QTest::newRow("sign_in_again") << false;
+    }
+    void H88() {
+        QFETCH(bool, heals);
+        // Each native listener needs its own process.
+        if (const auto args = QCoreApplication::arguments(); !args.value(1).contains(':')) {
+            QCOMPARE(QProcess::execute(args[0], {QString("H88:") + QTest::currentDataTag()}), 0);
+            return;
+        }
+        MadeRig r;
+        QVERIFY(r.listen());
+        QCOMPARE(r.fresh(), QString::fromStdString(made));
+        QVERIFY(r.configured(r.first));
+        const auto to = r.started();
+        r.link(r.user, r.loginMarker);
+        if (heals)
+            r.script.http.fail(SetupRig::Endpoint::validate, tt::TransportFailure::not_sent);
+        r.validates(heals ? r.user : std::string(9, '8'));
+        QCOMPARE(r.completed(SetupRig::pasted(to)), "");
+        QVERIFY(r.seStored(r.seA));
+        r.tick = 3600000;
+        QTRY_COMPARE_WITH_TIMEOUT(r.state()["link"].toObject()["state"].toString(),
+                                  heals ? "unverified" : "link_again", 10000);
+        QVERIFY(r.startTimer() && r.waits());
+        QCOMPARE(services(r), QString("not_available twitch true %1 unknown "
+                                      "streamelements true true unknown")
+                                  .arg(heals ? "true" : "false"));
+        if (heals) {
+            r.tick = 7200000;
+            QTRY_COMPARE_WITH_TIMEOUT(services(r), both_services, 10000);
+            QCOMPARE(r.sources(), both_sources);
+        } else {
+            QVERIFY(r.waits());
+        }
+        QCOMPARE(MadeRig::said(), 0);
+    }
+    // Control: with an address in the server file the event always waits for the link.
+    void H89() {
+        MadeRig r(true);
+        QVERIFY(r.listen());
+        QCOMPARE(r.fresh(), "https://example.test/privatecb");
+        QVERIFY(r.seStored(r.seA) && r.startTimer() && r.waits());
+        QCOMPARE(services(r), "not_available twitch true false setup_required "
+                              "streamelements true true unknown");
+        QCOMPARE(r.fresh(), "https://example.test/privatecb");
+        QVERIFY(r.seClean());
+    }
+
+  private:
+    // The Start with a StreamElements token and without any Twitch link.
+    static void startAlone(MadeRig &r) {
+        QVERIFY(r.listen());
+        QCOMPARE(r.fresh(), QString::fromStdString(made));
+        QVERIFY(r.seStored(r.seA) && r.startTimer());
+        QTRY_COMPARE_WITH_TIMEOUT(services(r),
+                                  "not_available twitch true false setup_required "
+                                  "streamelements true true connected",
+                                  10000);
+        QCOMPARE(r.sources(), only_tips);
     }
 };
 } // namespace

@@ -278,6 +278,7 @@ std::optional<Deployment> bind_deployment(const Program::Bound &bound, const Lau
         d.origin = "https://localhost";
     }
     d.stop_on_signal = true;
+    d.twitch_callback = bound.configuration.twitch_installation_callback_url;
     return d;
 }
 

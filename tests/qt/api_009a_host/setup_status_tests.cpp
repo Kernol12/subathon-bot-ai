@@ -274,7 +274,9 @@ class SetupStatusTests final : public QObject {
         r.config = readFile(API_009A_SAMPLE);
         SetupRig::writeOnce(r.file, r.config);
         QVERIFY(boot() && r.libraryOwner() && r.signIn());
-        r.expect(example());
+        auto shipped = example();
+        configured(shipped, true, false); // the deployment makes the callback address (#1844)
+        r.expect(shipped);
         r.closeReader();
         QVERIFY(r.shutdown());
         auto file = emptyFile();
@@ -287,7 +289,7 @@ class SetupStatusTests final : public QObject {
         SetupRig::writeOnce(r.file, r.config);
         QVERIFY(boot());
         auto expected = emptyStatus();
-        configured(expected, false, true);
+        configured(expected, true, true);
         expected["timer_maximum_ms"] = "7200000";
         r.expect(expected);
         QVERIFY(r.shutdown());
