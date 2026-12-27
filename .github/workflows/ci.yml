@@ -1,7 +1,8 @@
 name: CI
 # One workflow for every required check. Job names are the required status
 # contexts in the main-branch ruleset: renaming or removing a job needs the
-# ruleset updated in the same change (see docs/CI.md).
+# ruleset updated in the same change (see docs/CI.md). `windows-desktop` runs
+# only in full runs and is not required.
 on:
   pull_request:
     branches: [main]
@@ -134,7 +135,8 @@ jobs:
       - name: Check ordinary repository infrastructure
         run: ctest --preset schema-validation-debug -L '^scaffold$' --no-tests=error --verbose
   # Classify PRs and check the schedule of 11:47, 18:47 and 23:47. Scheduled and manual runs are
-  # never docs-only. If this job fails, all five dependent jobs run in full.
+  # never docs-only. If this job fails, all five dependent jobs run in full,
+  # and in a full run windows-desktop too.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -533,6 +535,91 @@ jobs:
           path: ${{ runner.temp }}/closure-patches/
           if-no-files-found: ignore
           retention-days: 14
+  # The desktop program and its 20 CTest entries on GitHub's Windows machine (#1846). Only in
+  # the full runs on `main` (owner decision IO = A, 26 December 2026). No required check, no cache.
+  windows-desktop:
+    needs: changes
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && !(needs.changes.result == 'success' && needs.changes.outputs.already_green == 'true') }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions: { contents: read }
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # Keep the bytes of the commit: Git for Windows may write CRLF line ends otherwise.
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+      QT_QUICK_BACKEND: software
+      QT_SCALE_FACTOR: 1
+    # The first line of each step makes every PowerShell error and nonzero exit fatal.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the commit and show the preinstalled tools
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          if ($PSVersionTable.PSVersion -lt '7.4.0') { throw 'Fatal native exits need PowerShell 7.4' }
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'HEAD is not the commit of this run' }
+          Get-Command cmake, ninja, python, 7z | ForEach-Object { "$($_.Name) $($_.Version) $($_.Source)" }
+          cmake --version
+          ninja --version
+          python --version
+      - name: Fetch and verify the selected official Qt 6.12.0 archives
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          $archives = "$env:RUNNER_TEMP\qt-archives"
+          New-Item -ItemType Directory $archives | Out-Null
+          python tools/windows_desktop_ci.py curl-config > "$archives\curl.txt"
+          Push-Location $archives
+          curl.exe --config curl.txt --fail --fail-early --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' --tlsv1.2
+          Pop-Location
+          python tools/windows_desktop_ci.py archives $archives
+      - name: Unpack the kit and check its tools, plugin and QML imports
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          $root = "$env:RUNNER_TEMP\qt"
+          New-Item -ItemType Directory $root | Out-Null
+          foreach ($archive in Get-ChildItem "$env:RUNNER_TEMP\qt-archives\*.7z") {
+            7z x $archive.FullName "-o$root" -y -bso0 -bsp0
+          }
+          $found = @(Get-ChildItem $root -Recurse -File -Filter qtpaths.exe | Where-Object { $_.Directory.Name -eq 'bin' })
+          if ($found.Count -ne 1) { throw "Expected one Qt kit, found $($found.Count)" }
+          $kit = $found[0].Directory.Parent.FullName.Replace('\', '/')
+          $versions = "$(& "$kit/bin/qtpaths.exe" --qt-version), $(& "$kit/bin/lrelease.exe" -version)"
+          if ($versions -ne '6.12.0, lrelease version 6.12.0') { throw "Unexpected Qt tools: $versions" }
+          foreach ($file in 'plugins/platforms/qoffscreen.dll', 'qml/QtTest/qmldir', 'qml/QtQuick/qmldir',
+              'qml/QtQuick/Controls/Basic/qmldir', 'qml/QtQuick/Templates/qmldir') {
+            if (-not (Test-Path -PathType Leaf "$kit/$file")) { throw "The kit has no $file" }
+          }
+          "QT_KIT=$kit" >> $env:GITHUB_ENV
+          "$kit/bin" >> $env:GITHUB_PATH
+          "Qt kit $kit"
+      - name: Configure and build with MSVC 2022 for x64
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          & "$env:ProgramFiles\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          "Visual Studio $env:VisualStudioVersion, target $env:VSCMD_ARG_TGT_ARCH, $((Get-Command cl).Source)"
+          if ($env:VisualStudioVersion -ne '17.0' -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64') { throw 'MSVC 2022 for x64 is not selected' }
+          $clock = [Diagnostics.Stopwatch]::StartNew()
+          cmake --preset desktop-client-release '-DCMAKE_CXX_COMPILER=cl' "-DCMAKE_PREFIX_PATH=$env:QT_KIT" "-DQt6_DIR=$env:QT_KIT/lib/cmake/Qt6"
+          "Configure: $($clock.Elapsed)"
+          $selected = (Select-String '^Qt6\w*_DIR:' build/desktop/CMakeCache.txt).Line -notmatch 'NOTFOUND$'
+          $selected
+          if ($selected -notlike "*=$env:QT_KIT/*") { throw 'CMake selected Qt outside the kit' }
+          $clock.Restart()
+          cmake --build --preset desktop-client-release --parallel 4
+          "Build: $($clock.Elapsed)"
+          if ((Get-Item build/desktop/desktop/subathon_desktop.exe).Length -eq 0) { throw 'The desktop program is empty' }
+      - name: Run the 20 desktop entries one after another
+        run: |
+          $ErrorActionPreference = 'Stop'; $PSNativeCommandUseErrorActionPreference = $true
+          ctest --preset desktop-client-release -L '^desktop$' --show-only=json-v1 > build/desktop/discovered.json
+          python tools/windows_desktop_ci.py discovered build/desktop/discovered.json
+          ctest --preset desktop-client-release -L '^desktop$' --no-tests=error --output-on-failure --output-junit windows.xml
+          python tools/windows_desktop_ci.py results build/desktop/windows.xml
   # Qt 6.12 suites sharing one toolchain setup: real-SQLite storage and application
   # service, password hashing and session resolution, translation catalogs, and last
   # the development server executable.

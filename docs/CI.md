@@ -14,7 +14,7 @@ not skipped. At 11:47, 18:47 and 23:47, `changes` sets `already_green` only
 if the newest completed full run on the same commit succeeded. It checks
 up to 100 completed runs, newest first. A failure, cancellation, timeout or
 uncertain lookup keeps the full run. If already green, `web`, `core`, `qt`,
-`deployment-assembled` and `native` skip. The scaffold and schema jobs still run.
+`windows-desktop`, `deployment-assembled` and `native` skip. The scaffold and schema jobs still run.
 These early finishes do not count as full runs.
 
 This command shows full runs among the last 20 completed CI runs on `main`.
@@ -37,6 +37,7 @@ done
 | `changes` | Checks PR paths and previous full runs. Optional job | none |
 | `core` | Every pure GoogleTest suite in one build: time credit, exact numeric, timer lifecycle, pause policy, time debt, timer editorial, milestone progression, effective permissions, rate snapshots, receipt intake, contribution evidence and application plans. Pinned Boost 1.83 | `core-acceptance-debug` |
 | `qt` | 120 minutes. Qt 6.12 suites on one toolchain, including real-SQLite storage (permission graphs and current reference authority) and the application service, password hashing and session resolution against the selected libsodium, translation catalogs, and the development walking skeleton (not the production host) | `sqlite-reference-capture-debug` (including `dev-server`), `password-hashing-debug`, `session-resolution-debug`, `translation-catalog-debug` |
+| `windows-desktop` | 45 minutes, full runs on `main` only, optional (#1846). Builds the desktop program on `windows-2022` with MSVC 2022 for x64 and runs its 20 CTest entries offscreen with software rendering. It proves this build and these tests on that machine, not the program on a real Windows computer | `desktop-client-release` |
 | `native` | 200 minutes. API-013 and Caddy selection below. Successor Drogon SDK: all 34 bounded HTTP foundation methods and 44 unchanged native WebSocket methods behind separate consumer gates, then the host lifecycle baseline build/registration check | `bounded-http-foundation-debug`, `api-host-native-debug` |
 | `web` | Browser overlay pages (#451) in `web/overlay/`: type check, the Vitest rows, a build that must equal the tracked `output/` pages byte for byte, then the Playwright rows in the Chromium headless shell. Node.js is a build and test tool only | none (npm scripts) |
 
@@ -144,6 +145,9 @@ for focused local runs; `core-acceptance-debug` selects the same suites together
   is required; Ubuntu's older system Qt is not substituted. SQLite comes with that Qt
   archive's SQL plugin; the writer requires SQLite 3.43.0 or later (STORAGE-025), and
   the `storage-025-large-value` check prints the version CI observes.
+  `windows-desktop` takes only three Windows archives of the same Qt 6.12.0 build, pinned by
+  size and SHA-256 in `tools/windows_desktop_ci.py`. Its compiler and other tools are those of
+  GitHub's machine and change with it; the log shows their versions.
 - Only the compiled files of two builds are kept between runs, with ccache (#1641):
   `build/sqlite-reference-capture-debug` in `qt` and `build/api-host-native-debug` in
   `native`, one cache for each job. Full runs on `main` restore nothing, compile
@@ -187,7 +191,7 @@ approving an individual binary.
 
 Ruleset 26170263 protects `main`: PRs with resolved threads, no bypass actors and
 required status checks. The required contexts are the job names above except
-`changes`, plus
+`changes` and `windows-desktop`, plus
 `GitGuardian Security Checks`:
 
 ```text

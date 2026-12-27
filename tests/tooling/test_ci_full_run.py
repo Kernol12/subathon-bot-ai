@@ -1,5 +1,6 @@
 """Offline examples for the short PR check and scheduled full CI (#1558)."""
 
+import json
 import os
 from pathlib import Path
 import re
@@ -180,7 +181,7 @@ class ScheduledRun(unittest.TestCase):
         parts = re.split(r"(?m)^  ([a-z-]+):\n", WORKFLOW.split("\njobs:\n", 1)[1])
         jobs = dict(zip(parts[1::2], parts[2::2]))
         self.assertEqual(set(jobs), {"scaffold", "schema-validation", "changes", "web",
-                                     "core", "qt", "deployment-assembled", "native"})
+                                     "core", "windows-desktop", "qt", "deployment-assembled", "native"})
         self.assertNotIn("  push:", triggers)
         self.assertEqual(re.findall(r"""cron: ['"]([^'"]+)""", triggers),
                          ["47 4 * * *", "47 11,18,23 * * *"])
@@ -189,7 +190,7 @@ class ScheduledRun(unittest.TestCase):
         self.assertIn("    timeout-minutes: 120\n", jobs["qt"])
         self.assertEqual([name for name, body in jobs.items()
                           for _ in re.findall(r"(?m)^    if: .*already_green.*$", body)],
-                         ["web", "core", "qt", "deployment-assembled", "native"])
+                         ["web", "core", "windows-desktop", "qt", "deployment-assembled", "native"])
         self.assertIn("github.event.schedule == '47 11,18,23 * * *'", jobs["changes"])
         self.assertNotIn("47 4 * * *", jobs["changes"])
 
@@ -228,3 +229,62 @@ class ScheduledRun(unittest.TestCase):
         ])
         self.assertEqual(guarded("native", "needs.changes.outputs.caddy_edge == 'false'"),
                          ["Run required-success DEPLOYMENT-007 bundled Caddy edge tests (#593)"])
+
+
+class WindowsDesktop(unittest.TestCase):
+    """The job runs only in full runs (#1846). Its text is structural evidence, not a run."""
+    GUARD = ("${{ !cancelled() && github.ref == 'refs/heads/main' && "
+             "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && "
+             "!(needs.changes.result == 'success' && needs.changes.outputs.already_green == 'true') }}")
+
+    def setUp(self):
+        self.job = WORKFLOW.split("\n  windows-desktop:\n", 1)[1].split("\n  # Qt 6.12 suites", 1)[0]
+
+    def test_t9_when_it_runs(self):
+        # PRs, other branches and cancelled runs never start it, also when `changes` failed.
+        self.assertEqual(re.findall(r"(?m)^ +if: (.*)$", self.job), [self.GUARD])
+        self.assertEqual(re.findall(r"(?m)^    needs: (.*)$", self.job), ["changes"])
+        self.assertEqual(re.findall(r"needs:.*windows-desktop|needs\.windows-desktop", WORKFLOW), [])
+        # Only the three later schedules look up a green run; 04:47 and manual runs do not.
+        self.assertIn("already_green: ${{ steps.previous.outputs.already_green || 'false' }}", WORKFLOW)
+        self.assertIn("if: github.event_name == 'schedule' && github.event.schedule == '47 11,18,23 * * *'\n",
+                      WORKFLOW)
+        values, local = ChangedPaths().classify([".github/workflows/ci.yml"])
+        self.assertEqual((values["caddy_edge"], values["deployment_assembled"], local), ("true", "true", ["no"]))
+
+    def test_t10_red_windows(self):
+        def fetch(url):
+            if "/jobs" in url:
+                windows = "failure" if "/2/jobs" in url else "success"
+                return {"jobs": [dict(name=name, status="completed", conclusion=result)
+                                 for name, result in [("native", "success"), ("windows-desktop", windows)]]}
+            return {"workflow_runs": [dict(id=number, head_branch="main", head_sha="here", event="schedule",
+                                           status="completed", conclusion=result)
+                                      for number, result in [(2, "failure"), (1, "success")]]}
+        self.assertIs(ci.already_green("owner/repo", "here", fetch)[0], False)
+
+    def test_t11_job(self):
+        for line in ["runs-on: windows-2022", "timeout-minutes: 45", "permissions: { contents: read }",
+                     "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+                     "        with:\n          persist-credentials: false\n"]:
+            self.assertIn(line, self.job)
+        self.assertEqual(self.job.count("uses:"), 1)
+        for word in ["secrets", "token", "cache@", "continue-on-error"]:
+            self.assertNotIn(word, self.job)
+        for step in self.job.split("run: |\n")[1:]:
+            self.assertEqual(step.splitlines()[0].strip(), "$ErrorActionPreference = 'Stop'; "
+                             "$PSNativeCommandUseErrorActionPreference = $true")
+        order = ["curl-config >", "curl.exe", "ci.py archives $archives", "7z x", "cmake --preset",
+                 "cmake --build", "subathon_desktop.exe", "--show-only", "ci.py discovered",
+                 "--no-tests=error", "ci.py results"]
+        self.assertEqual(sorted(order, key=self.job.index), order)
+        presets = json.loads((ROOT / "CMakePresets.json").read_text(encoding="utf-8"))
+        configure, build, test = [next(preset for preset in presets[kind + "Presets"]
+                                       if preset["name"] == "desktop-client-release")
+                                  for kind in ("configure", "build", "test")]
+        self.assertEqual(configure["cacheVariables"], {
+            "CMAKE_BUILD_TYPE": "Release", "FETCHCONTENT_FULLY_DISCONNECTED": "ON",
+            "SUBATHON_BUILD_ACCEPTANCE_TESTS": "ON", "SUBATHON_ACCEPTANCE_SUITES": "desktop-client"})
+        self.assertEqual((build["targets"][0], len(set(build["targets"]))), ("subathon_desktop", 17))
+        self.assertEqual((test["filter"], test["execution"]),
+                         ({"include": {"label": "^desktop$"}}, {"noTestsAction": "error"}))

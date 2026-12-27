@@ -363,6 +363,18 @@
         "SUBATHON_BUILD_ACCEPTANCE_TESTS": "ON",
         "SUBATHON_ACCEPTANCE_SUITES": "dev-server"
       }
+    },
+    {
+      "name": "desktop-client-release",
+      "displayName": "Desktop program and its acceptance suites (Release, CI job windows-desktop)",
+      "inherits": "base",
+      "binaryDir": "${sourceDir}/build/desktop",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "FETCHCONTENT_FULLY_DISCONNECTED": "ON",
+        "SUBATHON_BUILD_ACCEPTANCE_TESTS": "ON",
+        "SUBATHON_ACCEPTANCE_SUITES": "desktop-client"
+      }
     }
   ],
   "buildPresets": [
@@ -521,6 +533,19 @@
     {
       "name": "dev-server-debug",
       "configurePreset": "dev-server-debug"
+    },
+    {
+      "name": "desktop-client-release",
+      "configurePreset": "desktop-client-release",
+      "targets": [
+        "subathon_desktop",
+        "desktop_client_models", "desktop_login_tests", "desktop_overlay_links_tests",
+        "desktop_elements_tests", "desktop_twitch_setup_tests", "desktop_transport_tests",
+        "desktop_owner_setup_tests", "desktop_client_quick", "desktop_timer_tests",
+        "desktop_milestone_tests", "desktop_milestone_r1179_3_tests", "desktop_contribution_tests",
+        "desktop_modifier_tests", "desktop_rule_tests", "desktop_integration_tests",
+        "desktop_rate_tests"
+      ]
     }
   ],
   "testPresets": [
@@ -918,6 +943,23 @@
       "filter": {
         "include": {
           "label": "^dev-server$"
+        }
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "desktop-client-release",
+      "configurePreset": "desktop-client-release",
+      "output": {
+        "outputOnFailure": true,
+        "maxPassedTestOutputSize": 4194304,
+        "maxFailedTestOutputSize": 4194304
+      },
+      "filter": {
+        "include": {
+          "label": "^desktop$"
         }
       },
       "execution": {
