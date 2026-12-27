@@ -2776,4 +2776,28 @@ TestCase {
         answer()
         compare([item("signOut").activeFocus, resultSeen(), trialTexts(), orbit.drafts().length], [true, true, said, 2])
     }
+
+    // R1839-6. Who has gone back to the priority during the trial still sees it when the answer comes, and changes nothing else.
+    function test_RulesGV5_back_data() { return test_RulesGV1_edit_data() }
+    function test_RulesGV5_back(row) {
+        const language = row.tag.slice(0, 2), formOf = (...said) => rankOf(language, "1. Alpha", "on", "2. Beta", false, ...said)
+        begin("T", "G", {language, darkTheme: row.tag.endsWith("dark")})
+        press("rulesSelection")
+        type("rulesBits", "100")
+        type("rulesPriority", "-1")
+        keyClick(Qt.Key_Return)
+        settle()
+        keyClick(Qt.Key_Backtab)
+        settle()
+        const field = shown("rulesPriority")
+        compare([orbit.draftPending(), field.activeFocus, orbit.inView(field)], [true, true, true], "back in the priority during the trial")
+        verify(orbit.draftAnswer("503 unavailable"))
+        settle()
+        compare([win.width, win.height, trialTexts("rank-back-" + row.tag)], [940, 600, formOf(trialWords[language][503])])
+        compare([field.activeFocus, orbit.inView(field)], [true, true], "still there and in view after the answer")
+        keyClick(Qt.Key_7)
+        settle()
+        compare([field.text, orbit.inView(field), trialTexts(), item("rulesBits").text], ["-17", true, formOf(), "100"])
+        compare([chosenOf([...rankStops.slice(1), "rulesExclude2"]), hidden("rulesSave"), orbit.drafts()], [["rulesGroup1"], true, ["100 1. Alpha on"]])
+    }
 }
