@@ -70,7 +70,8 @@ std::optional<SavedSection> newest(const SqliteWorkSession &session, const QByte
 std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &session,
                                                  const std::string &installation) {
     const auto id = QByteArray::fromStdString(installation);
-    if (!detail::CatalogWriterAccess::verified_v35(session) ||
+    if ((!detail::CatalogWriterAccess::verified_v35(session) &&
+         !detail::CatalogWriterAccess::verified_v36(session)) ||
         session.execute({"SELECT 1 FROM main.subathon_account_installation WHERE singleton=1 AND "
                          "installation_ref=?",
                          {id}})

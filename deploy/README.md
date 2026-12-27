@@ -162,7 +162,7 @@ also holds the configuration file. After Start the database itself holds the con
 about twice the size of the database free. A plain copy of the database is not encrypted and lacks
 the other parts.
 
-- **No command restores a backup yet** (#326).
+- **No command restores a backup yet** (#326). The server already recognises a [restored copy](#restored-copies).
 - **Copy every backup to another computer.** Nothing deletes a backup that this command makes.
 - **Exit status 2 and `-incomplete` in the name** mean that a part is missing. The command prints
   which one. Saved credentials may not open: the named credential key does not fit, or you named
@@ -206,6 +206,24 @@ these records.
 - **Another disk for the backups** can only be mounted at the folder `backups` itself. Let the empty
   folder below the mount belong to root, so that the command refuses when the disk is missing. This
   was not tried on a real mount.
+
+### Restored copies
+
+A database that was restored from a backup is not served. It waits for the owner's review, and no
+command can do that review yet (#1877). Keep the installation that you have now.
+
+The names `restore-unfinished-…` and `restored-` with 64 characters from `0-9a-f` are reserved for
+the folder of a restored database. Do not use them for your own folders and do not rename or move a
+restored folder. The server prints one of these lines and then `store.refused`:
+
+- **`Restored copy unfinished.`** The restore was not completed. Use the folder for nothing else.
+- **`Restored copy in wrong folder.`** The restored database of this folder is missing or damaged,
+  belongs to another version or installation, or was moved. Check that the right disk is mounted.
+  The server never creates a database in such a folder.
+- **`Restored copy requires Recovery review.`** The restored database is complete and waits.
+
+A server program from before these lines does not know the names. It refuses a complete restored
+database only because of its newer version. Never start it on such a folder.
 
 ### Daily automatic backup
 
@@ -253,7 +271,9 @@ check, and the check cannot rule out every change made at the same moment.
 
 - **Exit status 0** means that the key opens the backup, that the backup reports no missing parts,
   and that the database inside, its saved settings and the clock passed every check. The key in the
-  backup also opens every saved credential.
+  backup also opens every saved credential. The additional line
+  `Restored copy requires Recovery review.` means that the backup was made from a
+  [restored copy](#restored-copies) that still waits.
 - **Exit status 2** means that the key opens it, but it reports a missing configuration file, saved
   credentials that did not open when the backup was made, or both. The database inside was then not
   checked.

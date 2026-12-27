@@ -37,11 +37,11 @@ Step digest `9a2649f51477c164dae0c4feb879608e10a21e8edeb38b9ab97dd9e23edb8ffd`, 
 `a37f23e276fed724da3037e95459b74aa5676982e8f58de11642a402c2d4fa12`. Limits {35, 55, 392, 4,391,528}, allowance
 {68, 3,564, 860, 907,856}, fresh allowance {237, 8,804, 432, 453,951}.
 
-Production creates the whole prefix only on proved empty or verifies v35. A database of an older version is refused
+Production creates the whole prefix only on proved empty or verifies v36 (v35 before #1875). A database of an older version is refused
 unchanged until #855. Only tests perform guarded advance and reopen on populated older heads. Every reader of
 [scene drafts §7](sqlite-scene-drafts-v1.md#7-reader-inventory-and-catalog-controls), the image reader of #320,
 [past days](sqlite-historical-display-v1.md) and the [rate state](sqlite-rate-sync-state-v1.md) retain their results
-at v35. Each gate adds the exact `verified_v35`, never a range.
+at v35 and v36. Each gate adds the exact `verified_v35` and [#1875](storage-007-restore-v1.md) `verified_v36`, never a range.
 
 ## 3. Effective configuration
 
@@ -66,7 +66,7 @@ Start every other change of the effective bytes is `configuration.changed-after-
 ## 4. Reading at start
 
 After the installation is verified and before the head policy, in the same writer work, the server requires the exact
-v35 head and the installation in singleton 1. It asks whether another section name exists, then reads only the newest
+v35 or v36 head and the installation in singleton 1. It asks whether another section name exists, then reads only the newest
 row of each known section. Types, lengths and the remaining capacity are checked before a text is fetched. Older rows
 are never read, and nothing is repaired, retried or replaced by an older row or by the file. A `SqliteWorkFailure`
 passes through, and no log holds a stored value.

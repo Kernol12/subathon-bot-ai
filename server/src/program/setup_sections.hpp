@@ -23,8 +23,8 @@ struct SavedSections {
 };
 
 // The newest saved sections of the bound installation. nullopt: the store is not served, because
-// it is not exactly v35, belongs to another installation, names an unknown section or holds a
-// damaged newest row. Older rows are never read. Read only. SqliteWorkFailure propagates.
+// it is not exactly v35 or v36, belongs to another installation, names an unknown section or holds
+// a damaged newest row. Older rows are never read. Read only. SqliteWorkFailure propagates.
 [[nodiscard]] std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &session,
                                                                const std::string &installation);
 

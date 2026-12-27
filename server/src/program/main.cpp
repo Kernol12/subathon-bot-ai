@@ -189,6 +189,9 @@ int main(int argc, char **argv) {
                 qCritical("configuration.invalid (%s)", result.file_fault.c_str());
                 break;
             case Status::store_refused:
+                // The fixed line of a restored copy. With a message it is another check's reason.
+                if (!result.operator_reason.empty() && result.message_id.empty())
+                    qCritical("%s", result.operator_reason.c_str());
                 qCritical("store.refused");
                 break;
             case Status::clock_unavailable:

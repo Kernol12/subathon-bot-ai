@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "program.hpp"
+#include "restore.hpp"
 #include "setup_sections.hpp"
 #include "sqlite_successor_catalog.hpp"
 
@@ -18,10 +19,11 @@ struct Arguments {
     QString runtime;
 };
 
-std::optional<Arguments> parse(const QStringList &args) {
+using Values = QMap<QString, QString>;
+std::optional<Values> read_values(const QStringList &args) {
     if (args.size() != 8 && args.size() != 10)
         return {};
-    QMap<QString, QString> values;
+    Values values;
     for (qsizetype i = 0; i < args.size(); i += 2) {
         const auto &value = args[i + 1];
         if (value.isEmpty() || value.contains(QChar::Null) || value.startsWith("--"))
@@ -30,6 +32,10 @@ std::optional<Arguments> parse(const QStringList &args) {
     }
     if (args.size() == 10 && !values.contains("--credential-key"))
         return {};
+    return values;
+}
+
+std::optional<Arguments> parse(const Values &values) {
     const auto file = values.value("--configuration");
     const QFileInfo db(values.value("--database"));
     const QFileInfo runtime(values.value("--runtime-directory"));
@@ -40,6 +46,37 @@ std::optional<Arguments> parse(const QStringList &args) {
         !runtime.isWritable())
         return {};
     return Arguments{file, db.absoluteFilePath(), id, runtime.absoluteFilePath()};
+}
+
+// storage-007-restore-v1 §1: what the folder alone refuses, before anything is opened.
+const char *refused_folder(const QString &database) {
+    if (database.isEmpty())
+        return nullptr;
+    const QFileInfo store(database);
+    switch (restore_folder(database).kind) {
+    case RestoreFolder::Kind::unfinished:
+        return restore_unfinished;
+    case RestoreFolder::Kind::restored: // Nothing is ever created there.
+        return store.isFile() && store.size() > 0 ? nullptr : restore_wrong_folder;
+    case RestoreFolder::Kind::ordinary:
+        break;
+    }
+    return nullptr;
+}
+
+// §6: why this store is not served. Null: it has never been restored.
+const char *refused_restore(const SqliteWorkSession &session, const RestoreFolder &folder,
+                            const std::string &installation) {
+    const auto newest = newest_restore(session);
+    if (folder.kind == RestoreFolder::Kind::ordinary && !newest)
+        return nullptr;
+    const auto stored = SqliteAccountSessionUnit(session, {}).read_installation(installation);
+    // This build cannot use a decision, so a decided copy waits as well.
+    const bool waits = folder.kind == RestoreFolder::Kind::restored && newest &&
+                       newest->restore_ref == folder.restore_ref &&
+                       (newest->decided || newest->open) &&
+                       std::holds_alternative<StoredInstallationFacts>(stored);
+    return waits ? restore_waiting : restore_wrong_folder;
 }
 
 std::string fresh_ref() {
@@ -69,7 +106,14 @@ void Program::start(QStringList arguments, std::function<void(Startup)> done) {
         return done({});
     started_ = true;
     completion_ = std::move(done);
-    auto args = parse(arguments);
+    const auto values = read_values(arguments);
+    if (values) {
+        if (const auto *line = refused_folder(values->value("--database"))) {
+            startup_.operator_reason = line; // main.cpp adds store.refused.
+            return finish(Status::store_refused);
+        }
+    }
+    auto args = values ? parse(*values) : std::nullopt;
     if (!args)
         return finish(Status::invalid_arguments);
     auto resolved = read_server_file(args->file);
@@ -97,6 +141,10 @@ void Program::open_store(bool verifying) {
             return finish(Status::store_refused);
         }
     }
+    // Every refusal from here to bind() means that this folder does not hold its restored copy.
+    const bool restored = restore_folder(database_).kind == RestoreFolder::Kind::restored;
+    if (restored)
+        startup_.operator_reason = restore_wrong_folder;
     if (writer_.open(database_, limits_) != StorageError::none)
         return finish(Status::store_refused);
 
@@ -111,8 +159,9 @@ void Program::open_store(bool verifying) {
     };
     // The sealed entry verifies at N. If the path now points at an empty store,
     // cancel and roll back before the first migration step instead of creating it again.
-    auto cancel = [verifying](const MigrationProgress &progress) {
-        return verifying && progress.checkpoint == MigrationCheckpoint::before_statement;
+    // Nothing is created in the folder of a restored copy either.
+    auto cancel = [keep = verifying || restored](const MigrationProgress &progress) {
+        return keep && progress.checkpoint == MigrationCheckpoint::before_statement;
     };
     const auto admission = !verifying && fresh_store_
                                ? fresh_store_(writer_, completed)
@@ -155,6 +204,10 @@ void Program::bind(bool fresh) {
     std::optional<ServerFileConfiguration> effective;
     auto work = writer_.run_idle_owner_work([&](SqliteWorkContext context) -> QVariant {
         auto session = context.begin();
+        if (const auto *line = refused_restore(session, restore_folder(database_), installation_)) {
+            startup_.operator_reason = line;
+            return {};
+        }
         AccountSessionReadScope scope;
         randombytes_buf(scope.read_scope_ref.data(), scope.read_scope_ref.size());
         SqliteAccountSessionUnit accounts(session, scope);
