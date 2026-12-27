@@ -3,7 +3,7 @@
 // 45 and 46, which call the reader directly, 48, which calls the check of the key file, and 69 and
 // 77, which run the command in this process. 49 and 64 to 66 do that too. The archives of 02 to 47
 // are built here from the contracts in backup_make.hpp and backup_envelope.hpp and sealed with
-// #1593 for synthetic pairs. 01, 32, 38 and 49 to 81 use real backups of make-backup, and the
+// #1593 for synthetic pairs. 01, 32, 38 and 49 to 82 use real backups of make-backup, and the
 // damaged ones are sealed again after one change inside. No row prints a path, a key or stored
 // bytes.
 #include "../support/credential_key_fixture.hpp"
@@ -1049,6 +1049,23 @@ class BackupCheckTests final : public QObject {
             change(a, {"UPDATE subathon_account_installation SET installation_ref=" + hex("--I")},
                    "(SELECT installation_ref=" + hex("--I") +
                        " FROM subathon_account_installation)");
+            refused_inside(a);
+        });
+    }
+    void r82_saved_streamelements() {
+        row([] {
+            auto a = real(false, [](Rig &r) {
+                api009a_seed::commit(r.db, [](const SqliteWorkSession &session) {
+                    (void)session.execute(
+                        {R"(INSERT INTO main.subathon_setup_sections VALUES(X'49','streamelements',)"
+                         R"(1,'{"channel_id":"room-1","settlement_policy":)"
+                         R"("accept_provider_settlement"}',X'41',500))",
+                         {}});
+                });
+            });
+            Files({a.archive}).check(complete);
+            change(a, {"UPDATE subathon_setup_sections SET document='{}'"},
+                   section_count("streamelements", "document='{}'"));
             refused_inside(a);
         });
     }
