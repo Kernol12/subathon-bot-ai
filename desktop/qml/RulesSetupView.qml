@@ -406,10 +406,13 @@ Row {
         function begin(button, start) {
             opener = button
             start()
-            // The first thing that can be done with the triggers, together with the hint on them.
+            // The first thing that can be done with the triggers, together with the hint on them if
+            // both fit. Not by announced(), which comes later and could move that out of sight.
             if (draft.triggers) {
-                hint.nextItemInFocusChain().forceActiveFocus(Qt.TabFocusReason)
-                panel.announced(hint)
+                const tool = hint.nextItemInFocusChain()
+                tool.forceActiveFocus(Qt.TabFocusReason)
+                Window.window.reveal(hint)
+                Window.window.reveal(tool)
                 return
             }
             const input = fields.itemAt(0) ?? inputs.itemAt(0) ?? selection.itemAt(0)?.field ?? bits
