@@ -24,4 +24,15 @@ encode_retained_exact_valuation(const core::ExactRetainedValuation &value);
 // codec input/output B <= 131072, I <= 8192.
 [[nodiscard]] core::ExactRetainedValuation
 decode_retained_exact_valuation(const RetainedExactValuationDocument &document);
+
+// The facts of an EVK1 key without its snapshot, for bounded audits of rows that are
+// not hydrated (§6 l.474-481). Fixed bounds, format, scan, common semantics and basis
+// shape only: it certifies neither the rate nor the snapshot.
+struct RetainedExactValuationKey {
+    core::ReceiptMoney original_money;
+    std::string resolution_ref;
+    std::optional<std::string> snapshot_ref; // iff basis snapshot
+};
+[[nodiscard]] RetainedExactValuationKey
+inspect_retained_exact_valuation(const core::ExactValuationDocument &key);
 } // namespace subathon::server
