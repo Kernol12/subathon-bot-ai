@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Check actual repository artifacts with the admitted real standards libraries."""
+import base64
 import copy
 import hashlib
 import importlib.util
@@ -9,6 +10,7 @@ from pathlib import Path
 import runpy
 import sys
 import unittest
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMAS = ROOT / "schemas"
@@ -389,6 +391,73 @@ class RepositorySchemas(unittest.TestCase):
                     else:
                         with self.assertRaises(self.ValidationError):
                             validator.validate(value)
+
+    def test_scene_transfer_bytes(self):
+        """The scene examples carry exactly the bytes that http-api-scenes-v1 section 5 states (#1849).
+
+        Every expected value stands here and none is read from an example.
+        """
+        directory = SCHEMAS / "http/api-v1/examples"
+        paths = sorted(directory.glob("scene-*.json"))
+        self.assertEqual(len(paths), 28)
+        raw = {path.stem[6:]: path.read_bytes() for path in paths}
+        value = {name: json.loads(data, object_pairs_hook=unique_object) for name, data in raw.items()}
+        for name, data in raw.items():
+            with self.subTest(compact=name):
+                self.assertEqual(json.dumps(value[name], ensure_ascii=False, separators=(",", ":")).encode(), data)
+
+        def chunk(kind, data):
+            return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+
+        scene = (
+            b'{"version":"subathon.scene-upload.v1","content":{"modelVersion":"subathon.scene-document.v1","sceneId":"' + b"1" * 32
+            + b'","revisionId":"' + b"2" * 32 + b'","label":"","intendedOutputs":["browser"],"requiredFeatures":[],"canvas":{'
+            b'"width":"1920","height":"1080","fit":"aspect-fit","alignX":"0.5","alignY":"0.5","clip":true},"roots":[],"nodes":[],'
+            b'"styles":[],"externalReferences":[],"mediaAttachments":[]},"bindings":{"version":'
+            b'"subathon.scene-bindings-conditions-timeline.v1","definitions":[]},"files":[]}')
+        png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", bytes.fromhex("00000001000000010800000000"))
+               + chunk(b"tEXt", b"Note\0" + b"x" * 65454) + chunk(b"IDAT", bytes.fromhex("789c6360000000020001")) + chunk(b"IEND", b""))
+        scene_sha = "1eb3ee04b7b993e61bd7f4f4190c81f31e03fa7e587969865a6e001c51cd507d"
+        frozen_sha = "709cc70f81300450202907f0481574b28d04f0c6a26891799e039b205cb81011"
+        sent = {name: base64.b64decode(value[name]["data"], validate=True)
+                for name in ("part-scene", "part-png-0", "part-png-1", "part-changed")}
+        for name, data in sent.items():
+            self.assertEqual(base64.b64encode(data).decode(), value[name]["data"], name)
+        for name, data, length, digest in (
+                ("scene", scene, 533, scene_sha), ("upload", raw["upload"], 533, scene_sha), ("part", sent["part-scene"], 533, scene_sha),
+                ("png", png, 65538, "25f5f4d711d1d3c64e2eed9d98a1e6112d0136be072a082d8c6b11ed4aabba3e"),
+                ("first", sent["part-png-0"], 65536, "a90734422708da3f6d19d2bdcf1a2f99f881ba692bec4bfc46a1aa6340d49029"),
+                ("last", sent["part-png-1"], 2, "2e0a44e8a500d7fa7db8bafaeef9bbbf9c0f8cab1bc6ac7cad3a43f0b3ce98a8"),
+                ("changed", sent["part-png-0"] + sent["part-changed"], 65538,
+                 "acf04a612f4509fe010d756a0e0c7fe6951f29b789936c1910f689a33dc310d8"),
+                ("frozen", raw["frozen"], 826, frozen_sha)):
+            with self.subTest(item=name):
+                self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (length, digest))
+        self.assertEqual((len(raw["part-scene"]), len(raw["part-png-0"])), (723, 87395))
+        self.assertEqual((sent["part-png-0"], sent["part-png-1"], sent["part-changed"]), (png[:65536], b"\x60\x82", b"\x60\x83"))
+        self.assertNotEqual(png[-4:-1] + b"\x83", zlib.crc32(b"IEND").to_bytes(4, "big"))
+        for name in ("begin", "begin-replace"):
+            self.assertEqual((value[name]["scene_bytes"], value[name]["scene_sha256"]), ("533", scene_sha), name)
+        self.assertEqual((value["state"]["scene_bytes"], value["state"]["revision"]), ("826", frozen_sha))
+
+    def test_nested_scene_values(self):
+        """The scene wrappers name Scene schemas without a $ref, so their nested values are checked here (#1849)."""
+        examples = SCHEMAS / "http/api-v1/examples"
+        values = [("SceneUpload", read_json(examples / "scene-upload.json")), ("SceneFrozen", read_json(examples / "scene-frozen.json"))]
+        values += [(target, value) for _name, target, value, valid in self.packages[1].openapi_cases if valid]
+        nested = []
+        for target, value in values:
+            if target in ("SceneUpload", "SceneFrozen"):
+                nested += [("document", "#/$defs/SceneContent", value["content"]), ("bindings", "", value["bindings"])]
+            if target == "SceneUpload":
+                nested += [("assets", "#/$defs/AssetRevision", entry["asset"]) for entry in value["files"]]
+            if target == "SceneFrozen":
+                nested += [("revision", "#/$defs/Publication", value["publication"])]
+                nested += [("assets", "#/$defs/VisualDescriptor", entry["declared"]) for entry in value["assets"]["revisions"]]
+        self.assertEqual(len(nested), 12)
+        for resource, pointer, value in nested:
+            with self.subTest(resource=resource, pointer=pointer):
+                self.Draft({"$ref": SCENE_IDS[resource] + pointer}, registry=self.scene_registry).validate(value)
 
 
 if __name__ == "__main__":

@@ -50,8 +50,9 @@ Ordinary recovery performs no edits to captured definitions or delivery history.
 **Reached without actions (revision 2, #1771).** A separate enrollment stores groups
 that have nothing to release: `released=1` from the insert on, no action, no job and
 NULL for both timings. It refuses a group with any of these. Origin, identity and
-queue order are checked as in the ordinary enrollment. Such a group never waits, is
-never held or presented, and is not played later when action release exists. Ordinary
+queue order are checked as in the ordinary enrollment. In the action queue such a
+group never waits, is never held or presented, and is not played later when action
+release exists. Ordinary
 enrollment still inserts `released=0`.
 
 Release selects only the exact committed pending head. It uses separate writer

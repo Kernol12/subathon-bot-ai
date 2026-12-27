@@ -333,6 +333,146 @@
       "schema_pointer": "/components/schemas/SetupMilestoneSaveResult"
     },
     {
+      "path": "examples/scene-state.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneState"
+    },
+    {
+      "path": "examples/scene-frozen.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneFrozen"
+    },
+    {
+      "path": "examples/scene-links.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneLinks"
+    },
+    {
+      "path": "examples/scene-link-command.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneLinkCommand"
+    },
+    {
+      "path": "examples/scene-link-issued.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneLinkIssued"
+    },
+    {
+      "path": "examples/scene-link-revoked.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneLinkRevoked"
+    },
+    {
+      "path": "examples/scene-heads.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneHeads"
+    },
+    {
+      "path": "examples/scene-publications.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ScenePublications"
+    },
+    {
+      "path": "examples/scene-upload.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneUpload"
+    },
+    {
+      "path": "examples/scene-begin.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneBegin"
+    },
+    {
+      "path": "examples/scene-begun.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneBegun"
+    },
+    {
+      "path": "examples/scene-begin-replace.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneBegin"
+    },
+    {
+      "path": "examples/scene-begun-replace.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneBegun"
+    },
+    {
+      "path": "examples/scene-part-scene.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ScenePart"
+    },
+    {
+      "path": "examples/scene-part-png-0.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ScenePart"
+    },
+    {
+      "path": "examples/scene-part-png-1.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ScenePart"
+    },
+    {
+      "path": "examples/scene-part-changed.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ScenePart"
+    },
+    {
+      "path": "examples/scene-part-next.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneNext"
+    },
+    {
+      "path": "examples/scene-part-complete.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneNext"
+    },
+    {
+      "path": "examples/scene-cancel.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneCancel"
+    },
+    {
+      "path": "examples/scene-cancelled.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneCancelled"
+    },
+    {
+      "path": "examples/scene-save.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneSave"
+    },
+    {
+      "path": "examples/scene-draft.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneDraft"
+    },
+    {
+      "path": "examples/scene-publish.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ScenePublish"
+    },
+    {
+      "path": "examples/scene-live.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneLive"
+    },
+    {
+      "path": "examples/scene-restore.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/SceneRestore"
+    },
+    {
+      "path": "examples/scene-conflict.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/ConflictFailure"
+    },
+    {
+      "path": "examples/scene-invalid.json",
+      "schema_document": "api.json",
+      "schema_pointer": "/components/schemas/InvalidRequestFailure"
+    },
+    {
       "path": "examples/setup-status-before.json",
       "schema_document": "api.json",
       "schema_pointer": "/components/schemas/SetupStatus"

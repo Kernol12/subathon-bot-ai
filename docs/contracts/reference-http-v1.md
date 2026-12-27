@@ -222,6 +222,19 @@ growth; resource failure cannot accept a prefix or create partial disclosure.
 | Snapshot producer/result | Validate selected source lengths before copying; one result has <=16384 string/key payload bytes and <=128 fixed value records, depth<=4. Revision decoded<=4096/hex<=8192, numeric string<=20; one snapshot result, no full extra result copy |
 | Response publication | complete success body<=65536 UTF-8 bytes, complete failure body<=1024; complete generated headers<=2048 bytes using H above; status-line/framing<=256 bytes. Success wire projection<=67840, failure<=3328 before growth, including optional correlation and fixed challenge/Allow/upgrade headers |
 
+Only for POST `/api/v1/scenes/part`, the Complete application-listener semantic
+request, JSON request scan and Queued HTTP work rows and their corresponding phases
+have the following exceptions. Keep the 4,096-byte head check, then check the body
+against 90,112 bytes and the complete application request against 90,112 bytes, in
+that order. Apply the edge body exception of account transport §1.2. The route's own
+scan accepts exactly one closed object with only `data`, one unescaped Base64 string of
+up to 87,384 characters (87,386 bytes quoted), in place of the 1,024-byte token and
+512-byte string bounds for this value alone. Scan it in place as a slice, with no second
+body copy or decoded JSON string allocation. Keep the scratch limits. Allow at most four
+concurrent part requests and charge each queued body once in addition to the usual
+16,384 bytes per request, within 106,496 bytes per request and the unchanged 1,048,576
+bytes overall. All other requests retain their limits.
+
 The success bound is deliberately above the largest allowed snapshot; it does not
 enlarge any field. Producer/result projection occurs BEFORE hex/JSON expansion or
 copy; stream to one bounded final buffer after projection. Release/move result

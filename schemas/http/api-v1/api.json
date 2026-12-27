@@ -4,7 +4,7 @@
   "info": {
     "title": "Subathon HTTP API v1",
     "version": "1.0.0",
-    "description": "CONTRACT-006 http-api-v1 revision 26 to 27 (#1834); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules and setup milestones families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
+    "description": "CONTRACT-006 http-api-v1 revision 27 to 28 (#1849); authored contract only. Shared envelope, public api.v1 negotiation, command conventions, account security schemes and authorization failures, with the timer editorial command, milestone progress and details reads, timer lifecycle, owner setup, login/logout, setup status, setup trial, provider status, overlay link, Twitch setup, StreamElements setup, contribution review, setup time, setup rules, setup milestones, overlay scene, scene link and scene command families. Normative rules: docs/contracts/http-api-v1.md. The reference.v1 package is separate and unchanged. No runtime support or capability is implied.",
     "license": {
       "name": "GPL-3.0-or-later",
       "identifier": "GPL-3.0-or-later"
@@ -1174,6 +1174,466 @@
           "409": {"$ref": "#/components/responses/Conflict"},
           "413": {"$ref": "#/components/responses/PayloadTooLarge"},
           "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/overlay/scene-state": {
+      "get": {
+        "operationId": "readOverlaySceneState",
+        "summary": "Read what the live scene of one scene link needs now",
+        "description": "See docs/contracts/http-api-overlay-scenes-v1.md. Only the current grant of the scene permits this GET. Optional single matching Origin and optional single marker 1. No account cookie or CORS.",
+        "security": [{"OverlayGrant": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "responses": {
+          "200": {
+            "description": "The live revision and the projections that it needs. The timer is read first, the rest in one turn of the owner thread.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneState"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/GetOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/overlay/scene-part": {
+      "get": {
+        "operationId": "readOverlayScenePart",
+        "summary": "Read one part of the frozen scene or of one of its files",
+        "description": "See docs/contracts/http-api-overlay-scenes-v1.md. Only the current grant of the scene permits this GET. Optional single matching Origin and optional single marker 1. No account cookie or CORS.",
+        "security": [{"OverlayGrant": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"},
+          {
+            "name": "X-Subathon-Part", "in": "header", "required": true, "description": "Exactly one <revision>/<item>/<part>: the live digest, scene or a file index, and the part number.",
+            "schema": {"type": "string", "pattern": "^(?:[0-9a-f]{64}/(?:scene|0|[1-9][0-9]{0,3}|[1-2][0-9]{4}|3[0-1][0-9]{3}|32[0-6][0-9]{2}|327[0-5][0-9]|3276[0-7])/(?:0|[1-9][0-9]{0,13}|1[0-9]{14}|2[0-7][0-9]{13}|280[0-9]{12}|281[0-3][0-9]{11}|2814[0-6][0-9]{10}|28147[0-3][0-9]{9}|281474[0-8][0-9]{8}|2814749[0-6][0-9]{7}|28147497[0-5][0-9]{6}|281474976[0-6][0-9]{5}|28147497670[0-9]{4}|281474976710[0-5][0-9]{2}|2814749767106[0-4][0-9]|28147497671065[0-5]))(?![\\s\\S])"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "1 to 65536 original bytes of the live revision, uncompressed. Accept may be absent or */*. Refusals are JSON.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"},
+              "Content-Length": {"description": "The exact length of the part.", "schema": {"type": "integer", "minimum": 1, "maximum": 65536}}
+            },
+            "content": {"application/octet-stream": {}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/GetOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/scene-links": {
+      "get": {
+        "operationId": "readSceneLink",
+        "summary": "Read the link state of one scene",
+        "description": "Owner only, capability api.scene-links.v1, no fresh authentication. See docs/contracts/http-api-overlay-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"},
+          {"$ref": "#/components/parameters/SceneSelector"}
+        ],
+        "responses": {
+          "200": {
+            "description": "State, generation and last change of the link. Never a link.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneLinks"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/GetOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/scene-links/issue": {
+      "post": {
+        "operationId": "issueSceneLink",
+        "summary": "Make or replace the link of one scene",
+        "description": "Owner only, capability api.scene-links.v1, no fresh authentication. See docs/contracts/http-api-overlay-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneLinkCommand"}}}},
+        "responses": {
+          "200": {
+            "description": "Committed. The only response that carries the link, once.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneLinkIssued"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/scene-links/revoke": {
+      "post": {
+        "operationId": "revokeSceneLink",
+        "summary": "Revoke the link of one scene",
+        "description": "Owner only, capability api.scene-links.v1, no fresh authentication. See docs/contracts/http-api-overlay-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneLinkCommand"}}}},
+        "responses": {
+          "200": {
+            "description": "The link is revoked, or there was nothing to change.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneLinkRevoked"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/PayloadTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/scenes/heads": {
+      "get": {
+        "operationId": "readSceneHeads",
+        "summary": "Read the live entry and one draft record of a scene",
+        "description": "Owner only, capability api.scenes.v1, no fresh authentication. See docs/contracts/http-api-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"},
+          {"$ref": "#/components/parameters/SceneSelector"},
+          {
+            "name": "X-Subathon-Draft", "in": "header", "required": false, "description": "At most one draft reference.",
+            "schema": {"$ref": "#/components/schemas/TimerReference"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Present heads. Null on proved absence, for the draft also when none was asked for.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneHeads"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/GetOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/scenes/publications": {
+      "get": {
+        "operationId": "readScenePublications",
+        "summary": "Read the publications of one scene, newest first",
+        "description": "Owner only, capability api.scenes.v1, no fresh authentication. See docs/contracts/http-api-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"},
+          {"$ref": "#/components/parameters/SceneSelector"},
+          {
+            "name": "X-Subathon-Before", "in": "header", "required": false, "description": "At most one publication id. The entries are strictly older. An id that this scene does not have gives 400.",
+            "schema": {"$ref": "#/components/schemas/TimerReference"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 16 entries in reverse commit order.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScenePublications"}}}
+          },
+          "400": {"$ref": "#/components/responses/SceneBadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/GetOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/Unavailable"}
+        }
+      }
+    },
+    "/api/v1/scenes/begin": {
+      "post": {
+        "operationId": "beginSceneUpload",
+        "summary": "Begin an upload or read the position of the active one",
+        "description": "Owner only, capability api.scenes.v1, no fresh authentication. See docs/contracts/http-api-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneBegin"}}}},
+        "responses": {
+          "200": {
+            "description": "The handle and the next position, both next fields null when everything has arrived.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneBegun"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/SceneTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/scenes/part": {
+      "post": {
+        "operationId": "sendScenePart",
+        "summary": "Send one part of the scene text or of one file",
+        "description": "Owner only, capability api.scenes.v1, no fresh authentication. See docs/contracts/http-api-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"},
+          {
+            "name": "X-Subathon-Part", "in": "header", "required": true, "description": "Exactly one <upload>/<item>/<part>. It identifies the write in place of operation_id.",
+            "schema": {"type": "string", "pattern": "^(?:[0-9a-f]{32}/(?:scene/(?:0|[1-9][0-9]?|1[0-1][0-9]|12[0-7])|(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])/(?:0|[1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-5])))(?![\\s\\S])"}
+          }
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScenePart"}}}},
+        "responses": {
+          "200": {
+            "description": "Stored, or already stored with the same bytes. The next position, both null at completion.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneNext"}}}
+          },
+          "400": {"$ref": "#/components/responses/SceneBadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/SceneTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/SceneUnsupported"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/ScenePartUnavailable"}
+        }
+      }
+    },
+    "/api/v1/scenes/cancel": {
+      "post": {
+        "operationId": "cancelSceneUpload",
+        "summary": "End one unfinished upload",
+        "description": "Owner only, capability api.scenes.v1, no fresh authentication. See docs/contracts/http-api-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneCancel"}}}},
+        "responses": {
+          "200": {
+            "description": "The upload is gone, also when it was before.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneCancelled"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "413": {"$ref": "#/components/responses/SceneTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/scenes/save": {
+      "post": {
+        "operationId": "saveSceneDraft",
+        "summary": "Save a complete upload as a new draft revision",
+        "description": "Owner only, capability api.scenes.v1, no fresh authentication. See docs/contracts/http-api-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneSave"}}}},
+        "responses": {
+          "200": {
+            "description": "Committed, or the original result of the same command. Never publishes.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneDraft"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/SceneTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/scenes/publish": {
+      "post": {
+        "operationId": "publishScene",
+        "summary": "Publish the present revision of one draft",
+        "description": "Owner only, capability api.scenes.v1, no fresh authentication. See docs/contracts/http-api-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ScenePublish"}}}},
+        "responses": {
+          "200": {
+            "description": "Committed, or the original result of the same command.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneLive"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/SceneTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/SceneUnsupported"},
+          "431": {"$ref": "#/components/responses/HeaderTooLarge"},
+          "503": {"$ref": "#/components/responses/CommandUnavailable"}
+        }
+      }
+    },
+    "/api/v1/scenes/restore": {
+      "post": {
+        "operationId": "restoreScene",
+        "summary": "Publish one earlier publication again",
+        "description": "Owner only, capability api.scenes.v1, no fresh authentication. See docs/contracts/http-api-scenes-v1.md.",
+        "security": [{"DesktopAccountSession": []}, {"BrowserAccountSession": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/CorrelationId"},
+          {"$ref": "#/components/parameters/BrowserMarker"},
+          {"$ref": "#/components/parameters/Origin"}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneRestore"}}}},
+        "responses": {
+          "200": {
+            "description": "Committed as a fresh publication, or the original result of the same command.",
+            "headers": {
+              "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+              "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+              "X-Subathon-Correlation-Id": {"$ref": "#/components/headers/CorrelationId"}
+            },
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SceneLive"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/NotAuthenticated"},
+          "403": {"$ref": "#/components/responses/AccountForbidden"},
+          "405": {"$ref": "#/components/responses/PostOnly"},
+          "406": {"$ref": "#/components/responses/NotAcceptable"},
+          "409": {"$ref": "#/components/responses/Conflict"},
+          "413": {"$ref": "#/components/responses/SceneTooLarge"},
+          "415": {"$ref": "#/components/responses/UnsupportedMediaType"},
+          "422": {"$ref": "#/components/responses/SceneUnsupported"},
           "431": {"$ref": "#/components/responses/HeaderTooLarge"},
           "503": {"$ref": "#/components/responses/CommandUnavailable"}
         }
@@ -2532,6 +2992,225 @@
           }
         }
       },
+      "SceneState": {
+        "type": "object", "additionalProperties": false, "required": ["version", "page", "revision", "scene_bytes", "timer", "progress", "presentation"],
+        "description": "http-api-overlay-scenes-v1 section 3. Null means unused, or no current presentation. elapsed_ms below duration_ms is a producer invariant.",
+        "properties": {
+          "version": {"const": "subathon.overlay-scene-state.v1"},
+          "page": {"type": "string", "pattern": "^(?:[a-z0-9.-]{1,64})(?![\\s\\S])"},
+          "revision": {"type": "string", "pattern": "^(?:[0-9a-f]{64})(?![\\s\\S])"},
+          "scene_bytes": {"type": "string", "pattern": "^(?:[1-9][0-9]{0,5}|[1-7][0-9]{6}|8[0-2][0-9]{5}|83[0-7][0-9]{4}|838[0-7][0-9]{3}|8388[0-5][0-9]{2}|838860[0-8])(?![\\s\\S])"},
+          "timer": {"oneOf": [{"$ref": "#/components/schemas/TimerLifecycleState"}, {"type": "null"}]},
+          "progress": {"oneOf": [{"$ref": "#/components/schemas/MilestoneProgress"}, {"type": "null"}]},
+          "presentation": {"oneOf": [{
+            "type": "object", "additionalProperties": false, "required": ["id", "milestone_ref", "duration_ms", "elapsed_ms"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^(?:[0-9a-f]{32})(?![\\s\\S])"}, "milestone_ref": {"$ref": "#/components/schemas/MilestoneReference"},
+              "duration_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds", "not": {"const": "0"}}, "elapsed_ms": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"}
+            }
+          }, {"type": "null"}]}
+        }
+      },
+      "SceneFrozen": {
+        "type": "object", "additionalProperties": false, "required": ["version", "publication", "content", "bindings", "assets"],
+        "description": "The whole frozen text, not a response body: scene-part sends its bytes (http-api-overlay-scenes-v1 section 4). The nested values are checked against the named Scene schemas.",
+        "properties": {
+          "version": {"const": "subathon.overlay-scene.v1"},
+          "publication": {"type": "object", "description": "https://schemas.subathon.invalid/scene/v1/revision.schema.json#/$defs/Publication"},
+          "content": {"type": "object", "description": "https://schemas.subathon.invalid/scene/v1/document.schema.json#/$defs/SceneContent"},
+          "bindings": {"type": "object", "description": "https://schemas.subathon.invalid/scene/v1/bindings.schema.json"},
+          "assets": {
+            "type": "object", "additionalProperties": false, "required": ["version", "revisions"],
+            "properties": {
+              "version": {"const": "subathon.scene-assets-packages.v1"},
+              "revisions": {"type": "array", "maxItems": 32768, "items": {
+                "type": "object", "additionalProperties": false,
+                "required": ["kind", "resourceId", "revisionId", "byteLength", "sha256", "declared"],
+                "properties": {
+                  "kind": {"enum": ["VisualAsset", "Font", "MediaAttachment"]}, "resourceId": {"type": "string", "minLength": 2, "maxLength": 131072, "pattern": "^(?:[0-9a-f]{2})+(?![\\s\\S])"},
+                  "revisionId": {"type": "string", "minLength": 2, "maxLength": 131072, "pattern": "^(?:[0-9a-f]{2})+(?![\\s\\S])"},
+                  "byteLength": {"type": "string", "pattern": "^(?:[1-9][0-9]{0,18}|1[0-7][0-9]{18}|18[0-3][0-9]{17}|184[0-3][0-9]{16}|1844[0-5][0-9]{15}|18446[0-6][0-9]{14}|184467[0-3][0-9]{13}|1844674[0-3][0-9]{12}|184467440[0-6][0-9]{10}|1844674407[0-2][0-9]{9}|18446744073[0-6][0-9]{8}|1844674407370[0-8][0-9]{6}|18446744073709[0-4][0-9]{5}|184467440737095[0-4][0-9]{4}|18446744073709550[0-9]{3}|18446744073709551[0-5][0-9]{2}|1844674407370955160[0-9]{1}|1844674407370955161[0-4]|18446744073709551615)(?![\\s\\S])"},
+                  "sha256": {"type": "string", "pattern": "^(?:[0-9a-f]{64})(?![\\s\\S])"}, "declared": {"type": "object", "description": "The declared member of the same AssetRevision variant in https://schemas.subathon.invalid/scene/v1/assets.schema.json"}
+                }
+              }}
+            }
+          }
+        }
+      },
+      "SceneLinks": {
+        "type": "object", "additionalProperties": false, "required": ["overlays"],
+        "properties": {
+          "overlays": {
+            "type": "array", "minItems": 1, "maxItems": 1,
+            "items": {
+              "type": "object", "additionalProperties": false,
+              "required": ["scene_ref", "state", "generation", "changed_utc_ms"],
+              "properties": {
+                "scene_ref": {"$ref": "#/components/schemas/TimerReference"}, "state": {"enum": ["none", "active", "revoked"]}, "generation": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+                "changed_utc_ms": {"oneOf": [{"$ref": "#/components/schemas/TimerSignedMilliseconds"}, {"type": "null"}]}
+              },
+              "oneOf": [
+                {"properties": {"state": {"const": "none"}, "generation": {"const": "0"}, "changed_utc_ms": {"type": "null"}}},
+                {"properties": {"state": {"enum": ["active", "revoked"]}, "generation": {"not": {"const": "0"}}, "changed_utc_ms": {"type": "string"}}}
+              ]
+            }
+          }
+        }
+      },
+      "SceneLinkCommand": {
+        "type": "object", "additionalProperties": false, "required": ["scene_ref", "operation_id", "expected_revision"],
+        "properties": {
+          "scene_ref": {"$ref": "#/components/schemas/TimerReference"}, "operation_id": {"$ref": "#/components/schemas/TimerReference"},
+          "expected_revision": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds", "description": "The generation that the client saw. 0 means never made."}
+        }
+      },
+      "SceneLinkIssued": {
+        "type": "object", "additionalProperties": false, "required": ["scene_ref", "generation", "link"],
+        "properties": {
+          "scene_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "generation": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds", "not": {"const": "0"}},
+          "link": {"type": "string", "pattern": "^https://[^/?#\\s]+/overlay/scene#credential=ov1\\.[0-9a-f]{64}(?![\\s\\S])"}
+        }
+      },
+      "SceneLinkRevoked": {
+        "type": "object", "additionalProperties": false, "required": ["scene_ref", "generation", "disposition"],
+        "properties": {
+          "scene_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "generation": {"$ref": "#/components/schemas/TimerNonnegativeMilliseconds"},
+          "disposition": {"enum": ["revoked", "unchanged"]}
+        }
+      },
+      "SceneHeads": {
+        "type": "object", "additionalProperties": false, "required": ["live", "draft"],
+        "properties": {
+          "live": {"oneOf": [{"$ref": "#/components/schemas/SceneLive"}, {"type": "null"}]},
+          "draft": {"oneOf": [{"$ref": "#/components/schemas/SceneDraft"}, {"type": "null"}]}
+        }
+      },
+      "ScenePublications": {
+        "type": "object", "additionalProperties": false, "required": ["live", "entries", "next"],
+        "properties": {
+          "live": {"oneOf": [{"$ref": "#/components/schemas/SceneLive"}, {"type": "null"}]},
+          "entries": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"$ref": "#/components/schemas/SceneLive"}},
+          "next": {"oneOf": [{"$ref": "#/components/schemas/TimerReference"}, {"type": "null"}]}
+        }
+      },
+      "SceneUpload": {
+        "type": "object", "additionalProperties": false, "required": ["version", "content", "bindings", "files"],
+        "description": "The whole scene item of an upload, not a request body (http-api-scenes-v1 section 3). The nested values are checked against the named Scene schemas.",
+        "properties": {
+          "version": {"const": "subathon.scene-upload.v1"},
+          "content": {"type": "object", "description": "https://schemas.subathon.invalid/scene/v1/document.schema.json#/$defs/SceneContent"},
+          "bindings": {"type": "object", "description": "https://schemas.subathon.invalid/scene/v1/bindings.schema.json"},
+          "files": {
+            "type": "array", "maxItems": 256,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["asset", "notices"],
+              "properties": {
+                "asset": {"type": "object", "description": "https://schemas.subathon.invalid/scene/v1/assets.schema.json#/$defs/AssetRevision"},
+                "notices": {"type": "array", "items": {"type": "string", "maxLength": 1048576}}
+              }
+            }
+          }
+        }
+      },
+      "SceneBegin": {
+        "type": "object", "additionalProperties": false, "required": ["operation_id", "scene_ref", "scene_bytes", "scene_sha256", "file_count", "file_bytes"],
+        "description": "Scene and files together have at most 268435456 bytes.",
+        "properties": {
+          "operation_id": {"$ref": "#/components/schemas/TimerReference"}, "scene_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "scene_bytes": {"type": "string", "pattern": "^(?:[1-9][0-9]{0,5}|[1-7][0-9]{6}|8[0-2][0-9]{5}|83[0-7][0-9]{4}|838[0-7][0-9]{3}|8388[0-5][0-9]{2}|838860[0-8])(?![\\s\\S])"},
+          "scene_sha256": {"type": "string", "pattern": "^(?:[0-9a-f]{64})(?![\\s\\S])"},
+          "file_count": {"type": "string", "pattern": "^(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-6])(?![\\s\\S])"},
+          "file_bytes": {"type": "string", "pattern": "^(?:0|[1-9][0-9]{0,7}|1[0-9]{8}|2[0-5][0-9]{7}|26[0-7][0-9]{6}|268[0-3][0-9]{5}|2684[0-2][0-9]{4}|26843[0-4][0-9]{3}|268435[0-3][0-9]{2}|2684354[0-4][0-9]|26843545[0-5])(?![\\s\\S])"}
+        },
+        "oneOf": [
+          {"properties": {"file_count": {"const": "0"}, "file_bytes": {"const": "0"}}},
+          {"properties": {"file_count": {"not": {"const": "0"}}, "file_bytes": {"not": {"const": "0"}}}}
+        ]
+      },
+      "SceneBegun": {
+        "type": "object", "additionalProperties": false, "required": ["upload", "item", "part"],
+        "properties": {
+          "upload": {"type": "string", "pattern": "^(?:[0-9a-f]{32})(?![\\s\\S])"},
+          "item": {"type": ["string", "null"]},
+          "part": {"type": ["string", "null"]}
+        },
+        "$ref": "#/components/schemas/SceneNext/$defs/Position"
+      },
+      "ScenePart": {
+        "type": "object", "additionalProperties": false, "required": ["data"],
+        "properties": {
+          "data": {
+            "type": "string", "minLength": 4, "maxLength": 87384,
+            "pattern": "^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=|[A-Za-z0-9+/][AQgw]==)(?![\\s\\S])",
+            "anyOf": [{"maxLength": 87380}, {"pattern": "==(?![\\s\\S])"}],
+            "description": "Canonical padded Base64 of 1 to 65536 bytes with zero pad bits. The greatest length needs two padding characters."
+          }
+        }
+      },
+      "SceneNext": {
+        "type": "object", "additionalProperties": false, "required": ["item", "part"],
+        "properties": {
+          "item": {"type": ["string", "null"]},
+          "part": {"type": ["string", "null"]}
+        },
+        "$ref": "#/components/schemas/SceneNext/$defs/Position",
+        "$defs": {"Position": {"oneOf": [
+          {"properties": {"item": {"const": "scene"}, "part": {"type": "string", "pattern": "^(?:0|[1-9][0-9]?|1[0-1][0-9]|12[0-7])(?![\\s\\S])"}}},
+          {"properties": {"item": {"type": "string", "pattern": "^(?:0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5])(?![\\s\\S])"}, "part": {"type": "string", "pattern": "^(?:0|[1-9][0-9]{0,2}|[1-3][0-9]{3}|40[0-8][0-9]|409[0-5])(?![\\s\\S])"}}},
+          {"properties": {"item": {"type": "null"}, "part": {"type": "null"}}}
+        ]}}
+      },
+      "SceneCancel": {
+        "type": "object", "additionalProperties": false, "required": ["operation_id", "upload"],
+        "properties": {
+          "operation_id": {"$ref": "#/components/schemas/TimerReference"},
+          "upload": {"type": "string", "pattern": "^(?:[0-9a-f]{32})(?![\\s\\S])"}
+        }
+      },
+      "SceneCancelled": {"type": "object", "additionalProperties": false},
+      "SceneSave": {
+        "type": "object", "additionalProperties": false, "required": ["operation_id", "scene_ref", "draft_ref", "upload", "expected_revision", "base", "confirm_usage"],
+        "properties": {
+          "operation_id": {"$ref": "#/components/schemas/TimerReference"}, "scene_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "draft_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "upload": {"type": "string", "pattern": "^(?:[0-9a-f]{32})(?![\\s\\S])"},
+          "expected_revision": {"oneOf": [{"$ref": "#/components/schemas/TimerReference"}, {"type": "null"}]},
+          "base": {"oneOf": [{"$ref": "#/components/schemas/TimerReference"}, {"type": "null"}]},
+          "confirm_usage": {"type": "boolean"}
+        }
+      },
+      "SceneDraft": {
+        "type": "object", "additionalProperties": false, "required": ["draft_ref", "revision_ref", "base", "usage_confirmed"],
+        "properties": {
+          "draft_ref": {"$ref": "#/components/schemas/TimerReference"}, "revision_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "base": {"oneOf": [{"$ref": "#/components/schemas/TimerReference"}, {"type": "null"}]},
+          "usage_confirmed": {"type": "boolean"}
+        }
+      },
+      "ScenePublish": {
+        "type": "object", "additionalProperties": false, "required": ["operation_id", "scene_ref", "draft_ref", "revision_ref", "expected_revision"],
+        "properties": {
+          "operation_id": {"$ref": "#/components/schemas/TimerReference"}, "scene_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "draft_ref": {"$ref": "#/components/schemas/TimerReference"}, "revision_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "expected_revision": {"oneOf": [{"$ref": "#/components/schemas/TimerReference"}, {"type": "null"}]}
+        }
+      },
+      "SceneLive": {
+        "type": "object", "additionalProperties": false, "required": ["publication_ref", "revision_ref"],
+        "properties": {
+          "publication_ref": {"$ref": "#/components/schemas/TimerReference"}, "revision_ref": {"$ref": "#/components/schemas/TimerReference"}
+        }
+      },
+      "SceneRestore": {
+        "type": "object", "additionalProperties": false, "required": ["operation_id", "scene_ref", "publication_ref", "revision_ref", "expected_revision"],
+        "properties": {
+          "operation_id": {"$ref": "#/components/schemas/TimerReference"}, "scene_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "publication_ref": {"$ref": "#/components/schemas/TimerReference"}, "revision_ref": {"$ref": "#/components/schemas/TimerReference"},
+          "expected_revision": {"oneOf": [{"$ref": "#/components/schemas/TimerReference"}, {"type": "null"}]}
+        }
+      },
       "SetupTime": {
         "type": "object", "additionalProperties": false,
         "description": "The settings of the first Start. That maximum_main_ms is not below initial_main_ms is a documented obligation.",
@@ -3646,6 +4325,13 @@
         "required": false,
         "description": "If present: exactly one exact canonical configured HTTPS origin, <=1024 bytes. Public POST may omit it. On a protected route: required for browser unsafe methods, optional for browser GET, FORBIDDEN with desktop Bearer (session-transport-v1 section 2). No CORS permission.",
         "schema": {"type": "string", "minLength": 1, "maxLength": 1024}
+      },
+      "SceneSelector": {
+        "name": "X-Subathon-Scene",
+        "in": "header",
+        "required": true,
+        "description": "Exactly one SceneId, 1 to 256 bytes as lowercase hex.",
+        "schema": {"$ref": "#/components/schemas/TimerReference"}
       }
     },
     "headers": {
@@ -3713,6 +4399,15 @@
           "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
           "Allow": {"$ref": "#/components/headers/AllowPost"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}}}
+      },
+      "GetOnly": {
+        "description": "Only GET is allowed on this path.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "Allow": {"$ref": "#/components/headers/AllowGet"}
         },
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidPrimitiveFailure"}}}
       },
@@ -3805,6 +4500,39 @@
           "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
         },
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UnavailableFailure"}}}
+      },
+      "SceneBadRequest": {
+        "description": "400: closed request failure. After authorization also an unknown publication cursor, or a failed check of a whole item with its last part. That part is not stored.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InvalidRequestFailure"}}}
+      },
+      "SceneTooLarge": {
+        "description": "413: body or scan limit, or a declared, item, upload, configured or frozen text budget. The code does not say which.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ResourceLimitFailure"}}}
+      },
+      "SceneUnsupported": {
+        "description": "422: a required capability or an output profile of the scene is known to be unsupported.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"},
+          "X-Subathon-Upgrade": {"$ref": "#/components/headers/UpgradeGuidance"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/UnsupportedCapabilityFailure"}}}
+      },
+      "ScenePartUnavailable": {
+        "description": "503 on a part: unavailable or outcome_unknown. Neither proves rollback. The retry repeats the same selector and bytes.",
+        "headers": {
+          "Cache-Control": {"$ref": "#/components/headers/CacheControl"},
+          "X-Content-Type-Options": {"$ref": "#/components/headers/NoSniff"}
+        },
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CommandUnavailableFailure"}}}
       },
       "NotAuthenticated": {
         "description": "401: account credential missing, malformed, duplicate or mixed, or the supplier reports missing, revoked, expired or invalid_input. No reason is distinguished.",

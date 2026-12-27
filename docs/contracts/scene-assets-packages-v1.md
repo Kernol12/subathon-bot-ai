@@ -670,6 +670,8 @@ are separate states with exact conditions/provenance. An upload or owner role is
 license evidence. Immutable evidence is historical; current applicable scope,
 conditions and known expiry/revocation still need checking at actual use/export.
 Immutability does not freeze entitlement or imply that every license is revocable.
+For delivery in a browser scene, actual use occurs at publish or restore, when rights and
+notices must be checked and expired or revoked evidence refused, with no repeat check per part.
 Portable exports include required permitted fonts/assets and
 notices; unknown or prohibited redistribution cannot produce a purportedly complete
 portable package by dropping the font or substituting an unrecorded fallback.
