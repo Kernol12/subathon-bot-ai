@@ -2042,7 +2042,7 @@ TestCase {
     // The form of the saved rules with the switch in it, and the form of a rule switched "on" or "off".
     function switchOf(language, to, amounts = amountWords[language].edit) {
         const words = trialWords[language]
-        return [...words.intro.slice(0, 3), switchWords[language][to], amounts, ...orderWords[language].tools, rankWords[language].tool, triggerWords[language].tool, "Bits", words.run]
+        return [...words.intro.slice(0, 3), switchWords[language][to], amounts, ...orderWords[language].tools, rankWords[language].tool, triggerWords[language].tool, conditionWords[language].tool, "Bits", words.run]
     }
     function draftOf(language, title, to, ...said) {
         const words = switchWords[language]
@@ -3097,5 +3097,123 @@ TestCase {
             compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], [], []])
             press("rulesDiscard")
         }
+    }
+
+    // #1911: one condition of one rule added or changed. Rows FV1 and FV2 are the brief's table.
+    readonly property var conditionWords: ({
+        en: {tool: "Edit conditions", hint: "Change one condition at a time. When you add a second condition to the first, both must be met.", common: ["Required for every event", "None"],
+             trigger: "Trigger ", add: "Add condition", change: "Change condition", all: "All", fields: ["Field", "Bits", "Paused"], value: "Value",
+             orders: ["Comparison", "equal to", "not equal to", "less than", "at most", "greater than", "at least"], least: "Bits at least ", most: "Bits at most 500",
+             hit: ["100", "1", "+0:01:00", "1:01:00", "0", "No", "1. Alpha", "Selected", "Time: Requested +0:01:00, Applied +0:01:00, Time limited by the cap: No"]},
+        de: {tool: "Bedingungen bearbeiten", hint: "Ändern Sie jeweils eine Bedingung. Wenn Sie zu einer einzelnen Bedingung eine zweite hinzufügen, müssen beide erfüllt sein.",
+             common: ["Für jedes Ereignis erforderlich", "Keine"], trigger: "Auslöser ", add: "Bedingung hinzufügen", change: "Bedingung ändern", all: "Alle", fields: ["Feld", "Bits", "Pausiert"], value: "Wert",
+             orders: ["Vergleich", "gleich", "ungleich", "kleiner als", "höchstens", "größer als", "mindestens"], least: "Bits mindestens ", most: "Bits höchstens 500",
+             hit: ["100", "1", "+0:01:00", "1:01:00", "0", "Nein", "1. Alpha", "Ausgewählt", "Zeit: Angefordert +0:01:00, Angewendet +0:01:00, Zeit durch Höchstzeit begrenzt: Nein"]}})
+    // The draft of the conditions of Alpha: what is done, these lines about the triggers, the form, then what is said of it.
+    function conditionsOf(language, how, lines, form, ...said) {
+        const [heading, name, state, intro, ...below] = draftOf(language, "1. Alpha", "on", ...said), words = conditionWords[language]
+        return [heading, words.tool, name, state, intro, words.hint, words.trigger + "1 · Cheer · " + how, ...words.common, words.trigger + "1 · Cheer", ...lines, ...form, ...below]
+    }
+    // The accessible names of these, without the place of the condition in the first trigger that they are for.
+    function namedOf(language, path, names) {
+        return names.map(name => orbit.nameOf(shown(name)).replace(conditionWords[language].trigger + "1 · Cheer · " + path + " · ", ""))
+    }
+
+    function test_RulesFV1_range_data() { return test_RulesGV1_edit_data() }
+    function test_RulesFV1_range(row) {
+        const language = row.tag.slice(0, 2), dark = row.tag.endsWith("dark"), other = dark ? "en" : "de", words = conditionWords[language], use = name => dark ? click(name) : press(name)
+        const fields = ["rulesConditionField0", "rulesConditionField1"], orders = [0, 1, 2, 3, 4, 5].map(i => "rulesConditionComparison" + i), entries = [...fields, ...orders, "rulesConditionValue"]
+        begin("One cheer", "G", {language, darkTheme: dark})
+        const open = shown("rulesConditions")
+        compare([orbit.nameOf(open), orbit.roleOf(open), trialTexts()], [words.tool, Accessible.Button, switchOf(language, "off")])
+        use("rulesConditions")
+        reached("rulesConditionAdd0")
+        compare(orbit.look(labels(item("rulesTrial")).find(line => line.text === words.hint)), "", "the whole hint is drawn")
+        compare([orbit.nameOf(item("rulesConditionAdd0")), orbit.survey(win.contentItem).problems, shown("rulesRun").enabled], [words.common[0] + " · " + words.add, "", false])
+        compare(namedOf(language, "1", ["rulesConditionChange1-1", "rulesConditionAdd1-1"]), [words.change, words.add])
+        use("rulesConditionAdd1-1")
+        reached(fields[0])
+        const how = said => "1.2 · " + conditionWords[said].add
+        compare(trialTexts("condition-blank-" + row.tag), conditionsOf(language, how(language), ["1 " + words.least + 100], words.fields))
+        type("rulesBits", "100")
+        keyClick(Qt.Key_Return)
+        settle()
+        compare([orbit.drafts(), orbit.tries(), item("rulesRun").enabled], [[], [], false])
+
+        use(fields[0])
+        use(orders[3])
+        type("rulesConditionValue", "500")
+        const lines = said => ["1 " + conditionWords[said].all, "1.1 " + conditionWords[said].least + 100, "1.2 " + conditionWords[said].most]
+        const formOf = (said, ...outcome) => conditionsOf(said, how(said), lines(said), [...conditionWords[said].fields, ...conditionWords[said].orders, conditionWords[said].value], ...outcome)
+        compare([trialTexts("condition-full-" + row.tag), orbit.survey(win.contentItem).problems], [formOf(language), ""])
+        compare(namedOf(language, "1.2", entries), [...words.fields.slice(1).map(name => words.fields[0] + " · " + name), ...words.orders.slice(1).map(name => words.orders[0] + " · " + name), words.value])
+        compare([entries.map(name => orbit.roleOf(item(name))), chosenOf(entries.slice(0, -1))], [[...Array(8).fill(Accessible.RadioButton), Accessible.EditableText], [fields[0], orders[3]]])
+        const order = [...entries, "rulesDiscard", ...trialStops], ink = dark ? "#52bfe0" : "#0b6685"
+        compare(stops(), rulesStops.concat("rule1", order))
+        const plain = entries.map(name => orbit.framePixels(item(name), ink))
+        shown("rulesRun").forceActiveFocus(Qt.TabFocusReason)
+        for (const name of order.slice(0, -1).reverse()) {
+            keyClick(Qt.Key_Backtab)
+            settle()
+            reached(name)
+            compare([orbit.survey(win.contentItem).problems, view().contentWidth <= view().width + 0.5], ["", true])
+            verify(!entries.includes(name) || orbit.framePixels(item(name), ink) > plain[entries.indexOf(name)], "focus mark: " + name)
+        }
+        if (dark) {
+            click("rulesRun")
+        } else {
+            type("rulesConditionValue", "500")
+            keyClick(Qt.Key_Return)
+            settle()
+            reached("rulesBits")
+        }
+        compare([orbit.draftPending(), item("rulesBits").readOnly, ...["rulesDiscard", "rulesRun", ...fields, ...orders].map(name => item(name).enabled), item("rulesConditionValue").readOnly], [true, true, ...Array(10).fill(false), true])
+        compare([chosenOf(entries.slice(0, -1)), trialTexts("condition-running-" + row.tag)], [[fields[0], orders[3]], formOf(language, switchWords[language].running)])
+        verify(orbit.draftAnswer("e2"))
+        settle()
+        for (const said of [other, language]) {
+            choose(said, dark)
+            compare([trialTexts("condition-tried-" + row.tag + "-" + said), item("rulesConditionValue").text, shown("rulesSave").enabled],
+                    [formOf(said, outcomeOf(trialWords[said], conditionWords[said].hit).slice(5), saveWords[said].save), "500", true])
+        }
+        orbit.rules("hold")
+        use("rulesSave")
+        compare([orbit.ruleSaves(), item("rulesDiscard").enabled, item("rulesConditionValue").readOnly], [["1. Alpha on from 0"], false, true])
+        verify(orbit.ruleSaveAnswer("saved e2") && orbit.rulesPending())
+        answerRules("e2")
+        const names = ruleWords[language]
+        compare(rulesTexts("condition-saved-" + row.tag), rulesOf(names, ["Alpha"], 1, plainOf(names, "One minute per qualifying event", [names.when[0], "Cheer", names.when[2], ...lines(language)])))
+        compare(trialTexts(), [...switchOf(language, "off"), saveWords[language].saved])
+        compare([orbit.tries(), orbit.drafts()], [[], ["100 1. Alpha on"]])
+    }
+
+    // The last of thirty conditions is reached, changed and given back by keyboard.
+    function test_RulesFV2_last() {
+        begin("Thirty", "G")
+        compare([win.width, win.height], [940, 600])
+        for (const language of ["en", "de"]) {
+            const words = conditionWords[language], all = last => ["1 " + words.all, ...Array.from({length: 30}, (_, i) => "1." + (i + 1) + " " + words.least + (i < 29 ? 100 : last))]
+            const thirty = () => trialTexts().filter(text => /^1(\.\d+)? /.test(text))
+            choose(language)
+            press("rulesConditions")
+            reached("rulesConditionAdd0")
+            compare(thirty(), all(100))
+            tabTo("rulesConditionChange1-1.30")
+            settle()
+            reached("rulesConditionChange1-1.30")
+            compare(namedOf(language, "1.30", ["rulesConditionChange1-1.30"]), [words.change])
+            keyClick(Qt.Key_Space)
+            settle()
+            compare(reached("rulesConditionValue").text, "100")
+            type("rulesConditionValue", "101")
+            compare([thirty(), orbit.survey(win.contentItem).problems], [all(101), ""])
+            verify(orbit.capture("trial-condition-thirty-" + language), "picture")
+            press("rulesDiscard")
+            reached("rulesConditions")
+            press("rulesConditions")
+            compare(thirty(), all(100))
+            press("rulesDiscard")
+        }
+        compare([orbit.tries(), orbit.drafts(), orbit.ruleSaves()], [[], [], []])
     }
 }

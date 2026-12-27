@@ -5,8 +5,8 @@ import QtQuick.Controls.Basic
 // The rules in force, only to be read: on the left five of them at a time, beside them all about
 // the selected one. Without rules it says why. Names and descriptions are the owner's own text.
 // The page has a Trial of them below, also with one rule switched on or off, with other amounts,
-// one change of its actions or its triggers or other texts, inserted, copied, removed or moved, or
-// with another priority, group or exclusions, which it can then save.
+// one change of its actions, its triggers or its conditions or other texts, inserted, copied,
+// removed or moved, or with another priority, group or exclusions, which it can then save.
 Row {
     id: panel
     objectName: "rulesPanel"
@@ -154,7 +154,8 @@ Row {
         TimeSetupView.Line { text: words.problem; font.pixelSize: 14; color: palette.linkVisited }
     }
 
-    // The groups that a rule can be in, of which it has one, or the rules that it can exclude.
+    // The groups that a rule can be in, of which it has one, the rules that it can exclude,
+    // or what a condition can be.
     component Choices: Column {
         id: choices
         required property Trial trial
@@ -162,11 +163,16 @@ Row {
         required property string label
         required property string hint
         property bool single: false
+        property string name: single ? "rulesGroup" : "rulesExclude"
+        property string place // before each accessible name
+        property var pick: (entry, index) => single ? trial.model.chooseGroup(index) : trial.model.exclude(entry.index, !entry.on)
         width: Math.min(parent.width, 420)
         spacing: 7
+        function choiceAt(index) { return picks.itemAt(index) }
         TimeSetupView.Line { text: choices.label; font.pixelSize: 14; font.weight: Font.DemiBold }
         TimeSetupView.Line { text: choices.hint; font.pixelSize: 14 }
         Repeater {
+            id: picks
             model: choices.entries.length // by number, so that they stay as long as the draft
             OrbitButton {
                 id: pick
@@ -174,14 +180,14 @@ Row {
                 readonly property var entry: choices.entries[index] ?? ({})
                 readonly property string title: entry.nameId ? qsTrId(entry.nameId)
                     : (entry.group ? qsTrId("rules.group") + " " + entry.group + " · " : "") + (entry.index + 1) + ". " + entry.name
-                objectName: choices.single ? "rulesGroup" + index : "rulesExclude" + (entry.index + 1)
+                objectName: choices.name + (choices.single ? index : entry.index + 1)
                 width: parent.width
                 compact: true
                 checkable: true
                 autoExclusive: choices.single
                 checked: !!entry.on
                 enabled: !!choices.trial.draft.ready && !choices.trial.busy
-                Accessible.name: title
+                Accessible.name: choices.place + title
                 Accessible.role: choices.single ? Accessible.RadioButton : Accessible.CheckBox
                 // Not as the button's text, as in the list of the rules.
                 contentItem: Row {
@@ -206,7 +212,7 @@ Row {
                         color: pick.enabled && pick.checked ? palette.buttonText : palette.placeholderText
                     }
                 }
-                onClicked: choices.single ? choices.trial.model.chooseGroup(index) : choices.trial.model.exclude(entry.index, !entry.on)
+                onClicked: choices.pick(entry, index)
                 onEnabledChanged: choices.trial.handOver(pick)
             }
             // Lets go of the focus before it is gone.
@@ -259,14 +265,111 @@ Row {
         }
     }
 
-    // Changes the list of the actions or the triggers of a rule.
+    // The conditions of a rule, those for all events first, and what is entered for one of them.
+    component Conditions: Column {
+        id: conditions
+        required property Trial trial
+        readonly property var trees: trial.draft.conditions?.trees ?? []
+        readonly property var form: trial.draft.conditions?.form ?? ({})
+        readonly property string place: form.changeId ? titleOf(form.tree, form.path) + " · " : ""
+        width: parent.width
+        spacing: 14
+        function titleOf(tree, path) { return (tree ? trial.triggerOf(tree, trees[tree]?.nameId) : qsTrId("rules.common")) + (path ? " · " + path : "") }
+        // Goes on with the number that there is, or else with the field.
+        function start(tree, node, operation) {
+            trial.model.startCondition(tree, node, operation)
+            const next = form.text ? number.input : lists.itemAt(0).choiceAt(Math.max(0, form.fields.findIndex(one => one.on)))
+            next.forceActiveFocus(Qt.TabFocusReason)
+            trial.panel.announced(next)
+        }
+        TimeSetupView.Line { text: conditions.place ? conditions.place + qsTrId(conditions.form.changeId) : ""; font.weight: Font.DemiBold }
+        Repeater {
+            model: conditions.trees.length // by number, so that they stay as long as the draft
+            Column {
+                id: tree
+                required property int index
+                readonly property var entry: conditions.trees[index] ?? ({lines: []})
+                readonly property var lines: conditions.trial.panel.linesOf(entry.lines)
+                width: parent.width
+                spacing: 7
+                TimeSetupView.Line { text: conditions.titleOf(tree.index); font.weight: Font.DemiBold }
+                TimeSetupView.Line { text: tree.entry.full ? qsTrId("rules.resource_limit") : "" }
+                Repeater {
+                    model: Math.max(1, tree.lines.length) // also for what can be done where there is none
+                    Column {
+                        id: line
+                        required property int index
+                        readonly property var entry: tree.entry.lines[index] ?? tree.entry
+                        width: parent.width
+                        spacing: 7
+                        TimeSetupView.Line { text: tree.lines[line.index]?.text ?? qsTrId("provider.none"); leftPadding: 16 * (tree.lines[line.index]?.step ?? 0) }
+                        TimeSetupView.Line { text: line.entry.readonly ? qsTrId("rules.condition_readonly") : ""; font.pixelSize: 14 }
+                        Flow {
+                            visible: tools.count > 0
+                            width: parent.width
+                            spacing: 8
+                            Repeater {
+                                id: tools
+                                model: !!line.entry.change + !!line.entry.add
+                                Tool {
+                                    required property int index
+                                    readonly property bool adds: index > 0 || !line.entry.change
+                                    trial: conditions.trial
+                                    objectName: "rulesCondition" + (adds ? "Add" : "Change") + tree.index + (line.entry.path ? "-" + line.entry.path : "")
+                                    text: adds ? qsTrId("rules.add_condition") : qsTrId("rules.change_condition")
+                                    Accessible.name: conditions.titleOf(tree.index, line.entry.path) + " · " + text
+                                    onClicked: conditions.start(tree.index - 1, line.entry.node ?? -1, adds ? "rules.add_condition" : "rules.change_condition")
+                                }
+                                onItemRemoved: (index, item) => item.enabled = false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Repeater {
+            id: lists
+            model: [["field", "rules.field", "Field"], ["comparison", "rules.comparison", "Comparison"], ["value", "rules.value", "Value"]]
+            Choices {
+                required property var modelData
+                visible: entries.length > 0
+                trial: conditions.trial
+                entries: conditions.form[modelData[0] + "s"] ?? []
+                label: qsTrId(modelData[1])
+                hint: ""
+                single: true
+                name: "rulesCondition" + modelData[2]
+                place: conditions.place + label + " · "
+                pick: entry => trial.model.editCondition(modelData[0], entry.word)
+            }
+        }
+        OrbitField {
+            id: number
+            // The model has the text, also when it takes no edit.
+            readonly property string held: conditions.form.text ?? ""
+            onHeldChanged: if (text !== held) text = held
+            visible: !!conditions.form.count
+            width: Math.min(parent.width, 420)
+            name: "rulesConditionValue"
+            label: qsTrId("rules.value")
+            problem: conditions.form.problemId ? qsTrId(conditions.form.problemId) : ""
+            input.maximumLength: 2147483647
+            readOnly: conditions.trial.busy || !conditions.trial.draft.ready
+            Component.onCompleted: input.Accessible.name = Qt.binding(() => conditions.place + label)
+            onEdited: { conditions.trial.model.editCondition("value", text); if (text !== held) text = held }
+            onAccepted: if (conditions.form.done) conditions.trial.enter()
+            onEnabledChanged: conditions.trial.handOver(input)
+        }
+    }
+
+    // Changes the list of the actions, the triggers or the conditions of a rule.
     component Tool: OrbitButton {
         id: tool
         required property Trial trial
         property bool possible: true
         compact: true
         primary: false
-        enabled: (!!trial.listed.open || !!trial.triggered.open) && possible
+        enabled: (!!trial.listed.open || !!trial.triggered.open || !!trial.draft.conditions?.open) && possible
         onEnabledChanged: trial.handOver(tool)
     }
 
@@ -318,7 +421,8 @@ Row {
                 return [{text: qsTrId(refusal.nameId), bold: true},
                         {text: (refusal.rule < 0 ? qsTrId("guided.rules") : titleOf(refusal.rule))
                                + (refusal.action ? ", " + qsTrId("rules.draft_action") + " " + refusal.action : "")
-                               + (refusal.trigger ? ", " + triggerOf(refusal.trigger) : "")},
+                               + (refusal.trigger ? ", " + triggerOf(refusal.trigger) : "") + (refusal.common ? ", " + qsTrId("rules.common") : "")
+                               + (refusal.path ? ", " + qsTrId("rules.condition") + " " + refusal.path : "") + (refusal.entryId ? ", " + qsTrId(refusal.entryId) : "")},
                         ...(refusal.target === undefined ? [] : [{text: qsTrId("rules.excludes") + ": " + (refusal.target + 1) + ". " + refusal.targetName}])]
             if (!outcome.ties)
                 return []
@@ -406,9 +510,9 @@ Row {
         function begin(button, start) {
             opener = button
             start()
-            // The first thing that can be done with the triggers, together with the hint on them if
+            // The first thing that can be done with the triggers or conditions, with the hint on them if
             // both fit. Not by announced(), which comes later and could move that out of sight.
-            if (draft.triggers) {
+            if (draft.triggers || draft.conditions) {
                 const tool = hint.nextItemInFocusChain()
                 tool.forceActiveFocus(Qt.TabFocusReason)
                 Window.window.reveal(hint)
@@ -486,7 +590,8 @@ Row {
                 Repeater {
                     model: [["rulesInsert", "rules.insert"], ["rulesDuplicate", "rules.duplicate"], ["rulesTexts", "rules.edit_text"],
                             ["rulesRemove", "rules.remove"], ["rulesUp", "rules.move_up"], ["rulesDown", "rules.move_down"],
-                            ["rulesSelection", "rules.edit_selection"], ["rulesTriggers", "rules.edit_triggers"]]
+                            ["rulesSelection", "rules.edit_selection"], ["rulesTriggers", "rules.edit_triggers"],
+                            ["rulesConditions", "rules.edit_conditions"]]
                     OrbitButton {
                         id: tool
                         required property var modelData
@@ -613,7 +718,7 @@ Row {
                     onClicked: card.changeList(() => card.model.appendAction(false))
                 }
             }
-            TimeSetupView.Line { id: hint; text: card.draft.triggers ? qsTrId("rules.trigger_hint") : "" }
+            TimeSetupView.Line { id: hint; text: card.draft.triggers ? qsTrId("rules.trigger_hint") : card.draft.conditions ? qsTrId("rules.condition_hint") : "" }
             // What was done to the triggers, with the old number of the one that it was done to.
             TimeSetupView.Line {
                 readonly property var done: card.triggered
@@ -712,6 +817,11 @@ Row {
                 }
             }
             Repeater {
+                model: card.draft.conditions ? 1 : 0
+                Conditions { trial: card }
+                onItemRemoved: (index, item) => item.enabled = false
+            }
+            Repeater {
                 id: fields
                 model: card.texts.length // by number, as above
                 Words { trial: card }
@@ -759,7 +869,7 @@ Row {
                 objectName: "rulesRun"
                 text: card.switched ? qsTrId("rules.draft_run") : qsTrId("guided.run")
                 enabled: card.ready && !card.busy && (!card.switched || !!card.draft.ready) && (!card.draft.first || card.amounts.length > 0)
-                         && (!card.draft.triggers || !!card.triggered.changeId)
+                         && (!card.draft.triggers || !!card.triggered.changeId) && (!card.draft.conditions || !!card.draft.conditions.form.done)
                 onClicked: card.run()
                 onEnabledChanged: card.handOver(start)
             }

@@ -21,6 +21,7 @@ const QString kSaveConflict = QStringLiteral("rules.save_conflict");
 const QString kInForce = QStringLiteral("rules.in_force");
 const QString kSelection = QStringLiteral("rules.edit_selection");
 const QString kTriggers = QStringLiteral("rules.edit_triggers");
+const QString kConditions = QStringLiteral("rules.edit_conditions");
 const QString kGroup = QStringLiteral("exclusive_group_ref");
 const QString kExcluded = QStringLiteral("excluded_rule_refs");
 const QString kTriggerList = QStringLiteral("triggers");
@@ -63,6 +64,7 @@ struct RulesSetupModel::Draft {
         int from = 0, to = 0, editable = -1;
         QString fromId = {}, toId = {};
     } list = {};
+    std::optional<rules_json::Condition> condition = {}; // the one that is added or changed
     // The accepted trial that the last save was sent for, with its change and its ID. The same save
     // has the ID again.
     std::optional<rules_json::Trial> sent = {};
@@ -73,8 +75,9 @@ struct RulesSetupModel::Draft {
 
     bool selects() const { return changeId == kSelection; }
     bool hasTriggers() const { return changeId == kTriggers; }
+    bool hasConditions() const { return changeId == kConditions; }
     bool hasTexts() const {
-        return !changeId.isEmpty() && edit.rule && !selects() && !hasTriggers();
+        return !changeId.isEmpty() && edit.rule && !selects() && !hasTriggers() && !hasConditions();
     }
     bool hasList() const { return amounts && !base.definitions[edit.index].changes.isEmpty(); }
     // The list can be changed: this was not done yet, and no amount is edited.
@@ -84,9 +87,12 @@ struct RulesSetupModel::Draft {
                                     [](const Entry &one) { return one.typed.has_value(); });
     }
 
-    // Nothing is chosen yet: what the first action changes, or the one change of the triggers.
+    // Nothing is chosen yet: what the first action changes, or the one change of the triggers. Or
+    // the condition is not complete, wrong or as it was.
     bool isOpen() const {
-        return amounts ? !hasList() && entries.isEmpty() : hasTriggers() && list.id.isEmpty();
+        return hasConditions() ? edit.rule == base.definitions[edit.index]
+               : amounts       ? !hasList() && entries.isEmpty()
+                               : hasTriggers() && list.id.isEmpty();
     }
 
     // Makes the rule of the amounts typed. Says whether all that is typed is right, and with
@@ -545,6 +551,12 @@ QVariantMap RulesSetupModel::draft() const {
                                         {"items", items},
                                         {"kinds", listed(rules_json::choices())}};
     }
+    if (draft_->hasConditions()) {
+        const auto &condition = draft_->condition;
+        auto all = rules_json::display(rule, condition, !draft_->isOpen(), locale_);
+        all["open"] = free && !condition;
+        shown["conditions"] = all;
+    }
     if (!draft_->amounts)
         return shown;
     QVariantList amounts, idle;
@@ -586,7 +598,8 @@ void RulesSetupModel::beginChange(const QString &what) {
     const int at = place(), to = what == u"rules.move_up" ? at - 1 : at + 1;
     if (what == u"rules.duplicate")
         begin(Edit(Edit::New, at + 1, -1, rules_json::addedRule(*rules_, at)), what);
-    else if (what == u"rules.edit_text" || what == kSelection || what == kTriggers)
+    else if (what == u"rules.edit_text" || what == kSelection || what == kTriggers ||
+             what == kConditions)
         begin(Edit(Edit::Replace, at, -1, rules_->definitions[at]), what);
     else if (what == u"rules.remove")
         begin(Edit(Edit::Remove, at), what);
@@ -727,6 +740,34 @@ void RulesSetupModel::moveTrigger(int index, int by) {
     const auto one = all.takeAt(index);
     all.insert(index + by, one);
     triggersChanged(all, by < 0 ? "rules.move_up" : "rules.move_down", index + 1, index + by + 1);
+}
+
+void RulesSetupModel::startCondition(int tree, int node, const QString &operation) {
+    const bool add = operation == u"rules.add_condition";
+    if (!amending() || !draft_->hasConditions() || draft_->condition ||
+        (!add && operation != u"rules.change_condition"))
+        return;
+    draft_->condition = rules_json::conditionAt(*draft_->edit.rule, tree, node, add);
+    if (draft_->condition)
+        forget();
+}
+
+void RulesSetupModel::editCondition(const QString &entry, const QString &value) {
+    if (!amending() || !draft_->condition)
+        return;
+    auto one = *draft_->condition;
+    if (entry == u"field" && value != one.field) // the others mean nothing for another field
+        one = {one.tree, one.node, one.add, one.path, value};
+    else if (entry == u"comparison")
+        one.op = value;
+    else if (entry == u"value")
+        one.value = value;
+    const auto &base = draft_->base.definitions[draft_->edit.index];
+    if (one == *draft_->condition || !rules_json::isPossible(base, one))
+        return;
+    draft_->condition = one;
+    draft_->edit.rule = rules_json::withCondition(base, one).value_or(base);
+    forget();
 }
 
 void RulesSetupModel::editAmount(int index, const QString &text) {
