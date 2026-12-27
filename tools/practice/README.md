@@ -55,7 +55,9 @@ makes the folder `TEST-practice`. A new version of the program needs a new pract
 3. Wait until Connections shows both services as connected. Make a link for the timer and one for the progress.
 4. Type `b` to open OBS and cancel its first setup window. Add two Browser sources, 1920 wide and 1080 high, paste
    one link into each, then close both links in the desktop program: each is shown only once.
-5. Type one command per line in the terminal. What you type before the line with the commands appears is not used:
+5. Type one command per line in the terminal. Wait for the line with the commands before you type. What you type
+   earlier is normally thrown away. A line sent at the last moment can still count, as simulated support in this
+   copy only.
 
 | Command | Effect |
 | --- | --- |
@@ -66,7 +68,7 @@ makes the folder `TEST-practice`. A new version of the program needs a new pract
 | `b`, `c` | opens OBS; asks for a new setup code, if the first one has ended before you made the TEST owner |
 
 "Sent" means that the message was written to the connection, not that it counted. Look at the program to see that.
-The targets are 5, 20 and 100 points. After each target the bar in OBS starts again at 0 %.
+The targets are 5, 20 and 100 points. The bar starts again at 0 % at 5 and 20 points. At 100 points it stays full.
 Ctrl+C, Ctrl+D or `./try stop` in another terminal ends everything. The next `./try start` goes on with the same data
 and the same links; the time stands still in between. Connect and sign in again; the line about the setup code is
 only for a copy without an owner.
