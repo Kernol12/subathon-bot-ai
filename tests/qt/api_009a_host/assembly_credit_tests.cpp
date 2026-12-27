@@ -310,6 +310,25 @@ static std::pair<QByteArray, QByteArray> ruleSaved(Providers &r, bool points = f
     return {bytes_of(r.wire(request).bytes), bytes_of(ok_reply(reply.toStdString()))};
 }
 
+// F15 (#1834): the owner names the milestone m1 and gives it 1.5 points. Outside for the same
+// reason. `last` is the reply of the save before, whose settings are in force.
+static bool milestoneSaved(Providers &r, const QByteArray &last) {
+    const auto body = [](const QByteArray &reply) {
+        return QJsonDocument::fromJson(reply.sliced(reply.indexOf('{'))).object();
+    };
+    const QJsonObject change{
+        {"operation_id", "02"},     {"configuration_ref", body(last)["configuration_ref"]},
+        {"expected_revision", "0"}, {"kind", "set"},
+        {"milestone_ref", "6d31"},  {"target_micro_points", "1500000"},
+        {"name", "First"}};
+    const auto text = QJsonDocument(change).toJson(QJsonDocument::Compact).toStdString();
+    const auto e = r.wire(Providers::post_json("/api/v1/setup/milestones/save", text, r.auth()));
+    if (status_line(e) != "HTTP/1.1 200 OK")
+        return false;
+    const auto reply = body(bytes_of(e.bytes));
+    return reply["accepted"] == true && reply["revision"] == "1";
+}
+
 class CreditTests final : public QObject {
     Q_OBJECT
   private slots:
@@ -421,6 +440,36 @@ class CreditTests final : public QObject {
                 balance() == score);
         QCOMPARE(r.mainTime(false), 80000);
         QCOMPARE(r.audit("owner_permissions_provisioned"), qint64(1));
+    }
+
+    // #1834: that credit reaches the saved milestone, under its name and only once.
+    void F15_saved_milestone() {
+        Providers r;
+        QVERIFY(r.open());
+        const auto [reply, expected] = ruleSaved(r, true);
+        QCOMPARE(reply, expected);
+        QVERIFY2(milestoneSaved(r, reply), "The save answers 200 with revision 1");
+        QVERIFY(r.begin());
+        QVERIFY(r.deliver(ci::IntakeStatus::committed));
+        const auto details = [&] {
+            const auto text = request("GET", "/api/v1/milestones/details", r.auth());
+            return QJsonDocument::fromJson(bytes_of(payload(r.wire(text)))).object();
+        };
+        const auto first = details();
+        QCOMPARE(first["completed_count"], QJsonValue("1"));
+        QCOMPARE(first["score_micro_points"], QJsonValue("1500000"));
+        const QJsonArray wanted{QJsonObject{{"milestone_ref", "6d31"},
+                                            {"target_micro_points", "1500000"},
+                                            {"name", "First"},
+                                            {"reached_utc_ms", QString::number(r.now.utc_ms)}},
+                                QJsonObject{{"milestone_ref", "6d32"},
+                                            {"target_micro_points", "250500000"},
+                                            {"name", QJsonValue::Null},
+                                            {"reached_utc_ms", QJsonValue::Null}}};
+        QCOMPARE(first["milestones"].toArray(), wanted);
+        const auto head = r.image("subathon_app_head");
+        QVERIFY(r.deliver(ci::IntakeStatus::exact_replay));
+        QVERIFY(r.image("subathon_app_head") == head && details() == first);
     }
 
     void F10_drain() {

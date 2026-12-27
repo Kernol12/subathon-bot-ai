@@ -1,8 +1,8 @@
-# HTTP API — v1, revision 26
+# HTTP API — v1, revision 27
 
 CONTRACT-006 ([#158](https://github.com/Kernol12/subathon-bot-ai/issues/158)), identity `subathon.http-api.v1`.
 Revision 25 (#1761) adds the save of one rule change in §8. Revision 26 (#1793) adds the milestone
-details read and the overlay progress label there.
+details read and the overlay progress label there. Revision 27 (#1834) adds the setup milestones there.
 See git history for earlier revisions.
 Authority: specification v0.45 §2, §10, §11, API-01/02/03.
 Package: [manifest.json](../../schemas/http/api-v1/manifest.json) with one
@@ -227,6 +227,7 @@ after that family's implementation is accepted and while it is enabled.
 | `api.setup-time.v1` | Setup time, [http-api-setup-time-v1](http-api-setup-time-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.setup-rules.v1` | Setup rules, [http-api-setup-rules-v1](http-api-setup-rules-v1.md) | Registered, advertised only with the verified edge when enabled |
 | `api.milestone-details.v1` | Milestone details read, [http-api-milestone-progress-v1](http-api-milestone-progress-v1.md) §2.1 | Registered, advertised only with the verified edge when enabled |
+| `api.setup-milestones.v1` | Setup milestones, [http-api-setup-milestones-v1](http-api-setup-milestones-v1.md) | Registered, advertised only with the verified edge when enabled |
 
 Supported combinations:
 
@@ -303,6 +304,7 @@ and imports §§1–6 unchanged.
 | Setup trial | §16 | [#1527](https://github.com/Kernol12/subathon-bot-ai/issues/1527), [http-api-setup-trial-v1](http-api-setup-trial-v1.md) | [Setup access](http-api-setup-status-v1.md), server file (#1305), rule simulator | mvp |
 | Setup time | §4, §16 | [#1716](https://github.com/Kernol12/subathon-bot-ai/issues/1716), [#1678](https://github.com/Kernol12/subathon-bot-ai/issues/1678), [http-api-setup-time-v1](http-api-setup-time-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305) | after-mvp |
 | Setup rules | §6, §16 | [#1729](https://github.com/Kernol12/subathon-bot-ai/issues/1729), [#1730](https://github.com/Kernol12/subathon-bot-ai/issues/1730), [#1760](https://github.com/Kernol12/subathon-bot-ai/issues/1760), [#1761](https://github.com/Kernol12/subathon-bot-ai/issues/1761), [http-api-setup-rules-v1](http-api-setup-rules-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305), rule simulator | after-mvp |
+| Setup milestones | §8, §16 | [#1834](https://github.com/Kernol12/subathon-bot-ai/issues/1834), [http-api-setup-milestones-v1](http-api-setup-milestones-v1.md) | [Setup sections](sqlite-setup-sections-v1.md), server file (#1305); changes after the Start stay with [#1598](https://github.com/Kernol12/subathon-bot-ai/issues/1598) | after-mvp |
 | Stored setup draft and installation settings | §16 | [#990](https://github.com/Kernol12/subathon-bot-ai/issues/990) | None merged | after-mvp |
 | Rate configuration and conversion review | §9 | [#981](https://github.com/Kernol12/subathon-bot-ai/issues/981) | [rate-snapshots-api](rate-snapshots-api-v1.md), [exact-retained-valuations](exact-retained-valuations-v1.md), [sqlite-rate-overrides](sqlite-rate-overrides-v1.md) | after-mvp |
 | Overlay credential and published-scene delivery | §11, §13 | [#982](https://github.com/Kernol12/subathon-bot-ai/issues/982), [overlay reads](http-api-overlay-reads-v1.md), [#1649](https://github.com/Kernol12/subathon-bot-ai/issues/1649), [overlay links](http-api-overlay-links-v1.md) | [Overlay grants](overlay-grants-v1.md) for timer, progress and the progress label (#1793). Published scenes and assets remain open under the scene schemas below and [scene-document](scene-document-v1.md) | mvp |

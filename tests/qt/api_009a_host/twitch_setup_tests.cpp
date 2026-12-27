@@ -1736,6 +1736,10 @@ class TwitchSetup final : public QObject {
             send("/api/v1/setup/rules/save",
                  R"({"configuration_ref":"01","kind":"remove","index":"0","operation_id":"01",)"
                  R"("expected_revision":"0"})"),
+            get("/api/v1/setup/milestones"),
+            send("/api/v1/setup/milestones/save",
+                 R"({"operation_id":"01","configuration_ref":"01","expected_revision":"0",)"
+                 R"("kind":"remove","milestone_ref":"6d31"})"),
             get("/api/v1/providers/status"),
             get(state_path),
             get(se_state_path),
@@ -1776,7 +1780,7 @@ class TwitchSetup final : public QObject {
         }
         QVERIFY(queue.drain());
         QCOMPARE(endings, expected);
-        QCOMPARE(endings.size(), 24);
+        QCOMPARE(endings.size(), 26);
         QVERIFY(store() == before);
         QVERIFY(r.wire(get(state_path)).bytes.starts_with("HTTP/1.1 200 "));
     }
