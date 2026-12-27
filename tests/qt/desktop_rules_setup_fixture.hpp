@@ -695,6 +695,8 @@ inline HttpReply draftReply(const QString &name) {
         return reply(200, acceptedBody(name == u"d1" ? pairHit("d1") : soloHit("df")));
     if (name == u"e2") // #1911
         return reply(200, acceptedBody(soloHit("e2")));
+    if (name == u"f6") // #1912
+        return reply(200, acceptedBody(soloHit("f6")));
     if (name.startsWith(u"Pair ") || name.startsWith(u"First "))
         return amountsReply(name);
     if (name.startsWith(u"Texts ") || name.startsWith(u"Alone ") || name.startsWith(u"Beta "))
