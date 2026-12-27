@@ -46,7 +46,7 @@ TestCase {
     // A signed-in window whose first reads are answered, never smaller than a user can make it.
     function enter(options = {}) {
         const o = Object.assign({capabilities: everything, width: 940, height: 600, language: "en", darkTheme: false,
-                                 page: "Timer", timer: "paused", setup: 1, progress: 2, services: known, address: origin}, options)
+                                 page: "Timer", timer: "paused", setup: 1, progress: 2, services: known, twitch: null, address: origin}, options)
         now = {setup: null, progress: null, services: null}
         win = orbit.launch(o.capabilities)
         verify(!!win && win.visible && o.width >= 940 && o.height >= 600)
@@ -61,7 +61,7 @@ TestCase {
         item("username").text = "u".repeat(8)
         item("password").text = "p".repeat(8)
         press("signIn")
-        now = {setup: o.setup, progress: o.progress, services: o.services}
+        now = {setup: o.setup, progress: o.progress, services: o.services, twitch: o.twitch}
         settle()
         if (o.page !== "Timer")
             go(o.page)
@@ -85,6 +85,8 @@ TestCase {
             orbit.answer(now.progress)
         if (now.services !== null && orbit.providersPending())
             orbit.serviceReply(...now.services)
+        if (now.twitch && orbit.twitchPending())
+            orbit.twitchRead(now.twitch)
     }
 
     // Runs due polls, answers them and lets the layout finish.
@@ -101,7 +103,7 @@ TestCase {
 
     // Waits for the next read of each part and gives it the new answer.
     function tell(changes) {
-        const asked = {setup: () => orbit.setupPending(), progress: () => orbit.pending(), services: () => orbit.providersPending()}
+        const asked = {setup: () => orbit.setupPending(), progress: () => orbit.pending(), services: () => orbit.providersPending(), twitch: orbit.twitchPending}
         for (const part in changes)
             tryVerify(asked[part])
         now = Object.assign({}, now, changes)
@@ -1756,5 +1758,222 @@ TestCase {
                 frame("maximum-" + maximum, null, language, german)
             }
         }
+    }
+
+    // H. #1844: until the event has started, the pages Timer and Connections say what a Start without a
+    // healthy Twitch link means. Texts and rows are the table of the pull request.
+    readonly property var withTwitch: everything.concat("api.twitch-setup.v1")
+    readonly property var missing: ({en: "Link Twitch before you start. If you start now, the subathon can run without Twitch until it ends.",
+                                     de: "Verknüpfen Sie Twitch vor dem Start. Sonst kann der Subathon bis zum Ende ohne Twitch laufen."})
+    readonly property var renew: ({en: "If you start now, the timer runs, but no subs, bits or tips count until the Twitch channel is linked again.",
+                                   de: "Nach dem Start läuft der Timer, aber Subs, Bits und Tips zählen erst, wenn der Twitch-Kanal wieder verknüpft ist."})
+    readonly property string again: "ready 7 with link_again application_changed example_login"
+    readonly property string unlinked: "No channel linked."
+    readonly property var hintOn: ({Timer: "timerTwitchHint", Connections: "twitchStartHint"})
+
+    function enterTwitch(options = {}) {
+        enter(Object.assign({capabilities: withTwitch, timer: "ready", setup: 0, twitch: "ready 7"}, options))
+    }
+    // The open page shows this warning once, or none; its line says the same and is no Tab stop.
+    function warned(page, words) {
+        const all = Object.values(missing).concat(Object.values(renew))
+        compare(texts().filter(text => all.includes(text)), words ? [words] : [], "warning on " + page)
+        const line = item(hintOn[page])
+        compare([line.visible, line.text, orbit.nameOf(line), line.activeFocusOnTab], [!!words, words, words, false], page)
+    }
+    // Both pages, the usable timer actions and every timer command so far; then the same page is open.
+    function warns(words, controls = ["timerStart"], commands = []) {
+        const open = pages.find(page => orbit.tabOf(item("menu" + page)) === "chosen")
+        go("Timer")
+        warned("Timer", words)
+        compare([usable(), sent()], [controls, commands])
+        go("Connections")
+        warned("Connections", words)
+        go(open)
+    }
+    // What the card says, also while another page is open: the sign that a Twitch answer has arrived.
+    function cardSays(text) { return Array.from(item("twitchPanel").children).some(line => line.text === text) }
+    function relink(answer, text) {
+        tell({twitch: answer})
+        verify(cardSays(text), text)
+    }
+    function holdTwitch() { now = Object.assign({}, now, {twitch: null}) }
+
+    // The warning as drawn in the smallest window, beside Start and above Copy.
+    function test_H1_missing_data() {
+        return ["en-light", "en-dark", "de-light", "de-dark"].map(tag => ({tag, language: tag.slice(0, 2), darkTheme: tag.endsWith("dark")}))
+    }
+    function pictured(name, words, row) {
+        warns(words)
+        for (const [page, before, button, en, de] of [["Timer", "openSetup", "timerStart", "Start", "Starten"],
+                                                      ["Connections", "languageChoice", "twitchCopy", "Copy", "Kopieren"]]) {
+            go(page)
+            compare([view().contentY, orbit.look(item(hintOn[page]))], [0, ""], "first view of " + page)
+            inWindow(shown(button), "first view")
+            compare(names([button]), [row.language === "de" ? de : en])
+            if (page === "Timer") {
+                inWindow(shown("openSetup"), "first view")
+                compare([shown("timerDial").width, shown("timerBeside").width], [300, 264])
+            }
+            frame("twitch-" + name + "-" + page.toLowerCase(), null, row.language, row.darkTheme)
+            walk([before, button])
+        }
+    }
+    function test_H1_missing(row) {
+        enterTwitch(Object.assign({twitch: "none 7"}, row))
+        pictured("missing", missing[row.language], row)
+        orbit.setClipboard("before")
+        press("twitchCopy")
+        compare(orbit.copiedLine(), "https://timer.example/twitch")
+        go("Timer")
+        press("timerStart")
+        warns("", [], ["start"])
+    }
+
+    function test_H2_renew_data() { return test_H1_missing_data() }
+    function test_H2_renew(row) {
+        enterTwitch(Object.assign({twitch: again}, row))
+        pictured("renew", renew[row.language], row)
+        legible(shown("twitchPanel"), "example_login",
+                row.language === "de" ? "Die Twitch-Anwendung wurde geändert." : "The Twitch application was changed.")
+        go("Timer")
+        click("timerStart")
+        warns("", [], ["start"])
+        orbit.timer("running")
+        take(orbit.command("started"))
+        warns("", ["timerPause"], ["start"])
+    }
+
+    function test_H3_linked() {
+        enterTwitch()
+        warns(missing.en)
+        relink("ready 7 with linked - -", "Broadcaster linked")
+        warns("")
+        verify(cardSays("Broadcaster linked"))
+    }
+
+    function test_H4_unknown_data() {
+        return [{tag: "uncertain", answer: "ready 7 with uncertain refresh_uncertain -", text: "The link status is unknown."},
+                {tag: "unverified", answer: "ready 7 with unverified rejected -", text: "The link is unverified."},
+                {tag: "503", answer: "503", text: "Twitch setup status is unavailable."}]
+    }
+    function test_H4_unknown(row) {
+        enterTwitch({twitch: again})
+        warns(renew.en)
+        relink(row.answer, row.text)
+        warns("")
+        verify(cardSays(row.text))
+    }
+
+    function test_H5_started_data() {
+        return [{tag: "Running", controls: ["timerPause"]}, {tag: "Paused", controls: ["timerResume"]}, {tag: "Finished", controls: []}]
+    }
+    function test_H5_started(row) {
+        enterTwitch()
+        warns(missing.en)
+        orbit.timer(row.tag.toLowerCase())
+        tryCompare(item("timerStatus"), "text", row.tag)
+        relink("ready 7", unlinked)
+        verify(shown("openSetup"), "the setup is still open")
+        warns("", row.controls)
+    }
+
+    // The words change in place: the page stays open and the focus where it is.
+    function test_H6_still_data() {
+        return [{tag: "Timer", button: "timerStart", controls: ["timerStart"]}, {tag: "Connections", button: "twitchCopy", controls: []}]
+    }
+    function test_H6_still(row) {
+        const still = words => {
+            warned(row.tag, words)
+            compare([win.activeFocusItem.objectName, usable(), sent()], [row.button, row.controls, []])
+            verify(orbit.inView(item(row.button)) && marked(item(row.button)), "visible focus")
+        }
+        enterTwitch({page: row.tag})
+        item(row.button).forceActiveFocus(Qt.TabFocusReason)
+        still(missing.en)
+        relink("ready 7", unlinked)
+        still(missing.en)
+        relink(again, "Link the channel again.")
+        still(renew.en)
+        holdTwitch()
+        choose("de", false)
+        still(renew.de)
+        relink("ready 7 with linked - -", "Kanal verknüpft")
+        still("")
+    }
+
+    function test_H7_expired_data() { return [{tag: "twitch", controls: ["timerStart"]}, {tag: "timer", controls: []}] }
+    function test_H7_expired(row) {
+        const twitch = row.tag === "twitch"
+        enterTwitch()
+        warns(missing.en)
+        twitch ? holdTwitch() : orbit.timer("hold")
+        tryVerify(() => { feed(); return twitch ? cardSays("Twitch setup status is unavailable.") : texts().includes("Timer unavailable.") }, 5000)
+        compare([cardSays(unlinked), item("timerStatus").text], twitch ? [false, "Ready"] : [true, ""], "only one is too old")
+        warns("", row.controls)
+        orbit.timer("ready")
+        relink("ready 7", unlinked)
+        compare(item("timerStatus").text, "Ready")
+        warns(missing.en)
+    }
+
+    // An own Twitch command keeps the old link on the card, but no warning rests on it.
+    function test_H8_command() {
+        enterTwitch({page: "Connections"})
+        warns(missing.en)
+        holdTwitch()
+        press("twitchStart")
+        verify(cardSays(unlinked))
+        warns("")
+        take(orbit.twitchAnswer("accepted 8"))
+        verify(cardSays(unlinked))
+        warns("")
+        relink("ready 8 start done", unlinked)
+        warns(missing.en)
+        compare(orbit.twitchLinks(), ["start 7"])
+    }
+
+    // Another read is the first to say that the event has started.
+    function test_H9_first_data() { return [{tag: "setup", more: []}, {tag: "time", more: ["api.setup-time.v1"]}] }
+    function test_H9_first(row) {
+        enterTwitch({capabilities: withTwitch.concat(row.more)})
+        orbit.time("G")
+        warns(missing.en)
+        if (row.tag === "setup") {
+            tell({setup: 1})
+            verify(hidden("openSetup"), "the setup says started")
+        } else {
+            orbit.time("G locked")
+            go("TimeSettings")
+            tryVerify(() => texts().includes("The timer has started. These settings are fixed."))
+            go("Timer")
+        }
+        compare([cardSays(unlinked), item("timerStatus").text], [true, "Ready"])
+        warns("")
+    }
+
+    function test_H10_no_timer() {
+        enterTwitch({capabilities: withTwitch.filter(id => id !== "api.timer-lifecycle.v1"), page: "Connections"})
+        warned("Connections", missing.en)
+        tell({setup: 1})
+        go("Server")
+        verify(texts().includes("Guided setup · The timer has already started"))
+        go("Connections")
+        verify(cardSays(unlinked))
+        warned("Connections", "")
+        compare([hidden("menuTimer", "timerPage"), usable(), sent()], [true, [], []])
+    }
+
+    function test_H11_retry() {
+        enterTwitch()
+        warns(missing.en)
+        press("timerStart")
+        orbit.timer("hold")
+        take(orbit.command("unknown"))
+        compare(item("timerMessage").text, "Command outcome unconfirmed.")
+        warns("", [], ["start"])
+        orbit.timer("ready")
+        settle()
+        warns(missing.en, ["timerRetry"], ["start"])
     }
 }
