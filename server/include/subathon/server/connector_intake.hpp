@@ -151,6 +151,9 @@ struct IntakeResult {
     // Set when the result's receipt has a reason-0 hold row or its key a reason-1 row, except
     // on denied and stale; otherwise empty (H9).
     std::optional<HoldReason> hold{};
+    // #1587: this call wrote the receipt together with its rule custody. False on every replay and
+    // on a committed receipt that is audit only.
+    bool custody{};
 };
 
 // An identified support tip whose amount overflowed before facts could be built (369.25: Astro
@@ -215,6 +218,10 @@ struct OwnerInputs {
     std::function<CapturedSupport(const Item &)> capture;
     std::function<std::optional<ZoneBasis>(const QByteArray &, const QByteArray &, QDate)> zone;
     DisjointnessValidator disjointness{};
+    // #1587: a profile that changed its live format gives the item in the form of an earlier entry.
+    // Asked only for an audit-only entry without a proof and without rule custody, with the entry's
+    // normalized bytes. Every field of the returned item is compared. None: compare `item` itself.
+    std::function<std::optional<Item>(const QByteArray &normalized, const Item &item)> recorded{};
 };
 
 // One selected intake phase inside the caller's writer unit. It begins and ends its own

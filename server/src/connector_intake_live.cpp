@@ -465,8 +465,9 @@ bool custody_available(const SqliteWorkSession &s) {
            server::detail::CatalogWriterAccess::verified_v35(s);
 }
 
+// `stored` is set when this receipt is the original and gets its custody row.
 bool stage_custody(const SqliteWorkSession &s, const ManagedInput &input,
-                   const rule_intake::Cut &cut) {
+                   const rule_intake::Cut &cut, bool &stored) {
     const auto evidence = select_evidence(s, input);
     if (evidence.status != EvidenceStatus::may_create)
         return evidence.status == EvidenceStatus::may_link ||
@@ -492,7 +493,22 @@ bool stage_custody(const SqliteWorkSession &s, const ManagedInput &input,
          {encode_receipt_uint64(id.value), input.scope.installation,
           QByteArray::fromStdString(ref)}});
     detail::require_changed_one(s);
+    stored = true;
     return true;
+}
+
+// #1587: the received item in the form of an audit-only entry from before its profile had a proof.
+// Custody beside such an entry is damage, so it then compares as it is.
+std::optional<Item> recorded_form(const SqliteWorkSession &s, const OwnerInputs &inputs,
+                                  const Entry &entry, const RetainedCapture &capture,
+                                  const Item &item) {
+    if (!inputs.recorded || entry.input.admission != IntakeAdmission::audit_only ||
+        !capture.item.disjointness_proof.isEmpty() || !custody_available(s) ||
+        !s.execute({"SELECT 1 FROM main.subathon_rule_intake WHERE receipt_id=?",
+                    {encode_receipt_uint64(entry.attempt.receipt.value)}})
+             .empty())
+        return {};
+    return inputs.recorded(entry.input.normalized, item);
 }
 
 IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &inputs,
@@ -544,10 +560,13 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
             kept.admission == admission ||
             (proof_dependent && kept.admission == IntakeAdmission::audit_only);
         const auto hold = receipt_hold(session, retained->attempt.receipt);
-        if (!capture || capture->item != captured_item(item) ||
-            kept.normalized != item.normalized ||
-            kept.receipt.identity != receipt_identity(scope, item) ||
-            kept.receipt.facts != item.facts || kept.activity != item.activity ||
+        const auto old =
+            capture ? recorded_form(session, inputs, *retained, *capture, item) : std::nullopt;
+        const auto &same = old ? *old : item;
+        if (!capture || capture->item != captured_item(same) ||
+            kept.normalized != same.normalized ||
+            kept.receipt.identity != receipt_identity(scope, same) ||
+            kept.receipt.facts != same.facts || kept.activity != same.activity ||
             kept.history != request.slot || !same_admission)
             return with_hold(refused(session, Status::conflict), hold);
         const auto replay = read_attempt(session, kept, retained->attempt);
@@ -661,9 +680,9 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
                                  : ManagedKind::support}; // §2: Item::kind
     if (request.prior && lane->aggregate && item.award_class == "aggregate")
         *request.prior = prior_total(session, scope, item);
-    bool held = false;
+    bool held = false, custody = false;
     const auto stage = [&] {
-        if (captured_cut && !stage_custody(session, input, *captured_cut))
+        if (captured_cut && !stage_custody(session, input, *captured_cut, custody))
             return false;
         return !request.before_commit || request.before_commit();
     };
@@ -674,7 +693,8 @@ IntakeResult receipt_unit(const SqliteWorkSession &session, const OwnerInputs &i
             {},
             {},
             {},
-            held ? std::optional{HoldReason::repeated_payment_reference} : std::nullopt};
+            held ? std::optional{HoldReason::repeated_payment_reference} : std::nullopt,
+            custody && managed.status == ManagedStatus::committed};
 }
 
 // A held receipt (API-882 H3) creates its own contribution with review pending whatever the

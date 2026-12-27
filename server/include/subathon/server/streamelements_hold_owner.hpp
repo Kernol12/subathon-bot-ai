@@ -4,6 +4,7 @@
 // H refers to connector-intake-holds-v1.md. Intake owns all bounds, holds and writes.
 
 #include <subathon/server/connector_intake.hpp>
+#include <subathon/server/rule_intake_handover.hpp>
 #include <subathon/server/streamelements_payment.hpp>
 
 #include <cstdint>
@@ -44,7 +45,8 @@ using ItemCapture = decltype(connector_intake::OwnerInputs::capture);
 [[nodiscard]] ItemCapture bind_capture(DeliveryContext context, ItemCapture plan);
 
 // Q2. Remember which private HoldOwner call produced the command until its final result.
-enum class HoldCall { submit, retain_overflow };
+// `receive` is an ordinary tip of deliver_live().
+enum class HoldCall { submit, retain_overflow, receive };
 
 // Q1–Q2. Deliver the complete original outcome even when Astro has no matching verdict.
 struct DeliveryOutcome {
@@ -61,6 +63,8 @@ struct DeliveryOutcome {
 // On submit, held without a reason but with an observed audit receipt attempt maps to
 // recorded, as does record_only. Map pending_review to pending_review and applied to
 // admitted on submit. Leave every other verdict empty. Never synthesize a gap.
+// #1587, on receive: committed with custody is admitted, or held for a repeated payment reference.
+// Committed without custody is recorded. Admitted names no contribution and no credit.
 [[nodiscard]] DeliveryOutcome project(HoldCall call, connector_intake::IntakeOutcome outcome);
 
 // Q1. Only an accepted command calls this once, later on the writer's Qt owner thread.
@@ -98,5 +102,15 @@ using DeliveryAdmission = std::variant<StorageError, streamelements_astro::Statu
 deliver(connector_intake::IntakeOwner &owner, DeliveryContext context, std::string_view frame,
         std::uint64_t generation, const streamelements_astro::AcknowledgedRoute &route,
         streamelements_astro::CoverageJournal &journal, DeliveryCompletion completion);
+
+// #1587, docs/contracts/streamelements-live-tips-v1.md: the same delivery for the rules. An
+// ordinary tip becomes live_item() and goes once to rule_intake::receive with `cut`, which the
+// writer calls in the transaction of the receipt. An overflow keeps the route of deliver(). An
+// empty cut gives invalid_work before anything is read.
+[[nodiscard]] DeliveryAdmission
+deliver_live(connector_intake::IntakeOwner &owner, DeliveryContext context, std::string_view frame,
+             std::uint64_t generation, const streamelements_astro::AcknowledgedRoute &route,
+             streamelements_astro::CoverageJournal &journal, rule_intake::Capture cut,
+             DeliveryCompletion completion);
 
 } // namespace subathon::server::streamelements_intake
