@@ -172,6 +172,35 @@ the other parts.
   new history starts. Nothing you need is lost, because every backup names its public key itself.
 - **A backup does not prove who made it.** Anyone who knows the public key can make one.
 
+### Check a backup with the recovery key
+
+Do this on your own computer, never on the server. It needs Linux on x86-64, the program and its
+matching [libraries](native/README.md#builder-handoff), but no installed service and no network.
+There is no such command for Windows. Copy the backup and `backup-recovery.key` to that computer.
+
+```sh
+chmod 600 backup-recovery.key
+/opt/subathon/bin/subathon-server check-backup backup-20270101T120000Z.sbke \
+  --recovery-key backup-recovery.key
+```
+
+The command only reads both files. It prints its result and changes nothing.
+
+- **Exit status 0** means that the key opens the whole file and that no part is missing.
+- **Exit status 2** means the same, but the backup is incomplete. The command names what is missing:
+  the configuration file, or saved credentials that did not open when the backup was made.
+- **The database inside is not checked.** Neither result proves that the backup can be restored, and
+  no command restores one yet (#326).
+- **Exit status 1** means that nothing is confirmed. The backup may be damaged, cut off or made for
+  another key. After a change of the key, older backups need their older `backup-recovery.key`.
+- **`Check the recovery key file`** means that it is no recovery key, or that it does not belong to
+  you alone. A USB stick may not support Linux rights. Then make a private copy on the computer
+  first, and delete it after the check.
+- **`Could not use the encryption library or protected memory`** usually means that your account may
+  lock too little memory. 256 KiB are enough (`ulimit -l`).
+- **Keep the recovery key offline** and never give it to the server. The command does not store it.
+- **A good result does not prove who made the backup.** Take it from your own server.
+
 ### Build without the native Host
 
 This build can write to the database, including a Freeze checkpoint on restart. It has no HTTP host or signal handling yet (#1467). After successful local startup it reports `host.unavailable`, drains and closes the writer, and exits with a nonzero status.
