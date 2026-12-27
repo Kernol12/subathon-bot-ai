@@ -416,11 +416,14 @@ class DesktopElementsTests : public QObject {
         for (const bool session : {true, false})
             for (int status : {200, 403, 503, 0})
                 QTest::addRow("%s %d", session ? "session" : "server", status) << session << status;
+        QTest::newRow("session accepted") << true << 1; // the answer to the check
+        QTest::newRow("server accepted") << false << 1;
     }
     void M11_lateAnswer() {
         QFETCH(bool, session);
         QFETCH(int, status);
-        const int request = status == 200 && !session ? 2 : 4;
+        const int request = status == 1 ? 2 : 4;
+        const auto stored = std::get<HttpReply>(elementsCheck("stored 8"));
         ElementsRig r;
         QVERIFY(r.sent("none 7", request));
         session ? r.login.invalidateSession() : r.model.detach();
@@ -428,10 +431,9 @@ class DesktopElementsTests : public QObject {
         session ? r.signIn() : r.model.bind(r.connection, r.login, r);
         const auto negotiated = r.server.calls.size();
         QVERIFY(r.elementLate);
-        r.elementLate(!status ? TransportResult(TransportFailure{})
-                      : status != 200
-                          ? reply(status, {})
-                          : elementsCheck(request == 2 ? "accepted A A 7" : "stored 8"));
+        r.elementLate(!status       ? TransportResult(TransportFailure{})
+                      : status == 1 ? elementsCheck("accepted A A 7")
+                                    : reply(status, stored.body));
         QCOMPARE(r.at(), "");
         QVERIFY(r.elementOpen(false) && r.server.calls.size() == negotiated);
         QVERIFY(r.read("stored 8"));
@@ -509,8 +511,9 @@ class DesktopElementsTests : public QObject {
         });
         QVERIFY(r.first("none 7"));
         // At every request, and only at the second one another channel or the token in its place.
-        const QStringList answers{"stored 8", "again",          "503",
-                                  "silence",  "accepted B A 7", "accepted " + kToken + " A 7"};
+        const QStringList answers{
+            "stored 8",       "stored " + kToken,           "again", "503", "silence",
+            "accepted B A 7", "accepted " + kToken + " A 7"};
         int sent = 0;
         for (const auto &answer : answers)
             for (int request = 1; request <= 4; ++request) {
@@ -977,7 +980,8 @@ class DesktopElementsTests : public QObject {
         QVERIFY(r.password());
         QCOMPARE(r.at(), "stored form");
         r.model.save(kToken);
-        QCOMPARE(r.posts(), "token");
+        QVERIFY(r.answer("pending a") && r.answer("accepted A A 8"));
+        QCOMPARE(r.posts(), "token, check a, save A 8");
     }
 
     // K5: the same question after a refused save. The program never repeats the save.
@@ -993,6 +997,7 @@ class DesktopElementsTests : public QObject {
         QCOMPARE(r.elementPosts(), request);
         r.model.save(kToken);
         QVERIFY(r.elementOpen(true) && r.posts().endsWith(", token"));
+        QCOMPARE(r.elementPosts(), request + 1);
     }
 
     void K6_signingOut() {
