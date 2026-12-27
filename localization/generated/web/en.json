@@ -2599,6 +2599,13 @@
         "text": "All"
       }
     },
+    "rules.amount_limit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This amount is too long, too large or too precise."
+      }
+    },
     "rules.any": {
       "parameters": {},
       "plural": null,
@@ -2653,6 +2660,20 @@
       "plural": null,
       "forms": {
         "text": "You do not have the right to this credit."
+      }
+    },
+    "rules.bad_points_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter a number such as 1.5."
+      }
+    },
+    "rules.bad_time_amount": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Enter H:MM:SS or H:MM:SS.mmm."
       }
     },
     "rules.changed": {
@@ -2802,6 +2823,13 @@
         "text": "Unsaved change"
       }
     },
+    "rules.edit_amounts": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Edit amounts"
+      }
+    },
     "rules.empty": {
       "parameters": {},
       "plural": null,
@@ -2849,6 +2877,13 @@
       "plural": null,
       "forms": {
         "text": "Group won by"
+      }
+    },
+    "rules.first_action": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Add first action"
       }
     },
     "rules.gift_bundle": {
@@ -3026,11 +3061,25 @@
         "text": "Named event"
       }
     },
+    "rules.negative_points": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Points cannot be negative."
+      }
+    },
     "rules.next": {
       "parameters": {},
       "plural": null,
       "forms": {
         "text": "Next rules"
+      }
+    },
+    "rules.no_credit": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "This action adds nothing in this trial."
       }
     },
     "rules.no_selection": {
