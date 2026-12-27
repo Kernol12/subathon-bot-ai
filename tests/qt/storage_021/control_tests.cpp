@@ -130,10 +130,10 @@ void owning_port_controls(Fixture &f) {
     for (const auto &p : std::span(owning_ports).first(3))
         run(p.name, "mixed", [&](auto &w) { committed_work(w, [&](auto s) { p.read(s, 3, false); }); });
     run("plan", "exact-dependent complete history", check_exact_history);
-    run("hold", "exact-dependent captured revision", [&](auto &w) { owning_ports[2].refuse(w, hold_port, 2, false); });
+    run("hold", "exact-dependent captured revision", check_exact_hold);
     install_exact(f.file, 3, false);
     verify_exact(f.file, "011");
-    run("bundle", "exact-dependent current revision", [&](auto &w) { owning_ports[1].refuse(w, bundle_port, 3, false); });
+    run("bundle", "exact-dependent current revision", check_exact_inputs);
     verify_exact(reference_exact, "100");
     run("plan", "legacy with exact anchor", [](auto &w) { committed_work(w, [](auto s) { plan_port(s, 2, false); }); }, &reference_exact);
     run("reference capture", "exact-dependent initial revision", [&](auto &w) { owning_ports[3].refuse(w, capture_port, 1, false); }, &reference_exact);
@@ -403,7 +403,7 @@ void populated_advance(Fixture &f) {
     for (const auto &p : std::span(owning_ports).first(3))
         committed_work(reader, [&](auto s) { p.read(s, 3, false); });
     check_exact_history(reader);
-    owning_ports[2].refuse(reader, hold_port, 2, false);
+    check_exact_hold(reader);
     shutdown_writer(reader);
     require(empty && added == 3, "The step adds one empty table and its two autoindexes");
     require(added_v25 == v25::objects, "v25 adds its 41 schema objects");
@@ -651,7 +651,7 @@ void exact_ports(Fixture &f, bool via31) {
     install_exact(f.file, 3, false);
     tags(f.file, "011");
     tags(reference_exact, "100");
-    read(f.file, [](auto &w) { owning_ports[1].refuse(w, bundle_port, 3, false); });
+    read(f.file, check_exact_inputs);
     read(reference_exact,
          [](auto &w) { committed_work(w, [](auto s) { plan_port(s, 2, false); }); });
     read(reference_exact, [](auto &w) { owning_ports[3].refuse(w, capture_port, 1, false); });

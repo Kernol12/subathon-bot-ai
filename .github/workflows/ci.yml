@@ -1496,8 +1496,8 @@ jobs:
           suite, = [c for c in cases if c.get("name") == "rates-009-plan-store.suite"]
           output = suite.findtext("system-out", "")
           totals = re.findall(r"^Totals:\s+(\d+) passed, (\d+) failed, (\d+) skipped, (\d+) blacklisted,", output, re.MULTILINE)
-          if totals != [("30", "0", "0", "0")] or re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE) or any(c.find("skipped") is not None for c in cases):
-              raise SystemExit("Expected 28 exact plan cases and both Qt hooks without warnings or skips")
+          if totals != [("50", "0", "0", "0")] or re.search(r"^(?:QWARN|QSYSTEM|QFATAL)", output, re.MULTILINE) or any(c.find("skipped") is not None for c in cases):
+              raise SystemExit("Expected 48 exact plan cases and both Qt hooks without warnings or skips")
           PYTHON
       - name: Run and verify the rate sync codec acceptance
         run: |

@@ -5,9 +5,12 @@
 #include "../../fixtures/exact_valuation_vectors.hpp"
 #include "../storage_021/owning_port_fixture.hpp"
 #include "../storage_035/successor_support.hpp"
+#include "../support/application_port_fake.hpp"
 #include "../support/sqlite_typed_work_fixture.hpp"
+#include "sqlite_selected_record_read.hpp"
 #include <QProcess>
 #include <subathon/core/exact_valuation.hpp>
+#include <subathon/core/refund_entitlement.hpp>
 
 namespace {
 using namespace subathon::core;
@@ -28,7 +31,9 @@ const ReceiptInput receipt{
     {{"p", "a"}, "n", "i"}, {"t", 1, {}, {}, {}, money, {}, {}}, {0, "c", "g", "m"}};
 const HistoricalValuation old{"r", money, "CAD", "1.2000", "", "s", {}, {}, {}, {}};
 
-ExactRetainedValuation quote(std::string key = "S", std::string spelling = "1.20") {
+// The 1.25 snapshot also pins EUR to GBP 2; `gbp` compares with that pin, USD to GBP 8/5.
+ExactRetainedValuation quote(std::string key = "S", std::string spelling = "1.20",
+                             ReceiptMoney amount = money, bool gbp = false) {
     const bool later = spelling == "1.25";
     EffectiveRateSnapshotInput s{
         key,
@@ -44,11 +49,15 @@ ExactRetainedValuation quote(std::string key = "S", std::string spelling = "1.20
         auto &members = s.components.front().members;
         members.insert(members.begin() + 1, RatePotentialInput{"GBP", "2", "1"});
     }
+    if (gbp)
+        return make_exact_retained_valuation(
+            {"r", amount, "GBP", "8", "5", SnapshotValuationInput{s}});
     return make_exact_retained_valuation(
-        {"r", money, "EUR", later ? "4" : "5", later ? "5" : "6", SnapshotValuationInput{s}});
+        {"r", amount, "EUR", later ? "4" : "5", later ? "5" : "6", SnapshotValuationInput{s}});
 }
 
-Revision revision(std::uint64_t n, std::optional<ExactRetainedValuation> value = {}) {
+Revision revision(std::uint64_t n, std::optional<ExactRetainedValuation> value = {},
+                  ReceiptMoney amount = money, Exact exact = 1, std::int64_t units = 1) {
     Revision r{};
     r.revision = n;
     if (n > 1) {
@@ -57,11 +66,14 @@ Revision revision(std::uint64_t n, std::optional<ExactRetainedValuation> value =
     }
     auto &c = r.captured;
     c.event = {"e", {}, "e", {7}, receipt.identity, receipt.facts, receipt.arrival, {}};
-    c.contribution_state.conditions.valuation = {true, money, "r", false};
+    c.event.facts.money = amount;
+    auto legacy = old;
+    legacy.original_money = amount;
+    c.contribution_state.conditions.valuation = {true, amount, "r", false};
     c.contribution_state.conditions.evidence_admission.policy_ref = "p";
-    c.valuation = {State::resolved, value ? std::nullopt : std::optional{old}, value};
+    c.valuation = {State::resolved, value ? std::nullopt : std::optional{legacy}, value};
     c.requested_effects.push_back(
-        {"a", "v", "r", "t", RequestedUnit::milliseconds, true, Exact(1), 1, "x", "b"});
+        {"a", "v", "r", "t", RequestedUnit::milliseconds, true, exact, units, "x", "b"});
     return r;
 }
 History mixed() { return {revision(1), revision(2, quote()), revision(3), revision(4, quote())}; }
@@ -70,14 +82,16 @@ void open_writer(SqliteWriter &w, const QString &path, StorageLimits limits = se
     require(w.open(path, limits) == StorageError::none, "Open ordinary plan writer");
 }
 
-void seed(const QString &path) {
+void seed(const QString &path, const ReceiptMoney &amount = money) {
     sql::ReceiptFixture raw(path);
+    auto input = receipt;
+    input.facts.money = amount;
     require(
         raw.open() &&
             raw.exec("INSERT INTO subathon_retained_configurations VALUES(X'67',X'78')") &&
             raw.exec("INSERT INTO subathon_retained_contexts VALUES(X'6D',X'78',NULL)") &&
-            raw.original(sql::id_blob(7), receipt) &&
-            raw.observation(sql::id_blob(7), 1, sql::attempt(receipt, ReceiptDisposition::created)),
+            raw.original(sql::id_blob(7), input) &&
+            raw.observation(sql::id_blob(7), 1, sql::attempt(input, ReceiptDisposition::created)),
         "Seed matching receipt and arrival references");
 }
 
@@ -115,9 +129,10 @@ void read_plan(SqliteWriter &w, const History &expected, const std::string &ref 
 }
 
 // Prepare a known row without invoking the exact store writer. The old row
-// supplies the same source, structural fields, children and audit.
-void install(SqliteWriter &w, sql::ReceiptFixture &raw, const History &history) {
-    for (auto r : history) {
+// supplies the same source, structural fields, children and audit. Without `write` the
+// rows already exist; an empty history only seeds S.
+void install(SqliteWriter &w, sql::ReceiptFixture &raw, const History &history, bool write = true) {
+    for (auto r : write ? history : History{}) {
         r.captured.valuation = {State::resolved, old, {}};
         write_plan(w, r);
     }
@@ -197,6 +212,157 @@ void check_damage(SqliteWriter &w, sql::ReceiptFixture &raw, const QString &dama
         });
 }
 
+// #1564: the owning readers above the plan store.
+using Subject = ApplicationSubjectKind;
+using BundleReason = SqliteBundleStorageReason;
+using HoldReason = SqliteHoldStorageReason;
+
+// The one committed original of receipt 7 on P1: A at Main 10000 to B, one time addition.
+PreparedApplicationBundle original(Exact exact = 1, std::int64_t units = 1) {
+    PreparedApplicationBundle b;
+    b.intent.operation = {"test", "original"};
+    b.intent.subject_kind = Subject::receipt;
+    b.intent.receipt_id = {7};
+    b.intent.plan = {"P", 1};
+    b.intent.expected_state_token = "A";
+    b.intent.choices = {"i", "x"};
+    b.advanced_before = {"A", {"E", "active"},
+                         "W", {TimerLifecycle::Active, CountdownPhase::Main, 10000, 0, false},
+                         0,   {}};
+    b.after = b.advanced_before;
+    b.after.token = "B";
+    b.after.timer.main_remaining_ms += units;
+    b.effects.push_back({1,
+                         ApplicationArithmeticRole::time_addition,
+                         RequestedUnit::milliseconds,
+                         exact,
+                         units,
+                         exact - units,
+                         {},
+                         {},
+                         {},
+                         "t",
+                         {{ApplicationComponentKind::main_delta, units, {}},
+                          {ApplicationComponentKind::debt_delta, 0, {}},
+                          {ApplicationComponentKind::cap_limited_time, 0, {}}}});
+    b.result = {"r", "y"};
+    b.audit.envelope = {"a", "z"};
+    return b;
+}
+void check_effect(const ApplicationEffect &e, Exact exact, std::int64_t units, Exact residual) {
+    const auto component = [&](std::size_t n, ApplicationComponentKind kind, std::int64_t value) {
+        const auto &c = e.components[n];
+        return c.kind == kind && c.units == value && !c.target_ref;
+    };
+    require(
+        e.request_ordinal == 1 && e.arithmetic_role == ApplicationArithmeticRole::time_addition &&
+            e.unit == RequestedUnit::milliseconds && e.exact_requested_units == exact &&
+            e.requested_units == units && e.rounding_residual == residual && !e.maximum_main_ms &&
+            !e.deficit_policy && !e.deficit_disposition && e.application_explanation == "t" &&
+            e.components.size() == 3 && component(0, ApplicationComponentKind::main_delta, units) &&
+            component(1, ApplicationComponentKind::debt_delta, 0) &&
+            component(2, ApplicationComponentKind::cap_limited_time, 0),
+        "The one retained time addition");
+}
+void check_original(const RecordedApplicationBundle &v) {
+    const auto &i = v.intent;
+    const auto envelope = [](const ApplicationEnvelope &e, const char *format, const char *text) {
+        return e.format_ref == format && e.document == text;
+    };
+    require(i.operation.operation_scope == "test" && i.operation.operation_ref == "original" &&
+                i.kind == ApplicationOperationKind::original &&
+                i.subject_kind == Subject::receipt && i.receipt_id.value == 7 &&
+                !i.contribution_id && i.plan.plan_ref == "P" && i.plan.revision == 1 &&
+                i.expected_state_token == "A" && !i.expected_contribution_state &&
+                envelope(i.choices, "i", "x") && !i.reversal_ref,
+            "Every field of the original intent");
+    check_state(v.persisted_head);
+    check_state(v.advanced_before);
+    check_state(v.after, "B", 10001);
+    require(v.advance_explanation.empty() && !v.contribution && v.effects.size() == 1 &&
+                v.jobs.empty() && v.transitions.empty() && v.reversals.empty() &&
+                envelope(v.result, "r", "y") && !v.audit.actor_ref && !v.audit.decision_ref &&
+                !v.audit.reason && envelope(v.audit.envelope, "a", "z"),
+            "Every remaining field of the original record");
+    check_effect(v.effects.front(), 1, 1, 0);
+}
+void stage(SqliteWriter &w, const PreparedApplicationBundle &b) {
+    exact_work(w, [&](auto s) {
+        require(SqliteApplicationBundleStore(s).stage(b).disposition ==
+                    SqliteBundleStageDisposition::staged,
+                "Stage the original");
+    });
+}
+// Reopens the copy, applies `change` to one row and runs `body(writer)`, which must leave every
+// table as it was. The change comes after the open because an opening writer already refuses a
+// broken CHECK or foreign key.
+void unchanged(const DisposableFile &db, auto body, const QString &change = {},
+               const QList<QVariant> &values = {}) {
+    sql::ReceiptFixture raw(db.path());
+    require(raw.open(), "Open disposable observer");
+    SqliteWriter w;
+    open_writer(w, db.path());
+    require(change.isEmpty() ||
+                (raw.exec("PRAGMA ignore_check_constraints=ON") && raw.exec(change, values) &&
+                 raw.scalar("SELECT changes()").toInt() == 1),
+            "Change one stored row");
+    const auto before = raw.snapshot();
+    body(w);
+    require(raw.snapshot() == before, "The database is unchanged");
+}
+
+struct ServicePorts final : qt_test_support::ApplicationPortFake {
+    using View = const ApplicationReferenceReadView &;
+    using Command = const OriginalApplicationCommand &;
+    using Inputs = const ApplicationBundleInputs &;
+    using Policy = const BoundApplicationPolicy &;
+    bool later = false; // Any port call after the access grant.
+    ApplicationUnavailable unexpected() {
+        later = true;
+        return {"unexpected"};
+    }
+    AccessDecision check(View, Command) override { return ApplicationAccessAllowed{"grant"}; }
+    bool disclose_application(View, Command, const RecordedApplicationBundle &) override {
+        return !(later = true);
+    }
+    bool disclose_holds(View, Command, const ApplicationHoldActiveSet &) override {
+        return !(later = true);
+    }
+    PolicyResolution resolve(View, Command, Inputs, const AccessDecision &) override {
+        return unexpected();
+    }
+    ClockResolution observe(View, Command, Inputs, Policy) override { return unexpected(); }
+    ActionResolution prepare(View, Command, Inputs, Policy,
+                             const ApplicationCalculatedProposal &) override {
+        return unexpected();
+    }
+    ReferenceResolution issue(ApplicationReferencePurpose,
+                              const ApplicationReferenceBinding &) override {
+        return unexpected();
+    }
+};
+// The work and the service completion of `command` on the real writer.
+struct Submitted {
+    std::optional<SqliteWorkResult> work;
+    ApplicationServiceCompletion service;
+};
+Submitted submit(SqliteWriter &w, const OriginalApplicationCommand &command) {
+    ServicePorts fake;
+    auto ports = fake.ports();
+    const auto result = std::make_shared<Submitted>();
+    const OriginalApplicationService service(w, ports);
+    auto pair = service.make_work(command, [result](auto c) { result->service = std::move(c); });
+    require(w.enqueue_work(std::move(pair.body),
+                           [result, done = std::move(pair.completion)](auto raw) {
+                               done(raw);
+                               result->work = std::move(raw);
+                           }) == StorageError::none &&
+                QTest::qWaitFor([result] { return result->work.has_value(); }, 10000),
+            "The real writer completes the service work");
+    require(!fake.later, "No port call follows the failed read");
+    return *result;
+}
+
 void restart_check(const QString &path) {
     SqliteWriter w;
     open_writer(w, path);
@@ -212,6 +378,8 @@ void restart_check(const QString &path) {
 class ExactPlanStore final : public QObject {
     Q_OBJECT
     DisposableFile master;
+    DisposableFile w1;    // #1564: v23 with the W1 state.
+    DisposableFile ports; // #1564: v23 with W1, capture A, P1-P3 and hold-1 to hold-3.
 
     void scenario(auto test, StorageLimits limits = setup_profile) {
         head::row([&] {
@@ -236,6 +404,42 @@ class ExactPlanStore final : public QObject {
         scenario([&](auto &w, auto &, auto &) { test(w); }, limits);
     }
 
+    // Capture A with exact P2, and with exact P3 too when `both`.
+    void exact_ports(DisposableFile &db, bool both = false) {
+        ports.copy_to(db);
+        install_exact(db, 2, true);
+        if (both)
+            install_exact(db, 3, false);
+    }
+    // W1 and receipt 7 with `plan` as P1. Without `plan` the exact P1 of quote().
+    void receipt_store(DisposableFile &db, const Revision &plan = revision(1, quote()),
+                       const ReceiptMoney &amount = money) {
+        w1.copy_to(db);
+        seed(db.path(), amount);
+        SqliteWriter w;
+        open_writer(w, db.path());
+        write_plan(w, plan);
+        shutdown_writer(w);
+    }
+    // The original is staged on legacy P1; then P1 gets the exact cells of E1.
+    void converted(DisposableFile &db) {
+        const History exact{revision(1, quote())};
+        receipt_store(db, revision(1));
+        SqliteWriter w;
+        open_writer(w, db.path());
+        stage(w, original());
+        exact_work(w, [](auto s) {
+            const auto v = SqliteApplicationBundleStore(s).lookup({"test", "original"});
+            require(v.has_value(), "Legacy control");
+            check_original(*v);
+        });
+        sql::ReceiptFixture raw(db.path());
+        require(raw.open(), "Open the converted copy");
+        install(w, raw, exact, false);
+        read_plan(w, exact);
+        shutdown_writer(w);
+    }
+
   private slots:
     void initTestCase() {
         head::row([&] {
@@ -248,6 +452,20 @@ class ExactPlanStore final : public QObject {
             shutdown_writer(w);
             seed(f.file.path());
             f.file.copy_to(master);
+        });
+        head::row([&] {
+            for (bool owning : {false, true}) {
+                Fixture f(RATES_009_DONOR);
+                if (owning)
+                    seed_owning_ports(f);
+                else
+                    require(std::get<SqliteBundleInitialDisposition>(attempt_w1(f.writer)) ==
+                                SqliteBundleInitialDisposition::inserted,
+                            "Ordinary W1 on v22");
+                commit_v23(f);
+                shutdown_writer(f.writer);
+                f.file.copy_to(owning ? ports : w1);
+            }
         });
     }
     void P1_inverse() {
@@ -739,6 +957,378 @@ class ExactPlanStore final : public QObject {
                     (void)Store(s).append("P", 1, revision(2));
             });
             require(raw.snapshot() == before, "A refusal writes nothing");
+        });
+    }
+
+    void F_formatZeroCells_data() {
+        QTest::addColumn<QString>("cell");
+        QTest::addColumn<QByteArray>("value");
+        QTest::newRow("F1") << "exact_format_ref" << head::literal(vectors::evk1_format);
+        QTest::newRow("F2") << "exact_document" << head::literal(vectors::evk1_e1);
+        QTest::newRow("F3") << "exact_snapshot_ref" << QByteArray("S");
+    }
+    void F_formatZeroCells() {
+        QFETCH(QString, cell);
+        QFETCH(QByteArray, value);
+        head::row([&] {
+            DisposableFile db;
+            ports.copy_to(db);
+            unchanged(db, [](auto &w) { exact_work(w, [](auto s) { bundle_port(s, 3, false); }); });
+            if (value == "S") {
+                SqliteWriter none;
+                sql::ReceiptFixture raw(db.path());
+                require(raw.open(), "Open the stopped copy");
+                install(none, raw, {});
+            }
+            unchanged(db,
+                      [](auto &w) {
+                          refused_work<SqliteBundleStorageFailure>(
+                              w, BundleReason::invalid_stored_data,
+                              [](auto s) { bundle_port(s, 3, false); });
+                      },
+                      "UPDATE subathon_plan_revisions SET " + cell +
+                          "=? WHERE plan_ref=X'50' AND revision=? AND valuation_format=0",
+                      {value, sql::id_blob(3)});
+        });
+    }
+    void B_fullByteCount() {
+        head::row([&] {
+            DisposableFile db;
+            receipt_store(db);
+            const auto read = [](auto s, qsizetype bytes) {
+                SqliteBundleLimits limits;
+                limits.owned_bytes = bytes;
+                return SqliteApplicationBundleStore(s, limits).read_inputs({"P", 1},
+                                                                           Subject::receipt);
+            };
+            // SC §4 by hand: subject and head 9, key 9, state 36, revision 81, exact fields with
+            // the basis tag 14, snapshot S 38.
+            constexpr qsizetype need = 9 + 9 + 36 + 81 + 14 + 38;
+            static_assert(need == 187);
+            unchanged(db, [&](auto &w) {
+                exact_work(w, [&](auto s) {
+                    const auto v = read(s, need);
+                    require(v.disposition == SqliteBundleInputDisposition::ready && v.inputs &&
+                                v.inputs->subject_kind == Subject::receipt &&
+                                v.inputs->plan.plan_ref == "P" && v.inputs->plan.revision == 1 &&
+                                v.inputs->actual_plan_head == 1 &&
+                                v.inputs->selected_plan == revision(1, quote()) &&
+                                !v.inputs->current_contribution,
+                            "187 bytes own the complete exact inputs");
+                    check_state(v.inputs->current_state);
+                });
+                refused_work<SqliteBundleStorageFailure>(w, BundleReason::result_limit,
+                                                         [&](auto s) { (void)read(s, need - 1); });
+            });
+        });
+    }
+    void C_originalClaim_data() {
+        QTest::addColumn<bool>("subject");
+        QTest::newRow("C1") << true;
+        QTest::newRow("C2") << false;
+    }
+    void C_originalClaim() {
+        QFETCH(bool, subject);
+        head::row([&] {
+            DisposableFile db;
+            converted(db);
+            unchanged(db, [&](auto &w) {
+                exact_work(w, [&](auto s) {
+                    const SqliteApplicationBundleStore store(s);
+                    // C2 is an unclaimed contribution of the claimed receipt.
+                    const auto claim = store.lookup_original_claim(
+                        subject ? ApplicationOriginalClaimSelector{Subject::receipt, {7}, {}}
+                                : ApplicationOriginalClaimSelector{
+                                      Subject::contribution, {7}, ContributionId{9}});
+                    require(claim && claim->kind == (subject ? SqliteOriginalClaimKind::subject
+                                                             : SqliteOriginalClaimKind::source),
+                            "Claim kind");
+                    check_original(claim->existing);
+                    const auto changes = s.execute({"SELECT total_changes()", {}});
+                    const auto again = store.stage(original());
+                    require(again.disposition == SqliteBundleStageDisposition::already_present &&
+                                again.existing &&
+                                s.execute({"SELECT total_changes()", {}}) == changes,
+                            "The identical stage is already present and writes nothing");
+                    check_original(*again.existing);
+                });
+            });
+        });
+    }
+    void H_activeAndHistory() {
+        head::row([&] {
+            DisposableFile db;
+            exact_ports(db);
+            unchanged(db, [](auto &w) {
+                exact_work(w, [](auto s) {
+                    const SqliteApplicationHoldStore store(s);
+                    const auto active = store.active({ContributionId{0}});
+                    const auto *subject = std::get_if<ContributionId>(&active.subject.id);
+                    require(subject && subject->value == 0 && active.holds.size() == 3,
+                            "Three active holds of contribution 0");
+                    for (std::uint64_t n : {1, 2, 3})
+                        check_hold(active.holds[n - 1], n);
+                    const auto history = store.history({"hold-2", 0, "v1"});
+                    require(history.disposition == SqliteHoldHistoryDisposition::ready &&
+                                history.page && history.page->hold_ref == "hold-2" &&
+                                history.page->checked_version_ref == "v1" &&
+                                history.page->entries.size() == 1 && !history.page->next_position &&
+                                !history.page->has_more,
+                            "One complete history page");
+                    const auto &entry = history.page->entries.front();
+                    const auto *event = std::get_if<ApplicationHoldDetection>(&entry.event);
+                    require(event, "The entry is the first detection");
+                    check_detection(event->cause, event->request, entry.version, 2);
+                });
+            });
+        });
+    }
+    // The healthy twins are R3B (DB), C1 (DC) and R3H (DH).
+    void D_damagedTwin_data() {
+        QTest::addColumn<QString>("change");
+        QTest::newRow("DB") << "UPDATE subathon_plan_revisions SET resolution_ref=X'51' "
+                               "WHERE plan_ref=X'50' AND revision=X'0000000000000003'";
+        QTest::newRow("DC") << "DELETE FROM subathon_valuation_snapshots WHERE snapshot_ref=X'53'";
+        QTest::newRow("DH") << "UPDATE subathon_valuation_snapshots SET document=CAST("
+                               "substr(document,1,8)||X'5300FE'||substr(document,12) AS BLOB)";
+    }
+    void D_damagedTwin() {
+        QFETCH(QString, change);
+        const QByteArray row = QTest::currentDataTag();
+        head::row([&] {
+            DisposableFile db;
+            if (row == "DC")
+                converted(db);
+            else
+                exact_ports(db, row == "DB");
+            unchanged(
+                db,
+                [&](auto &w) {
+                    if (row == "DH")
+                        return refused_work<SqliteHoldStorageFailure>(
+                            w, HoldReason::invalid_stored_data,
+                            [](auto s) { (void)SqliteApplicationHoldStore(s).find("hold-2"); });
+                    refused_work<SqliteBundleStorageFailure>(
+                        w, BundleReason::invalid_stored_data, [&](auto s) {
+                            const SqliteApplicationBundleStore store(s);
+                            if (row == "DC")
+                                (void)store.lookup_original_claim({Subject::receipt, {7}, {}});
+                            else
+                                (void)store.read_inputs({"P", 3}, Subject::contribution);
+                        });
+                },
+                change);
+        });
+    }
+    void U_unselectedMetadata() {
+        head::row([&] {
+            DisposableFile db;
+            exact_ports(db);
+            unchanged(db, [](auto &w) { exact_work(w, [](auto s) { bundle_port(s, 3, false); }); });
+            unchanged(
+                db,
+                [](auto &w) {
+                    refused_work<SqliteBundleStorageFailure>(
+                        w, BundleReason::invalid_stored_data,
+                        [](auto s) { bundle_port(s, 3, false); });
+                },
+                "UPDATE subathon_plan_revisions SET resolution_ref=X'51' "
+                "WHERE plan_ref=X'50' AND revision=X'0000000000000002'");
+        });
+    }
+    // #1162 owns these two private readers, so they still refuse exact plans on a live ticket.
+    void P_privateRead_data() {
+        QTest::addColumn<bool>("hold");
+        QTest::newRow("PA") << false;
+        QTest::newRow("PH") << true;
+    }
+    void P_privateRead() {
+        QFETCH(bool, hold);
+        head::row([&] {
+            namespace selected = selected_record_read;
+            DisposableFile db;
+            if (hold)
+                exact_ports(db);
+            else
+                converted(db);
+            unchanged(db, [&](auto &w) {
+                committed_work(w, [&](auto s) {
+                    std::optional<selected::Failure> failure;
+                    const auto keep = [&](const auto &result) {
+                        if (const auto *f = std::get_if<selected::Failure>(&result))
+                            failure = *f;
+                    };
+                    if (hold)
+                        keep(selected::read_hold(s, "hold-2", {}));
+                    else
+                        keep(selected::read_application(s, {"test", "original"}, {}));
+                    require(failure == selected::Failure::invalid_data, "Local typed failure");
+                    require(s.execute({"SELECT 1", {}})[0][0].toInt() == 1, "Usable ticket");
+                });
+            });
+        });
+    }
+    void S_serviceReasons_data() {
+        const QString format = "UPDATE subathon_plan_revisions SET exact_format_ref=X'78' "
+                               "WHERE valuation_format=1";
+        const QString snapshot = "UPDATE subathon_valuation_snapshots SET format_ref=X'78'";
+        QTest::addColumn<QString>("change");
+        QTest::addColumn<QString>("operation");
+        QTest::newRow("S1") << format << "original";
+        QTest::newRow("S2") << snapshot << "fresh";
+        QTest::newRow("S3") << snapshot << "fresh";
+        QTest::newRow("S4") << format << "fresh";
+        QTest::newRow("S5") << format << "fresh";
+    }
+    void S_serviceReasons() {
+        QFETCH(QString, change);
+        QFETCH(QString, operation);
+        const QByteArray row = QTest::currentDataTag();
+        head::row([&] {
+            DisposableFile db;
+            OriginalApplicationCommand command;
+            command.operation = {"test", operation.toStdString()};
+            command.subject_kind = Subject::receipt;
+            command.receipt_id = {7};
+            command.plan = {"P", 1};
+            command.principal = {ApplicationPrincipalKind::account, "I", "u"};
+            if (row == "S3") {
+                exact_ports(db);
+                command.subject_kind = Subject::contribution;
+                command.contribution_id = ContributionId{0};
+                command.plan.revision = 3;
+            } else if (row == "S4" || row == "S5") {
+                receipt_store(db);
+            } else {
+                converted(db);
+            }
+            unchanged(
+                db,
+                [&](auto &w) {
+                    using namespace subathon::server::testing;
+                    if (row == "S5")
+                        require(SqliteWriterWorkAccess::inject_next_control_ack_loss(
+                                    w, WorkControlFault::lose_next_rollback_ack) ==
+                                    StorageError::none,
+                                "Arm actual rollback acknowledgement loss");
+                    const auto result = submit(w, command);
+                    const auto &raw = *result.work;
+                    const auto &service = result.service;
+                    require(raw.transaction == service.transaction &&
+                                raw.error == service.work_error && !raw.value && !service.response,
+                            "The writer outcome survives without a value or response");
+                    if (row == "S5") {
+                        require(raw.transaction == TransactionOutcome::outcome_unknown &&
+                                    raw.error == WorkError::uncertain_outcome && !service.failure,
+                                "An unknown outcome remembers no storage failure");
+                        return;
+                    }
+                    // The numeric slots: bundle 12 and hold 8 are unsupported_valuation_format.
+                    const auto expected = row == "S3"
+                                              ? ApplicationServiceFailureReason{HoldReason(8)}
+                                              : ApplicationServiceFailureReason{BundleReason(12)};
+                    const auto number = [](const ApplicationServiceFailureReason &r) {
+                        return std::visit([](auto v) { return int(v); }, r);
+                    };
+                    require(service.failure.has_value(), "The service keeps the storage failure");
+                    require(raw.transaction == TransactionOutcome::rolled_back &&
+                                raw.error == WorkError::work_exception &&
+                                int(service.failure->source) == (row == "S3" ? 1 : 0) &&
+                                service.failure->reason == expected,
+                            QString("Expected reason %1, got source %2 reason %3, work %4")
+                                .arg(number(expected))
+                                .arg(int(service.failure->source))
+                                .arg(number(service.failure->reason))
+                                .arg(int(raw.error)));
+                },
+                change);
+        });
+    }
+    void E_refundExample_data() {
+        QTest::addColumn<int>("amount");
+        QTest::addColumn<int>("halves");
+        QTest::addColumn<int>("units");
+        QTest::addColumn<int>("later");
+        QTest::newRow("E3") << 3 << 5 << 2 << 5;
+        QTest::newRow("E9") << 9 << 15 << 8 << 14;
+    }
+    void E_refundExample() {
+        QFETCH(int, amount);
+        QFETCH(int, halves);
+        QFETCH(int, units);
+        QFETCH(int, later);
+        head::row([&] {
+            const ReceiptMoney paid{std::to_string(amount), "USD"};
+            const Exact exact = Exact(halves) / 2;
+            const Exact residual = Exact(amount == 3 ? 1 : -1) / 2;
+            const auto first = revision(1, quote("S", "1.20", paid), paid, exact, units);
+            const auto main = 10000 + units;
+            {
+                DisposableFile control;
+                receipt_store(control, revision(1, {}, paid, exact, units), paid);
+                SqliteWriter w;
+                open_writer(w, control.path());
+                committed_work(w, [&](auto s) {
+                    require(
+                        SqliteApplicationBundleStore(s).stage(original(exact, units)).disposition ==
+                            SqliteBundleStageDisposition::staged,
+                        "Legacy control");
+                });
+            }
+            DisposableFile db;
+            receipt_store(db, first, paid);
+            {
+                SqliteWriter w;
+                open_writer(w, db.path());
+                stage(w, original(exact, units));
+                // The changed synthetic inputs: 24/5 and 72/5 would round to 5 and 14.
+                write_plan(w, revision(2, quote("T", "1.25", paid, true), paid,
+                                       Exact(amount) * 8 / 5, later));
+                exact_work(w, [&](auto s) {
+                    const auto v =
+                        SqliteApplicationBundleStore(s).read_inputs({"P", 2}, Subject::receipt);
+                    require(v.inputs && v.inputs->actual_plan_head == 2, "P2 is the plan head");
+                    check_state(v.inputs->current_state, "B", main);
+                });
+                shutdown_writer(w);
+            }
+            unchanged(db, [&](auto &w) {
+                exact_work(w, [&](auto s) {
+                    const auto read = SqliteApplicationBundleStore(s).read_reversal_basis(
+                        {{"test", "original"}, 1, ApplicationComponentKind::main_delta});
+                    require(read.disposition == SqliteBundleBasisDisposition::ready && read.basis,
+                            "Ready basis of the original credit");
+                    const auto &b = *read.basis;
+                    require(b.original.operation.operation_scope == "test" &&
+                                b.original.operation.operation_ref == "original" &&
+                                b.original.request_ordinal == 1 &&
+                                b.original.component_kind == ApplicationComponentKind::main_delta &&
+                                b.subject_kind == Subject::receipt && b.plan.plan_ref == "P" &&
+                                b.plan.revision == 1 && b.selected_plan == first &&
+                                b.actual_credit_units == units && !b.target &&
+                                b.application_before_token == "A" &&
+                                b.application_configuration_ref == "W" &&
+                                !b.contribution_original_receipt_id && b.progress.position == 0 &&
+                                b.progress.cumulative == 0 && b.progress.cumulative_fraction == 0 &&
+                                !b.progress.full_refund && !b.progress.last,
+                            "Original P1 and its actual credit without earlier reversals");
+                    check_effect(b.effect, exact, units, residual);
+                    // ERV1 E1 with this amount in place of 1.20 (bytes 9 to 16).
+                    const std::string e1(vectors::erv1_e1_head);
+                    require(
+                        encode_exact_retained_valuation(*b.selected_plan.captured.valuation.exact)
+                                .document == e1.substr(0, 9) + std::string("\0\0\0\1", 4) +
+                                                 paid.original_decimal + e1.substr(17) +
+                                                 std::string(vectors::rsv1_s),
+                        "Unchanged literal ERV1");
+                    const auto refund = calculate_refund_entitlement(
+                        {amount, 0, amount}, RequestedUnit::milliseconds, b.actual_credit_units, 0);
+                    require(refund.cumulative_fraction == 1 && refund.exact_entitlement == units &&
+                                refund.cumulative_units == units && refund.rounding_residual == 0 &&
+                                refund.requested_increment == -units && refund.full_refund,
+                            "A full refund returns the actual credit");
+                });
+            });
         });
     }
 };

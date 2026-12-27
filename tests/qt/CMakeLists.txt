@@ -1023,6 +1023,7 @@ if(SUBATHON_BUILD_RATES_009_STAGE2)
             storage_021/fake_ops02_update_hold.cpp storage_021/v23_inspection_fixture.cpp
         LIBRARIES subathon_sqlite_successor_advance subathon_sqlite_v23_rebuild
             subathon_contribution_review subathon_sqlite_rate_overrides subathon_exact_valuation Qt6::Sql
+            subathon_original_application_service subathon_refund_entitlement
         LABELS "rates-009-plan-store;acceptance;qt;server" TIMEOUT 180)
     target_include_directories(server_rates_009_plan_store PRIVATE "${PROJECT_SOURCE_DIR}/server/src" storage_021)
     target_compile_definitions(server_rates_009_plan_store PRIVATE
