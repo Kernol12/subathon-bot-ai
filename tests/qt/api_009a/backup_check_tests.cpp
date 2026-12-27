@@ -3,7 +3,7 @@
 // 45 and 46, which call the reader directly, 48, which calls the check of the key file, and 69 and
 // 77, which run the command in this process. 49 and 64 to 66 do that too. The archives of 02 to 47
 // are built here from the contracts in backup_make.hpp and backup_envelope.hpp and sealed with
-// #1593 for synthetic pairs. 01, 32, 38 and 49 to 77 use real backups of make-backup, and the
+// #1593 for synthetic pairs. 01, 32, 38 and 49 to 81 use real backups of make-backup, and the
 // damaged ones are sealed again after one change inside. No row prints a path, a key or stored
 // bytes.
 #include "../support/credential_key_fixture.hpp"
@@ -355,6 +355,9 @@ QString section_count(const QString &section, const QString &more = "1") {
 const QString in_state = " WHERE token=(SELECT token FROM subathon_app_head)";
 const QString in_rules =
     " WHERE reference=(SELECT configuration_ref FROM subathon_app_states" + in_state + ')';
+// The clock row of the last head move.
+const QString in_root =
+    " WHERE revision=(SELECT revision FROM subathon_clock_checkpoint) AND ordinal=0";
 QString hex(const QByteArray &bytes) { return "X'" + QString::fromLatin1(bytes.toHex()) + '\''; }
 
 // Sets both limits of the new process and proves it.
@@ -995,6 +998,58 @@ class BackupCheckTests final : public QObject {
             require(seen == (QList{Step::wrote, Step::open}), "The database is never checked");
             require(content(QFile::decodeName(foreign)) == "someone else's file",
                     "The command removes only its own files");
+        });
+    }
+
+    // After the review: the server itself refuses each of these stores later.
+    void r78_score_differs_from_the_state_document() {
+        row([] {
+            auto a = real(false, [](Rig &r) {
+                api009a_seed::started(r.db, resolved(decode_server_file(r.bytes)), 1000);
+            });
+            require(rows(a.image, "SELECT balance_kind,units FROM subathon_app_balances" +
+                                      in_state) == SqlRows{{2, 0}},
+                    "One score before the change");
+            change(a, {"UPDATE subathon_app_balances SET units=1" + in_state},
+                   "(SELECT units=1 FROM subathon_app_balances" + in_state + ')');
+            refused_inside(a);
+        });
+    }
+    void r79_root_of_another_installation() {
+        row([] {
+            auto b = started();
+            change(b, {"UPDATE subathon_clock_evidence SET installation_ref=X'4A'" + in_root},
+                   "(SELECT installation_ref=X'4A' FROM subathon_clock_evidence" + in_root + ')');
+            refused_inside(b);
+        });
+    }
+    void r80_root_document_names_another_operation() {
+        row([] {
+            auto b = started();
+            const auto root = rows(b.image, "SELECT operation_scope,operation_ref,document FROM "
+                                            "subathon_clock_evidence" +
+                                                in_root)[0];
+            const auto operation = root[1].toByteArray();
+            auto document = root[2].toByteArray();
+            // Tag, length and tag, then both references with their lengths.
+            const auto at = 1 + 4 + 1 + 4 + root[0].toByteArray().size() + 4;
+            require(!operation.isEmpty() && document.mid(at, operation.size()) == operation,
+                    "The document names the operation of its row");
+            document[at] = char(document[at] ^ 1);
+            change(b, {"UPDATE subathon_clock_evidence SET document=" + hex(document) + in_root},
+                   "(SELECT document=" + hex(document) + " FROM subathon_clock_evidence" + in_root +
+                       ')');
+            refused_inside(b);
+        });
+    }
+    // --installation takes no value that looks like an option.
+    void r81_installation_that_nobody_can_select() {
+        row([] {
+            auto a = fresh();
+            change(a, {"UPDATE subathon_account_installation SET installation_ref=" + hex("--I")},
+                   "(SELECT installation_ref=" + hex("--I") +
+                       " FROM subathon_account_installation)");
+            refused_inside(a);
         });
     }
 };
