@@ -432,29 +432,36 @@ class Decoder {
         return ok ? std::optional{out} : std::nullopt;
     }
 
-    struct Providers {
+    struct StreamElements {
         SettlementPolicy settlement;
-        std::optional<std::string> channel_id;   // revision 2, optional
+        std::optional<std::string> channel_id; // revision 2, optional
+    };
+    std::optional<StreamElements> streamelements(const Value *v, const std::string &path,
+                                                 bool revision2) {
+        const Object o(v, path, f_, {"settlement_policy"}, {}, revision2 ? channel_key : no_keys);
+        const auto settlement = spelling(o.get("settlement_policy"), o.path("settlement_policy"),
+                                         f_, settlement_policies);
+        auto channel =
+            revision2 ? reference(o.get("channel_id"), o.path("channel_id"), f_) : std::nullopt;
+        return settlement ? std::optional{StreamElements{*settlement, std::move(channel)}}
+                          : std::nullopt;
+    }
+    struct Providers {
+        StreamElements streamelements;
         std::optional<std::string> callback_url; // revision 2, optional
     };
     // Revision 1 names only the settlement policy; revision 2 and later add the optional channel_id
     // and providers.twitch, in that key-table order.
     std::optional<Providers> providers(const Value *v, const std::string &path, bool revision2) {
         const Object o(v, path, f_, {"streamelements"}, {}, revision2 ? twitch_key : no_keys);
-        const Object se(o.get("streamelements"), o.path("streamelements"), f_,
-                        {"settlement_policy"}, {}, revision2 ? channel_key : no_keys);
-        const auto settlement = spelling(se.get("settlement_policy"), se.path("settlement_policy"),
-                                         f_, settlement_policies);
+        auto se = streamelements(o.get("streamelements"), o.path("streamelements"), revision2);
         if (!revision2)
-            return settlement ? std::optional{Providers{*settlement, {}, {}}} : std::nullopt;
-        auto channel = reference(se.get("channel_id"), se.path("channel_id"), f_);
+            return se ? std::optional{Providers{std::move(*se), {}}} : std::nullopt;
         const Object twitch(o.get("twitch"), o.path("twitch"), f_, {}, {}, callback_key);
         auto callback = callback_url(twitch.get("installation_callback_url"),
                                      twitch.path("installation_callback_url"), f_);
         // An invalid optional value is a finding, so the file is refused before it is used.
-        return settlement
-                   ? std::optional{Providers{*settlement, std::move(channel), std::move(callback)}}
-                   : std::nullopt;
+        return se ? std::optional{Providers{std::move(*se), std::move(callback)}} : std::nullopt;
     }
 
     // Revision 3 adds the optional name of a target.
@@ -973,6 +980,16 @@ std::optional<ServerFileMilestones> saved_milestones(QByteArrayView document) {
     return milestones;
 }
 
+// Saved StreamElements settings always name their channel.
+bool sound_streamelements(QByteArrayView document) {
+    const auto value = saved_object(document);
+    if (!value)
+        return false;
+    Findings findings;
+    const auto saved = Decoder(findings).streamelements(&*value, "providers.streamelements", true);
+    return saved && saved->channel_id && !findings.first();
+}
+
 // Whether some server file could hold these saved rules. Every reference R has the same length,
 // so the limits are those of `reference`. Only the names of the timer and the track stay open.
 bool sound_rules(QByteArrayView document, const std::string &reference) {
@@ -1136,6 +1153,11 @@ std::string encode_rules(const ServerFileConfiguration &file) {
            list(rules.rules, [](const RuleDefinition &rule) { return encode(rule); }) + '}';
 }
 
+std::string encode_streamelements(const ServerFileConfiguration &file, std::string_view channel) {
+    return R"({"channel_id":)" + quote(std::string(channel)) + R"(,"settlement_policy":)" +
+           spelled(file.streamelements_settlement, settlement_policies) + '}';
+}
+
 std::string server_file_fault(const ServerFileUnresolved &unresolved) {
     static constexpr std::array<std::string_view, 8> kinds{
         "file_unavailable", "resource_limit", "invalid_syntax",    "unknown_key",
@@ -1217,17 +1239,19 @@ ServerFileResolution decode_server_file(QByteArrayView bytes) {
                                    QByteArray(bytes.data(), bytes.size()),
                                    *currency,
                                    *timer,
-                                   providers->settlement,
+                                   providers->streamelements.settlement,
                                    *milestones,
                                    configuration,
-                                   std::move(providers->channel_id),
+                                   std::move(providers->streamelements.channel_id),
                                    std::move(providers->callback_url)};
 }
 
 SavedSectionsResolution apply_saved_sections(const ServerFileConfiguration &file,
                                              QByteArrayView timer, QByteArrayView rules,
-                                             QByteArrayView milestones) {
-    const int sections = !timer.isEmpty() + !rules.isEmpty() + !milestones.isEmpty();
+                                             QByteArrayView milestones,
+                                             QByteArrayView streamelements) {
+    const int sections =
+        !timer.isEmpty() + !rules.isEmpty() + !milestones.isEmpty() + !streamelements.isEmpty();
     if (sections == 0)
         return file;
     // Damage of any section comes before a section that does not fit.
@@ -1239,6 +1263,8 @@ SavedSectionsResolution apply_saved_sections(const ServerFileConfiguration &file
     std::optional<ServerFileMilestones> goals;
     if (!milestones.isEmpty() && !(goals = saved_milestones(milestones)))
         return SavedSectionDamaged{};
+    if (!streamelements.isEmpty() && !sound_streamelements(streamelements))
+        return SavedSectionDamaged{};
     if (saved && saved->timer_ref != file.timer.timer_ref)
         return SavedSectionsUnfit{"saved timer",
                                   refused(Refusal::invalid_value, "timer.timer_ref")};
@@ -1248,14 +1274,23 @@ SavedSectionsResolution apply_saved_sections(const ServerFileConfiguration &file
 
     // A validated file holds each key exactly once. All are found in the original.
     const QByteArrayView bytes = file.file_document;
-    std::array<std::pair<json::Source, QByteArrayView>, 4> places{
+    const bool promoted = goals || !streamelements.isEmpty();
+    std::array<std::pair<json::Source, QByteArrayView>, 5> places{
         {{{"timer"}, timer},
          {{"rules"}, rules},
          {{"milestones"}, milestones},
-         {{"revision"}, goals ? QByteArrayView("3") : QByteArrayView()}}};
+         {{"revision"}, promoted ? QByteArrayView("3") : QByteArrayView()},
+         {{"providers"}, streamelements}}};
     for (auto &[source, document] : places)
         if (!document.isEmpty())
             (void)json::parse(bytes, maximum_depth, source);
+    if (!streamelements.isEmpty()) { // only its own value inside `providers`
+        auto &place = places.back().first;
+        json::Source inner{"streamelements"};
+        (void)json::parse(bytes.sliced(place.begin, place.end - place.begin), maximum_depth, inner);
+        place.end = place.begin + inner.end;
+        place.begin += inner.begin;
+    }
     std::ranges::sort(places, {}, [](const auto &place) { return place.first.begin; });
     QByteArray effective;
     qsizetype copied = 0;
@@ -1273,10 +1308,11 @@ SavedSectionsResolution apply_saved_sections(const ServerFileConfiguration &file
     // Each section is sound, and the timer and the track have the file's names. So only the size
     // or, with saved rules, their targets are left.
     const bool several = sections > 1 && effective.size() > maximum_file_bytes;
-    return SavedSectionsUnfit{several                ? "saved sections"
-                              : !rules.isEmpty()     ? "saved rules"
-                              : milestones.isEmpty() ? "saved timer"
-                                                     : "saved milestones",
+    return SavedSectionsUnfit{several                 ? "saved sections"
+                              : !rules.isEmpty()      ? "saved rules"
+                              : !milestones.isEmpty() ? "saved milestones"
+                              : !timer.isEmpty()      ? "saved timer"
+                                                      : "saved streamelements",
                               std::get<ServerFileUnresolved>(std::move(result))};
 }
 

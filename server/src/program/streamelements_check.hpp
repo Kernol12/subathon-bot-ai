@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-// #1817 (http-api-streamelements-setup-v1 §6): asks StreamElements for the channel of a token,
-// without saving anything. host.cpp has the route and the rule for a check after Start.
+// #1817 (http-api-streamelements-setup-v1 §6): asks StreamElements for the channel of a token, and
+// keeps the token of a confirmed save until the read that stores it. host.cpp has the route, the
+// rule for a check after Start and the storing unit.
 #include "streamelements_setup.hpp"
 #include <QObject>
 #include <cstdint>
@@ -33,8 +34,8 @@ inline constexpr std::int64_t forget_ms = 60000; // from the beginning of a chec
 // word of the protocol by accident.
 inline constexpr std::size_t echo_bytes = 8;
 
-// The 200 body of a state that names neither a check nor a channel.
-api_negotiation::Reply result(std::string_view state);
+// The 200 body of a state that names neither a check nor a channel, with the revision of `stored`.
+api_negotiation::Reply result(std::string_view state, std::optional<std::uint64_t> revision = {});
 
 // The one check of this server, for the session that began it. Qt only. Without ready ports, and
 // after stop(), it serves nothing.
@@ -44,13 +45,20 @@ class Checker final : public QObject {
     ~Checker() override;
 
     bool ready() const;
-    bool busy(); // a check is pending
-    // Replaces a finished check; the caller has made sure that none is pending. With `channel`,
-    // which is the one in use after Start, only a token for the same channel is accepted.
+    bool busy(); // a check asks StreamElements
+    // Replaces a finished check or a match that waits; the caller has made sure that none is busy.
+    // `current` and `revision` are those in force now. After Start only a token for the channel
+    // `current` is accepted.
     api_negotiation::Reply begin(twitch::SessionBinding, std::unique_ptr<CheckRequest>,
-                                 std::string channel);
+                                 bool started, std::optional<std::string> current,
+                                 std::uint64_t revision);
     // Reads or cancels.
     api_negotiation::Reply answer(const twitch::SessionBinding &, const CheckRequest &);
+    // Inside the writer unit of the read `asked`, so without the socket and the alarm: the request
+    // of a match that waits for its storing, once. Else null. The caller must conclude it.
+    std::unique_ptr<CheckRequest> take(const twitch::SessionBinding &, const CheckRequest &asked);
+    // After that unit: the result to show from now on. Without one the check is forgotten.
+    void conclude(const CheckRequest &asked, const std::optional<api_negotiation::Reply> &);
     void revoke(const AccountSessionDigest &); // forgets the check of this session
     void forget() noexcept;                    // ends the check too, when it is pending
     void stop();
@@ -62,7 +70,7 @@ class Checker final : public QObject {
     void enter(Phase, std::int64_t now); // `now`: the one sample of this step
     void subscribe(std::int64_t now);
     void settle(std::string channel);
-    void end(std::string_view state, bool close = true); // wipes the token
+    void end(std::string_view state, bool close = true); // wipes the token, except for "pending"
     void expire();                                       // what is due now
     void arm();
     api_negotiation::Reply project() const;

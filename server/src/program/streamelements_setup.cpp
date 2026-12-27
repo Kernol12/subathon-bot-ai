@@ -10,6 +10,7 @@
 #include <sodium.h>
 #include <subathon/server/combined_permissions.hpp>
 #include <subathon/server/sqlite_account_sessions.hpp>
+#include <subathon/server/streamelements_astro_session.hpp>
 
 namespace subathon::server::program::streamelements_setup {
 namespace {
@@ -31,6 +32,26 @@ bool token(Body body, const MemberSlot &slot, Request &out) noexcept {
     return std::ranges::all_of(std::span(out.token).first(out.token_size),
                                [](unsigned char c) { return c >= 0x21 && c <= 0x7e; });
 }
+bool revision(Body body, const MemberSlot &slot, Request &out) noexcept {
+    std::array<unsigned char, 19> digits;
+    if (!text(body, slot, digits))
+        return false;
+    const auto *first = reinterpret_cast<const char *>(digits.data());
+    const auto *last = first + slot.decoded_size;
+    std::int64_t value{};
+    const auto [end, error] = std::from_chars(first, last, value);
+    out.expected_revision = static_cast<std::uint64_t>(value);
+    return error == std::errc{} && end == last && *first != '0' && value >= 1;
+}
+// The alphabet of §6.
+bool channel(Body body, const MemberSlot &slot, Request &out) noexcept {
+    if (!text(body, slot, out.channel))
+        return false;
+    out.channel_size = slot.decoded_size;
+    return std::ranges::all_of(out.confirmed(), [](const char &c) {
+        return streamelements_astro_session::showable_channel({&c, 1});
+    });
+}
 } // namespace
 
 Request::~Request() { sodium_memzero(token.data(), token.size()); }
@@ -42,16 +63,8 @@ Checked decode(Body body, Request &out) noexcept {
     RootShape root;
     if (auto cause = scan_body(body, rules, slots, root))
         return cause;
-    std::array<unsigned char, 19> digits;
-    if (!root.object || root.members != 2 || !text(body, slots[0], digits) ||
-        !token(body, slots[1], out))
-        return BodyCause::invalid_primitive;
-    const auto *first = reinterpret_cast<const char *>(digits.data());
-    const auto *last = first + slots[0].decoded_size;
-    std::int64_t revision{};
-    const auto [end, error] = std::from_chars(first, last, revision);
-    out.expected_revision = static_cast<std::uint64_t>(revision);
-    if (error != std::errc{} || end != last || *first == '0' || revision < 1)
+    if (!root.object || root.members != 2 || !token(body, slots[1], out) ||
+        !revision(body, slots[0], out))
         return BodyCause::invalid_primitive;
     return {};
 }
@@ -61,15 +74,26 @@ Checked check(Body body) noexcept {
 }
 
 Checked decode(Body body, CheckRequest &out) noexcept {
-    // In the order of Kind.
-    constexpr MemberRule rules[]{
-        {"token", 4096, 2048}, {"check_id", 4096, 4096}, {"cancel", 4096, 4096}};
-    MemberSlot slots[3];
+    // The first three in the order of Kind.
+    constexpr MemberRule rules[]{{"token", 4096, 2048},
+                                 {"check_id", 4096, 4096},
+                                 {"cancel", 4096, 4096},
+                                 {"channel_id", 4096, 4096},
+                                 {"expected_revision", 4096, 4096}};
+    MemberSlot slots[5];
     RootShape root;
     if (auto cause = scan_body(body, rules, slots, root))
         return cause;
-    const auto *slot = std::ranges::find(slots, true, &MemberSlot::present);
-    if (!root.object || root.members != 1 || slot == std::end(slots))
+    if (root.object && root.members == 3) {
+        out.kind = CheckRequest::Kind::save;
+        return token(body, slots[0], out.entry) && channel(body, slots[3], out.entry) &&
+                       revision(body, slots[4], out.entry)
+                   ? Checked{}
+                   : BodyCause::invalid_primitive;
+    }
+    const auto *single = slots + 3;
+    const auto *slot = std::ranges::find(slots, single, true, &MemberSlot::present);
+    if (!root.object || root.members != 1 || slot == single)
         return BodyCause::invalid_primitive;
     out.kind = CheckRequest::Kind(slot - slots);
     const bool valid = out.kind == CheckRequest::Kind::begin
@@ -115,8 +139,9 @@ Outcome enter(bool pinned, const SqliteWorkSession &session, const SessionLookup
         }
         const auto now = clock.sample_current();
         const auto *time = std::get_if<SessionClockSample>(&now);
+        std::unique_ptr<const ServerFileConfiguration> next; // a token alone changes no setting
         if (time && ports.stage)
-            out.entry = ports.stage(session, request, actor.account_ref, time->now_utc_ms);
+            out.entry = ports.stage(session, request, actor.account_ref, time->now_utc_ms, next);
         return owner;
     });
     return out;

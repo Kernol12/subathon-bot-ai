@@ -191,17 +191,29 @@ class TimerDispatcher final : public ah::CommandDispatcher {
 
   private:
     struct Operation;
+    struct CheckUnit;
     // The settings in force now. Every use asks again (#1716).
     const ServerFileConfiguration &file() const { return *program->configuration(); }
     void read(ah::CommandHandle, protected_route::Command, std::uint32_t bits = 0,
               std::shared_ptr<twitch_setup::Request> twitch_request = {},
-              bool begins_check = false);
+              std::shared_ptr<CheckUnit> check = {});
     api_negotiation::Reply twitch_reply(twitch::SessionBinding,
                                         std::shared_ptr<twitch_setup::Request>) const;
     api_negotiation::Reply check_reply(twitch::SessionBinding, const ah::CommandHandle &,
                                        bool started, bool &launched) const;
+    void conclude(const SqliteWorkResult &, CheckUnit &);
     void enter_token(ah::CommandHandle, protected_route::Command,
                      std::shared_ptr<streamelements_setup::Request>);
+};
+
+// The unit of one request about a check (http-api-streamelements-setup-v1 §6). Only the read of a
+// match that waits takes its request, and only then `entry` can exist.
+struct TimerDispatcher::CheckUnit {
+    streamelements_setup::CheckRequest asked{}; // its kind and ID, never a token
+    std::unique_ptr<streamelements_setup::CheckRequest> held{};
+    std::optional<streamelements_setup::Entry> entry{};
+    std::unique_ptr<const ServerFileConfiguration> next{};
+    std::optional<api_negotiation::Reply> result{};
 };
 
 struct TimerDispatcher::Operation {
@@ -275,11 +287,11 @@ milestone::Access setup_facts(const SqliteWorkSession &session, const SessionLoo
 void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command request,
                            std::uint32_t bits,
                            std::shared_ptr<twitch_setup::Request> twitch_request,
-                           bool begins_check) {
+                           std::shared_ptr<CheckUnit> check) {
     const auto route = request.route;
     auto command = std::make_shared<ah::CommandHandle>(std::move(handle));
     (void)command->forward(
-        [this, route, begins_check,
+        [this, route, check,
          lookup = std::move(request.lookup)](SqliteWorkContext context) -> QVariant {
             auto session = context.begin();
             auto now = clock->bind(context);
@@ -293,26 +305,45 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                     if (twitch_route(route) || route == token_check_index)
                         result.actor = {actor.installation_ref, lookup.digest, actor.session_ref,
                                         actor.account_ref};
+                    // Every end of this unit uses the token up.
+                    if (check && checker)
+                        check->held = checker->take(result.actor, check->asked);
                     if (access == milestone::Access::permit && route == token_check_index) {
                         result.stale = !actor.fresh;
+                        if (!actor.fresh)
+                            return access;
                         const auto time = now->sample_current();
-                        if (actor.fresh && !std::holds_alternative<SessionClockSample>(time))
+                        const auto *sample = std::get_if<SessionClockSample>(&time);
+                        if (!sample)
                             return milestone::Access::unavailable;
                         // Only here: the Start does not matter to a check that runs.
-                        if (begins_check && actor.fresh)
+                        using enum streamelements_setup::CheckRequest::Kind;
+                        if (check->asked.kind == begin || check->asked.kind == save)
                             result.facts.started =
                                 SqliteApplicationBundleStore(session).read_state().has_value();
+                        if (check->held)
+                            check->entry = streamelements.stage
+                                               ? streamelements.stage(
+                                                     session, check->held->entry, actor.account_ref,
+                                                     sample->now_utc_ms, check->next)
+                                               : streamelements_setup::Entry::unavailable;
                         return access;
                     }
                     if (access != milestone::Access::permit || route != setup_index)
                         return access;
                     return setup_facts(session, lookup, *now, file().timer.timer_ref, result.facts);
                 });
-            session.commit();
+            if (check && check->entry == streamelements_setup::Entry::unavailable)
+                session.rollback();
+            else
+                session.commit();
             return QVariant::fromValue(result);
         },
-        [this, route, bits, twitch_request = std::move(twitch_request),
-         command](SqliteWorkResult work) {
+        [this, route, bits, twitch_request = std::move(twitch_request), command,
+         check](SqliteWorkResult work) {
+            // Before the reply, and also when the client has gone or the pin has changed.
+            if (check && check->held)
+                conclude(work, *check);
             const auto result = work.value ? work.value->value<ReadResult>() : ReadResult{};
             bool launched = false;
             // Without an admitted reply nobody has the ID of the check that began here.
@@ -334,16 +365,20 @@ void TimerDispatcher::read(ah::CommandHandle handle, protected_route::Command re
                                                   : progress_capability;
                     return std::ranges::find(*advertised, capability) != advertised->end();
                 },
-                [this, route, bits, &twitch_request, &result, &command, &launched,
+                [this, route, bits, &twitch_request, &result, &command, &launched, &check,
                  facts = result.facts] {
-                    if (route == token_check_index)
-                        return result.stale
-                                   ? sign_in_again()
-                                   : check_reply(result.actor, *command, facts.started, launched);
+                    if (route == token_check_index) {
+                        if (result.stale)
+                            return sign_in_again();
+                        if (check->entry)
+                            return check->result ? *check->result
+                                                 : public_reply::failure(409, "conflict");
+                        return check_reply(result.actor, *command, facts.started, launched);
+                    }
                     if (twitch_route(route))
                         return twitch_reply(result.actor, twitch_request);
                     if (route == token_state_index) {
-                        // Without a channel ID the server file alone answers.
+                        // Without a channel ID the settings alone answer.
                         if (!file().streamelements_channel_id)
                             return streamelements_setup::project({});
                         const auto state =
@@ -415,6 +450,26 @@ TimerDispatcher::twitch_reply(twitch::SessionBinding actor,
     return accepted(std::get<std::uint64_t>(entered));
 }
 
+// The first step after the unit of a read that took a save. Its known commit puts the channel in
+// force before any later work, and then the token. Nothing but a result stays of the check.
+void TimerDispatcher::conclude(const SqliteWorkResult &work, CheckUnit &check) {
+    using streamelements_setup::Entry;
+    if (work.transaction == TransactionOutcome::committed && work.error == WorkError::none &&
+        work.value) {
+        if (check.entry == Entry::staged) {
+            program->publish(work, std::move(check.next));
+            streamelements.stored();
+            check.result =
+                streamelements_check::result("stored", check.held->entry.expected_revision + 1);
+        } else if (check.entry == Entry::first_after_start) {
+            check.result = streamelements_check::result("first_after_start");
+        } else if (check.entry == Entry::different_after_start) {
+            check.result = streamelements_check::result("different_after_start");
+        }
+    }
+    checker->conclude(check.asked, check.result);
+}
+
 // http-api-streamelements-setup-v1 §6, on Qt after the unit. The body is decoded again from the
 // command, so no queued callback holds a token. `launched` tells that this command began a check.
 api_negotiation::Reply TimerDispatcher::check_reply(twitch::SessionBinding actor,
@@ -432,27 +487,28 @@ api_negotiation::Reply TimerDispatcher::check_reply(twitch::SessionBinding actor
     auto request = std::make_unique<streamelements_setup::CheckRequest>();
     if (streamelements_setup::decode(input->body, *request) || !checker || !checker->ready())
         return unavailable;
-    if (request->kind != streamelements_setup::CheckRequest::Kind::begin)
+    using enum streamelements_setup::CheckRequest::Kind;
+    if (request->kind != begin && request->kind != save)
         return checker->answer(actor, *request);
-    if (checker->busy())
+    const auto state = streamelements.read ? streamelements.read() : std::nullopt;
+    if (!state)
+        return unavailable;
+    if (checker->busy() ||
+        (request->kind == save && request->entry.expected_revision != state->revision))
         return public_reply::failure(409, "conflict");
-    std::string channel;
+    const auto &current = file().streamelements_channel_id;
     if (started) {
         // After Start only the token in use can be replaced, by one for the same channel.
-        const auto &configured = file().streamelements_channel_id;
-        const auto state = !configured           ? streamelements_setup::State{.token = Token::none}
-                           : streamelements.read ? streamelements.read()
-                                                 : std::nullopt;
-        if (!state || state->token == Token::unreadable || state->token == Token::unknown)
+        const auto token = current ? state->token : Token::none;
+        if (token == Token::unreadable || token == Token::unknown)
             return unavailable;
-        if (state->token == Token::none) {
+        if (token == Token::none) {
             checker->forget(); // as every new check
             return streamelements_check::result("first_after_start");
         }
-        channel = *configured;
     }
     launched = true;
-    return checker->begin(std::move(actor), std::move(request), std::move(channel));
+    return checker->begin(std::move(actor), std::move(request), started, current, state->revision);
 }
 
 // http-api-streamelements-setup-v1 §2: one unit checks and writes.
@@ -528,8 +584,10 @@ void TimerDispatcher::execute(ah::CommandHandle handle, ah::CommandView view) {
             streamelements_setup::CheckRequest request;
             if (streamelements_setup::decode(input->body, request))
                 return (void)handle.finish();
-            return read(std::move(handle), std::move(input->command), 0, {},
-                        request.kind == streamelements_setup::CheckRequest::Kind::begin);
+            auto unit = std::make_shared<CheckUnit>();
+            unit->asked.kind = request.kind;
+            unit->asked.id = request.id;
+            return read(std::move(handle), std::move(input->command), 0, {}, std::move(unit));
         }
         auto request = std::make_shared<twitch_setup::Request>();
         const auto kind = twitch_setup::Kind(input->command.route - twitch_enter_index);

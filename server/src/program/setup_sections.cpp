@@ -76,15 +76,16 @@ std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &sessio
                          {id}})
                 .size() != 1)
         return {};
-    // In the primary key every other name sorts before, between or after the three known ones.
+    // In the primary key every other name sorts before, between or after the four known ones.
     const auto unknown = session.execute(
         {"SELECT EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE installation_ref=? AND "
          "section<'milestones') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
          "installation_ref=? AND section>'milestones' AND section<'rules') OR EXISTS(SELECT 1 FROM "
          "main.subathon_setup_sections WHERE installation_ref=? AND section>'rules' AND "
-         "section<'timer') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
-         "installation_ref=? AND section>'timer')",
-         {id, id, id, id}});
+         "section<'streamelements') OR EXISTS(SELECT 1 FROM main.subathon_setup_sections WHERE "
+         "installation_ref=? AND section>'streamelements' AND section<'timer') OR EXISTS(SELECT 1 "
+         "FROM main.subathon_setup_sections WHERE installation_ref=? AND section>'timer')",
+         {id, id, id, id, id}});
     if (unknown.front().front().toLongLong() != 0)
         return {};
     auto timer = newest(session, id, "timer");
@@ -96,7 +97,11 @@ std::optional<SavedSections> read_saved_sections(const SqliteWorkSession &sessio
     auto milestones = newest(session, id, "milestones");
     if (!milestones)
         return {};
-    return SavedSections{std::move(*timer), std::move(*rules), std::move(*milestones)};
+    auto streamelements = newest(session, id, "streamelements");
+    if (!streamelements)
+        return {};
+    return SavedSections{std::move(*timer), std::move(*rules), std::move(*milestones),
+                         std::move(*streamelements)};
 }
 
 std::optional<SavedRevisions> revisions_in_force(const SqliteWorkSession &session,
@@ -107,12 +112,14 @@ std::optional<SavedRevisions> revisions_in_force(const SqliteWorkSession &sessio
         return {};
     // The sections in force, applied again, give the same bytes. Without any the settings
     // themselves come back.
-    const auto applied = apply_saved_sections(current, saved->timer.document, saved->rules.document,
-                                              saved->milestones.document);
+    const auto applied =
+        apply_saved_sections(current, saved->timer.document, saved->rules.document,
+                             saved->milestones.document, saved->streamelements.document);
     const auto *same = std::get_if<ServerFileConfiguration>(&applied);
     if (!same || same->file_document != current.file_document)
         return {};
-    return SavedRevisions{saved->timer.revision, saved->rules.revision, saved->milestones.revision};
+    return SavedRevisions{saved->timer.revision, saved->rules.revision, saved->milestones.revision,
+                          saved->streamelements.revision};
 }
 
 TimerSave save_timer(const SqliteWorkSession &session, const std::string &installation,
@@ -188,6 +195,27 @@ RulesSave save_milestones(const SqliteWorkSession &session, const std::string &i
                           std::unique_ptr<const ServerFileConfiguration> &next) {
     return save_section("milestones", &SavedRevisions::milestones, session, installation, current,
                         change, check, next);
+}
+
+std::optional<ChannelRow> next_channel(const ServerFileConfiguration &current, std::int64_t saved,
+                                       std::string_view channel) {
+    if (saved != 0 && current.streamelements_channel_id == channel)
+        return ChannelRow{saved, {}, {}};
+    if (saved == std::numeric_limits<std::int64_t>::max())
+        return {};
+    ChannelRow row{
+        saved + 1, QByteArray::fromStdString(encode_streamelements(current, channel)), {}};
+    auto applied = apply_saved_sections(current, {}, {}, {}, row.document);
+    auto *effective = std::get_if<ServerFileConfiguration>(&applied);
+    if (!effective)
+        return {};
+    row.settings = std::make_unique<const ServerFileConfiguration>(std::move(*effective));
+    return row;
+}
+void append_channel(const SqliteWorkSession &session, const std::string &installation,
+                    const ChannelRow &row, const std::string &account_ref, std::int64_t utc_ms) {
+    append(session, installation, "streamelements", row.revision, row.document, account_ref,
+           utc_ms);
 }
 
 } // namespace subathon::server::program
