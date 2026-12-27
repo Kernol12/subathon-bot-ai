@@ -54,6 +54,8 @@ to the HTTPS origin and the edge's private HTTP destination, `127.0.0.1:18080`.
 Without `--deployment FILE` the native Host uses ephemeral loopback ports and
 disables network sign-in and remote owner setup.
 
+Once a source for the exchange rates is chosen, the server asks `api.frankfurter.dev` for them over HTTPS.
+
 Use the `deployment.release` file that the Host build places beside `subathon-server`.
 [deployment.example](native/deployment.example) is **format only**. Install the
 [matching runtime libraries and drop-in](native/README.md#builder-handoff)
