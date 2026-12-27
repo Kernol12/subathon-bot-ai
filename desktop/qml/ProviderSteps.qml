@@ -102,7 +102,8 @@ Column {
                 color: palette.text
                 selectionColor: palette.highlight
                 selectedTextColor: palette.highlightedText
-                font.family: "monospace"
+                // Windows has no font named monospace.
+                font.family: Qt.platform.os === "windows" ? "Consolas" : "monospace"
                 font.pixelSize: 16
                 Accessible.name: qsTrId(entry.modelData.instruction)
                 FocusMark {

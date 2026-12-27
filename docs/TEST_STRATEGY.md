@@ -301,7 +301,10 @@ artifact/example validation under their separately reviewed contract.
 All native/translation acceptance presets use one Boolean,
 `SUBATHON_BUILD_ACCEPTANCE_TESTS`, and an explicit `SUBATHON_ACCEPTANCE_SUITES`
 semicolon list. Selector names match the preset without `-debug`, except
-`acceptance-debug` selects `time-credit`. Named presets retain their existing suite
+`acceptance-debug` selects `time-credit` and `desktop-client-release` selects
+`desktop-client`. The latter builds the desktop program and its 20 entries (`-L '^desktop$'`)
+in Release; the CI job `windows-desktop` runs them on Windows in full runs (#1846).
+Named presets retain their existing suite
 and SDK closure: SQLite presets include earlier compiled migration stages, including
 the initial-capture prefix for account/session storage; milestone,
 permissions and rate include numeric checks; editorial includes debt and lifecycle.

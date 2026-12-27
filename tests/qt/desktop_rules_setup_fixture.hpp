@@ -382,7 +382,7 @@ inline QByteArray triedBody(const QString &name) {
 inline HttpReply triedReply(const QString &name) {
     if (const int status = name.toInt(); status > 99)
         return status == 503 ? unavailable() : reply(status, {});
-    return reply(200, name == u"unusable" ? "{}" : triedBody(name));
+    return reply(200, name == u"unusable" ? QByteArray("{}") : triedBody(name));
 }
 
 // #1826: the request that switches the rule of the example off, written out.
