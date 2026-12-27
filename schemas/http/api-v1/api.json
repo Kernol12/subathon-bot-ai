@@ -3525,7 +3525,7 @@
       },
       "SetupRuleDraftDefinition": {
         "type": "object", "additionalProperties": false,
-        "description": "The JSON text in definition: a SetupRule without version_ref at the rule and at every action. The server gives the versions.",
+        "description": "The JSON text in definition: a SetupRule without version_ref at the rule and at every action. The server gives the versions, and the target of the unit to a delta without target_ref.",
         "required": ["rule_ref", "name", "description", "enabled", "priority", "exclusive_group_ref",
                      "excluded_rule_refs", "common_condition", "triggers", "actions"],
         "properties": {
@@ -3544,7 +3544,14 @@
               "type": "object", "additionalProperties": false, "required": ["action_ref", "delta"],
               "properties": {
                 "action_ref": {"$ref": "#/components/schemas/SetupRuleReference"},
-                "delta": {"$ref": "#/components/schemas/SetupRule/properties/actions/items/properties/delta"}
+                "delta": {
+                  "type": "object", "additionalProperties": false, "required": ["unit", "fixed"],
+                  "properties": {
+                    "unit": {"enum": ["milliseconds", "micro_points"]},
+                    "target_ref": {"$ref": "#/components/schemas/SetupRuleReference"},
+                    "fixed": {"$ref": "#/components/schemas/SetupRuleDecimal"}
+                  }
+                }
               }
             }
           }
