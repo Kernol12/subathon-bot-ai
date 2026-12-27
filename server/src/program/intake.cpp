@@ -14,6 +14,7 @@
 #include <QTimer>
 #include <subathon/server/connector_history_profile.hpp>
 #include <subathon/server/streamelements_intake_profile.hpp>
+#include <subathon/server/twitch_authorization_records.hpp>
 #include <subathon/server/twitch_intake_profile.hpp>
 
 namespace subathon::server::program {
@@ -91,6 +92,13 @@ ci::StartupConfiguration configure(const QList<ci::Scope> &scopes, const QByteAr
         cfg.lanes.append({member, lane, lane + ".pending", lane + ".live", profile, cursor, true});
     }
     return cfg;
+}
+
+// The join of Twitch to StreamElements (#1924), for lanes in the order of selected().
+ci::JoinRequest join_request(const ci::StartupConfiguration &cfg) {
+    const auto &twitch = cfg.lanes[0], &astro = cfg.lanes[1];
+    return {cfg.revision, astro.member.scope, twitch.member.scope, astro.lane_ref + ".activation",
+            twitch.lane_ref + ".join"};
 }
 
 class LaneRegistry final : public ci::StartupProfileRegistry {
@@ -188,21 +196,24 @@ IntakePolicy::Registered registered_members(const QString &database,
     const auto id = blob(installation);
     const auto found = reader.read({R"(SELECT p.head,m.provider FROM (SELECT max(revision) head
  FROM main.subathon_intake_policies WHERE installation=?) p
- LEFT JOIN main.subathon_intake_members m ON m.installation=? AND m.policy_revision=1 LIMIT 3)",
+ LEFT JOIN main.subathon_intake_members m ON m.installation=? AND m.policy_revision=p.head
+ LIMIT 3)",
                                     {id, id}},
                                    3);
     if (found.error != StorageError::none || found.rows.empty() || found.rows.size() > 2)
         return {};
     IntakePolicy::Registered set{std::in_place};
+    const auto head = found.rows.front()[0].toLongLong();
     for (const auto &row : found.rows) {
         const auto provider = row[1].toByteArray();
         if (row[0].isNull() && row[1].isNull())
             return set;
-        if ((row[0] != 1 && row[0] != 2) ||
-            (provider != "twitch" && provider != "streamelements") || !set->insert(provider).second)
+        if (head < 1 || head > 3 || (provider != "twitch" && provider != "streamelements") ||
+            !set->insert(provider).second)
             return {};
     }
-    return set;
+    // Only the join of the second provider writes revision 3 (#1924).
+    return head == 3 && set->size() != 2 ? std::nullopt : set;
 }
 
 struct IntakeAuthority::State {
@@ -210,6 +221,7 @@ struct IntakeAuthority::State {
     IntakePolicy policy;
     ServerFileConfiguration file;
     ci::StartupConfiguration config;
+    bool joins;
     QThread *thread = QThread::currentThread();
     bool bound(const ci::Scope &scope) const {
         auto scopes = selected(policy, file);
@@ -217,9 +229,9 @@ struct IntakeAuthority::State {
     }
 };
 IntakeAuthority::IntakeAuthority(QString db, IntakePolicy policy, ServerFileConfiguration file,
-                                 const LaneSet &lanes)
+                                 const LaneSet &lanes, bool joins)
     : state_(std::make_unique<State>(std::move(db), std::move(policy), std::move(file),
-                                     lanes.configuration)) {}
+                                     lanes.configuration, joins)) {}
 IntakeAuthority::~IntakeAuthority() = default;
 ci::StartupDecision IntakeAuthority::resolve(const SqliteWorkSession &s,
                                              const ci::StartupAuthorityRequest &q) {
@@ -229,7 +241,8 @@ ci::StartupDecision IntakeAuthority::resolve(const SqliteWorkSession &s,
         binding->installation != a.config.installation ||
         binding->account != a.config.execution_principal || !a.bound(q.scope) ||
         (q.action != ci::StartupAction::register_first &&
-         q.action != ci::StartupAction::activate_first && q.action != ci::StartupAction::inspect))
+         q.action != ci::StartupAction::activate_first && q.action != ci::StartupAction::inspect &&
+         (q.action != ci::StartupAction::enroll_source || !a.joins || q.policy_revision != 3)))
         return ci::StartupDenied{};
     auto rows = s.execute(evidence(a.policy, a.file));
     if (rows.size() != 1 || rows.front()[0].toByteArray() != binding->account)
@@ -287,6 +300,7 @@ struct Intake::State : QObject {
     std::unique_ptr<TwitchDriver> twitch;
     std::unique_ptr<QObject> session;
     std::string twitchPolicy;
+    bool joined{}; // the stored set has the join of #1924
     bool scheduled{}, busy{}, again{}, stopping{}, started{}, resumed{}, threadStarted{}, blocked{};
     int deliveries{};
     std::vector<Completion> waiting;
@@ -376,6 +390,10 @@ struct Intake::State : QObject {
                 auto rows = s.execute(evidence(policy, file()));
                 if (rows.size() == 1)
                     *owner = rows.front()[0].toByteArray();
+                joined = !s.execute({"SELECT 1 FROM main.subathon_intake_policies WHERE "
+                                     "installation=? AND revision>2 LIMIT 1",
+                                     {blob(policy.installation)}})
+                              .isEmpty();
                 s.commit();
                 return true;
             },
@@ -387,7 +405,8 @@ struct Intake::State : QObject {
                 auto &cfg = lanes.configuration;
                 cfg = policy.enrollment ? policy.enrollment->configuration
                                         : configure(scopes, *owner);
-                if (cfg.execution_principal != *owner || !matches(cfg, scopes))
+                if (cfg.execution_principal != *owner || !matches(cfg, scopes) ||
+                    (joined && (policy.enrollment || cfg.lanes.size() != 2)))
                     return finish(IntakeState::refused, IntakeReason::source_changed);
                 for (auto &lane : cfg.lanes)
                     registry.bind(lane, policy.enrollment ? policy.enrollment->registry_revision
@@ -424,7 +443,10 @@ struct Intake::State : QObject {
     }
     // The active projection supersedes the pending projection. Inspect it first.
     void inspect() {
-        auto error = ci::inspect_startup(*startup, {activation(), {}}, [this](auto out) {
+        ci::StartupSelector stored{activation()};
+        if (joined)
+            stored.transition = join_request(lanes.configuration);
+        auto error = ci::inspect_startup(*startup, std::move(stored), [this](auto out) {
             if (!out.work || !committed(*out.work) || !out.result)
                 return unknown();
             if (stopping)
@@ -433,7 +455,7 @@ struct Intake::State : QObject {
                 return activated(*out.result, true);
             if (out.result->status == ci::IntakeStatus::conflict)
                 return finish(IntakeState::refused, IntakeReason::source_changed);
-            if (out.result->status != ci::IntakeStatus::stale)
+            if (joined || out.result->status != ci::IntakeStatus::stale)
                 return failed();
             registerLanes();
         });
@@ -476,7 +498,7 @@ struct Intake::State : QObject {
             failed();
     }
     void activated(const ci::StartupResult &r, bool restart) {
-        if (stopping || !r.projection || r.projection->policy_head != 2)
+        if (stopping || !r.projection || r.projection->policy_head != (joined ? 3 : 2))
             return failed();
         lanes.activation = *r.projection;
         resumed = restart;
@@ -896,13 +918,75 @@ void Intake::enroll() {
     });
 }
 void Intake::drive(Completion done) { state_->wake(std::move(done)); }
-// The tests come first (#1924): this answers and writes nothing.
-StorageError Intake::join(Program &, IntakePolicy, LaneSet, Broadcaster, ci::StartupCompletion done,
-                          ci::StartupFaults) {
-    QTimer::singleShot(0, [done = std::move(done)] {
-        done({StorageError::none, {}, ci::StartupResult{ci::IntakeStatus::invalid_input}});
-    });
-    return StorageError::none;
+StorageError Intake::join(Program &program, IntakePolicy policy, LaneSet old, Broadcaster healthy,
+                          ci::StartupCompletion done, ci::StartupFaults faults) {
+    // Everything that the write borrows, until its completion.
+    struct Join {
+        Program &program;
+        IntakePolicy policy;
+        Broadcaster healthy;
+        std::function<IntakePolicy::Automatic()> current;
+        ServerFileConfiguration file;
+        LaneSet lanes;
+        LaneRegistry registry;
+        std::unique_ptr<IntakeAuthority> authority;
+        std::unique_ptr<ci::StartupOwner> startup;
+
+        // Why the event or the grant does not allow the join, read in its transaction.
+        std::optional<ci::IntakeStatus> refusal(const SqliteWorkSession &s) const {
+            const auto head = SqliteApplicationBundleStore(s).read_state();
+            if (!head || head->configuration_ref != file.configuration_ref)
+                return ci::IntakeStatus::unavailable;
+            const auto loaded = CredentialRepository(s, *policy.key)
+                                    .load({policy.installation, ConnectorProvider::twitch, "twitch",
+                                           InstallationSubject{}, "twitch.grant.broadcaster"});
+            if (std::holds_alternative<CredentialError>(loaded))
+                return ci::IntakeStatus::unavailable;
+            const auto *stored = std::get_if<CredentialValue>(&loaded);
+            const auto record =
+                stored ? twitch::decode_record(twitch::Slot::broadcaster, stored->bytes())
+                       : twitch::DecodedRecord{twitch::GrantRecord{}};
+            const auto *grant = std::get_if<twitch::GrantRecord>(&record);
+            if (!grant)
+                return ci::IntakeStatus::unavailable;
+            if (current().user != healthy.user || grant->user_id != healthy.user ||
+                grant->generation != healthy.generation ||
+                grant->state != twitch::GrantRecordState::active)
+                return ci::IntakeStatus::stale;
+            if (!s.execute({"SELECT 1 FROM main.subathon_rule_intake WHERE installation=? "
+                            "AND phase IN (0,1) LIMIT 1",
+                            {blob(policy.installation)}})
+                     .isEmpty())
+                return ci::IntakeStatus::busy;
+            return {};
+        }
+    };
+    const auto *file = program.configuration();
+    if (!done || !file || program.unavailable() || policy.installation != program.installation_ ||
+        !policy.key || !policy.automatic || policy.enrollment || healthy.user.empty() ||
+        file->twitch_installation_callback_url || !file->streamelements_channel_id)
+        return StorageError::invalid_work;
+    auto j = std::make_shared<Join>(program, policy, healthy, policy.automatic, *file);
+    // The desired pair, whatever the stored set still says. Only this authority sees it.
+    j->policy.automatic = [user = healthy.user] {
+        return IntakePolicy::Automatic{std::set<QByteArray>{"streamelements", "twitch"}, user};
+    };
+    auto &cfg = j->lanes.configuration;
+    const auto &owner = old.configuration.execution_principal;
+    cfg = configure(selected(j->policy, j->file), owner);
+    for (const auto &lane : cfg.lanes)
+        j->registry.bind(lane, cfg.revision);
+    j->authority =
+        std::make_unique<IntakeAuthority>(program.database_, j->policy, j->file, j->lanes, true);
+    j->startup =
+        std::make_unique<ci::StartupOwner>(program.writer_, cfg, j->registry, *j->authority,
+                                           ci::StartupExecutionAccount{cfg.installation, owner});
+    auto request = join_request(cfg);
+    request.before = std::move(old.activation);
+    request.refusal = [j](const auto &s) { return j->refusal(s); };
+    return ci::join_source(
+        *j->startup, std::move(request),
+        [j, done = std::move(done)](auto out) { done(std::move(out)); }, std::move(faults));
 }
 RulePorts *Intake::idle_rules() const {
     const auto &s = *state_;

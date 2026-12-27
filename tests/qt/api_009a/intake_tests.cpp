@@ -503,9 +503,12 @@ using Rows = QList<QStringList>;
 QStringList plain(const SqlRow &row) {
     QStringList out;
     for (const auto &value : row)
-        out += value.isNull()                                  ? QString("NULL")
-               : value.typeId() == QMetaType::Type::QByteArray ? "X" + value.toByteArray().toHex()
-                                                               : value.toString();
+        if (value.isNull())
+            out += "NULL";
+        else if (value.typeId() == QMetaType::Type::QByteArray)
+            out += "X" + QString::fromLatin1(value.toByteArray().toHex());
+        else
+            out += value.toString();
     return out;
 }
 struct Stored {

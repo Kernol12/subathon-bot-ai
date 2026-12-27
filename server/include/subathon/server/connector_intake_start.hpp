@@ -212,11 +212,6 @@ struct CheckpointRequest {
     std::optional<LiveProgressObservation> candidate;
     std::shared_ptr<const QualifiedLivePrefix> qualified{};
 };
-struct StartupSelector {
-    std::variant<RegisterRequest, ActivateRequest, CheckpointRequest> transition;
-    std::shared_ptr<const PreparedStartupIntent> prepared{};
-};
-
 struct StartupSource {
     Scope scope;
     Fence fence;
@@ -232,6 +227,21 @@ struct StartupProjection {
     QList<StartupSource> sources;
     QList<StartupOperation> operations;
     bool operator==(const StartupProjection &) const = default;
+};
+// #1924. Adds one live source to an event whose only source was registered and activated above. The
+// configuration names both lanes. Permits are for policy 3: enroll_source to write, inspect to
+// read.
+struct JoinRequest {
+    QByteArray configuration_revision;
+    Scope existing, incoming;
+    QByteArray activation_ref, join_ref;
+    std::optional<StartupProjection> before{}; // the activation as the caller knows it
+    // Asked in both transactions before the write, for facts of the caller. A status refuses it.
+    std::function<std::optional<IntakeStatus>(const SqliteWorkSession &)> refusal{};
+};
+struct StartupSelector {
+    std::variant<RegisterRequest, ActivateRequest, CheckpointRequest, JoinRequest> transition;
+    std::shared_ptr<const PreparedStartupIntent> prepared{};
 };
 enum class StartupReadback { applied, absent_at_before, superseded };
 struct StartupResult {
@@ -265,6 +275,8 @@ struct StartupFaults {
                                           StartupFaults = {});
 [[nodiscard]] StorageError checkpoint_first(StartupOwner &, CheckpointRequest, StartupCompletion,
                                             StartupFaults = {});
+[[nodiscard]] StorageError join_source(StartupOwner &, JoinRequest, StartupCompletion,
+                                       StartupFaults = {});
 [[nodiscard]] StorageError inspect_startup(StartupOwner &, StartupSelector, StartupCompletion);
 
 } // namespace subathon::server::connector_intake

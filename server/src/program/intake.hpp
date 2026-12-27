@@ -309,7 +309,9 @@ struct LaneSet {
 // facts fail closed. The grant identity must still match the activated lane.
 class IntakeAuthority final : public connector_intake::StartupAuthority {
   public:
-    IntakeAuthority(QString database, IntakePolicy, ServerFileConfiguration, const LaneSet &);
+    // Only `joins` permits the write of a join, to policy 3 (#1924).
+    IntakeAuthority(QString database, IntakePolicy, ServerFileConfiguration, const LaneSet &,
+                    bool joins = false);
     ~IntakeAuthority() override;
     connector_intake::StartupDecision
     resolve(const SqliteWorkSession &, const connector_intake::StartupAuthorityRequest &) override;
