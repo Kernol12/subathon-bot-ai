@@ -1686,6 +1686,8 @@ TestCase {
         orbit.timer("ready")
         tryCompare(item("timerStatus"), "text", "Ready")
         whole()
+        orbit.timer("scheduled")
+        half()
     }
 
     // Q4. Each of the two reads counts for three seconds, a refused one not at all.
@@ -1730,6 +1732,8 @@ TestCase {
             orbit.nextAttempt()
         }
         tryVerify(() => !hidden("timerCountdown"))
+        const caption = item("timerMaximum")
+        compare([item("timerDial").sweep, caption.visible, caption.text, orbit.nameOf(caption)], [-1, false, "", ""], "before the setup")
         whole()
         limit("7200000")
         half()

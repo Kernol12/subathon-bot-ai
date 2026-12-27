@@ -441,7 +441,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The console steps show where the server file is and how to change it (steps 1 to 9). For rules, targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."
+        "text": "The console steps show where the server file is and how to change it (steps 1 to 9). For targets or times, change those entries instead of the ones in steps 5 and 6. The installation guide has a complete example."
       }
     },
     "guided.hide": {
@@ -700,7 +700,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "Try one synthetic cheer with the server file’s rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."
+        "text": "Try one synthetic cheer with the current rules, initial time and time limit. The trial starts with zero points. It changes nothing live and sends nothing to Twitch or chat."
       }
     },
     "guided.targets": {
@@ -2914,6 +2914,13 @@
         "text": "If"
       }
     },
+    "rules.in_force": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "The current rules match this change. You can discard the draft."
+      }
+    },
     "rules.invalid_syntax": {
       "parameters": {},
       "plural": null,
@@ -3166,6 +3173,13 @@
         "text": "The change exceeds a server limit."
       }
     },
+    "rules.save_conflict": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Save refused. Check the current rules and try your change again before saving."
+      }
+    },
     "rules.schedule": {
       "parameters": {},
       "plural": null,
@@ -3178,6 +3192,13 @@
       "plural": null,
       "forms": {
         "text": "Selected"
+      }
+    },
+    "rules.source": {
+      "parameters": {},
+      "plural": null,
+      "forms": {
+        "text": "Once saved, rules override the server file."
       }
     },
     "rules.source_account": {
@@ -3649,7 +3670,7 @@
       "parameters": {},
       "plural": null,
       "forms": {
-        "text": "The console steps explain how to edit the file for rules and targets."
+        "text": "The console steps explain how to edit the file for targets."
       }
     },
     "time.forbidden": {

@@ -187,6 +187,23 @@ inline HttpReply switched(const HttpReply &rules, int index, bool on,
     list[index] = rule;
     return rulesOf(configuration, list);
 }
+// #1827: the same as saved with revision 1, which gives the rule and its actions a new version.
+inline HttpReply savedAs(const HttpReply &rules, int index, bool on, const QString &configuration) {
+    auto list =
+        QJsonDocument::fromJson(switched(rules, index, on, configuration).body)["definitions"]
+            .toArray();
+    auto rule = list[index].toObject();
+    auto actions = rule["actions"].toArray();
+    for (QJsonValueRef action : actions) {
+        auto versioned = action.toObject();
+        versioned["version_ref"] = "73657475702f312f30";
+        action = versioned;
+    }
+    rule["actions"] = actions;
+    rule["version_ref"] = "73657475702f312f30";
+    list[index] = rule;
+    return rulesOf(configuration, list);
+}
 
 // #418: the settings of the rows about a trial. "K" is one group of four rules: Alpha also excludes
 // Beta, and Delta is off; its first change is the example's own. The others have only Alpha;
@@ -217,8 +234,19 @@ inline std::optional<HttpReply> settingsToTry(const QString &name) {
         alpha["priority"] = "20";
         return rulesOf("6170", {alpha, beta, ruleLike("63", "Gamma"), ruleLike("64", "Delta")});
     }
+    if (name == u"Groups") { // #1833: the same with Gamma alone in a second group
+        auto four = QJsonDocument::fromJson(settingsToTry("Apart")->body)["definitions"].toArray();
+        auto gamma = four[2].toObject();
+        gamma["exclusive_group_ref"] = "68";
+        four[2] = gamma;
+        return rulesOf("6171", four);
+    }
     if (name == u"K0") // #1826: with Alpha off
         return switched(*settingsToTry("K"), 0, false, "6a");
+    if (name == u"G saved") // #1827: after the save of its switch, as K0 with Alpha on
+        return savedAs(reply(200, example("setup-rules.json")), 0, false, "7273");
+    if (name == u"K saved")
+        return savedAs(*settingsToTry("K0"), 0, true, "6b");
     if (name != u"K")
         return {};
     alpha["excluded_rule_refs"] = QJsonArray{"62"};
@@ -332,6 +360,8 @@ inline QByteArray triedBody(const QString &name) {
                          decided("63", "exclusive_group", {}, "61") + ',' +
                          decided("64", "disabled") + ']',
                      R"([["61","62","63"]])");
+    if (name == u"Groups")
+        return changed(triedBody("Apart"), R"("6170")", R"("6171")");
     if (name == u"Apart") {
         const auto minute = effect("616464", "milliseconds", "60000", "60000");
         return tried("6170", "100", {}, "3 180000 3780000 0 false",
@@ -381,9 +411,10 @@ inline QJsonObject draftIn(const QByteArray &body) {
     return request;
 }
 // The answers to a change: `trial` as triedBody writes it, or why the server would not save it.
-inline QByteArray acceptedBody(const QByteArray &trial) {
-    return R"({"accepted":true,"revision":"0","version_ref":"73657475702f312f30","trial":)" +
-           trial + '}';
+inline QByteArray acceptedBody(const QByteArray &trial, const QByteArray &revision = "0",
+                               const QByteArray &version = "73657475702f312f30") {
+    return R"({"accepted":true,"revision":")" + revision + R"(","version_ref":")" + version +
+           R"(","trial":)" + trial + '}';
 }
 inline QByteArray refusedBody(const QByteArray &code, const QByteArray &place) {
     return R"({"accepted":false,"code":")" + code + R"(","place":")" + place +
@@ -403,6 +434,35 @@ inline HttpReply draftReply(const QString &name) {
     return reply(200, refusedBody(first.toLatin1(), second.toLatin1()));
 }
 
+// #1827: the ID of a save with exactly the members of the draft `sent` without the Bits, and this
+// revision, or empty.
+inline QString ruleSaveId(const QByteArray &body, QJsonObject sent, const QString &revision) {
+    static const QRegularExpression hex(QRegularExpression::anchoredPattern("[0-9a-f]{32}"));
+    auto save = draftIn(body);
+    const auto id = save.take("operation_id").toString();
+    sent.remove("bits");
+    sent["expected_revision"] = revision;
+    return save == sent && body.count(R"("operation_id")") == 1 && hex.match(id).hasMatch()
+               ? id
+               : QString();
+}
+inline QByteArray saveOfG() {
+    return changed(draftOfG(), R"("bits":"100",)", "").chopped(1) + R"(,"operation_id":")" +
+           QByteArray(32, 'a') + R"(","expected_revision":"0"})";
+}
+// The answers to a save: "saved" with the settings and the revision now in force, 1 if it is left
+// out, or as to a draft.
+inline QByteArray savedBody(const QByteArray &configuration, const QByteArray &revision = "1",
+                            const QByteArray &version = "73657475702f312f30") {
+    return R"({"accepted":true,"revision":")" + revision + R"(","configuration_ref":")" +
+           configuration + R"(","version_ref":")" + version + "\"}";
+}
+inline HttpReply saveReply(const QString &name) {
+    const auto parts = name.toLatin1().split(' ');
+    return parts[0] != "saved" ? draftReply(name)
+                               : reply(200, savedBody(parts[1], parts.value(2, "1")));
+}
+
 // Answers a read at once with `rulesAlways`, or holds it until the test does. Every name is its
 // own.
 struct RulesPeer : RulesSetupTransport {
@@ -415,7 +475,7 @@ struct RulesPeer : RulesSetupTransport {
 
     void readRules(const QByteArray &authorization, Completion completion) override {
         ++rulesReads;
-        rulesValid &= !rulesPending && authorization == rulesBearer;
+        rulesValid &= !rulesPending && !savePending && authorization == rulesBearer;
         if (rulesAlways)
             return completion(*rulesAlways);
         rulesPending = std::move(completion);
@@ -430,7 +490,7 @@ struct RulesPeer : RulesSetupTransport {
     QList<Completion> triesLate;
     void tryRules(const QByteArray &authorization, const QString &bits,
                   Completion completion) override {
-        rulesValid &= !tryPending && !draftPending && authorization == rulesBearer;
+        rulesValid &= !tryPending && !draftPending && !savePending && authorization == rulesBearer;
         tries << bits;
         tryPending = std::move(completion);
     }
@@ -447,9 +507,30 @@ struct RulesPeer : RulesSetupTransport {
     QByteArray host() const override { return "127.0.0.1"; }
     void tryDraft(const QByteArray &authorization, const QByteArray &body,
                   Completion completion) override {
-        rulesValid &= !tryPending && !draftPending && authorization == rulesBearer;
+        rulesValid &= !tryPending && !draftPending && !savePending && authorization == rulesBearer;
         drafts << QByteArray(body.constData(), body.size());
         draftPending = std::move(completion);
+    }
+    // #1827: a save is held too, and never beside anything else.
+    QList<QByteArray> saves;
+    Completion savePending;
+    QList<Completion> savesLate;
+    void saveDraft(const QByteArray &authorization, const QByteArray &body,
+                   Completion completion) override {
+        rulesValid &= !rulesPending && !tryPending && !draftPending && !savePending &&
+                      authorization == rulesBearer;
+        saves << QByteArray(body.constData(), body.size());
+        savePending = std::move(completion);
+    }
+    void cancelSave() override {
+        if (savePending)
+            savesLate << std::exchange(savePending, {});
+    }
+    bool saveAnswer(TransportResult result) {
+        if (!rulesValid || !savePending)
+            return false;
+        std::exchange(savePending, {})(std::move(result));
+        return true;
     }
     bool draftAnswer(TransportResult result) {
         if (!rulesValid || !draftPending)

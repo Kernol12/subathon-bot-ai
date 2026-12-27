@@ -77,6 +77,7 @@ struct Refusal {
 };
 struct Trial {
     QString revision;               // of the saved rules, for a change
+    QString configuration, version; // what its save must give the settings and the rule
     std::optional<Refusal> refusal; // of a change, and then nothing else
     QString reason;                 // why there are no figures, a catalog ID
     std::optional<guided::Trial> totals;
@@ -102,6 +103,13 @@ Request switchRequest(const Rules &rules, int place, const QString &bits,
                       const QByteArray &authorization, const QByteArray &host = {});
 // The same as tryOut for the answer to it.
 Attempt trySwitched(const HttpReply &reply, const Rules &rules, int place, const QString &bits);
+
+// The request that saves the switch of which `accepted` is the trial (§7.1), as switchRequest.
+Request saveRequest(const Rules &rules, int place, const Trial &accepted, const QString &operation,
+                    const QByteArray &authorization, const QByteArray &host = {});
+// What the answer to it says: why the server did not save it as the trial, or only a catalog ID,
+// which is "time.saved" for nothing but the whole answer that this trial lets expect.
+Attempt trySaved(const HttpReply &reply, const Rules &rules, int place, const Trial &accepted);
 
 // As the model gives it.
 QVariantMap display(const Trial &trial, const QLocale &locale);

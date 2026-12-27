@@ -132,7 +132,7 @@ Column {
             Pair { titleId: "guided.initial"; literal: setup.facts.initial ?? "" }
             Pair { titleId: "guided.maximum"; literal: setup.facts.maximum || qsTrId("guided.unlimited") }
             Step { titleId: "guided.rules"; valueId: setup.facts.ruleState ?? "" }
-            Caption { text: qsTrId("guided.file") }
+            Caption { text: qsTrId("rules.source") }
             Pair { titleId: "guided.definitions"; literal: setup.facts.rules ?? "" }
             Step { titleId: "milestone.title"; valueId: setup.facts.targetState ?? "" }
             Caption { text: qsTrId("guided.file") }
