@@ -394,6 +394,11 @@ void RulesSetupModel::switchRule() {
     tell();
 }
 
+// #1837: nothing yet; the rows of this change are red without it.
+void RulesSetupModel::editAmounts() {}
+void RulesSetupModel::chooseAction(bool) {}
+void RulesSetupModel::editAmount(int, const QString &) {}
+
 void RulesSetupModel::discard() {
     if (!draft_ || trying_ || saving())
         return;

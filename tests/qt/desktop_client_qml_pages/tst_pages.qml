@@ -2040,9 +2040,9 @@ TestCase {
              intro: "Der Server prüft, ob Sie diese Änderung machen dürfen, und probiert sie mit einem Test-Cheer aus. Der Test beginnt mit der Anfangszeit und null Punkten. Er berücksichtigt weder das laufende Event noch Meilensteine oder andere Ereignisse. Nichts wird gespeichert oder an Twitch oder Ihren Chat gesendet.",
              refused: ["Sie dürfen diese Gutschrift selbst verwenden, aber nicht in eine Regel aufnehmen.", "1. Alpha, Aktion 2"]}})
     // The form of the saved rules with the switch in it, and the form of a rule switched "on" or "off".
-    function switchOf(language, to) {
+    function switchOf(language, to, amounts = amountWords[language].edit) {
         const words = trialWords[language]
-        return [...words.intro.slice(0, 3), switchWords[language][to], "Bits", words.run]
+        return [...words.intro.slice(0, 3), switchWords[language][to], amounts, "Bits", words.run]
     }
     function draftOf(language, title, to, ...said) {
         const words = switchWords[language]
@@ -2347,5 +2347,116 @@ TestCase {
         compare(trialTexts(), locked, "no late result")
         press("rulesDiscard")
         compare([trialTexts(), item("rulesBits").text], [trialOf(trialWords.en), "100"])
+    }
+
+    // #1837: the amounts of one rule, or its first action. Rows AV1 and AV2 are V1 and V2 of the brief.
+    readonly property var amountWords: ({
+        en: {edit: "Edit amounts", first: "Add first action", units: ["Time", "Points"], one: ["Action 1 · Points"], two: ["Action 1 · Time (H:MM:SS)", "Action 2 · Points"],
+             negative: "Points cannot be negative.", read: ["-0.40 ms", "1.20e+03 millionths of a point"], after: "Points: +0.000001",
+             points: ["100", "1", "0:00:00", "1:00:00", "+0.000001", "No", "1. Alpha", "Selected", "Points: Requested +0.000001, Applied +0.000001"],
+             both: ["100", "1", "+0:00:00.001", "1:00:00.001", "+0.000001", "No", "1. Alpha", "Selected", "Time: Requested +0:00:00.001, Applied +0:00:00.001, Time limited by the cap: No",
+                    "Points: Requested +0.000001, Applied +0.000001", "2. Beta", "Off"],
+             zero: ["100", "1", "+0:00:00.001", "1:00:00.001", "0", "No", "1. Alpha", "Selected", "Time: Requested +0:00:00.001, Applied +0:00:00.001, Time limited by the cap: No",
+                    "Points: Requested 0, Applied 0", "Action 2: This action adds nothing in this trial.", "2. Beta", "Off"]},
+        de: {edit: "Beträge bearbeiten", first: "Erste Aktion hinzufügen", units: ["Zeit", "Punkte"], one: ["Aktion 1 · Punkte"], two: ["Aktion 1 · Zeit (H:MM:SS)", "Aktion 2 · Punkte"],
+             negative: "Punkte dürfen nicht negativ sein.", read: ["-0.40 ms", "1.20e+03 Millionstel eines Punkts"], after: "Punkte: +0,000001",
+             points: ["100", "1", "0:00:00", "1:00:00", "+0,000001", "Nein", "1. Alpha", "Ausgewählt", "Punkte: Angefordert +0,000001, Angewendet +0,000001"],
+             zero: ["100", "1", "+0:00:00,001", "1:00:00,001", "0", "Nein", "1. Alpha", "Ausgewählt", "Zeit: Angefordert +0:00:00,001, Angewendet +0:00:00,001, Zeit durch Höchstzeit begrenzt: Nein",
+                    "Punkte: Angefordert 0, Angewendet 0", "Aktion 2: Diese Aktion schreibt in diesem Test nichts gut.", "2. Beta", "Aus"]}})
+    // The draft of Alpha with these inputs before its buttons, then what is said of it.
+    function amountsOf(language, inputs, ...said) {
+        const all = draftOf(language, "1. Alpha", "on", ...said)
+        return [...all.slice(0, 4), ...inputs, ...all.slice(4)]
+    }
+    function figuresOf(language, said) { return outcomeOf(trialWords[language], amountWords[language][said]).slice(5) }
+    function amounts() { return [item("rulesAmount1").text, item("rulesAmount2").text] }
+
+    function test_RulesAV1_first_data() { return test_RulesSV1_look_data() }
+    function test_RulesAV1_first(row) {
+        const language = row.look.slice(0, 2), dark = row.look.endsWith("dark"), words = amountWords[language], use = name => dark ? click(name) : press(name)
+        begin("Empty", "G", {language, darkTheme: dark})
+        win.width = row.width
+        win.height = row.height
+        const open = shown("rulesAmounts")
+        compare([trialTexts(), orbit.nameOf(open), orbit.roleOf(open)], [switchOf(language, "off", words.first), words.first, Accessible.Button])
+        use("rulesAmounts")
+        compare([trialTexts("amounts-choice-" + row.tag), hidden("rulesSwitch", "rulesAmounts"), item("rulesFirstTime").activeFocus, shown("rulesRun").enabled],
+                [amountsOf(language, words.units), true, true, false])
+        use("rulesFirstPoints")
+        type("rulesAmount1", "-0.000001")
+        type("rulesBits", "100")
+        use("rulesRun")
+        const field = item("rulesAmount1")
+        compare([trialTexts("amounts-negative-" + row.tag), field.text, field.activeFocus, orbit.describe(field), orbit.drafts()],
+                [amountsOf(language, [...words.units, ...words.one, words.negative]), "-0.000001", true, words.negative, []])
+        verify(orbit.inView(field) && orbit.survey(win.contentItem).problems === "")
+        type("rulesAmount1", "0.000001")
+        use("rulesRun")
+        verify(orbit.draftAnswer("First 67 points 1 3600000"))
+        settle()
+        const save = shown("rulesSave"), formOf = said => amountsOf(said, [...amountWords[said].units, ...amountWords[said].one], figuresOf(said, "points"), saveWords[said].save)
+        for (const said of [language === "en" ? "de" : "en", language]) {
+            choose(said, dark)
+            compare([trialTexts(), field.text, save.enabled], [formOf(said), "0.000001", true])
+        }
+        let drawn = []
+        for (let y = 0, flick = view(); !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+            flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+            settle()
+            compare([orbit.survey(win.contentItem).problems, trialTexts(["amounts", row.tag, y].join("-"))], ["", formOf(language)])
+            drawn = drawn.concat(orbit.survey(item("rulesTrial")).drawn)
+        }
+        compare(formOf(language).filter(text => !drawn.includes(text)), [], "every text was drawn")
+        const order = ["rulesFirstTime", "rulesFirstPoints", "rulesAmount1", "rulesDiscard", "rulesBits", "rulesRun", "rulesSave"], ink = dark ? "#52bfe0" : "#0b6685"
+        compare(stops(), rulesStops.concat("rule1", order))
+        compare(order.slice(0, 3).map(name => orbit.nameOf(item(name))), [...words.units, ...words.one])
+        const plain = orbit.framePixels(field, ink)
+        save.forceActiveFocus(Qt.TabFocusReason)
+        for (const name of order.slice(2, -1).reverse()) {
+            keyClick(Qt.Key_Backtab)
+            verify(item(name).activeFocus, "the way back")
+        }
+        settle()
+        verify(orbit.framePixels(field, ink) > plain, "focus mark")
+        orbit.rules("hold")
+        use("rulesSave")
+        compare([orbit.drafts(), orbit.ruleSaves()], [["100 1. Alpha on"], ["1. Alpha on from 0"]])
+        verify(orbit.ruleSaveAnswer("saved 67"))
+        answerRules("First 67 points 1")
+        compare(rulesTexts(), [...alphaOf(ruleWords[language]).slice(0, -1), words.after])
+        compare(trialTexts("amounts-saved-" + row.tag), [...switchOf(language, "off"), saveWords[language].saved])
+    }
+
+    function test_RulesAV2_both() {
+        begin("Pair", "G")
+        press("rulesAmounts")
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare([trialTexts("amounts-pair-" + language), amounts()], [amountsOf(language, amountWords[language].two), amountWords[language].read])
+        }
+        type("rulesAmount1", "0:00:00.001")
+        type("rulesAmount2", "0.000001")
+        type("rulesBits", "100")
+        const attempt = (answer, said) => {
+            press("rulesRun")
+            verify(orbit.draftAnswer(answer))
+            settle()
+            compare(trialTexts("amounts-" + said), amountsOf("en", amountWords.en.two, figuresOf("en", said), "Save"))
+        }
+        attempt("Pair 7062 1 3600001 1", "both")
+        type("rulesAmount2", "-0")
+        attempt("Pair 7063 1 3600001 0", "zero")
+        choose("de")
+        compare(trialTexts("amounts-zero-de"), amountsOf("de", amountWords.de.two, figuresOf("de", "zero"), "Speichern"))
+        press("rulesSave")
+        verify(orbit.ruleSaveAnswer("author_grant rules.definitions[0].actions[1].delta"))
+        settle()
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare([trialTexts("amounts-refused-" + language), amounts(), item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems],
+                    [amountsOf(language, amountWords[language].two, switchWords[language].refused), ["0:00:00.001", "-0"], "100", true, ""])
+        }
+        press("rulesDiscard")
+        compare([trialTexts(), rulesTexts(), orbit.ruleSaves()], [switchOf("en", "off"), pairOf(ruleWords.en, 1), ["1. Alpha on from 0"]])
     }
 }

@@ -117,6 +117,9 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void submit();
     // Begins and ends the draft, not while either is out. The Bits stay as they are.
     Q_INVOKABLE void switchRule();
+    Q_INVOKABLE void editAmounts();
+    Q_INVOKABLE void chooseAction(bool time);
+    Q_INVOKABLE void editAmount(int index, const QString &text);
     Q_INVOKABLE void discard();
     // Nothing without canSave(). Once it is out, a Start does not end it, and of the later answers
     // only its own does.
