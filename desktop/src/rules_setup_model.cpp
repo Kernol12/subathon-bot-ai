@@ -556,6 +556,10 @@ void RulesSetupModel::editText(int index, const QString &text) {
     forget();
 }
 
+void RulesSetupModel::editPriority(const QString &) {}
+void RulesSetupModel::chooseGroup(int) {}
+void RulesSetupModel::exclude(int, bool) {}
+
 void RulesSetupModel::forget() {
     if (draft_)
         draft_->refused.reset();

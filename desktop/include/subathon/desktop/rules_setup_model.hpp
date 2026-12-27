@@ -139,6 +139,11 @@ class RulesSetupModel final : public QObject {
     Q_INVOKABLE void chooseAction(bool time);
     Q_INVOKABLE void editAmount(int index, const QString &text);
     Q_INVOKABLE void editText(int index, const QString &text);
+    // The text of the priority, the group by its place in `groups`, and whether the rule at `index`
+    // is excluded. All need a draft of these that is ready.
+    Q_INVOKABLE void editPriority(const QString &text);
+    Q_INVOKABLE void chooseGroup(int choice);
+    Q_INVOKABLE void exclude(int index, bool on);
     Q_INVOKABLE void discard();
     // Nothing without canSave(). Once it is out, a Start does not end it, and of the later answers
     // only its own does.

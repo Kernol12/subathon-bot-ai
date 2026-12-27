@@ -2042,7 +2042,7 @@ TestCase {
     // The form of the saved rules with the switch in it, and the form of a rule switched "on" or "off".
     function switchOf(language, to, amounts = amountWords[language].edit) {
         const words = trialWords[language]
-        return [...words.intro.slice(0, 3), switchWords[language][to], amounts, ...orderWords[language].tools, "Bits", words.run]
+        return [...words.intro.slice(0, 3), switchWords[language][to], amounts, ...orderWords[language].tools, rankWords[language].tool, "Bits", words.run]
     }
     function draftOf(language, title, to, ...said) {
         const words = switchWords[language]
@@ -2587,5 +2587,115 @@ TestCase {
             verify(orbit.inView(labels(item("rulesTrial")).pop()), "the warning is in view")
             compare([win.width, win.height, item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], [940, 600, "100", true, ""])
         }
+    }
+
+    // #1839: the priority, the group and the exclusions of one rule. Rows GV1 and GV2 are the brief's table.
+    readonly property var rankWords: ({
+        en: {tool: "Priority, group, exclusions", first: "Group 1 · 1. Alpha", fresh: "New group", hint: "A rule can only exclude rules that rank lower, and never itself.",
+             bad: "The number is not valid or too large. Enter a whole number such as 10, 0 or -5, without a plus sign or leading zeros.",
+             won: "Group won by: 2. Beta", excluded: ["Excluded by: 1. Alpha", "Equal priority", "1. Alpha\n2. Beta"], rank: ["The excluded rule must rank lower.", "1. Alpha", "Excludes: 2. Beta"]},
+        de: {tool: "Priorität, Gruppe, Ausschlüsse", first: "Gruppe 1 · 1. Alpha", fresh: "Neue Gruppe", hint: "Eine Regel kann nur nachrangige Regeln ausschließen und nie sich selbst.",
+             bad: "Die Zahl ist ungültig oder zu groß. Geben Sie eine ganze Zahl wie 10, 0 oder -5 ein, ohne Pluszeichen oder führende Nullen.",
+             won: "Gewinner der Gruppe: 2. Beta", excluded: ["Ausgeschlossen durch: 1. Alpha", "Gleiche Priorität", "1. Alpha\n2. Beta"], rank: ["Die ausgeschlossene Regel muss nachrangig sein.", "1. Alpha", "Schließt aus: 2. Beta"]}})
+    readonly property var rankStops: ["rulesPriority", "rulesGroup0", "rulesGroup1", "rulesGroup2"]
+    // The draft of a rule: its priority, its group and `other`, which it can exclude, then what is said of it.
+    function rankOf(language, title, to, other, problem, ...said) {
+        const words = rankWords[language], names = ruleWords[language], [heading, name, state, intro, ...below] = draftOf(language, title, to, ...said)
+        return [heading, words.tool, name, state, intro, names.priority].concat(problem ? words.bad : [], names.group, names.order, names.none, words.first, words.fresh,
+                                                                                names.excludes, words.hint, other, below)
+    }
+    function chosenOf(names) { return names.filter(name => orbit.checkedOf(shown(name))) }
+
+    function test_RulesGV1_edit_data() { return [{tag: "en-light"}, {tag: "de-dark"}] }
+    function test_RulesGV1_edit(row) {
+        const language = row.tag.slice(0, 2), dark = row.tag.endsWith("dark"), other = dark ? "en" : "de", words = rankWords[language], use = name => dark ? click(name) : press(name)
+        begin("T", "G", {language, darkTheme: dark})
+        compare(trialTexts("rank-open-" + row.tag), switchOf(language, "off"))
+        const open = shown("rulesSelection"), order = [...rankStops, "rulesExclude2", "rulesDiscard", ...trialStops, "rulesSave"]
+        compare([orbit.nameOf(open), orbit.roleOf(open)], [words.tool, Accessible.Button])
+        use("rulesSelection")
+        const field = shown("rulesPriority"), choices = rankStops.slice(1), other2 = shown("rulesExclude2"), names = ruleWords[language]
+        compare([field.activeFocus, orbit.inView(field), field.text, hidden("rulesSelection", "rulesExclude1")], [true, true, "0", true])
+        compare(trialTexts("rank-draft-" + row.tag), rankOf(language, "1. Alpha", "on", "2. Beta"))
+        compare([field, ...choices.map(item), other2].map(part => orbit.nameOf(part)), [names.priority, names.none, words.first, words.fresh, "2. Beta"])
+        compare([field, ...choices.map(item), other2].map(part => orbit.roleOf(part)), [Accessible.EditableText, ...Array(3).fill(Accessible.RadioButton), Accessible.CheckBox])
+        compare(chosenOf([...choices, "rulesExclude2"]), ["rulesGroup1"])
+        type("rulesPriority", "")
+        type("rulesBits", "100")
+        use("rulesRun")
+        compare([trialTexts("rank-wrong-" + row.tag), field.text, field.activeFocus, orbit.describe(field), orbit.drafts()], [rankOf(language, "1. Alpha", "on", "2. Beta", true), "", true, words.bad, []])
+        verify(orbit.inView(field) && orbit.survey(win.contentItem).problems === "")
+        type("rulesPriority", "-1")
+        keyClick(Qt.Key_Return)
+        verify(orbit.draftAnswer("Duel b3 62 exclusive_group"))
+        settle()
+        const formOf = (said, outcome) => rankOf(said, "1. Alpha", "on", "2. Beta", false, saidOf(said, outcome), saveWords[said].save)
+        for (const said of [other, language]) {
+            const {ms} = orderWords[said]
+            choose(said, dark)
+            compare([trialTexts("rank-lower-" + row.tag + "-" + said), field.text], [formOf(said, [...ms.slice(0, 6), "1. Alpha", rankWords[said].won, "2. Beta", ...ms.slice(7)]), "-1"])
+            compare(orbit.survey(win.contentItem).problems, "")
+        }
+        for (const name of ["rulesGroup0", "rulesGroup2", "rulesGroup1"]) {
+            use(name)
+            compare([chosenOf(choices), item(name).activeFocus, orbit.inView(item(name)), hidden("rulesSave")], [[name], true, true, true])
+        }
+        type("rulesPriority", "0")
+        use("rulesExclude2")
+        verify(orbit.checkedOf(other2) && other2.activeFocus)
+        compare(trialTexts(), rankOf(language, "1. Alpha", "on", "2. Beta"))
+        use("rulesRun")
+        verify(orbit.draftAnswer("Duel b4 61 excluded tie"))
+        settle()
+        const {minute} = orderWords[language], expected = formOf(language, [...minute.slice(0, 6), "1. Alpha", ...minute.slice(7), "2. Beta", ...words.excluded])
+        let drawn = []
+        for (let y = 0, flick = view(); !y || y < flick.contentHeight - 40; y += flick.height - 40) {
+            flick.contentY = Math.max(0, Math.min(y, flick.contentHeight - flick.height))
+            settle()
+            compare([orbit.survey(win.contentItem).problems, trialTexts(["rank", row.tag, y].join("-")), flick.contentWidth <= flick.width + 0.5], ["", expected, true])
+            drawn = drawn.concat(orbit.survey(item("rulesTrial")).drawn)
+        }
+        compare(expected.filter(text => !drawn.includes(text)), [], "every text was drawn")
+        compare(stops(), rulesStops.concat("rule1", "rule2", order))
+        const ink = dark ? "#52bfe0" : "#0b6685", marked = [field, item("rulesGroup0"), other2], plain = marked.map(part => orbit.framePixels(part, ink))
+        shown("rulesSave").forceActiveFocus(Qt.TabFocusReason)
+        for (const name of order.slice(0, -1).reverse()) {
+            keyClick(Qt.Key_Backtab)
+            settle()
+            verify(item(name).activeFocus && orbit.inView(item(name)), "the way back: " + name)
+            const at = marked.indexOf(item(name))
+            verify(at < 0 || orbit.framePixels(item(name), ink) > plain[at], "focus mark: " + name)
+        }
+        orbit.rules("hold")
+        use("rulesSave")
+        verify(orbit.ruleSaveAnswer("saved b4"))
+        answerRules("T saved")
+        compare(rulesTexts("rank-saved-" + row.tag), rulesOf(names, ["Alpha", "Beta"], 1, [minuteAbout, names.on, names.priority, "0", names.group, "1", names.order, names.excludes, "2. Beta",
+                                                                                         ...names.when, names.actions, names.minute]))
+        compare(trialTexts(), [...switchOf(language, "off"), saveWords[language].saved])
+        compare([orbit.drafts(), orbit.ruleSaves()], [Array(2).fill("100 1. Alpha on"), ["1. Alpha on from 0"]])
+    }
+
+    // The rule that excludes the changed one is named, and the entry stays until it is discarded.
+    function test_RulesGV2_rank() {
+        begin("Pair", "G")
+        press("rule2")
+        press("rulesSelection")
+        verify(hidden("rulesExclude2") && !orbit.checkedOf(shown("rulesExclude1")))
+        type("rulesPriority", "21")
+        type("rulesBits", "100")
+        press("rulesRun")
+        verify(orbit.draftAnswer("rank 0 1"))
+        settle()
+        for (const language of ["de", "en"]) {
+            choose(language)
+            compare(trialTexts("rank-refused-" + language), rankOf(language, "2. Beta", "off", "1. Alpha", false, rankWords[language].rank))
+            compare([item("rulesPriority").text, item("rulesBits").text, hidden("rulesSave"), orbit.survey(win.contentItem).problems], ["21", "100", true, ""])
+            const warning = labels(item("rulesTrial")).slice(-3)
+            verify(warning.every(line => orbit.look(line) === ""), "the whole warning is drawn")
+        }
+        press("rulesDiscard")
+        compare([shown("rulesSelection").activeFocus, trialTexts()], [true, switchOf("en", "on")])
+        compare([orbit.drafts(), orbit.ruleSaves()], [["100 2. Beta off"], []])
     }
 }

@@ -541,6 +541,94 @@ QByteArray idle(const QByteArray &settings, const QByteArray &rules) {
 const QByteArray kNewOff = decided("72756c652f31", "disabled");
 const QByteArray kMinute = effect("616464", "milliseconds", "60000", "60000");
 
+// #1839: the priority, the groups and the exclusions of one rule.
+const QString kSelection = "rules.edit_selection";
+// What the draft offers: the priority as typed and what is wrong with it, the groups with the
+// chosen one in brackets, and the other rules with the excluded ones in brackets.
+QString choicesAt(const DraftRig &r) {
+    const auto draft = r.model.draft(), priority = draft["priority"].toMap();
+    const auto listed = [](const QVariant &entries) {
+        QStringList said;
+        for (const auto &entry : entries.toList()) {
+            const auto one = entry.toMap();
+            const auto rule =
+                QString::number(one["index"].toInt() + 1) + ". " + one["name"].toString();
+            const auto text = one.contains("nameId")  ? one["nameId"].toString()
+                              : one.contains("group") ? one["group"].toString() + " · " + rule
+                                                      : rule;
+            said << (one["on"].toBool() ? '[' + text + ']' : text);
+        }
+        return said.join(", ");
+    };
+    const auto problem = priority["problemId"].toString();
+    return priority["text"].toString() + (problem.isEmpty() ? "" : " ! " + problem) + " / " +
+           listed(draft["groups"]) + " / " + listed(draft["others"]);
+}
+// The priority, the group and the exclusions of every rule on the page.
+QString ranksOf(const RulesRig &r) {
+    QStringList said;
+    for (const auto &entry : r.model.rules()) {
+        const auto rule = entry.toMap();
+        QStringList excluded;
+        for (const auto &index : rule["excludes"].toList())
+            excluded << index.toString();
+        said << rule["priority"].toString() + ' ' + rule["group"].toString() + " [" +
+                    excluded.join(' ') + ']';
+    }
+    return said.join(" | ");
+}
+// Alpha and Beta of T without a group, and with these members.
+HttpReply apart(const QString &settings, QList<Member> members = {}) {
+    return rulesWithMembers(
+        rulesReply("T"), settings,
+        QList<Member>{{0, "exclusive_group_ref", {}}, {1, "exclusive_group_ref", {}}} + members);
+}
+// The rule at `index` with these members, as a request has it.
+QJsonObject ruleWith(const HttpReply &rules, int index, QList<Member> members) {
+    for (auto &member : members)
+        member.index = index;
+    return listOf(rulesWithMembers(rules, "00", members))[index].toObject();
+}
+// Tries this rule at `index` with the outcome `trial`. Says what the page says of it, or what
+// went wrong.
+QString judged(DraftRig &r, const HttpReply &rules, int index, const QJsonObject &rule,
+               const QByteArray &trial, int all = 1, int tries = 0) {
+    const auto why =
+        triedAs(r, orderOf(rules, "replace", index, rule), acceptedBody(trial), all, tries);
+    return why.isEmpty() ? orderAt(r).section(" / ", 2) : why;
+}
+// Saves it. Says which rules are there then and how they rank.
+QString kept(DraftRig &r, const HttpReply &rules, int index, const QJsonObject &rule,
+             const QByteArray &settings) {
+    auto list = listOf(rules);
+    list[index] = stamped(rule);
+    const auto said = stored(r, orderOf(rules, "replace", index, rule), settings, list);
+    return said.endsWith(kStored) ? said.chopped(kStored.size()) + " / " + ranksOf(r) : said;
+}
+// What is said of a duel, up to how the other rule is blocked.
+const QString kJudged = "100 /  / ", kToSave = " // [Save]";
+const QString kMinuteRuns = "Selected, Time +0:01:00 > +0:01:00 No";
+const QString kMomentRuns = "Selected, Time +0:00:00.017 > +0:00:00.017 No";
+const QString kAlphaWins = kJudged + "100 1 +0:01:00 1:01:00 0 No | 1. Alpha: " + kMinuteRuns;
+const QString kBetaWins = kJudged + "100 1 +0:00:00.017 1:00:00.017 0 No | 1. Alpha: ";
+const QString kBothRun = kJudged +
+                         "100 2 +0:01:00.017 1:01:00.017 0 No | 1. Alpha: " + kMinuteRuns +
+                         " | 2. Beta: " + kMomentRuns + kToSave;
+const QByteArray kTie = R"([["61","62"]])";
+const QString kTied = " | 1. Alpha = 2. Beta";
+const QString kRankText = "The excluded rule must rank lower.";
+// Every edit and every send, none of which may do anything.
+void pushAll(DraftRig &r) {
+    r.model.editPriority("7");
+    r.model.chooseGroup(0);
+    r.model.chooseGroup(1);
+    r.model.exclude(0, true);
+    r.model.exclude(1, true);
+    r.model.edit("99");
+    r.model.submit();
+    r.model.save();
+}
+
 } // namespace
 
 class DesktopClientTests : public QObject {
@@ -5233,6 +5321,504 @@ class DesktopClientTests : public QObject {
         QCOMPARE(r.next(rulesReply("E0")), "offered | rules.empty");
         QCOMPARE(begun(r, "rules.insert"), "");
         QCOMPARE(orderAt(r), "offered | rules.empty / rules.insert 1.  off [] [] #1  /  /  /  // ");
+    }
+
+    // #1839: the priority, the group and the exclusions of one rule changed, tried and saved. Rows
+    // G1-G17 are the brief's table. T is Alpha and Beta, equal in one group.
+    void RulesG1_ends_data() {
+        QTest::addColumn<QByteArray>("settings");
+        QTest::addColumn<QByteArray>("who");
+        QTest::addColumn<QString>("outcome");
+        QTest::newRow("9223372036854775807")
+            << QByteArray("a1") << QByteArray("62 exclusive_group")
+            << kBetaWins + "Group won by 2. Beta | 2. Beta: " + kMomentRuns;
+        QTest::newRow("-9223372036854775808")
+            << QByteArray("a2") << QByteArray("61 exclusive_group")
+            << kAlphaWins + " | 2. Beta: Group won by 1. Alpha";
+    }
+    void RulesG1_ends() {
+        QFETCH(QByteArray, settings);
+        QFETCH(QByteArray, who);
+        QFETCH(QString, outcome);
+        const QString priority = QTest::currentDataTag();
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesReply("T");
+        QVERIFY(r.begin() == kRulesOpen && r.notStarted() && r.rulesAnswer(rules));
+        QCOMPARE(attempt(r), "");
+        QVERIFY(r.tryAnswer(reply(200, duel("74", "61 exclusive_group", kTie))));
+        QCOMPARE(tryAt(r).section(" / ", 1),
+                 kAlphaWins + " | 2. Beta: Group won by 1. Alpha" + kTied);
+        QCOMPARE(begun(r, kSelection, 1), "");
+        QCOMPARE(choicesAt(r), "0 / provider.none, [1 · 1. Alpha], rules.new_group / 1. Alpha");
+        r.model.editPriority(priority);
+        const auto beta = ruleWith(rules, 1, {{1, "priority", priority}});
+        QCOMPARE(judged(r, rules, 1, beta, duel(settings, who), 1, 1), outcome + kToSave);
+        QCOMPARE(kept(r, rules, 1, beta, settings),
+                 "offered | Alpha | [Beta] / 0 1 [] | " + priority + " 1 []");
+    }
+
+    void RulesG2_priority_data() {
+        QTest::addColumn<QByteArray>("settings");
+        QTest::addColumn<QByteArray>("who");
+        QTest::addColumn<QString>("outcome");
+        QTest::newRow("10") << QByteArray("a3") << QByteArray("62 exclusive_group")
+                            << kBetaWins + "Group won by 2. Beta | 2. Beta: " + kMomentRuns;
+        QTest::newRow("0") << QByteArray("a4") << QByteArray("61 exclusive_group")
+                           << kAlphaWins + " | 2. Beta: Group won by 1. Alpha";
+    }
+    void RulesG2_priority() {
+        QFETCH(QByteArray, settings);
+        QFETCH(QByteArray, who);
+        QFETCH(QString, outcome);
+        const QString priority = QTest::currentDataTag();
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules =
+            rulesWithMembers(rulesReply("T"), "5a", {{0, "priority", "9"}, {1, "priority", "9"}});
+        QCOMPARE(first(r, rules, kSelection, 1), "");
+        QCOMPARE(choicesAt(r), "9 / provider.none, [1 · 1. Alpha], rules.new_group / 1. Alpha");
+        r.model.editPriority(priority);
+        const auto beta = ruleWith(rules, 1, {{1, "priority", priority}});
+        QCOMPARE(judged(r, rules, 1, beta, duel(settings, who)), outcome + kToSave);
+        QCOMPARE(kept(r, rules, 1, beta, settings),
+                 "offered | Alpha | [Beta] / 9 1 [] | " + priority + " 1 []");
+    }
+
+    void RulesG3_wrong_data() {
+        QTest::addColumn<QString>("text");
+        QTest::newRow("empty") << "";
+        for (const char *text :
+             {"-0", "01", "+1", "1.5", " 1", "9223372036854775808", "-9223372036854775809"})
+            QTest::newRow(text) << text;
+    }
+    void RulesG3_wrong() {
+        QFETCH(QString, text);
+        DraftRig r;
+        QCOMPARE(first(r, rulesReply("T"), kSelection), "");
+        const QString others = " / provider.none, [1 · 1. Alpha], rules.new_group / 2. Beta";
+        r.model.editPriority(text);
+        QCOMPARE(choicesAt(r), text + others);
+        r.model.edit("100");
+        r.model.submit();
+        r.model.save();
+        QCOMPARE(choicesAt(r), text + " ! rules.bad_priority" + others);
+        QCOMPARE(orderAt(r), "offered | [Alpha] | Beta / rules.edit_selection 1. Alpha on #1 Alpha "
+                             "#2 Beta / 100 /  /  // ");
+        QCOMPARE(r.drafts.size() + r.tries.size() + r.saves.size(), 0);
+    }
+
+    // The new group has its number only after the save, by the first rule of each.
+    void RulesG4_new() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = apart("5b", {{1, "exclusive_group_ref", "67726f75702f31"}});
+        QCOMPARE(first(r, rules, kSelection), "");
+        QCOMPARE(choicesAt(r), "0 / [provider.none], 1 · 2. Beta, rules.new_group / 2. Beta");
+        r.model.chooseGroup(2);
+        r.model.select(1);
+        const auto alpha = ruleWith(rules, 0, {{0, "exclusive_group_ref", "67726f75702f32"}});
+        QCOMPARE(judged(r, rules, 0, alpha, duel("a5", "both")), kBothRun);
+        QCOMPARE(choicesAt(r), "0 / provider.none, 1 · 2. Beta, [rules.new_group] / 2. Beta");
+        QCOMPARE(kept(r, rules, 0, alpha, "a5"), "offered | Alpha | [Beta] / 0 1 [] | 0 2 []");
+    }
+
+    void RulesG5_join_data() {
+        QTest::addColumn<QJsonValue>("group");
+        QTest::addColumn<QString>("before");
+        QTest::addColumn<QString>("after");
+        QTest::newRow("a6") << QJsonValue() << "[provider.none], 1 · 1. Alpha, rules.new_group"
+                            << "provider.none, [1 · 1. Alpha], rules.new_group";
+        QTest::newRow("a7") << QJsonValue("68")
+                            << "provider.none, 1 · 1. Alpha, [2 · 2. Beta], rules.new_group"
+                            << "provider.none, [1 · 1. Alpha], 2 · 2. Beta, rules.new_group";
+    }
+    void RulesG5_join() {
+        QFETCH(QJsonValue, group);
+        QFETCH(QString, before);
+        QFETCH(QString, after);
+        const QByteArray settings = QTest::currentDataTag();
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules =
+            apart("5c", {{0, "exclusive_group_ref", "67"}, {1, "exclusive_group_ref", group}});
+        QCOMPARE(first(r, rules, kSelection, 1), "");
+        QCOMPARE(choicesAt(r), "0 / " + before + " / 1. Alpha");
+        r.model.chooseGroup(1);
+        QCOMPARE(choicesAt(r), "0 / " + after + " / 1. Alpha");
+        const auto beta = ruleWith(rules, 1, {{1, "exclusive_group_ref", "67"}});
+        QCOMPARE(judged(r, rules, 1, beta, duel(settings, "61 exclusive_group", kTie)),
+                 kAlphaWins + " | 2. Beta: Group won by 1. Alpha" + kTied + kToSave);
+        QCOMPARE(kept(r, rules, 1, beta, settings), "offered | Alpha | [Beta] / 0 1 [] | 0 1 []");
+    }
+
+    void RulesG6_none() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesReply("T");
+        QCOMPARE(first(r, rules, kSelection), "");
+        r.model.chooseGroup(0);
+        const auto alpha = ruleWith(rules, 0, {{0, "exclusive_group_ref", {}}});
+        QCOMPARE(judged(r, rules, 0, alpha, duel("a8", "both")), kBothRun);
+        QCOMPARE(kept(r, rules, 0, alpha, "a8"), "offered | [Alpha] | Beta / 0 0 [] | 0 1 []");
+    }
+
+    // Two rules with the same name are told apart by their numbers.
+    void RulesG7_exclude_data() {
+        QTest::addColumn<QByteArray>("settings");
+        QTest::addColumn<QString>("priority");
+        QTest::addColumn<QString>("outcome");
+        QTest::addColumn<QString>("after");
+        QTest::newRow("first") << QByteArray("a9") << "0"
+                               << kAlphaWins + " | 2. Alpha: Excluded by 1. Alpha"
+                               << "[Alpha] | Alpha / 0 0 [1] | 0 0 []";
+        QTest::newRow("second") << QByteArray("aa") << "1"
+                                << kBetaWins + "Excluded by 2. Alpha | 2. Alpha: " + kMomentRuns
+                                << "Alpha | [Alpha] / 0 0 [] | 1 0 [0]";
+    }
+    void RulesG7_exclude() {
+        QFETCH(QByteArray, settings);
+        QFETCH(QString, priority);
+        QFETCH(QString, outcome);
+        QFETCH(QString, after);
+        const int at = QTest::currentDataTag() == QByteArray("second"), other = 1 - at;
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = apart("5d", {{1, "name", "Alpha"}});
+        QCOMPARE(first(r, rules, kSelection, at), "");
+        const auto offered = QString::number(other + 1) + ". Alpha";
+        QCOMPARE(choicesAt(r), "0 / [provider.none], rules.new_group / " + offered);
+        r.model.editPriority(priority);
+        r.model.exclude(other, true);
+        QCOMPARE(choicesAt(r),
+                 priority + " / [provider.none], rules.new_group / [" + offered + ']');
+        const QByteArray winner = at ? "62" : "61", loser = at ? "61" : "62";
+        const auto rule = ruleWith(
+            rules, at,
+            {{at, "priority", priority}, {at, "excluded_rule_refs", QJsonArray{QString(loser)}}});
+        QCOMPARE(judged(r, rules, at, rule, duel(settings, winner + " excluded")),
+                 outcome + kToSave);
+        QCOMPARE(kept(r, rules, at, rule, settings), "offered | " + after);
+    }
+
+    void RulesG8_instead() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        auto gamma = ruleLike("63", "Gamma");
+        gamma["actions"] = QJsonArray();
+        const QJsonArray third{"63"};
+        auto list = listOf(
+            apart("5e", {{0, "excluded_rule_refs", third}, {1, "excluded_rule_refs", third}}));
+        list << gamma;
+        const auto rules = rulesOf("5e", list);
+        QCOMPARE(first(r, rules, kSelection), "");
+        QCOMPARE(choicesAt(r), "0 / [provider.none], rules.new_group / 2. Beta, [3. Gamma]");
+        r.model.exclude(2, false);
+        r.model.exclude(1, true);
+        const auto alpha = ruleWith(rules, 0, {{0, "excluded_rule_refs", QJsonArray{"62"}}});
+        const auto trial =
+            tried("ab", "100", {}, "2 60000 3660000 0 false",
+                  '[' + decided("61", "selected", kMinute) + ',' +
+                      decided("62", "excluded", {}, "61") + ',' + decided("63", "selected") + ']');
+        QCOMPARE(judged(r, rules, 0, alpha, trial),
+                 kJudged + "100 2 +0:01:00 1:01:00 0 No | 1. Alpha: " + kMinuteRuns +
+                     " | 2. Beta: Excluded by 1. Alpha | 3. Gamma: Selected" + kToSave);
+        QCOMPARE(kept(r, rules, 0, alpha, "ab"),
+                 "offered | [Alpha] | Beta | Gamma / 0 0 [1] | 0 0 [2] | 0 0 []");
+    }
+
+    // An exclusion that stands twice stays so until the owner clears it, which removes both.
+    void RulesG9_twice() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const QJsonArray twice{"62", "62"};
+        const auto rules = apart("5f", {{0, "excluded_rule_refs", twice}});
+        QCOMPARE(first(r, rules, kSelection), "");
+        for (const int index : {0, 2, -1, 1})
+            r.model.exclude(index, true);
+        for (const int choice : {-1, 2})
+            r.model.chooseGroup(choice);
+        QCOMPARE(choicesAt(r), "0 / [provider.none], rules.new_group / [2. Beta]");
+        r.model.editPriority("1");
+        auto alpha = ruleWith(rules, 0, {{0, "priority", "1"}});
+        QCOMPARE(alpha["excluded_rule_refs"].toArray(), twice);
+        QCOMPARE(judged(r, rules, 0, alpha, duel("ac", "61 excluded")),
+                 kAlphaWins + " | 2. Beta: Excluded by 1. Alpha" + kToSave);
+        r.model.exclude(1, false);
+        QCOMPARE(orderAt(r).section(" / ", 2), kJudged + " // ");
+        QCOMPARE(choicesAt(r), "1 / [provider.none], rules.new_group / 2. Beta");
+        alpha["excluded_rule_refs"] = QJsonArray();
+        QCOMPARE(judged(r, rules, 0, alpha, duel("ad", "both"), 2), kBothRun);
+        QCOMPARE(kept(r, rules, 0, alpha, "ad"), "offered | [Alpha] | Beta / 1 0 [] | 0 0 []");
+    }
+
+    // The server says which exclusion is wrong, also one of a rule that is not changed.
+    void RulesG10_rank_data() {
+        QTest::addColumn<QByteArray>("source");
+        QTest::addColumn<QByteArray>("target");
+        QTest::addColumn<QString>("said");
+        const QString first = kRankText + " @1.0 > 1. Alpha";
+        QTest::newRow("backward") << QByteArray("1") << QByteArray("0") << first;
+        QTest::newRow("cycle") << QByteArray("1") << QByteArray("0") << first;
+        QTest::newRow("incoming") << QByteArray("0") << QByteArray("1")
+                                  << kRankText + " @0.0 > 2. Beta";
+    }
+    void RulesG10_rank() {
+        QFETCH(QByteArray, source);
+        QFETCH(QByteArray, target);
+        QFETCH(QString, said);
+        const QByteArray row = QTest::currentDataTag();
+        const bool incoming = row == "incoming";
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = incoming ? rulesReply("Pair")
+                           : row == "cycle"
+                               ? apart("60", {{0, "excluded_rule_refs", QJsonArray{"62"}}})
+                               : apart("60");
+        QCOMPARE(first(r, rules, kSelection, 1), "");
+        QList<Member> members;
+        if (incoming) {
+            r.model.editPriority("21");
+            members << Member{1, "priority", "21"};
+        } else {
+            r.model.exclude(0, true);
+            members << Member{1, "excluded_rule_refs", QJsonArray{"61"}};
+        }
+        const auto choices = choicesAt(r);
+        QCOMPARE(sendDraft(r), "");
+        auto change = orderOf(rules, "replace", 1, ruleWith(rules, 1, members));
+        change["bits"] = "100";
+        QCOMPARE(orderIn(r.drafts.last()), change);
+        QVERIFY(
+            r.draftAnswer(edgeRefused('[' + source + "].excluded_rule_refs[0]",
+                                      "rules.definitions[" + target + "] does not rank lower")));
+        QCOMPARE(orderAt(r).section(" / ", 2), kJudged + "no selection / " + said + " // ");
+        QCOMPARE(choicesAt(r), choices);
+        r.model.save();
+        QCOMPARE(r.saves.size(), 0);
+    }
+
+    // A rule that a saved exclusion names cannot be removed.
+    void RulesG11_removed() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = apart("61");
+        QCOMPARE(first(r, rules, kSelection), "");
+        r.model.exclude(1, true);
+        const auto alpha = ruleWith(rules, 0, {{0, "excluded_rule_refs", QJsonArray{"62"}}});
+        QCOMPARE(judged(r, rules, 0, alpha, duel("ae", "61 excluded")),
+                 kAlphaWins + " | 2. Beta: Excluded by 1. Alpha" + kToSave);
+        QCOMPARE(kept(r, rules, 0, alpha, "ae"), "offered | [Alpha] | Beta / 0 0 [1] | 0 0 []");
+        QCOMPARE(begun(r, "rules.remove", 1), "");
+        QCOMPARE(sendDraft(r, 2), "");
+        QCOMPARE(
+            orderIn(r.drafts.last()),
+            (QJsonObject{
+                {"configuration_ref", "ae"}, {"kind", "remove"}, {"index", "1"}, {"bits", "100"}}));
+        QVERIFY(r.draftAnswer(edgeRefused("[0].excluded_rule_refs[0]", "no such rule")));
+        QCOMPARE(orderAt(r), "offered | Alpha | [Beta] / rules.remove 2. Beta on #1 Alpha / 100 /  "
+                             "/ no selection / This rule excludes the removed rule. @0.0 > 2. Beta "
+                             "// ");
+        r.model.save();
+        QCOMPARE(r.saves.size(), 1);
+    }
+
+    // Any other exclusion than the one that the change broke is no answer to it.
+    void RulesG12_other_data() {
+        QTest::addColumn<QByteArray>("place");
+        QTest::addColumn<QByteArray>("detail");
+        const QByteArray first = "[0].excluded_rule_refs[0]";
+        QTest::newRow("target") << first << QByteArray("rules.definitions[0] does not rank lower");
+        QTest::newRow("gone") << first << QByteArray("no such rule");
+        QTest::newRow("edge") << QByteArray("[0].excluded_rule_refs[1]")
+                              << QByteArray("rules.definitions[1] does not rank lower");
+    }
+    void RulesG12_other() {
+        QFETCH(QByteArray, place);
+        QFETCH(QByteArray, detail);
+        DraftRig r;
+        QCOMPARE(first(r, rulesReply("Pair"), kSelection, 1), "");
+        r.model.editPriority("21");
+        QCOMPARE(sendDraft(r), "");
+        QVERIFY(r.draftAnswer(edgeRefused(place, detail)));
+        QCOMPARE(orderAt(r).section(" / ", 2), "100 / guided.trial_invalid /  // ");
+        QVERIFY(choicesAt(r).startsWith("21 / "));
+    }
+
+    // An outcome that the changed rules cannot have.
+    void RulesG13_contradicts_data() {
+        QTest::addColumn<int>("index");
+        QTest::addColumn<QByteArray>("trial");
+        QTest::newRow("no group") << 0 << duel("af", "61 exclusive_group");
+        QTest::newRow("no exclusion") << 0 << duel("af", "61 excluded");
+        QTest::newRow("no tie") << 1 << duel("af", "62 exclusive_group", kTie);
+    }
+    void RulesG13_contradicts() {
+        QFETCH(int, index);
+        QFETCH(QByteArray, trial);
+        const QByteArray row = QTest::currentDataTag();
+        const auto rules = row == "no group" ? rulesReply("T")
+                           : row == "no tie"
+                               ? rulesWithMembers(rulesReply("T"), "5a",
+                                                  {{0, "priority", "9"}, {1, "priority", "9"}})
+                               : apart("62", {{0, "excluded_rule_refs", QJsonArray{"62"}}});
+        DraftRig r;
+        QCOMPARE(first(r, rules, kSelection, index), "");
+        if (row == "no group") {
+            r.model.chooseGroup(0);
+        } else if (row == "no tie") {
+            r.model.editPriority("10");
+        } else {
+            r.model.exclude(1, false);
+            r.model.editPriority("1");
+        }
+        QCOMPARE(sendDraft(r), "");
+        QVERIFY(r.draftAnswer(reply(200, acceptedBody(trial))));
+        QCOMPARE(orderAt(r).section(" / ", 2), "100 / guided.trial_invalid /  // ");
+    }
+
+    void RulesG14_right_data() { RulesO8_right_data(); }
+    void RulesG14_right() {
+        QFETCH(QString, expected);
+        const QByteArray code = QTest::currentDataTag();
+        const bool saving = code == "author_grant";
+        const auto refusal = reply(200, refusedBody(code, "rules.definitions[0].actions[1].delta"));
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesReply("Pair");
+        QCOMPARE(first(r, rules, kSelection), "");
+        r.model.editPriority("21");
+        const auto alpha = ruleWith(rules, 0, {{0, "priority", "21"}});
+        const auto change = orderOf(rules, "replace", 0, alpha);
+        if (saving) {
+            QCOMPARE(judged(r, rules, 0, alpha, changed(triedBody("Pair"), "7061", "b1")),
+                     kJudged +
+                         "100 1 0:00:00 1:00:00 +0.0012 No | 1. Alpha: Selected, Time "
+                         "0:00:00 > 0:00:00 No, Points +0.0012 > +0.0012 | 2. Beta: Off" +
+                         kToSave);
+            QCOMPARE(savedOf(r, change).size(), 32);
+            QVERIFY(r.saveAnswer(refusal) && r.rulesAnswer(rules));
+        } else {
+            QCOMPARE(sendDraft(r), "");
+            auto sent = change;
+            sent["bits"] = "100";
+            QCOMPARE(orderIn(r.drafts.last()), sent);
+            QVERIFY(r.draftAnswer(refusal));
+        }
+        QCOMPARE(orderAt(r).section(" / ", 2),
+                 kJudged + "no selection / " + expected + " @0.2 // ");
+        QCOMPARE(choicesAt(r), "21 / provider.none, [1 · 1. Alpha], rules.new_group / [2. Beta]");
+        r.model.save();
+        QCOMPARE(r.drafts.size(), 1);
+        QCOMPARE(r.saves.size(), saving ? 1 : 0);
+    }
+
+    void RulesG15_start_data() { RulesAM8_start_data(); }
+    void RulesG15_start() {
+        QFETCH(QString, expected); // from the state on
+        const bool locked = QTest::currentDataTag() == QByteArray("locked");
+        DraftRig r;
+        QVERIFY(r.begin() == kRulesOpen && r.rulesAnswer(rulesReply("T")) && r.timePending);
+        QCOMPARE(begun(r, kSelection, 1), "no draft");
+        QVERIFY(r.timeAnswer(timeReply("G")));
+        QCOMPARE(begun(r, kSelection, 1), "");
+        r.model.editPriority("10");
+        QCOMPARE(sendDraft(r), "");
+        r.timePoll.advance(ms(1000));
+        QVERIFY(r.timePending);
+        if (locked)
+            QVERIFY(r.timeAnswer(timeReply("G locked")));
+        else
+            r.timePoll.advance(ms(2001));
+        QCOMPARE(r.draftsLate.size(), 1);
+        r.draftsLate.first()(reply(200, acceptedBody(duel("b2", "62 exclusive_group"))));
+        const auto at = [&r] { return orderAt(r) + " / " + choicesAt(r); };
+        const auto about = [](const QString &state) {
+            return "offered | Alpha | [Beta] / rules.edit_selection 2. Beta on" +
+                   state.section(" / ", 0, 0) + " #1 Alpha #2 Beta / " + state.section(" / ", 1) +
+                   " / 10 / provider.none, [1 · 1. Alpha], rules.new_group / 1. Alpha";
+        };
+        QCOMPARE(at(), about(expected));
+        pushAll(r);
+        QCOMPARE(at(), about(expected));
+        QSignalSpy told(&r.model, &RulesSetupModel::changed);
+        if (locked)
+            r.timePoll.advance(ms(1000));
+        QVERIFY(r.timeAnswer(timeReply("G")));
+        if (locked) {
+            pushAll(r);
+            QCOMPARE(at(), about(expected));
+        } else {
+            QVERIFY(told.size() > 0);
+            QCOMPARE(at(), about(" / 100 /  /  // "));
+        }
+        QCOMPARE(r.drafts.size() + r.saves.size(), 1);
+        QVERIFY(locked || sendDraft(r, 2).isEmpty());
+    }
+
+    void RulesG16_changed_data() { RulesAM9_changed_data(); }
+    void RulesG16_changed() {
+        QFETCH(QString, notice);
+        DraftRig r;
+        const auto rules = rulesReply("T");
+        QCOMPARE(first(r, rules, kSelection), "");
+        r.model.chooseGroup(0);
+        const auto change =
+            orderOf(rules, "replace", 0, ruleWith(rules, 0, {{0, "exclusive_group_ref", {}}}));
+        QCOMPARE(triedAs(r, change, acceptedBody(duel("a8", "both"))), "");
+        QVERIFY(r.model.canSave());
+        if (notice.isEmpty()) {
+            r.poll.advance(ms(1000));
+        } else {
+            QCOMPARE(savedOf(r, change).size(), 32);
+            QVERIFY(r.saveAnswer(saveReply(QTest::currentDataTag())));
+        }
+        QVERIFY(r.rulesAnswer(rulesReply("Pair")));
+        const auto stale = kShownPair +
+                           " / rules.edit_selection 1. Alpha on frozen #1 Alpha #2 Beta / 100 / "
+                           "rules.draft_stale /  // " +
+                           notice;
+        const QString choices = "0 / [provider.none], 1 · 1. Alpha, rules.new_group / 2. Beta";
+        QCOMPARE(orderAt(r), stale);
+        QCOMPARE(choicesAt(r), choices);
+        pushAll(r);
+        r.model.beginChange(kSelection);
+        QCOMPARE(orderAt(r), stale);
+        QCOMPARE(choicesAt(r), choices);
+        QCOMPARE(r.drafts.size(), 1);
+        QCOMPARE(r.saves.size(), notice.isEmpty() ? 0 : 1);
+    }
+
+    void RulesG17_unsure() {
+        LanguageModel language("en_US", std::nullopt);
+        DraftRig r;
+        const auto rules = rulesReply("T");
+        const auto lost = [&r](const HttpReply &next) {
+            const auto offer = std::exchange(r.server.replies, {});
+            const bool answered = r.saveAnswer(TransportFailure{});
+            r.server.replies = offer;
+            r.reconnect.advance(ms(2000));
+            return answered && r.timeAnswer(timeReply("G")) && r.rulesAnswer(next);
+        };
+        QCOMPARE(first(r, rules, kSelection), "");
+        r.model.chooseGroup(0);
+        const auto alpha = ruleWith(rules, 0, {{0, "exclusive_group_ref", {}}});
+        const auto change = orderOf(rules, "replace", 0, alpha);
+        QCOMPARE(judged(r, rules, 0, alpha, duel("a8", "both")), kBothRun);
+        const auto id = savedOf(r, change);
+        QCOMPARE(id.size(), 32);
+        QVERIFY(lost(rules));
+        const QString draft = "offered | [Alpha] | Beta / rules.edit_selection 1. Alpha on",
+                      names = " #1 Alpha #2 Beta / 100 /  /  // ",
+                      choices = "0 / [provider.none], 1 · 1. Alpha, rules.new_group / 2. Beta";
+        QCOMPARE(orderAt(r), draft + names + "time.unsure");
+        QCOMPARE(r.drafts.size() + r.saves.size(), 2);
+        QCOMPARE(judged(r, rules, 0, alpha, duel("a8", "both"), 2), kBothRun);
+        QCOMPARE(savedOf(r, change, 2), id);
+        QVERIFY(lost(rulesOf("a8", {stamped(alpha), listOf(rules)[1]})));
+        QCOMPARE(orderAt(r), draft + " frozen" + names + "rules.in_force");
+        QCOMPARE(choicesAt(r), choices);
+        QCOMPARE(r.drafts.size() + r.saves.size(), 4);
     }
 };
 
