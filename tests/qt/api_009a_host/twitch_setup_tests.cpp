@@ -3524,6 +3524,7 @@ class TwitchSetup final : public QObject {
         const auto attempt = [&] {
             QCOMPARE(r.match(r.seB, revision, channel), "pending");
             QVERIFY(before ? r.starts() : r.startTimer());
+            QTRY_VERIFY(r.consoles->intake().state == pg::IntakeState::committed);
             QVERIFY(r.through_writer("SELECT 1").has_value());
             const auto pair = r.pair();
             const auto got = r.polled();
