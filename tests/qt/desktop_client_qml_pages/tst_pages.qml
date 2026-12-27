@@ -2698,4 +2698,82 @@ TestCase {
         compare([shown("rulesSelection").activeFocus, trialTexts()], [true, switchOf("en", "on", amountWords.en.first)])
         compare([orbit.drafts(), orbit.ruleSaves()], [["100 2. Beta off"], []])
     }
+
+    // How much is drawn of a mark before the text of an entry. A fill of the whole entry or another colour is none.
+    function markOf(name) {
+        const entry = shown(name), left = labels(entry)[0].mapToItem(entry, 0, 0).x
+        const probe = Qt.createQmlObject(`import QtQuick; Item { x: 4; y: 4; width: ${left - 5}; height: ${entry.height - 8} }`, entry)
+        const ink = probe.width * probe.height - orbit.pixels(probe, orbit.surface(probe))
+        probe.destroy()
+        return ink
+    }
+    // The entries with clearly more of a mark than the others.
+    function markedOf(names) {
+        const ink = names.map(markOf), least = Math.min(...ink)
+        return names.filter((name, i) => ink[i] > least + 20)
+    }
+
+    // R1839-1. The group chosen can be seen while no entry can be used: on a draft of other settings (G16) and during a trial.
+    function test_RulesGV3_mark() {
+        const choices = rankStops.slice(1)
+        const check = (picture, chosen) => {
+            for (const look of ["de-dark", "en-light"]) {
+                choose(look.slice(0, 2), look.endsWith("dark"))
+                const flick = view()
+                flick.contentY = item(choices[0]).mapToItem(flick.contentItem, 0, 0).y - 200
+                settle()
+                verify(choices.every(name => !item(name).enabled && orbit.inView(item(name))), "in view, for no use")
+                trialTexts(["rank", picture, look].join("-"))
+                compare([markedOf(choices), chosenOf(choices)], [[chosen], [chosen]], look)
+            }
+        }
+        begin("T", "G")
+        press("rulesSelection")
+        press("rulesGroup0")
+        holdRules()
+        answerRules("Pair")
+        verify(trialTexts().includes(saveWords.en.stale))
+        compare(rulesTexts(), pairOf(ruleWords.en, 1), "the saved rule has a group")
+        check("frozen", "rulesGroup0")
+        press("rulesDiscard")
+        press("rulesSelection")
+        press("rulesGroup2")
+        type("rulesBits", "100")
+        press("rulesRun")
+        check("waiting", "rulesGroup2")
+        verify(orbit.draftPending())
+    }
+
+    // R1839-2. After Return in the priority the keys go to something in view, which shows it, and change nothing.
+    function test_RulesGV4_keys_data() { return test_RulesGV1_edit_data() }
+    function test_RulesGV4_keys(row) {
+        const language = row.tag.slice(0, 2), dark = row.tag.endsWith("dark"), ink = dark ? "#52bfe0" : "#0b6685"
+        begin("T", "G", {language, darkTheme: dark})
+        press("rulesSelection")
+        type("rulesBits", "100")
+        type("rulesPriority", "-1")
+        const field = shown("rulesPriority"), seen = () => orbit.inView(win.activeFocusItem)
+        const enterKey = () => { keyClick(Qt.Key_Return); settle(); verify(orbit.draftPending()) }
+        const answer = () => { verify(orbit.draftAnswer("Duel b3 62 exclusive_group")); settle() }
+        const resultSeen = () => orbit.inView(labels(item("rulesTrial")).find(line => line.text === trialWords[language].result))
+        enterKey()
+        const waiting = seen()
+        answer()
+        compare([win.width, win.height], [940, 600])
+        const at = win.activeFocusItem, said = trialTexts("rank-answer-" + row.tag), marked = orbit.framePixels(at, ink)
+        compare([seen(), resultSeen(), waiting], [true, true, true], "in view after the answer, with the start of the result, and before it")
+        keyClick(Qt.Key_7)
+        settle()
+        compare([trialTexts(), field.text, item("rulesBits").text, hidden("rulesSave")], [said, "-1", "100", false], "a digit changes nothing")
+        keyClick(Qt.Key_Tab)
+        settle()
+        verify(win.activeFocusItem !== at && orbit.inView(at) && marked > orbit.framePixels(at, ink), "focus mark")
+
+        // Who has gone elsewhere meanwhile stays there.
+        field.forceActiveFocus(Qt.TabFocusReason)
+        enterKey()
+        tabTo("signOut")
+        answer()
+        compare([item("signOut").activeFocus, resultSeen(), trialTexts(), orbit.drafts().length], [true, true, said, 2])
+    }
 }
