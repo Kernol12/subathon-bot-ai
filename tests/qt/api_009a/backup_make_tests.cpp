@@ -419,7 +419,7 @@ template <class Body> void requested(Body body) {
 
 // #1887, the lock file beside the store.
 struct Locked : Requests {
-    QString lock = r.db + ".lock";
+    QString lock = r.db + ".lock", runtime = r.dir.path();
 
     // The rights, the number, the count of names and the bytes of the lock file.
     [[nodiscard]] QByteArray entry() const { return entries().value(lock); }
@@ -444,7 +444,7 @@ struct Locked : Requests {
     // The built server.
     [[nodiscard]] Run start(const QString &db, const QString &working = ".") const {
         return run({"--configuration", r.file, "--database", db, "--installation", "I",
-                    "--runtime-directory", r.dir.path()},
+                    "--runtime-directory", runtime},
                    working);
     }
     // It names the reason directly before store.refused and changes nothing.
@@ -1181,8 +1181,11 @@ class BackupMakeTests final : public QObject {
             const auto empty = s.r.dir.filePath("empty");
             folder(empty);
             const auto start = s.start(s.r.dir.filePath("missing/store"), empty);
-            QVERIFY(start.code == 1 && start.err.contains("Expected --configuration FILE ") &&
-                    !start.err.contains("store.refused"));
+            QVERIFY(start.code == 1 && !start.err.contains("store.refused"));
+            QVERIFY(
+                ('\n' + start.err)
+                    .endsWith("\nExpected --configuration FILE --database FILE --installation ID "
+                              "--runtime-directory DIR [--credential-key FILE]\n"));
             QVERIFY(QDir(empty).isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden |
                                         QDir::System));
         });
@@ -1238,6 +1241,30 @@ class BackupMakeTests final : public QObject {
             s.r.db = link;
             (void)s.served();
             QVERIFY(QFileInfo::exists(target + ".lock") && !QFileInfo::exists(link + ".lock"));
+        });
+    }
+    // Two servers on one store would run two clocks. This build has no Host, so a server that
+    // gets the store ends with host.unavailable.
+    void L9_second_server() {
+        locked([](Locked &s) {
+            s.runtime = s.r.dir.filePath("runtime");
+            folder(s.runtime);
+            require(s.r.launch().status == Status::ready, "The first server runs");
+            s.start_refused("Another process holds the lock file beside the database.");
+            bool committed = false;
+            const auto work = [](SqliteWorkContext context) -> QVariant {
+                context.begin().commit();
+                return 1;
+            };
+            require(s.r.program->enqueue(work,
+                                         [&](const auto &result) {
+                                             committed = result.transaction == Tx::committed;
+                                         }) == StorageError::none &&
+                        QTest::qWaitFor([&] { return committed; }, 10000),
+                    "The first server goes on");
+            s.r.stop();
+            const auto after = s.start(s.r.db);
+            QVERIFY(after.err.endsWith("host.unavailable\n") && !after.err.contains("store."));
         });
     }
     // #1873: the examples table of the daily automatic backup, first the command.
