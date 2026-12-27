@@ -392,6 +392,8 @@ struct ProviderConsoles::State : QObject {
                 if (automatic)
                     authorization->linked = [this] {
                         std::lock_guard lock(identityMutex);
+                        // The refresh comes later. Until then the event waits for the identity.
+                        absent = false;
                         if (excluded)
                             sayExcluded();
                         unsaid = !excluded;
